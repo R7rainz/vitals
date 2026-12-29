@@ -1,0 +1,96 @@
+# Architecture
+
+## The idea in one paragraph
+
+A small daemon owns the state and the web page. Each agent turn runs in a separate short-lived
+process, the **runner**, which prints one JSON event per line. The daemon appends every event to a
+file and forwards it to open browsers. Events are the only source of truth: the page, statistics,
+notifications and habit suggestions are all read from them.
+
+```mermaid
+flowchart LR
+  UI[Web page] -->|HTTP| D[Daemon]
+  CLI[vitals command] -->|HTTP| D
+  D -->|live events| UI
+  D -->|spawns per turn| R1[Runner: agent 1]
+  D -->|spawns per turn| R2[Runner: agent 2]
+  R1 -->|event lines| D
+  R2 -->|event lines| D
+  R1 --> E1[Engine: Claude Code]
+  R2 --> E2[Engine: API over curl]
+  E1 -->|harness tools over MCP| D
+  D --> F[(events on disk)]
+```
+
+## Decisions, and the reason for each
+
+| # | Decision | Reason |
+|---|---|---|
+| 1 | One runner process per agent turn | A Blood runtime trap ends the whole process. Isolation keeps one bad turn from killing the rest, and an idle agent uses no memory |
+| 2 | Append-only JSON lines, one file per agent | Survives a crash, easy to read by eye, no database to migrate |
+| 3 | All HTTPS goes through the system `curl` | Blood's TLS is unaudited and its authors say not to use it in production. Tokens must not travel over it |
+| 4 | Secrets go to `curl` on stdin, never as arguments | Arguments are visible to every process on the machine |
+| 5 | Subscription accounts run the user's own unmodified Claude Code, one config folder each | Vitals never reads, copies or sends a login token |
+| 6 | Claude Code starts lean (no user plugins, connectors or skills) | Measured on 2026-12-29: 180,896 input tokens by default, 23,461 lean, same one-word answer |
+| 7 | The daemon listens on 127.0.0.1 only and needs a token | It can run commands on this machine |
+| 8 | Appearance and behaviour are set in `vitals.lua` | Blood ships a sandboxed Lua, so a config file cannot touch the system |
+
+## Event
+
+One flat record. Empty fields are left out. Defined in `core/event.blood`, and that file is the contract.
+
+| Field | Meaning |
+|---|---|
+| `seq` | position in this agent's file, starting at 1 |
+| `ts` | Unix time in milliseconds |
+| `agent` | agent id |
+| `kind` | see below |
+| `text` | plain sentence for a person |
+| `why` | reason, when the agent gave one |
+| `tool`, `detail` | raw tool name and input or output, shown on demand |
+| `ok` | `false` when the step failed |
+| `account`, `model` | who answered |
+| `tokens_in`, `tokens_out`, `tokens_cached`, `cost_micros` | usage. One micro is a millionth of a dollar |
+
+Kinds: `user`, `say`, `delta`, `think`, `tool`, `result`, `usage`, `limit`, `account`, `message`,
+`need`, `status`, `error`, `done`.
+
+`delta` events are streamed to the page and not saved. The full `say` that follows is saved.
+
+## Agent states
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> working: prompt
+  working --> idle: done
+  working --> needs_you: question
+  needs_you --> working: answer
+  working --> failed: error, no account left
+  working --> stopped: user stops it, or the daemon restarted
+  failed --> working: prompt
+  stopped --> working: prompt
+```
+
+## Account failover
+
+Accounts have a priority. For each turn the first healthy account in priority order is used.
+An account is unhealthy while it is logged out, or until its limit resets. On such a failure the
+runner reports `account`, the daemon marks it, and the turn continues on the next one. If the failed
+turn had already run tools, the next account is told what was done, so work is not repeated.
+
+## Folders
+
+| Folder | Job |
+|---|---|
+| `core/` | event type, storage, agent state. No network |
+| `accounts/` | account list, order and health |
+| `engines/` | turn a prompt into events. One file per backend |
+| `tools/` | what an agent can do: files, shell, web, browser, other agents |
+| `daemon/` | HTTP API, live stream, process supervision |
+| `insight/` | statistics, prompt check, habit suggestions |
+| `web/` | the page. Plain HTML, CSS and JavaScript, no build step |
+| `cli/` | command line entry points |
+
+Dependencies point one way: `cli` and `daemon` may use everything, `engines` and `tools` may use
+`core` and `accounts`, and `core` uses nothing of ours.
