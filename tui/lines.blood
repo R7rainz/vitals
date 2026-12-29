@@ -1,0 +1,286 @@
+/// How a timeline item looks: its text as styled lines that fit a width. Pure, and called only for what is on
+/// the screen. Answers use Markdown, so its common marks become styles instead of being shown.
+namespace vitals.tui
+
+/// A run of text in one role.
+@derive(std.Eq, std.Show)
+pub struct Piece { pub text: str, pub ink: Ink = .Text }
+
+@derive(std.Eq, std.Show)
+pub struct Line { pub indent: u64 = 0, pub pieces: Vec<Piece> = [] }
+
+/// Longer requests and reports start folded.
+const FOLDED: u64 = 8
+
+/// The lines of `item`. `who` is the name behind `item.why`.
+pub fn lines_of(item: Item, who: str, look: Look, width: u64, now: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    if item.hidden { return out }
+    match item.kind {
+        .Fold => if !item.text.is_empty() {
+            let sign = if item.open { "▾ " } else { "▸ " }
+            out.push(Line { indent: 2, pieces: [Piece { text: "$sign${item.text}", ink: .Soft }] })
+        }
+        .Step | .Think => step_lines(item, look, width, mut out)
+        .Asked | .Wrote => {
+            let title = if who == "helpers" { "Its helpers reported back" } else if item.kind is .Asked { "$who asked" } else { "$who wrote" }
+            out.push(Line {})
+            out.push(Line { pieces: [Piece { text: title, ink: .Strong }, Piece { text: "  ${ago(item.ts, now)}", ink: .Soft }] })
+            let body = formatted(item.text, width, 2)
+            let all = body.len()
+            let more = !item.open && all > FOLDED + 1
+            if more { body.truncate(FOLDED) }
+            out.append_move(move body)
+            if more { out.push(Line { indent: 2, pieces: [Piece { text: "▸ ${all - FOLDED} more lines", ink: .Soft }] }) }
+        }
+        .Say | .Live => {
+            out.push(Line {})
+            out.append_move(formatted(item.text, width, 0))
+        }
+        .Question => {
+            out.push(Line {})
+            out.push(Line { pieces: [Piece { text: " ${look.needs_you} It asks you ", ink: .Need }] })
+            out.append_move(formatted(item.text, width, 2))
+        }
+        .Note => wrap([Piece { text: item.text.clone(), ink: .Soft }], width, 2, 2, mut out)
+        .Warning => wrap([Piece { text: item.text.clone(), ink: .Bad }], width, 2, 2, mut out)
+        .Ended | .Failed => {
+            let bad = item.kind is .Failed
+            let text = if bad { "Failed: ${item.text}" } else { item.text.clone() }
+            let facts = if item.why.is_empty() { "  ${ago(item.ts, now)}" } else { "  ${ago(item.ts, now)}, ${item.why}" }
+            out.push(Line {})
+            wrap([Piece { text, ink: if bad { .Bad } else { .Strong } }, Piece { text: facts, ink: .Soft }], width, 0, 2, mut out)
+        }
+    }
+    out
+}
+
+/// One line for the step: sign, sentence, reason, time. Unfolded, its input and result follow.
+priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
+    let thought = item.kind is .Think
+    let (sign, ink): (str, Ink) = if thought { ("·", .Soft) } else {
+        match item.state {
+            .Running => (look.working.clone(), .Live)
+            .Ok => (look.finished.clone(), .Soft)
+            .Failed => (look.failed.clone(), .Bad)
+            .Unknown => ("·", .Soft)
+        }
+    }
+    let took = if item.took >= 1000 { " ${span(item.took)}" } else { "" }
+    if item.state is .Failed { took = " failed$took" }
+    let room = std.u64.saturating_sub(width, 4 + took.str_width())
+    let title = ui.tokens.fit(if thought { "Thinking" } else if item.text.is_empty() { item.tool } else { item.text }, room, .Right)
+    let left = std.u64.saturating_sub(room, title.str_width() + 2)
+    let reason = if left < 8 { "" } else { first_words(if thought { item.text } else { item.why }, left) }
+    let gap = std.u64.saturating_sub(room, title.str_width() + (if reason.is_empty() { 0 } else { reason.str_width() + 2 }))
+    let pieces: Vec<Piece> = [Piece { text: "$sign ", ink }, Piece { text: title, ink: if thought { .Soft } else { .Text } }]
+    if !reason.is_empty() { pieces.push(Piece { text: "  $reason", ink: .Soft }) }
+    if !took.is_empty() {
+        pieces.push(Piece { text: std.text.repeat(" ", gap) })
+        pieces.push(Piece { text: took, ink: if item.state is .Failed { .Bad } else { .Soft } })
+    }
+    out.push(Line { indent: 2, pieces })
+    if !item.open { return }
+    if thought { return out.append_move(formatted(item.text, width, 4)) }
+    for (label, value) in given(item.input) {
+        out.push(Line { indent: 4, pieces: [Piece { text: label.clone(), ink: .Soft }] })
+        plain(value, .Text, width, 6, mut out)
+    }
+    let result = match item.state {
+        .Running | .Unknown => "No result yet"
+        .Failed => "What went wrong"
+        .Ok => "Result"
+    }
+    out.push(Line { indent: 4, pieces: [Piece { text: result, ink: .Soft }] })
+    if !(item.state is .Running | .Unknown) { plain(if item.output.is_empty() { "(nothing)" } else { item.output }, .Text, width, 6, mut out) }
+}
+
+/// A tool's input as labelled values. A cut-off input is no longer valid JSON and is shown as it is.
+priv fn given(input: str) -> Vec<(str, str)> {
+    if input.is_empty() { return [] }
+    match std.json.Value.parse(input) ?? std.json.Value.Null {
+        .Object { keys, values } => {
+            let out: Vec<(str, str)> = []
+            for i in 0..std.num.min<u64>(keys.len(), values.len()) {
+                let value = values[i].as_str() ?? values[i].encode()
+                out.push((clean(keys[i], false).replace("_", " "), clean(value, true)))
+            }
+            out
+        }
+        _ => [("input", input.clone())]
+    }
+}
+
+/// Text as it is, only wrapped.
+priv fn plain(text: str, ink: Ink, width: u64, indent: u64, mut out: Vec<Line>) {
+    for line in text.lines() { wrap([Piece { text: line.clone(), ink }], width, indent, indent, mut out) }
+}
+
+/// Markdown as lines: headings, lists, tables, code, bold and links.
+pub fn formatted(text: str, width: u64, indent: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let lines = text.lines()
+    let code = false
+    let blank = true
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i]
+        let bare = line.trim()
+        i += 1
+        if bare.starts_with("```") {
+            code = !code
+            continue
+        }
+        if code {
+            wrap([Piece { text: line.clone(), ink: .Mark }], width, indent + 2, indent + 2, mut out)
+            blank = false
+            continue
+        }
+        if bare.is_empty() {
+            if !blank { out.push(Line {}) }
+            blank = true
+            continue
+        }
+        blank = false
+        if bare.starts_with("|") && bare.ends_with("|") {
+            let rows: Vec<Vec<str>> = [cells(bare)]
+            while i < lines.len() && lines[i].trim().starts_with("|") {
+                if !is_rule(lines[i]) { rows.push(cells(lines[i].trim())) }
+                i += 1
+            }
+            table(rows, width, indent, mut out)
+            continue
+        }
+        if bare.starts_with("#") {
+            let marks: u64 = 1
+            while bare[marks..].starts_with("#") { marks += 1 }
+            wrap([Piece { text: bare[marks..].trim(), ink: .Strong }], width, indent, indent, mut out)
+            continue
+        }
+        let (mark, rest) = bullet(bare)
+        let deep = indent + std.num.min<u64>(line.len() - line.trim_start().len(), 8)
+        let pieces = inline(rest)
+        if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: .Soft }) ?? () }
+        wrap(pieces, width, deep, deep + mark.str_width(), mut out)
+    }
+    while out.len() > 0 && out[out.len() - 1].pieces.is_empty() { let _ = out.pop() ?? break }
+    out
+}
+
+/// `(mark, rest)` of a list item, or an empty mark.
+priv fn bullet(line: str) -> (str, str) {
+    for sign in ["- ", "* ", "+ "] { if line.starts_with(sign) { return ("• ", line[2..].trim()) } }
+    let digits: u64 = 0
+    while digits < line.len() && digits < 4 && line.byte(digits) >= '0' && line.byte(digits) <= '9' { digits += 1 }
+    if digits > 0 && line[digits..].starts_with(". ") { return (line[0..digits + 2].clone(), line[digits + 2..].trim()) }
+    ("", line.clone())
+}
+
+priv fn cells(row: str) -> Vec<str> {
+    let end = if row.len() > 1 && row.ends_with("|") { row.len() - 1 } else { row.len() }
+    let inner = row[1..end].clone()
+    [c.trim() for c in std.text.split(inner, "|")]
+}
+
+priv fn is_rule(row: str) -> bool {
+    for c in row.chars() { if c != '|' && c != '-' && c != ':' && c != ' ' { return false } }
+    true
+}
+
+/// Columns side by side, or one row under the other when they do not fit.
+priv fn table(rows: Vec<Vec<str>>, width: u64, indent: u64, mut out: Vec<Line>) {
+    let widths: Vec<u64> = []
+    let shown = [[join_text(inline(c)) for c in row] for row in rows]
+    for row in shown {
+        for i in 0..row.len() {
+            if i == widths.len() { widths.push(0) }
+            widths[i] = std.num.max<u64>(widths[i], row[i].str_width())
+        }
+    }
+    let total: u64 = indent
+    for w in widths { total += w + 2 }
+    for r in 0..shown.len() {
+        let ink: Ink = if r == 0 { .Strong } else { .Text }
+        if total > width + 2 {
+            wrap([Piece { text: std.text.join(shown[r], ", "), ink }], width, indent, indent + 2, mut out)
+            continue
+        }
+        let text = ""
+        for i in 0..shown[r].len() {
+            text.push(shown[r][i])
+            if i + 1 < shown[r].len() { text.push(std.text.repeat(" ", widths[i] - shown[r][i].str_width() + 2)) }
+        }
+        out.push(Line { indent, pieces: [Piece { text, ink }] })
+    }
+}
+
+priv fn join_text(pieces: Vec<Piece>) -> str {
+    let text = ""
+    for p in pieces { text.push(p.text) }
+    text
+}
+
+/// Bold, code and links inside a line. A mark without its partner is ordinary text.
+priv fn inline(text: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let mark = if text.byte(at) == '*' && at + 1 < text.len() && text.byte(at + 1) == '*' { "**" } else if text.byte(at) == '`' { "`" } else { "" }
+        if !mark.is_empty() {
+            let from = at + mark.len()
+            let end = text.find_from(mark, from) ?? text.len()
+            if end > from && end < text.len() {
+                if at > start { out.push(Piece { text: text[start..at].clone() }) }
+                out.push(Piece { text: text[from..end].clone(), ink: if mark == "`" { .Mark } else { .Strong } })
+                at = end + mark.len()
+                start = at
+                continue
+            }
+            at = from
+            continue
+        }
+        if text.byte(at) == '[' {
+            let middle = text.find_from("](http", at) ?? text.len()
+            let end = if middle < text.len() { text.find_from(")", middle) ?? text.len() } else { text.len() }
+            if end < text.len() {
+                // The real address always shows, so a link cannot pretend to lead elsewhere.
+                out.push(Piece { text: "${text[start..at]}${text[at + 1..middle]} (${text[middle + 2..end]})" })
+                at = end + 1
+                start = at
+                continue
+            }
+        }
+        at += 1
+    }
+    if start < text.len() { out.push(Piece { text: text[start..].clone() }) }
+    out
+}
+
+/// Breaks `pieces` into lines of `width` cells. The first starts at `indent`, the others at `hang`.
+pub fn wrap(pieces: Vec<Piece>, width: u64, indent: u64, hang: u64, mut out: Vec<Line>) {
+    let text = join_text(pieces)
+    let at: u64 = 0
+    let left = indent
+    while true {
+        let room = std.num.max<u64>(std.u64.saturating_sub(width, left), 8)
+        let b = ui.tokens.wrap_break(text, at, text.len(), room)
+        out.push(Line { indent: left, pieces: between(pieces, at, b.end) })
+        if b.next >= text.len() || b.next <= at { break }
+        at = b.next
+        left = hang
+    }
+}
+
+/// The parts of `pieces` from byte `from` to byte `to` of their joined text.
+priv fn between(pieces: Vec<Piece>, from: u64, to: u64) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let at: u64 = 0
+    for p in pieces {
+        let a = std.num.max<u64>(from, at)
+        let b = std.num.min<u64>(to, at + p.text.len())
+        if a < b { out.push(Piece { text: p.text[a - at..b - at].clone(), ink: p.ink }) }
+        at += p.text.len()
+    }
+    out
+}

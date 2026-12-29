@@ -1,0 +1,236 @@
+/// One agent's timeline: turns its events into items a person can follow, in order, without losing or doubling any.
+/// Steps in a row fold into the latest few. How an item looks is in lines.blood.
+namespace vitals.tui
+
+/// Latest steps of a block that stay visible.
+const STEPS_SHOWN: u64 = 6
+/// Events loaded when an agent is opened, and added each time the person goes further back.
+pub const LOAD: u64 = 300
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Warning, Ended, Failed, Fold }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum StepState { Running, Ok, Failed, Unknown }
+
+pub struct Item {
+    pub kind: Kind
+    pub ts: u64 = 0
+    pub text: str = ""
+    /// Who asked, or the reason for a step, or what a turn used.
+    pub why: str = ""
+    pub tool: str = ""
+    pub input: str = ""
+    pub output: str = ""
+    pub state: StepState = .Running
+    pub took: u64 = 0
+    /// Unfolded by the person.
+    pub open: bool = false
+    /// An older step of a folded block.
+    pub hidden: bool = false
+}
+
+/// What `Story.take` did with an event.
+@derive(Copy, std.Eq, std.Show)
+pub enum Taken { Added, Known, Missing }
+
+pub struct Story {
+    pub id: str
+    /// Events up to this one are not loaded.
+    pub from: u64
+    /// The newest event seen.
+    pub last: u64
+    pub loaded: bool = false
+    pub items: Vec<Item> = []
+    /// First item changed since the screen last measured, so only those are measured again.
+    pub changed: u64 = 0
+    priv fold: Option<u64> = .None
+    priv asked: u64 = 0
+    priv tokens: u64 = 0
+    priv cost: u64 = 0
+    priv asks: bool = false
+    /// The start of the answer being written was missed.
+    priv cut: bool = true
+}
+
+pub fn Story.new(id: str, from: u64) -> Story { Story { id: id.clone(), from, last: from } }
+
+/// Adds one event from the live stream. `.Missing` means events before it were lost and must be read.
+pub fn Story.take(mut s: Story, e: vitals.core.Event) -> Taken {
+    if !e.is_saved() {
+        if e.seq > s.last || !s.loaded { return .Missing }
+        if e.seq < s.last { return .Known }
+        s.add_piece(e)
+        return .Added
+    }
+    if e.seq <= s.last { return .Known }
+    if e.seq > s.last + 1 || !s.loaded { return .Missing }
+    s.last = e.seq
+    s.cut = false
+    s.tell(e)
+    .Added
+}
+
+/// Adds events read from the daemon. `false` when too much was missed to join them up: start again.
+pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
+    if events.get_view(0) is .Some(first) {
+        if s.loaded && first.seq > s.last + 1 { return false }
+        if !s.loaded { s.from = std.u64.saturating_sub(first.seq, 1) }
+    }
+    s.loaded = true
+    for e in events {
+        if e.seq <= s.last { continue }
+        s.last = e.seq
+        s.cut = true
+        s.tell(e)
+    }
+    true
+}
+
+priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
+    match e.kind {
+        "limit" | "session" => {}
+        "tool" => s.add_step(Item { kind: .Step, ts: e.ts, text: clean(e.text, false), why: clean(e.why, false), tool: e.tool.clone(), input: clean(e.detail, true) })
+        "think" => s.add_step(Item { kind: .Think, ts: e.ts, text: clean(e.text, true), state: .Ok })
+        "result" => s.end_step(e)
+        "usage" => {
+            s.tokens += e.tokens_in + e.tokens_out
+            s.cost += e.cost_micros
+        }
+        _ => s.add_block(e)
+    }
+}
+
+priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
+    s.end_live()
+    let text = clean(e.text, true)
+    if e.kind == "say" && text.trim().is_empty() { return }
+    s.fold = .None
+    let kind: Kind = match e.kind {
+        "user" => .Asked
+        "message" => .Wrote
+        "say" => .Say
+        "need" => .Question
+        "done" | "stopped" => .Ended
+        "error" => .Failed
+        _ => if e.ok { .Note } else { .Warning }
+    }
+    let why = e.why.clone()
+    if kind is .Asked {
+        s.asked = e.ts
+        s.tokens = 0
+        s.cost = 0
+        s.asks = false
+    }
+    if kind is .Question { s.asks = true }
+    if kind is .Ended | .Failed {
+        why = s.end_turn(e.ts)
+        if e.kind == "done" { text = if s.asks { "Waits for your answer" } else { "Finished" } }
+    }
+    if e.kind == "copy" { text = "Works in its own copy of the project, on branch $text" }
+    s.push(Item { kind, ts: e.ts, text, why })
+}
+
+/// What the turn took and used, as words. Steps that never got a result will not get one any more.
+priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
+    for i in s.first_waiting()..s.items.len() {
+        if s.items[i].kind is .Step && s.items[i].state is .Running { s.items[i].state = .Unknown }
+    }
+    let facts: Vec<str> = []
+    if s.asked > 0 { facts.push("took ${span(since(s.asked, ts))}") }
+    if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
+    if s.cost > 0 { facts.push("about ${money(s.cost)} at API prices") }
+    s.asked = 0
+    std.text.join(facts, ", ")
+}
+
+/// Where the current turn starts.
+priv fn Story.first_waiting(s: Story) -> u64 {
+    loop (i: u64 = s.items.len()) {
+        if i == 0 { break 0 }
+        if s.items[i - 1].kind is .Asked { break i }
+        continue(i - 1)
+    }
+}
+
+priv fn Story.add_step(mut s: Story, move step: Item) {
+    s.end_live()
+    let fold = s.fold ?? {
+        s.push(Item { kind: .Fold, ts: step.ts })
+        let at = s.items.len() - 1
+        s.fold = .Some(at)
+        at
+    }
+    s.push(move step)
+    s.fold_steps(fold)
+}
+
+/// Hides all but the latest steps of the block that starts at `fold`, unless the person unfolded it or reads one.
+priv fn Story.fold_steps(mut s: Story, fold: u64) {
+    let end = fold + 1
+    while end < s.items.len() && s.items[end].kind is .Step | .Think { end += 1 }
+    let shown = s.items[fold].open
+    for i in fold + 1..end {
+        let hide = !shown && i + STEPS_SHOWN < end && !s.items[i].open
+        if s.items[i].hidden != hide {
+            s.items[i].hidden = hide
+            s.touch(i)
+        }
+    }
+    let older = std.u64.saturating_sub(end - fold - 1, STEPS_SHOWN)
+    let failed: u64 = 0
+    for i in fold + 1..fold + 1 + older { if s.items[i].state is .Failed { failed += 1 } }
+    s.items[fold].text = if older == 0 { "" } else if shown { "Show only the latest steps" } else {
+        "${plural(older, "earlier step")}${if failed > 0 { ", $failed failed" } else { "" }}"
+    }
+    s.touch(fold)
+}
+
+/// A result only names its tool, so it goes to the oldest step of this turn that still waits for one.
+priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
+    for i in s.first_waiting()..s.items.len() {
+        if s.items[i].kind is .Step && s.items[i].state is .Running && s.items[i].tool == e.tool {
+            s.items[i].state = if e.ok { .Ok } else { .Failed }
+            s.items[i].output = clean(e.detail, true)
+            s.items[i].took = since(s.items[i].ts, e.ts)
+            s.touch(i)
+            return
+        }
+    }
+}
+
+/// Adds to the answer being written. The full answer replaces it.
+priv fn Story.add_piece(mut s: Story, e: vitals.core.Event) {
+    let at = s.items.len()
+    if at == 0 || !(s.items[at - 1].kind is .Live) {
+        s.push(Item { kind: .Live, ts: e.ts, text: if s.cut { "… " } else { "" } })
+        s.cut = false
+    } else {
+        at -= 1
+    }
+    s.items[at].text.push(clean(e.text, true))
+    s.touch(at)
+}
+
+priv fn Story.end_live(mut s: Story) {
+    let n = s.items.len()
+    if n > 0 && s.items[n - 1].kind is .Live {
+        let _ = s.items.pop() ?? return
+        s.touch(n - 1)
+    }
+}
+
+priv fn Story.push(mut s: Story, move item: Item) {
+    s.touch(s.items.len())
+    s.items.push(move item)
+}
+
+priv fn Story.touch(mut s: Story, at: u64) { s.changed = std.num.min<u64>(s.changed, at) }
+
+/// Folds or unfolds what the person points at.
+pub fn Story.toggle(mut s: Story, at: u64) {
+    if at >= s.items.len() { return }
+    s.items[at].open = !s.items[at].open
+    if s.items[at].kind is .Fold { s.fold_steps(at) }
+    s.touch(at)
+}

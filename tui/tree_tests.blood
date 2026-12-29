@@ -1,0 +1,19 @@
+namespace vitals.tui
+
+fn agent(id: str, parent: str, state: str, created: u64) -> vitals.core.Agent {
+    vitals.core.Agent { id: id.clone(), name: id.clone(), dir: "/", parent: parent.clone(), state: state.clone(), created, updated: created, turns: 1 }
+}
+
+fn order(agents: Vec<vitals.core.Agent>) -> str {
+    std.text.join(["${r.depth}${agents[r.at].id}" for r in arrange(agents)], " ")
+}
+
+test "helpers follow their lead, and teams at work come first" {
+    let agents = [agent("old", "", "idle", 1), agent("lead", "", "idle", 2), agent("h1", "lead", "working", 3), agent("h2", "lead", "idle", 4), agent("new", "", "idle", 5)]
+    assert order(agents.to_vec()) == "0lead 1h1 1h2 0new 0old"
+}
+
+test "a circle or a missing lead loses nobody" {
+    let agents = [agent("a", "b", "idle", 1), agent("b", "a", "idle", 2), agent("c", "gone", "idle", 3), agent("d", "d", "idle", 4)]
+    assert arrange(agents.to_vec()).len() == 4
+}

@@ -1,0 +1,196 @@
+/// The frame of the app: the line on top, what needs the person, the body and the keys at the bottom. Only
+/// draws. Sizes are worked out once in `App.fit`, and the panes are in panes.blood.
+namespace vitals.tui
+
+/// A daemon that does not answer within this time has a problem worth explaining.
+const START_MS: u64 = 5000
+
+/// One of the keys shown at the bottom.
+pub struct Hint { pub key: str, pub code: u32, pub label: str }
+
+/// Takes the size of the screen and brings everything that depends on it up to date. Runs before every frame.
+pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
+    let was_wide = a.is_wide()
+    a.width = width
+    a.height = height
+    a.now = now
+    if a.is_wide() != was_wide {
+        if a.is_wide() { a.show_beside() } else if a.pane is .List { a.reader = Reader.none() }
+    }
+    // While a message is typed the timeline ends above it, so the question stays in sight.
+    let covered = if a.form is .Some(f) && f.goal is .Reply { .. } { form_height(f, height) } else { 0 }
+    if a.reader.is_open() { a.reader.measure(a.look, a.story_width() - 2, std.u64.saturating_sub(a.body_rows(), STORY_HEAD + covered)) }
+    let page = std.num.max<u64>(a.list_rows(), 1)
+    if !a.free_top {
+        let at = a.row_at()
+        if at < a.top { a.top = at }
+        if at >= a.top + page { a.top = at + 1 - page }
+    }
+    a.top = std.num.min<u64>(a.top, std.u64.saturating_sub(a.rows.len(), page))
+}
+
+pub fn App.body_rows(a: App) -> u64 {
+    let used = 2 + (if a.asking() is .Some(_) { 1 } else { 0 }) + (if a.trouble().is_empty() { 0 } else { 1 })
+    std.num.max<u64>(std.u64.saturating_sub(a.height, used), 1)
+}
+
+/// Rows for agents, below the names of the columns.
+pub fn App.list_rows(a: App) -> u64 { std.u64.saturating_sub(a.body_rows(), 1) }
+
+pub fn App.list_width(a: App) -> u64 { if a.is_wide() { std.num.clamp<u64>(a.width * 45 / 100, 56, 90) } else { a.width } }
+
+pub fn App.story_width(a: App) -> u64 { if a.is_wide() { a.width - a.list_width() - 1 } else { a.width } }
+
+pub fn App.draw(a: App, mut v: tui.View<Msg>) {
+    let t = v.theme()
+    if a.width < 40 || a.height < 10 {
+        v.text("Make this window bigger", .{ wrap: true })
+        return
+    }
+    v.col(width: .Fill, height: .Fill) { mut v =>
+        a.draw_top(mut v, t)
+        if a.asking() is .Some(id) { a.draw_asking(mut v, t, id) }
+        let trouble = a.trouble()
+        if !trouble.is_empty() { a.line(mut v, t, a.width, false, [Piece { text: " $trouble", ink: .Bad }]) }
+        v.col(width: .Fill, height: wide(a.body_rows()), clip: true) { mut v => a.draw_body(mut v, t) }
+        a.draw_bottom(mut v, t)
+    }
+    if a.form is .Some(f) { a.draw_form(mut v, t, f) }
+}
+
+priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    if a.accounts is .Some(list) { return a.draw_accounts(mut v, t, list) }
+    if !a.is_wide() {
+        return if a.pane is .Story && a.reader.is_open() { a.draw_story(mut v, t) } else { a.draw_list(mut v, t) }
+    }
+    v.row(width: .Fill, height: .Fill) { mut v =>
+        v.col(width: wide(a.list_width()), height: .Fill) { mut v => a.draw_list(mut v, t) }
+        v.divider(axis: .Vertical, foreground: t.border)
+        v.col(width: wide(a.story_width()), height: .Fill) { mut v => if a.reader.is_open() { a.draw_story(mut v, t) } }
+    }
+}
+
+/// How many agents are in which state.
+priv fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let (working, queued, failed): (u64, u64, u64) = (0, 0, 0)
+    for x in a.agents {
+        match x.state {
+            "working" => working += 1
+            "queued" => queued += 1
+            "failed" => failed += 1
+            _ => {}
+        }
+    }
+    let parts: Vec<Piece> = [Piece { text: " Vitals  ", ink: .Strong }]
+    if working > 0 { parts.push(Piece { text: "${a.look.working} $working working  ", ink: .Live }) }
+    if queued > 0 { parts.push(Piece { text: "${a.look.queued} $queued waiting for a free slot  ", ink: .Soft }) }
+    if failed > 0 { parts.push(Piece { text: "${a.look.failed} $failed failed  ", ink: .Bad }) }
+    parts.push(Piece { text: plural(a.agents.len(), "agent"), ink: .Soft })
+    a.line(mut v, t, a.width, false, parts)
+}
+
+/// The one loud line of the app.
+priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str) {
+    let i = a.find(id) ?? return
+    let others: u64 = 0
+    for x in a.agents { if x.state == "needs_you" && x.id != id { others += 1 } }
+    let more = if others > 0 { "  (and $others more)" } else { "" }
+    let key = "$more  press ${std.text.from_scalar(a.look.keys.answer)} to answer "
+    let text = " ${a.look.needs_you} ${a.name_of(id)} asks: ${first_words(clean(a.agents[i].doing, false), a.width)}"
+    a.line(mut v, t, a.width, false, [Piece { text: "${pad(text, std.u64.saturating_sub(a.width, key.str_width()))}$key", ink: .Need }])
+    v.on_click(Msg.Click { on: .Asking })
+}
+
+/// What is wrong with the connection, or nothing.
+pub fn App.trouble(a: App) -> str {
+    let key = std.text.from_scalar(a.look.keys.start_again)
+    let long = since(a.link_since, a.now) > START_MS
+    match a.link {
+        .Online => ""
+        .Connecting => "Connecting..."
+        .Starting => if long { "Vitals does not start. Press $key to try again, or run \"vitals serve\" to see why" } else { "Starting Vitals..." }
+        .Lost => if long { "Vitals is not running, so this is old news. Press $key to start it" } else { "Connection lost. Connecting again..." }
+        .Foreign => "Port ${a.port} belongs to a Vitals with another data folder. Use --port to choose another"
+    }
+}
+
+priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    if a.confirm is .Some(c) {
+        let text = match c {
+            .Stop { id } => "Stop ${a.name_of(id)}?"
+            .Delete { id } => "Delete ${a.name_of(id)} and its history?"
+            .DeleteAccount { id } => "Remove the account $id?"
+        }
+        return a.line(mut v, t, a.width, false, [Piece { text: pad(" $text  y yes, any other key no", a.width), ink: .Need }])
+    }
+    if !a.note.is_empty() {
+        return a.line(mut v, t, a.width, false, [Piece { text: " ${ui.tokens.fit(a.note, a.width - 2, .Right)}", ink: if a.note_is_bad { .Bad } else { .Strong } }])
+    }
+    v.row(width: .Fill, height: .fixed(1), gap: 2, padding: .x(1)) { mut v =>
+        let left = a.width - 1
+        for h in a.hints() {
+            let needs = h.key.str_width() + h.label.str_width() + 3
+            if needs > left { break }
+            left -= needs
+            v.rich(width: .Hug, height: .fixed(1)) { mut v =>
+                v.span(h.key, a.look.pen(.Mark, t))
+                v.span(" ${h.label}", a.look.pen(.Soft, t))
+            }
+            if h.code != 0 { v.on_click(Msg.Click { on: .Key { code: h.code } }) }
+        }
+    }
+}
+
+/// The keys that do something right now, most useful first.
+pub fn App.hints(a: App) -> Vec<Hint> {
+    let k = a.look.keys
+    let out: Vec<Hint> = []
+    if a.form is .Some(f) {
+        out.push(hint("Enter", terminal.KEY_ENTER, f.submit))
+        if f.fields.len() > 1 { out.push(hint("Tab", terminal.KEY_TAB, "next field")) }
+        if f.fields.get_view(f.at) is .Some(x) {
+            if x.kind is .Text { rows } && rows > 1 { out.push(hint("Alt+Enter", 0, "new line")) }
+            if x.kind is .Choice { .. } { out.push(hint("Space", ' ', "change")) }
+        }
+        out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
+        return out
+    }
+    if a.accounts is .Some(list) {
+        out.push(letter(k.new, "add"))
+        if !list.is_empty() {
+            out.push(letter(k.change, "change"))
+            out.push(letter(k.switch, "on or off"))
+            if list.get_view(a.account_at) is .Some(x) && (x.state is "login" | "limit" | "error") { out.push(letter(k.fixed, "it is fixed")) }
+            out.push(letter(k.earlier, "use earlier"))
+            out.push(letter(k.later, "use later"))
+            out.push(letter(k.delete, "remove"))
+        }
+        out.push(hint("Esc", terminal.KEY_ESCAPE, "back"))
+        return out
+    }
+    let reading = a.pane is .Story
+    if reading { out.push(hint("Esc", terminal.KEY_ESCAPE, "back")) }
+    if a.find(a.cursor) is .Some(i) {
+        if reading { if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) } } else { out.push(hint("Enter", terminal.KEY_ENTER, "open")) }
+        out.push(letter(k.reply, if a.agents[i].state == "needs_you" { "answer" } else { "message" }))
+        if a.agents[i].is_busy() { out.push(letter(k.stop, "stop")) } else { out.push(letter(k.delete, "delete")) }
+    }
+    out.push(letter(k.new, "new agent"))
+    out.push(letter(k.accounts, "accounts"))
+    out.push(letter(k.quit, "quit"))
+    out
+}
+
+priv fn hint(key: str, code: u32, label: str) -> Hint { Hint { key: key.clone(), code, label: label.clone() } }
+
+priv fn letter(code: u32, label: str) -> Hint { hint(std.text.from_scalar(code), code, label) }
+
+pub fn wide(n: u64) -> tui.Sizing { .Fixed { cells: std.num.min<u64>(n, 65535).to_u16() } }
+
+/// One line of `width` cells. `lit` marks the line the cursor is on.
+pub fn App.line(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, lit: bool, parts: Vec<Piece>) {
+    let ground = if lit { t.selected } else { ui.tokens.PackedColor.default() }
+    v.rich(width: wide(width), height: .fixed(1), background: ground) { mut v =>
+        for p in parts { v.span(p.text, a.look.pen(p.ink, t)) }
+    }
+}

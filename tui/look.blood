@@ -1,0 +1,93 @@
+/// Every colour, sign and key of the terminal app in one place, so a settings file can replace them later.
+/// `Look.pen` turns a role into what the terminal can show. The rest of the app only names roles.
+namespace vitals.tui
+
+/// What a piece of text means. Never a colour directly.
+@derive(Copy, std.Eq, std.Show)
+pub enum Ink { Text, Soft, Strong, Live, Bad, Need, Mark }
+
+pub struct Look {
+    /// Colours as 0xRRGGBB. 0 follows the terminal's light or dark ground.
+    pub live: u32 = 0
+    pub bad: u32 = 0
+    pub soft: u32 = 0
+    pub mark: u32 = 0
+    /// Ground and text of everything that needs the person: the one loud colour.
+    pub need: u32 = 0xFFD60A
+    pub need_text: u32 = 0x1C1800
+    /// Signs for each state. A state never shows by colour alone.
+    pub working: str = "●"
+    pub queued: str = "○"
+    pub needs_you: str = "?"
+    pub failed: str = "✕"
+    pub stopped: str = "■"
+    pub finished: str = "✓"
+    pub cursor: str = "▌"
+    pub keys: Keys = Keys {}
+}
+
+/// One letter each. Arrows, Enter, Esc, Tab, Page Up and Page Down are fixed.
+@derive(Copy)
+pub struct Keys {
+    pub new: u32 = 'n'
+    pub answer: u32 = 'a'
+    pub reply: u32 = 'r'
+    pub stop: u32 = 's'
+    pub delete: u32 = 'x'
+    pub accounts: u32 = 'c'
+    pub quit: u32 = 'q'
+    /// On the accounts screen.
+    pub change: u32 = 'e'
+    pub switch: u32 = 'o'
+    pub fixed: u32 = 'f'
+    pub earlier: u32 = '-'
+    pub later: u32 = '+'
+    /// Shown while the daemon is gone.
+    pub start_again: u32 = 'S'
+}
+
+pub fn Look.sign(l: Look, state: str) -> str {
+    match state {
+        "working" => l.working.clone()
+        "queued" => l.queued.clone()
+        "needs_you" => l.needs_you.clone()
+        "failed" => l.failed.clone()
+        "stopped" => l.stopped.clone()
+        _ => l.finished.clone()
+    }
+}
+
+pub fn ink_of(state: str) -> Ink {
+    match state {
+        "working" => .Live
+        "failed" => .Bad
+        "needs_you" => .Need
+        _ => .Soft
+    }
+}
+
+/// The style for a role. Without colour the terminal's bold, dim and reverse take over.
+pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
+    let plain = t.depth is .Mono
+    match ink {
+        .Text => tui.Style.from_pen(t.text)
+        .Strong => tui.Style { bold: true, ..tui.Style.from_pen(t.text) }
+        .Soft => tinted(t.quiet, l.soft, plain)
+        .Live => tinted(t.ok, l.live, plain)
+        .Bad => tinted(t.danger, l.bad, plain)
+        .Mark => tinted(t.accent, l.mark, plain)
+        .Need => if plain { tui.Style { reverse: true, bold: true } } else {
+            tui.Style { foreground: rgb(l.need_text), background: rgb(l.need), bold: true }
+        }
+    }
+}
+
+priv fn tinted(pen: tui.InkPen, own: u32, plain: bool) -> tui.Style {
+    let style = tui.Style.from_pen(pen)
+    if own != 0 && !plain { style.foreground = rgb(own) }
+    style
+}
+
+priv fn rgb(c: u32) -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.rgb((c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8())
+}

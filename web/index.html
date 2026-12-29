@@ -1,1 +1,137 @@
-<!doctype html><meta charset="utf-8"><title>Vitals</title><link rel="stylesheet" href="/app.css"><main id="app">Vitals is running.</main><script src="/app.js"></script>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Vitals</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23171a18'/%3E%3Cpath d='M4 17h6l3-8 6 15 3-7h6' fill='none' stroke='%23ffd60a' stroke-width='3' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body data-view="home">
+
+<header id="top">
+  <a class="brand" href="#">Vitals</a>
+  <div id="counts" role="group" aria-label="Show only agents that are"></div>
+  <nav>
+    <button id="alerts" class="quiet" type="button" hidden>Turn on alerts</button>
+    <a id="to-latest" class="button quiet" href="#latest">Latest</a>
+    <a class="button quiet" href="#accounts">Accounts</a>
+    <button id="start" class="primary" type="button" title="Shortcut: n">New agent</button>
+  </nav>
+</header>
+
+<p id="trouble" role="alert" hidden></p>
+<section id="needs" aria-label="Questions for you" hidden></section>
+
+<main>
+  <section id="list" aria-label="Agents">
+    <div class="heads" aria-hidden="true"><span></span><span>Agent</span><span>Time</span><span>Steps</span><span>Tokens</span></div>
+    <div id="running"><h2>Running</h2><ul></ul></div>
+    <div id="resting"><h2>Not running</h2><ul></ul></div>
+    <div id="none" class="empty" hidden>
+      <h2>No agents yet</h2>
+      <p>Give an agent a task. This page then shows every step it takes, in plain words, and asks you when it needs a decision.</p>
+      <button class="primary" type="button" data-start>Start the first agent</button>
+    </div>
+    <p id="totals"></p>
+    <p class="keys">Keys: <kbd>n</kbd> new agent, <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>Enter</kbd> open, <kbd>r</kbd> reply, <kbd>Esc</kbd> back</p>
+  </section>
+
+  <section id="side" aria-label="Details">
+    <div id="latest" class="pane">
+      <h1>Latest</h1>
+      <p class="hint">What your agents finished, asked or got stuck on. Choose an agent to see its steps.</p>
+      <ol id="feed"></ol>
+    </div>
+
+    <article id="agent" class="pane" hidden>
+      <header>
+        <a class="back" href="#">All agents</a>
+        <div class="title">
+          <h1 id="a-name" tabindex="-1"></h1>
+          <button id="a-stop" type="button">Stop</button>
+          <button id="a-delete" class="quiet" type="button">Delete</button>
+        </div>
+        <p id="a-now" class="now"></p>
+        <p id="a-team"></p>
+        <dl id="a-numbers"></dl>
+        <details id="a-more"><summary>More about this agent</summary><dl></dl></details>
+      </header>
+      <div id="scroll" tabindex="0" aria-label="Timeline">
+        <button id="earlier" class="quiet" type="button" hidden>Show earlier steps</button>
+        <ol id="timeline"></ol>
+      </div>
+      <button id="newest" type="button" hidden>Go to the newest</button>
+      <form id="reply">
+        <label for="reply-text" id="reply-label">Send a follow-up</label>
+        <textarea id="reply-text" rows="2" required></textarea>
+        <button class="primary">Send</button>
+        <p class="problem" role="alert"></p>
+      </form>
+    </article>
+
+    <div id="accounts" class="pane" hidden>
+      <a class="back" href="#">All agents</a>
+      <div class="title"><h1 tabindex="-1">Accounts</h1><button id="add-account" type="button">Add account</button></div>
+      <p class="hint">Work goes to the first account that is ready. When one reaches its limit or loses its login, the next one carries on with the same task.</p>
+      <p id="accounts-problem" class="problem" role="alert"></p>
+      <ol id="account-list"></ol>
+    </div>
+  </section>
+</main>
+
+<dialog id="new-agent" aria-labelledby="new-title">
+  <form>
+    <h2 id="new-title">New agent</h2>
+    <label>What should it do?
+      <textarea name="prompt" rows="6" required placeholder="Say what you want, what to leave alone, and how to check that it worked."></textarea>
+    </label>
+    <label>Folder it works in
+      <input name="dir" required list="folders" autocomplete="off" spellcheck="false" placeholder="/Users/you/project">
+    </label>
+    <datalist id="folders"></datalist>
+    <label class="check"><input type="checkbox" name="own_copy">
+      <span>Give it its own copy of the project <small>Its changes stay on a separate Git branch, so agents cannot overwrite each other.</small></span>
+    </label>
+    <details><summary>More choices</summary>
+      <label>Name <input name="name" autocomplete="off" placeholder="Made from the task if left empty"></label>
+      <label>Model <input name="model" autocomplete="off" spellcheck="false" list="models" placeholder="The account's usual model"></label>
+      <datalist id="models"><option value="opus"><option value="sonnet"><option value="haiku"></datalist>
+      <label>How hard it thinks
+        <select name="effort"><option value="">Usual</option><option value="low">Low, fastest</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Very high</option><option value="max">Highest, slowest</option></select>
+      </label>
+    </details>
+    <p class="problem" role="alert"></p>
+    <div class="actions"><button type="button" class="quiet" data-close>Cancel</button><button class="primary">Start agent</button></div>
+  </form>
+</dialog>
+
+<dialog id="edit-account" aria-labelledby="account-title">
+  <form>
+    <h2 id="account-title">Add account</h2>
+    <fieldset id="kinds"><legend>How it connects</legend>
+      <label class="check"><input type="radio" name="kind" value="claude" checked><span>Claude Code login <small>Uses the Claude plan you already pay for.</small></span></label>
+      <label class="check"><input type="radio" name="kind" value="api"><span>API key <small>Billed by use, from Anthropic or any compatible service.</small></span></label>
+    </fieldset>
+    <label>Name <input name="label" required autocomplete="off" placeholder="Work, or Personal"></label>
+    <div data-kind="claude">
+      <label>Claude Code folder
+        <input name="config_dir" autocomplete="off" spellcheck="false" placeholder="Leave empty for your normal login">
+        <small>A second login needs a folder of its own, for example /Users/you/.claude-work</small>
+      </label>
+    </div>
+    <div data-kind="api">
+      <label>Type <select name="api"><option value="anthropic">Anthropic</option><option value="openai">OpenAI or compatible</option></select></label>
+      <label>Model <input name="model" autocomplete="off" spellcheck="false" placeholder="Exact model name"></label>
+      <label>Key <input name="secret" type="password" autocomplete="off"><small id="key-note"></small></label>
+      <label>Address <input name="base_url" autocomplete="off" spellcheck="false" placeholder="Leave empty for the usual address"></label>
+    </div>
+    <p class="problem" role="alert"></p>
+    <div class="actions"><button type="button" class="quiet" data-close>Cancel</button><button class="primary">Save account</button></div>
+  </form>
+</dialog>
+
+</body>
+</html>

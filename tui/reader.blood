@@ -1,0 +1,131 @@
+/// Where the person is in the open agent's timeline: how tall every item is, what is on the screen, and what the
+/// keys point at. Only items that changed are measured again, so long histories stay cheap.
+namespace vitals.tui
+
+pub struct Reader {
+    pub story: Story
+    pub heights: tui.VList
+    /// Lines that fit on the screen.
+    pub page: i64 = 1
+    /// The item Enter unfolds.
+    pub picked: Option<u64> = .None
+    /// Asked for events and still waiting.
+    pub loading: bool = false
+    /// Something was missed since, so ask again.
+    pub behind: bool = false
+    priv width: u64 = 0
+    /// Lines below the top of the screen before older events were added, to stay at the same place.
+    priv keep: Option<i64> = .None
+}
+
+/// More items than this are let go while the person follows the newest ones. They can be loaded again.
+const MANY: u64 = 1500
+
+pub fn Reader.none() -> Reader { Reader { story: Story.new("", 0), heights: tui.VList.new(64) } }
+
+/// Points at agent `id`, starting `LOAD` events before `last`.
+pub fn Reader.open(id: str, last: u64) -> Reader {
+    let r = Reader { story: Story.new(id, std.u64.saturating_sub(last, LOAD)), heights: tui.VList.new(256) }
+    r.heights.set_follow_tail(true, 1)
+    r
+}
+
+pub fn Reader.is_open(r: Reader) -> bool { !r.story.id.is_empty() }
+
+/// Brings the heights up to date. Must run before anything is drawn or moved.
+pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
+    if width != r.width {
+        r.width = width
+        r.story.changed = 0
+    }
+    let follow = r.heights.is_following_tail()
+    r.page = std.num.max<u64>(page, 1).to_i64()
+    let n = r.story.items.len()
+    r.heights.truncate(n)
+    for i in std.num.min<u64>(r.story.changed, n)..n {
+        let h = lines_of(r.story.items[i], "", look, width, 0).len().to_i64()
+        let _ = if i < r.heights.len() { r.heights.set_height(i, h) } else { r.heights.push(h) }
+    }
+    r.story.changed = n
+    if r.keep is .Some(below) && r.story.loaded {
+        r.heights.scroll_to(r.heights.total_rows() - below, r.page)
+        r.keep = .None
+    } else if follow {
+        r.heights.set_follow_tail(true, r.page)
+    }
+    if r.picked is .Some(i) && !r.can_pick(i) { r.picked = .None }
+}
+
+/// Whether Enter does something on item `i`.
+pub fn Reader.can_pick(r: Reader, i: u64) -> bool {
+    if i >= r.story.items.len() || r.heights.height(i) == 0 { return false }
+    r.story.items[i].kind is .Step | .Think | .Fold | .Asked | .Wrote
+}
+
+/// The line the person sees for item `i`: its first one that is not blank.
+priv fn Reader.title_of(r: Reader, i: u64) -> i64 {
+    r.heights.top(i) + if r.story.items[i].kind is .Asked | .Wrote { 1 } else { 0 }
+}
+
+priv fn Reader.sees(r: Reader, line: i64) -> bool {
+    let top = r.heights.visible_range(r.page, 0).offset_y
+    line >= top && line < top + r.page
+}
+
+/// One step up or down: to the next item that can be unfolded when it is on the screen, otherwise by a line.
+pub fn Reader.step(mut r: Reader, down: bool) {
+    let next = r.next_pick(down)
+    if next is .Some(i) && r.sees(r.title_of(i)) {
+        r.picked = next
+        // Keeps a line of what comes next in sight.
+        if down && !r.sees(r.title_of(i) + 1) { r.heights.scroll_by(1, r.page) }
+        return
+    }
+    r.scroll(if down { 1 } else { -1 })
+}
+
+priv fn Reader.next_pick(r: Reader, down: bool) -> Option<u64> {
+    let range = r.heights.visible_range(r.page, 0)
+    let seen: Option<u64> = if r.picked is .Some(i) && r.sees(r.title_of(i)) { .Some(i) } else { .None }
+    if down {
+        for i in (if seen is .Some(i) { i + 1 } else { range.first })..range.end { if r.can_pick(i) && r.sees(r.title_of(i)) { return .Some(i) } }
+        return .None
+    }
+    loop (i: u64 = seen ?? range.end) {
+        if i <= range.first { break .None }
+        if r.can_pick(i - 1) && r.sees(r.title_of(i - 1)) { break .Some(i - 1) }
+        continue(i - 1)
+    }
+}
+
+/// Moves the text by `lines`.
+pub fn Reader.scroll(mut r: Reader, lines: i64) { r.heights.scroll_by(lines, r.page) }
+
+pub fn Reader.to_start(mut r: Reader) { r.heights.scroll_to(0, r.page) }
+
+pub fn Reader.to_end(mut r: Reader) {
+    r.heights.set_follow_tail(true, r.page)
+    r.picked = .None
+}
+
+pub fn Reader.at_start(r: Reader) -> bool { r.heights.visible_range(r.page, 0).offset_y == 0 }
+
+/// Unfolds or folds the picked item.
+pub fn Reader.toggle(mut r: Reader) {
+    if r.picked is .Some(i) {
+        r.heights.set_follow_tail(false, r.page)
+        r.story.toggle(i)
+    }
+}
+
+/// Starts over `LOAD` events earlier. `false` when there is nothing earlier.
+pub fn Reader.earlier(mut r: Reader) -> bool {
+    if r.loading || !r.story.loaded || r.story.from == 0 { return false }
+    r.keep = .Some(r.heights.total_rows() - r.heights.visible_range(r.page, 0).offset_y)
+    r.story = Story.new(r.story.id, std.u64.saturating_sub(r.story.from, LOAD))
+    r.picked = .None
+    true
+}
+
+/// Whether so much piled up that starting over at the newest events saves memory.
+pub fn Reader.is_heavy(r: Reader) -> bool { r.story.items.len() > MANY && r.heights.is_following_tail() && r.picked is .None }
