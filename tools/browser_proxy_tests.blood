@@ -43,6 +43,12 @@ test "the proxy passes allowed requests on and refuses the rest" {
             let plain = ask(mut proxy, "GET http://$at/list HTTP/1.1\r\nHost: $at\r\nProxy-Connection: keep-alive\r\n\r\nGET http://$other/secret HTTP/1.1\r\n\r\n", "")?
             assert plain.starts_with("HTTP/1.0 200") && plain.contains("Blue kettle") && !plain.contains("PRIVATE DATA")
 
+            // A later one, on a line the server left open, closes it so that Chrome asks again.
+            let began = std.sys.Clock.now()
+            let lingering = ask(mut proxy, "GET http://$at/linger HTTP/1.1\r\nHost: $at\r\n\r\n", "GET http://$at/list HTTP/1.1\r\n\r\n")?
+            assert lingering.contains("lingering") && !lingering.contains("Blue kettle")
+            assert std.sys.Clock.now() - began < 3_000_000_000
+
             let tunnel = ask(mut proxy, "CONNECT $at HTTP/1.1\r\nHost: $at\r\n\r\n", "GET /list HTTP/1.1\r\nHost: $at\r\n\r\n")?
             assert tunnel.starts_with("HTTP/1.1 200 Connection Established\r\n\r\nHTTP/1.0 200") && tunnel.contains("Red pot")
 

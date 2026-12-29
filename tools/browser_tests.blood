@@ -30,6 +30,7 @@ test "browser tools refuse private addresses and say when Chrome is missing" {
     }
 }
 
+@timeout(secs: 180)
 test "browser reads scripted pages, cannot reach private servers and leaves nothing behind" {
     provide { std.sys.Host } {
         if std.sys.Env.var("VITALS_BROWSER_TESTS") is .None { std.test.skip("starts Chrome: set VITALS_BROWSER_TESTS=1") }
@@ -48,6 +49,9 @@ test "browser reads scripted pages, cannot reach private servers and leaves noth
             assert !sneaky.text.contains("PRIVATE DATA")
             expect(sneaky, true, "Refused: 127.0.0.1 is on this computer")
             expect(get(server, "/hits"), true, "hits=0")
+            let moves = browse("open_page", "$base/moves", folder.path())
+            expect(moves, true, "Chrome did not finish running this page")
+            expect(moves, true, "before the move")
             // A script from a second server that may not be visited does not load.
             assert !browse("open_page", "$base/cross", folder.path()).text.contains("loaded from another host")
 
