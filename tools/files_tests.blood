@@ -1,7 +1,7 @@
 namespace vitals.tools
 
 /// Runs one file tool and returns its text, led by "BAD " when it went wrong.
-priv fn call(dir: str, name: str, input: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn file_tool(dir: str, name: str, input: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let .Some(out) = run_files(name, input, dir) else { return "not a file tool" }
     if out.ok { out.text.clone() } else { "BAD ${out.text}" }
 }
@@ -11,21 +11,21 @@ test "a file is created, read in parts, edited once and searched" {
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
         let dir = tmp.path()
-        assert call(dir, "write_file", r#"{"file_path":"notes/a.txt","content":"one\ntwo\ntwo\nthree"}"#) == "Created notes/a.txt"
-        assert call(dir, "read_file", r#"{"file_path":"notes/a.txt"}"#) == "one\ntwo\ntwo\nthree\n"
-        assert call(dir, "read_file", r#"{"file_path":"notes/a.txt","offset":2,"limit":1}"#).starts_with("two\n[lines 2 to 2 of 4.")
-        assert call(dir, "read_file", r#"{"file_path":"notes/a.txt","offset":9}"#).contains("only 4 lines")
+        assert file_tool(dir, "write_file", r#"{"file_path":"notes/a.txt","content":"one\ntwo\ntwo\nthree"}"#) == "Created notes/a.txt"
+        assert file_tool(dir, "read_file", r#"{"file_path":"notes/a.txt"}"#) == "one\ntwo\ntwo\nthree\n"
+        assert file_tool(dir, "read_file", r#"{"file_path":"notes/a.txt","offset":2,"limit":1}"#).starts_with("two\n[lines 2 to 2 of 4.")
+        assert file_tool(dir, "read_file", r#"{"file_path":"notes/a.txt","offset":9}"#).contains("only 4 lines")
 
-        assert call(dir, "edit_file", r#"{"file_path":"notes/a.txt","old_string":"two","new_string":"2"}"#).contains("more than once")
-        assert call(dir, "edit_file", r#"{"file_path":"notes/a.txt","old_string":"four","new_string":"4"}"#).contains("is not in")
-        assert call(dir, "edit_file", r#"{"file_path":"notes/a.txt","old_string":"","new_string":"4"}"#).contains("empty")
-        assert call(dir, "edit_file", r#"{"file_path":"notes/a.txt","old_string":"two\nthree","new_string":"3"}"#) == "Edited notes/a.txt"
+        assert file_tool(dir, "edit_file", r#"{"file_path":"notes/a.txt","old_string":"two","new_string":"2"}"#).contains("more than once")
+        assert file_tool(dir, "edit_file", r#"{"file_path":"notes/a.txt","old_string":"four","new_string":"4"}"#).contains("is not in")
+        assert file_tool(dir, "edit_file", r#"{"file_path":"notes/a.txt","old_string":"","new_string":"4"}"#).contains("empty")
+        assert file_tool(dir, "edit_file", r#"{"file_path":"notes/a.txt","old_string":"two\nthree","new_string":"3"}"#) == "Edited notes/a.txt"
         assert std.sys.Fs.read_text("$dir/notes/a.txt")? == "one\ntwo\n3"
 
-        assert call(dir, "search_files", r#"{"pattern":"^t"}"#) == "./notes/a.txt:2:two\n"
-        assert call(dir, "search_files", r#"{"pattern":"^t","glob":"*.py"}"#) == "Nothing matches"
-        assert call(dir, "search_files", r#"{"pattern":"one","path":"notes"}"#) == "./notes/a.txt:1:one\n"
-        assert call(dir, "search_files", r#"{"pattern":"("}"#).starts_with("BAD ")
+        assert file_tool(dir, "search_files", r#"{"pattern":"^t"}"#) == "./notes/a.txt:2:two\n"
+        assert file_tool(dir, "search_files", r#"{"pattern":"^t","glob":"*.py"}"#) == "Nothing matches"
+        assert file_tool(dir, "search_files", r#"{"pattern":"one","path":"notes"}"#) == "./notes/a.txt:1:one\n"
+        assert file_tool(dir, "search_files", r#"{"pattern":"("}"#).starts_with("BAD ")
     }
 }
 
@@ -41,12 +41,12 @@ test "nothing outside the folder is reachable, also not through links" {
         std.sys.Fs.symlink(base, "$dir/up")?
         std.sys.Fs.symlink("$base/not-there-yet", "$dir/dangling")?
         for path in ["../secret", "$base/secret", "link", "up/secret", "dangling", "../work2/x", "/etc/hosts"] {
-            assert call(dir, "read_file", "{\"file_path\":\"$path\"}").contains("outside your folder")
-            assert call(dir, "write_file", "{\"file_path\":\"$path\",\"content\":\"x\"}").contains("outside your folder")
-            assert call(dir, "edit_file", "{\"file_path\":\"$path\",\"old_string\":\"private\",\"new_string\":\"x\"}").contains("outside your folder")
-            assert call(dir, "search_files", "{\"path\":\"$path\",\"pattern\":\"private\"}").contains("outside your folder")
+            assert file_tool(dir, "read_file", "{\"file_path\":\"$path\"}").contains("outside your folder")
+            assert file_tool(dir, "write_file", "{\"file_path\":\"$path\",\"content\":\"x\"}").contains("outside your folder")
+            assert file_tool(dir, "edit_file", "{\"file_path\":\"$path\",\"old_string\":\"private\",\"new_string\":\"x\"}").contains("outside your folder")
+            assert file_tool(dir, "search_files", "{\"path\":\"$path\",\"pattern\":\"private\"}").contains("outside your folder")
         }
-        assert call(dir, "search_files", r#"{"pattern":"private"}"#) == "Nothing matches"
+        assert file_tool(dir, "search_files", r#"{"pattern":"private"}"#) == "Nothing matches"
         assert std.sys.Fs.read_text("$base/secret")? == "private"
         assert !std.sys.Fs.exists("$base/not-there-yet")?
     }
@@ -59,14 +59,14 @@ test "replacing a file keeps it executable, and odd files are explained" {
         let dir = tmp.path()
         let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$dir/run.sh"), .CreateNew, 493)?
         std.sys.Fs.close(move fd)?
-        assert call(dir, "write_file", r#"{"file_path":"run.sh","content":"echo hi"}"#) == "Replaced run.sh"
+        assert file_tool(dir, "write_file", r#"{"file_path":"run.sh","content":"echo hi"}"#) == "Replaced run.sh"
         assert std.sys.Fs.stat("$dir/run.sh")?.mode & 511 == 493
         std.sys.Fs.write("$dir/data.bin", [255, 254, 0])?
-        assert call(dir, "read_file", r#"{"file_path":"data.bin"}"#) == "BAD data.bin is not a text file"
-        assert call(dir, "read_file", r#"{"file_path":"none.txt"}"#).starts_with("BAD ")
-        assert call(dir, "read_file", r#"{"file_path":"."}"#).starts_with("BAD ")
-        assert call(dir, "read_file", r#"{"path":"run.sh"}"#).contains("does not fit this tool")
-        assert call(dir, "other", "{}") == "not a file tool"
+        assert file_tool(dir, "read_file", r#"{"file_path":"data.bin"}"#) == "BAD data.bin is not a text file"
+        assert file_tool(dir, "read_file", r#"{"file_path":"none.txt"}"#).starts_with("BAD ")
+        assert file_tool(dir, "read_file", r#"{"file_path":"."}"#).starts_with("BAD ")
+        assert file_tool(dir, "read_file", r#"{"path":"run.sh"}"#).contains("does not fit this tool")
+        assert file_tool(dir, "other", "{}") == "not a file tool"
     }
 }
 
@@ -78,7 +78,7 @@ test "one enormous line does not flood the answer" {
         let line = ""
         for _ in 0..30_000 { line.push("needle ") }
         std.sys.write_text("$dir/min.js", line)?
-        assert call(dir, "read_file", r#"{"file_path":"min.js"}"#).len() < 51_000
-        assert call(dir, "search_files", r#"{"pattern":"needle"}"#).len() < 31_000
+        assert file_tool(dir, "read_file", r#"{"file_path":"min.js"}"#).len() < 51_000
+        assert file_tool(dir, "search_files", r#"{"pattern":"needle"}"#).len() < 31_000
     }
 }
