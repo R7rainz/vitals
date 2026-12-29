@@ -63,7 +63,7 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
     if a.form is .Some(f) { a.draw_form(mut v, t, f) }
     if a.picker is .Some(p) { a.draw_picker(mut v, t, p) }
     if a.typing is .Some(q) { a.draw_typing(mut v, t, q) }
-    if a.confirm is .Some(.Undo { id, why, .. }) && !why.is_empty() { a.draw_unsure(mut v, t, "Undo the changes of ${a.name_of(id)}?", why) }
+    a.draw_question(mut v, t)
     if a.help { a.draw_help(mut v, t) }
 }
 
@@ -139,6 +139,8 @@ priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             .Stop { id } => "Stop ${a.name_of(id)}?"
             .Delete { id } => "Delete ${a.name_of(id)} and its history?"
             .DeleteAccount { id } => "Remove the account $id?"
+            .Review { id } => "Start a second agent that reviews the changes of ${a.name_of(id)}?"
+            .Check { command, project, .. } => if command.is_empty() { "Work in $project is no longer checked. Save that?" } else { "Save this command?" }
             .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
         }
         return a.line(mut v, t, a.width, false, [Piece { text: pad(" $text  y yes, any other key no", a.width), ink: .Need }])

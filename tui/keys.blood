@@ -43,7 +43,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     if a.confirm is .Some(c) {
         let sure = c.clone()
         a.confirm = .None
-        if code == 'y' || code == 'Y' { a.calls.push(call_for(sure)) }
+        if code == 'y' || code == 'Y' {
+            a.calls.push(call_for(sure))
+            if a.form is .Some(f) { a.form = .Some(Form { sent: true, problem: "", ..f.clone() }) }
+        }
         return .Redraw
     }
     if a.help {
@@ -113,6 +116,8 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.delete => a.delete()
         c if c == k.go_on => a.go_on()
         c if c == k.undo => a.undo()
+        c if c == k.review => a.review()
+        c if c == k.check => if !a.cursor.is_empty() { a.calls.push(.Check { id: a.cursor.clone() }) }
         c if c == k.go_on_all => if a.cut_count() > 0 { a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
         c if c == k.accounts => {
             a.accounts = .Some([])
@@ -129,6 +134,8 @@ priv fn call_for(c: Confirm) -> Call {
         .Stop { id } => .Stop { id: id.clone() }
         .Delete { id } => .Delete { id: id.clone() }
         .DeleteAccount { id } => .DeleteAccount { id: id.clone() }
+        .Review { id } => .Review { id: id.clone() }
+        .Check { id, command, .. } => .SetCheck { id: id.clone(), command: command.clone() }
         // Sure only when the warning was on the screen.
         .Undo { id, seq, why, .. } => .Undo { id: id.clone(), seq, sure: !why.is_empty() }
     }
@@ -330,20 +337,6 @@ priv fn App.go_on(mut a: App) {
     if a.agents[i].cut_off { a.calls.push(.GoOn { id: a.cursor.clone() }) } else { a.say("${a.name_of(a.cursor)} was not cut off", false) }
 }
 
-/// Asks before taking back the picked change, or the newest one.
-priv fn App.undo(mut a: App) {
-    if a.cursor.is_empty() { return }
-    if a.reader.story.id != a.cursor || !a.reader.story.loaded {
-        a.start_reading()
-        return a.say("Press ${key_name(a.look.keys.undo)} again to undo its last change", false)
-    }
-    let at = a.reader.change() ?? return a.say("There are no changed files to undo here", false)
-    a.pane = .Story
-    a.reader.picked = .Some(at)
-    let i = a.reader.story.items[at]
-    a.confirm = .Some(.Undo { id: a.cursor.clone(), seq: i.seq, what: i.text.clone(), why: "" })
-}
-
 priv fn App.new_agent(a: App) -> Form {
     Form {
         goal: .NewAgent, title: "New agent", submit: "start",
@@ -364,7 +357,7 @@ priv fn App.after_form(mut a: App, act: FormAct) {
         .Stay => {}
         .Close => a.form = .None
         .Changed { .. } => if f.goal is .Account { id } { a.form = .Some(account_form(id, f)) }
-        .Submit => {
+        .Submit => if f.goal is .Check { .. } { a.confirm_check(f) } else {
             let sent = f.clone()
             match a.call_of(f) {
                 .Ok(call) => {
@@ -384,7 +377,7 @@ priv fn App.keep_draft(mut a: App, f: Form) {
     match f.goal {
         .Reply { id } => a.set_draft(id, f.value("text"))
         .NewAgent => a.set_draft("", f.value("prompt"))
-        .Account { .. } => {}
+        .Account { .. } | .Check { .. } => {}
     }
 }
 
@@ -410,5 +403,7 @@ priv fn App.call_of(a: App, f: Form) -> Result<Call, str> {
             .Ok(.Create { body: std.json.encode(NewAgent { name, dir, prompt, own_copy: f.value("own_copy") != "the folder itself" }) })
         }
         .Account { id } => account_call(id, f, a.accounts ?? [])
+        // Goes through `confirm_check`.
+        .Check { .. } => .Err("")
     }
 }

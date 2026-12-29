@@ -208,3 +208,31 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     press(mut app, "yes")
     assert app.calls.len() == 2 && app.form is .Some(f) && f.value("text") == "yes"
 }
+
+test "a check is saved only after the whole command and the project were on the screen" {
+    let app = ready(80)
+    app.go("c")
+    press(mut app, "p")
+    assert app.calls == [Call.Check { id: "c" }]
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: "{\"command\":\"\",\"suggestion\":\"npm test\"}" })
+    press(mut app, " && echo ${std.text.repeat("long ", 30)}end")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let text = picture(mut app, 80, false)
+    assert app.calls.len() == 1 && text.contains("/work") && text.contains("npm test && echo") && text.contains("long end")
+    press(mut app, "n")
+    assert app.calls.len() == 1 && app.form is .Some(_)
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    press(mut app, "y")
+    assert app.calls[1] is .SetCheck { command, .. } && command.starts_with("npm test && echo") && command.ends_with("end")
+    let _ = app.on_msg(.Refused { call: app.calls[1].clone(), why: "A check needs a Git project" })
+    assert app.form is .Some(f) && f.problem == "A check needs a Git project" && !f.sent
+}
+
+test "a review starts only after a yes" {
+    let app = ready(80)
+    app.go("c")
+    press(mut app, "Rn")
+    assert app.calls.is_empty()
+    press(mut app, "Ry")
+    assert app.calls == [Call.Review { id: "c" }]
+}

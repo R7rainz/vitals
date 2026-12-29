@@ -29,6 +29,10 @@ pub enum Call {
     GoOnAll
     /// Takes back the change that event `seq` lists. `sure` only after the person read why the daemon asks again.
     Undo { id: str, seq: u64, sure: bool }
+    Review { id: str }
+    /// The command that proves work in the project of agent `id`.
+    Check { id: str }
+    SetCheck { id: str, command: str }
     Settings
     Accounts
     SaveAccount { body: str }
@@ -63,6 +67,9 @@ pub enum Target { Agent { row: u64 }, Item { at: u64 }, Account { at: u64 }, Fie
 
 @derive(std.Json)
 struct Ask { text: str }
+
+@derive(std.Json)
+struct Command { command: str }
 
 /// Follows the live stream and connects again whenever it ends. Returns when the app closes.
 pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
@@ -158,6 +165,9 @@ priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, st
         .GoOn { id } => vitals.tools.post(at, "/api/agents/$id/continue", "{}")?
         .GoOnAll => vitals.tools.post(at, "/api/continue", "{}")?
         .Undo { id, seq, sure } => vitals.tools.post(at, "/api/agents/$id/undo", if sure { "{\"seq\":$seq,\"sure\":true}" } else { "{\"seq\":$seq}" })?
+        .Review { id } => vitals.tools.post(at, "/api/agents/$id/review", "{}")?
+        .Check { id } => vitals.tools.get(at, "/api/agents/$id/check")?
+        .SetCheck { id, command } => vitals.tools.post(at, "/api/agents/$id/check", std.json.encode(Command { command: command.clone() }))?
         .Settings => vitals.tools.get(at, "/api/config")?
         .Accounts => vitals.tools.get(at, "/api/accounts")?
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?

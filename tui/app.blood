@@ -14,6 +14,8 @@ pub enum Confirm {
     Stop { id: str }
     Delete { id: str }
     DeleteAccount { id: str }
+    Review { id: str }
+    Check { id: str, project: str, command: str }
     /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
     Undo { id: str, seq: u64, what: str, why: str }
 }
@@ -372,6 +374,15 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say("${a.name_of(id)} goes on", false)
             if a.update(text) { a.list_changed(a.row_at()) }
         }
+        .Review { id } => {
+            a.say("A second agent reviews the changes of ${a.name_of(id)}", false)
+            if a.update(text) { a.list_changed(a.row_at()) }
+        }
+        .Check { id } => a.check_came(id, text)
+        .SetCheck { command, .. } => {
+            a.form = .None
+            a.say(if command.is_empty() { "This project has no check any more" } else { "Saved. Work in this project is checked from now on" }, false)
+        }
         // How it went is an event of the agent.
         .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
         .GoOnAll => a.say("All that were cut off go on", false)
@@ -390,7 +401,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
 /// The daemon warns before it does this. A yes must never come from a key meant for something else.
 priv fn App.unsure(mut a: App, call: Call, why: str) {
     let .Undo { id, seq, .. } = call else { return a.say(why, true) }
-    if a.form is .Some(_) || a.picker is .Some(_) || a.typing is .Some(_) || a.confirm is .Some(_) {
+    if a.is_asking() {
         return a.say("Nothing was undone yet. Press ${key_name(a.look.keys.undo)} again to see why", true)
     }
     a.help = false
@@ -404,7 +415,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         if !(a.link is .Online) { return }
     }
     if call is .Search { .. } { a.searching = "" }
-    if call is .Create { .. } | .Prompt { .. } | .SaveAccount { .. } && a.form is .Some(f) {
+    if call is .Create { .. } | .Prompt { .. } | .SaveAccount { .. } | .SetCheck { .. } && a.form is .Some(f) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
         return
     }
