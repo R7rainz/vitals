@@ -27,6 +27,7 @@ priv struct Missing {
     where_: bool = false
     done: bool = false
     limits: bool = false
+    ideas: bool = false
     vague: Vec<str> = []
     /// Where each separate task starts, when there are too many for one prompt.
     tasks: Vec<u64> = []
@@ -41,6 +42,11 @@ pub fn check_prompt(text: str) -> PromptCheck {
     let missing = read(kept)
     let findings: Vec<Finding> = []
     let lost: u64 = 0
+    if missing.ideas {
+        lost += 15
+        findings.push(Finding { issue: "It asks for ideas, so the agent may describe the change and not make it.",
+            fix: "To have it done, say so: \"change ...\" or \"fix ...\". For ideas only, add \"do not change anything yet\"." })
+    }
     if missing.what {
         lost += 35
         findings.push(Finding { issue: "It does not say what you want done.",
@@ -81,6 +87,9 @@ priv fn read(text: str) -> Missing {
     let said = spaced(words)
     let done_is_said = says_done(words, said, text)
     out.vague = vague_words(words, said, done_is_said)
+    // The verbs that open a clause are what is being asked.
+    let opening = [t.verb.clone() for t in tasks_of(words)]
+    out.ideas = asks_for_ideas(opening, said)
     if is_question(words) { return out }
     out.what = !says_what(words, said)
     let separate = separate_tasks(words)
@@ -88,8 +97,8 @@ priv fn read(text: str) -> Missing {
         .any({ marker => said.contains(marker) })
     if separate.len() > 2 || (separate.len() == 2 && announced) { out.tasks = separate }
 
-    // The verbs that open a clause are what is being asked. Without any, take every known verb.
-    let verbs = [t.verb.clone() for t in tasks_of(words)]
+    // Without any opening verb, take every known verb.
+    let verbs = opening
     if verbs.is_empty() { verbs = [w.low.clone() for w in words if has(ACTIONS, w.low)] }
     // "make the page load" changes something that exists. "make me a page" does not.
     let changes_existing = false
@@ -125,7 +134,7 @@ priv fn quoted(words: Vec<str>) -> str {
 }
 
 priv fn better(text: str, missing: Missing) -> str {
-    if !missing.what && !missing.where_ && !missing.done && !missing.limits && missing.vague.is_empty() && missing.tasks.is_empty() {
+    if !missing.what && !missing.where_ && !missing.done && !missing.limits && !missing.ideas && missing.vague.is_empty() && missing.tasks.is_empty() {
         return text.clone()
     }
     let lines: Vec<str> = []
@@ -145,6 +154,7 @@ priv fn better(text: str, missing: Missing) -> str {
         lines.push(text.clone())
     }
     lines.push("")
+    if missing.ideas { lines.push("Make the change or only describe it? [fill in: make it, or do not change anything yet]") }
     if missing.where_ { lines.push("Where: [fill in: which file, page or part]") }
     for w in missing.vague { lines.push("What \"$w\" means here: [fill in: what would be different]") }
     if missing.done { lines.push("Done when: [fill in: what you should see when it works]") }
