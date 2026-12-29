@@ -1,0 +1,72 @@
+namespace vitals.insight
+
+priv fn asked(kind: str, parent: str, settings: vitals.config.Settings) -> Option<Notice> {
+    let agent = vitals.core.Agent { id: "a1", name: "Builder", dir: "/", parent: parent.clone() }
+    notice_for(vitals.core.Event.of(kind, "Some words"), agent, settings)
+}
+
+priv fn shown(kind: str, parent: str) -> bool { asked(kind, parent, vitals.config.Settings {}).is_some() }
+
+test "a person's own agent says when it needs them, fails or finishes" {
+    let got = asked("need", "", vitals.config.Settings {})
+    assert got is .Some(n) && n.title == "Builder needs you" && n.text == "Some words"
+    assert shown("error", "") && shown("done", "")
+}
+
+test "a helper only speaks up when it is blocked on the person" {
+    assert shown("need", "lead")
+    assert !shown("done", "lead")
+    assert !shown("error", "lead")
+}
+
+test "each kind can be switched off, and other events are silent" {
+    let off = vitals.config.Settings { notify: vitals.config.Notify { need: false, failed: false, done: false } }
+    for kind in ["need", "error", "done"] { assert asked(kind, "", off).is_none() }
+    for kind in ["user", "status", "delta", "say", "think", "tool", "result", "usage", "limit", "account", "session", "message", "copy", "stopped", ""] {
+        assert !shown(kind, "")
+    }
+}
+
+test "a turn that ended on a question is not announced as done" {
+    let agent = vitals.core.Agent { id: "a1", name: "Builder", dir: "/", state: "needs_you" }
+    assert notice_for(vitals.core.Event.of("done", "Finished"), agent, vitals.config.Settings {}).is_none()
+}
+
+test "agent text reaches the Mac as data and never runs" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let proof = "${tmp.path()}/ran"
+        // The same call as a real notification, but it hands the two values back instead of showing them.
+        let echo = "return (item 1 of argv) & \"|\" & (item 2 of argv)"
+        for hostile in [
+            "\" & (do shell script \"touch $proof\") & \"",
+            "' & (do shell script \"touch $proof\") & '",
+            "\\\" & (do shell script \"touch $proof\") --",
+            "\"\nend run\ndo shell script \"touch $proof\"",
+            "$$(touch $proof) `touch $proof` ; touch $proof",
+        ] {
+            let got = std.sys.Process.run(osascript(echo, "T", hostile))?
+            assert got.stdout.trim() == "T|${plain(hostile, 240)}"
+            // A title is cut short, which must not leave it able to run anything either.
+            let _ = std.sys.Process.run(osascript(echo, hostile, "t"))?
+        }
+        for odd in ["-e", "--", "-l JavaScript", "-"] {
+            assert std.sys.Process.run(osascript(echo, odd, odd))?.stdout.trim() == "$odd|$odd"
+        }
+        assert std.sys.Process.run(osascript(echo, "a\x00b\tc\r\nd", "héllo 👋"))?.stdout.trim() == "a b c  d|héllo 👋"
+        assert !std.sys.Fs.exists(proof)?
+    }
+}
+
+test "long text is cut without breaking a character" {
+    provide { std.sys.Host } {
+        let long = std.bytes.Bytes.new()
+        for _ in 0..100_000 { long.push_str("é") }
+        let text = long.to_str()?
+        let got = std.sys.Process.run(osascript("return (item 1 of argv) & \"|\" & (item 2 of argv)", text, text))?.stdout.trim()
+        let parts = got.split("|")
+        assert parts[0].len() == 80 + "…".len()
+        assert parts[1].len() == 240 + "…".len()
+    }
+}

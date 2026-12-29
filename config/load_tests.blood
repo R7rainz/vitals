@@ -1,0 +1,187 @@
+namespace vitals.config
+
+/// The settings for a home whose `vitals.lua` is `text`.
+priv fn loaded(text: str) -> Settings needs { std.sys.Fs, std.sys.Env } {
+    let tmp = std.test.TempDir.with_prefix("vitals") ?? return Settings { error: "no temp folder" }
+    defer std.test.TempDir.close_quiet(move tmp)
+    let home = tmp.path()
+    std.sys.write_text("$home/vitals.lua", text) ?? return Settings { error: "not written" }
+    load(home)
+}
+
+/// The error for `text`, after checking that every setting fell back to its default.
+priv fn error_of(text: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let got = loaded(text)
+    let why = got.error.clone()
+    got.error = ""
+    assert std.json.encode(got) == std.json.encode(Settings {})
+    why
+}
+
+test "a missing file means the defaults" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let got = load(tmp.path())
+        assert got.error == ""
+        assert got.slots == 8 && got.model == "" && got.effort == ""
+        assert got.notify.need && got.notify.failed && got.notify.done
+        assert got.theme.font_size == 15 && got.theme.density == "comfortable" && got.theme.accent == ""
+        assert !std.json.encode(got).contains("error")
+    }
+}
+
+test "every setting is read" {
+    provide { std.sys.Host } {
+        let got = loaded(r##"-- mine
+vitals.slots = 3
+vitals.model = "claude-opus-4-1[1m]"
+vitals.effort = "high"
+vitals.notify.done = false
+vitals.theme.accent = "#0a7"
+vitals.theme.background = "rgb(10, 20, 30)"
+vitals.theme.text = "white"
+vitals.theme.font = "'JetBrains Mono', monospace"
+local size = 6 + 7
+vitals.theme.font_size = size
+vitals.theme.density = "compact"
+"##)
+        assert got.error == ""
+        assert got.slots == 3 && got.model == "claude-opus-4-1[1m]" && got.effort == "high"
+        assert got.notify.need && !got.notify.done
+        assert got.theme.accent == "#0a7" && got.theme.background == "rgb(10, 20, 30)" && got.theme.text == "white"
+        assert got.theme.font == "'JetBrains Mono', monospace" && got.theme.font_size == 13 && got.theme.density == "compact"
+    }
+}
+
+test "a broken file names its line" {
+    provide { std.sys.Host } {
+        assert error_of("vitals.slots = 2\nvitals.model = = 3\n").starts_with("vitals.lua line 2: ")
+        assert error_of("vitals.slots = 2\n\nvitals.colours.accent = 'red'\n").starts_with("vitals.lua line 3: ")
+        assert error_of("vitals.slots = 2\nerror('no')\nvitals.slots = 3\n").starts_with("vitals.lua line 2: ")
+        assert error_of("vitals.model = 'x\n").starts_with("vitals.lua line 1: ")
+        assert error_of("if true then\n  vitals.slots = 2\n").starts_with("vitals.lua line ")
+        assert error_of("vitals.slots = 2\nif true then\n  nothing.x = 1\nend\n").starts_with("vitals.lua lines 2 to 4: ")
+    }
+}
+
+test "a wrong value names its line and the setting" {
+    provide { std.sys.Host } {
+        let why = error_of("vitals.theme.accent = '#fff'\nvitals.slots = 'eight'\nvitals.effort = 'low'\n")
+        assert why.starts_with("vitals.lua line 2: vitals.slots must be a whole number from 1 to 64")
+        for bad in ["vitals.slots = 0", "vitals.slots = 65", "vitals.slots = 2.5", "vitals.slots = 0/0", "vitals.slots = 1e300",
+            "vitals.effort = 'huge'", "vitals.model = 4", "vitals.model = '--dangerously-skip-permissions'",
+            "vitals.model = 'a b'", "vitals.notify.done = 'no'", "vitals.notify = false", "vitals.theme = 'dark'",
+            "vitals.theme.accent = 'red; } body { display: none'", "vitals.theme.accent = 'URL(http://x)'",
+            "vitals.theme.font = 'a;b'", "vitals.theme.font_size = 200", "vitals.theme.density = 'tiny'",
+            "vitals.theme.accnt = 'red'", "vitals.colour = 1", "vitals.slots = {}", "vitals[1] = 2", "vitals = 5",
+            "vitals = nil", "vitals.theme.accent = '\\255'", "vitals.notify.need = print"]
+        {
+            assert error_of(bad).starts_with("vitals.lua line 1: ")
+        }
+    }
+}
+
+test "the line is found in a long file, past a mistake that was put right" {
+    provide { std.sys.Host } {
+        let filler = std.bytes.Bytes.new()
+        for _ in 0..300 { filler.push_str("vitals.slots = 3\n") }
+        let many = filler.to_str()?
+        assert error_of("${many}vitals.slots = 'x'\n").starts_with("vitals.lua line 301: ")
+        assert loaded("vitals.slots = 'x'\n$many").error == ""
+        assert error_of("vitals.slots = 'x'\nvitals.slots = 1\n${many}vitals.effort = 'huge'\n$many").starts_with("vitals.lua line 303: vitals.effort")
+    }
+}
+
+test "a value put right later in the file is fine" {
+    provide { std.sys.Host } {
+        let got = loaded("vitals.slots = 'x'\nvitals.slots = 4\n")
+        assert got.error == "" && got.slots == 4
+    }
+}
+
+test "a file that never stops or eats memory is stopped" {
+    provide { std.sys.Host } {
+        assert error_of("vitals.slots = 2\nwhile true do end\n").starts_with("vitals.lua line 2: it ran for too long")
+        assert error_of("while true do\n  vitals.slots = 2\nend\n").starts_with("vitals.lua lines 1 to 3: ")
+        assert error_of("local s = 'xxxxxxxx'\nwhile true do s = s .. s end\n").starts_with("vitals.lua line 2: ")
+        assert !error_of("local function f() f() f() end\nf()\n").is_empty()
+        assert !error_of("local function f() return 1 + f() end\nvitals.slots = f()\n").is_empty()
+        assert !error_of("vitals.theme = vitals\n").is_empty()
+        assert !error_of("for i = 1, 1e9 do vitals['k' .. i] = {} end\n").is_empty()
+        assert !error_of("x = string.rep('a', 1e9)\n").is_empty()
+    }
+}
+
+test "the file cannot touch the system" {
+    provide { std.sys.Host } {
+        for bad in ["os.execute('true')", "io.open('/etc/passwd')", "require('os')", "dofile('/etc/passwd')", "load('return 1')()"] {
+            assert error_of(bad).starts_with("vitals.lua line 1: ")
+        }
+    }
+}
+
+test "bytes that are not text and huge files are refused" {
+    provide { std.sys.Host } {
+        assert !error_of("\x00\x01\x02 = 3").is_empty()
+        let big = std.bytes.Bytes.new()
+        for _ in 0..4000 { big.push_str("-- a long comment line\n") }
+        assert error_of(big.to_str()?).starts_with("vitals.lua could not be read")
+    }
+}
+
+/// The sentence `add_line` refuses with, or empty when it added the line.
+priv fn refusal(home: str, line: str) -> str needs { std.sys.Fs } {
+    try {
+        add_line(home, line)?
+        ""
+    } catch {
+        Refused { message } => message.clone()
+        std.sys.IoError { .. } => "io failure"
+    }
+}
+
+test "a line is added only when the file still loads" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/new"
+        assert refusal(home, "vitals.slots = 4") == ""
+        // A last line without a newline must not be glued to the new one.
+        std.sys.write_text("$home/vitals.lua", "vitals.slots = 4 -- mine")?
+        assert refusal(home, "vitals.effort = \"low\"") == ""
+        let text = "vitals.slots = 4 -- mine\nvitals.effort = \"low\"\n"
+        assert std.sys.Fs.read_text("$home/vitals.lua")? == text
+
+        for bad in ["vitals.slots = 'x'", "vitals.slots = ", "while true do end", "a = 1\nb = 2", "a = 1\rb = 2"] {
+            assert !refusal(home, bad).is_empty()
+            assert std.sys.Fs.read_text("$home/vitals.lua")? == text
+        }
+    }
+}
+
+test "nothing is added to a file that is already broken or has ended early" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        for text in ["vitals.slots = \n", "return\n", "--[[ open comment\n"] {
+            std.sys.write_text("$home/vitals.lua", text)?
+            assert !refusal(home, "vitals.slots = 4").is_empty()
+            assert std.sys.Fs.read_text("$home/vitals.lua")? == text
+        }
+    }
+}
+
+test "a file that is a shortcut stays a shortcut" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        std.sys.write_text("$home/dotfiles.lua", "vitals.slots = 2\n")?
+        std.sys.Fs.symlink("$home/dotfiles.lua", "$home/vitals.lua")?
+        assert refusal(home, "vitals.slots = 3") == ""
+        assert std.sys.Fs.read_text("$home/dotfiles.lua")?.contains("vitals.slots = 3")
+        assert load(home).slots == 3
+    }
+}
