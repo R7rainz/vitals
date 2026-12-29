@@ -3,7 +3,7 @@
 namespace vitals.engines
 
 /// Runs the turn described on stdin. Returns the process exit status.
-pub fn run_turn() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+pub fn run_turn() -> u8 needs { std.sys.Host } {
     let turn = read_turn() ?? {
         std.sys.Stdio.eprintln("vitals runner: no valid turn on stdin")
         return 2
@@ -88,11 +88,10 @@ priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std
     std.json.decode<Turn>(std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?)?
 }
 
-priv fn run_engine(turn: Turn, account: vitals.accounts.Account) -> Ending
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process }
-{
+priv fn run_engine(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
     match account.kind {
         "claude" => run_claude(turn, account)
+        "api" => run_api(turn, account)
         "test" => run_test(turn, account)
         _ => Ending.Failed("Account ${account.id} has an unknown kind: ${account.kind}")
     }
