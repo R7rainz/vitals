@@ -1,0 +1,82 @@
+"""Checks install.sh against a made-up release in a temporary folder, with a temporary HOME. No network and no build.
+Usage: python3 tests/install_test.py"""
+import hashlib, os, platform, subprocess, tarfile, tempfile, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TARGET = {("Darwin", "arm64"): "macos-arm64", ("Linux", "aarch64"): "linux-arm64"}.get((platform.system(), platform.machine()))
+
+
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o755)
+
+
+@unittest.skipIf(TARGET is None, "there is no download for this computer")
+class Install(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="vitals-install-")
+        self.home, self.release = f"{self.dir}/home", f"{self.dir}/release"
+        os.mkdir(self.home)
+        os.mkdir(self.release)
+        self.archive = f"{self.release}/vitals-{TARGET}.tar.gz"
+        self.publish("one")
+
+    def publish(self, version):
+        with tarfile.open(self.archive, "w:gz") as tar:
+            for name in ("vitals", "bgrep"):
+                write(f"{self.dir}/{name}", f"#!/bin/sh\necho {name} {version}\n")
+                tar.add(f"{self.dir}/{name}", name)
+        with open(self.archive, "rb") as f:
+            write(self.archive + ".sha256", f"{hashlib.sha256(f.read()).hexdigest()}  {os.path.basename(self.archive)}\n")
+
+    def install(self, path=""):
+        env = {"HOME": self.home, "PATH": f"{path}/usr/bin:/bin", "VITALS_RELEASE_URL": f"file://{self.release}"}
+        return subprocess.run(["sh", f"{ROOT}/install.sh"], env=env, capture_output=True, text=True, timeout=30)
+
+    def installed(self):
+        return {os.path.relpath(os.path.join(at, f), self.home) for at, _, files in os.walk(self.home) for f in files}
+
+    def says(self, program):
+        return subprocess.check_output([f"{self.home}/{program}"], text=True).strip()
+
+    def test_installs_then_updates_and_changes_nothing_else(self):
+        first = self.install()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("is not on your PATH", first.stdout)
+        self.assertEqual(self.installed(), {".local/bin/vitals", ".local/bin/bgrep"})
+        self.publish("two")
+        second = self.install(path=f"{self.home}/.local/bin:")
+        self.assertIn("Start it with: vitals", second.stdout)
+        self.assertEqual(self.says(".local/bin/vitals"), "vitals two")
+        self.assertEqual(self.installed(), {".local/bin/vitals", ".local/bin/bgrep"})
+
+    def test_a_damaged_download_changes_nothing(self):
+        self.install()
+        self.publish("two")
+        with open(self.archive, "ab") as f:
+            f.write(b"x")
+        r = self.install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("checksum", r.stderr)
+        self.assertEqual(self.says(".local/bin/vitals"), "vitals one")
+
+    def test_a_missing_release_is_explained(self):
+        os.remove(self.archive)
+        r = self.install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("could not be downloaded. Nothing was installed.", r.stderr)
+        self.assertEqual(self.installed(), set())
+
+    def test_another_programs_bgrep_is_left_alone(self):
+        os.makedirs(f"{self.home}/.local/bin")
+        write(f"{self.home}/.local/bin/bgrep", "#!/bin/sh\necho someone else\n")
+        for _ in range(2):
+            self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.says(".local/bin/bgrep"), "someone else")
+        self.assertEqual(self.says(".vitals/bin/vitals"), "vitals one")
+        self.assertEqual(self.says(".vitals/bin/bgrep"), "bgrep one")
+
+
+if __name__ == "__main__":
+    unittest.main()
