@@ -1,0 +1,72 @@
+/// The browser tools. The tests that start Chrome run only when `VITALS_BROWSER_TESTS=1`:
+/// `~/.jcode/scratch/bin/heavy env VITALS_BROWSER_TESTS=1 blood test -k browser`
+namespace vitals.tools
+
+priv fn browse(name: str, url: str, dir: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let value = std.json.Value.parse("{\"url\":\"$url\"}") ?? std.json.Value.Null
+    run_browser(name, value, dir) ?? ToolOutput.bad("no such tool")
+}
+
+test "browser tools refuse private addresses and say when Chrome is missing" {
+    provide { std.sys.Host } {
+        let (child, server) = start_server()?
+        defer child.abort()
+        let base = "http://127.0.0.1:${server.port}"
+        // A program that exists stands in for Chrome: the address is refused before it would run.
+        let present = std.sys.EnvPatch.new().set("VITALS_CHROME", "/usr/bin/false")?
+        provide { std.sys.Env.Overlay(move present) } {
+            expect(browse("open_page", "$base/list", "/tmp"), false, "Refused:")
+            expect(browse("screenshot", "http://169.254.169.254/", "/tmp"), false, "Refused:")
+        }
+        let missing = std.sys.EnvPatch.new().set("VITALS_CHROME", "/nowhere/chrome")?
+        provide { std.sys.Env.Overlay(move missing) } {
+            expect(browse("open_page", "https://example.com/", "/tmp"), false, "Use fetch_page")
+            expect(browse("screenshot", "https://example.com/", "/tmp"), false, "Use fetch_page")
+        }
+        assert run_browser("fetch_page", std.json.Value.Null, "/") is .None
+        for tool in browser_tools() {
+            assert (std.json.Value.parse(tool.schema) ?? std.json.Value.Null).is_object()
+        }
+    }
+}
+
+test "browser reads scripted pages, cannot reach private servers and leaves nothing behind" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("VITALS_BROWSER_TESTS") is .None { std.test.skip("starts Chrome: set VITALS_BROWSER_TESTS=1") }
+        let (child, server) = start_server()?
+        defer child.abort()
+        let folder = std.test.TempDir.with_prefix("vitals-shot")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let base = "http://127.0.0.1:${server.port}"
+        let patch = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:${server.port}")?
+        provide { std.sys.Env.Overlay(move patch) } {
+            let plain = get(server, "/scripted")
+            assert !plain.text.contains("written by script")
+            expect(browse("open_page", "$base/scripted", folder.path()), true, "written by script")
+
+            let sneaky = browse("open_page", "$base/sneaky", folder.path())
+            assert !sneaky.text.contains("PRIVATE DATA")
+            expect(sneaky, true, "Refused: 127.0.0.1 is on this computer")
+            expect(get(server, "/hits"), true, "hits=0")
+            // A script from a second server that may not be visited does not load.
+            assert !browse("open_page", "$base/cross", folder.path()).text.contains("loaded from another host")
+
+            let shot = browse("screenshot", "$base/list", folder.path())
+            expect(shot, true, "Saved a picture of $base/list to ${folder.path()}")
+            let parts = shot.text.split(" to ")
+            let saved = std.sys.Fs.read(parts[parts.len() - 1])?
+            assert saved.len() > 1000 && saved[1] == 'P' && saved[2] == 'N' && saved[3] == 'G'
+        }
+        // With the second server allowed as well, the same pages do reach it: scripts from other
+        // hosts work, and the checks above were stopped by the rule, not by luck.
+        let both = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:${server.port},127.0.0.1:${server.private_port}")?
+        provide { std.sys.Env.Overlay(move both) } {
+            expect(browse("open_page", "$base/cross", folder.path()), true, "loaded from another host")
+            expect(browse("open_page", "$base/sneaky", folder.path()), true, "PRIVATE DATA")
+        }
+        let left = std.sys.command("pgrep")
+        left.args = ["-f", "vitals-chrome-${std.sys.Process.pid()}-"]
+        let found = std.sys.Process.run_status(left)?
+        std.test.assert_eq_str("chrome processes left", found.stdout, "")
+    }
+}

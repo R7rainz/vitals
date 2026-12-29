@@ -1,0 +1,103 @@
+namespace vitals.tools
+
+priv fn public_text(address: str) -> bool {
+    let .Ok(ip) = try std.sys.IpAddr.parse(address) else { return false }
+    is_public(ip)
+}
+
+test "only public addresses may be visited" {
+    for a in ["93.184.216.34", "8.8.8.8", "172.15.0.1", "172.32.0.1", "100.63.255.255", "100.128.0.1", "192.167.1.1", "2606:4700::1111", "2a00:1450:4001::1", "64:ff9b::808:808"] {
+        std.test.assert_msg(public_text(a), "should be allowed: $a")
+    }
+    let private = [
+        "127.0.0.1", "127.255.255.254", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1",
+        "169.254.169.254", "100.64.0.1", "100.100.100.200", "192.0.0.192", "198.18.0.1", "224.0.0.1",
+        "255.255.255.255", "168.63.129.16", "::1", "::", "fe80::1", "fc00::1", "fd00:ec2::254", "ff02::1",
+        "::ffff:127.0.0.1", "::ffff:8.8.8.8", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::1",
+        "2002:7f00:1::1", "2001:db8::1", "2001::1", "3fff::1",
+    ]
+    for a in private { std.test.assert_msg(!public_text(a), "should be refused: $a") }
+}
+
+/// The reason `url` is refused, or the address and addresses it would use.
+priv fn verdict(url: str) -> str needs { std.sys.Env, std.sys.Dns } {
+    let got = try check_url(url)
+    match got {
+        .Ok(t) => "ok ${t.url} ${t.port} ${std.text.join(t.addrs, ",")}"
+        .Err(e) => e.why.clone()
+    }
+}
+
+test "addresses are checked however they are written, and after looking the name up" {
+    provide { std.sys.Env.Empty } {
+        provide { std.sys.Dns.Memory } {
+            std.sys.DnsTable.set("localhost", ["127.0.0.1", "::1"])
+            std.sys.DnsTable.set("metadata.google.internal", ["169.254.169.254"])
+            std.sys.DnsTable.set("mixed.test", ["93.184.216.34", "10.0.0.1"])
+            std.sys.DnsTable.set("good.test", ["93.184.216.34", "2606:4700::1111"])
+            for url in [
+                "http://localhost/", "http://LOCALHOST:8000/x", "http://127.1/", "http://2130706433/",
+                "http://0x7f.0.0.1/", "http://0177.0.0.1/", "http://%31%32%37.0.0.1/", "http://[::1]/",
+                "http://[::ffff:169.254.169.254]/", "http://metadata.google.internal/", "http://mixed.test/",
+                "https://192.168.0.1:8443/admin",
+            ] {
+                std.test.assert_msg(verdict(url).starts_with("Refused:"), "$url gave ${verdict(url)}")
+            }
+            for url in ["file:///etc/passwd", "ftp://good.test/", "gopher://good.test/", "javascript:alert(1)"] {
+                std.test.assert_msg(verdict(url).starts_with("Only http"), "$url gave ${verdict(url)}")
+            }
+            let secret = verdict("http://me:hunter2@good.test/")
+            assert secret.contains("name or password") && !secret.contains("hunter2")
+            assert verdict("good.test/page").starts_with("That is not a full web address")
+            assert verdict("http://unknown.test/").starts_with("No server was found")
+            std.test.assert_eq_str("good", verdict(" HTTP://Good.Test:8080/a b?q=1#part "), "ok http://good.test:8080/a%20b?q=1 8080 93.184.216.34,2606:4700::1111")
+            std.test.assert_eq_str("default port", verdict("https://good.test"), "ok https://good.test/ 443 93.184.216.34,2606:4700::1111")
+        }
+    }
+}
+
+test "the test override opens exactly the host and port it names" {
+    provide { std.sys.Host } {
+        let patch = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:81,[::1]:82")?
+        provide { std.sys.Env.Overlay(move patch) } {
+            assert verdict("http://127.0.0.1:81/").starts_with("ok ")
+            assert verdict("http://[::1]:82/").starts_with("ok ")
+            assert verdict("http://127.0.0.1:82/").starts_with("Refused:")
+            assert verdict("http://127.0.0.2:81/").starts_with("Refused:")
+        }
+    }
+}
+
+test "pages in older character sets are decoded" {
+    let western: Vec<u8> = [99, 97, 102, 0xe9, 32, 0x93, 0x94]
+    assert decode_page(western, "text/html; charset=ISO-8859-1") is .Ok(t) && t == "café “”"
+    assert decode_page(western, "text/html") is .Ok(t) && t == "café “”"
+    assert decode_page(std.bytes.of_str("<meta charset='Windows-1252'>é"), "text/html") is .Ok(t) && t.ends_with("Ã©")
+    assert decode_page(std.bytes.of_str("é"), "text/html; charset=\"UTF-8\"") is .Ok(t) && t == "é"
+    let wide: Vec<u8> = [0xff, 0xfe, 104, 0, 105, 0]
+    assert decode_page(wide, "") is .Ok(t) && t == "hi"
+    assert decode_page(western, "text/html; charset=shift_jis") is .Err(name) && name == "shift_jis"
+}
+
+priv fn picked(source: str, selector: str) -> str {
+    let .Some(path) = parse_selector(selector) else { return "cannot read selector" }
+    let page = parse_page(std.bytes.of_str(source))
+    let found: Vec<str> = []
+    for i in select(page, path) { found.push(text_content(page, i)) }
+    std.text.join(found, ";")
+}
+
+test "selectors pick by tag, class, id, attribute and what is inside what" {
+    let source = "<div id=top class='box big'><ul><li class=a>one</li><li data-x=1>two <b>bold</b></li></ul></div><li class=a>out</li>"
+    assert picked(source, "li") == "one;two bold;out"
+    assert picked(source, ".a") == "one;out"
+    assert picked(source, "#top li.a") == "one"
+    assert picked(source, "div.box.big [data-x] b") == "bold"
+    assert picked(source, "li[data-x]") == "two bold"
+    assert picked(source, "div ul li b") == "bold"
+    assert picked(source, "ul div li") == ""
+    assert picked(source, "*.a") == "one;out"
+    for bad in ["", "a, b", "a > b", "a:first-child", ".", "#", "a[href=x]", "[x]y", "a..b", "["] {
+        std.test.assert_msg(parse_selector(bad) is .None, "should not be read: $bad")
+    }
+}
