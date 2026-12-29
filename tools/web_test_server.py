@@ -42,6 +42,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         private = "http://127.0.0.1:%d/secret" % PRIVATE_PORT
+        if path == "/lib.js":
+            js = b"document.getElementById('out').textContent = 'loaded from another host'"
+            return self.send(200, js, "text/javascript")
         if self.server.server_port == PRIVATE_PORT:
             private_hits.append(path)
             return self.send(200, b"<p>PRIVATE DATA</p>")
@@ -75,6 +78,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(200, b'{"a": "<b>"}', "application/json")
         elif path == "/scripted":
             self.send(200, SCRIPTED)
+        elif path == "/cross":
+            page = '<div id="out"></div><script src="http://127.0.0.1:%d/lib.js"></script>' % PRIVATE_PORT
+            self.send(200, page.encode())
         elif path == "/sneaky":
             # A page that tries to make the browser read from the private server.
             page = """<p>public words</p><img src="%s"><iframe src="%s"></iframe>

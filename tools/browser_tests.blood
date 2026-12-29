@@ -2,7 +2,7 @@
 /// `~/.jcode/scratch/bin/heavy env VITALS_BROWSER_TESTS=1 blood test -k browser`
 namespace vitals.tools
 
-priv fn browse(name: str, url: str, dir: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+priv fn browse(name: str, url: str, dir: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } {
     let value = std.json.Value.parse("{\"url\":\"$url\"}") ?? std.json.Value.Null
     run_browser(name, value, dir) ?? ToolOutput.bad("no such tool")
 }
@@ -46,13 +46,23 @@ test "browser reads scripted pages, cannot reach private servers and leaves noth
 
             let sneaky = browse("open_page", "$base/sneaky", folder.path())
             assert !sneaky.text.contains("PRIVATE DATA")
+            expect(sneaky, true, "Refused: 127.0.0.1 is on this computer")
             expect(get(server, "/hits"), true, "hits=0")
+            // A script from a second server that may not be visited does not load.
+            assert !browse("open_page", "$base/cross", folder.path()).text.contains("loaded from another host")
 
             let shot = browse("screenshot", "$base/list", folder.path())
             expect(shot, true, "Saved a picture of $base/list to ${folder.path()}")
             let parts = shot.text.split(" to ")
             let saved = std.sys.Fs.read(parts[parts.len() - 1])?
             assert saved.len() > 1000 && saved[1] == 'P' && saved[2] == 'N' && saved[3] == 'G'
+        }
+        // With the second server allowed as well, the same pages do reach it: scripts from other
+        // hosts work, and the checks above were stopped by the rule, not by luck.
+        let both = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:${server.port},127.0.0.1:${server.private_port}")?
+        provide { std.sys.Env.Overlay(move both) } {
+            expect(browse("open_page", "$base/cross", folder.path()), true, "loaded from another host")
+            expect(browse("open_page", "$base/sneaky", folder.path()), true, "PRIVATE DATA")
         }
         let left = std.sys.command("pgrep")
         left.args = ["-f", "vitals-chrome-${std.sys.Process.pid()}-"]

@@ -1,0 +1,252 @@
+/// The only way out for the browser: a small proxy, so that every connection Chrome makes (scripts,
+/// images, redirects, `fetch` calls) passes the same address rule as `fetch_page`, after the name is
+/// looked up, and goes to the address that was checked. It speaks `CONNECT` and plain `GET` only.
+///
+/// It has no thread of its own. Whoever runs Chrome calls `step` in its loop, and closes it after.
+namespace vitals.tools
+
+const MAX_TUNNELS: u64 = 128
+const MAX_HEAD: u64 = 16_384
+/// Stop reading one side while this much is still waiting for the other.
+const HELD: u64 = 262_144
+
+pub struct Proxy {
+    /// The port on 127.0.0.1 that Chrome is told to use.
+    pub port: u16
+    listener: i32
+    tunnels: Vec<Tunnel>
+}
+
+/// One connection from the browser and, once its request is read, one to a web server.
+priv struct Tunnel {
+    browser: i32
+    server: i32 = -1
+    request: std.bytes.Bytes
+    to_server: std.bytes.Bytes
+    to_browser: std.bytes.Bytes
+    /// After `CONNECT`, what the browser sends goes through. After a `GET`, nothing more does, so a
+    /// second request can never ride to a server it was not checked for.
+    passing: bool = false
+    /// Nothing more is coming: close once the browser has the rest.
+    finished: bool = false
+    dead: bool = false
+}
+
+pub fn Proxy.open() -> Proxy needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+    let ready = try port_of(listener)
+    let raw = std.os.into_raw(move listener)
+    match ready {
+        .Ok(port) => Proxy { port: port, listener: raw, tunnels: [] }
+        .Err(e) => {
+            close_fd(raw)
+            fail e
+        }
+    }
+}
+
+priv fn port_of(listener: std.os.Fd) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    std.sys.Net.local_port(listener)?
+}
+
+/// Takes new connections and moves what can be moved without waiting. False when there was nothing.
+pub fn Proxy.step(mut p: Proxy) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Env } {
+    let moved = accept(mut p)
+    for t in mut p.tunnels {
+        if pump(mut t) { moved = true }
+        if t.dead {
+            close_fd(t.browser)
+            if t.server >= 0 { close_fd(t.server) }
+        }
+    }
+    p.tunnels.retain({ t => !t.dead })
+    moved
+}
+
+pub fn Proxy.close(move p: Proxy) needs { std.sys.Net } {
+    for t in p.tunnels {
+        close_fd(t.browser)
+        if t.server >= 0 { close_fd(t.server) }
+    }
+    close_fd(p.listener)
+}
+
+priv fn accept(mut p: Proxy) -> bool needs { std.sys.Net } {
+    let l = std.os.from_raw(p.listener)
+    let any = false
+    loop {
+        let next = try std.sys.Net.accept_nonblocking(l)
+        let .Ok(client) = move next else { break }
+        let ready = try std.sys.Net.set_nonblocking(client, true)
+        let raw = std.os.into_raw(move client)
+        if ready is .Err(_) || p.tunnels.len() >= MAX_TUNNELS {
+            close_fd(raw)
+        } else {
+            p.tunnels.push(Tunnel { browser: raw, request: std.bytes.Bytes.new(), to_server: std.bytes.Bytes.new(), to_browser: std.bytes.Bytes.new() })
+            any = true
+        }
+    }
+    let _ = std.os.into_raw(move l)
+    any
+}
+
+priv fn pump(mut t: Tunnel) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Env } {
+    if t.server < 0 && !t.finished {
+        let .Some(n) = read_ready(t.browser, mut t.request) else {
+            t.dead = true
+            return true
+        }
+        if head_end(t.request) is .Some(end) {
+            open_tunnel(mut t, end)
+        } else if t.request.len() > MAX_HEAD {
+            t.dead = true
+        }
+        return n > 0
+    }
+    let moved: u64 = 0
+    if t.server >= 0 && !t.finished {
+        if t.to_server.len() < HELD {
+            let sent = std.bytes.Bytes.new()
+            let .Some(n) = read_ready(t.browser, mut sent) else {
+                t.dead = true
+                return true
+            }
+            if t.passing { t.to_server.push_bytes(sent.view_of()) }
+            moved += n
+        }
+        if t.to_browser.len() < HELD {
+            if read_ready(t.server, mut t.to_browser) is .Some(n) { moved += n } else { t.finished = true }
+        }
+        if !t.finished && !write_ready(t.server, mut t.to_server) { t.finished = true }
+    }
+    let waiting = t.to_browser.len()
+    if !write_ready(t.browser, mut t.to_browser) { t.dead = true }
+    if t.finished && t.to_browser.is_empty() { t.dead = true }
+    moved > 0 || t.to_browser.len() < waiting || t.dead
+}
+
+/// Where the request's headers end, once they have all arrived.
+priv fn head_end(request: std.bytes.Bytes) -> Option<u64> {
+    let b = request.view_of()
+    for i in 3..b.len() {
+        if b[i] == '\n' && b[i - 1] == '\r' && b[i - 2] == '\n' && b[i - 3] == '\r' { return .Some(i + 1) }
+    }
+    .None
+}
+
+priv fn open_tunnel(mut t: Tunnel, end: u64) needs { std.sys.Net, std.sys.Dns, std.sys.Env } {
+    let head = std.bytes.Bytes.new()
+    head.push_bytes(t.request.view_of()[0..end])
+    let lines = head.into_str_lossy().split("\r\n")
+    let words = lines.get_view(0).map_or("", { move l => l.to_owned() }).split(" ")
+    if words.len() != 3 { return refuse(mut t, "400 Bad Request", "Not a request.") }
+    let connect = words[0] == "CONNECT"
+    let authority = words[1].clone()
+    let path = "/"
+    if !connect {
+        if words[0] != "GET" || !words[1].starts_with("http://") {
+            return refuse(mut t, "405 Method Not Allowed", "This browser can only read pages. It cannot send anything.")
+        }
+        let parts = words[1].split("/")
+        authority = if parts.len() > 2 { parts[2].clone() } else { "" }
+        let from = authority.len() + 7
+        if from < words[1].len() {
+            let rest: view str = words[1][from..words[1].len()]
+            path = "$rest"
+        }
+    }
+    let (host, port) = split_authority(authority, if connect { 443 } else { 80 })
+    let found = try allowed_addresses(host, port)
+    let .Ok(addrs) = found else {
+        let why = if found is .Err(e) { e.why.clone() } else { "" }
+        return refuse(mut t, "403 Forbidden", why)
+    }
+    let server = dial(addrs, port)
+    if server < 0 { return refuse(mut t, "502 Bad Gateway", "The server at $host did not answer.") }
+    t.server = server
+    if connect {
+        t.passing = true
+        t.to_browser.push_str("HTTP/1.1 200 Connection Established\r\n\r\n")
+        t.to_server.push_bytes(t.request.view_of()[end..t.request.len()])
+    } else {
+        t.to_server.push_str("GET $path HTTP/1.1\r\n")
+        for i in 1..lines.len() {
+            let name = std.text.ascii_lower_str(lines[i])
+            if !lines[i].is_empty() && !name.starts_with("connection:") && !name.starts_with("proxy-") {
+                t.to_server.push_str("${lines[i]}\r\n")
+            }
+        }
+        t.to_server.push_str("Connection: close\r\n\r\n")
+    }
+    t.request.clear()
+}
+
+priv fn split_authority(authority: str, usual: u64) -> (str, u64) {
+    let parts = authority.split(":")
+    // `[::1]` has colons of its own and no port.
+    if parts.len() < 2 || authority.ends_with("]") { return (authority.clone(), usual) }
+    let last = parts[parts.len() - 1].clone()
+    let host: view str = authority[0..authority.len() - last.len() - 1]
+    ("$host", std.num.parse_u64(last) ?? 0)
+}
+
+/// Connects to the first of the checked addresses that answers, or returns -1.
+/// shortcut: waits up to 4 s for each, holding the other connections, until that shows in practice.
+priv fn dial(addrs: Vec<str>, port: u64) -> i32 needs { std.sys.Net } {
+    if port == 0 || port > 65535 { return -1 }
+    for a in addrs {
+        if (try std.sys.IpAddr.parse(a)) is .Ok(ip) {
+            let at = std.sys.SocketAddr.from_ip(ip, port.to_u16())
+            let connected = try std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 4, nsec: 0 }))
+            match move connected {
+                .Ok(server) => {
+                    let ready = try std.sys.Net.set_nonblocking(server, true)
+                    let raw = std.os.into_raw(move server)
+                    if ready is .Ok(_) { return raw }
+                    close_fd(raw)
+                }
+                .Err(_) => {}
+            }
+        }
+    }
+    -1
+}
+
+priv fn refuse(mut t: Tunnel, status: str, why: str) {
+    t.to_browser.push_str("HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: ${why.len()}\r\n\r\n$why")
+    t.finished = true
+}
+
+/// Reads what is there. `.None` when the other side is gone, `.Some(0)` when nothing has come yet.
+priv fn read_ready(fd: i32, mut into: std.bytes.Bytes) -> Option<u64> needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    let got: Option<u64> = try {
+        let n = std.sys.Net.recv_upto(f, mut into, 16_384)?
+        if n == 0 { Option.None } else { Option.Some(n) }
+    } catch {
+        e => if e.kind is .WouldBlock { Option.Some(0) } else { Option.None }
+    }
+    let _ = std.os.into_raw(move f)
+    got
+}
+
+/// Sends what fits and keeps the rest. False when the other side is gone.
+priv fn write_ready(fd: i32, mut from: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    if from.is_empty() { return true }
+    let f = std.os.from_raw(fd)
+    let alive = try {
+        let n = std.sys.Net.send_from(f, from, 0)?
+        from.consume(n)
+        true
+    } catch {
+        e => e.kind is .WouldBlock
+    }
+    let _ = std.os.into_raw(move f)
+    alive
+}
+
+priv fn close_fd(fd: i32) needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    std.sys.Net.close_quiet(move f)
+}
