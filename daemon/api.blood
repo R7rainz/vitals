@@ -10,8 +10,6 @@ const R_CREATE: u32 = 5
 const R_PROMPT: u32 = 6
 const R_STOP: u32 = 7
 const R_DELETE: u32 = 8
-const R_SCRIPT: u32 = 9
-const R_STYLE: u32 = 10
 const R_NEED: u32 = 11
 const R_ACCOUNTS: u32 = 12
 const R_ACCOUNT_PUT: u32 = 13
@@ -26,6 +24,8 @@ const R_CHECK_SET: u32 = 21
 const R_UNDO: u32 = 22
 const R_REVIEW: u32 = 23
 const R_SEARCH: u32 = 24
+const R_CONTINUE: u32 = 25
+const R_CONTINUE_ALL: u32 = 26
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -47,6 +47,10 @@ struct NewAgent {
 @derive(std.Json)
 struct InsightAnswer { accept: bool }
 
+/// `kept` is the folder of its own copy, when that still holds something that exists nowhere else.
+@derive(std.Json)
+struct Deleted { @std.Json(omit_empty: true) kept: str }
+
 @derive(std.Json)
 struct NewCheck { command: str }
 
@@ -61,8 +65,6 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", R_PAGE)?
-        b.add(.Get, "/app.js", R_SCRIPT)?
-        b.add(.Get, "/app.css", R_STYLE)?
         b.add(.Get, "/api/state", R_STATE)?
         b.add(.Get, "/api/stream", R_STREAM)?
         b.add(.Get, "/api/search", R_SEARCH)?
@@ -83,6 +85,8 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
         b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
         b.add(.Post, "/api/agents/{id}/undo", R_UNDO)?
         b.add(.Post, "/api/agents/{id}/review", R_REVIEW)?
+        b.add(.Post, "/api/agents/{id}/continue", R_CONTINUE)?
+        b.add(.Post, "/api/continue", R_CONTINUE_ALL)?
         b.add(.Delete, "/api/agents/{id}", R_DELETE)?
     }
 
@@ -100,11 +104,14 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
-        R_PAGE => page(req, key)
-        R_SCRIPT => asset("text/javascript; charset=utf-8", vitals.web.APP_JS)
-        R_STYLE => asset("text/css; charset=utf-8", vitals.web.APP_CSS)
+        // The page in web/ is not served: it is unfinished, and a browser would send its key to other programs on this machine.
+        R_PAGE => http.Response.text(200, "Vitals is running. Open it with the `vitals` command.\n")
         R_STATE => http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
         R_CREATE => create(req)
+        R_CONTINUE_ALL => {
+            for a in vitals.core.Hub.all() { let _ = go_on(a) }
+            http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
+        }
         R_SEARCH => {
             let query = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "q") ?? ""
             let found = search_histories(vitals.core.Hub.home(), query) catch {
@@ -119,7 +126,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
         }
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
-        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW => {
+        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW | R_CONTINUE => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
@@ -129,29 +136,12 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
                 R_CHECK | R_CHECK_SET => check(meta.route_id, req, agent)
                 R_UNDO => undo(req, agent)
                 R_REVIEW => review(agent)
+                R_CONTINUE => if go_on(agent) { current(agent.id) } else { problem(409, "${agent.name} was not cut off. Send it a prompt instead") }
                 _ => delete(agent)
             }
         }
         _ => problem(meta.match_status, "There is nothing at this address")
     }
-}
-
-/// Opening `/?key=...` once stores the key in a cookie and drops it from the address bar.
-priv fn page(req: http.Request, key: str) -> http.Response {
-    let query = std.bytes.to_str(req.query()) ?? ""
-    let given = std.url.query_param(query, "key") ?? ""
-    if !given.is_empty() && same(given, key) {
-        return http.Response.empty(303).with_header("Location", "/")
-            .with_header("Set-Cookie", "vitals_key=$key; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")
-    }
-    asset("text/html; charset=utf-8", vitals.web.INDEX_HTML)
-}
-
-priv fn asset(kind: str, text: str) -> http.Response {
-    http.Response.text(200, text.clone()).with_content_type(kind)
-        .with_header("Cache-Control", "no-cache")
-        .with_header("X-Content-Type-Options", "nosniff")
-        .with_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
 }
 
 priv fn events(req: http.Request, id: str) -> http.Response needs { vitals.core.Hub, std.sys.Fs } {
@@ -270,19 +260,44 @@ pub fn send(id: str, text: str, from: str) -> bool needs { vitals.core.Hub, Queu
 /// person something shows `needs_you` while the turn that asked is still ending.
 priv fn occupied(a: vitals.core.Agent) -> bool needs { Queue } { a.is_busy() || Queue.is_busy(a.id) }
 
+/// Its helpers, their helpers, and so on.
+priv fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
+    let all = vitals.core.Hub.all()
+    let family: Vec<str> = [id.clone()]
+    let out: Vec<vitals.core.Agent> = []
+    let at: u64 = 0
+    while at < family.len() {
+        for a in all {
+            if a.parent == family[at] && !family.contains(a.id) {
+                family.push(a.id.clone())
+                out.push(a.clone())
+            }
+        }
+        at += 1
+    }
+    out
+}
+
 /// Stops an agent and the helpers working for it.
 priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    let helpers = vitals.core.Hub.all().filter { a => a.parent == agent.id && occupied(a) }
+    let helpers = below(agent.id).filter { a => occupied(a) }
     // The lead goes first, so a helper that ends now does not wake it.
     if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
     for h in helpers { vitals.core.Hub.ask_stop(h.id) }
     current(agent.id)
 }
 
-priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, std.sys.Fs, std.sys.Process } {
+priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.Response
+    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+{
     let home = vitals.core.Hub.home()
     try {
-        if route == R_CHECK_SET { set_check(home, agent.dir, req.json<NewCheck>()?.command)? }
+        if route == R_CHECK_SET {
+            let command = req.json<NewCheck>()?.command
+            set_check(home, agent.dir, command)?
+            // On record, because an agent on this machine could do this as well.
+            tell(agent.id, "note", if command.trim().is_empty() { "This project no longer has a check" } else { "The check of this project is now `${command.trim()}`" })
+        }
         http.Response.json(200, view_check(home, agent.dir))
     } catch {
         CopyError { message } => problem(422, message)
@@ -296,13 +311,10 @@ priv fn undo(req: http.Request, agent: vitals.core.Agent) -> http.Response
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
 {
     let ask = req.json<Undo>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
-    if ask.seq == 0 { return problem(422, "Say which change to undo") }
+    if ask.seq == 0 || ask.seq > agent.last_seq { return problem(422, "There is no change with that number") }
     let root = project_root(agent.dir) catch { CopyError { message } => return problem(422, message) }
-    for a in vitals.core.Hub.all() {
-        if occupied(a) && (a.id == agent.id || (project_root(a.dir) ?? "") == root) {
-            return problem(409, "${a.name} is still working in this folder. Stop it or wait, then undo")
-        }
-    }
+    let busy = if occupied(agent) { Option<str>.Some(agent.name.clone()) } else { worker_in(root, agent.id) }
+    if busy is .Some(name) { return problem(409, "$name is still working in this folder. Stop it or wait, then undo") }
     tell(agent.id, "status", "Putting the files back")
     let _ = Queue.submit(Job { agent: agent.id.clone(), prompt: "", from: "you", undo: ask.seq })
     current(agent.id)
@@ -318,14 +330,15 @@ priv fn review(agent: vitals.core.Agent) -> http.Response
     start_agent(NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), model: agent.model.clone(), effort: agent.effort.clone() })
 }
 
-priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Process } {
+priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Process } {
     if occupied(agent) { return problem(409, "Stop this agent before deleting it") }
-    if !agent.branch.is_empty() {
-        drop_copy(vitals.core.Hub.home(), agent) catch { CopyError { message } => return problem(409, message) }
-    }
+    let home = vitals.core.Hub.home()
+    let folder = "$home/worktrees/${agent.id}"
+    let in_use = vitals.core.Hub.all().any({ a => a.id != agent.id && (a.dir == folder || a.dir.starts_with("$folder/")) })
+    let kept = if agent.branch.is_empty() { "" } else { drop_copy(home, agent, in_use) }
     vitals.core.Hub.remove(agent.id) catch { std.sys.IoError { kind, .. } => return problem(500, "The agent's files could not be deleted ($kind)") }
     let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
-    http.Response.text(200, "{}").with_content_type("application/json")
+    http.Response.json(200, Deleted { kept })
 }
 
 priv fn current(id: str) -> http.Response needs { vitals.core.Hub } {

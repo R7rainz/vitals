@@ -1,0 +1,92 @@
+/// Picks work up again after Vitals or the whole computer went down: marks what was cut off, and writes the prompt that
+/// tells an agent what it was asked, what it had done, and what it had not read yet. The person repeats nothing.
+namespace vitals.daemon
+
+/// The `why` of a `stopped` event that nobody asked for.
+pub const CUT_OFF: str = "cut_off"
+
+/// What the person sees when work goes on. The agent gets `resume_prompt` instead.
+pub const GO_ON: str = "Continue where you were cut off"
+
+/// Newest steps passed on. The agent's own conversation has them all, unless another account takes over.
+const MAX_STEPS_TOLD: u64 = 60
+
+/// Turns that were running when the daemon last ended cannot be running now. Lists what they had changed, so it can
+/// be undone, and leaves them ready to go on.
+pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let home = vitals.core.Hub.home()
+    for a in vitals.core.Hub.all() {
+        let waiting = unread(vitals.core.read_events(home, a.id, 0, 0, 200) ?? [])
+        if !a.is_busy() && (a.state != "needs_you" || waiting.is_empty()) { continue }
+        let before = turn_start(home, a)
+        if !before.is_empty() {
+            let now = save_files(home, a, false) ?? before.clone()
+            if now != before { publish_change(a, before, now) }
+            note_turn(home, a, "")
+        }
+        cut_off(a.id, "Cut off when Vitals or the computer stopped. It can go on from here.")
+    }
+}
+
+pub fn cut_off(id: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    publish(vitals.core.Event { kind: "stopped", agent: id.clone(), text: text.clone(), why: CUT_OFF })
+}
+
+/// Lets a cut-off agent go on. `false` when it was not cut off.
+pub fn go_on(a: vitals.core.Agent) -> bool needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    if !a.cut_off { return false }
+    let prompt = resume_prompt(vitals.core.read_events(vitals.core.Hub.home(), a.id, 0, 0, 2000) ?? [])
+    // Whoever asked for the work still gets the result.
+    let who = if a.asked_by.is_empty() { "you" } else { a.asked_by.clone() }
+    publish(vitals.core.Event { kind: "user", agent: a.id.clone(), text: GO_ON, why: who.clone() })
+    let _ = Queue.submit(Job { agent: a.id.clone(), prompt, from: who })
+    true
+}
+
+pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
+    let request = ""
+    let steps: Vec<str> = []
+    for e in events {
+        match e.kind {
+            // Cut off twice: the request is still the first one, and the steps add up.
+            "user" => if e.text != GO_ON {
+                request = e.text.clone()
+                steps = []
+            }
+            "tool" => steps.push("- ${e.text}${if e.why.is_empty() { "" } else { " (${vitals.engines.clip(e.why, 200)})" }}")
+            "say" => steps.push("- You said: ${vitals.engines.clip(e.text, 600)}")
+            _ => {}
+        }
+    }
+    let from = if steps.len() > MAX_STEPS_TOLD { steps.len() - MAX_STEPS_TOLD } else { 0 }
+    let done = if steps.is_empty() { "Nothing yet." } else { std.text.join(steps.slice(from, steps.len()), "\n") }
+    let more = ""
+    for m in unread(events) { more.push("\n\nThis message came in while you worked, and you have not read it yet:\n$m") }
+    """
+    You were cut off in the middle of this work, because Vitals or the computer stopped.
+
+    The request:
+    $request
+
+    What you had done so far:
+    $done$more
+
+    The last step may be half finished. Look at the files as they are now, then go on from there. Do not start over.
+    """
+}
+
+/// Messages that waited for the current turn to end and never became a turn of their own.
+pub fn unread(events: Vec<vitals.core.Event>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in events {
+        match e.kind {
+            "message" => { if e.text.starts_with(WAITS) { out.push(e.text.replace(WAITS, "")) } }
+            "user" => {
+                if e.text == GO_ON { out = [] }
+                for i in 0..out.len() { if out[i] == e.text { let _ = try out.remove(i); break } }
+            }
+            _ => {}
+        }
+    }
+    out
+}

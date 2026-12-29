@@ -1,6 +1,9 @@
 /// Gives an agent its own Git worktree, so agents working at the same time cannot overwrite each other.
-/// The branch is always kept. A folder with unsaved changes is never removed.
+/// The branch is always kept, and so is a folder with anything in it that exists nowhere else.
 namespace vitals.daemon
+
+/// Longest a Git command may take. A filter or a slow disk must not hold an agent, or closing Vitals, forever.
+const GIT_NS: u64 = 60_000_000_000
 
 /// Why a copy could not be made or removed, as a sentence for the person.
 @derive(std.Show)
@@ -20,12 +23,17 @@ pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.
     (if inside.is_empty() { path } else { "$path/$inside" }, branch)
 }
 
-/// Removes the worktree of a deleted agent. Git itself refuses when something in it is not committed.
-pub fn drop_copy(home: str, a: vitals.core.Agent) needs { std.sys.Process } fails { CopyError } {
+/// Removes the worktree of a deleted agent. When anything in it exists nowhere else, or someone still works there, the
+/// folder stays and its path is returned. Files Git ignores count: they can be somebody's only copy of a setting.
+pub fn drop_copy(home: str, a: vitals.core.Agent, in_use: bool) -> str needs { std.sys.Fs, std.sys.Process } {
     let path = "$home/worktrees/${a.id}"
-    let _ = git(path, ["worktree", "remove", path.clone()]) catch {
-        CopyError { message } => fail CopyError { message: "Its own copy at $path was kept: $message" }
-    }
+    if !(std.sys.Fs.exists(path) ?? true) { return "" }
+    let left = git(path, ["status", "--porcelain", "--ignored"]) ?? "unknown"
+    // Commits made on no branch would be lost with the folder.
+    let on_branch = (try git(path, ["symbolic-ref", "-q", "HEAD"])).is_ok()
+    if in_use || !left.is_empty() || !on_branch { return path }
+    let _ = git(path, ["worktree", "remove", path.clone()]) ?? return path
+    ""
 }
 
 priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } {
@@ -41,7 +49,10 @@ priv fn run_git(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { C
 
 /// The output as it is. File names may start or end with a space.
 priv fn run_git_exact(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { CopyError } {
-    try { std.sys.Process.run(cmd)?.stdout } catch {
+    let limited = cmd.clone()
+    std.sys.timeout(mut limited, GIT_NS)
+    try { std.sys.Process.run(limited)?.stdout } catch {
+        std.sys.IoError { kind, .. } if kind is .TimedOut => fail CopyError { message: "Git took longer than a minute" }
         std.sys.Nonzero { output } => fail CopyError { message: output.stderr.trim() }
         std.sys.IoError { kind, .. } => fail CopyError { message: "Git could not be started ($kind)" }
     }
