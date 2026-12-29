@@ -9,16 +9,31 @@ const RETRY: std.time.Duration = std.time.millis(500)
 /// Most news handed over at once.
 const MAX_BATCH: u64 = 4096
 
+/// The HTTP status with which the daemon asks for a yes.
+const ASKS: u64 = 428
+
 /// Something the app asks the daemon for.
 @derive(std.Eq, std.Show)
 pub enum Call {
     /// Starts a daemon.
     Start
     Load { id: str, after: u64 }
+    /// The newest `limit` events below number `before`.
+    Part { id: str, before: u64, limit: u64 }
+    Search { words: str }
     Create { body: str }
     Prompt { id: str, text: str }
     Stop { id: str }
     Delete { id: str }
+    GoOn { id: str }
+    GoOnAll
+    /// Takes back the change that event `seq` lists. `sure` only after the person read why the daemon asks again.
+    Undo { id: str, seq: u64, sure: bool }
+    Review { id: str }
+    /// The command that proves work in the project of agent `id`.
+    Check { id: str }
+    SetCheck { id: str, command: str }
+    Settings
     Accounts
     SaveAccount { body: str }
     OrderAccounts { body: str }
@@ -40,16 +55,21 @@ pub enum Msg {
     News { items: Vec<Signal> }
     Answer { call: Call, text: str }
     Refused { call: Call, why: str }
+    /// The daemon wants a yes from the person first.
+    Unsure { call: Call, why: str }
     /// A click on something.
     Click { on: Target }
 }
 
 /// What can be clicked.
 @derive(Copy, std.Eq, std.Show)
-pub enum Target { Agent { row: u64 }, Item { at: u64 }, Account { at: u64 }, Field { at: u64 }, Asking, Key { code: u32 } }
+pub enum Target { Agent { row: u64 }, Item { at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Key { code: u32 } }
 
 @derive(std.Json)
 struct Ask { text: str }
+
+@derive(std.Json)
+struct Command { command: str }
 
 /// Follows the live stream and connects again whenever it ends. Returns when the app closes.
 pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
@@ -118,7 +138,10 @@ pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move i
     loop {
         let call = calls.recv() ?? return
         let msg = try { Msg.Answer { call: call.clone(), text: make(at, call)? } } catch {
-            vitals.tools.DaemonError { message } => Msg.Refused { call: call.clone(), why: clean(message, false) }
+            vitals.tools.DaemonError { message, status } => {
+                let why = clean(message, false)
+                if status == ASKS { Msg.Unsure { call: call.clone(), why } } else { Msg.Refused { call: call.clone(), why } }
+            }
         }
         if inbox.send(msg) is .Err(_) { return }
         let _ = waker.wake()
@@ -129,10 +152,23 @@ priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, st
     match call {
         .Start => start_daemon(at)?
         .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
+        .Part { id, before, limit } => vitals.tools.get(at, "/api/agents/$id/events?before=$before&limit=$limit")?
+        .Search { words } => {
+            let path = "/api/search?q="
+            std.url.encode_component(mut path, words)
+            vitals.tools.get(at, path)?
+        }
         .Create { body } => vitals.tools.post(at, "/api/agents", body)?
         .Prompt { id, text } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone() }))?
         .Stop { id } => vitals.tools.post(at, "/api/agents/$id/stop", "{}")?
         .Delete { id } => vitals.tools.delete(at, "/api/agents/$id")?
+        .GoOn { id } => vitals.tools.post(at, "/api/agents/$id/continue", "{}")?
+        .GoOnAll => vitals.tools.post(at, "/api/continue", "{}")?
+        .Undo { id, seq, sure } => vitals.tools.post(at, "/api/agents/$id/undo", if sure { "{\"seq\":$seq,\"sure\":true}" } else { "{\"seq\":$seq}" })?
+        .Review { id } => vitals.tools.post(at, "/api/agents/$id/review", "{}")?
+        .Check { id } => vitals.tools.get(at, "/api/agents/$id/check")?
+        .SetCheck { id, command } => vitals.tools.post(at, "/api/agents/$id/check", std.json.encode(Command { command: command.clone() }))?
+        .Settings => vitals.tools.get(at, "/api/config")?
         .Accounts => vitals.tools.get(at, "/api/accounts")?
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?
         .OrderAccounts { body } => vitals.tools.post(at, "/api/accounts/order", body)?

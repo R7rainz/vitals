@@ -43,12 +43,12 @@ pub fn short(n: u64) -> str {
     "${n / 1_000_000}M"
 }
 
-/// Empty when nothing was reported. API-key accounts always report 0, and "$0" would be untrue.
+/// `about $$1.05 at API prices`. Empty when nothing was reported. API-key accounts always report 0, and "$0" would be untrue.
 pub fn money(micros: u64) -> str {
     if micros == 0 { return "" }
-    if micros < 10_000 { return "under $$0.01" }
+    if micros < 10_000 { return "under $$0.01 at API prices" }
     let cents = micros % 1_000_000 / 10_000
-    "$$${micros / 1_000_000}.${if cents < 10 { "0" } else { "" }}$cents"
+    "about $$${micros / 1_000_000}.${if cents < 10 { "0" } else { "" }}$cents at API prices"
 }
 
 pub fn plural(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
@@ -65,7 +65,7 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
     match a.state {
         "needs_you" => ("Asks you", doing)
         "failed" => ("Failed", doing)
-        "stopped" => ("Stopped", if doing == "Stopped" { "" } else { doing })
+        "stopped" => if a.cut_off { ("Cut off", "It can go on from here") } else { ("Stopped", if doing == "Stopped" { "" } else { doing }) }
         "queued" => ("Queued", "Waiting for a free slot")
         "working" => {
             let silent = since(a.updated, now)
@@ -73,10 +73,24 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
         }
         _ => {
             let (busy, all) = helpers
-            if busy > 0 { ("Waiting", "for $busy of ${plural(all, "helper")}") } else if a.turns > 0 { ("Finished", "") } else { ("Ready", "for a task") }
+            if busy > 0 { ("Waiting", "for $busy of ${plural(all, "helper")}") } else if a.turns > 0 { ("Finished", proof_of(a.proof)) } else { ("Ready", "for a task") }
         }
     }
 }
+
+/// Whether the last changes are proved. Empty when no file changed.
+priv fn proof_of(proof: str) -> str {
+    match proof {
+        "proved" => "Its check passed"
+        "not_proved" => "Its check still fails"
+        "no_check" => "Changes not checked"
+        "unknown" => "Changes could not be listed"
+        _ => ""
+    }
+}
+
+/// `text` filled up to `width` cells, never cut.
+pub fn fill(text: str, width: u64) -> str { "$text${std.text.repeat(" ", std.u64.saturating_sub(width, text.str_width()))}" }
 
 /// `text` in exactly `width` cells, cut or filled up.
 pub fn pad(text: str, width: u64) -> str {

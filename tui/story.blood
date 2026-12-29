@@ -4,17 +4,16 @@ namespace vitals.tui
 
 /// Latest steps of a block that stay visible.
 const STEPS_SHOWN: u64 = 6
-/// Events loaded when an agent is opened, and added each time the person goes further back.
-pub const LOAD: u64 = 300
-
 @derive(Copy, std.Eq, std.Show)
-pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Warning, Ended, Failed, Fold }
+pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Told, Warning, Ended, Failed, Fold }
 
 @derive(Copy, std.Eq, std.Show)
 pub enum StepState { Running, Ok, Failed, Unknown }
 
 pub struct Item {
     pub kind: Kind
+    /// The event it was made from. A `.Fold` has the one of its first step.
+    pub seq: u64 = 0
     pub ts: u64 = 0
     pub text: str = ""
     /// Who asked, or the reason for a step, or what a turn used.
@@ -26,6 +25,8 @@ pub struct Item {
     pub took: u64 = 0
     /// Unfolded by the person.
     pub open: bool = false
+    /// A list of changed files that can be taken back.
+    pub can_undo: bool = false
     /// An older step of a folded block.
     pub hidden: bool = false
 }
@@ -41,6 +42,8 @@ pub struct Story {
     /// The newest event seen.
     pub last: u64
     pub loaded: bool = false
+    /// Only a part from the past: live events do not belong here.
+    pub is_past: bool = false
     pub items: Vec<Item> = []
     /// First item changed since the screen last measured, so only those are measured again.
     pub changed: u64 = 0
@@ -57,6 +60,7 @@ pub fn Story.new(id: str, from: u64) -> Story { Story { id: id.clone(), from, la
 
 /// Adds one event from the live stream. `.Missing` means events before it were lost and must be read.
 pub fn Story.take(mut s: Story, e: vitals.core.Event) -> Taken {
+    if s.is_past { return .Known }
     if !e.is_saved() {
         if e.seq > s.last || !s.loaded { return .Missing }
         if e.seq < s.last { return .Known }
@@ -90,8 +94,8 @@ pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
 priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
     match e.kind {
         "limit" | "session" => {}
-        "tool" => s.add_step(Item { kind: .Step, ts: e.ts, text: clean(e.text, false), why: clean(e.why, false), tool: e.tool.clone(), input: clean(e.detail, true) })
-        "think" => s.add_step(Item { kind: .Think, ts: e.ts, text: clean(e.text, true), state: .Ok })
+        "tool" => s.add_step(Item { kind: .Step, seq: e.seq, ts: e.ts, text: clean(e.text, false), why: clean(e.why, false), tool: e.tool.clone(), input: clean(e.detail, true) })
+        "think" => s.add_step(Item { kind: .Think, seq: e.seq, ts: e.ts, text: clean(e.text, true), state: .Ok })
         "result" => s.end_step(e)
         "usage" => {
             s.tokens += e.tokens_in + e.tokens_out
@@ -113,6 +117,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         "need" => .Question
         "done" | "stopped" => .Ended
         "error" => .Failed
+        // Something the person has to know, such as where files were kept.
+        "note" => .Told
         _ => if e.ok { .Note } else { .Warning }
     }
     let why = e.why.clone()
@@ -125,10 +131,12 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     if kind is .Question { s.asks = true }
     if kind is .Ended | .Failed {
         why = s.end_turn(e.ts)
-        if e.kind == "done" { text = if s.asks { "Waits for your answer" } else { "Finished" } }
+        if e.kind == "done" { text = if s.asks { "Waits for your answer" } else if text.is_empty() { "Finished" } else { text } }
     }
+    // The changed files, or what the check printed.
+    let output = if e.kind is "changed" | "check" { clean(e.detail, true) } else { "" }
     if e.kind == "copy" { text = "Works in its own copy of the project, on branch $text" }
-    s.push(Item { kind, ts: e.ts, text, why })
+    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok })
 }
 
 /// What the turn took and used, as words. Steps that never got a result will not get one any more.
@@ -139,7 +147,7 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
     let facts: Vec<str> = []
     if s.asked > 0 { facts.push("took ${span(since(s.asked, ts))}") }
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
-    if s.cost > 0 { facts.push("about ${money(s.cost)} at API prices") }
+    if s.cost > 0 { facts.push(money(s.cost)) }
     s.asked = 0
     std.text.join(facts, ", ")
 }
@@ -156,7 +164,7 @@ priv fn Story.first_waiting(s: Story) -> u64 {
 priv fn Story.add_step(mut s: Story, move step: Item) {
     s.end_live()
     let fold = s.fold ?? {
-        s.push(Item { kind: .Fold, ts: step.ts })
+        s.push(Item { kind: .Fold, seq: step.seq, ts: step.ts })
         let at = s.items.len() - 1
         s.fold = .Some(at)
         at
@@ -203,7 +211,7 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
 priv fn Story.add_piece(mut s: Story, e: vitals.core.Event) {
     let at = s.items.len()
     if at == 0 || !(s.items[at - 1].kind is .Live) {
-        s.push(Item { kind: .Live, ts: e.ts, text: if s.cut { "… " } else { "" } })
+        s.push(Item { kind: .Live, seq: e.seq, ts: e.ts, text: if s.cut { "… " } else { "" } })
         s.cut = false
     } else {
         at -= 1
@@ -233,4 +241,28 @@ pub fn Story.toggle(mut s: Story, at: u64) {
     s.items[at].open = !s.items[at].open
     if s.items[at].kind is .Fold { s.fold_steps(at) }
     s.touch(at)
+}
+
+/// Unfolds the block around a hidden step.
+pub fn Story.reveal(mut s: Story, at: u64) {
+    if at >= s.items.len() || !s.items[at].hidden { return }
+    loop (i: u64 = at) {
+        if s.items[i].kind is .Fold { return s.toggle(i) }
+        if i == 0 { return }
+        continue(i - 1)
+    }
+}
+
+/// Whether `query` stands in what item `at` shows, or in what it shows when unfolded.
+pub fn Story.has(s: Story, at: u64, query: str) -> (bool, bool) {
+    let i = s.items[at]
+    if i.kind is .Fold { return (false, false) }
+    let shown = !places_of(i.text, query).is_empty()
+    let inside = i.kind is .Step | .Note | .Warning && (!places_of(i.why, query).is_empty() || !places_of(i.input, query).is_empty() || !places_of(i.output, query).is_empty())
+    (shown, inside)
+}
+
+pub fn Story.fits(s: Story, at: u64, query: str) -> bool {
+    let (shown, inside) = s.has(at, query)
+    shown || inside
 }

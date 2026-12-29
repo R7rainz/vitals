@@ -75,3 +75,15 @@ test "text from an agent cannot steer the terminal" {
     let _ = s.fill([ev(1, "say", "a\u{1b}[2Jb\u{7}\nc"), vitals.core.Event { tool: "t", detail: "\u{1b}]0;x\u{7}", ..ev(2, "tool", "\u{1b}[31mred\nline") }])
     for i in s.items { assert !terminal.has_term_hazard(i.text.replace("\n", "")) && !terminal.has_term_hazard(i.input) }
 }
+
+test "changed files and a check are one line that unfolds, and can be found" {
+    let s = Story.new("a1", 0)
+    let changed = vitals.core.Event { detail: "M\tsrc/login.ts", ..ev(2, "changed", "1 file changed") }
+    let check = vitals.core.Event { ok: false, detail: "2 tests failed", ..ev(3, "check", "Not proved: `npm test` failed") }
+    let _ = s.fill([ev(1, "user", "Fix it"), changed, check])
+    assert shown(s) == "Asked: Fix it | Note: 1 file changed | Warning: Not proved: `npm test` failed"
+    assert s.fits(1, "login.ts") && s.fits(2, "tests failed")
+    let closed = lines_of(s.items[2], "", Look {}, 60, 0).len()
+    s.toggle(2)
+    assert closed == 1 && lines_of(s.items[2], "", Look {}, 60, 0).len() == 2
+}

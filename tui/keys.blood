@@ -14,9 +14,19 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
         }
         .Paste { span } => {
             let text = std.bytes.to_str(raw[span.off..span.off + span.len]) ?? return .None
-            if a.form is .Some(f) {
+            if a.picker is .Some(p) {
+                let next = p.clone()
+                if next.input.paste(text) { next.typed() }
+                a.picker = .Some(next)
+                a.search_all()
+            } else if a.typing is .Some(t) {
+                let next = t.clone()
+                let _ = next.paste(text)
+                a.typing = .Some(next)
+            } else if a.form is .Some(f) {
                 let form = f.clone()
                 form.paste(text)
+                a.keep_draft(form)
                 a.form = .Some(form)
             }
             .Redraw
@@ -33,29 +43,82 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     if a.confirm is .Some(c) {
         let sure = c.clone()
         a.confirm = .None
-        if code == 'y' || code == 'Y' { a.calls.push(call_for(sure)) }
+        if code == 'y' || code == 'Y' {
+            a.calls.push(call_for(sure))
+            if a.form is .Some(f) { a.form = .Some(Form { sent: true, problem: "", ..f.clone() }) }
+        }
         return .Redraw
     }
+    if a.help {
+        a.help = false
+        return .Redraw
+    }
+    if a.picker is .Some(p) {
+        a.picker_key(p.clone(), code, mods)
+        return .Redraw
+    }
+    if a.typing is .Some(t) {
+        a.search_key(t.clone(), code, mods)
+        return .Redraw
+    }
+    let is_find = mods & terminal.MOD_CTRL != 0 && code == 'f'
     if a.form is .Some(f) {
+        if is_find {
+            if f.fields.get_view(f.at) is .Some(x) && x.key == "dir" { a.open_picker(.Folders) }
+            return .Redraw
+        }
         let form = f.clone()
         let act = form.on_key(code, mods)
+        a.keep_draft(form)
         a.form = .Some(form)
         a.after_form(act)
+        return .Redraw
+    }
+    if is_find {
+        a.open_picker(.Agents)
         return .Redraw
     }
     if mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0 { return .None }
     let k = a.look.keys
     if code == k.quit { return .Quit }
-    if a.accounts is .Some(list) {
+    if code == k.help {
+        a.help = true
+        return .Redraw
+    }
+    if a.accounts is .Some(list) && code != k.answer {
         a.account_key(code, list.clone())
         return .Redraw
     }
+    // While a search is on, its keys come first.
+    if a.pane is .Story && !a.reader.search.is_empty() {
+        if code == k.next_hit || code == k.previous_hit {
+            a.next_hit(code == k.next_hit)
+            return .Redraw
+        }
+        if code == terminal.KEY_ESCAPE {
+            a.reader.search = ""
+            return .Redraw
+        }
+    }
     match code {
+        c if c == k.find => a.open_picker(.Agents)
+        c if c == k.search_all => a.open_picker(.Histories)
+        c if c == k.search => a.start_typing()
+        c if c == k.next => a.jump_by(1)
+        c if c == k.previous => a.jump_by(-1)
+        c if c == k.last => a.go(a.before.clone())
+        c if c == k.waiting => a.jump_to_waiting()
+        c if c >= '1' && c <= '9' => a.jump_to((c - '1').to_u64())
         c if c == k.new => a.form = .Some(a.new_agent())
         c if c == k.answer => a.answer()
         c if c == k.reply => a.reply()
         c if c == k.stop => a.stop()
         c if c == k.delete => a.delete()
+        c if c == k.go_on => a.go_on()
+        c if c == k.undo => a.undo()
+        c if c == k.review => a.review()
+        c if c == k.check => if !a.cursor.is_empty() { a.calls.push(.Check { id: a.cursor.clone() }) }
+        c if c == k.go_on_all => if a.cut_count() > 0 { a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
         c if c == k.accounts => {
             a.accounts = .Some([])
             a.calls.push(.Accounts)
@@ -71,6 +134,10 @@ priv fn call_for(c: Confirm) -> Call {
         .Stop { id } => .Stop { id: id.clone() }
         .Delete { id } => .Delete { id: id.clone() }
         .DeleteAccount { id } => .DeleteAccount { id: id.clone() }
+        .Review { id } => .Review { id: id.clone() }
+        .Check { id, command, .. } => .SetCheck { id: id.clone(), command: command.clone() }
+        // Sure only when the warning was on the screen.
+        .Undo { id, seq, why, .. } => .Undo { id: id.clone(), seq, sure: !why.is_empty() }
     }
 }
 
@@ -102,11 +169,8 @@ priv fn App.list_key(mut a: App, code: u32) {
         .PageDown => a.move_cursor(page)
         .Home => a.move_cursor(-a.rows.len().to_i64())
         .End => a.move_cursor(a.rows.len().to_i64())
-        .Enter | .Right => {
-            if a.cursor.is_empty() { return }
-            a.open_agent()
-            a.pane = .Story
-        }
+        .Enter | .Right => a.start_reading()
+        .Back => a.cut_seen = true
         _ => {}
     }
 }
@@ -118,6 +182,26 @@ pub fn App.move_cursor(mut a: App, by: i64) {
     a.show_beside()
 }
 
+// Jumping between agents, from the list and from a timeline
+
+/// The next or previous agent of the list, going round at the ends.
+priv fn App.jump_by(mut a: App, by: i64) {
+    let n = a.rows.len().to_i64()
+    if n > 0 { a.jump_to(((a.row_at().to_i64() + by + n) % n).to_u64()) }
+}
+
+priv fn App.jump_to(mut a: App, row: u64) { if row < a.rows.len() { a.go(a.agents[a.rows[row].at].id.clone()) } }
+
+/// The next agent below that asks something or failed, going round at the end.
+priv fn App.jump_to_waiting(mut a: App) {
+    let n = a.rows.len()
+    for i in 1..n + 1 {
+        let row = (a.row_at() + i) % n
+        if a.agents[a.rows[row].at].state is "needs_you" | "failed" { return a.jump_to(row) }
+    }
+    a.say("No agent asks something or has failed", false)
+}
+
 // The open agent
 
 priv fn App.story_key(mut a: App, code: u32) {
@@ -125,28 +209,48 @@ priv fn App.story_key(mut a: App, code: u32) {
     match way_of(code) {
         .Back => a.leave_story()
         .Up => if a.reader.at_start() { a.earlier() } else { a.reader.step(false) }
-        .Down => a.reader.step(true)
+        .Down => if a.reader.at_end() { a.later() } else { a.reader.step(true) }
         .PageUp => if a.reader.at_start() { a.earlier() } else { a.reader.scroll(-page) }
-        .PageDown => a.reader.scroll(page)
+        .PageDown => if a.reader.at_end() { a.later() } else { a.reader.scroll(page) }
         .Home => if a.reader.at_start() { a.earlier() } else { a.reader.to_start() }
-        .End => a.reader.to_end()
+        .End => a.to_newest()
         .Enter | .Right => a.reader.toggle()
-        .Other => if code == ' ' { a.reader.toggle() }
+        .Other => {}
     }
 }
 
 priv fn App.leave_story(mut a: App) {
     a.pane = .List
     // Beside the list it stays in sight. Otherwise its memory is given back.
-    if !a.is_wide() { a.reader = Reader.none() }
+    if !a.is_wide() { a.leave_reader() }
 }
 
-priv fn App.earlier(mut a: App) { if a.reader.earlier() { a.load() } }
+fn App.earlier(mut a: App) { if a.reader.extend(a.last_event(), false) { a.load() } }
+
+/// In a part from the past the text goes on below its end.
+priv fn App.later(mut a: App) { if a.reader.extend(a.last_event(), true) { a.load() } }
+
+priv fn App.to_newest(mut a: App) {
+    if a.reader.story.is_past {
+        a.reader = Reader.open(a.reader.story.id, a.last_event())
+        a.load()
+    } else {
+        a.reader.heights.set_follow_tail(true, a.reader.page)
+        a.reader.picked = .None
+    }
+}
 
 priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
-    if a.form is .Some(_) || a.accounts is .Some(_) { return .None }
+    if a.picker is .Some(p) {
+        let next = p.clone()
+        let to = std.num.clamp<i64>(p.at.to_i64() + by, 0, std.num.max<i64>(p.shown.len().to_i64() - 1, 0))
+        next.at = to.to_u64()
+        a.picker = .Some(next)
+        return .Redraw
+    }
+    if a.form is .Some(_) || a.accounts is .Some(_) || a.help { return .None }
     if a.reader.is_open() && (!a.is_wide() || col >= a.list_width()) {
-        if by < 0 && a.reader.at_start() { a.earlier() } else { a.reader.scroll(by) }
+        if by < 0 && a.reader.at_start() { a.earlier() } else if by > 0 && a.reader.at_end() { a.later() } else { a.reader.scroll(by) }
     } else {
         a.top = std.num.clamp<i64>(a.top.to_i64() + by, 0, std.num.max<i64>(a.rows.len().to_i64() - a.list_rows().to_i64(), 0)).to_u64()
         a.free_top = true
@@ -158,9 +262,8 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
     match on {
         .Agent { row } => {
             if row >= a.rows.len() { return .None }
-            a.cursor = a.agents[a.rows[row].at].id.clone()
-            a.open_agent()
-            a.pane = if a.is_wide() { .List } else { .Story }
+            a.jump_to(row)
+            if !a.is_wide() { a.start_reading() }
         }
         .Item { at } => {
             a.pane = .Story
@@ -173,6 +276,11 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Field { at } => if a.form is .Some(f) && !f.sent {
             a.form = .Some(Form { at, ..f.clone() })
         }
+        .Choice { at } => if a.picker is .Some(p) && at < p.shown.len() {
+            let next = p.clone()
+            next.at = at
+            a.take_choice(next)
+        }
         .Asking => a.answer()
         .Key { code } => return a.on_key(code, 0)
     }
@@ -184,9 +292,9 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
 /// Opens the answer for the agent that asks: the one under the cursor, else the one that has waited longest.
 fn App.answer(mut a: App) {
     let id = a.asking() ?? return a.say("No agent has a question right now", false)
-    a.cursor = id.clone()
-    a.open_agent()
+    a.accounts = .None
     a.pane = .Story
+    a.go(id)
     a.reply()
 }
 
@@ -207,7 +315,7 @@ fn App.reply(mut a: App) {
     let name = a.name_of(a.cursor)
     let asks = a.agents[i].state == "needs_you"
     let hint = if a.agents[i].is_busy() { "It works right now and reads this when the turn ends" } else { "" }
-    if !a.is_wide() { a.open_agent(); a.pane = .Story }
+    if !a.is_wide() { a.start_reading() }
     a.form = .Some(Form {
         goal: .Reply { id: a.cursor.clone() }, title: if asks { "Answer $name" } else { "Message to $name" }, submit: "send",
         fields: [text_field("text", "", hint, 4, a.drafts.get_cloned(a.cursor) ?? "")],
@@ -224,14 +332,19 @@ priv fn App.delete(mut a: App) {
     if a.agents[i].is_busy() { a.say("Stop ${a.name_of(a.cursor)} first, then delete it", false) } else { a.confirm = .Some(.Delete { id: a.cursor.clone() }) }
 }
 
+priv fn App.go_on(mut a: App) {
+    let i = a.find(a.cursor) ?? return
+    if a.agents[i].cut_off { a.calls.push(.GoOn { id: a.cursor.clone() }) } else { a.say("${a.name_of(a.cursor)} was not cut off", false) }
+}
+
 priv fn App.new_agent(a: App) -> Form {
     Form {
         goal: .NewAgent, title: "New agent", submit: "start",
         fields: [
             text_field("prompt", "What should it do?", "", 6, a.drafts.get_cloned("") ?? "")
-            text_field("dir", "Folder it works in", "", 1, a.here)
+            text_field("dir", "Folder it works in", "Ctrl+F picks one that agents used before", 1, a.here)
             text_field("name", "Name", "Made from the task when empty", 1, "")
-            choice_field("own_copy", "Works in", "A copy of its own cannot collide with other agents. Needs a Git project.", ["the folder itself", "a copy of its own"], 0)
+            choice_field("own_copy", "Works in", "A copy cannot collide with other agents. Needs a Git project.", ["the folder itself", "a copy of its own"], 0)
         ],
     }
 }
@@ -242,12 +355,9 @@ priv fn App.after_form(mut a: App, act: FormAct) {
     let f = (a.form ?? return).clone()
     match act {
         .Stay => {}
-        .Close => {
-            a.keep_draft(f)
-            a.form = .None
-        }
+        .Close => a.form = .None
         .Changed { .. } => if f.goal is .Account { id } { a.form = .Some(account_form(id, f)) }
-        .Submit => {
+        .Submit => if f.goal is .Check { .. } { a.confirm_check(f) } else {
             let sent = f.clone()
             match a.call_of(f) {
                 .Ok(call) => {
@@ -262,12 +372,12 @@ priv fn App.after_form(mut a: App, act: FormAct) {
     }
 }
 
-/// Closing by accident must not lose a long message.
+/// Runs with every key, so neither Esc nor a crash loses a long message.
 priv fn App.keep_draft(mut a: App, f: Form) {
     match f.goal {
-        .Reply { id } => a.drafts.insert(id.clone(), f.value("text"))
-        .NewAgent => a.drafts.insert("", f.value("prompt"))
-        .Account { .. } => {}
+        .Reply { id } => a.set_draft(id, f.value("text"))
+        .NewAgent => a.set_draft("", f.value("prompt"))
+        .Account { .. } | .Check { .. } => {}
     }
 }
 
@@ -293,5 +403,7 @@ priv fn App.call_of(a: App, f: Form) -> Result<Call, str> {
             .Ok(.Create { body: std.json.encode(NewAgent { name, dir, prompt, own_copy: f.value("own_copy") != "the folder itself" }) })
         }
         .Account { id } => account_call(id, f, a.accounts ?? [])
+        // Goes through `confirm_check`.
+        .Check { .. } => .Err("")
     }
 }

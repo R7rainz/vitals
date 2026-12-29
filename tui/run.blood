@@ -26,7 +26,7 @@ pub fn run(port: u16) -> u8
         let calls = std.sync.Channel.new<Call>(0)
         defer std.sync.Channel.release(move calls)
         let waker = wake.waker()
-        let app = App { port: port.to_u64(), here, user_home }
+        let app = App { port: port.to_u64(), here, user_home, drafts: load_drafts(at.home) }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
@@ -36,6 +36,7 @@ pub fn run(port: u16) -> u8
                 { mut a, mut v =>
                     a.fit(v.width().to_u64(), v.height().to_u64(), vitals.core.now_ms())
                     a.draw(mut v)
+                    a.save_drafts(at.home, false)
                 },
                 { mut a, move msg =>
                     let act = a.on_msg(msg)
@@ -50,6 +51,7 @@ pub fn run(port: u16) -> u8
             )
             listener.cancel()
             batcher.cancel()
+            app.save_drafts(at.home, true)
             caller.cancel()
             status
         }

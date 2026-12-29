@@ -1,0 +1,182 @@
+/// What the finder offers and what taking a choice does: an agent, a folder, or a place in any history.
+/// The list itself is in picker.blood.
+namespace vitals.tui
+
+/// Shorter words would find nearly everything.
+const LEAST: u64 = 2
+
+pub fn App.open_picker(mut a: App, seek: Seek) {
+    a.picker = .Some(match seek {
+        .Agents => Picker.open(seek, "Find an agent", a.agent_choices())
+        .Folders => Picker.open(seek, "Pick a folder", a.folder_choices())
+        .Histories => Picker.open(seek, "Search every history", [])
+    })
+}
+
+/// Every agent, the one that did something last on top. Name, state, folder and what it does can be searched.
+pub fn App.agent_choices(a: App) -> Vec<Choice> {
+    [{
+        let x = a.agents[i]
+        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+        Choice {
+            key: x.id.clone(), sign: a.look.sign(state_of(x)), ink: ink_of(state_of(x)), side: time_of(x, a.now),
+            text: "${fill(clean(x.name, false), 20)}  ${fill(word, 8)}  ${fill(short_dir(x.dir, a.user_home), 16)}  $doing".trim().clone(),
+        }
+    } for i in a.newest_first()]
+}
+
+/// Each folder an agent worked in, the last used on top.
+priv fn App.folder_choices(a: App) -> Vec<Choice> {
+    let seen: Set<str> = []
+    let out: Vec<Choice> = []
+    for i in a.newest_first() {
+        let x = a.agents[i]
+        // An agent's own copy goes away with the agent.
+        if !x.branch.is_empty() || !seen.insert(x.dir.clone()) { continue }
+        out.push(Choice { key: x.dir.clone(), text: short_dir(x.dir, a.user_home) })
+    }
+    out
+}
+
+priv fn App.newest_first(a: App) -> Vec<u64> {
+    let order = [i for i in 0..a.agents.len()]
+    order.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[y].updated.cmp(a.agents[x].updated) })
+    order
+}
+
+pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
+    let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
+    a.picker = .Some(p.clone())
+    match act {
+        .Stay => {}
+        .Typed => a.search_all()
+        .Close => a.picker = .None
+        .Take => a.take_choice(p)
+    }
+}
+
+pub fn App.take_choice(mut a: App, p: Picker) {
+    let c = p.held() ?? return
+    a.picker = .None
+    match p.seek {
+        .Agents => {
+            a.accounts = .None
+            a.go(c.key)
+            a.start_reading()
+        }
+        .Folders => if a.form is .Some(f) {
+            let next = f.clone()
+            for x in mut next.fields { if x.key == "dir" { x.input.set_text(c.key.clone()) } }
+            a.form = .Some(next)
+        }
+        .Histories => a.go_to_hit(c, p.input.text())
+    }
+}
+
+// Every history
+
+/// Asks for hits of what is typed now. One search at a time: its answer starts the next when the words changed.
+pub fn App.search_all(mut a: App) {
+    let .Some(p) = a.picker else { return }
+    if !(p.seek is .Histories) || !a.searching.is_empty() { return }
+    let words = p.input.text().trim().clone()
+    if words.len() < LEAST { return }
+    a.searching = words.clone()
+    a.calls.push(.Search { words })
+}
+
+/// Hits have come, newest first.
+pub fn App.found(mut a: App, words: str, hits: Vec<vitals.core.Event>) {
+    a.searching = ""
+    let .Some(p) = a.picker else { return }
+    if !(p.seek is .Histories) { return }
+    let next = p.clone()
+    let typed = next.input.text().trim().clone()
+    next.all = if typed.len() < LEAST { [] } else {
+        [Choice {
+            key: e.agent.clone(), seq: e.seq, side: ago(e.ts, a.now),
+            text: "${fill(a.name_of(e.agent), 16)}  ${near(std.text.join(std.text.split_whitespace(clean("${e.text} ${e.why}", false)), " "), words)}",
+        } for e in hits if a.find(e.agent) is .Some(_)]
+    }
+    next.filter()
+    a.picker = .Some(next)
+    if typed != words { a.search_all() }
+}
+
+/// `text` from a little before the first of `words`, so the hit is in sight.
+priv fn near(text: str, words: str) -> str {
+    let first = std.text.split_whitespace(words)
+    let at = if first.is_empty() { 0 } else { places_of(text, first[0]).get_view(0) ?? 0 }
+    if at < 16 { return text.clone() }
+    "…${text[text.floor_char_boundary(at - 12)..]}"
+}
+
+/// Opens the history at the hit, with the first word searched, so the next hits are one key away.
+priv fn App.go_to_hit(mut a: App, c: Choice, words: str) {
+    a.accounts = .None
+    a.pane = .Story
+    a.go(c.key)
+    let first = std.text.split_whitespace(words)
+    a.reader = Reader.around(c.key, c.seq, a.last_event(), Place { seq: c.seq, row: 3 })
+    a.reader.search = if first.is_empty() { "" } else { first[0].clone() }
+    a.reader.hit = .Some(c.seq)
+    a.load()
+}
+
+// The open timeline
+
+/// Shows the line where words are typed.
+pub fn App.start_typing(mut a: App) {
+    if a.cursor.is_empty() { return }
+    if !(a.pane is .Story) { a.start_reading() }
+    a.typing = .Some(tui.TextInputState.single_line())
+}
+
+pub fn App.search_key(mut a: App, move t: tui.TextInputState, code: u32, mods: u8) {
+    let act = t.handle_key(tui.KeyEvent { code, mods })
+    a.typing = if act is .Submit | .Cancel { .None } else { .Some(t.clone()) }
+    if !(act is .Submit) { return }
+    a.reader.search = t.text().trim().clone()
+    a.reader.hit = .None
+    if a.reader.search.is_empty() { return }
+    // The nearest hit on the screen or above it. The newest text is at the bottom, so that is where most look first.
+    let end = a.reader.heights.visible_range(a.reader.page, 0).end
+    if a.reader.seek(end, false) is .Some(i) { return a.reader.land(i, a.look) }
+    if a.reader.story.from > 0 { return a.hunt() }
+    if a.reader.seek(end, true) is .Some(i) { a.reader.land(i, a.look) } else { a.say("Not found: ${a.reader.search}", false) }
+}
+
+/// The hit after the last one, or before it.
+pub fn App.next_hit(mut a: App, down: bool) {
+    let r = a.reader
+    let at = if r.hit is .Some(seq) { r.item_of(seq) } else { r.heights.visible_range(r.page, 0).end }
+    let next = r.seek(if down { at + 1 } else { at }, down)
+    if next is .Some(i) { return a.reader.land(i, a.look) }
+    if !down && a.reader.story.from > 0 { return a.hunt() }
+    a.say(if !down { "No earlier hit" } else if a.reader.story.is_past { "No later hit in this part. End shows the newest" } else { "No later hit" }, false)
+}
+
+/// Goes on in the events before those that are loaded.
+priv fn App.hunt(mut a: App) {
+    if a.reader.home is .None { a.reader.home = a.reader.here() }
+    a.reader.hunt = .Some(a.reader.story.from)
+    a.earlier()
+}
+
+/// Earlier events have come: looks in them, and in those before, until there is a hit or the history begins.
+pub fn App.hunt_on(mut a: App) {
+    let .Some(below) = a.reader.hunt else { return }
+    if !a.reader.story.loaded { return }
+    a.reader.hunt = .None
+    if a.reader.seek(a.reader.item_of(below + 1), false) is .Some(i) {
+        a.reader.home = .None
+        return a.reader.land(i, a.look)
+    }
+    if a.reader.story.from > 0 { return a.hunt() }
+    a.say(if a.reader.hit is .Some(_) { "No earlier hit" } else { "Not found: ${a.reader.search}" }, false)
+    let (id, search, hit) = (a.reader.story.id.clone(), a.reader.search.clone(), a.reader.hit)
+    a.reader = if a.reader.home is .Some(p) { Reader.around(id, p.seq, a.last_event(), p.clone()) } else { Reader.open(id, a.last_event()) }
+    a.reader.search = search
+    a.reader.hit = hit
+    a.load()
+}

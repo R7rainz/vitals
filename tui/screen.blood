@@ -30,7 +30,7 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
 }
 
 pub fn App.body_rows(a: App) -> u64 {
-    let used = 2 + (if a.asking() is .Some(_) { 1 } else { 0 }) + (if a.trouble().is_empty() { 0 } else { 1 })
+    let used = 2 + (if a.asking() is .Some(_) { 1 } else { 0 }) + (if a.trouble().is_empty() { 0 } else { 1 }) + (if a.cut_line().is_empty() { 0 } else { 1 })
     std.num.max<u64>(std.u64.saturating_sub(a.height, used), 1)
 }
 
@@ -42,20 +42,29 @@ pub fn App.list_width(a: App) -> u64 { if a.is_wide() { std.num.clamp<u64>(a.wid
 pub fn App.story_width(a: App) -> u64 { if a.is_wide() { a.width - a.list_width() - 1 } else { a.width } }
 
 pub fn App.draw(a: App, mut v: tui.View<Msg>) {
-    let t = v.theme()
+    let t = a.look.theme(v.color_depth())
     if a.width < 40 || a.height < 10 {
         v.text("Make this window bigger", .{ wrap: true })
         return
     }
-    v.col(width: .Fill, height: .Fill) { mut v =>
+    v.col(width: .Fill, height: .Fill, background: t.base) { mut v =>
         a.draw_top(mut v, t)
         if a.asking() is .Some(id) { a.draw_asking(mut v, t, id) }
         let trouble = a.trouble()
         if !trouble.is_empty() { a.line(mut v, t, a.width, false, [Piece { text: " $trouble", ink: .Bad }]) }
+        let cut = a.cut_line()
+        if !cut.is_empty() {
+            a.line(mut v, t, a.width, false, [Piece { text: " ${a.look.cut_off} $cut", ink: .Mark }])
+            v.on_click(Msg.Click { on: .Key { code: a.look.keys.go_on_all } })
+        }
         v.col(width: .Fill, height: wide(a.body_rows()), clip: true) { mut v => a.draw_body(mut v, t) }
         a.draw_bottom(mut v, t)
     }
     if a.form is .Some(f) { a.draw_form(mut v, t, f) }
+    if a.picker is .Some(p) { a.draw_picker(mut v, t, p) }
+    if a.typing is .Some(q) { a.draw_typing(mut v, t, q) }
+    a.draw_question(mut v, t)
+    if a.help { a.draw_help(mut v, t) }
 }
 
 priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
@@ -85,6 +94,8 @@ priv fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if working > 0 { parts.push(Piece { text: "${a.look.working} $working working  ", ink: .Live }) }
     if queued > 0 { parts.push(Piece { text: "${a.look.queued} $queued waiting for a free slot  ", ink: .Soft }) }
     if failed > 0 { parts.push(Piece { text: "${a.look.failed} $failed failed  ", ink: .Bad }) }
+    let cut = a.cut_count()
+    if cut > 0 { parts.push(Piece { text: "${a.look.cut_off} $cut cut off  ", ink: .Mark }) }
     parts.push(Piece { text: plural(a.agents.len(), "agent"), ink: .Soft })
     a.line(mut v, t, a.width, false, parts)
 }
@@ -95,15 +106,23 @@ priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str) {
     let others: u64 = 0
     for x in a.agents { if x.state == "needs_you" && x.id != id { others += 1 } }
     let more = if others > 0 { "  (and $others more)" } else { "" }
-    let key = "$more  press ${std.text.from_scalar(a.look.keys.answer)} to answer "
+    let key = "$more  press ${key_name(a.look.keys.answer)} to answer "
     let text = " ${a.look.needs_you} ${a.name_of(id)} asks: ${first_words(clean(a.agents[i].doing, false), a.width)}"
     a.line(mut v, t, a.width, false, [Piece { text: "${pad(text, std.u64.saturating_sub(a.width, key.str_width()))}$key", ink: .Need }])
     v.on_click(Msg.Click { on: .Asking })
 }
 
+/// Offers to let agents go on that a crash or a shutdown cut off. Empty when there are none, or Esc put it away.
+pub fn App.cut_line(a: App) -> str {
+    let n = a.cut_count()
+    if n == 0 || a.cut_seen || !(a.link is .Online) { return "" }
+    let (were, them) = if n == 1 { ("was", "it") } else { ("were", "them") }
+    "${plural(n, "agent")} $were cut off. Press ${key_name(a.look.keys.go_on_all)} to continue $them, Esc to hide this"
+}
+
 /// What is wrong with the connection, or nothing.
 pub fn App.trouble(a: App) -> str {
-    let key = std.text.from_scalar(a.look.keys.start_again)
+    let key = key_name(a.look.keys.start_again)
     let long = since(a.link_since, a.now) > START_MS
     match a.link {
         .Online => ""
@@ -120,6 +139,9 @@ priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             .Stop { id } => "Stop ${a.name_of(id)}?"
             .Delete { id } => "Delete ${a.name_of(id)} and its history?"
             .DeleteAccount { id } => "Remove the account $id?"
+            .Review { id } => "Start a second agent that reviews the changes of ${a.name_of(id)}?"
+            .Check { command, project, .. } => if command.is_empty() { "Work in $project is no longer checked. Save that?" } else { "Save this command?" }
+            .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
         }
         return a.line(mut v, t, a.width, false, [Piece { text: pad(" $text  y yes, any other key no", a.width), ink: .Need }])
     }
@@ -145,12 +167,21 @@ priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 pub fn App.hints(a: App) -> Vec<Hint> {
     let k = a.look.keys
     let out: Vec<Hint> = []
+    if a.help { return [hint("any key", terminal.KEY_ESCAPE, "close")] }
+    if a.picker is .Some(p) {
+        out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else { "open" }))
+        out.push(hint("↑↓", 0, "choose"))
+        out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
+        return out
+    }
+    if a.typing is .Some(_) { return [hint("Enter", terminal.KEY_ENTER, "find"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
     if a.form is .Some(f) {
         out.push(hint("Enter", terminal.KEY_ENTER, f.submit))
         if f.fields.len() > 1 { out.push(hint("Tab", terminal.KEY_TAB, "next field")) }
         if f.fields.get_view(f.at) is .Some(x) {
             if x.kind is .Text { rows } && rows > 1 { out.push(hint("Alt+Enter", 0, "new line")) }
             if x.kind is .Choice { .. } { out.push(hint("Space", ' ', "change")) }
+            if x.key == "dir" { out.push(hint("Ctrl+F", 0, "pick a folder")) }
         }
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
         return out
@@ -169,21 +200,31 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         return out
     }
     let reading = a.pane is .Story
+    if reading && !a.reader.search.is_empty() {
+        out.push(letter(k.previous_hit, "earlier hit"))
+        out.push(letter(k.next_hit, "later hit"))
+        out.push(hint("Esc", terminal.KEY_ESCAPE, "end the search"))
+        out.push(letter(k.help, "all keys"))
+        return out
+    }
     if reading { out.push(hint("Esc", terminal.KEY_ESCAPE, "back")) }
     if a.find(a.cursor) is .Some(i) {
         if reading { if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) } } else { out.push(hint("Enter", terminal.KEY_ENTER, "open")) }
+        if a.agents[i].cut_off { out.push(letter(k.go_on, "go on")) }
         out.push(letter(k.reply, if a.agents[i].state == "needs_you" { "answer" } else { "message" }))
         if a.agents[i].is_busy() { out.push(letter(k.stop, "stop")) } else { out.push(letter(k.delete, "delete")) }
     }
-    out.push(letter(k.new, "new agent"))
-    out.push(letter(k.accounts, "accounts"))
+    if reading && a.reader.change() is .Some(_) { out.push(letter(k.undo, "undo")) }
+    if reading { out.push(letter(k.search, "search")) } else { out.push(letter(k.new, "new agent")) }
+    out.push(letter(k.find, "find"))
+    out.push(letter(k.help, "all keys"))
     out.push(letter(k.quit, "quit"))
     out
 }
 
 priv fn hint(key: str, code: u32, label: str) -> Hint { Hint { key: key.clone(), code, label: label.clone() } }
 
-priv fn letter(code: u32, label: str) -> Hint { hint(std.text.from_scalar(code), code, label) }
+priv fn letter(code: u32, label: str) -> Hint { hint(key_name(code), code, label) }
 
 pub fn wide(n: u64) -> tui.Sizing { .Fixed { cells: std.num.min<u64>(n, 65535).to_u16() } }
 

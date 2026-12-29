@@ -1,0 +1,30 @@
+namespace vitals.tui
+
+test "colours from the settings are read, and others are named" {
+    assert colour_of("#0a7") == colour_of("#00aa77") && colour_of("rgb(0, 170, 119)") == colour_of("#00AA77")
+    for bad in ["", "#12", "#12345g", "rgb(1,2)", "rgb(1,2,300)", "white"] { assert colour_of(bad) is .None }
+    let (l, wrong) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { accent: "#ff0000", background: "white" } })
+    assert wrong == "vitals.theme.background"
+    assert l.mark == ui.tokens.PackedColor.hex(0xFF0000) && l.ground == Look {}.ground
+}
+
+test "the accents are the terminal's own, and none is yellow" {
+    let l = Look {}
+    for c in [l.live, l.bad, l.need, l.mark, l.hit] {
+        assert c.tag() == ui.tokens.PackedColor.ansi(0).tag()
+        assert c != ui.tokens.PackedColor.ansi(3) && c != ui.tokens.PackedColor.ansi(11)
+    }
+}
+
+test "every key and colour in the list of settings has its place here" {
+    for k in vitals.config.knobs() {
+        if k.name.starts_with("keys.") {
+            let set: Map<str, str> = Map.new()
+            set.insert(k.name[5..].clone(), "~")
+            let (l, _) = Look.of(vitals.config.Settings { keys: set })
+            let marks = [key_name(c) for c in l.keys.all()]
+            assert marks.contains("~")
+            assert [key_name(c) for c in Keys {}.all()].contains(key_name(vitals.config.key_code(k.default)))
+        }
+    }
+}

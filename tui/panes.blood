@@ -5,17 +5,20 @@ namespace vitals.tui
 /// Rows above the timeline: who, where, how much, and a line.
 pub const STORY_HEAD: u64 = 4
 
+/// The numbers 1 to 9 in front of the first agents.
+const NUMBER: u64 = 2
+
 /// Column widths of the list. Steps and tokens go first when there is no room.
 @derive(Copy)
 priv struct Columns { priv name: u64, priv doing: u64, priv counts: bool }
 
-const WORD: u64 = 9
+const WORD: u64 = 10
 const TIME: u64 = 9
 const COUNT: u64 = 7
 
 priv fn columns(width: u64) -> Columns {
     let counts = width >= 78
-    let left = width - 3 - WORD - 1 - TIME - (if counts { 2 * COUNT } else { 0 })
+    let left = width - 3 - NUMBER - WORD - 1 - TIME - (if counts { 2 * COUNT } else { 0 })
     let name = std.num.clamp<u64>(left * 2 / 5, 10, 28)
     Columns { name, doing: std.u64.saturating_sub(left, name + 2), counts }
 }
@@ -27,22 +30,23 @@ fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
         if a.link is .Online {
             a.line(mut v, t, width, false, [])
             a.line(mut v, t, width, false, [Piece { text: "  No agents yet", ink: .Strong }])
-            a.line(mut v, t, width, false, [Piece { text: "  Press ", ink: .Soft }, Piece { text: std.text.from_scalar(a.look.keys.new), ink: .Mark }, Piece { text: " to give the first one a task", ink: .Soft }])
+            a.line(mut v, t, width, false, [Piece { text: "  Press ", ink: .Soft }, Piece { text: key_name(a.look.keys.new), ink: .Mark }, Piece { text: " to give the first one a task", ink: .Soft }])
         }
         return
     }
     let counts = if c.counts { "${pad_left("steps", COUNT)}${pad_left("tokens", COUNT)}" } else { "" }
-    a.line(mut v, t, width, false, [Piece { text: "   ${pad("state", WORD)}${pad("agent", c.name)} ${pad("doing", c.doing)} ${pad_left("time", TIME)}$counts", ink: .Soft }])
+    a.line(mut v, t, width, false, [Piece { text: "     ${pad("state", WORD)}${pad("agent", c.name)} ${pad("doing", c.doing)} ${pad_left("time", TIME)}$counts", ink: .Soft }])
     let end = std.num.min<u64>(a.rows.len(), a.top + a.list_rows())
     for r in a.top..end {
         let x = a.agents[a.rows[r].at]
         let here = x.id == a.cursor
         let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-        let ink = ink_of(x.state)
+        let ink = ink_of(state_of(x))
         let branch = if a.rows[r].depth == 0 { "" } else { "${std.text.repeat("  ", a.rows[r].depth - 1)}└ " }
         let parts: Vec<Piece> = [
             Piece { text: if here { a.look.cursor.clone() } else { " " }, ink: .Mark }
-            Piece { text: "${a.look.sign(x.state)} ${pad(word, WORD - 1)}", ink }
+            Piece { text: if r < 9 { "${r + 1} " } else { "  " }, ink: .Soft }
+            Piece { text: "${a.look.sign(state_of(x))} ${pad(word, WORD - 1)}", ink }
             Piece { text: " " }
             Piece { text: branch.clone(), ink: .Soft }
             Piece { text: pad(clean(x.name, false), std.u64.saturating_sub(c.name, branch.str_width())), ink: if here || x.state == "needs_you" { .Strong } else { .Text } }
@@ -62,12 +66,12 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
     let time = time_of(x, a.now)
     let name = a.name_of(x.id)
-    let state = " ${a.look.sign(x.state)} $word "
+    let state = " ${a.look.sign(state_of(x))} $word "
     let room = std.u64.saturating_sub(width, state.str_width() + time.str_width() + 3)
     let title = ui.tokens.fit(name, room, .Right)
     let rest = std.u64.saturating_sub(room, title.str_width() + 2)
     a.line(mut v, t, width, false, [
-        Piece { text: state, ink: ink_of(x.state) }
+        Piece { text: state, ink: ink_of(state_of(x)) }
         Piece { text: " $title", ink: .Strong }
         Piece { text: "  ${pad(doing, rest)} ", ink: .Soft }
         Piece { text: time, ink: .Soft }
@@ -77,9 +81,9 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(place, width - 2, .Left)}", ink: .Soft }])
     let facts = [plural(x.steps, "step"), "${short(x.tokens_in + x.tokens_out)} tokens"].to_vec()
     if x.failed_steps > 0 { facts.insert(1, "${x.failed_steps} failed") ?? () }
-    if x.cost_micros > 0 { facts.push("about ${money(x.cost_micros)} at API prices") }
+    if x.cost_micros > 0 { facts.push(money(x.cost_micros)) }
     if !x.model.is_empty() { facts.push(clean(x.model, false)) }
-    if !x.account.is_empty() { facts.push("account ${clean(x.account, false)}") }
+    if !x.account.is_empty() { facts.push("via ${clean(x.account, false)}") }
     a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(std.text.join(facts, ", "), width - 2, .Right)}", ink: .Soft }])
     a.draw_place(mut v, t, width)
     a.draw_items(mut v, t, width)
@@ -88,7 +92,8 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 /// The line under the head. Says when older or newer events are out of sight.
 priv fn App.draw_place(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let r = a.reader
-    let text = if !r.story.loaded { " Loading " } else if r.at_start() && r.story.from > 0 { " ↑ shows older events " } else if !r.heights.is_following_tail() { " End shows the newest " } else { "" }
+    let text = if !r.story.loaded { " Loading " } else if r.at_start() && r.story.from > 0 { " ↑ shows older events " } else if !r.heights.is_following_tail() || r.story.is_past { " End shows the newest " } else { "" }
+    if !r.search.is_empty() { text = " searching: ${ui.tokens.fit(clean(r.search, false), 20, .Right)} $text" }
     let right = std.num.min<u64>(2, width)
     let left = std.u64.saturating_sub(width, text.str_width() + right)
     a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat("─", left)}$text${std.text.repeat("─", right)}", ink: .Soft }])
@@ -106,7 +111,7 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         let first = true
         for l in lines_of(item, who, a.look, width - 2, a.now) {
             let blank = l.pieces.is_empty()
-            let lit = picked && first && !blank
+            let lit = (picked || a.pane is .Story && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold)) && first && !blank
             if !blank { first = false }
             if skip > 0 {
                 skip -= 1
@@ -115,7 +120,7 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             if left == 0 { return }
             left -= 1
             let parts: Vec<Piece> = [Piece { text: "${if lit { a.look.cursor } else { " " }}${std.text.repeat(" ", l.indent)}", ink: .Mark }]
-            for p in l.pieces { parts.push(p.clone()) }
+            parts.append_move(light(l.pieces, r.search))
             a.line(mut v, t, width, lit, parts)
             if r.can_pick(i) { v.on_click(Msg.Click { on: .Item { at: i } }) }
         }
@@ -150,7 +155,7 @@ fn App.draw_accounts(a: App, mut v: tui.View<Msg>, t: tui.Theme, list: Vec<vital
         }
         if list.get_view(a.account_at) is .Some(x) && x.state == "login" && x.kind == "claude" {
             a.line(mut v, t, width, false, [])
-            a.line(mut v, t, width, false, [Piece { text: " Run this in another terminal, then press ${std.text.from_scalar(a.look.keys.fixed)}:", ink: .Text }])
+            a.line(mut v, t, width, false, [Piece { text: " Run this in another terminal, then press ${key_name(a.look.keys.fixed)}:", ink: .Text }])
             a.line(mut v, t, width, false, [Piece { text: "   ${login_command(x)}", ink: .Mark }])
         }
     }
@@ -177,7 +182,7 @@ fn App.draw_form(a: App, mut v: tui.View<Msg>, t: tui.Theme, f: Form) {
     let left = if reply { a.width - width } else { (a.width - width) / 2 }
     let top = if reply { std.u64.saturating_sub(a.height, height + 1) } else { std.u64.saturating_sub(a.height, height) / 2 }
     v.overlay("form", anchor: .Absolute, offset_x: left.to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height),
-        background: t.overlay, border: .Rounded, border_color: t.border_focus, padding: .x(1), backdrop: false) { mut v =>
+        background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
         a.line(mut v, t, inner, false, [Piece { text: f.title.clone(), ink: .Strong }])
         for i in 0..f.fields.len() { a.draw_field(mut v, t, f, i, inner) }
         let last = if f.sent { Piece { text: "Sending...", ink: .Soft } } else { Piece { text: ui.tokens.fit(f.problem, inner, .Right), ink: .Bad } }
