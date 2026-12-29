@@ -136,6 +136,43 @@ class Daemon(unittest.TestCase):
         for part in ("Test answer", "failed: The test asked for a failure", "slow step"):
             self.assertIn(part, report[0]["text"])
 
+    def test_stopping_a_lead_stops_its_helpers_and_it_stays_stopped(self):
+        for lead_prompt, state in (("step", "idle"), ("slow slow slow slow slow slow", "working")):
+            lead = self.new(lead_prompt)
+            self.wait(lead, state)
+            helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow slow slow", "parent": lead})[1]["id"]
+            self.wait(helper, "working")
+            self.call("POST", f"/api/agents/{lead}/stop")
+            self.wait(helper, "stopped", seconds=4)
+            self.wait(lead, "stopped", seconds=4)
+            time.sleep(1)
+            self.assertEqual((self.agent(lead)["state"], self.agent(lead)["turns"]), ("stopped", 1))
+
+    def test_agents_cannot_keep_each_other_going_forever(self):
+        id, other = self.new("step"), self.new("step")
+        self.wait(id, "idle")
+        for n in range(25):
+            self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": "step", "from": other})[0], 200)
+            self.wait(id, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": "step", "from": other})[0], 409)
+        self.assertIn("25 turns", self.wait(id, "needs_you")["doing"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual(self.wait(id, "idle")["unattended"], 0)
+
+    def test_a_lead_hears_from_a_helper_after_the_person_answered_it(self):
+        lead = self.new("step")
+        self.wait(lead, "idle")
+        helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow", "parent": lead})[1]["id"]
+        self.wait(helper, "working")
+        self.call("POST", f"/api/agents/{helper}/need", {"text": "Which one?"})
+        time.sleep(3)
+        self.assertEqual((self.agent(helper)["state"], self.agent(lead)["turns"]), ("needs_you", 1))
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
+        end = time.time() + 5
+        while self.agent(lead)["turns"] < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.agent(lead)["turns"], 2)
+
     def test_an_agent_with_its_own_copy_works_on_a_branch(self):
         repo = tempfile.mkdtemp(prefix="vitals-repo-")
         git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]

@@ -132,7 +132,7 @@ priv fn create(req: http.Request) -> http.Response
         created: vitals.core.now_ms(),
     }
     vitals.core.Hub.add(agent) catch { std.sys.IoError { kind, .. } => return problem(500, "The agent could not be saved ($kind)") }
-    if ask.prompt.trim().is_empty() { publish_agent(agent.id) } else { send(agent.id, ask.prompt, ask.parent) }
+    if ask.prompt.trim().is_empty() { publish_agent(agent.id) } else { let _ = send(agent.id, ask.prompt, ask.parent) }
     current(agent.id)
 }
 
@@ -168,7 +168,7 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
 {
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
-    send(agent.id, ask.text, ask.from)
+    if !send(agent.id, ask.text, ask.from) { return problem(409, "${agent.name} is waiting for the person and takes no more messages from agents") }
     current(agent.id)
 }
 
@@ -178,19 +178,32 @@ priv fn need(req: http.Request, agent: vitals.core.Agent) -> http.Response needs
     current(agent.id)
 }
 
-/// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends.
-pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+/// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
+const MAX_UNATTENDED: u64 = 25
+
+/// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends. Returns `false`,
+/// and asks the person, when agents have kept this one going for too long.
+pub fn send(id: str, text: str, from: str) -> bool needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let who = if from.is_empty() { "you" } else { from.clone() }
+    if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
+        if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
+        return false
+    }
     let busy = if vitals.core.Hub.find(id) is .Some(a) { a.is_busy() } else { false }
     publish(vitals.core.Event {
         kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
         text: if busy { "Will read this after the current turn: $text" } else { text.clone() },
     })
     let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), from: who })
+    true
 }
 
-priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub } {
-    if agent.is_busy() { vitals.core.Hub.ask_stop(agent.id) }
+/// Stops an agent and the helpers working for it.
+priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let helpers = vitals.core.Hub.all().filter { a => a.parent == agent.id && a.is_busy() }
+    // The lead goes first, so a helper that ends now does not wake it.
+    if agent.is_busy() { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
+    for h in helpers { vitals.core.Hub.ask_stop(h.id) }
     current(agent.id)
 }
 

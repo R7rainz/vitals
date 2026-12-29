@@ -16,6 +16,8 @@ pub shareable service Queue {
     fn take() -> Option<Job>;
     /// Says the agent's turn ended, and returns the prompt that was waiting for it, if any.
     fn finish(agent: str) -> Option<Job>;
+    /// Forgets what other agents sent to `agent` and it has not read yet. The person's own prompts stay.
+    fn forget(agent: str);
     fn close();
 }
 
@@ -48,6 +50,12 @@ pub layer Queue.Live: Queue {
             }
             let _ = s.busy.remove(agent)
             Option<Job>.None
+        })
+    }
+
+    fn forget(agent: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.waiting = s.waiting.filter { j => j.agent != agent || j.from == "you" }
         })
     }
 

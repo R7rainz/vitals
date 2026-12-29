@@ -24,6 +24,8 @@ pub struct Agent {
     pub asked_by: str = ""
     /// How many of its turns were already reported to its parent.
     pub reported: u64 = 0
+    /// Turns in a row that agents asked for, with no word from the person.
+    pub unattended: u64 = 0
     pub account: str = ""
     /// The engine's own conversation id. Only valid on `session_account`.
     pub session: str = ""
@@ -56,7 +58,9 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
-            a.asked_by = e.why.clone()
+            // An answer to a question continues the asker's work, so the asker still hears the result.
+            if a.state != "needs_you" || a.asked_by.is_empty() { a.asked_by = e.why.clone() }
+            a.unattended = if e.why == "you" { 0 } else { a.unattended + 1 }
             a.state = "queued"
             a.doing = "Waiting for a free slot"
         }

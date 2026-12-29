@@ -72,7 +72,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?}` | Agent |
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
-| `POST /api/agents/{id}/stop` | | Agent |
+| `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
 | `DELETE /api/agents/{id}` | | `{}` |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
 | `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |

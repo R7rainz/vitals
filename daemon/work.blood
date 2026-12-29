@@ -34,6 +34,7 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys
         let next: Option<Job> = .Some(move first)
         while next is .Some(job) {
             run_job(job, port)
+            if vitals.core.Hub.find(job.agent) is .Some(a) && a.state == "stopped" { Queue.forget(job.agent) }
             next = Queue.finish(job.agent)
             if !(next is .Some(_)) { report_to_lead(job.agent) }
             // It was shown as a message while it waited. Now it starts a turn of its own.
