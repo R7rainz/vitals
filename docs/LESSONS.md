@@ -30,6 +30,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 
+## Telling the truth about agents
+
+- **Our own tool said "agent finished" two seconds after it started, with 0 of 7 tasks done.** Vitals reports a turn as
+  finished only on a `done` event from its runner. Silence, a quiet process or an idle moment is never "finished".
+
 ## This Mac
+
+- **`macwatch` can be switched off by another chat.** Check `macwatch status` before each worker, not once.
 
 - **Run builds and full test runs through `~/.jcode/scratch/bin/heavy`.** It queues them so the laptop stays cool.
