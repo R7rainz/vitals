@@ -1,0 +1,65 @@
+/// The browser's proxy on its own, with a plain socket standing in for Chrome.
+namespace vitals.tools
+
+/// Sends `first`, then `then` once an answer has started, and returns all that came back.
+priv fn ask(mut proxy: Proxy, first: str, then: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let client = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, proxy.port), .None)?
+    let got = std.bytes.Bytes.new()
+    let sent = try talk(mut proxy, client, first, then, mut got)
+    std.sys.Net.close_quiet(move client)
+    if sent is .Err(e) { fail e }
+    got.into_str_lossy()
+}
+
+priv fn talk(mut proxy: Proxy, client: std.os.Fd, first: str, then: str, mut got: std.bytes.Bytes) needs { std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.send(client, std.bytes.of_str(first))?
+    std.sys.Net.set_nonblocking(client, true)?
+    let waiting = !then.is_empty()
+    let deadline = std.sys.Clock.now() + 5_000_000_000
+    while std.sys.Clock.now() < deadline {
+        let moved = proxy.step()
+        let read = try std.sys.Net.recv_upto(client, mut got, 65_536)
+        if read is .Ok(n) && n == 0 { return }
+        if waiting && got.len() > 0 {
+            waiting = false
+            std.sys.Net.send(client, std.bytes.of_str(then))?
+        }
+        if !moved && read is .Err(_) { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+}
+
+test "the proxy passes allowed requests on and refuses the rest" {
+    provide { std.sys.Host } {
+        let (child, server) = start_server()?
+        defer child.abort()
+        let at = "127.0.0.1:${server.port}"
+        let other = "127.0.0.1:${server.private_port}"
+        let patch = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", at)?
+        provide { std.sys.Env.Overlay(move patch) } {
+            let proxy = Proxy.open()?
+            defer proxy.close()
+
+            // Plain GET: a second request on the same connection must go nowhere.
+            let plain = ask(mut proxy, "GET http://$at/list HTTP/1.1\r\nHost: $at\r\nProxy-Connection: keep-alive\r\n\r\nGET http://$other/secret HTTP/1.1\r\n\r\n", "")?
+            assert plain.starts_with("HTTP/1.0 200") && plain.contains("Blue kettle") && !plain.contains("PRIVATE DATA")
+
+            let tunnel = ask(mut proxy, "CONNECT $at HTTP/1.1\r\nHost: $at\r\n\r\n", "GET /list HTTP/1.1\r\nHost: $at\r\n\r\n")?
+            assert tunnel.starts_with("HTTP/1.1 200 Connection Established\r\n\r\nHTTP/1.0 200") && tunnel.contains("Red pot")
+
+            for request in ["CONNECT $other", "CONNECT [::1]:443", "CONNECT 169.254.169.254:80", "CONNECT 2130706433:80", "GET http://$other/secret", "GET http://10.0.0.1/"] {
+                let answer = ask(mut proxy, "$request HTTP/1.1\r\n\r\n", "")?
+                std.test.assert_msg(answer.starts_with("HTTP/1.1 403") && answer.contains("Refused:"), "$request gave $answer")
+            }
+            for request in ["POST http://$at/list", "GET https://$at/list", "GET /list"] {
+                assert ask(mut proxy, "$request HTTP/1.1\r\n\r\n", "")?.starts_with("HTTP/1.1 405")
+            }
+            assert ask(mut proxy, "nonsense\r\n\r\n", "")?.starts_with("HTTP/1.1 400")
+            // A name that is looked up and turns out to be private.
+            provide { std.sys.Dns.Memory } {
+                std.sys.DnsTable.set("sneaky.test", ["192.168.1.10"])
+                assert ask(mut proxy, "CONNECT sneaky.test:443 HTTP/1.1\r\n\r\n", "")?.starts_with("HTTP/1.1 403")
+            }
+            expect(web_get(server, "/hits"), true, "hits=0")
+        }
+    }
+}

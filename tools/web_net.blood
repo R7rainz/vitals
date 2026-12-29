@@ -1,0 +1,140 @@
+/// One safe request at a time through the system `curl`. It follows redirects itself, so that
+/// every step is checked. It owns the process and the limits, not what is done with the page.
+namespace vitals.tools
+
+/// Most that is read of one page, counted after unpacking.
+const MAX_BYTES: u64 = 5_000_000
+const MAX_HOPS: u64 = 5
+const SECONDS: u64 = 30
+
+pub struct Fetched {
+    /// Where the page came from, after any redirects.
+    pub url: str
+    pub status: u64
+    pub content_type: str
+    /// The body as text.
+    pub text: str
+}
+
+priv struct Reply {
+    status: u64
+    remote_ip: str
+    redirect: str
+    content_type: str
+    body: std.bytes.Bytes
+}
+
+pub fn fetch(url: str) -> Fetched needs { std.sys.Env, std.sys.Dns, std.sys.Process } fails { WebRefusal } {
+    let next = url.clone()
+    for hop in 0..=MAX_HOPS {
+        let target = check_url(next)?
+        let reply = request(target)?
+        if reply.status >= 300 && reply.status < 400 && !reply.redirect.is_empty() {
+            next = reply.redirect.clone()
+        } else {
+            if !is_text(reply.content_type) {
+                fail WebRefusal { why: "That address is a ${reply.content_type} file, not a page of text." }
+            }
+            let decoded = decode_page(reply.body.view_of(), reply.content_type)
+            let .Ok(text) = decoded else {
+                let name = if decoded is .Err(n) { n.clone() } else { "" }
+                fail WebRefusal { why: "The page is written in the character set $name, which cannot be decoded here." }
+            }
+            return Fetched { url: target.url.clone(), status: reply.status, content_type: reply.content_type.clone(), text: text.clone() }
+        }
+    }
+    fail WebRefusal { why: "The address was passed on more than $MAX_HOPS times without reaching a page." }
+}
+
+/// The flags matter: `-q` skips the person's curl settings, `-g` stops `{}` and `[]` in an address
+/// meaning several addresses, `--noproxy` stops a proxy looking names up itself, and `--resolve`
+/// with `*` connects to the checked addresses however curl reads the host name.
+priv fn curl_args(target: Target) -> Vec<str> {
+    let pinned = ""
+    for a in target.addrs {
+        if !pinned.is_empty() { pinned.push(",") }
+        pinned.push(if a.contains(":") { "[$a]" } else { a.clone() })
+    }
+    [
+        "-q", "-sS", "-g", "--noproxy", "*", "--proto", "=http,https", "--compressed",
+        "--max-time", "$SECONDS", "--connect-timeout", "10", "--max-filesize", "$MAX_BYTES",
+        "-A", "Mozilla/5.0 (compatible; Vitals/0.1)",
+        "-H", "Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
+        "-H", "Accept-Language: en",
+        "--resolve", "*:${target.port}:$pinned",
+        "-w", "%{stderr}\nVITALS\t%{http_code}\t%{remote_ip}\t%{redirect_url}\t%{content_type}",
+        "--", target.url.clone(),
+    ]
+}
+
+priv fn request(target: Target) -> Reply needs { std.sys.Process } fails { WebRefusal } {
+    let cmd = std.sys.command("curl")
+    cmd.args = curl_args(target)
+    cmd.timeout_ns = (SECONDS + 5) * 1_000_000_000
+    let started = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())
+    let .Ok(child) = move started else { fail WebRefusal { why: "curl could not be started, so no page can be read." } }
+    child.close_stdin()
+    let body = std.bytes.Bytes.new()
+    while (child.read_stdout_some(mut body) ?? 0) > 0 && body.len() <= MAX_BYTES {}
+    if body.len() > MAX_BYTES {
+        child.abort()
+        fail too_large()
+    }
+    let ended = try child.close()
+    let .Ok(out) = ended else { fail WebRefusal { why: "The server took longer than $SECONDS seconds to answer." } }
+    let (errors, report) = split_report(out.stderr)
+    // curl stops by itself at the same size, with status 63.
+    if out.status is .Code { code: 63 } { fail too_large() }
+    if !(out.status is .Code { code: 0 }) {
+        fail WebRefusal { why: "The page could not be read. ${errors.trim()}" }
+    }
+    let fields = report.split("\t")
+    let reply = Reply {
+        status: std.num.parse_u64(nth(fields, 0)) ?? 0,
+        remote_ip: nth(fields, 1),
+        redirect: nth(fields, 2),
+        content_type: nth(fields, 3),
+        body: move body,
+    }
+    // Belt and braces: whatever curl did, an answer from an address that was not checked is dropped.
+    if !same_address(target.addrs, reply.remote_ip) {
+        fail WebRefusal { why: "Refused: the answer came from an address that was not checked." }
+    }
+    reply
+}
+
+priv fn too_large() -> WebRefusal {
+    WebRefusal { why: "The page is larger than ${MAX_BYTES / 1_000_000} MB, so it was not read." }
+}
+
+/// Splits curl's error text from the report `-w` added at its end.
+priv fn split_report(stderr: str) -> (str, str) {
+    let parts = stderr.split("\nVITALS\t")
+    let report = if parts.len() > 1 { nth(parts, parts.len() - 1) } else { "" }
+    (nth(parts, 0), report)
+}
+
+priv fn nth(parts: Vec<str>, i: u64) -> str {
+    if i < parts.len() { parts[i].clone() } else { "" }
+}
+
+priv fn same_address(allowed: Vec<str>, got: str) -> bool {
+    let .Ok(seen) = try std.sys.IpAddr.parse(got) else { return false }
+    for a in allowed {
+        if (try std.sys.IpAddr.parse(a)) is .Ok(ip) && ip == seen { return true }
+    }
+    false
+}
+
+priv fn is_text(content_type: str) -> bool {
+    let kind = std.text.ascii_lower_str(content_type)
+    let main = ""
+    for part in kind.split(";") { if main.is_empty() { main = part.trim() } }
+    main.is_empty() || main.starts_with("text/") || main.ends_with("+xml") || main.ends_with("+json")
+        || main == "application/json" || main == "application/xml" || main == "application/javascript"
+}
+
+pub fn is_html(content_type: str, text: str) -> bool {
+    let kind = std.text.ascii_lower_str(content_type)
+    kind.contains("html") || (kind.is_empty() && text.trim().starts_with("<"))
+}

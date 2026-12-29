@@ -1,13 +1,17 @@
 /// An engine without a model, for tests and for trying the interface. The prompt is a script, one
-/// word per step: `step`, `slow` (waits), `fail`, `limit`, `ask`, `crash` (ends the process).
+/// word per step: `step`, `edit` (adds a line to work.txt), `slow` (waits), `fail`, `limit`, `ask`, `crash` (ends the process).
 namespace vitals.engines
 
-pub fn run_test(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+pub fn run_test(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Fs } {
     for word in turn.prompt.split(" ") {
         match word {
             "step" => {
-                emit(vitals.core.Event { kind: "tool", tool: "read", text: "Reading notes.txt", why: "To see what is there" })
-                emit(vitals.core.Event { kind: "result", tool: "read", detail: "hello" })
+                emit(vitals.core.Event { kind: "tool", tool: "read", text: "Reading notes.txt", why: "To see what is there", call: "c1" })
+                emit(vitals.core.Event { kind: "result", tool: "read", detail: "hello", call: "c1" })
+            }
+            "edit" => {
+                let file = "${turn.dir}/work.txt"
+                let _ = try std.sys.Fs.write(file, std.bytes.of_str("${std.sys.Fs.read_text(file) ?? ""}line\n"))
             }
             "slow" => std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000_000 })
             // Leaves a command running in a group of its own, as real engines do.

@@ -1,0 +1,50 @@
+/// The check command of each project: what proves that work there is done. Only the person sets it, so nothing
+/// found inside a project is ever run on its own. Kept in `<home>/checks.json`, shared by all copies of a project.
+namespace vitals.daemon
+
+@derive(std.Json)
+pub struct CheckView {
+    /// Empty when the person has not chosen one.
+    command: str
+    /// A likely command, going by the project's files. Never run until the person picks it.
+    suggestion: str = ""
+}
+
+pub fn check_of(home: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let project = project_of(dir) ?? return ""
+    let all = load_checks(home) ?? return ""
+    all.get_cloned(project) ?? ""
+}
+
+pub fn view_check(home: str, dir: str) -> CheckView needs { std.sys.Fs, std.sys.Process } {
+    CheckView { command: check_of(home, dir), suggestion: suggest_check(project_root(dir) ?? "") }
+}
+
+/// An empty command removes the check.
+pub fn set_check(home: str, dir: str, command: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError, std.sys.IoError } {
+    let project = project_of(dir) catch { CopyError { .. } => fail CopyError { message: "A check needs a Git project, and $dir is not in one" } }
+    let all = load_checks(home)?
+    if command.trim().is_empty() { let _ = all.remove(project) } else { all.insert(project, command.trim()) }
+    std.sys.Fs.write_atomic("$home/checks.json", std.json.encode(all))?
+}
+
+/// The same for a project and every worktree of it.
+pub fn project_of(dir: str) -> str needs { std.sys.Process } fails { CopyError } {
+    git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+}
+
+priv fn load_checks(home: str) -> Map<str, str> needs { std.sys.Fs } fails { CopyError } {
+    std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/checks.json") ?? "{}") catch {
+        _ => fail CopyError { message: "The list of checks (checks.json) is damaged. Fix or delete it" }
+    }
+}
+
+priv fn suggest_check(root: str) -> str needs { std.sys.Fs } {
+    if root.is_empty() { return "" }
+    let package = std.sys.Fs.read_text("$root/package.json") ?? ""
+    if package.contains("\"test\"") { return "npm test" }
+    for (file, command) in [("package.blood", "blood check && blood test"), ("Cargo.toml", "cargo test"), ("go.mod", "go test ./..."), ("pyproject.toml", "python3 -m pytest")] {
+        if std.sys.Fs.exists("$root/$file") ?? false { return command.clone() }
+    }
+    ""
+}

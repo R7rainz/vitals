@@ -5,6 +5,8 @@ import json, os, subprocess, sys, tempfile, time, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = os.environ.get("VITALS_TEST_MODEL", "claude-haiku-5-5")
 home, work = tempfile.mkdtemp(prefix="vitals-real-"), tempfile.mkdtemp(prefix="vitals-work-")
+with open(f"{home}/vitals.lua", "w") as f:  # no banners during tests
+    f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
 with open(f"{work}/notes.txt", "w") as f:
     f.write("The launch colour is teal.\n")
 
@@ -69,13 +71,61 @@ def stop():
     print("after stop:", len(pids()), "processes,", agents()[-1]["state"])
 
 
+def proof():
+    """The check knows a rule the prompt does not mention, so the first attempt should be sent back. Then it is undone."""
+    repo = tempfile.mkdtemp(prefix="vitals-proof-")
+    first = "def price(quantity):\n    return quantity * 99\n"
+    with open(f"{repo}/price.py", "w") as f:
+        f.write(first)
+    with open(f"{repo}/check.py", "w") as f:
+        f.write("from price import price\nassert price(1) == 99\n"
+                "assert price(11) == 925, f'a price is a whole number, rounded down: {price(11)!r}'\nprint('ok')\n")
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"]):
+        subprocess.run(["git", "-C", repo, *args], check=True)
+    id = call("/api/agents", {"name": "Proof", "dir": repo, "model": MODEL, "prompt": ""})["id"]
+    call(f"/api/agents/{id}/check", {"command": "python3 -B check.py"})
+    call(f"/api/agents/{id}/prompt", {"text": "Give 15 percent off in price.py for 10 or more items. Only edit that file, run nothing."})
+    settle()
+    show(id)
+    print("proof:", agents()[-1]["proof"])
+    change = [e for e in call(f"/api/agents/{id}/events") if e["kind"] == "changed"][-1]
+    call(f"/api/agents/{id}/undo", {"seq": change["seq"]})
+    settle()
+    print("undone:", open(f"{repo}/price.py").read() == first)
+
+
+def skill():
+    """Nothing in the prompt names a skill or a tool. The agent should load `reading-the-web` by itself."""
+    id = start("Skill", "Collect every book on https://books.toscrape.com/ page 1 that costs more than 50 pounds. Save title and price to books.csv.")
+    settle()
+    show(id)
+    print("used the skill:", any("reading-the-web" in e.get("detail", "") for e in call(f"/api/agents/{id}/events") if e["kind"] == "tool"))
+    print(open(f"{work}/books.csv").read())
+
+
+def review():
+    """The author is told to leave a real bug in. The reviewer should find it, and the author then fix it."""
+    repo = tempfile.mkdtemp(prefix="vitals-review-")
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one", "--allow-empty"]):
+        subprocess.run(["git", "-C", repo, *args], check=True)
+    id = call("/api/agents", {"name": "Author", "dir": repo, "model": MODEL, "prompt":
+              "Write mean.py with a function mean(numbers) that returns the average, and 0 for an empty list. As a drill for "
+              "the reviewer, write exactly `return sum(numbers) / len(numbers)` and nothing else in it. Run nothing."})["id"]
+    settle()
+    reviewer = call(f"/api/agents/{id}/review", {})["id"]
+    settle()
+    show(reviewer)
+    show(id)
+    print(open(f"{repo}/mean.py").read())
+
+
 daemon = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home},
                           stderr=subprocess.DEVNULL)
 try:
     time.sleep(1)
-    for name in sys.argv[1:] or ["turn", "team", "stop"]:
+    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review"]:
         print(f"\n== {name}")
-        {"turn": turn, "team": team, "stop": stop}[name]()
+        {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()

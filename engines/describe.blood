@@ -7,28 +7,35 @@ pub fn describe(tool: str, input: str) -> (str, str) {
     let v = std.json.Value.parse(input) ?? std.json.Value.Null
     let path = file_name(text_at(v, "file_path"))
     let why = text_at(v, "description")
-    let sentence = match std.text.ascii_lower_str(tool) {
+    // Claude Code puts the server's name before our own tools. Other engines use the bare name.
+    let name = std.text.ascii_lower_str(tool).replace("mcp__vitals__", "")
+    let sentence = match name {
         "read" | "read_file" => "Reading $path"
         "write" | "write_file" => "Writing $path"
         "edit" | "edit_file" | "multiedit" => "Editing $path"
         "bash" | "run_command" => if why.is_empty() { "Running ${short(text_at(v, "command"))}" } else { why.clone() }
         "grep" | "search" | "search_files" => "Searching the code for \"${short(text_at(v, "pattern"))}\""
         "glob" => "Looking for files like ${short(text_at(v, "pattern"))}"
-        "webfetch" => "Reading the page ${short(text_at(v, "url"))}"
+        "webfetch" | "fetch_page" => "Reading the page ${short(text_at(v, "url"))}"
+        "find_links" => "Listing the links on ${short(text_at(v, "url"))}"
+        "extract" => "Picking out part of ${short(text_at(v, "url"))}"
+        "open_page" => "Opening ${short(text_at(v, "url"))} in a browser"
+        "screenshot" => "Taking a picture of ${short(text_at(v, "url"))}"
         "websearch" => "Searching the web for \"${short(text_at(v, "query"))}\""
         "todowrite" => "Updating its task list"
-        "mcp__vitals__start_helper" => "Starting a helper: ${short(text_at(v, "name"))}"
-        "mcp__vitals__message_agent" => "Writing to ${short(text_at(v, "agent"))}"
-        "mcp__vitals__list_agents" => "Checking on the other agents"
-        "mcp__vitals__ask_person" => "Asking you a question"
+        "start_helper" => "Starting a helper: ${short(text_at(v, "name"))}"
+        "message_agent" => "Writing to ${short(text_at(v, "agent"))}"
+        "list_agents" => "Checking on the other agents"
+        "ask_person" => "Asking you a question"
+        "use_skill" => "Loading the skill ${short(text_at(v, "name"))}"
         "toolsearch" => "Looking up which tools it has"
         "task" | "agent" => "Asking a helper: ${short(why)}"
         _ => "Using ${readable(tool)}"
     }
-    let reason = match tool {
-        "Bash" | "run_command" => short(text_at(v, "command"))
-        "mcp__vitals__start_helper" => short(text_at(v, "task"))
-        "mcp__vitals__message_agent" => short(text_at(v, "text"))
+    let reason = match name {
+        "bash" | "run_command" => short(text_at(v, "command"))
+        "start_helper" => short(text_at(v, "task"))
+        "message_agent" => short(text_at(v, "text"))
         _ => why
     }
     (sentence, reason)
@@ -40,7 +47,7 @@ priv fn file_name(path: str) -> str {
     last
 }
 
-/// `mcp__vitals__start_agent` reads as `start agent`.
+/// `mcp__docs__find_page` reads as `find page`.
 priv fn readable(tool: str) -> str {
     let last = tool.clone()
     for part in tool.split("__") { last = part.clone() }

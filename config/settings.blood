@@ -1,0 +1,157 @@
+/// The settings type and the rules each value must follow. Pure: it turns what Lua left in the
+/// `vitals` table into `Settings`, or says which setting is wrong. No files, no Lua run here.
+namespace vitals.config
+
+/// Which events show a Mac notification.
+@derive(std.Json, Copy)
+pub struct Notify {
+    pub need: bool = true
+    pub failed: bool = true
+    pub done: bool = true
+}
+
+/// The colours of the interface. An empty one keeps the interface's own.
+@derive(std.Json)
+pub struct Theme {
+    pub accent: str = ""
+    pub background: str = ""
+    pub text: str = ""
+}
+
+/// What `GET /api/config` answers. An empty `model` or `effort` means the account's default.
+@derive(std.Json)
+pub struct Settings {
+    pub slots: u64 = 8
+    pub model: str = ""
+    pub effort: str = ""
+    pub notify: Notify = Notify {}
+    pub theme: Theme = Theme {}
+    /// Why `vitals.lua` was ignored, as one sentence. The rest is then the defaults.
+    @std.Json(omit_empty: true)
+    pub error: str = ""
+}
+
+/// The one thing wrong with the `vitals` table, in words for the person.
+priv struct Wrong { why: str }
+
+/// Fills the defaults with what is in `value`, the `vitals` table as Lua left it.
+fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
+    let out = Settings {}
+    for e in table_of(value, "vitals must stay a table. Set one value at a time, such as vitals.slots = 8")? {
+        let name = key_of(e, "vitals")?
+        match name {
+            "slots" => out.slots = whole(e.value, 1, 64, "vitals.slots")?
+            "model" => out.model = model_name(e.value)?
+            "effort" => out.effort = one_of(e.value, ["", "low", "medium", "high", "xhigh", "max"], "vitals.effort")?
+            "notify" => out.notify = notify_of(e.value)?
+            "theme" => out.theme = theme_of(e.value)?
+            _ => fail unknown("vitals.$name")
+        }
+    }
+    out
+}
+
+priv fn notify_of(value: lua.Value) -> Notify fails { Wrong } {
+    let out = Notify {}
+    for e in table_of(value, "vitals.notify must stay a table, such as vitals.notify.done = false")? {
+        let name = key_of(e, "vitals.notify")?
+        match name {
+            "need" => out.need = yes_no(e.value, "vitals.notify.need")?
+            "failed" => out.failed = yes_no(e.value, "vitals.notify.failed")?
+            "done" => out.done = yes_no(e.value, "vitals.notify.done")?
+            _ => fail unknown("vitals.notify.$name")
+        }
+    }
+    out
+}
+
+priv fn theme_of(value: lua.Value) -> Theme fails { Wrong } {
+    let out = Theme {}
+    for e in table_of(value, "vitals.theme must stay a table, such as vitals.theme.accent = \"#0a7\"")? {
+        let name = key_of(e, "vitals.theme")?
+        match name {
+            "accent" => out.accent = colour(e.value, "vitals.theme.accent")?
+            "background" => out.background = colour(e.value, "vitals.theme.background")?
+            "text" => out.text = colour(e.value, "vitals.theme.text")?
+            _ => fail unknown("vitals.theme.$name")
+        }
+    }
+    out
+}
+
+priv fn unknown(name: str) -> Wrong { Wrong { why: "there is no setting called ${clip(name, 60)}" } }
+
+priv fn table_of(value: lua.Value, why: str) -> Vec<lua.Entry> fails { Wrong } {
+    match value {
+        .Table(entries) => entries.clone()
+        _ => fail Wrong { why: why.clone() }
+    }
+}
+
+priv fn key_of(e: lua.Entry, table: str) -> str fails { Wrong } {
+    let .Some(name) = e.key.to_str() else { fail Wrong { why: "$table takes named settings only, not a list" } }
+    name
+}
+
+priv fn yes_no(value: lua.Value, name: str) -> bool fails { Wrong } {
+    let .Some(b) = value.as_bool() else { fail Wrong { why: "$name must be true or false" } }
+    b
+}
+
+priv fn whole(value: lua.Value, low: u64, high: u64, name: str) -> u64 fails { Wrong } {
+    let n = value.as_i64() ?? -1
+    if n < 0 || n.to_u64() < low || n.to_u64() > high {
+        fail Wrong { why: "$name must be a whole number from $low to $high" }
+    }
+    n.to_u64()
+}
+
+priv fn text_of(value: lua.Value) -> Option<str> {
+    if value is .Str(_) { value.to_str() } else { .None }
+}
+
+priv fn one_of(value: lua.Value, allowed: Vec<str>, name: str) -> str fails { Wrong } {
+    if text_of(value) is .Some(s) && allowed.contains(s) { return s.clone() }
+    let shown = std.text.join([a.clone() for a in allowed if !a.is_empty()], ", ")
+    fail Wrong { why: "$name must be one of $shown, in quotes" }
+}
+
+// The next two values leave this file: a model name becomes a program argument and a colour goes into
+// the interface's styling, so only the characters they can really need are let through.
+
+priv fn model_name(value: lua.Value) -> str fails { Wrong } {
+    if text_of(value) is .Some(s) && is_model_name(s) { return s.clone() }
+    fail Wrong { why: "vitals.model must be a model name in quotes, or \"\" for the account's default" }
+}
+
+/// Whether `s` can be a model name. Empty counts: it means no choice.
+pub fn is_model_name(s: str) -> bool { s.len() <= 100 && !s.starts_with("-") && only(s, "-._:/@[]") }
+
+priv fn colour(value: lua.Value, name: str) -> str fails { Wrong } {
+    if text_of(value) is .Some(s) && s.len() <= 64 && only(s, "#(),.% /-") && !std.text.ascii_lower_str(s).contains("url(") {
+        return s.clone()
+    }
+    fail Wrong { why: "$name must be a colour in quotes, such as \"#0a7\" or \"teal\"" }
+}
+
+/// Every byte is an ASCII letter, digit or one of `extra`.
+priv fn only(s: str, extra: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !plain && !has_byte(extra, c) { return false }
+    }
+    true
+}
+
+priv fn has_byte(set: str, c: u8) -> bool {
+    for i in 0..set.len() { if set.byte(i) == c { return true } }
+    false
+}
+
+/// At most `max` bytes of `text`, never cutting a character in half.
+fn clip(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    let kept: view str = text[0..text.floor_char_boundary(max)]
+    "$kept..."
+}

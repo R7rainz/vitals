@@ -1,0 +1,122 @@
+/// A small part of CSS selectors, for pulling lists out of a page: `tag`, `.class`, `#id`, `[attr]`,
+/// and spaces for "inside". Pure: no I/O.
+namespace vitals.tools
+
+pub struct Compound {
+    /// Empty matches any element.
+    pub tag: str
+    pub classes: Vec<str>
+    pub ids: Vec<str>
+    pub attrs: Vec<str>
+}
+
+/// `.None` when the text uses something this cannot read.
+pub fn parse_selector(text: str) -> Option<Vec<Compound>> {
+    let out: Vec<Compound> = []
+    for piece in text.split(" ") {
+        if !piece.is_empty() {
+            let .Some(c) = parse_compound(piece) else { return .None }
+            out.push(c.clone())
+        }
+    }
+    if out.is_empty() { .None } else { .Some(move out) }
+}
+
+/// The nodes that match, in page order.
+pub fn select(page: Page, path: Vec<Compound>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 1..page.nodes.len() {
+        if matches(page, i, path) { out.push(i) }
+    }
+    out
+}
+
+/// Everything written inside a node, on one line.
+pub fn text_content(page: Page, index: u64) -> str {
+    let out = ""
+    for i in index..page.nodes[index].end {
+        if page.nodes[i].tag == "br" || is_block(page.nodes[i].tag) { out.push(" ") }
+        out.push(page.nodes[i].text)
+    }
+    one_line(out)
+}
+
+pub fn one_line(text: str) -> str {
+    let out = ""
+    for line in text.lines() {
+        for word in line.replace("\t", " ").split(" ") {
+            if !word.is_empty() {
+                if !out.is_empty() { out.push(" ") }
+                out.push(word)
+            }
+        }
+    }
+    out
+}
+
+priv fn matches(page: Page, index: u64, path: Vec<Compound>) -> bool {
+    if path.is_empty() || !matches_one(page.nodes[index], path[path.len() - 1]) { return false }
+    let left = path.len() - 1
+    let at = page.nodes[index].parent
+    while left > 0 && at > 0 {
+        if matches_one(page.nodes[at], path[left - 1]) { left -= 1 }
+        at = page.nodes[at].parent
+    }
+    left == 0
+}
+
+priv fn matches_one(n: Node, c: Compound) -> bool {
+    if n.tag.is_empty() || (!c.tag.is_empty() && c.tag != n.tag) { return false }
+    let classes = (n.attr("class") ?? "").replace("\n", " ").replace("\t", " ").split(" ")
+    for wanted in c.classes { if !classes.contains(wanted) { return false } }
+    for wanted in c.ids { if (n.attr("id") ?? "") != wanted { return false } }
+    for wanted in c.attrs { if n.attr(wanted) is .None { return false } }
+    true
+}
+
+priv fn parse_compound(piece: str) -> Option<Compound> {
+    let out = Compound { tag: "", classes: [], ids: [], attrs: [] }
+    let at: u64 = 0
+    // What the name being read is: a tag, or what the mark before it said.
+    let mark: u8 = 't'
+    let name = std.bytes.Bytes.new()
+    while at <= piece.len() {
+        let c: u8 = if at < piece.len() { piece.byte(at) } else { 0 }
+        if c == '.' || c == '#' || c == '[' || c == 0 {
+            if !name.is_empty() || mark == '.' || mark == '#' {
+                // A dot or `#` with no name, or letters glued after `[attr]`.
+                if name.is_empty() || mark == ']' { return .None }
+                let word = name.to_str() ?? ""
+                match mark {
+                    '.' => out.classes.push(word)
+                    '#' => out.ids.push(word)
+                    _ => out.tag = std.text.ascii_lower_str(word)
+                }
+                name.clear()
+            }
+            if c == '[' {
+                at += 1
+                while at < piece.len() && is_name_byte(piece.byte(at)) {
+                    name.push_byte(piece.byte(at))
+                    at += 1
+                }
+                if at >= piece.len() || piece.byte(at) != ']' || name.is_empty() { return .None }
+                out.attrs.push(std.text.ascii_lower_str(name.to_str() ?? ""))
+                name.clear()
+                mark = ']'
+            } else {
+                mark = c
+            }
+        } else if is_name_byte(c) || (c == '*' && at == 0) {
+            if c != '*' { name.push_byte(c) }
+        } else {
+            return .None
+        }
+        at += 1
+    }
+    .Some(move out)
+}
+
+priv fn is_name_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 0x80
+}

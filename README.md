@@ -13,12 +13,26 @@ Run many agents at once and always see, in plain words, what each one is doing a
 | Idle sessions eat memory | An idle agent is a file on disk. It has no process |
 | One crash takes everything down | Each agent turn runs in its own short-lived process |
 | An account hits its limit mid-task | Accounts have an order, and work moves to the next healthy one |
-| Hidden startup tokens | Agents start lean, and the overhead is shown |
+| Hidden startup tokens | Agents start lean, and tokens are counted for each one |
+| "Done" is only the agent's word | Vitals runs your project's own check and sends failed work back, up to 3 times |
+| A bad attempt is hard to clean up | Any turn can be undone, without touching your branch or staged files (Git projects) |
+
+## Start
+
+You need a Mac or Linux, `git`, `curl`, Blood 0.0.26, and Claude Code logged in or an API key.
+
+```sh
+./build.sh
+./vitals
+```
+
+Press `n` to give the first agent a task. `vitals help` lists the other commands. Settings are in `~/.vitals/vitals.lua`.
 
 ## Read next
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it fits together, and why
 - [docs/PLAN.md](docs/PLAN.md): what is being built, by whom, and the fallbacks
+- [docs/DEVELOPER_LOOP.md](docs/DEVELOPER_LOOP.md): how good developers work with agents, and what Vitals does for each step
 - [docs/CONTRACTS.md](docs/CONTRACTS.md): events, runner protocol, HTTP API
 - [AGENTS.md](AGENTS.md): rules for anyone (human or agent) changing this code
 - [docs/LESSONS.md](docs/LESSONS.md): mistakes already made, so nobody repeats them

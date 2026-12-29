@@ -52,3 +52,11 @@ test "only the account that owns a conversation resumes it" {
     assert prompt_for(turn, "one") == "go"
     assert prompt_for(turn, "two").contains("did X")
 }
+
+test "an account's own folder replaces the inherited one, and background traffic is off" {
+    let ours: Vec<(str, str)> = [("PATH", "/bin"), ("CLAUDE_CONFIG_DIR", "/old")]
+    let own = claude_env(ours, "/new")
+    assert own.contains("PATH=/bin") && own.contains("CLAUDE_CONFIG_DIR=/new") && !own.contains("CLAUDE_CONFIG_DIR=/old")
+    let shared = claude_env(ours, "")
+    assert shared.contains("CLAUDE_CONFIG_DIR=/old") && shared.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+}

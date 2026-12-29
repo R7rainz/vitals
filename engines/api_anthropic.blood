@@ -1,0 +1,95 @@
+/// Anthropic's Messages API: builds the request and reads the stream. Pure: no files, no network.
+namespace vitals.engines
+
+/// Most tokens in one reply. Every current model allows this many.
+const MAX_REPLY_TOKENS: u64 = 64000
+
+/// `extras` asks for readable thoughts and an effort level, which older models and other servers refuse.
+priv fn anthropic_body(model: str, effort: str, system: str, messages: Vec<str>, tools: Vec<vitals.tools.Tool>, extras: bool) -> str {
+    let listed = [
+        "{\"name\":${quoted(t.name)},\"description\":${quoted(t.about)},\"input_schema\":${t.schema}}" for t in tools
+    ]
+    let more = if extras { ",\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"}" } else { "" }
+    if extras && !effort.is_empty() { more.push(",\"output_config\":{\"effort\":${quoted(effort)}}") }
+    "{\"model\":${quoted(model)},\"max_tokens\":$MAX_REPLY_TOKENS,\"stream\":true,\"cache_control\":{\"type\":\"ephemeral\"}$more,\"tools\":[${std.text.join(listed, ",")}],\"system\":${quoted(system)},\"messages\":[${std.text.join(messages, ",")}]}"
+}
+
+priv fn read_anthropic(mut r: Reply, v: std.json.Value) -> Vec<vitals.core.Event> {
+    let out: Vec<vitals.core.Event> = []
+    match text_at(v, "type") {
+        "message_start" => {
+            let .Some(m) = v.get_view("message") else { return out }
+            r.model = text_at(m, "model")
+            if m.get_view("usage") is .Some(u) {
+                r.tokens_cached = number_at(u, "cache_read_input_tokens")
+                r.tokens_in = number_at(u, "input_tokens") + number_at(u, "cache_creation_input_tokens") + r.tokens_cached
+            }
+        }
+        "content_block_start" => {
+            let .Some(b) = v.get_view("content_block") else { return out }
+            r.blocks.push(match text_at(b, "type") {
+                "text" => Block { kind: "text", text: text_at(b, "text") }
+                "thinking" => Block { kind: "thinking", text: text_at(b, "thinking"), signature: text_at(b, "signature") }
+                "tool_use" => Block { kind: "tool", id: text_at(b, "id"), name: text_at(b, "name") }
+                _ => Block { kind: "other", raw: b.encode() }
+            })
+        }
+        "content_block_delta" => {
+            let i = number_at(v, "index")
+            let .Some(d) = v.get_view("delta") else { return out }
+            if i >= r.blocks.len() { return out }
+            match text_at(d, "type") {
+                "text_delta" => {
+                    r.blocks[i].text.push(text_at(d, "text"))
+                    out.push(vitals.core.Event.of("delta", text_at(d, "text")))
+                }
+                "input_json_delta" => r.blocks[i].text.push(text_at(d, "partial_json"))
+                "thinking_delta" => r.blocks[i].text.push(text_at(d, "thinking"))
+                "signature_delta" => r.blocks[i].signature.push(text_at(d, "signature"))
+                _ => {}
+            }
+        }
+        "content_block_stop" => {
+            if r.blocks.get_view(number_at(v, "index")) is .Some(b) && b.kind == "thinking" && !b.text.is_empty() {
+                out.push(vitals.core.Event.of("think", b.text))
+            }
+        }
+        "message_delta" => {
+            if v.get_view("usage") is .Some(u) { r.tokens_out = number_at(u, "output_tokens") }
+            let .Some(d) = v.get_view("delta") else { return out }
+            r.end = match text_at(d, "stop_reason") {
+                "" => ""
+                "tool_use" => "tools"
+                "max_tokens" | "model_context_window_exceeded" => "length"
+                "refusal" => "refused"
+                _ => "done"
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Thoughts go back exactly as they came, or the server refuses the conversation.
+priv fn anthropic_message(r: Reply) -> str {
+    let parts: Vec<str> = []
+    for b in r.blocks {
+        match b.kind {
+            "text" => if !b.text.is_empty() { parts.push("{\"type\":\"text\",\"text\":${quoted(b.text)}}") }
+            "thinking" => parts.push("{\"type\":\"thinking\",\"thinking\":${quoted(b.text)},\"signature\":${quoted(b.signature)}}")
+            "tool" => if r.end == "tools" {
+                parts.push("{\"type\":\"tool_use\",\"id\":${quoted(b.id)},\"name\":${quoted(b.name)},\"input\":${input_object(b)}}")
+            }
+            _ => parts.push(b.raw.clone())
+        }
+    }
+    "{\"role\":\"assistant\",\"content\":[${std.text.join(parts, ",")}]}"
+}
+
+/// All results in one message, as the API expects.
+priv fn anthropic_results(outcomes: Vec<Outcome>) -> Vec<str> {
+    let parts = [
+        "{\"type\":\"tool_result\",\"tool_use_id\":${quoted(o.id)},\"is_error\":${!o.ok},\"content\":${quoted(o.text)}}" for o in outcomes
+    ]
+    ["{\"role\":\"user\",\"content\":[${std.text.join(parts, ",")}]}"]
+}

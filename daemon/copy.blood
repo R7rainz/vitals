@@ -32,6 +32,10 @@ priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { C
     let cmd = std.sys.command("git")
     cmd.args = ["-C", dir.clone()]
     for a in args { cmd.args.push(a.clone()) }
+    run_git(cmd)?
+}
+
+priv fn run_git(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { CopyError } {
     try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
         std.sys.Nonzero { output } => fail CopyError { message: output.stderr.trim() }
         std.sys.IoError { kind, .. } => fail CopyError { message: "Git could not be started ($kind)" }

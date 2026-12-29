@@ -15,6 +15,8 @@ def running(pattern):
 class Daemon(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="vitals-test-")
+        with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
+            f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         with open(f"{self.home}/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}, {"id": "last", "kind": "test"}], f)
         self.start()
@@ -136,6 +138,59 @@ class Daemon(unittest.TestCase):
         for part in ("Test answer", "failed: The test asked for a failure", "slow step"):
             self.assertIn(part, report[0]["text"])
 
+    def test_stopping_a_lead_stops_its_helpers_and_it_stays_stopped(self):
+        for lead_prompt, state in (("step", "idle"), ("slow slow slow slow slow slow", "working")):
+            lead = self.new(lead_prompt)
+            self.wait(lead, state)
+            helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow slow slow", "parent": lead})[1]["id"]
+            self.wait(helper, "working")
+            self.call("POST", f"/api/agents/{lead}/stop")
+            self.wait(helper, "stopped", seconds=4)
+            self.wait(lead, "stopped", seconds=4)
+            time.sleep(1)
+            self.assertEqual((self.agent(lead)["state"], self.agent(lead)["turns"]), ("stopped", 1))
+
+    def test_agents_cannot_keep_each_other_going_forever(self):
+        id, other = self.new("step"), self.new("step")
+        self.wait(id, "idle")
+        for n in range(25):
+            self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": "step", "from": other})[0], 200)
+            self.wait(id, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": "step", "from": other})[0], 409)
+        self.assertIn("25 turns", self.wait(id, "needs_you")["doing"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual(self.wait(id, "idle")["unattended"], 0)
+
+    def test_a_lead_hears_from_a_helper_after_the_person_answered_it(self):
+        lead = self.new("step")
+        self.wait(lead, "idle")
+        helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow", "parent": lead})[1]["id"]
+        self.wait(helper, "working")
+        self.call("POST", f"/api/agents/{helper}/need", {"text": "Which one?"})
+        time.sleep(3)
+        self.assertEqual((self.agent(helper)["state"], self.agent(lead)["turns"]), ("needs_you", 1))
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
+        end = time.time() + 5
+        while self.agent(lead)["turns"] < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.agent(lead)["turns"], 2)
+
+    def test_an_early_answer_counts_once_and_stop_works_while_asking(self):
+        id = self.new("slow slow slow")
+        self.wait(id, "working")
+        self.call("POST", f"/api/agents/{id}/need", {"text": "Which one?"})
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 409)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow"})
+        self.assertEqual(self.agent(id)["turns"], 1)
+        end = time.time() + 6
+        while self.agent(id)["turns"] < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.wait(id, "working")
+        self.assertEqual(self.agent(id)["turns"], 2)
+        self.call("POST", f"/api/agents/{id}/need", {"text": "And now?"})
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped", seconds=3)
+
     def test_an_agent_with_its_own_copy_works_on_a_branch(self):
         repo = tempfile.mkdtemp(prefix="vitals-repo-")
         git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -154,6 +209,135 @@ class Daemon(unittest.TestCase):
         self.assertIn(f"vitals/{id}", subprocess.check_output(git + ["branch"], text=True))
         plain = self.call("POST", "/api/agents", {"dir": self.home, "prompt": "step", "own_copy": True})[1]["id"]
         self.assertIn("not in a Git repository", self.wait(plain, "failed")["doing"])
+
+    def project(self):
+        """A Git project with one commit, a staged change, an ignored file and an untracked one."""
+        repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-repo-"))
+        git = lambda *args: subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                           check=True, capture_output=True, text=True).stdout
+        for name, text in {"work.txt": "one\n", ".gitignore": "secret\n", "secret": "s", "staged": "a\n"}.items():
+            with open(f"{repo}/{name}", "w") as f:
+                f.write(text)
+        git("init", "-q"), git("add", "."), git("commit", "-qm", "one")
+        with open(f"{repo}/staged", "a") as f:
+            f.write("b\n")
+        git("add", "staged")
+        with open(f"{repo}/new file", "wb") as f:
+            f.write(b"\0\1untracked")
+        return repo, git
+
+    def in_project(self, repo, prompt, **more):
+        status, a = self.call("POST", "/api/agents", {"name": "p", "dir": repo, "prompt": prompt, **more})
+        self.assertEqual(status, 200, a)
+        return a["id"]
+
+    def events(self, id, kind):
+        return [e for e in self.call("GET", f"/api/agents/{id}/events")[1] if e["kind"] == kind]
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def test_a_turn_can_be_undone_and_the_undo_too(self):
+        repo, git = self.project()
+        before = git("status", "--porcelain"), git("diff", "--cached"), git("rev-parse", "HEAD")
+        id = self.in_project(repo, "edit")
+        self.assertEqual(self.wait(id, "idle")["proof"], "no_check")
+        self.assertEqual(self.read(f"{repo}/work.txt"), "one\nline\n")
+        change = self.events(id, "changed")[0]
+        self.assertEqual((change["text"], change["detail"]), ("1 file changed", "M\twork.txt"))
+        # A later edit of another file must survive the undo.
+        with open(f"{repo}/later", "w") as f:
+            f.write("kept")
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/undo", {"seq": change["seq"]})[0], 200)
+        self.assertIn("Undone", self.wait(id, "idle")["doing"])
+        self.assertEqual(self.read(f"{repo}/work.txt"), "one\n")
+        self.assertEqual(self.read(f"{repo}/later"), "kept")
+        os.remove(f"{repo}/later")
+        self.assertEqual((git("status", "--porcelain"), git("diff", "--cached"), git("rev-parse", "HEAD")), before)
+        self.call("POST", f"/api/agents/{id}/undo", {"seq": self.events(id, "changed")[1]["seq"]})
+        self.wait(id, "idle")
+        self.assertEqual(self.read(f"{repo}/work.txt"), "one\nline\n")
+        # The same place edited again since: refused, and nothing is touched.
+        with open(f"{repo}/work.txt", "w") as f:
+            f.write("mine\n")
+        self.call("POST", f"/api/agents/{id}/undo", {"seq": change["seq"]})
+        self.assertIn("Nothing was undone", self.wait(id, "failed")["doing"])
+        self.assertEqual(self.read(f"{repo}/work.txt"), "mine\n")
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 200)
+        self.assertEqual(git("for-each-ref", "refs/vitals"), "")
+
+    def test_undo_waits_for_others_in_the_same_folder(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "edit")
+        self.wait(id, "idle")
+        other = self.in_project(repo, "slow slow")
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/undo", {"seq": self.events(id, "changed")[0]["seq"]})[0], 409)
+        self.wait(other, "idle")
+
+    def test_failed_work_is_sent_back_until_the_check_passes(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step")
+        self.assertEqual(self.wait(id, "idle")["proof"], "")
+        # The test engine acts on the word "edit" in the output it gets sent back.
+        status, view = self.call("POST", f"/api/agents/{id}/check", {"command": "echo ' edit '; [ $(wc -l < work.txt) -ge 4 ]"})
+        self.assertEqual(status, 200, view)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+        a = self.wait(id, "idle")
+        self.assertEqual((a["proof"], a["turns"]), ("proved", 2))
+        self.assertEqual([e["ok"] for e in self.events(id, "check")], [False, False, True])
+        self.assertEqual(len(self.events(id, "changed")), 1)  # one turn, one undo
+        self.call("POST", f"/api/agents/{id}/check", {"command": "echo ' edit '; false"})
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+        self.assertEqual(self.wait(id, "idle")["proof"], "not_proved")
+        self.assertEqual(len(self.events(id, "check")), 3 + 4)
+        self.call("POST", f"/api/agents/{id}/check", {"command": "false"})  # the agent then changes nothing
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+        self.assertEqual(self.wait(id, "idle")["proof"], "not_proved")
+        self.assertEqual(len(self.events(id, "check")), 7 + 2)
+
+    def test_a_review_goes_back_to_the_author(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step")
+        self.wait(id, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/review")[0], 422)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+        self.wait(id, "idle")
+        status, reviewer = self.call("POST", f"/api/agents/{id}/review")
+        self.assertEqual((status, reviewer["parent"], reviewer["name"]), (200, id, "Review of p"))
+        self.wait(reviewer["id"], "idle")
+        end = time.time() + 5
+        while self.agent(id)["turns"] < 3 and time.time() < end:
+            time.sleep(0.05)
+        self.wait(id, "idle")
+        self.assertIn("Review of p", self.events(id, "user")[-1]["text"])
+
+    def test_stop_ends_a_running_check(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step")
+        self.wait(id, "idle")
+        self.call("POST", f"/api/agents/{id}/check", {"command": "sleep 63"})
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+        end = time.time() + 5
+        while not running("sleep 6[3]") and time.time() < end:
+            time.sleep(0.05)
+        self.assertTrue(running("sleep 6[3]"))
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.assertEqual(self.wait(id, "stopped", seconds=3)["proof"], "no_check")
+        self.assertEqual(running("sleep 6[3]"), [])
+        self.assertEqual(len(self.events(id, "changed")), 1)
+
+    def test_a_check_is_shared_by_copies_and_suggested_from_the_files(self):
+        repo, _ = self.project()
+        with open(f"{repo}/go.mod", "w") as f:
+            f.write("module x")
+        id = self.in_project(repo, "step")
+        self.wait(id, "idle")
+        self.assertEqual(self.call("GET", f"/api/agents/{id}/check")[1], {"command": "", "suggestion": "go test ./..."})
+        self.call("POST", f"/api/agents/{id}/check", {"command": "true"})
+        copy = self.in_project(repo, "edit", own_copy=True)
+        self.assertEqual(self.wait(copy, "idle")["proof"], "proved")
+        self.assertEqual(self.read(f"{repo}/work.txt"), "one\n")
 
     def test_a_prompt_for_a_busy_agent_waits_its_turn(self):
         id = self.new("slow step")
@@ -181,6 +365,39 @@ class Daemon(unittest.TestCase):
         self.start()
         self.assertEqual(self.agent(cut)["state"], "stopped")
         self.assertIn("say", self.kinds(done))
+
+    def test_a_waiting_message_is_never_lost_silently(self):
+        for how, words in ((signal.SIGKILL, "had not read this yet"), (signal.SIGTERM, "closed before this started")):
+            id = self.new("slow slow slow slow slow slow slow slow")
+            self.wait(id, "working")
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow slow remember the milk"})
+            self.proc.send_signal(how)
+            began = time.time()
+            self.proc.wait(10)
+            self.assertLess(time.time() - began, 3)
+            self.start()
+            self.assertEqual(self.agent(id)["state"], "stopped")
+            events = self.call("GET", f"/api/agents/{id}/events")[1]
+            self.assertIn(words, events[-1]["text"])
+            self.assertIn("milk", events[-1]["text"] + events[-2]["text"])
+
+    def test_settings_apply_and_a_broken_file_is_explained(self):
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write('vitals.theme.accent = "#0a7"\n')
+        self.assertEqual(self.call("GET", "/api/config")[1]["theme"]["accent"], "#0a7")
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("vitals.slots = \n")
+        c = self.call("GET", "/api/config")[1]
+        self.assertEqual(c["slots"], 8)
+        self.assertIn("vitals.lua line", c["error"])
+
+    def test_a_prompt_is_checked_and_suggestions_are_listed(self):
+        good, bad = (self.call("POST", "/api/check-prompt", {"text": t})[1]
+                     for t in ("Fix the typo in README line 3", "make it better and stuff"))
+        self.assertGreater(good["score"], bad["score"])
+        self.assertTrue(bad["findings"][0]["fix"])
+        self.assertEqual(self.call("GET", "/api/insights")[1], [])
+        self.assertEqual(self.call("POST", "/api/insights/nope", {"accept": True})[0], 422)
 
     def test_a_second_daemon_on_the_same_data_refuses(self):
         r = subprocess.run([f"{ROOT}/vitals", "serve", "--port", "7802"], env={**os.environ, "VITALS_HOME": self.home},

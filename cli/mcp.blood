@@ -2,16 +2,21 @@
 /// Code. Internal: the runner writes the command into the engine's configuration.
 namespace vitals
 
-pub fn serve_tools(caller: vitals.tools.Caller) -> u8 needs { http.Client, std.sys.Fs, std.sys.Stdio } {
+pub fn serve_tools(caller: vitals.tools.Caller) -> u8 
+    needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Clock, std.sys.Net }
+ {
+    // The engine starts this in the folder its agent works in.
+    let dir = std.sys.Fs.resolve(".") ?? "/"
+    let skills = vitals.skills.load_skills(caller.home, dir)
     try {
         let offered: Vec<mcp.Tool> = []
-        for t in vitals.tools.shared_tools() { offered.push(mcp.Tool.new(t.name.clone(), t.about.clone(), mcp.Schema.parse(t.schema)?)) }
+        for t in vitals.tools.shared_tools(skills) { offered.push(mcp.Tool.new(t.name.clone(), t.about.clone(), mcp.Schema.parse(t.schema)?)) }
         let session = mcp.Session.new(mcp.Session.Config.new("vitals", VERSION.clone()), mcp.Catalog.new(tools: move offered)?)?
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
             match move event {
                 .CallTool(call) => {
-                    let out = vitals.tools.run_shared(call.name, call.arguments_raw, caller)
+                    let out = vitals.tools.run_shared(call.name, call.arguments_raw, dir, skills, caller)
                     let reply = if out.ok { mcp.Tool.Result.text(out.text) } else { mcp.Tool.Result.error(out.text) }
                     let _ = session.reply_tool(call.id, move reply)
                 }
