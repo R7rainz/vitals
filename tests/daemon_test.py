@@ -8,6 +8,10 @@ PORT = 7801
 URL = f"http://127.0.0.1:{PORT}"
 
 
+def running(pattern):
+    return subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True).stdout.split()
+
+
 class Daemon(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="vitals-test-")
@@ -82,13 +86,59 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.call("POST", f"/api/agents/{bad}/prompt", {"text": "step"})[0], 200)
         self.wait(bad, "idle")
 
-    def test_stop_is_quick_and_leaves_no_process(self):
-        id = self.new("slow slow slow slow slow slow slow slow")
-        self.wait(id, "working")
+    def test_stop_ends_everything_the_turn_started(self):
+        id = self.new("spawn")
+        end = time.time() + 5
+        while not running("sleep 6[12]") and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(len(running("sleep 6[12]")), 3)  # the shell and both sleeps
         self.call("POST", f"/api/agents/{id}/stop")
-        self.wait(id, "stopped", seconds=2)
-        left = subprocess.run(["pgrep", "-P", str(self.proc.pid)], capture_output=True, text=True).stdout
-        self.assertEqual(left, "")
+        self.wait(id, "stopped", seconds=3)
+        self.assertEqual(running("sleep 6[12]"), [])
+        self.assertEqual(running("vitals runner"), [])
+
+    def test_runners_end_when_the_daemon_is_gone(self):
+        self.wait(self.new("slow step slow step slow step slow step"), "working")
+        self.proc.kill()
+        self.proc.wait()
+        time.sleep(2.5)
+        self.assertEqual(running("vitals runner"), [])
+
+    def test_a_lead_is_woken_once_when_all_its_helpers_are_done(self):
+        lead = self.new("step")
+        self.wait(lead, "idle")
+        for prompt in ("step", "slow step", "fail"):
+            self.assertEqual(self.call("POST", "/api/agents", {
+                "name": prompt, "dir": "/tmp", "prompt": prompt, "parent": lead})[0], 200)
+        end = time.time() + 8
+        while self.agent(lead)["turns"] < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.wait(lead, "idle", "failed")
+        time.sleep(0.5)
+        self.assertEqual(self.agent(lead)["turns"], 2)
+        report = [e for e in self.call("GET", f"/api/agents/{lead}/events")[1] if e.get("why") == "helpers"]
+        self.assertEqual(len(report), 1)
+        for part in ("Test answer", "failed: The test asked for a failure", "slow step"):
+            self.assertIn(part, report[0]["text"])
+
+    def test_an_agent_with_its_own_copy_works_on_a_branch(self):
+        repo = tempfile.mkdtemp(prefix="vitals-repo-")
+        git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
+        os.mkdir(f"{repo}/sub")
+        open(f"{repo}/sub/f", "w").close()
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "one"]):
+            subprocess.run(git + args, check=True)
+        id = self.call("POST", "/api/agents", {"name": "c", "dir": f"{repo}/sub", "prompt": "step", "own_copy": True})[1]["id"]
+        a = self.wait(id, "idle")
+        self.assertEqual(a["branch"], f"vitals/{id}")
+        self.assertTrue(a["dir"].endswith(f"/worktrees/{id}/sub/") and os.path.exists(a["dir"] + "f"), a["dir"])
+        open(a["dir"] + "unsaved", "w").close()
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 409)
+        os.remove(a["dir"] + "unsaved")
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 200)
+        self.assertIn(f"vitals/{id}", subprocess.check_output(git + ["branch"], text=True))
+        plain = self.call("POST", "/api/agents", {"dir": self.home, "prompt": "step", "own_copy": True})[1]["id"]
+        self.assertIn("not in a Git repository", self.wait(plain, "failed")["doing"])
 
     def test_a_prompt_for_a_busy_agent_waits_its_turn(self):
         id = self.new("slow step")

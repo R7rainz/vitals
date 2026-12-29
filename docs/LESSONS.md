@@ -18,6 +18,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **No `?` after `with_mutex(...)`.** A failure inside the closure passes straight through to the enclosing function.
 
+- **Lists and calls that keep a value need an owned one.** Write `.clone()` on borrowed parts, such as parameters, consts
+  and the item of a `for` loop, or the check says `view_escapes` or `moved_read_param`.
 - **`std.sys.Fs.stat` does not follow links.** `/tmp` is a link on a Mac. Call `std.sys.Fs.resolve` first.
 - **Inside `provide { A.Live(..) }` a layer may fail to start.** Create anything that must be consumed (a server, a
   file) inside the block, not before it.

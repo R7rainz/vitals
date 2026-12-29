@@ -16,8 +16,14 @@ pub struct Agent {
     pub doing: str = ""
     pub model: str = ""
     pub effort: str = ""
-    /// Git branch of its own worktree, or empty when it shares the folder.
+    /// Whether it gets its own Git worktree, so it cannot collide with other agents.
+    pub own_copy: bool = false
+    /// Branch of that worktree once it exists. `dir` then points into it.
     pub branch: str = ""
+    /// Who sent the prompt of the current turn: an agent id, or `you`.
+    pub asked_by: str = ""
+    /// How many of its turns were already reported to its parent.
+    pub reported: u64 = 0
     pub account: str = ""
     /// The engine's own conversation id. Only valid on `session_account`.
     pub session: str = ""
@@ -50,6 +56,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
+            a.asked_by = e.why.clone()
             a.state = "queued"
             a.doing = "Waiting for a free slot"
         }
@@ -71,6 +78,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "session" => {
             a.session = e.detail.clone()
             a.session_account = e.account.clone()
+        }
+        "copy" => {
+            a.dir = e.detail.clone()
+            a.branch = e.text.clone()
         }
         "need" => a.finish("needs_you", e)
         "error" => a.finish("failed", e)

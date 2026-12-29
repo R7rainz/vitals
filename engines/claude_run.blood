@@ -6,13 +6,15 @@ const MAX_LINE: u64 = 16 * 1024 * 1024
 
 pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let cmd = std.sys.command(std.sys.Env.var("VITALS_CLAUDE") ?? "claude")
-    cmd.args = claude_args(turn, account.id, "")
+    cmd.args = claude_args(turn, account.id, mcp_config(turn))
     cmd.cwd = turn.dir.clone()
     if !account.config_dir.is_empty() { cmd.env = .Some(with_config_dir(account.config_dir)) }
     // Its error text goes to ours, which the daemon keeps for the failure message.
     cmd.stderr = std.sys.Stream.Inherit
     let options = std.sys.SpawnOptions.piped()
     options.stderr = std.sys.Stream.Inherit
+    // Same group as this runner, so ending the runner ends it too.
+    options.own_group = false
     let child = std.sys.spawn_io(cmd, options) catch {
         std.sys.IoError { kind, .. } => return Ending.Failed("Claude Code could not be started ($kind). Install it, or add an API key account.")
     }
@@ -22,6 +24,13 @@ pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs 
     if sent is .Ok(_) { pump_lines(mut child, mut read) }
     let _ = child.wait() ?? std.sys.Exit.Code { code: 1 }
     std.mem.take(mut read.ending) ?? classify("")
+}
+
+/// Points Claude Code at `vitals mcp`, which offers our own tools to it.
+priv fn mcp_config(turn: Turn) -> str needs { std.sys.Process } {
+    let program = std.sys.Process.self_path() ?? return ""
+    let args = std.json.encode<Vec<str>>(["mcp", turn.agent.clone(), turn.home.clone(), "${turn.port}"])
+    "{\"mcpServers\":{\"vitals\":{\"command\":${std.json.encode(program)},\"args\":$args}}}"
 }
 
 /// The prompt, led by what already happened when this account does not know the conversation.
