@@ -1,0 +1,51 @@
+/// Writes the prompt for a fresh reviewer: what was asked and which files changed, never the author's own story.
+/// Pure. The reviewer is an ordinary helper of the author, so its findings go back to the author by themselves.
+namespace vitals.daemon
+
+/// Requests shown to the reviewer, newest last, and how much of each.
+const REVIEW_REQUESTS: u64 = 10
+const REVIEW_REQUEST_LENGTH: u64 = 3000
+
+/// `.None` when these events changed no files.
+pub fn review_prompt(events: Vec<vitals.core.Event>) -> Option<str> {
+    let first = ""
+    let last = ""
+    let asked: Vec<str> = []
+    for e in events {
+        if e.kind == "user" && e.why != "helpers" { asked.push(vitals.engines.clip(e.text, REVIEW_REQUEST_LENGTH)) }
+        if e.kind != "changed" { continue }
+        let range = e.call.split_once("..") ?? continue
+        if first.is_empty() { first = range.before.clone() }
+        last = range.after.clone()
+    }
+    if first == last { return .None }
+    let from = if asked.len() > REVIEW_REQUESTS { asked.len() - REVIEW_REQUESTS } else { 0 }
+    .Some("""
+    Review work you did not do. Change no files.
+
+    What was asked for, oldest first:
+    <requests>
+    ${std.text.join(asked.slice(from, asked.len()), "\n---\n")}
+    </requests>
+
+    See what changed with `git diff $first $last`. Read the code around it where you need to. Check that every request is met, that the change is right in unusual cases, and that nothing that worked before is broken. Run the tests if that helps.
+
+    Report only problems that affect whether it works, is safe, or does what was asked. Leave out style and extra ideas. For each: the file and line, what goes wrong, and an example that shows it. If you find none, say so in one line.
+    """)
+}
+
+/// Starts the `done` text of an undo.
+pub const UNDONE: str = "Undone: "
+
+/// The prompt, led by a warning when the person took back changes since the agent's last turn. Without it the agent
+/// goes on as if its work were still there. `events` ends with the event of this prompt.
+pub fn with_undo_note(prompt: str, events: Vec<vitals.core.Event>) -> str {
+    let since: Vec<str> = []
+    let undone: Vec<str> = []
+    for e in events {
+        if e.kind == "user" { undone = std.mem.take(mut since) }
+        if e.kind == "done" && e.text.starts_with(UNDONE) { since.push(e.text.replace(UNDONE, "")) }
+    }
+    if undone.is_empty() { return prompt.clone() }
+    "Since your last turn the person took back changes to the files (${std.text.join(undone, ", ")}). Read files again before relying on what you remember.\n\n$prompt"
+}

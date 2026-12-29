@@ -1,0 +1,58 @@
+/// Ends a process and everything it started. Killing one process group is not enough: engines start their
+/// commands in groups of their own, and those would carry on working after the person pressed Stop.
+namespace vitals.core
+
+const SIGTERM: i32 = 15
+const SIGKILL: i32 = 9
+/// Time to finish politely before being killed.
+const GRACE_MS: u64 = 1200
+
+/// Asks `root` and all its descendants to end, then kills what is left. The caller still reaps `root`.
+pub fn stop_tree(root: u64) needs { std.sys.Process, std.sys.Clock } {
+    let all = descendants(process_table(), root)
+    all.push(root)
+    for pid in all { let _ = try std.sys.Process.kill(pid, SIGTERM) }
+    let waited: u64 = 0
+    while waited < GRACE_MS && all.any({ pid => is_running(pid) }) {
+        std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+        waited += 50
+    }
+    for pid in all { if is_running(pid) { let _ = try std.sys.Process.kill(pid, SIGKILL) } }
+}
+
+/// Signal 0 only asks whether the process exists. A finished child that its parent has not collected yet still does, so
+/// `ps` has to say whether it is one of those (`Z`).
+priv fn is_running(pid: u64) -> bool needs { std.sys.Process } {
+    if (try std.sys.Process.kill(pid, 0)).is_err() { return false }
+    let cmd = std.sys.command("ps")
+    cmd.args = ["-o", "stat=", "-p", "$pid"]
+    let state = (std.sys.Process.run(cmd) catch { _ => return false }).stdout.trim()
+    !state.is_empty() && !state.starts_with("Z")
+}
+
+priv fn process_table() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("ps")
+    cmd.args = ["-axo", "pid=,ppid="]
+    (std.sys.Process.run(cmd) catch { _ => return "" }).stdout.clone()
+}
+
+/// Every process below `root`, from lines of `pid ppid`.
+pub fn descendants(table: str, root: u64) -> Vec<u64> {
+    let pairs: Vec<(u64, u64)> = []
+    for line in table.lines() {
+        let numbers: Vec<u64> = []
+        for word in line.split(" ") { if !word.is_empty() { numbers.push(std.num.parse_u64(word) ?? 0) } }
+        if numbers.len() == 2 { pairs.push((numbers[0], numbers[1])) }
+    }
+    let found: Vec<u64> = []
+    let next: Vec<u64> = [root]
+    while (try next.pop()).ok() is .Some(parent) {
+        for (pid, ppid) in pairs {
+            if ppid == parent && pid != root && !found.contains(pid) {
+                found.push(pid)
+                next.push(pid)
+            }
+        }
+    }
+    found
+}

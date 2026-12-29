@@ -1,0 +1,32 @@
+namespace vitals.daemon
+
+priv fn review_event(kind: str, text: str, call: str) -> vitals.core.Event {
+    vitals.core.Event { kind: kind.clone(), text: text.clone(), call: call.clone(), why: "you" }
+}
+
+test "a reviewer sees every request and the whole change, and not the author's words" {
+    let got = review_prompt([
+        review_event("user", "Add a discount", ""), review_event("changed", "1 file changed", "aaa..bbb"),
+        review_event("say", "I am sure it is perfect", ""),
+        review_event("user", "Round it down", ""), review_event("changed", "1 file changed", "ccc..ddd"),
+    ]) ?? ""
+    assert got.contains("git diff aaa ddd")
+    assert got.contains("Add a discount\n---\nRound it down")
+    assert !got.contains("perfect")
+}
+
+test "work that changed nothing, or was undone, has nothing to review" {
+    assert review_prompt([review_event("user", "Explain it", "")]) is .None
+    assert review_prompt([review_event("changed", "", "aaa..bbb"), review_event("changed", "", "bbb..aaa")]) is .None
+}
+
+test "an agent hears once that its work was taken back" {
+    let events: Vec<vitals.core.Event> = [
+        review_event("user", "Add a discount", ""), review_event("done", "Finished", ""),
+        review_event("done", "Undone: 1 file changed", ""), review_event("user", "Try again", ""),
+    ]
+    assert with_undo_note("Try again", events).contains("took back changes to the files (1 file changed)")
+    events.push(review_event("done", "Finished", ""))
+    events.push(review_event("user", "More", ""))
+    assert with_undo_note("More", events) == "More"
+}

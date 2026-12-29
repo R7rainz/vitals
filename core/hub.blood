@@ -12,6 +12,9 @@ pub shareable service Hub {
     fn remove(id: str) fails { std.sys.IoError };
     /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent.
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError };
+    /// Helpers whose work `parent` asked for and has not heard back about. Empty while any of its helpers
+    /// is still busy or waits for the person, so the parent hears once, with everything. Each finished turn is returned only once.
+    fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError };
     /// Asks a running turn to stop. The runner's reader notices within a moment.
     fn ask_stop(id: str);
     /// Whether a stop was asked for. Reading it clears it.
@@ -57,6 +60,8 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             stored.ts = now_ms()
             stored.seq = if e.is_saved() { a.last_seq + 1 } else { a.last_seq }
             a.apply(stored)
+            // A stop that came just as the last turn ended must not stop this new one.
+            if stored.kind == "user" { let _ = s.stops.remove(stored.agent) }
             // The event goes first: if the record write fails, a restart still has the truth.
             if stored.is_saved() {
                 append_event(home, stored)?
@@ -64,6 +69,23 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             }
             s.agents.insert(e.agent.clone(), move a)
             Option<Event>.Some(move stored)
+        })
+    }
+
+    fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let ready: Vec<Agent> = []
+            for a in s.agents.values() {
+                if a.parent != parent { continue }
+                let asked = a.asked_by == parent
+                if a.is_busy() || (asked && a.state == "needs_you") { return Vec.new<Agent>() }
+                if asked && a.turns > a.reported { ready.push(Agent { reported: a.turns, ..a.clone() }) }
+            }
+            for a in ready {
+                save_agent(home, a)?
+                s.agents.insert(a.id.clone(), a.clone())
+            }
+            ready
         })
     }
 

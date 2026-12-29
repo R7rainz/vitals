@@ -5,6 +5,10 @@ namespace vitals.daemon
 pub struct Job {
     pub agent: str
     pub prompt: str
+    /// Who sent it: an agent id, `helpers`, or `you`.
+    pub from: str
+    /// Number of the `changed` event to take back. 0 for an ordinary turn.
+    pub undo: u64 = 0
 }
 
 pub shareable service Queue {
@@ -14,12 +18,19 @@ pub shareable service Queue {
     fn take() -> Option<Job>;
     /// Says the agent's turn ended, and returns the prompt that was waiting for it, if any.
     fn finish(agent: str) -> Option<Job>;
+    /// Whether the agent has a turn running or handed over.
+    fn is_busy(agent: str) -> bool;
+    /// Forgets what other agents sent to `agent` and it has not read yet. The person's own prompts stay.
+    fn forget(agent: str);
+    /// No turn may start from now on.
     fn close();
+    fn is_closed() -> bool;
 }
 
 priv struct QueueState {
     busy: Set<str>
     waiting: Vec<Job>
+    closed: bool
 }
 
 pub layer Queue.Live: Queue {
@@ -49,7 +60,20 @@ pub layer Queue.Live: Queue {
         })
     }
 
-    fn close() { std.sync.Channel.close(line) }
+    fn is_busy(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.busy.contains(agent) }) }
+
+    fn forget(agent: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.waiting = s.waiting.filter { j => j.agent != agent || j.from == "you" }
+        })
+    }
+
+    fn close() {
+        std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
+        std.sync.Channel.close(line)
+    }
+
+    fn is_closed() -> bool { std.sync.Shared.with_mutex(state, { s => s.closed }) }
 }
 
 priv fn new_line() -> std.sync.Channel<Job> { std.sync.Channel.new(0) }
@@ -57,5 +81,5 @@ priv fn new_line() -> std.sync.Channel<Job> { std.sync.Channel.new(0) }
 priv fn release_line(move line: std.sync.Channel<Job>) { std.sync.Channel.release(move line) }
 
 priv fn new_state() -> std.sync.Shared<std.sync.Mutex<QueueState>> {
-    std.sync.Shared.new_mutex(QueueState { busy: [], waiting: [] })
+    std.sync.Shared.new_mutex(QueueState { busy: [], waiting: [], closed: false })
 }

@@ -1,0 +1,174 @@
+/// The accounts screen: its keys, its form, and how healthy an account is in words. Every call answers with the
+/// whole list, so nothing here guesses a result.
+namespace vitals.tui
+
+const LOGIN: str = "Claude Code login"
+const KEY: str = "API key"
+const APIS: [str; 2] = ["Anthropic", "OpenAI or compatible"]
+
+fn App.account_key(mut a: App, code: u32, list: Vec<vitals.accounts.AccountView>) {
+    let k = a.look.keys
+    let last = std.u64.saturating_sub(list.len(), 1)
+    match way_of(code) {
+        .Up => a.account_at = std.u64.saturating_sub(a.account_at, 1)
+        .Down => a.account_at = std.num.min<u64>(a.account_at + 1, last)
+        .Back => a.accounts = .None
+        _ => {}
+    }
+    if code == k.new { a.form = .Some(blank_account()) }
+    let .Some(x) = list.get_view(a.account_at) else { return }
+    match code {
+        c if c == k.change || way_of(c) is .Enter => a.form = .Some(filled_account(x))
+        c if c == k.switch => a.calls.push(saved(vitals.accounts.AccountView { enabled: !x.enabled, ..x.to_owned() }))
+        // Saving an account clears what was wrong with it.
+        c if c == k.fixed => a.calls.push(saved(x.to_owned()))
+        c if c == k.earlier => a.move_account(list, false)
+        c if c == k.later || c == '=' => a.move_account(list, true)
+        c if c == k.delete => a.confirm = .Some(.DeleteAccount { id: x.id.clone() })
+        _ => {}
+    }
+}
+
+/// Moves the account one place. The list is used from top to bottom.
+priv fn App.move_account(mut a: App, list: Vec<vitals.accounts.AccountView>, later: bool) {
+    let at = a.account_at
+    if (later && at + 1 >= list.len()) || (!later && at == 0) { return }
+    let to = if later { at + 1 } else { at - 1 }
+    let ids = [x.id.clone() for x in list]
+    ids.swap(at, to)
+    a.account_at = to
+    a.calls.push(.OrderAccounts { body: std.json.encode(ids) })
+}
+
+priv fn saved(x: vitals.accounts.AccountView) -> Call {
+    .SaveAccount { body: std.json.encode(vitals.accounts.NewAccount {
+        id: x.id.clone(), kind: x.kind.clone(), label: x.label.clone(), enabled: x.enabled, config_dir: x.config_dir.clone(),
+        api: x.api.clone(), base_url: x.base_url.clone(), model: x.model.clone(),
+    }) }
+}
+
+// The form
+
+priv fn blank_account() -> Form {
+    let f = Form { goal: .Account { id: "" }, title: "Add account", submit: "save", fields: [choice_field("kind", "Kind", "", [LOGIN.clone(), KEY.clone()], 0)] }
+    account_form("", f)
+}
+
+priv fn filled_account(x: vitals.accounts.AccountView) -> Form {
+    let api: u64 = if x.api == "openai" { 1 } else { 0 }
+    Form {
+        goal: .Account { id: x.id.clone() }, title: "Change ${title_of(x)}", submit: "save",
+        fields: if x.kind == "api" {
+            api_fields(x.label, api, x.model, x.base_url, "Leave empty to keep the saved key")
+        } else { login_fields(x.label, x.config_dir) },
+    }
+}
+
+/// The form with the fields that belong to the chosen kind. What was typed in fields both have stays.
+fn account_form(id: str, f: Form) -> Form {
+    if !id.is_empty() { return f.clone() }
+    let api = f.value("kind") == KEY
+    let has_key = f.value("api") != ""
+    if api == has_key && f.fields.len() > 1 { return f.clone() }
+    let fields: Vec<Field> = [f.fields[0].clone()]
+    fields.append_move(if api {
+        api_fields(f.value("label"), 0, "", "", "Kept on this computer and never shown again")
+    } else { login_fields(f.value("label"), "") })
+    Form { fields, ..f.clone() }
+}
+
+priv fn login_fields(label: str, dir: str) -> Vec<Field> {
+    [
+        text_field("label", "Name", "", 1, label)
+        text_field("config_dir", "Claude config folder", "Empty means your normal Claude login", 1, dir)
+    ]
+}
+
+priv fn api_fields(label: str, api: u64, model: str, address: str, hint: str) -> Vec<Field> {
+    let secret = text_field("secret", "Key", hint, 1, "")
+    secret.kind = .Secret
+    [
+        text_field("label", "Name", "", 1, label)
+        choice_field("api", "Service", "", [APIS[0].clone(), APIS[1].clone()], api)
+        move secret
+        text_field("model", "Model", "Used when an agent has none of its own", 1, model)
+        text_field("base_url", "Address", "Empty means the service's own address", 1, address)
+    ]
+}
+
+/// The call that saves a filled-in account, or what is still missing.
+fn account_call(id: str, f: Form, list: Vec<vitals.accounts.AccountView>) -> Result<Call, str> {
+    let label = f.value("label")
+    if label.is_empty() { return .Err("Give the account a name") }
+    let enabled = true
+    let api = f.value("api") != ""
+    for x in list { if x.id == id { enabled = x.enabled } }
+    if id.is_empty() && api && f.value("secret").is_empty() && f.value("base_url").is_empty() { return .Err("Enter the key") }
+    let account = vitals.accounts.NewAccount {
+        id: if id.is_empty() { new_id(label, list) } else { id.clone() }, kind: if api { "api" } else { "claude" }, label, enabled,
+        config_dir: f.value("config_dir"), api: if !api { "" } else if f.value("api") == APIS[1] { "openai" } else { "anthropic" },
+        base_url: f.value("base_url"), model: f.value("model"), secret: f.value("secret"),
+    }
+    .Ok(.SaveAccount { body: std.json.encode(account) })
+}
+
+/// An id from the name, made unique. It becomes a file name, so only `a-z 0-9 -` are allowed.
+pub fn new_id(label: str, list: Vec<vitals.accounts.AccountView>) -> str {
+    let base = ""
+    for c in label.lower().chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { base.push(std.text.from_scalar(c)) } else if !base.is_empty() && !base.ends_with("-") { base.push("-") }
+        if base.len() >= 40 { break }
+    }
+    while base.ends_with("-") { base = base[0..base.len() - 1].clone() }
+    if base.is_empty() { base = "account" }
+    let id = base.clone()
+    let n: u64 = 2
+    while list.any({ x => x.id == id }) {
+        id = "$base-$n"
+        n += 1
+    }
+    id
+}
+
+// In words
+
+pub fn title_of(x: vitals.accounts.AccountView) -> str { clean(if x.label.is_empty() { x.id } else { x.label }, false) }
+
+pub fn kind_of(x: vitals.accounts.AccountView) -> str {
+    match x.kind {
+        "claude" => LOGIN.clone()
+        "api" => KEY.clone()
+        _ => "Test account"
+    }
+}
+
+/// How the account is doing. `used` is what agents spent on it, which is all there is to show for a key.
+pub fn health_of(x: vitals.accounts.AccountView, used: u64, now: u64) -> str {
+    let wait = if x.resets * 1000 > now { span(x.resets * 1000 - now) } else { "" }
+    let back = if wait.is_empty() { "" } else { ", ready again in $wait" }
+    match x.state {
+        "off" => "Switched off"
+        "login" => if x.kind == "api" { "The key was refused. Change it and enter a new one." } else { "Needs a new login" }
+        "limit" => "Limit reached$back"
+        "error" => "Did not answer$back"
+        _ => {
+            let share = (x.used * 100.0).round().to_u64()
+            if x.kind == "api" { "Ready${if used > 0 { ", ${short(used)} tokens used" } else { "" }}" }
+            else if share == 0 { "Ready" }
+            else { "Ready, $share% of its limit used${if wait.is_empty() { "" } else { ", starts over in $wait" }}" }
+        }
+    }
+}
+
+/// What to run in a terminal to log in again. Quoted for the shell, because a folder may contain spaces.
+pub fn login_command(x: vitals.accounts.AccountView) -> str {
+    if x.config_dir.is_empty() { return "claude auth login" }
+    "CLAUDE_CONFIG_DIR='${clean(x.config_dir, false).replace("'", "'\\''")}' claude auth login"
+}
+
+/// Tokens that agents used while on account `id`.
+pub fn App.tokens_on(a: App, id: str) -> u64 {
+    let sum: u64 = 0
+    for x in a.agents { if x.account == id { sum += x.tokens_in + x.tokens_out } }
+    sum
+}

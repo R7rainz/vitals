@@ -1,0 +1,275 @@
+/// Reads a prompt into words and answers small questions about it with fixed rules: does it say
+/// what, where, when it is done, and is it one task. No model, no files, no network. English only.
+namespace vitals.insight
+
+/// Verbs that say what is wanted.
+const ACTIONS: str = "add analyse analyze animate answer audit build bump cache center change check choose clean close commit compare connect convert count create debug delete deploy design disable document download draft drop enable explain extract fetch filter find finish fix format generate give handle hide hook ignore implement improve increase insert install integrate investigate keep launch limit link lint list load localize log look make measure merge migrate monitor move open optimise optimize parse pick pin plan plot port profile publish push read rebase recommend redesign reduce refactor release remove rename render replace reproduce research reset resume retry return revert review rewrite run save scrape send set setup ship show simplify skip sort speed split start stop style suggest summarise summarize support switch tell test tidy translate try tune undo update upgrade upload use validate verify wire write"
+/// Verbs that change something which already exists, so the prompt should say where.
+const CHANGES: str = "add animate bump center change convert debug delete disable enable fix handle hide hook implement improve increase migrate move optimise optimize redesign reduce refactor remove rename replace rewrite simplify speed style tidy clean update upgrade wire"
+/// Verbs whose result is a matter of opinion unless the prompt says what finished looks like.
+const OPEN_ENDED: str = "build clean create debug design fix implement improve integrate migrate optimise optimize port redesign refactor rewrite simplify speed tidy"
+/// Verbs that can easily change more than was meant.
+const SWEEPING: str = "clean improve migrate optimise optimize redesign refactor rewrite simplify tidy"
+/// Verbs that usually follow up on another task and are not a task of their own.
+const FOLLOW_UPS: str = "check commit document explain keep list push recommend report return run show suggest summarise summarize tell test try use verify"
+/// Words that come before the verb and carry nothing.
+const LEAD_INS: str = "also and at btw can could finally first hello help hey hi i i'd it just let let's lets like me must need next now oh ok okay please plus should so then to u want we while would you you're youre"
+/// Words that say nothing about which task a clause is, so sharing one does not relate two tasks.
+const COMMON: str = "a all also an and any app as at be but by code file for from in into is it its me my new of on one or our page so some that the their them then there this to too up we when with you your"
+/// The first word of a question.
+const QUESTIONS: str = "are did does has have how how's is what what's whats where where's which who why why's"
+/// A short message starting with one of these answers the agent and needs no checking.
+const ANSWERS: str = "approved continue do go great lgtm no nope ok okay perfect proceed retry stop sure thank thanks yeah yep yes"
+/// Nouns that name a part of a project.
+const PLACES: str = "api backend banner blog button card chart checkout class cli command compiler component config configuration controller css daemon dashboard database dialog directory docs documentation endpoint engine field folder footer form frontend function header homepage hook html icon landing layout lexer library login logo menu method migration modal model module nav navbar package page panel parser pipeline query readme route schema screen script section server service settings sidebar signup site stylesheet suite tab table test tests view website workflow"
+const FILE_ENDINGS: str = "blood c cpp css env go h html java js json jsx kt lock lua md php py rb rs sh sql swift toml ts tsx txt vue xml yaml yml"
+/// Words that leave the result open. The first group stops mattering once success is described.
+const COMPARATIVES: str = "beautiful better cleaner fast faster improve intuitive modern nice nicer optimise optimize polished pretty robust ugly user-friendly"
+const ALWAYS_VAGUE: str = "appropriate correctly properly somehow something stuff things whatever etc"
+const VAGUE_PHRASES: str = "clean up|tidy up|make it work|fix it|fix this|fix that|sort of|kind of|a bit|user friendly|as needed"
+
+/// One word of a prompt and where it sits, so the person's own text can be cut up without changing it.
+struct Word {
+    at: u64,
+    raw: str,
+    /// Lower case with the punctuation around it removed.
+    low: str,
+    new_line: bool,
+    ends_clause: bool,
+}
+
+/// A verb the person asked for and the position of its clause in the text.
+struct Task { verb: str, at: u64 }
+
+fn has(list: str, word: str) -> bool { !word.is_empty() && " $list ".contains(" $word ") }
+
+/// The words outside ``` blocks, which hold pasted output and not the person's request.
+fn words_of(text: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let start: Option<u64> = .None
+    let new_line = true
+    let pasted = false
+    for i in 0..text.len() + 1 {
+        let c = if i < text.len() { text.byte(i) } else { ' ' }
+        if c != ' ' && c != '\n' && c != '\t' && c != '\r' {
+            if start is .None { start = .Some(i) }
+            continue
+        }
+        if start is .Some(at) {
+            let raw = text[at..i].clone()
+            if raw.starts_with("```") {
+                pasted = !pasted
+            } else if !pasted {
+                out.push(Word { at, low: bare(raw), ends_clause: ends_clause(raw), new_line, raw })
+                new_line = false
+            }
+            start = .None
+        }
+        if c == '\n' { new_line = true }
+    }
+    out
+}
+
+priv fn is_punctuation(c: u8) -> bool {
+    c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || c == '(' || c == ')' || c == '[' || c == ']' ||
+    c == '{' || c == '}' || c == '<' || c == '>' || c == '"' || c == '\'' || c == '`' || c == '*' || c == '-'
+}
+
+priv fn bare(raw: str) -> str {
+    let word = std.text.ascii_lower_str(raw).replace("’", "'")
+    let from: u64 = 0
+    let to = word.len()
+    while from < to && is_punctuation(word.byte(from)) { from += 1 }
+    while to > from && is_punctuation(word.byte(to - 1)) { to -= 1 }
+    word[from..to].clone()
+}
+
+priv fn ends_clause(raw: str) -> bool {
+    let end = raw.len()
+    while end > 0 {
+        let c = raw.byte(end - 1)
+        if c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' { return true }
+        if c != ')' && c != '"' && c != '\'' && c != ']' { return false }
+        end -= 1
+    }
+    false
+}
+
+/// All words between single spaces, with one at each end, so a phrase can be searched for.
+fn spaced(words: Vec<Word>) -> str {
+    " ${std.text.join([w.low.clone() for w in words if !w.low.is_empty()], " ")} "
+}
+
+priv fn any_phrase(spaced_text: str, phrases: Vec<str>) -> bool {
+    for p in phrases { if spaced_text.contains(" $p ") { return true } }
+    false
+}
+
+/// Index ranges of the clauses: cut at punctuation, line breaks and words like "and".
+priv fn clauses(words: Vec<Word>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < words.len() {
+        let cut_before = i > from && (words[i].new_line || has("also and plus then", words[i].low))
+        if cut_before {
+            out.push((from, i))
+            from = i
+        }
+        if words[i].ends_clause {
+            out.push((from, i + 1))
+            from = i + 1
+        }
+        i += 1
+    }
+    if from < words.len() { out.push((from, words.len())) }
+    out
+}
+
+/// The index of the first word of a clause that means something.
+priv fn head(words: Vec<Word>, from: u64, to: u64) -> Option<u64> {
+    for i in from..to {
+        let w = words[i].low.clone()
+        if !w.is_empty() && !has(LEAD_INS, w) && (try std.num.parse_u64(w)).ok() is .None { return .Some(i) }
+    }
+    .None
+}
+
+/// Every clause that starts by asking for something.
+fn tasks_of(words: Vec<Word>) -> Vec<Task> {
+    let out: Vec<Task> = []
+    for (from, to) in clauses(words) {
+        let .Some(i) = head(words, from, to) else { continue }
+        if has(ACTIONS, words[i].low) { out.push(Task { verb: words[i].low.clone(), at: words[from].at }) }
+    }
+    out
+}
+
+/// Where each task that stands on its own begins. A clause that points back ("test it") or talks
+/// about the same thing as an earlier one belongs to that one.
+fn separate_tasks(words: Vec<Word>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let seen: Set<str> = Set.new()
+    for (from, to) in clauses(words) {
+        let .Some(i) = head(words, from, to) else { continue }
+        let verb = words[i].low.clone()
+        if !has(ACTIONS, verb) || has(FOLLOW_UPS, verb) { continue }
+        if i + 1 < to && verb == "make" && words[i + 1].low == "sure" { continue }
+        let stands_alone = true
+        for j in i + 1..to {
+            let w = words[j].low.clone()
+            if w == "it" || w == "them" { stands_alone = false }
+            if w.len() > 2 && !has(COMMON, w) && !seen.insert(w) { stands_alone = false }
+        }
+        if stands_alone { out.push(words[from].at) }
+    }
+    out
+}
+
+/// Whether a follow-up such as "yes, do that", which only makes sense inside a conversation.
+fn is_answer(words: Vec<Word>) -> bool { words.len() > 0 && words.len() <= 5 && has(ANSWERS, words[0].low) }
+
+fn is_question(words: Vec<Word>) -> bool {
+    if words.is_empty() { return false }
+    let .Some(i) = head(words, 0, words.len()) else { return false }
+    let first = words[i].low.clone()
+    has(QUESTIONS, first) || (words[words.len() - 1].raw.ends_with("?") && !has(ACTIONS, first))
+}
+
+/// Whether it asks for ideas about a change it seems to want made. An agent asked to "suggest" tends
+/// to describe the change and leave the files alone. `opening` are the verbs the clauses start with.
+fn asks_for_ideas(opening: Vec<str>, spaced_text: str) -> bool {
+    let asked = opening.any({ v => v == "suggest" || v == "recommend" }) ||
+        any_phrase(spaced_text, ["any suggestions", "some suggestions", "give me suggestions", "what would you change", "what would you improve"])
+    let about_a_change = any_phrase(spaced_text, ["fix", "fixes", "change", "changes", "improve", "improvements", "update", "updates",
+        "edits", "refactor", "rewrite", "simplify", "optimise", "optimize"])
+    let ideas_only = any_phrase(spaced_text, ["do not change", "don't change", "dont change", "do not edit", "don't edit", "just suggest",
+        "only suggest", "just ideas", "only ideas", "no changes", "before changing", "before you change", "without changing"])
+    // "fix it and suggest what else to improve" already asks for a change.
+    asked && about_a_change && !ideas_only && !opening.any({ v => has(CHANGES, v) })
+}
+
+/// Whether there is any sign of what is wanted.
+fn says_what(words: Vec<Word>, spaced_text: str) -> bool {
+    words.any({ w => has(ACTIONS, w.low) }) ||
+    any_phrase(spaced_text, ["want", "wants", "need", "needs", "should", "do the same", "do that", "do this", "do it"])
+}
+
+/// Whether it points at a file, a part of the project or anything quoted.
+fn says_where(words: Vec<Word>, text: str) -> bool {
+    if text.contains("`") || text.split("\"").len() > 2 { return true }
+    for i in 0..words.len() {
+        let w = words[i].low.clone()
+        if has(PLACES, w) || looks_like_code(words[i].raw) { return true }
+        // "in payments" names a place. "in the morning" also passes, which is the safer mistake.
+        if i + 1 < words.len() && has("in inside under", w) && !has("a all an any detail general it my order one our some that the this", words[i + 1].low) {
+            return true
+        }
+        if w == "line" && i + 1 < words.len() && (try std.num.parse_u64(words[i + 1].low)).ok() is .Some(_) { return true }
+    }
+    false
+}
+
+/// A path, a file name, `snake_case`, `camelCase`, a call, a link or an all-capitals file.
+priv fn looks_like_code(raw: str) -> bool {
+    let low = bare(raw)
+    if raw.contains("()") || raw.starts_with("http://") || raw.starts_with("https://") { return true }
+    if has("changelog dockerfile license makefile readme", low) { return true }
+    for i in 1..low.len() {
+        let c = low.byte(i)
+        if (c == '/' || c == '_') && i + 1 < low.len() { return true }
+    }
+    let parts = low.split(".")
+    if parts.len() > 1 && has(FILE_ENDINGS, parts[parts.len() - 1]) { return true }
+    for i in 1..raw.len() {
+        let a = raw.byte(i - 1)
+        let b = raw.byte(i)
+        if a >= 'a' && a <= 'z' && b >= 'A' && b <= 'Z' { return true }
+    }
+    false
+}
+
+/// Whether it describes what finished looks like. A described failure counts: it should go away.
+fn says_done(words: Vec<Word>, spaced_text: str, text: str) -> bool {
+    if text.contains("```") { return true }
+    if any_phrase(spaced_text, [
+        "so that", "so i can", "so we can", "so it", "should", "must", "expect", "expected", "when", "until", "pass",
+        "passes", "passing", "works", "returns", "shows", "displays", "prints", "done when", "success", "acceptance",
+        "verify", "make sure", "instead", "no longer", "without errors", "crashes", "crashing", "fails", "failing",
+        "error", "errors", "exception", "hangs", "freezes", "goal is", "so users", "at least", "at most", "under",
+        "below", "less than", "more than",
+    ]) {
+        return true
+    }
+    // A measure such as 200ms or 90% is a target.
+    words.any({ w => w.low.len() > 1 && w.low.byte(0) >= '0' && w.low.byte(0) <= '9' && (w.low.ends_with("ms") || w.low.ends_with("%") || w.low.ends_with("s") || w.low.ends_with("mb")) })
+}
+
+/// Small mechanical edits, where finished is obvious.
+fn is_mechanical(spaced_text: str) -> bool {
+    any_phrase(spaced_text, ["typo", "typos", "spelling", "grammar", "rename", "comment", "whitespace", "formatting",
+        "indentation", "version", "delete", "remove", "bump"])
+}
+
+fn says_limits(spaced_text: str) -> bool {
+    any_phrase(spaced_text, ["don't", "dont", "do not", "never", "without", "only", "keep", "must not", "avoid", "except",
+        "no new", "limit", "at most", "within", "just", "leave", "preserve", "under", "less than", "no more than",
+        "unchanged", "same", "not change", "stays"])
+}
+
+/// The words in it that leave the result open, each once. With success described, "faster" and
+/// its like are explained and left alone.
+fn vague_words(words: Vec<Word>, spaced_text: str, done_is_said: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in words {
+        if (has(ALWAYS_VAGUE, w.low) || (!done_is_said && has(COMPARATIVES, w.low))) && !out.contains(w.low) {
+            out.push(w.low.clone())
+        }
+    }
+    for phrase in VAGUE_PHRASES.split("|") {
+        // "the button does nothing, fix it" already says what "it" is. A bare "fix it" does not.
+        let found = spaced_text.contains(" $phrase ") && (!phrase.starts_with("fix ") || words.len() <= 4)
+        if found { out.push(phrase.clone()) }
+    }
+    out
+}

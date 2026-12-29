@@ -8,7 +8,7 @@ coordinator, who updates it so everyone sees one version.
 A person running many agents can always see what each one is doing and why, on little memory, and work
 carries on when an account runs out.
 
-**We are done when a person can:** open one page, start several agents, watch each in plain words, answer
+**We are done when a person can:** open one screen, start several agents, watch each in plain words, answer
 or stop any of them, see one hand work to others, lose an account without losing the task, and change how
 it all looks from one Lua file.
 
@@ -22,7 +22,7 @@ Each one has a gate. The next does not start until the gate passes on `main`.
 |---|---|---|---|
 | M0 | Foundation: events, storage, daemon, runner, Claude Code engine, test engine | Coordinator | A real prompt answered through the daemon and seen live. Killing a runner leaves the daemon up. Idle memory measured |
 | M1 | Four lanes in parallel, below | 3 workers and the coordinator | Each lane's own "done when", then all merged with every test passing |
-| M2 | Insight and Lua settings | 1 worker | See lane E |
+| M2 | Insight and Lua settings | 1 worker | See lane E. Started before M1 closed, because it shares no folder with it |
 | M3 | Whole-product test, independent review, first release | Coordinator and a fresh reviewer | A person's full path run on the real binary. No open serious findings |
 
 **M0 passed on 2026-12-29.** Real Claude Code turn with a follow-up that remembered it. 12 outside tests pass:
@@ -41,12 +41,13 @@ A lane may edit only the folders it owns. Everything between lanes is fixed in [
 - **Fallback:** if streaming through `curl` is unreliable, use whole replies and show progress per step
 - **Model:** Opus. It handles credentials
 
-### B. Web interface
-- **Owns:** `web/`
-- **Achieves:** the page. All agents at a glance, one plain-word timeline, answer and stop, accounts, alerts
-- **Done when:** checked by screenshot at desktop and phone width with 1, 12 and 0 agents, usable by keyboard,
-  and it recovers by itself when the daemon restarts
-- **Fallback:** if the live stream drops, ask for new events every 2 seconds
+### B. Terminal app
+The owner chose a terminal app as the main interface on 2026-12-29. The web page is kept but paused.
+- **Owns:** `tui/`, `web/`
+- **Achieves:** `vitals` opens it. All agents at a glance as a tree, one plain-word timeline, answer, stop, accounts
+- **Done when:** a test drives the real program in a pseudo-terminal through start, follow, answer, stop and a daemon
+  restart. Checked on real screens at 80x24 and large, with 0, 1, 12 and 50 agents, and without colour
+- **Fallback:** if Blood's `tui` package blocks us, finish the web page instead
 - **Model:** Opus. It is design judgement
 
 ### C. Web reading and browser
@@ -64,6 +65,14 @@ A lane may edit only the folders it owns. Everything between lanes is fixed in [
 - **Fallback:** if the tool connection to Claude Code fails, the same actions exist as `vitals` commands it can run
 - **Who:** the coordinator, because it touches the core
 
+### F. Skills and speed
+- **Owns:** `skills/`, `tools/skills*`, `tools/search*`
+- **Achieves:** agents load short instructions only when a task needs them, starting with web reading and scraping.
+  File search uses Blood's own `bgrep`. Slow parts of a turn are measured, then removed
+- **Done when:** a real agent picks the web skill by itself and scrapes a live page. Search speed is measured against `grep`
+- **Fallback:** without `bgrep`, search uses `rg`, then `grep`
+- **Who:** the coordinator
+
 ### E. Insight and settings (M2)
 - **Owns:** `insight/`, `config/`
 - **Achieves:** prompt check with a better version offered, suggestions learned from daily use, notifications, `vitals.lua`
@@ -71,6 +80,25 @@ A lane may edit only the folders it owns. Everything between lanes is fixed in [
   the defaults are used. Every suggestion names the evidence behind it and changes nothing until accepted
 - **Fallback:** if Lua cannot do it, a JSON settings file with the same names
 - **Model:** Sonnet
+
+### G. Developer loop
+Why: [DEVELOPER_LOOP.md](DEVELOPER_LOOP.md). Built in this order, each part useful alone.
+- **Owns:** `daemon/save*`, `daemon/check*`, `daemon/review*`, plus small changes in `daemon/` and `core/`
+- **Achieves:**
+  1. **Proof:** a project names its check command. Vitals runs it when a turn that changed files ends. If it fails, the agent
+     gets the output and continues, at most 3 times. The person sees `proved`, `not proved` or `no check`, never a bare "done"
+  2. **Save points:** the project's files are saved before each turn, and one action restores them
+  3. **Review:** one action starts a fresh agent that sees the request and the diff, not the conversation
+  4. **Limits** (after the first release): a cap on tokens per agent. Already there: 25 turns without the person, 3 times sent back
+  5. **Learn** (after the first release): a correction made twice is offered as a line for the project's notes, added only when accepted
+  6. **Plan first** (after the first release): an optional start where the agent proposes a plan and changes nothing until the person agrees
+- **Done when:** a real agent breaks a test, is sent back by Vitals and fixes it. A restore returns every file exactly,
+  including untracked ones, and leaves the person's own branch, index and stash untouched. A check that never passes stops after 3
+- **Fallback:** no check command: say `no check` and offer to find one. Not a Git folder: no save points, and say so
+  before the turn. Check hangs: stop it after its time limit and report `not proved`
+- **Backup:** a restore first saves the current files, so a restore can itself be undone
+- **Safety:** a check command is code. One found in a project runs only after the person accepts it once
+- **Who:** the coordinator, because it touches the core
 
 ## If something goes wrong
 

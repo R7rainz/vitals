@@ -1,0 +1,43 @@
+/// Gives an agent its own Git worktree, so agents working at the same time cannot overwrite each other.
+/// The branch is always kept. A folder with unsaved changes is never removed.
+namespace vitals.daemon
+
+/// Why a copy could not be made or removed, as a sentence for the person.
+@derive(std.Show)
+pub struct CopyError { message: str }
+
+/// Creates branch `vitals/<id>` in a new worktree. Returns `(folder, branch)`, where the folder matches the
+/// agent's place inside the repository.
+pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let inside = git(a.dir, ["rev-parse", "--show-prefix"]) catch {
+        CopyError { .. } => fail CopyError { message: "${a.dir} is not in a Git repository, so it cannot get its own copy" }
+    }
+    let root = "$home/worktrees"
+    std.sys.Fs.make_dir_all(root) catch { e => fail CopyError { message: "The folder for copies cannot be made: $e" } }
+    let branch = "vitals/${a.id}"
+    let path = "$root/${a.id}"
+    let _ = git(a.dir, ["worktree", "add", "-b", branch.clone(), path.clone()])?
+    (if inside.is_empty() { path } else { "$path/$inside" }, branch)
+}
+
+/// Removes the worktree of a deleted agent. Git itself refuses when something in it is not committed.
+pub fn drop_copy(home: str, a: vitals.core.Agent) needs { std.sys.Process } fails { CopyError } {
+    let path = "$home/worktrees/${a.id}"
+    let _ = git(path, ["worktree", "remove", path.clone()]) catch {
+        CopyError { message } => fail CopyError { message: "Its own copy at $path was kept: $message" }
+    }
+}
+
+priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-C", dir.clone()]
+    for a in args { cmd.args.push(a.clone()) }
+    run_git(cmd)?
+}
+
+priv fn run_git(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { CopyError } {
+    try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
+        std.sys.Nonzero { output } => fail CopyError { message: output.stderr.trim() }
+        std.sys.IoError { kind, .. } => fail CopyError { message: "Git could not be started ($kind)" }
+    }
+}

@@ -1,0 +1,72 @@
+/// One reply of a model as it streams in, in a shape both API styles share. `api_anthropic.blood` and
+/// `api_openai.blood` fill it and turn it back into messages. Pure: no files, no network.
+namespace vitals.engines
+
+/// A part of a reply, in the order the model wrote it.
+priv struct Block {
+    /// `text`, `thinking`, `tool`, or `other` for parts we only hand back unread.
+    kind: str
+    /// The text, the thought, or the tool's input as JSON.
+    text: str = ""
+    id: str = ""
+    name: str = ""
+    /// Proves to Anthropic that a thought is unchanged.
+    signature: str = ""
+    raw: str = ""
+}
+
+priv struct Reply {
+    openai: bool
+    blocks: Vec<Block> = []
+    model: str = ""
+    /// Why the reply ended: `done`, `tools`, `length` or `refused`. Empty while it is not complete.
+    end: str = ""
+    /// The server gave up in the middle of the stream.
+    error: str = ""
+    tokens_in: u64 = 0
+    tokens_out: u64 = 0
+    tokens_cached: u64 = 0
+}
+
+/// A finished tool call, ready to be told to the model.
+priv struct Outcome { id: str, ok: bool, text: str }
+
+/// Takes in one `data:` line of the stream. Returns what the person should see right away.
+priv fn read_data(mut r: Reply, data: str) -> Vec<vitals.core.Event> {
+    // `[DONE]` and keep-alive lines are not JSON.
+    let v = std.json.Value.parse(data) ?? return []
+    if v.get_view("error") is .Some(e) && !e.is_null() {
+        r.error = std.text.join([text_at(e, "type"), text_at(e, "message")], " ").trim()
+        if r.error.is_empty() { r.error = "unknown error" }
+        return []
+    }
+    if r.openai { read_openai(mut r, v) } else { read_anthropic(mut r, v) }
+}
+
+/// The answer text, without thoughts and tool calls.
+priv fn text_of_reply(r: Reply) -> str {
+    let out = ""
+    for b in r.blocks { if b.kind == "text" { out.push(b.text) } }
+    out
+}
+
+/// The tools to run now. None when the reply was cut off, because the last call may be incomplete.
+priv fn calls_of(r: Reply) -> Vec<Block> {
+    if r.end != "tools" { return [] }
+    r.blocks.filter { b => b.kind == "tool" }
+}
+
+/// The reply as a message for the next request, or empty when there is nothing worth keeping.
+priv fn message_of(r: Reply) -> str {
+    if text_of_reply(r).is_empty() && calls_of(r).is_empty() { return "" }
+    if r.openai { openai_message(r) } else { anthropic_message(r) }
+}
+
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+
+/// Tool input as a JSON object. A model can send a broken one. The tool then explains that, but the
+/// conversation itself has to stay valid.
+priv fn input_object(b: Block) -> str {
+    let v = std.json.Value.parse(b.text) ?? return "{}"
+    if v.is_object() { b.text.clone() } else { "{}" }
+}

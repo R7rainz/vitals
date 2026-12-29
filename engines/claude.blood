@@ -3,6 +3,16 @@
 /// `translate` is pure, so saved sample output can test it without the program.
 namespace vitals.engines
 
+/// Told to every agent. Kept short: it is sent with every request.
+const HOUSE_RULES: str = """
+You run inside Vitals. A person follows many agents at once by reading one plain sentence per step, so give every
+command a short description in everyday words. Before you start, tell the person in a sentence or two what you plan
+to do. While you work, give a short update alongside your next tool call whenever you start a major new part, change
+your plan, or launch something slow. Parts of the work that are truly independent can go to helpers with
+start_helper: say what each is for, then end your turn. You are woken with their results. If only the person can
+decide something, use ask_person and end your turn.
+"""
+
 /// What `translate` has learned so far in this turn.
 pub struct ClaudeRead {
     pub account: str
@@ -20,7 +30,11 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
     ]
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
-    if !mcp_config.is_empty() { args.push("--mcp-config"); args.push(mcp_config.clone()) }
+    if !mcp_config.is_empty() {
+        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", "mcp__vitals", "--append-system-prompt", HOUSE_RULES.clone()] {
+            args.push(part.clone())
+        }
+    }
     if !turn.session.is_empty() && turn.session_account == account {
         args.push("--resume")
         args.push(turn.session.clone())
@@ -73,13 +87,14 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
                 let input = block.get_view("input")
                 let raw = if input is .Some(x) { x.encode() } else { "" }
                 let (text, why) = describe(name, raw)
-                out.push(vitals.core.Event { kind: "tool", text, why, tool: name, detail: clip(raw, MAX_DETAIL) })
+                out.push(vitals.core.Event { kind: "tool", text, why, tool: name, detail: clip(raw, MAX_DETAIL), call: text_at(block, "id") })
             }
             "tool_result" => {
                 let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
                 let name = read.tools.get_cloned(text_at(block, "tool_use_id")) ?? ""
                 out.push(vitals.core.Event {
                     kind: "result", tool: name, ok: !bad, detail: clip(result_text(block), MAX_DETAIL),
+                    call: text_at(block, "tool_use_id"),
                 })
             }
             _ => {}

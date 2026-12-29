@@ -1,0 +1,58 @@
+/// Save points: the files of a project before and after a turn, kept as hidden Git commits under
+/// `refs/vitals/<agent>`. Never touches the person's branch, index or stash. Files Git ignores are not saved.
+namespace vitals.daemon
+
+/// Saves every file as it is now and returns the commit that holds them. Unchanged files give the same commit again.
+/// shortcut: hashes every new file on each call, use a kept index if a turn in a large project starts slowly
+pub fn save_files(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let root = project_root(a.dir)?
+    let index = "${vitals.core.agent_dir(home, a.id)}/index"
+    // Starting from the real index keeps files that are tracked although a rule ignores them, and is fast.
+    let real = git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
+    let _ = std.sys.Fs.copy_file(real, index) ?? {
+        let _ = try std.sys.Fs.remove(index)
+        0
+    }
+    let _ = index_git(index, root, ["add", "-A"])?
+    let tree = index_git(index, root, ["write-tree"])?
+    let ref = "refs/vitals/${a.id}"
+    let last = git(root, ["rev-parse", "-q", "--verify", ref.clone()]) ?? ""
+    if !last.is_empty() && git(root, ["rev-parse", "$last^{tree}"])? == tree { return last }
+    let args: Vec<str> = ["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree, "-m", "Files saved by Vitals"]
+    if !last.is_empty() { args.push("-p"); args.push(last.clone()) }
+    let commit = git(root, args)?
+    let _ = git(root, ["update-ref", ref, commit.clone()])?
+    commit
+}
+
+/// The files that differ between two save points, one `A`, `M` or `D`, a tab and a path per line.
+pub fn changed_files(dir: str, before: str, after: str) -> str needs { std.sys.Process } fails { CopyError } {
+    git(project_root(dir)?, ["diff-tree", "-r", "--name-status", before.clone(), after.clone()])?
+}
+
+/// Takes back what changed from `before` to `after`, and leaves later edits elsewhere alone. All or nothing.
+pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let root = project_root(a.dir)?
+    let patch = "${vitals.core.agent_dir(home, a.id)}/undo.patch"
+    let _ = git(root, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()])?
+    let applied = try git(root, ["apply", "--whitespace=nowarn", patch.clone()])
+    let _ = try std.sys.Fs.remove(patch)
+    if applied is .Err(e) {
+        fail CopyError { message: "Nothing was undone, because these files were changed again since: ${e.message}" }
+    }
+}
+
+/// Forgets the save points of a deleted agent. Git clears the space later.
+pub fn drop_saves(project: str, id: str) needs { std.sys.Process } {
+    let _ = try git(project, ["update-ref", "-d", "refs/vitals/$id"])
+}
+
+pub fn project_root(dir: str) -> str needs { std.sys.Process } fails { CopyError } { git(dir, ["rev-parse", "--show-toplevel"])? }
+
+/// Git working on an index of ours in place of the person's.
+priv fn index_git(index: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } {
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args = ["GIT_INDEX_FILE=$index", "git", "-C", dir.clone()]
+    for a in args { cmd.args.push(a.clone()) }
+    run_git(cmd)?
+}

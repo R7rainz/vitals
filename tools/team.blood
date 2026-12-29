@@ -1,0 +1,127 @@
+/// Tools that let an agent work with other agents and ask the person. Each one is a call to the daemon's own
+/// API, so an agent can do nothing here that the page could not show.
+namespace vitals.tools
+
+/// Who is calling, and where the daemon is.
+pub struct Caller {
+    pub agent: str
+    pub home: str
+    pub port: u64
+}
+
+/// Most helpers one lead may have at the same time.
+const MAX_HELPERS: u64 = 8
+
+@derive(std.Json)
+struct Start { name: str, task: str, own_copy: bool = false, model: str = "" }
+
+@derive(std.Json)
+struct StartRequest { name: str, dir: str, prompt: str, parent: str, model: str, own_copy: bool }
+
+@derive(std.Json)
+struct Say { agent: str, text: str }
+
+@derive(std.Json)
+struct SayRequest { text: str, from: str }
+
+@derive(std.Json)
+struct Ask { question: str }
+
+@derive(std.Json)
+struct AskRequest { text: str }
+
+@derive(std.Json)
+struct State { agents: Vec<vitals.core.Agent> }
+
+pub fn team_tools() -> Vec<Tool> {
+    [
+        Tool {
+            name: "start_helper"
+            about: "Start another agent on a separate part of the work. Returns at once. When all your helpers are done you are woken with their results, so do not wait or poll: finish what you can and end your turn. Use it only when parts are truly independent. Give own_copy when helpers will edit files, so they cannot collide."
+            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words the person will recognise"},"task":{"type":"string","description":"Everything the helper needs: goal, limits, and how to check it is done. It cannot see your conversation."},"own_copy":{"type":"boolean"},"model":{"type":"string","description":"Leave out to use yours"}},"required":["name","task"]}"#
+        }
+        Tool {
+            name: "message_agent"
+            about: "Send a message to another agent. A busy agent reads it after its current turn."
+            schema: r#"{"type":"object","properties":{"agent":{"type":"string","description":"Agent id from list_agents"},"text":{"type":"string"}},"required":["agent","text"]}"#
+        }
+        Tool {
+            name: "list_agents"
+            about: "See the other agents of your team: id, name, state and what each is doing now."
+            schema: r#"{"type":"object","properties":{}}"#
+        }
+        Tool {
+            name: "ask_person"
+            about: "Ask the person a question only they can answer. They are notified. End your turn after asking."
+            schema: r#"{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}"#
+        }
+    ]
+}
+
+pub fn run_team(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Fs } {
+    .Some(match name {
+        "start_helper" => start_helper(input, caller)
+        "message_agent" => message_agent(input, caller)
+        "list_agents" => list_agents(caller)
+        "ask_person" => ask_person(input, caller)
+        _ => return .None
+    })
+}
+
+priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+    let want = std.json.decode<Start>(input) ?? return ToolOutput.bad("start_helper needs name and task")
+    let team = team_of(caller) ?? return no_daemon()
+    let .Some(me) = team.find({ a => a.id == caller.agent }) else { return no_daemon() }
+    if !me.parent.is_empty() { return ToolOutput.bad("You are a helper yourself. Do this part on your own, or tell your lead it needs splitting.") }
+    let running: u64 = 0
+    for a in team { if a.parent == me.id && a.is_busy() { running += 1 } }
+    if running >= MAX_HELPERS { return ToolOutput.bad("You already have $MAX_HELPERS helpers running. End your turn. You are woken when they finish.") }
+    let body = std.json.encode(StartRequest {
+        name: want.name.clone(), dir: me.dir.clone(), prompt: want.task.clone(), parent: me.id.clone(),
+        model: if want.model.is_empty() { me.model.clone() } else { want.model.clone() }, own_copy: want.own_copy,
+    })
+    let made = post(caller, "/api/agents", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
+    let id = (std.json.decode<vitals.core.Agent>(made) ?? me).id.clone()
+    ToolOutput.good("${want.name} started with id $id. You will be woken with its result.")
+}
+
+priv fn message_agent(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+    let want = std.json.decode<Say>(input) ?? return ToolOutput.bad("message_agent needs agent and text")
+    let team = team_of(caller) ?? return no_daemon()
+    if want.agent == caller.agent || !team.any({ a => a.id == want.agent }) {
+        return ToolOutput.bad("${want.agent} is not in your team. Use list_agents to see the ids.")
+    }
+    let body = std.json.encode(SayRequest { text: want.text.clone(), from: caller.agent.clone() })
+    let _ = post(caller, "/api/agents/${want.agent}/prompt", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
+    ToolOutput.good("Sent")
+}
+
+priv fn list_agents(caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+    let team = team_of(caller) ?? return no_daemon()
+    let lines: Vec<str> = []
+    for a in team {
+        let you = if a.id == caller.agent { " (you)" } else { "" }
+        lines.push("${a.id} ${a.name}$you: ${a.state}, ${a.doing}")
+    }
+    ToolOutput.good(std.text.join(lines, "\n"))
+}
+
+priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+    let want = std.json.decode<Ask>(input) ?? return ToolOutput.bad("ask_person needs a question")
+    let body = std.json.encode(AskRequest { text: want.question.clone() })
+    let _ = post(caller, "/api/agents/${caller.agent}/need", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
+    ToolOutput.good("The person was asked. End your turn now. Their answer comes as your next prompt.")
+}
+
+/// The caller, its lead and everyone under the same lead. Other people's agents stay out of sight.
+priv fn team_of(caller: Caller) -> Vec<vitals.core.Agent> needs { http.Client, std.sys.Fs } fails { DaemonError } {
+    let text = get(caller, "/api/state")?
+    let state = std.json.decode<State>(text) catch {
+        std.json.Bad { .. } => fail DaemonError { message: "Vitals sent an answer this version cannot read" }
+    }
+    let lead = caller.agent.clone()
+    for a in state.agents { if a.id == caller.agent && !a.parent.is_empty() { lead = a.parent.clone() } }
+    state.agents.filter { a => a.id == lead || a.parent == lead }
+}
+
+priv fn no_daemon() -> ToolOutput { ToolOutput.bad("Vitals is not answering, so other agents cannot be reached. Carry on alone.") }

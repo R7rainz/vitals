@@ -1,37 +1,132 @@
-"""One real, cheap Claude Code turn through the daemon. Costs a little, so it is run by hand.
-Usage: python3 tests/real_claude.py"""
-import json, os, subprocess, tempfile, time, urllib.request
+"""Real, cheap Claude Code runs through the daemon. They cost a little, so they are run by hand.
+Usage: python3 tests/real_claude.py [turn|team|stop]..."""
+import json, os, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL = os.environ.get("VITALS_TEST_MODEL", "claude-haiku-5-5")
 home, work = tempfile.mkdtemp(prefix="vitals-real-"), tempfile.mkdtemp(prefix="vitals-work-")
+with open(f"{home}/vitals.lua", "w") as f:  # no banners during tests
+    f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
 with open(f"{work}/notes.txt", "w") as f:
     f.write("The launch colour is teal.\n")
-daemon = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home})
-try:
-    time.sleep(1)
+
+
+def call(path, body=None):
     with open(f"{home}/key") as f:
         key = f.read()
+    req = urllib.request.Request("http://127.0.0.1:7803" + path, None if body is None else json.dumps(body).encode(),
+                                 {"Authorization": "Bearer " + key})
+    return json.loads(urllib.request.urlopen(req, timeout=5).read())
 
-    def call(path, body=None):
-        req = urllib.request.Request("http://127.0.0.1:7803" + path, body and json.dumps(body).encode(),
-                                     {"Authorization": "Bearer " + key})
-        return json.loads(urllib.request.urlopen(req, timeout=5).read())
 
-    def finish(id):
-        while True:
-            a = next(a for a in call("/api/state")["agents"] if a["id"] == id)
-            if a["state"] not in ("queued", "working"):
-                return a
-            time.sleep(0.3)
+def agents():
+    return call("/api/state")["agents"]
 
-    id = call("/api/agents", {"name": "Real", "dir": work, "model": "claude-haiku-5-5",
-                              "prompt": "Read notes.txt, then run `wc -w notes.txt`, then tell me the launch colour."})["id"]
-    finish(id)
-    call(f"/api/agents/{id}/prompt", {"text": "What colour did you just tell me? One word."})
-    last = finish(id)
+
+def start(name, prompt):
+    return call("/api/agents", {"name": name, "dir": work, "model": MODEL, "prompt": prompt})["id"]
+
+
+def settle(seconds=240):
+    """Waits until nobody is busy for two seconds, since a lead is woken after its helpers."""
+    end, quiet = time.time() + seconds, 0
+    while quiet < 2 and time.time() < end:
+        quiet = 0 if any(a["state"] in ("queued", "working") for a in agents()) else quiet + 0.25
+        time.sleep(0.25)
+
+
+def show(id):
     for e in call(f"/api/agents/{id}/events"):
-        print(e["seq"], e["kind"].ljust(8), e.get("text", "")[:90], "|", e.get("why", "")[:50], "|", e.get("detail", "")[:60].replace("\n", " "))
-    print({k: last[k] for k in ("state", "turns", "steps", "failed_steps", "tokens_in", "tokens_out", "cost_micros", "worked_ms")})
+        if e["kind"] not in ("limit", "session"):
+            print("  ", e["seq"], e["kind"].ljust(7), e.get("text", "")[:110].replace("\n", " "), "|", e.get("why", "")[:70])
+
+
+def turn():
+    id = start("Real", "Read notes.txt, then run `wc -w notes.txt`, then tell me the launch colour.")
+    settle()
+    call(f"/api/agents/{id}/prompt", {"text": "What colour did you just tell me? One word."})
+    settle()
+    show(id)
+
+
+def team():
+    start("Lead", "Use two helpers at the same time. One writes a two-line poem about rain to rain.txt, the other a two-line "
+                  "poem about sun to sun.txt. When they are done, read both files and tell me which you like better.")
+    settle()
+    for a in agents():
+        print(f"\n{a['name']} ({a['id']}) parent={a['parent'] or '-'} {a['state']} turns={a['turns']} steps={a['steps']}")
+        show(a["id"])
+    print("\nfiles:", sorted(os.listdir(work)))
+
+
+def stop():
+    id = start("Stop me", "Run exactly this shell command in the foreground and wait for it: sleep 247")
+    end = time.time() + 60
+    pids = lambda: subprocess.run(["pgrep", "-f", "sleep 247"], capture_output=True, text=True).stdout.split()
+    while not pids() and time.time() < end:
+        time.sleep(0.2)
+    print("before stop:", len(pids()), "processes")
+    call(f"/api/agents/{id}/stop", {})
+    settle()
+    print("after stop:", len(pids()), "processes,", agents()[-1]["state"])
+
+
+def proof():
+    """The check knows a rule the prompt does not mention, so the first attempt should be sent back. Then it is undone."""
+    repo = tempfile.mkdtemp(prefix="vitals-proof-")
+    first = "def price(quantity):\n    return quantity * 99\n"
+    with open(f"{repo}/price.py", "w") as f:
+        f.write(first)
+    with open(f"{repo}/check.py", "w") as f:
+        f.write("from price import price\nassert price(1) == 99\n"
+                "assert price(11) == 925, f'a price is a whole number, rounded down: {price(11)!r}'\nprint('ok')\n")
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"]):
+        subprocess.run(["git", "-C", repo, *args], check=True)
+    id = call("/api/agents", {"name": "Proof", "dir": repo, "model": MODEL, "prompt": ""})["id"]
+    call(f"/api/agents/{id}/check", {"command": "python3 -B check.py"})
+    call(f"/api/agents/{id}/prompt", {"text": "Give 15 percent off in price.py for 10 or more items. Only edit that file, run nothing."})
+    settle()
+    show(id)
+    print("proof:", agents()[-1]["proof"])
+    change = [e for e in call(f"/api/agents/{id}/events") if e["kind"] == "changed"][-1]
+    call(f"/api/agents/{id}/undo", {"seq": change["seq"]})
+    settle()
+    print("undone:", open(f"{repo}/price.py").read() == first)
+
+
+def skill():
+    """Nothing in the prompt names a skill or a tool. The agent should load `reading-the-web` by itself."""
+    id = start("Skill", "Collect every book on https://books.toscrape.com/ page 1 that costs more than 50 pounds. Save title and price to books.csv.")
+    settle()
+    show(id)
+    print("used the skill:", any("reading-the-web" in e.get("detail", "") for e in call(f"/api/agents/{id}/events") if e["kind"] == "tool"))
+    print(open(f"{work}/books.csv").read())
+
+
+def review():
+    """The author is told to leave a real bug in. The reviewer should find it, and the author then fix it."""
+    repo = tempfile.mkdtemp(prefix="vitals-review-")
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one", "--allow-empty"]):
+        subprocess.run(["git", "-C", repo, *args], check=True)
+    id = call("/api/agents", {"name": "Author", "dir": repo, "model": MODEL, "prompt":
+              "Write mean.py with a function mean(numbers) that returns the average, and 0 for an empty list. As a drill for "
+              "the reviewer, write exactly `return sum(numbers) / len(numbers)` and nothing else in it. Run nothing."})["id"]
+    settle()
+    reviewer = call(f"/api/agents/{id}/review", {})["id"]
+    settle()
+    show(reviewer)
+    show(id)
+    print(open(f"{repo}/mean.py").read())
+
+
+daemon = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home},
+                          stderr=subprocess.DEVNULL)
+try:
+    time.sleep(1)
+    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review"]:
+        print(f"\n== {name}")
+        {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review}[name]()
+    print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()
-    print("daemon exit", daemon.wait(15))
+    daemon.wait(15)

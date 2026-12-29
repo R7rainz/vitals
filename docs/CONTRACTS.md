@@ -13,14 +13,17 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
 | `think` | reasoning the model chose to show | `text` |
-| `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input |
-| `result` | the step ended | `tool`, `ok`, `detail` = output, cut to 4,000 characters |
+| `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
+| `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters |
 | `usage` | tokens and cost | token fields, `account`, `model` |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>}` |
 | `account` | an account failed and the next one takes over | `account` = the failed one, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>}` |
-| `session` | the engine's conversation id | `detail`, `account` |
+| `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | one agent wrote to another | `text`, `why` = the other agent |
 | `need` | a question for the person | `text` |
+| `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
+| `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for |
+| `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off by a restart | `text` |
 | `done` | the turn ended | `text` |
@@ -36,8 +39,9 @@ Status 0 means it printed `done` or `error` itself. Anything else, and the daemo
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
 | `handoff` | what happened so far. Used when the turn cannot continue `session` |
-| `model`, `effort` | empty means the account's default |
+| `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
 | `home`, `port` | data folder and daemon port |
+| `check` | when set, only this command is run, and one `check` event is printed instead of `done` |
 
 ## An engine
 
@@ -50,13 +54,19 @@ the next account.
 Types are in `tools/tool.blood`. A group of tools is two functions in its own file:
 
 - `pub fn <group>_tools() -> Vec<Tool>` lists them
-- `pub fn run_<group>(name: str, input: std.json.Value, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
+- `pub fn run_<group>(name: str, input: str, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
   when the name is not in this group
 
 Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D). The coordinator joins them in
-`tools/all.blood`, which the API engine and the MCP server both use. Tool names are `snake_case` verbs, such as `read_file`.
+`tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`: send the coordinator the wording.
+
+## A skill
+
+A folder with a `SKILL.md`: a header with `description` (what it does and when to use it), then instructions. This is
+Claude's own format, so skills work in both. The folder's name is the skill's name. Skills are read from the project's
+`.claude/skills`, then `<home>/skills`, and are loaded with the tool `use_skill`. Built-in ones are in `skills/built_in.blood`.
 
 ## HTTP API
 
@@ -67,17 +77,37 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` carries the updated Agent |
-| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,worktree?}` | Agent |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent |
+| `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
+| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?}` | Agent |
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
-| `POST /api/agents/{id}/stop` | | Agent |
+| `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
+| `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
+| `POST /api/agents/{id}/undo` | `{seq}` of a `changed` event | Agent. Ends in `done`, or in `error` with nothing touched when the same lines changed since. 409 while anyone works in that folder |
+| `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
+| `GET /api/agents/{id}/check` | | `{command,suggestion}` for the agent's project. The suggestion is never run unless the person sends it back |
+| `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
 | `DELETE /api/agents/{id}` | | `{}` |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
-| `POST /api/accounts` | `{id,kind,label,base_url?,model?,config_dir?,secret?}` | same list |
+| `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |
 | `POST /api/accounts/order` | `["id",...]` | same list |
 | `DELETE /api/accounts/{id}` | | same list |
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
+| `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
 | `GET /api/config` | | settings read from `vitals.lua`, including the theme |
 
 A secret is only ever sent in, never returned.
+
+`Agent.proof` is `proved`, `not_proved`, `no_check`, or empty when the last turn changed no files. Show it instead of
+a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
+folder during a turn counts as that turn's, so agents that edit side by side should each have their own copy.
+
+## Settings
+
+`<home>/vitals.lua` is run in Blood's sandbox and only fills a table named `vitals`, one assignment per setting:
+`vitals.slots = 8`, `vitals.theme.accent = "#0a7"`. A missing file means the defaults. A broken one means the defaults
+plus `error` in `GET /api/config`, which the page shows.
+
+A suggestion's `change` is one such line. Accepting it adds that line to the end of the file, after checking that the
+file still loads. So a person can read, edit or delete everything Vitals ever learned.

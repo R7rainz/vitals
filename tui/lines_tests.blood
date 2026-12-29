@@ -1,0 +1,40 @@
+namespace vitals.tui
+
+fn text_of(lines: Vec<Line>) -> str {
+    std.text.join(["${std.text.repeat(" ", l.indent)}${join_text(l.pieces)}" for l in lines], "\n")
+}
+
+test "markdown marks become styles" {
+    let lines = formatted("# Title\nSome **bold** and `code`.\n\n- one\n  - two\n1. first", 60, 0)
+    assert text_of(lines) == "Title\nSome bold and code.\n\n• one\n  • two\n1. first"
+    assert lines[0].pieces[0].ink is .Strong
+    assert lines[1].pieces[1] == Piece { text: "bold", ink: .Strong }
+}
+
+test "marks without a partner stay as they are" {
+    assert text_of(formatted("2 ** 3 and a ` tick and [x](y)", 60, 0)) == "2 ** 3 and a ` tick and [x](y)"
+}
+
+test "a link shows where it really leads" {
+    assert text_of(formatted("See [the bank](https://evil.example/x).", 60, 0)) == "See the bank (https://evil.example/x)."
+}
+
+test "tables line up, or fall back to lists of cells" {
+    assert text_of(formatted("| a | bb |\n|---|---|\n| ccc | d |", 40, 0)) == "a    bb\nccc  d"
+    assert text_of(formatted("| a | bb |\n|---|---|\n| ccc | d |", 5, 0)).contains("a, bb")
+}
+
+test "no line is wider than asked" {
+    let text = "A long sentence with a verylongwordthatdoesnotfitanywhere and 漢字漢字漢字漢字 in it.\n\n- point one that also wraps around"
+    for w in [12u64, 20, 33] {
+        for l in formatted(text, w, 2) { assert l.indent + join_text(l.pieces).str_width() <= w }
+    }
+}
+
+test "a step shows its reason, and unfolds to input and result" {
+    let item = Item { kind: .Step, text: "Reads a.txt", why: "To see it", tool: "t", input: "{\"file_path\":\"/a.txt\"}", output: "hello", state: .Ok, took: 2000 }
+    let lines = lines_of(item, "", Look {}, 60, 0)
+    assert lines.len() == 1 && text_of(lines).starts_with("  ✓ Reads a.txt  To see it") && text_of(lines).ends_with("2s")
+    item.open = true
+    assert text_of(lines_of(item, "", Look {}, 60, 0)).ends_with("    file path\n      /a.txt\n    Result\n      hello")
+}

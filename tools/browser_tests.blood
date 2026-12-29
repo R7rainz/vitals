@@ -3,8 +3,7 @@
 namespace vitals.tools
 
 priv fn browse(name: str, url: str, dir: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } {
-    let value = std.json.Value.parse("{\"url\":\"$url\"}") ?? std.json.Value.Null
-    run_browser(name, value, dir) ?? ToolOutput.bad("no such tool")
+    run_browser(name, "{\"url\":\"$url\"}", dir) ?? ToolOutput.bad("no such tool")
 }
 
 test "browser tools refuse private addresses and say when Chrome is missing" {
@@ -23,7 +22,7 @@ test "browser tools refuse private addresses and say when Chrome is missing" {
             expect(browse("open_page", "https://example.com/", "/tmp"), false, "Use fetch_page")
             expect(browse("screenshot", "https://example.com/", "/tmp"), false, "Use fetch_page")
         }
-        assert run_browser("fetch_page", std.json.Value.Null, "/") is .None
+        assert run_browser("fetch_page", "{}", "/") is .None
         for tool in browser_tools() {
             assert (std.json.Value.parse(tool.schema) ?? std.json.Value.Null).is_object()
         }
@@ -41,14 +40,14 @@ test "browser reads scripted pages, cannot reach private servers and leaves noth
         let base = "http://127.0.0.1:${server.port}"
         let patch = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:${server.port}")?
         provide { std.sys.Env.Overlay(move patch) } {
-            let plain = get(server, "/scripted")
+            let plain = web_get(server, "/scripted")
             assert !plain.text.contains("written by script")
             expect(browse("open_page", "$base/scripted", folder.path()), true, "written by script")
 
             let sneaky = browse("open_page", "$base/sneaky", folder.path())
             assert !sneaky.text.contains("PRIVATE DATA")
             expect(sneaky, true, "Refused: 127.0.0.1 is on this computer")
-            expect(get(server, "/hits"), true, "hits=0")
+            expect(web_get(server, "/hits"), true, "hits=0")
             let moves = browse("open_page", "$base/moves", folder.path())
             expect(moves, true, "Chrome did not finish running this page")
             expect(moves, true, "before the move")

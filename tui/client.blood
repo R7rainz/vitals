@@ -1,0 +1,165 @@
+/// Everything the app says to the daemon and hears from it: the calls it makes, the live stream, and starting a
+/// daemon when none runs. Runs beside the drawing loop and only talks to it through messages.
+namespace vitals.tui
+
+/// Shortest time between two batches of news, so a busy daemon costs at most 10 redraws a second.
+const BATCH: std.time.Duration = std.time.millis(100)
+/// Wait before looking for the daemon again.
+const RETRY: std.time.Duration = std.time.millis(500)
+/// Most news handed over at once.
+const MAX_BATCH: u64 = 4096
+
+/// Something the app asks the daemon for.
+@derive(std.Eq, std.Show)
+pub enum Call {
+    /// Starts a daemon.
+    Start
+    Load { id: str, after: u64 }
+    Create { body: str }
+    Prompt { id: str, text: str }
+    Stop { id: str }
+    Delete { id: str }
+    Accounts
+    SaveAccount { body: str }
+    OrderAccounts { body: str }
+    DeleteAccount { id: str }
+}
+
+/// News from the live stream, in order.
+@derive(std.Eq, std.Show)
+pub enum Signal {
+    /// Connected. `state` is the answer of `/api/state`, asked for after the stream was open so nothing falls between.
+    Online { state: str }
+    /// `foreign` is a daemon that refuses this key.
+    Offline { foreign: bool }
+    Frame { name: str, data: str }
+}
+
+@derive(std.Show)
+pub enum Msg {
+    News { items: Vec<Signal> }
+    Answer { call: Call, text: str }
+    Refused { call: Call, why: str }
+    /// A click on something.
+    Click { on: Target }
+}
+
+/// What can be clicked.
+@derive(Copy, std.Eq, std.Show)
+pub enum Target { Agent { row: u64 }, Item { at: u64 }, Account { at: u64 }, Field { at: u64 }, Asking, Key { code: u32 } }
+
+@derive(std.Json)
+struct Ask { text: str }
+
+/// Follows the live stream and connects again whenever it ends. Returns when the app closes.
+pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
+    needs { http.Client, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
+{
+    defer std.sync.Sink.release(move news)
+    while !std.tasks.scope_cancelled() {
+        let foreign = try { follow(at, news)?; false } catch {
+            vitals.tools.DaemonError { .. } => true
+            _ => false
+        }
+        if news.send(Signal.Offline { foreign }) is .Err(_) { return }
+        let _ = try std.tasks.sleep(RETRY)
+    }
+}
+
+/// One connection, until it breaks.
+priv fn follow(at: vitals.tools.Caller, news: std.sync.Sink<Signal>)
+    needs { http.Client, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs }
+    fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.Malformed, vitals.tools.DaemonError }
+{
+    let key = std.sys.Fs.read_text("${at.home}/key")?
+    let ask = http.ClientRequest.get("http://127.0.0.1:${at.port}/api/stream").with_timeout(http.ClientTimeout.streaming())
+        .with_header("Authorization", "Bearer ${key.trim()}")?
+    let stream = http.HttpStream.open(ask, http.StreamConfig { allow_http: true, allow_private_ips: true })?
+    defer http.HttpStream.close(move stream)
+    let state = vitals.tools.get(at, "/api/state")?
+    if news.send(Signal.Online { state }) is .Err(_) { return }
+    let parser = http.SseParser.new()
+    loop {
+        match try stream.next_sse(mut parser) {
+            .Ok(.Some(e)) => { if news.send(Signal.Frame { name: e.event.clone(), data: e.data.clone() }) is .Err(_) { return } }
+            .Ok(.None) => return
+            .Err(e) => { if !is_quiet(e) { return } }
+        }
+    }
+}
+
+/// Nothing happened for a while. The connection is still good.
+priv fn is_quiet(e: http.ClientError) -> bool { e is .Request { kind: .Timeout { phase: .Idle }, .. } }
+
+/// Hands news to the drawing loop in batches.
+pub fn hand_over(news: std.sync.Channel<Signal>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
+    needs { terminal.TermWakeSys, std.tasks.Tasks }
+{
+    defer std.sync.Sink.release(move inbox)
+    loop {
+        let items: Vec<Signal> = [news.recv() ?? return]
+        while items.len() < MAX_BATCH {
+            match news.try_recv() {
+                .Ok(more) => items.push(move more)
+                .Err(_) => break
+            }
+        }
+        if inbox.send(Msg.News { items }) is .Err(_) { return }
+        let _ = waker.wake()
+        let _ = try std.tasks.sleep(BATCH)
+    }
+}
+
+/// Makes the calls the app asks for, one after the other.
+pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
+    needs { http.Client, terminal.TermWakeSys, std.sys.Fs, std.sys.Process }
+{
+    defer std.sync.Sink.release(move inbox)
+    loop {
+        let call = calls.recv() ?? return
+        let msg = try { Msg.Answer { call: call.clone(), text: make(at, call)? } } catch {
+            vitals.tools.DaemonError { message } => Msg.Refused { call: call.clone(), why: clean(message, false) }
+        }
+        if inbox.send(msg) is .Err(_) { return }
+        let _ = waker.wake()
+    }
+}
+
+priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, std.sys.Fs, std.sys.Process } fails { vitals.tools.DaemonError } {
+    match call {
+        .Start => start_daemon(at)?
+        .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
+        .Create { body } => vitals.tools.post(at, "/api/agents", body)?
+        .Prompt { id, text } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone() }))?
+        .Stop { id } => vitals.tools.post(at, "/api/agents/$id/stop", "{}")?
+        .Delete { id } => vitals.tools.delete(at, "/api/agents/$id")?
+        .Accounts => vitals.tools.get(at, "/api/accounts")?
+        .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?
+        .OrderAccounts { body } => vitals.tools.post(at, "/api/accounts/order", body)?
+        .DeleteAccount { id } => vitals.tools.delete(at, "/api/accounts/$id")?
+    }
+}
+
+/// Starts a daemon in a session of its own, so it and its agents keep running when the app or the terminal closes.
+priv fn start_daemon(at: vitals.tools.Caller) -> str needs { std.sys.Process } fails { vitals.tools.DaemonError } {
+    try {
+        let cmd = std.sys.command(std.sys.Process.self_path()?)
+        cmd.args = ["serve", "--port", "${at.port}"]
+        let options = std.sys.SpawnOptions.piped()
+        options.stdin = .Null
+        options.stdout = .Null
+        options.stderr = .Null
+        options.detached = true
+        let child = std.sys.spawn_io(cmd, options)?
+        match std.sys.IoChild.detach(move child) {
+            .Ok(_) => ""
+            .Err(e) => {
+                let std.sys.IoDetachError { child, error } = e
+                std.sys.IoChild.abort(move child)
+                fail error
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail vitals.tools.DaemonError { message: "Vitals could not be started ($kind)" }
+    }
+}

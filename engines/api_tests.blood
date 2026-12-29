@@ -1,0 +1,154 @@
+namespace vitals.engines
+
+/// Feeds stream lines and returns the reply with everything shown on the way, as `kind:text`.
+priv fn play(openai: bool, lines: Vec<str>) -> (Reply, str) {
+    let r = Reply { openai }
+    let seen: Vec<str> = []
+    for line in lines { for e in read_data(mut r, line) { seen.push("${e.kind}:${e.text}") } }
+    (r, std.text.join(seen, "|"))
+}
+
+test "an Anthropic stream becomes thoughts, text, a call, and the same message back" {
+    let (r, seen) = play(false, [
+        r#"{"type":"message_start","message":{"model":"m-1","usage":{"input_tokens":3,"cache_creation_input_tokens":10,"cache_read_input_tokens":100,"output_tokens":1}}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Look first"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig=="}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+        r#"{"type":"ping"}"#,
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"xyz"}}"#,
+        r#"{"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"I \"read\" "}}"#,
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"it"}}"#,
+        r#"{"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"t1","name":"read_file","input":{}}}"#,
+        r#"{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":"}}"#,
+        r#"{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"\"a.txt\"}"}}"#,
+        r#"{"type":"content_block_delta","index":99,"delta":{"type":"text_delta","text":"nowhere"}}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}"#,
+    ])
+    assert seen == "think:Look first|delta:I \"read\" |delta:it"
+    assert text_of_reply(r) == "I \"read\" it"
+    assert (r.model.clone(), r.tokens_in, r.tokens_cached, r.tokens_out) == ("m-1", 113, 100, 42)
+    assert calls_of(r).len() == 1
+    assert calls_of(r)[0].text == r#"{"file_path":"a.txt"}"#
+    assert message_of(r) == r#"{"role":"assistant","content":[{"type":"thinking","thinking":"Look first","signature":"sig=="},{"type":"redacted_thinking","data":"xyz"},{"type":"text","text":"I \"read\" it"},{"type":"tool_use","id":"t1","name":"read_file","input":{"file_path":"a.txt"}}]}"#
+    let back = anthropic_results([Outcome { id: "t1", ok: false, text: "no\nfile" }])
+    assert back == [r#"{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"no\nfile"}]}"#]
+}
+
+test "a chat completions stream with two mixed calls is put together" {
+    let (r, seen) = play(true, [
+        r#"{"model":"g-1","choices":[{"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":null}"#,
+        r#"{"choices":[{"delta":{"reasoning_content":"Hm"}}]}"#,
+        r#"{"choices":[{"delta":{"content":"On it"}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"read_file","arguments":""}},{"index":1,"id":"c2","function":{"name":"run_command","arguments":"{\"com"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"file_path\":\"a\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"mand\":\"ls\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        r#"{"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":40}}}"#,
+        "[DONE]",
+    ])
+    assert seen == "delta:On it|think:Hm"
+    assert (r.model.clone(), r.tokens_in, r.tokens_cached, r.tokens_out) == ("g-1", 50, 40, 7)
+    assert message_of(r) == r#"{"role":"assistant","content":"On it","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"file_path\":\"a\"}"}},{"id":"c2","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"ls\"}"}}]}"#
+    assert openai_results([Outcome { id: "c1", ok: true, text: "x" }]) == [r#"{"role":"tool","tool_call_id":"c1","content":"x"}"#]
+}
+
+test "a cut-off reply never runs its last call, and a broken input keeps the conversation valid" {
+    let start = r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"run_command"}}"#
+    let half = r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"rm"}}"#
+    let (cut, _) = play(false, [start.clone(), half.clone(), r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#])
+    assert cut.end == "length"
+    assert calls_of(cut).is_empty()
+    assert message_of(cut) == ""
+    let (broken, _) = play(false, [start, half, r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#])
+    assert message_of(broken).contains(r#""input":{}"#)
+}
+
+test "both request bodies are valid JSON and leave out extras when asked" {
+    let messages: Vec<str> = [r#"{"role":"user","content":"hi"}"#]
+    for extras in [true, false] {
+        let a = std.json.Value.parse(anthropic_body("m", "high", "be \"kind\"", messages, vitals.tools.all_tools([]), extras))?
+        assert text_at(a, "system") == "be \"kind\""
+        assert a.get_view("thinking") is .Some(_) == extras
+        assert a.get_view("output_config") is .Some(_) == extras
+        assert a.get("tools")?.at(0)?.get("input_schema")?.is_object()
+        let o = std.json.Value.parse(openai_body("m", "high", "sys", messages, vitals.tools.all_tools([]), extras))?
+        assert o.get("messages")?.len() == 2
+        assert o.get_view("stream_options") is .Some(_) == extras
+        assert o.get_view("reasoning_effort") is .Some(_) == extras
+        assert o.get("tools")?.at(0)?.get("function")?.get("parameters")?.is_object()
+    }
+}
+
+test "curl's settings cannot be broken out of, and plain http never meets a proxy" {
+    let q = Request { url: "https://example.com/v1", headers: ["x-api-key: a\"\nurl = \"http://evil"], body: "", body_file: "/tmp/a \"b\"/r.json" }
+    let config = curl_config(q)
+    assert config.contains("header = \"x-api-key: a\\\"\\nurl = \\\"http://evil\"\n")
+    assert config.contains("data-binary = \"@/tmp/a \\\"b\\\"/r.json\"\n")
+    assert config.contains("proto = \"=https\"")
+    assert !config.contains("noproxy")
+    assert curl_config(Request { url: "http://localhost:1", ..q }).contains("noproxy = \"*\"")
+}
+
+test "headers are read past announcements, and the wait is kept" {
+    let a = Answer {}
+    assert !read_head(mut a, "HTTP/1.1 100 Continue\r")
+    assert !read_head(mut a, "\r")
+    assert !read_head(mut a, "HTTP/2 429 \r")
+    assert !read_head(mut a, "Retry-After: 17\r")
+    assert read_head(mut a, "\r")
+    assert (a.status, a.retry_after) == (429, 17)
+}
+
+priv fn a_talk(last: bool) -> Talk {
+    Talk {
+        turn: Turn { agent: "a", dir: "/", home: "/", prompt: "x" },
+        account: vitals.accounts.Account { id: "acc", kind: "api", model: "own" },
+        base: "https://example.com", key: "k", openai: false, system: "", model: "asked-for", last, messages: [], file: "", skills: [],
+    }
+}
+
+/// The verdict in one word or two, to keep the table below readable.
+priv fn verdict(t: Talk, status: u64, problem: str, tries: u64) -> str {
+    let a = Answer { status, problem: problem.clone(), retry_after: if status == 429 { 20 } else { 0 } }
+    match judge(t, a, Reply { openai: false }, tries, 1000) {
+        .Good => "good"
+        .Again { seconds, .. } => "again $seconds"
+        .Simpler => "simpler"
+        .OwnModel => "own model"
+        .Forget(_) => "forget"
+        .Over(e) => match e {
+            .AccountDown { reason, until } => "$reason $until"
+            .Failed(m) => "failed $m"
+            .Done => "done"
+        }
+    }
+}
+
+test "each kind of failure leads to the right next move" {
+    let t = a_talk(false)
+    assert verdict(t, 401, "", 1) == "login 0"
+    assert verdict(t, 403, "", 1) == "login 0"
+    assert verdict(t, 429, "", 1) == "limit 1020"
+    assert verdict(t, 402, "", 1) == "limit 0"
+    assert verdict(t, 400, r#"{"error":{"message":"Your credit balance is too low"}}"#, 1) == "limit 0"
+    assert verdict(t, 404, "", 1) == "own model"
+    assert verdict(t, 400, r#"{"error":{"message":"prompt is too long: 9 > 8"}}"#, 1) == "forget"
+    assert verdict(t, 400, "thinking is not supported", 1) == "simpler"
+    assert verdict(t, 503, "", 1) == "again 2"
+    assert verdict(t, 0, "could not resolve host", 2) == "again 4"
+    assert verdict(t, 200, "", 3) == "error 0"
+    assert verdict(t, 422, r#"{"error":{"message":"bad field"}}"#, 1) == "failed acc refused the request (status 422): bad field"
+    // Alone, a short limit is waited out, but not for ever.
+    assert verdict(a_talk(true), 429, "", 1) == "again 20"
+    assert verdict(a_talk(true), 429, "", 3) == "limit 1020"
+    // Settings that were already dropped, and the account's own model, are not tried twice.
+    let bare = Talk { extras: false, model: "own", ..a_talk(false) }
+    assert verdict(bare, 400, "no", 1).starts_with("failed")
+    assert verdict(bare, 404, "no", 1).starts_with("failed")
+}
+
+test "a key printed by a server or a command is hidden" {
+    assert without_key("Incorrect key sk-1 given: sk-1", "sk-1") == "Incorrect key [key hidden] given: [key hidden]"
+}

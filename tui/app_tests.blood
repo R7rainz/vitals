@@ -1,0 +1,155 @@
+namespace vitals.tui
+
+fn some_agent(id: str, state: str) -> vitals.core.Agent {
+    vitals.core.Agent { id: id.clone(), name: "Agent $id", dir: "/work", state: state.clone(), doing: "Doing $id", created: 1, updated: 1, turns: 1 }
+}
+
+fn online(agents: Vec<vitals.core.Agent>) -> Msg {
+    .News { items: [.Online { state: std.json.encode(Overview { agents: agents.clone(), slots: 8 }) }] }
+}
+
+fn frame(name: str, data: str) -> Msg { .News { items: [.Frame { name: name.clone(), data: data.clone() }] } }
+
+/// A connected app with agents `b` (asks), `a` (works) and `c` (finished) on a screen of `width` by 24.
+fn ready(width: u64) -> App {
+    let app = App { user_home: "/Users/me", here: "/Users/me/work" }
+    app.fit(width, 24, 10_000)
+    let _ = app.on_msg(online([some_agent("a", "working"), some_agent("b", "needs_you"), some_agent("c", "idle")]))
+    app.fit(width, 24, 10_000)
+    app
+}
+
+fn press(mut a: App, keys: str) { for c in keys.chars() { let _ = a.on_key(c, 0) } }
+
+fn picture(mut a: App, width: u16, mono: bool) -> str {
+    let t = if mono { tui.TestApp.new_mono<Msg>(width, 24) } else { tui.TestApp.new<Msg>(width, 24) }
+    a.fit(width.to_u64(), 24, 10_000)
+    t.draw { mut v => a.draw(mut v) }
+    t.text()
+}
+
+test "a daemon is started once when none answers, and a lost one is not started behind the person's back" {
+    let app = App {}
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    assert app.calls == [Call.Start] && app.link is .Starting
+    let _ = app.on_msg(online([]))
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    assert app.calls.len() == 1 && app.link is .Lost
+    press(mut app, "S")
+    assert app.calls.len() == 2
+}
+
+test "a daemon of somebody else is never started or replaced" {
+    let app = App { port: 7717 }
+    let _ = app.on_msg(.News { items: [.Offline { foreign: true }] })
+    assert app.calls.is_empty() && app.trouble().contains("Port 7717")
+}
+
+test "the question is on the screen, and one key answers it" {
+    let app = ready(80)
+    let text = picture(mut app, 80, false)
+    assert text.contains("Agent b asks: Doing b") && text.contains("press a to answer")
+    press(mut app, "aYes")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.calls.contains(Call.Prompt { id: "b", text: "Yes" })
+}
+
+test "state shows as a word without colour too" {
+    let app = ready(80)
+    let text = picture(mut app, 80, true)
+    assert text.contains("Working") && text.contains("Asks you") && text.contains("Finished")
+}
+
+test "a refused message stays, and a closed one is kept for later" {
+    let app = ready(80)
+    press(mut app, "aHello")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let _ = app.on_msg(.Refused { call: .Prompt { id: "b", text: "Hello" }, why: "No room" })
+    assert app.form is .Some(f) && f.problem == "No room" && f.value("text") == "Hello" && !f.sent
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "a")
+    assert app.form is .Some(f) && f.value("text") == "Hello"
+}
+
+test "stopping and deleting ask first" {
+    let app = ready(80)
+    app.cursor = "a"
+    press(mut app, "sn")
+    assert !app.calls.contains(Call.Stop { id: "a" })
+    press(mut app, "sy")
+    assert app.calls.contains(Call.Stop { id: "a" })
+    press(mut app, "x")
+    assert app.confirm is .None && app.note.contains("Stop Agent a first")
+    app.cursor = "c"
+    press(mut app, "xy")
+    assert app.calls.contains(Call.Delete { id: "c" })
+}
+
+test "a wide screen shows the agent under the cursor beside the list" {
+    let app = ready(140)
+    assert app.reader.story.id == app.cursor
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    assert app.reader.story.id == app.cursor
+    app.fit(80, 24, 10_000)
+    assert !app.reader.is_open()
+}
+
+test "events missed while loading are asked for again" {
+    let app = ready(80)
+    app.cursor = "a"
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let load = Call.Load { id: "a", after: 0 }
+    assert app.calls == [load.clone()]
+    let late = vitals.core.Event { seq: 2, agent: "a", kind: "say", text: "two" }
+    let _ = app.on_msg(frame("event", late.to_line()))
+    assert app.calls.len() == 1
+    let first = [vitals.core.Event { seq: 1, agent: "a", kind: "say", text: "one" }].to_vec()
+    let _ = app.on_msg(.Answer { call: load, text: std.json.encode(first) })
+    assert app.calls.len() == 2 && app.calls[1] == Call.Load { id: "a", after: 1 }
+}
+
+test "older news about an agent does not undo newer news" {
+    let app = ready(80)
+    let new = vitals.core.Agent { last_seq: 9, doing: "New", ..some_agent("a", "working") }
+    let _ = app.on_msg(frame("agent", std.json.encode(new)))
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 8, doing: "Old", ..new.clone() })))
+    assert picture(mut app, 80, false).contains("New")
+    let _ = app.on_msg(frame("gone", "a"))
+    assert app.agents.len() == 2 && !app.cursor.is_empty()
+}
+
+test "a new agent needs a task and a whole path" {
+    let app = ready(80)
+    press(mut app, "n")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert picture(mut app, 80, false).contains("Say what the agent should do")
+    press(mut app, "Fix the login")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let last = app.calls[app.calls.len() - 1]
+    assert last is .Create { body } && body.contains("\"dir\":\"/Users/me/work\"") && body.contains("\"name\":\"Fix the login\"") && body.contains("\"own_copy\":false")
+}
+
+test "a key never shows and never leaves the form except in its call" {
+    let app = ready(80)
+    press(mut app, "c")
+    let _ = app.on_msg(.Answer { call: .Accounts, text: "[]" })
+    press(mut app, "n")
+    let _ = app.on_key(' ', 0)
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    press(mut app, "Work")
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    press(mut app, "sk-secret")
+    let text = picture(mut app, 80, false)
+    assert text.contains("*********") && !text.contains("sk-secret")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let last = app.calls[app.calls.len() - 1]
+    assert last is .SaveAccount { body } && body.contains("\"id\":\"work\"") && body.contains("\"kind\":\"api\"") && body.contains("sk-secret")
+}
+
+test "every size draws without falling over" {
+    let app = ready(80)
+    press(mut app, "n")
+    for w in [20u16, 40, 80, 119, 120, 200] { assert !picture(mut app, w, false).is_empty() }
+}

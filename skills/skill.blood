@@ -1,0 +1,65 @@
+/// Skills: short instructions for one kind of work. An agent sees a line about each and loads the text only when a
+/// task needs it, so many skills cost almost nothing. Same format as Claude's own: a folder with a `SKILL.md`.
+namespace vitals.skills
+
+pub struct Skill {
+    pub name: str
+    /// What it does and when to use it. All the model sees before loading it.
+    pub about: str
+    pub text: str
+    /// Folder with further files, or empty for a built-in skill.
+    pub dir: str = ""
+}
+
+const MAX_FILE: u64 = 256 * 1024
+
+/// Built-in skills, then the project's (`.claude/skills`), then the person's own (`<home>/skills`). When names are
+/// equal the later one wins, so a project cannot replace what the person wrote.
+pub fn load_skills(home: str, project: str) -> Vec<Skill> needs { std.sys.Fs } {
+    let all = built_in()
+    for root in ["$project/.claude/skills", "$home/skills"] {
+        let names: Vec<str> = []
+        for entry in std.sys.Fs.list(root) ?? [] { if vitals.core.is_safe_id(entry.name) { names.push(entry.name.clone()) } }
+        names.sort() // The list must read the same every time, or the model's cached prompt is lost.
+        for name in names {
+            let dir = "$root/$name"
+            let text = std.sys.Fs.read_regular_bounded("$dir/SKILL.md", MAX_FILE) ?? continue
+            let .Some(skill) = read_skill(name, text.to_str() ?? continue) else { continue }
+            all = all.filter { s => s.name != skill.name }
+            all.push(Skill { dir, ..skill })
+        }
+    }
+    all
+}
+
+/// The skill in `file`, or `.None` when it has no description, because then no agent could know when to use it.
+pub fn read_skill(name: str, file: str) -> Option<Skill> {
+    let lines = file.replace("\r\n", "\n").split("\n")
+    if lines.is_empty() || lines[0].trim() != "---" { return .None }
+    let about = ""
+    let key = ""
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.trim() == "---" {
+            if about.is_empty() { return .None }
+            let body: Vec<str> = []
+            for j in i + 1..lines.len() { body.push(lines[j].clone()) }
+            return .Some(Skill { name: name.clone(), about, text: std.text.join(body, "\n").trim() })
+        }
+        let value = line.trim()
+        // An indented line continues the value above it.
+        if !line.starts_with(" ") {
+            let parts = line.split(":")
+            key = parts[0].trim()
+            value = line[std.num.min(parts[0].len() + 1, line.len())..line.len()].trim()
+            if value == ">" || value == "|" || value == ">-" || value == "|-" { value = "" }
+        }
+        if key == "description" && !value.is_empty() { about = "$about ${unquoted(value)}".trim() }
+    }
+    .None
+}
+
+priv fn unquoted(text: str) -> str {
+    let quoted = text.len() >= 2 && ((text.starts_with("\"") && text.ends_with("\"")) || (text.starts_with("'") && text.ends_with("'")))
+    if quoted { text[1..text.len() - 1].clone() } else { text.clone() }
+}

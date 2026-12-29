@@ -1,0 +1,227 @@
+/// The engine for `api` accounts: talks to a model over HTTP and runs the tools it asks for, until it is done.
+/// The conversation is one message per line in the agent's folder, exactly as the API wants them back.
+namespace vitals.engines
+
+/// Most requests in one turn, so a confused model cannot run up a bill without end.
+const MAX_STEPS: u64 = 100
+/// Longest wait for a limit within a turn, when no other account could take over.
+const MAX_WAIT_S: u64 = 60
+const MAX_TRIES: u64 = 3
+/// Most of a tool's answer given to the model.
+const MAX_TOOL_TEXT: u64 = 100_000
+
+/// Ends the attempt from inside a step.
+priv struct Halt { ending: Ending }
+
+/// Everything that stays the same during a turn, except what a server turned out not to know.
+priv struct Talk {
+    turn: Turn
+    account: vitals.accounts.Account
+    base: str
+    key: str
+    openai: bool
+    system: str
+    model: str
+    extras: bool = true
+    /// Nobody can take over, so a short limit is worth waiting for.
+    last: bool
+    messages: Vec<str>
+    file: str
+    skills: Vec<vitals.skills.Skill>
+}
+
+pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
+    let name = label_of(account)
+    let .Some(base) = account.base() else {
+        return Ending.Failed("The address of $name is not allowed. It must start with https://")
+    }
+    let .Some(key) = vitals.accounts.read_secret(turn.home, account.id) else {
+        return Ending.AccountDown { reason: "login", until: 0 }
+    }
+    let openai = account.api == "openai"
+    let session = "api-${account.id}-${if openai { "openai" } else { "anthropic" }}"
+    let file = "${vitals.core.agent_dir(turn.home, turn.agent)}/$session.jsonl"
+    let known = turn.clone()
+    let messages: Vec<str> = []
+    if turn.session == session && turn.session_account == account.id { messages = saved_messages(file) }
+    // Without its messages the conversation is unknown, whatever the record says.
+    if messages.is_empty() { known.session = "" }
+    messages.push("{\"role\":\"user\",\"content\":${quoted(prompt_for(known, account.id))}}")
+    let talk = Talk {
+        turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir),
+        model: if turn.model.is_empty() { account.model.clone() } else { turn.model.clone() },
+        last: turn.accounts.get_cloned(turn.accounts.len() - 1) == .Some(account.id.clone()), messages, file,
+        skills: vitals.skills.load_skills(turn.home, turn.dir),
+    }
+    try {
+        // Rewritten once per turn, which also drops a line that a crash left half written.
+        std.sys.Fs.write_atomic(talk.file, "${std.text.join(talk.messages, "\n")}\n")?
+        converse(mut talk, session)?
+        Ending.Done
+    } catch {
+        Halt { ending } => ending.clone()
+        std.sys.IoError { kind, .. } => Ending.Failed("The conversation could not be saved or curl could not be started ($kind)")
+    }
+}
+
+/// Short on purpose, and the same for every provider. It must not change within a conversation: that would throw away
+/// the provider's cached copy of everything after it.
+priv fn system_prompt(dir: str) -> str {
+    "You are an agent working on this computer, in the folder $dir.\n${HOUSE_RULES.trim()}\nIf the folder has an AGENTS.md or CLAUDE.md, read it before you change anything. Do the work with your tools instead of describing it. Open a file before you say anything about it. When you need several things that do not depend on each other, ask for them in one go. Make the smallest change that fully does what was asked. Ask the person before anything that is hard to undo or that others would see, such as deleting work, pushing or sending. Check the result, then finish with a short answer: what you did, and what is still open or was not checked."
+}
+
+/// Messages of an earlier turn. Lines that are not JSON were cut off by a crash.
+priv fn saved_messages(file: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(file) ?? ""
+    text.split("\n").filter { line => (try std.json.Value.parse(line)).is_ok() }
+}
+
+priv fn Talk.remember(mut t: Talk, lines: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(t.file, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    for line in lines { std.sys.Fs.write_all(fd, "$line\n")? }
+    t.messages.append_cloned(lines)
+}
+
+priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt, std.sys.IoError } {
+    for step in 0..MAX_STEPS {
+        let reply = ask_model(mut t)?
+        if step == 0 {
+            emit(vitals.core.Event {
+                kind: "session", detail: session.clone(), account: t.account.id.clone(), model: t.model.clone(),
+            })
+        }
+        emit(vitals.core.Event {
+            kind: "usage", account: t.account.id.clone(), model: t.model.clone(),
+            tokens_in: reply.tokens_in, tokens_out: reply.tokens_out, tokens_cached: reply.tokens_cached,
+        })
+        let text = text_of_reply(reply)
+        if !text.trim().is_empty() { emit(vitals.core.Event.of("say", text)) }
+        let kept: Vec<str> = []
+        let message = message_of(reply)
+        if !message.is_empty() { kept.push(message) }
+        let calls = calls_of(reply)
+        if calls.is_empty() {
+            t.remember(kept)?
+            match reply.end {
+                "length" => fail Halt { ending: .Failed("The answer was cut off because it got too long. Send \"continue\" to go on") }
+                "refused" => fail Halt { ending: .Failed("The model declined to answer this. Word the request differently, or use another model") }
+                _ => return
+            }
+        }
+        let outcomes = [run_call(t, c) for c in calls]
+        // Saved together with the call: a call without its result would make the whole conversation invalid.
+        kept.append_move(move if t.openai { openai_results(outcomes) } else { anthropic_results(outcomes) })
+        t.remember(kept)?
+    }
+    fail Halt { ending: .Failed("Stopped after $MAX_STEPS steps without finishing. Send \"continue\" to go on") }
+}
+
+/// Runs one tool and shows it to the person.
+priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
+    let (text, why) = describe(call.name, call.text)
+    emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_DETAIL), call: call.id.clone() })
+    let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port }
+    let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
+    // The daemon's own API is plain HTTP on this machine.
+    let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
+    let out = provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) }
+    let shown = clip(without_key(out.text, t.key), MAX_TOOL_TEXT)
+    emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL), call: call.id.clone() })
+    Outcome { id: call.id.clone(), ok: out.ok, text: shown }
+}
+
+/// Nothing that leaves this engine may contain the key, even when a server or a command prints it.
+priv fn without_key(text: str, key: str) -> str { text.replace(key, "[key hidden]") }
+
+/// One complete reply, trying again where that can help.
+priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { Halt, std.sys.IoError } {
+    let tries: u64 = 1
+    loop {
+        let reply = Reply { openai: t.openai }
+        let answer = send_request(request_for(t), mut reply)?
+        answer.problem = without_key(answer.problem, t.key)
+        reply.error = without_key(reply.error, t.key)
+        match judge(t, answer, reply, tries, vitals.core.now_ms() / 1000) {
+            .Good => return reply
+            .Again { seconds, why } => {
+                emit(vitals.core.Event.of("status", "$why, trying again in $seconds seconds"))
+                std.sys.Clock.sleep(std.time.Duration { ns: (seconds * 1_000_000_000).to_i64() })
+                tries += 1
+            }
+            .Simpler => t.extras = false
+            .OwnModel => {
+                emit(vitals.core.Event.of("status", "${label_of(t.account)} does not have ${t.model}, using ${t.account.model}"))
+                t.model = t.account.model.clone()
+            }
+            .Forget(ending) => {
+                // An empty session makes the next turn start over from a summary.
+                emit(vitals.core.Event { kind: "session", account: t.account.id.clone() })
+                fail Halt { ending: ending.clone() }
+            }
+            .Over(ending) => fail Halt { ending: ending.clone() }
+        }
+    }
+}
+
+priv fn request_for(t: Talk) -> Request {
+    let tools = vitals.tools.all_tools(t.skills)
+    let dir = vitals.core.agent_dir(t.turn.home, t.turn.agent)
+    if t.openai {
+        return Request {
+            url: "${t.base}/chat/completions", headers: ["authorization: Bearer ${t.key}"],
+            body: openai_body(t.model, t.turn.effort, t.system, t.messages, tools, t.extras), body_file: "$dir/request.json",
+        }
+    }
+    Request {
+        url: "${t.base}/v1/messages", headers: ["x-api-key: ${t.key}", "anthropic-version: 2026-10-21"],
+        body: anthropic_body(t.model, t.turn.effort, t.system, t.messages, tools, t.extras), body_file: "$dir/request.json",
+    }
+}
+
+/// What to do after one request.
+priv enum Verdict {
+    Good
+    Again { seconds: u64, why: str }
+    /// Once more, without the settings that not every server knows.
+    Simpler
+    /// Once more, with the account's own model.
+    OwnModel
+    /// The conversation cannot go on, but a new one can.
+    Forget(Ending)
+    Over(Ending)
+}
+
+priv fn judge(t: Talk, a: Answer, r: Reply, tries: u64, now: u64) -> Verdict {
+    if a.status == 200 && !r.end.is_empty() && r.error.is_empty() { return .Good }
+    let said = reason_in(a.problem)
+    let lower = std.text.ascii_lower_str(said)
+    if a.status == 401 || a.status == 403 { return .Over(.AccountDown { reason: "login", until: 0 }) }
+    if a.status == 402 || (a.status == 400 && lower.contains("credit balance")) {
+        return .Over(.AccountDown { reason: "limit", until: 0 })
+    }
+    if a.status == 429 {
+        if t.last && a.retry_after > 0 && a.retry_after <= MAX_WAIT_S && tries < MAX_TRIES {
+            return .Again { seconds: a.retry_after, why: "${label_of(t.account)} is at its limit for a moment" }
+        }
+        return .Over(.AccountDown { reason: "limit", until: if a.retry_after > 0 { now + a.retry_after } else { 0 } })
+    }
+    if a.status == 404 && !t.account.model.is_empty() && t.model != t.account.model { return .OwnModel }
+    if a.status == 413 || (a.status == 400 && (lower.contains("too long") || lower.contains("context length"))) {
+        return .Forget(.Failed("The conversation got too long for this model. Send your request again: it goes on from a summary"))
+    }
+    if a.status == 400 && t.extras { return .Simpler }
+    // No answer, a cut-off one, or a server in trouble. These pass.
+    if a.status == 0 || a.status == 200 || a.status == 408 || a.status == 409 || a.status >= 500 {
+        if tries < MAX_TRIES { return .Again { seconds: tries * 2, why: "${label_of(t.account)} is not answering properly" } }
+        return .Over(.AccountDown { reason: "error", until: 0 })
+    }
+    .Over(.Failed("${label_of(t.account)} refused the request (status ${a.status}): ${clip(said, 500)}"))
+}
+
+/// The sentence inside an error page, or the page itself.
+priv fn reason_in(problem: str) -> str {
+    let v = std.json.Value.parse(problem) ?? return problem.clone()
+    let said = if v.get_view("error") is .Some(e) { text_at(e, "message") } else { "" }
+    if said.is_empty() { problem.clone() } else { said }
+}

@@ -3,21 +3,29 @@
 namespace vitals.engines
 
 /// Runs the turn described on stdin. Returns the process exit status.
-pub fn run_turn() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+pub fn run_turn() -> u8 needs { std.sys.Host } {
     let turn = read_turn() ?? {
         std.sys.Stdio.eprintln("vitals runner: no valid turn on stdin")
         return 2
+    }
+    if !turn.check.is_empty() {
+        emit(check_event(turn.check, turn.dir))
+        return 0
     }
     let known = vitals.accounts.load(turn.home) ?? {
         emit(vitals.core.Event { kind: "error", ok: false, text: "The account list (accounts.json) cannot be read. Fix or delete it." })
         return 0
     }
+    let done = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move done)
     for id in turn.accounts {
         let account = known.find({ a => a.id == id }) ?? continue
         emit(vitals.core.Event {
             kind: "status", text: "Starting with ${label_of(account)}", account: account.id.clone(),
         })
-        match run_engine(turn, account) {
+        let attempt = with_progress(turn, account.id, std.sync.Shared.with_mutex(done, { d => d.clone() }))
+        let ending = provide { Overhear(done) } { run_engine(attempt, account) }
+        match ending {
             .Done => {
                 emit(vitals.core.Event.of("done", "Finished"))
                 return 0
@@ -40,15 +48,71 @@ pub fn run_turn() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.
     0
 }
 
+@derive(std.Json)
+priv struct CheckInput { command: str, timeout: u64 }
+
+/// Longest a project's check may take, in seconds.
+const CHECK_SECONDS: u64 = 600
+
+priv fn check_event(command: str, dir: str) -> vitals.core.Event needs { std.sys.Process, std.sys.Clock } {
+    let input = std.json.encode(CheckInput { command: command.clone(), timeout: CHECK_SECONDS })
+    let out = vitals.tools.run_shell("run_command", input, dir) ?? vitals.tools.ToolOutput.bad("The check could not be started")
+    // The end of the output is where test programs say what failed.
+    let from = out.text.floor_char_boundary(if out.text.len() > MAX_DETAIL { out.text.len() - MAX_DETAIL } else { 0 })
+    vitals.core.Event {
+        kind: "check", ok: out.ok, detail: out.text[from..out.text.len()].clone(),
+        text: if out.ok { "Proved: `$command` passed" } else { "Not proved: `$command` failed" },
+    }
+}
+
+/// Most lines handed over. The newest matter most.
+const MAX_NOTES: u64 = 300
+
+/// Everything an engine does passes through stdout as events, so listening there needs no help from any engine.
+priv layer Overhear(done: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } {
+        let line = std.bytes.to_str(bytes) ?? ""
+        let e = vitals.core.Event.from_line(line) ?? vitals.core.Event.of("", "")
+        let note = note_of(e)
+        if !note.is_empty() { std.sync.Shared.with_mutex(done, { mut d => d.push(note.clone()) }) }
+        std.sys.Stdio.write_out(bytes)?
+    }
+    ..
+}
+
+/// One line about a finished piece of work, or empty for events that are not work.
+priv fn note_of(e: vitals.core.Event) -> str {
+    match e.kind {
+        "tool" => "Step: ${e.text} ${clip(e.detail, 300)}"
+        "result" => "${if e.ok { "It worked" } else { "It failed" }}: ${clip(e.detail, 300)}"
+        "say" => "Said: ${clip(e.text, 600)}"
+        _ => ""
+    }
+}
+
+/// The turn as the next account should see it, so it does not repeat what another one just did.
+priv fn with_progress(turn: Turn, account: str, done: Vec<str>) -> Turn {
+    let next = turn.clone()
+    if done.is_empty() { return next }
+    let from = if done.len() > MAX_NOTES { done.len() - MAX_NOTES } else { 0 }
+    let steps = "Done just now for this request, by another account:\n${std.text.join(done.slice(from, done.len()), "\n")}"
+    if !turn.session.is_empty() && turn.session_account == account {
+        // It continues its own conversation, and engines do not read `handoff` then.
+        next.prompt = "$steps\n\nDo not repeat finished steps. The request:\n${turn.prompt}"
+    } else {
+        next.handoff = "${turn.handoff}\n$steps"
+    }
+    next
+}
+
 priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     std.json.decode<Turn>(std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?)?
 }
 
-priv fn run_engine(turn: Turn, account: vitals.accounts.Account) -> Ending
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process }
-{
+priv fn run_engine(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
     match account.kind {
         "claude" => run_claude(turn, account)
+        "api" => run_api(turn, account)
         "test" => run_test(turn, account)
         _ => Ending.Failed("Account ${account.id} has an unknown kind: ${account.kind}")
     }

@@ -1,0 +1,297 @@
+/// The app's state, and what news from the daemon does to it. Pure: calls it wants made wait in `calls`, so tests
+/// drive the whole app without a terminal or a daemon. Keys are in keys.blood, drawing in screen.blood.
+namespace vitals.tui
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Link { Connecting, Starting, Online, Lost, Foreign }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Pane { List, Story }
+
+/// Something that needs a yes first.
+@derive(std.Eq, std.Show)
+pub enum Confirm { Stop { id: str }, Delete { id: str }, DeleteAccount { id: str } }
+
+pub struct App {
+    pub look: Look = Look {}
+    pub port: u64 = 0
+    /// Folder the app was started in. New agents work there unless told otherwise.
+    pub here: str = ""
+    pub user_home: str = ""
+    pub link: Link = .Connecting
+    /// When the link last changed.
+    pub link_since: u64 = 0
+    pub slots: u64 = 0
+    pub agents: Vec<vitals.core.Agent> = []
+    pub rows: Vec<Row> = []
+    /// Id of the agent the cursor is on.
+    pub cursor: str = ""
+    /// First row of the list on the screen.
+    pub top: u64 = 0
+    /// The wheel moved the list away from the cursor. The next key brings it back.
+    pub free_top: bool = false
+    pub pane: Pane = .List
+    pub reader: Reader = Reader.none()
+    /// The account list while its screen is open.
+    pub accounts: Option<Vec<vitals.accounts.AccountView>> = .None
+    pub account_at: u64 = 0
+    pub form: Option<Form> = .None
+    pub confirm: Option<Confirm> = .None
+    pub note: str = ""
+    pub note_is_bad: bool = false
+    /// Messages that were typed and not sent, by agent.
+    pub drafts: Map<str, str> = Map.new()
+    pub calls: Vec<Call> = []
+    pub now: u64 = 0
+    pub width: u64 = 80
+    pub height: u64 = 24
+}
+
+/// From this width on, the open agent sits beside the list.
+pub const WIDE: u64 = 120
+
+@derive(std.Json)
+struct Overview { agents: Vec<vitals.core.Agent>, slots: u64 = 0 }
+
+pub fn App.is_wide(a: App) -> bool { a.width >= WIDE }
+
+pub fn App.find(a: App, id: str) -> Option<u64> {
+    for i in 0..a.agents.len() { if a.agents[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Where the cursor is in the list.
+pub fn App.row_at(a: App) -> u64 {
+    for i in 0..a.rows.len() { if a.agents[a.rows[i].at].id == a.cursor { return i } }
+    0
+}
+
+pub fn App.name_of(a: App, id: str) -> str {
+    if id == "you" || id == "helpers" { return id.clone() }
+    if a.find(id) is .Some(i) { clean(a.agents[i].name, false) } else { "A deleted agent" }
+}
+
+/// `(busy, all)` helpers that `id` started.
+pub fn App.helpers_of(a: App, id: str) -> (u64, u64) {
+    let (busy, all): (u64, u64) = (0, 0)
+    for h in a.agents {
+        if h.parent != id { continue }
+        all += 1
+        if h.is_busy() || h.state == "needs_you" { busy += 1 }
+    }
+    (busy, all)
+}
+
+pub fn App.say(mut a: App, text: str, bad: bool) {
+    a.note = text.clone()
+    a.note_is_bad = bad
+}
+
+pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
+    match msg {
+        .News { items } => if a.hear(items) { .Redraw } else { .None }
+        .Answer { call, text } => {
+            a.answered(call, text)
+            .Redraw
+        }
+        .Refused { call, why } => {
+            a.refused(call, why)
+            .Redraw
+        }
+        .Click { on } => a.on_click(on)
+    }
+}
+
+/// Takes a batch of news. `false` when nothing on the screen can have changed.
+priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
+    let changed = false
+    let listed = false
+    for s in items {
+        match s {
+            .Online { state } => {
+                a.start_from(state)
+                changed = true
+            }
+            .Offline { foreign } => { if a.lose(foreign) { changed = true } }
+            .Frame { name: "agent", data } => { if a.update(data) { listed = true } }
+            .Frame { name: "gone", data } => {
+                a.forget(data)
+                changed = true
+            }
+            // Every agent's events pass here. Only the open one's are worth reading.
+            .Frame { name: "event", data } => { if a.reader.is_open() && data.contains("\"${a.reader.story.id}\"") && a.follow(data) { changed = true } }
+            _ => {}
+        }
+    }
+    if listed { a.list_changed(a.row_at()) }
+    changed || listed
+}
+
+priv fn App.set_link(mut a: App, link: Link) {
+    a.link = link
+    a.link_since = a.now
+}
+
+priv fn App.start_from(mut a: App, state: str) {
+    let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
+    let before = a.row_at()
+    a.set_link(.Online)
+    a.agents = now.agents.clone()
+    a.slots = now.slots
+    a.list_changed(before)
+    if a.reader.is_open() { a.load() }
+    if a.accounts is .Some(_) { a.calls.push(.Accounts) }
+}
+
+/// Returns whether that is news.
+priv fn App.lose(mut a: App, foreign: bool) -> bool {
+    let next: Link = if foreign { .Foreign } else {
+        match a.link {
+            .Connecting | .Starting => .Starting
+            _ => .Lost
+        }
+    }
+    if a.link is .Connecting && next is .Starting { a.calls.push(.Start) }
+    a.reader.loading = false
+    if next == a.link { return false }
+    a.set_link(next)
+    true
+}
+
+/// Takes the newest record of one agent. Older ones than we have are skipped.
+priv fn App.update(mut a: App, data: str) -> bool {
+    let new = std.json.decode<vitals.core.Agent>(data) ?? return false
+    a.put(new)
+}
+
+priv fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
+    if a.find(new.id) is .Some(i) {
+        if new.last_seq < a.agents[i].last_seq { return false }
+        a.agents[i] = new.clone()
+    } else {
+        a.agents.push(new.clone())
+    }
+    true
+}
+
+priv fn App.forget(mut a: App, id: str) {
+    let before = a.row_at()
+    if a.find(id) is .Some(i) { let _ = try a.agents.remove(i) }
+    let _ = a.drafts.remove(id)
+    a.list_changed(before)
+}
+
+/// The order after agents came, went or changed. The cursor stays on its agent, or near `before`, the row it was
+/// on. That has to be asked for before an agent goes, because `rows` points into `agents`.
+pub fn App.list_changed(mut a: App, before: u64) {
+    a.rows = arrange(a.agents)
+    if a.find(a.cursor) is .None {
+        let near = std.num.min<u64>(before, std.u64.saturating_sub(a.rows.len(), 1))
+        a.cursor = if a.rows.is_empty() { "" } else { a.agents[a.rows[near].at].id.clone() }
+    }
+    if a.reader.is_open() && a.find(a.reader.story.id) is .None {
+        a.reader = Reader.none()
+        a.pane = .List
+    }
+    a.show_beside()
+}
+
+/// On a wide screen the agent under the cursor is always open.
+pub fn App.show_beside(mut a: App) { if a.is_wide() && !a.cursor.is_empty() { a.open_agent() } }
+
+/// Opens the agent under the cursor.
+pub fn App.open_agent(mut a: App) {
+    if a.reader.story.id == a.cursor { return }
+    if a.find(a.cursor) is .Some(i) {
+        a.reader = Reader.open(a.cursor, a.agents[i].last_seq)
+        a.load()
+    }
+}
+
+/// Asks for the events after the last one seen. At most one such call is on its way.
+pub fn App.load(mut a: App) {
+    if a.reader.loading {
+        a.reader.behind = true
+        return
+    }
+    a.reader.loading = true
+    a.reader.behind = false
+    a.calls.push(.Load { id: a.reader.story.id.clone(), after: a.reader.story.last })
+}
+
+/// Adds one live event to the open timeline. Returns whether it shows.
+priv fn App.follow(mut a: App, data: str) -> bool {
+    let e = std.json.decode<vitals.core.Event>(data) ?? return false
+    if e.agent != a.reader.story.id { return false }
+    match a.reader.story.take(e) {
+        .Added => {
+            if a.reader.is_heavy() {
+                a.reader = Reader.open(e.agent, a.reader.story.last)
+                a.load()
+            }
+            true
+        }
+        .Known => false
+        .Missing => {
+            a.load()
+            false
+        }
+    }
+}
+
+priv fn App.answered(mut a: App, call: Call, text: str) {
+    match call {
+        .Start => {}
+        .Load { id, .. } => {
+            if id != a.reader.story.id { return }
+            a.reader.loading = false
+            let events = std.json.decode<Vec<vitals.core.Event>>(text) ?? return a.say("The history of this agent cannot be read", true)
+            let again = a.reader.behind
+            if !a.reader.story.fill(events) {
+                // Too much was missed to join up: begin at the newest events again.
+                let last: u64 = if events.get_view(events.len() - 1) is .Some(e) { e.seq } else { 0 }
+                a.reader = Reader.open(id, last)
+                again = true
+            }
+            if again { a.load() }
+        }
+        .Create => {
+            let new = std.json.decode<vitals.core.Agent>(text) ?? return
+            a.form = .None
+            a.cursor = new.id.clone()
+            let _ = a.put(new)
+            a.list_changed(a.row_at())
+            if a.is_wide() { a.open_agent() }
+        }
+        .Prompt { id, .. } => {
+            let _ = a.drafts.remove(id)
+            a.form = .None
+            a.say("Sent to ${a.name_of(id)}", false)
+            if a.update(text) { a.list_changed(a.row_at()) }
+        }
+        .Stop { id } => a.say("${a.name_of(id)} is being stopped", false)
+        .Delete { id } => {
+            a.say("${a.name_of(id)} is deleted", false)
+            a.forget(id)
+        }
+        .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
+            let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
+            if call is .SaveAccount { .. } { a.form = .None }
+            a.account_at = std.num.min<u64>(a.account_at, std.u64.saturating_sub(list.len(), 1))
+            if a.accounts is .Some(_) { a.accounts = .Some(list) }
+        }
+    }
+}
+
+/// A form stays open with what was typed. A lost connection has its own line and reads everything again.
+priv fn App.refused(mut a: App, call: Call, why: str) {
+    if call is .Load { id, .. } {
+        if id == a.reader.story.id { a.reader.loading = false }
+        if !(a.link is .Online) { return }
+    }
+    if call is .Create { .. } | .Prompt { .. } | .SaveAccount { .. } && a.form is .Some(f) {
+        a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
+        return
+    }
+    a.say(why, true)
+}

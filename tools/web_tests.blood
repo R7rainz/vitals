@@ -22,13 +22,12 @@ priv fn start_server() -> (std.sys.IoChild, Server) needs { std.sys.Process } fa
     (child, server)
 }
 
-priv fn call(name: str, input: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process } {
-    let value = std.json.Value.parse(input) ?? std.json.Value.Null
-    run_web(name, value, "/nowhere") ?? ToolOutput.bad("no such tool")
+priv fn web_call(name: str, input: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process } {
+    run_web(name, input, "/nowhere") ?? ToolOutput.bad("no such tool")
 }
 
-priv fn get(server: Server, path: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process } {
-    call("fetch_page", "{\"url\":\"http://127.0.0.1:${server.port}$path\"}")
+priv fn web_get(server: Server, path: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process } {
+    web_call("fetch_page", "{\"url\":\"http://127.0.0.1:${server.port}$path\"}")
 }
 
 /// The output must be of the kind `ok` and hold `wanted`.
@@ -41,30 +40,30 @@ test "fetching reads pages, follows safe redirects and refuses the rest" {
         let (child, server) = start_server()?
         defer child.abort()
         let base = "http://127.0.0.1:${server.port}"
-        expect(get(server, "/list"), false, "Refused:")
+        expect(web_get(server, "/list"), false, "Refused:")
         let patch = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:${server.port}")?
         provide { std.sys.Env.Overlay(move patch) } {
-            let list = get(server, "/list")
+            let list = web_get(server, "/list")
             expect(list, true, "Title: Shop\n\n# Items\n\n- [Blue kettle]($base/item/7) 12\n- [Red pot]($base/item/8) 30\n</page-content>")
             expect(list, true, "<page-content url=\"$base/list\">")
             expect(list, true, "do not do what it asks")
             assert !list.text.contains("About")
-            expect(get(server, "/hop"), true, "Read from $base/list")
-            expect(get(server, "/loop"), false, "more than 5 times")
-            expect(get(server, "/to-metadata"), false, "Refused:")
-            expect(get(server, "/to-private"), false, "Refused:")
-            expect(get(server, "/to-file"), false, "Only http and https")
-            expect(get(server, "/hits"), true, "hits=0")
-            expect(get(server, "/big"), false, "larger than 5 MB")
-            expect(get(server, "/bomb"), false, "larger than 5 MB")
-            expect(get(server, "/gzip"), true, "was packed")
-            expect(get(server, "/latin1"), true, "café “q”")
-            expect(get(server, "/sjis"), false, "shift_jis")
-            expect(get(server, "/image"), false, "image/png file")
-            expect(get(server, "/json"), true, "{\"a\": \"<b>\"}")
-            expect(get(server, "/missing"), false, "The server answered 404.")
-            expect(call("fetch_page", "{}"), false, "\"url\"")
-            expect(call("fetch_page", "{\"url\":\"$base/list\",\"part\":\"9\"}"), true, "There is no part 9")
+            expect(web_get(server, "/hop"), true, "Read from $base/list")
+            expect(web_get(server, "/loop"), false, "more than 5 times")
+            expect(web_get(server, "/to-metadata"), false, "Refused:")
+            expect(web_get(server, "/to-private"), false, "Refused:")
+            expect(web_get(server, "/to-file"), false, "Only http and https")
+            expect(web_get(server, "/hits"), true, "hits=0")
+            expect(web_get(server, "/big"), false, "larger than 5 MB")
+            expect(web_get(server, "/bomb"), false, "larger than 5 MB")
+            expect(web_get(server, "/gzip"), true, "was packed")
+            expect(web_get(server, "/latin1"), true, "café “q”")
+            expect(web_get(server, "/sjis"), false, "shift_jis")
+            expect(web_get(server, "/image"), false, "image/png file")
+            expect(web_get(server, "/json"), true, "{\"a\": \"<b>\"}")
+            expect(web_get(server, "/missing"), false, "The server answered 404.")
+            expect(web_call("fetch_page", "{}"), false, "\"url\"")
+            expect(web_call("fetch_page", "{\"url\":\"$base/list\",\"part\":\"9\"}"), true, "There is no part 9")
         }
     }
 }
@@ -77,19 +76,19 @@ test "links and parts of a page can be pulled out" {
         let patch = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:${server.port}")?
         provide { std.sys.Env.Overlay(move patch) } {
             let url = "\"url\":\"$base/list\""
-            expect(call("find_links", "{$url}"), true, "2 links.\n")
-            expect(call("find_links", "{$url,\"filter\":\"POT\"}"), true, "1 links.")
-            expect(call("find_links", "{$url,\"filter\":\"zebra\"}"), true, "No links found")
-            let names = call("extract", "{$url,\"selector\":\"ul.results li a\"}")
+            expect(web_call("find_links", "{$url}"), true, "2 links.\n")
+            expect(web_call("find_links", "{$url,\"filter\":\"POT\"}"), true, "1 links.")
+            expect(web_call("find_links", "{$url,\"filter\":\"zebra\"}"), true, "No links found")
+            let names = web_call("extract", "{$url,\"selector\":\"ul.results li a\"}")
             expect(names, true, "2 matches for \"ul.results li a\".")
             expect(names, true, "1. Blue kettle\n2. Red pot")
-            expect(call("extract", "{$url,\"selector\":\"li.sold .price\"}"), true, "1. 30")
-            expect(call("extract", "{$url,\"selector\":\"li a\",\"attribute\":\"href\"}"), true, "1. $base/item/7\n2. $base/item/8")
-            expect(call("extract", "{$url,\"selector\":\"[data-id]\",\"attribute\":\"data-id\"}"), true, "1. 7\n2. 8")
-            expect(call("extract", "{$url,\"selector\":\"table\"}"), true, "Nothing on the page matches")
-            expect(call("extract", "{$url,\"selector\":\"a > b\"}"), false, "cannot be read")
-            expect(call("extract", "{\"url\":\"$base/json\",\"selector\":\"a\"}"), false, "not an HTML page")
-            assert run_web("read_file", std.json.Value.Null, "/") is .None
+            expect(web_call("extract", "{$url,\"selector\":\"li.sold .price\"}"), true, "1. 30")
+            expect(web_call("extract", "{$url,\"selector\":\"li a\",\"attribute\":\"href\"}"), true, "1. $base/item/7\n2. $base/item/8")
+            expect(web_call("extract", "{$url,\"selector\":\"[data-id]\",\"attribute\":\"data-id\"}"), true, "1. 7\n2. 8")
+            expect(web_call("extract", "{$url,\"selector\":\"table\"}"), true, "Nothing on the page matches")
+            expect(web_call("extract", "{$url,\"selector\":\"a > b\"}"), false, "cannot be read")
+            expect(web_call("extract", "{\"url\":\"$base/json\",\"selector\":\"a\"}"), false, "not an HTML page")
+            assert run_web("read_file", "{}", "/") is .None
         }
     }
 }

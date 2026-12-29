@@ -1,0 +1,14 @@
+namespace vitals.tools
+
+test "the tool lists every skill it has room for, names the rest, and loads one by name" {
+    let skills: Vec<vitals.skills.Skill> = []
+    for i in 0..40 { skills.push(vitals.skills.Skill { name: "skill-$i", about: "x".repeat(500), text: "text $i", dir: "/s/$i" }) }
+    let about = skill_tools(skills)[0].about
+    assert about.len() <= 2048
+    assert about.contains("- skill-0:") && about.contains("Also: skill-")
+    let got = run_skill("use_skill", r#"{"name":"skill-39"}"#, skills) ?? { assert false; return }
+    assert got.ok && got.text == "Files of this skill are in /s/39\n\ntext 39"
+    let none = run_skill("use_skill", r#"{"name":"nope"}"#, skills) ?? { assert false; return }
+    assert !none.ok
+    assert run_skill("other", "{}", skills) is .None
+}
