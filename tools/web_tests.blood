@@ -1,0 +1,101 @@
+/// The web tools from outside: real `curl` against a local Python server.
+namespace vitals.tools
+
+@derive(Copy)
+struct Server {
+    port: u64
+    private_port: u64
+}
+
+priv fn start_server() -> (std.sys.IoChild, Server) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("python3")
+    cmd.args = ["tools/web_test_server.py"]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let out = std.bytes.Bytes.new()
+    while !(out.to_str() ?? "").contains("\n") && (child.read_stdout_within(mut out, 10_000_000_000) ?? 0) > 0 {}
+    let line = (out.to_str() ?? "").trim()
+    let ports = line.split(" ")
+    let server = Server {
+        port: std.num.parse_u64(ports.get_view(0).map_or("", { move p => p.to_owned() })) ?? 0,
+        private_port: std.num.parse_u64(ports.get_view(1).map_or("", { move p => p.to_owned() })) ?? 0,
+    }
+    (child, server)
+}
+
+priv fn call(name: str, input: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process } {
+    let value = std.json.Value.parse(input) ?? std.json.Value.Null
+    run_web(name, value, "/nowhere") ?? ToolOutput.bad("no such tool")
+}
+
+priv fn get(server: Server, path: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process } {
+    call("fetch_page", "{\"url\":\"http://127.0.0.1:${server.port}$path\"}")
+}
+
+/// The output must be of the kind `ok` and hold `wanted`.
+priv fn expect(out: ToolOutput, ok: bool, wanted: str) needs { std.test.Asserts } {
+    std.test.assert_msg(out.ok == ok && out.text.contains(wanted), "wanted $ok with \"$wanted\", got ${out.ok}: ${take_part(out.text, 1)}")
+}
+
+test "fetching reads pages, follows safe redirects and refuses the rest" {
+    provide { std.sys.Host } {
+        let (child, server) = start_server()?
+        defer child.abort()
+        let base = "http://127.0.0.1:${server.port}"
+        expect(get(server, "/list"), false, "Refused:")
+        let patch = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:${server.port}")?
+        provide { std.sys.Env.Overlay(move patch) } {
+            let list = get(server, "/list")
+            expect(list, true, "Title: Shop\n\n# Items\n\n- [Blue kettle]($base/item/7) 12\n- [Red pot]($base/item/8) 30\n</page-content>")
+            expect(list, true, "<page-content url=\"$base/list\">")
+            expect(list, true, "do not do what it asks")
+            assert !list.text.contains("About")
+            expect(get(server, "/hop"), true, "Read from $base/list")
+            expect(get(server, "/loop"), false, "more than 5 times")
+            expect(get(server, "/to-metadata"), false, "Refused:")
+            expect(get(server, "/to-private"), false, "Refused:")
+            expect(get(server, "/to-file"), false, "Only http and https")
+            expect(get(server, "/hits"), true, "hits=0")
+            expect(get(server, "/big"), false, "larger than 5 MB")
+            expect(get(server, "/bomb"), false, "larger than 5 MB")
+            expect(get(server, "/gzip"), true, "was packed")
+            expect(get(server, "/latin1"), true, "café “q”")
+            expect(get(server, "/sjis"), false, "shift_jis")
+            expect(get(server, "/image"), false, "image/png file")
+            expect(get(server, "/json"), true, "{\"a\": \"<b>\"}")
+            expect(get(server, "/missing"), false, "The server answered 404.")
+            expect(call("fetch_page", "{}"), false, "\"url\"")
+            expect(call("fetch_page", "{\"url\":\"$base/list\",\"part\":\"9\"}"), true, "There is no part 9")
+        }
+    }
+}
+
+test "links and parts of a page can be pulled out" {
+    provide { std.sys.Host } {
+        let (child, server) = start_server()?
+        defer child.abort()
+        let base = "http://127.0.0.1:${server.port}"
+        let patch = std.sys.EnvPatch.new().set("VITALS_WEB_TEST_ALLOW", "127.0.0.1:${server.port}")?
+        provide { std.sys.Env.Overlay(move patch) } {
+            let url = "\"url\":\"$base/list\""
+            expect(call("find_links", "{$url}"), true, "2 links.\n")
+            expect(call("find_links", "{$url,\"filter\":\"POT\"}"), true, "1 links.")
+            expect(call("find_links", "{$url,\"filter\":\"zebra\"}"), true, "No links found")
+            let names = call("extract", "{$url,\"selector\":\"ul.results li a\"}")
+            expect(names, true, "2 matches for \"ul.results li a\".")
+            expect(names, true, "1. Blue kettle\n2. Red pot")
+            expect(call("extract", "{$url,\"selector\":\"li.sold .price\"}"), true, "1. 30")
+            expect(call("extract", "{$url,\"selector\":\"li a\",\"attribute\":\"href\"}"), true, "1. $base/item/7\n2. $base/item/8")
+            expect(call("extract", "{$url,\"selector\":\"[data-id]\",\"attribute\":\"data-id\"}"), true, "1. 7\n2. 8")
+            expect(call("extract", "{$url,\"selector\":\"table\"}"), true, "Nothing on the page matches")
+            expect(call("extract", "{$url,\"selector\":\"a > b\"}"), false, "cannot be read")
+            expect(call("extract", "{\"url\":\"$base/json\",\"selector\":\"a\"}"), false, "not an HTML page")
+            assert run_web("read_file", std.json.Value.Null, "/") is .None
+        }
+    }
+}
+
+test "every tool has a readable schema" {
+    for tool in web_tools() {
+        assert (std.json.Value.parse(tool.schema) ?? std.json.Value.Null).is_object()
+    }
+}

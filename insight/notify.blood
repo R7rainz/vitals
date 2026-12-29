@@ -1,0 +1,61 @@
+/// Mac notifications: which events deserve one, and showing it. Agent text is untrusted, so it goes to
+/// `osascript` as arguments and never becomes part of the script.
+namespace vitals.insight
+
+const MAX_TITLE: u64 = 80
+const MAX_TEXT: u64 = 240
+const TIMEOUT_NS: u64 = 5_000_000_000
+const SHOW: str = "display notification (item 2 of argv) with title (item 1 of argv)"
+
+pub struct Notice {
+    pub title: str
+    pub text: str
+}
+
+/// What to show for `e`, or nothing. `agent` is the record with the event already applied. A helper
+/// reports to the agent that started it, so only its questions reach the person: they block it.
+pub fn notice_for(e: vitals.core.Event, agent: vitals.core.Agent, settings: vitals.config.Settings) -> Option<Notice> {
+    let own = agent.parent.is_empty()
+    let what = match e.kind {
+        "need" => if settings.notify.need { "needs you" } else { return .None }
+        "error" => if settings.notify.failed && own { "failed" } else { return .None }
+        // A turn that ends on a question is not done: it is waiting for the answer.
+        "done" => if settings.notify.done && own && agent.state != "needs_you" { "is done" } else { return .None }
+        _ => return .None
+    }
+    .Some(Notice { title: "${agent.name} $what", text: e.text.clone() })
+}
+
+/// Shows a notification. Answers `false` when the Mac would not take it, which is never worth an error.
+pub fn notify(title: str, text: str) -> bool needs { std.sys.Process } {
+    let done: Option<std.sys.Output> = try std.sys.Process.run(osascript(SHOW, title, text))
+    done.is_some()
+}
+
+/// Runs `action`, a fixed line of AppleScript, with the title and text as its two arguments.
+fn osascript(action: str, title: str, text: str) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/osascript")
+    for line in ["on run argv", action.clone(), "end run"] {
+        std.sys.arg(mut cmd, "-e")
+        std.sys.arg(mut cmd, line)
+    }
+    // Without this, a text that starts with a dash would be read as an option.
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, plain(title, MAX_TITLE))
+    std.sys.arg(mut cmd, plain(text, MAX_TEXT))
+    std.sys.timeout(mut cmd, TIMEOUT_NS)
+    cmd
+}
+
+/// One short line: a program argument cannot hold a zero byte, and a banner shows no layout.
+fn plain(text: str, max: u64) -> str {
+    let out = ""
+    for c in text.chars() {
+        if out.len() >= max {
+            out.push("…")
+            break
+        }
+        std.text.push_scalar(mut out, if c < 32 || c == 127 { 32 } else { c })
+    }
+    out
+}

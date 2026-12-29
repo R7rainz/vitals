@@ -8,7 +8,7 @@ coordinator, who updates it so everyone sees one version.
 A person running many agents can always see what each one is doing and why, on little memory, and work
 carries on when an account runs out.
 
-**We are done when a person can:** open one page, start several agents, watch each in plain words, answer
+**We are done when a person can:** open one screen, start several agents, watch each in plain words, answer
 or stop any of them, see one hand work to others, lose an account without losing the task, and change how
 it all looks from one Lua file.
 
@@ -41,12 +41,13 @@ A lane may edit only the folders it owns. Everything between lanes is fixed in [
 - **Fallback:** if streaming through `curl` is unreliable, use whole replies and show progress per step
 - **Model:** Opus. It handles credentials
 
-### B. Web interface
-- **Owns:** `web/`
-- **Achieves:** the page. All agents at a glance, one plain-word timeline, answer and stop, accounts, alerts
-- **Done when:** checked by screenshot at desktop and phone width with 1, 12 and 0 agents, usable by keyboard,
-  and it recovers by itself when the daemon restarts
-- **Fallback:** if the live stream drops, ask for new events every 2 seconds
+### B. Terminal app
+The owner chose a terminal app as the main interface on 2026-12-29. The web page is kept but paused.
+- **Owns:** `tui/`, `web/`
+- **Achieves:** `vitals` opens it. All agents at a glance as a tree, one plain-word timeline, answer, stop, accounts
+- **Done when:** a test drives the real program in a pseudo-terminal through start, follow, answer, stop and a daemon
+  restart. Checked on real screens at 80x24 and large, with 0, 1, 12 and 50 agents, and without colour
+- **Fallback:** if Blood's `tui` package blocks us, finish the web page instead
 - **Model:** Opus. It is design judgement
 
 ### C. Web reading and browser
@@ -63,6 +64,14 @@ A lane may edit only the folders it owns. Everything between lanes is fixed in [
   shows who asked whom for what
 - **Fallback:** if the tool connection to Claude Code fails, the same actions exist as `vitals` commands it can run
 - **Who:** the coordinator, because it touches the core
+
+### F. Skills and speed
+- **Owns:** `skills/`, `tools/skills*`, `tools/search*`
+- **Achieves:** agents load short instructions only when a task needs them, starting with web reading and scraping.
+  File search uses Blood's own `bgrep`. Slow parts of a turn are measured, then removed
+- **Done when:** a real agent picks the web skill by itself and scrapes a live page. Search speed is measured against `grep`
+- **Fallback:** without `bgrep`, search uses `rg`, then `grep`
+- **Who:** the coordinator
 
 ### E. Insight and settings (M2)
 - **Owns:** `insight/`, `config/`

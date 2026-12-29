@@ -1,0 +1,75 @@
+/// Turns the bytes of a page into text, by the character set the server or the page names.
+/// Pure: no I/O.
+namespace vitals.tools
+
+/// `.None` when the page is in a character set this cannot read. `label` comes back in that case.
+pub fn decode_page(body: [u8], content_type: str) -> Result<str, str> {
+    if body.len() >= 3 && body[0] == 0xef && body[1] == 0xbb && body[2] == 0xbf { return .Ok(utf8(body[3..body.len()])) }
+    if body.len() >= 2 && body[0] == 0xff && body[1] == 0xfe { return .Ok(utf16(body, false)) }
+    if body.len() >= 2 && body[0] == 0xfe && body[1] == 0xff { return .Ok(utf16(body, true)) }
+    let named = charset_in(std.text.ascii_lower_str(content_type))
+    if named.is_empty() {
+        let head = if body.len() > 4096 { 4096 } else { body.len() }
+        named = charset_in(std.text.ascii_lower_str(utf8(body[0..head])))
+    }
+    match named {
+        // A page that names nothing and is not UTF-8 is read as Western, which is what browsers do.
+        "" => .Ok(if std.bytes.is_valid_utf8(body) { utf8(body) } else { western(body) })
+        "utf-8" | "utf8" | "us-ascii" | "ascii" => .Ok(utf8(body))
+        "iso-8859-1" | "latin1" | "windows-1252" | "cp1252" => .Ok(western(body))
+        "utf-16" | "utf-16le" => .Ok(utf16(body, false))
+        "utf-16be" => .Ok(utf16(body, true))
+        _ => .Err(named)
+    }
+}
+
+/// The value after `charset=`, quoted or not.
+priv fn charset_in(text: str) -> str {
+    let at = text.find("charset=") ?? text.len()
+    let out = std.bytes.Bytes.new()
+    let i = at + 8
+    while i < text.len() && out.len() < 40 {
+        let c = text.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+            out.push_byte(c)
+        } else if !(out.is_empty() && (c == '"' || c == '\'')) {
+            break
+        }
+        i += 1
+    }
+    out.into_str_lossy()
+}
+
+priv fn utf8(body: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(body.len())
+    out.push_bytes(body)
+    out.into_str_lossy()
+}
+
+/// Windows-1252, which includes Latin-1. These are the 32 places where the two differ.
+const HIGH: [u32; 32] = [
+    0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
+    0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+]
+
+priv fn western(body: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(body.len())
+    for b in body {
+        let code: u32 = if b >= 0x80 && b < 0xa0 { HIGH[(b - 0x80).to_u64()] } else { b.to_u32() }
+        let _ = out.push_scalar(code)
+    }
+    out.into_str_lossy()
+}
+
+priv fn utf16(body: [u8], big_end: bool) -> str {
+    let units: Vec<u16> = []
+    let at: u64 = 0
+    while at + 1 < body.len() {
+        let first = body[at].to_u16()
+        let second = body[at + 1].to_u16()
+        units.push(if big_end { (first << 8) | second } else { (second << 8) | first })
+        at += 2
+    }
+    if units.len() > 0 && units[0] == 0xfeff { let _ = units.remove(0) ?? 0 }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
