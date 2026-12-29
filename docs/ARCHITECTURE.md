@@ -2,14 +2,14 @@
 
 ## The idea in one paragraph
 
-A small daemon owns the state. The terminal app and the web page are its clients. Each agent turn runs in a separate short-lived
+A small daemon owns the state. The terminal app is its client. Each agent turn runs in a separate short-lived
 process, the **runner**, which prints one JSON event per line. The daemon appends every event to a
 file and forwards it to open browsers. Events are the only source of truth: the page, statistics,
 notifications and habit suggestions are all read from them.
 
 ```mermaid
 flowchart LR
-  UI[Terminal app or web page] -->|HTTP| D[Daemon]
+  UI[Terminal app] -->|HTTP| D[Daemon]
   CLI[vitals command] -->|HTTP| D
   D -->|live events| UI
   D -->|spawns per turn| R1[Runner: agent 1]
@@ -64,7 +64,7 @@ stateDiagram-v2
   working --> needs_you: question
   needs_you --> working: answer
   working --> failed: error, no account left
-  working --> stopped: user stops it, or the daemon restarted
+  working --> stopped: user stops it, or it was cut off
   failed --> working: prompt
   stopped --> working: prompt
 ```
@@ -94,3 +94,15 @@ turn had already run tools, the next account is told what was done, so work is n
 
 Dependencies point one way: `cli` and `daemon` may use everything, `engines` and `tools` may use
 `core` and `accounts`, and `core` uses nothing of ours.
+
+## When Vitals or the computer dies
+
+1. Every event is flushed to the disk before anyone sees it. The end of a turn, a prompt and other landmarks are pushed
+   through the drive's own cache as well.
+2. `agent.json` is saved at landmarks only. At the start, events after it are folded in from `events.jsonl`.
+3. The runner holds its stdin open. When the daemon dies it closes, and the runner ends its engine and itself, so a
+   continued agent never works beside its old self.
+4. The start of the running turn is kept in `saves/turn`. At the next start, what that turn had changed goes on record,
+   so it can be undone.
+5. The agent is `stopped` with `cut_off: true`. `continue` sends it the request, its steps and the messages it had not
+   read. The person decides when, because going on costs tokens and may repeat a half-finished step.

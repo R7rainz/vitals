@@ -42,7 +42,7 @@ A lane may edit only the folders it owns. Everything between lanes is fixed in [
 - **Model:** Opus. It handles credentials
 
 ### B. Terminal app
-The owner chose a terminal app as the main interface on 2026-12-29. The web page is kept but paused.
+The owner chose a terminal app as the main interface on 2026-12-29. The web page is paused: its files are in `web/`, and the daemon does not serve them.
 - **Owns:** `tui/`, `web/`
 - **Achieves:** `vitals` opens it. All agents at a glance as a tree, one plain-word timeline, answer, stop, accounts
 - **Done when:** a test drives the real program in a pseudo-terminal through start, follow, answer, stop and a daemon
