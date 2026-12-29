@@ -46,7 +46,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     if mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0 { return .None }
     let k = a.look.keys
     if code == k.quit { return .Quit }
-    if a.accounts is .Some(list) {
+    if a.accounts is .Some(list) && code != k.answer {
         a.account_key(code, list.clone())
         return .Redraw
     }
@@ -184,6 +184,7 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
 /// Opens the answer for the agent that asks: the one under the cursor, else the one that has waited longest.
 fn App.answer(mut a: App) {
     let id = a.asking() ?? return a.say("No agent has a question right now", false)
+    a.accounts = .None
     a.cursor = id.clone()
     a.open_agent()
     a.pane = .Story

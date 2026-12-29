@@ -203,6 +203,17 @@ class Tui(unittest.TestCase):
         self.see(app, "You asked")
         self.assertNotIn("\x1b]0;hacked", app.out)
 
+    def test_colours_fit_a_light_terminal(self):
+        def text_colours(ground):
+            app = self.open()
+            app.read(0.5)
+            os.write(app.fd, f"\x1b]11;rgb:{ground}\x1b\\".encode())
+            self.see(app, "No agents yet")
+            app.out = ""
+            app.screen()
+            return set(re.findall(r"38;[25];[\d;]+", app.out))
+        self.assertTrue(text_colours("1111/1111/1111").isdisjoint(text_colours("ffff/ffff/ffff")))
+
     def test_no_colour_and_narrow(self):
         app = self.open(width=60, env={"NO_COLOR": "1"})
         self.see(app, "No agents yet")
