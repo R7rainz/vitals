@@ -1,0 +1,180 @@
+namespace vitals.tui
+
+fn key(mut a: App, code: u32) { let _ = a.on_key(code, 0) }
+
+fn found_now(a: App) -> str { if a.picker is .Some(p) { std.text.join([p.all[i].key.clone() for i in p.shown], " ") } else { "closed" } }
+
+fn said(seq: u64, text: str) -> vitals.core.Event { vitals.core.Event { seq, ts: 1, agent: "a", kind: "say", text: text.clone() } }
+
+/// Reads agent `a`, which has events `texts`.
+fn reading(texts: Vec<str>) -> App {
+    let app = ready(80)
+    app.agents[app.find("a") ?? 0].last_seq = texts.len()
+    app.cursor = "a"
+    key(mut app, terminal.KEY_ENTER)
+    let events = [said(i + 1, texts[i]) for i in 0..texts.len()]
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(events) })
+    app.calls.clear()
+    app.fit(80, 24, 10_000)
+    app
+}
+
+test "the finder opens an agent with a few letters, and Esc changes nothing" {
+    let app = ready(80)
+    let before = app.cursor.clone()
+    press(mut app, "fagent c")
+    assert found_now(app).starts_with("c")
+    key(mut app, terminal.KEY_ESCAPE)
+    assert app.picker is .None && app.cursor == before && app.pane is .List
+    press(mut app, "fagent c")
+    key(mut app, terminal.KEY_ENTER)
+    assert app.cursor == "c" && app.pane is .Story && app.reader.story.id == "c"
+}
+
+test "the finder starts with the agent that did something last, and finds by state and folder" {
+    let app = ready(80)
+    app.agents[app.find("c") ?? 0].updated = 9
+    press(mut app, "f")
+    assert found_now(app).starts_with("c")
+    press(mut app, "asks you")
+    assert found_now(app).starts_with("b")
+    key(mut app, terminal.KEY_ESCAPE)
+    press(mut app, "f/work")
+    assert found_now(app).split(" ").len() == 3
+}
+
+test "an agent deleted while the finder is open leaves it, and Enter opens the one next to it" {
+    let app = ready(80)
+    press(mut app, "f")
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    let held: str = if app.picker is .Some(p) && p.held() is .Some(c) { c.key.clone() } else { "" }
+    let _ = app.on_msg(frame("gone", held))
+    assert !found_now(app).contains(held) && found_now(app) != "closed"
+    key(mut app, terminal.KEY_ENTER)
+    assert app.cursor != held && app.find(app.cursor) is .Some(_)
+}
+
+test "the finder is in sight at 80 by 24, with nothing in it too" {
+    let app = App {}
+    let _ = app.on_msg(online([]))
+    press(mut app, "f")
+    assert picture(mut app, 80, false).contains("No agents yet")
+    let full = ready(80)
+    press(mut full, "fagent")
+    let text = picture(mut full, 80, false)
+    assert text.contains("Find an agent") && text.contains("3 of 3") && text.contains("Agent a")
+}
+
+test "a folder picked for a new agent lands in the form, Esc keeps the old one" {
+    let app = ready(80)
+    press(mut app, "n")
+    key(mut app, terminal.KEY_TAB)
+    let _ = app.on_key('f', terminal.MOD_CTRL)
+    key(mut app, terminal.KEY_ESCAPE)
+    assert app.form is .Some(f) && f.value("dir") == "/Users/me/work"
+    let _ = app.on_key('f', terminal.MOD_CTRL)
+    key(mut app, terminal.KEY_ENTER)
+    assert app.form is .Some(f) && f.value("dir") == "/work" && app.picker is .None
+}
+
+test "jumping works in the list and while reading" {
+    let app = ready(80)
+    let ids = [app.agents[r.at].id.clone() for r in app.rows]
+    press(mut app, "1]")
+    assert app.cursor == ids[1] && app.pane is .List
+    key(mut app, terminal.KEY_ENTER)
+    press(mut app, "3")
+    assert app.reader.story.id == ids[2] && app.pane is .Story
+    press(mut app, "]")
+    assert app.reader.story.id == ids[0]
+    press(mut app, "[")
+    assert app.reader.story.id == ids[2]
+    press(mut app, "``")
+    assert app.reader.story.id == ids[2]
+    press(mut app, "`")
+    assert app.reader.story.id == ids[0]
+    key(mut app, 9)
+    assert app.agents[app.find(app.cursor) ?? 0].state == "needs_you"
+}
+
+test "each agent keeps its place and its unfinished message" {
+    let app = reading(["line $i" for i in 0..60])
+    for _ in 0..20 { key(mut app, terminal.KEY_UP) }
+    let before = picture(mut app, 80, false)
+    press(mut app, "rhalf")
+    key(mut app, terminal.KEY_ESCAPE)
+    press(mut app, "``")
+    app.go("c")
+    app.go("a")
+    let load = app.calls[app.calls.len() - 1].clone()
+    let _ = app.on_msg(.Answer { call: load, text: std.json.encode([said(i + 1, "line $i") for i in 0..60]) })
+    app.fit(80, 24, 10_000)
+    let after = picture(mut app, 80, false)
+    assert after == before
+    press(mut app, "r")
+    assert app.form is .Some(f) && f.value("text") == "half"
+}
+
+test "a search in the timeline finds up and down, and says when there is no more" {
+    let app = reading([if i == 5 || i == 50 { "Has the word here" } else { "line $i" } for i in 0..60])
+    press(mut app, "/word")
+    key(mut app, terminal.KEY_ENTER)
+    assert app.reader.hit == .Some(51)
+    assert picture(mut app, 80, false).contains("Has the word here")
+    press(mut app, "N")
+    assert app.reader.hit == .Some(6)
+    press(mut app, "N")
+    assert app.note == "No earlier hit"
+    press(mut app, "n")
+    assert app.reader.hit == .Some(51)
+    key(mut app, terminal.KEY_ESCAPE)
+    assert app.reader.search.is_empty() && app.pane is .Story
+}
+
+test "a search goes on in older events, and comes back when it finds nothing" {
+    let app = ready(80)
+    app.agents[app.find("a") ?? 0].last_seq = 700
+    app.cursor = "a"
+    key(mut app, terminal.KEY_ENTER)
+    let answers: u64 = 0
+    press(mut app, "/zebra")
+    key(mut app, terminal.KEY_ENTER)
+    while !app.calls.is_empty() {
+        let c = app.calls.pop()?
+        let after: u64 = if c is .Load { after, .. } { after } else { 0 }
+        let events = [said(s, if s == 40 { "a Zebra" } else { "line" }) for s in after + 1..701]
+        let _ = app.on_msg(.Answer { call: c, text: std.json.encode(events) })
+        app.fit(80, 24, 10_000)
+        if answers == 0 {
+            press(mut app, "/zebra")
+            key(mut app, terminal.KEY_ENTER)
+        }
+        answers += 1
+        assert answers < 9
+    }
+    assert app.reader.hit == .Some(40)
+}
+
+test "one search in all histories at a time, and its hits open at the event" {
+    let app = ready(80)
+    press(mut app, "gl")
+    assert app.calls.is_empty()
+    press(mut app, "ogin")
+    assert app.calls == [Call.Search { words: "lo" }]
+    let _ = app.on_msg(.Answer { call: .Search { words: "lo" }, text: "[]" })
+    assert app.calls.len() == 2 && app.calls[1] == Call.Search { words: "login" }
+    let hits = [vitals.core.Event { ..said(3, "Fixed the login") }, vitals.core.Event { agent: "deleted", ..said(4, "login") }]
+    let _ = app.on_msg(.Answer { call: .Search { words: "login" }, text: std.json.encode(hits.to_vec()) })
+    assert found_now(app) == "a"
+    key(mut app, terminal.KEY_ENTER)
+    assert app.cursor == "a" && app.reader.hit == .Some(3) && app.reader.search == "login"
+}
+
+test "the page with all keys shows them, and any key closes it" {
+    let app = ready(80)
+    press(mut app, "?")
+    let text = picture(mut app, 80, false)
+    for (name, does) in all_keys(Keys {}) { assert text.contains(does[0..std.num.min<u64>(does.len(), 20)]) && text.contains(name) }
+    press(mut app, "x")
+    assert !app.help && app.confirm is .None
+}

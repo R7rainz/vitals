@@ -203,16 +203,16 @@ class Tui(unittest.TestCase):
         self.see(app, "You asked")
         self.assertNotIn("\x1b]0;hacked", app.out)
 
-    def test_colours_fit_a_light_terminal(self):
-        def text_colours(ground):
-            app = self.open()
-            app.read(0.5)
-            os.write(app.fd, f"\x1b]11;rgb:{ground}\x1b\\".encode())
-            self.see(app, "No agents yet")
-            app.out = ""
-            app.screen()
-            return set(re.findall(r"38;[25];[\d;]+", app.out))
-        self.assertTrue(text_colours("1111/1111/1111").isdisjoint(text_colours("ffff/ffff/ffff")))
+    def test_ground_is_black_and_settings_win(self):
+        app = self.open(env={"COLORTERM": "truecolor"})
+        self.see(app, "No agents yet")
+        self.assertIn("48;2;0;0;0", app.out)
+        self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:33|43|93|103)[;m]", app.out), "yellow was used")
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.theme.background = "#010203"')
+        second = self.open(env={"COLORTERM": "truecolor"})
+        self.see(second, "No agents yet")
+        self.assertIn("48;2;1;2;3", second.out)
 
     def test_no_colour_and_narrow(self):
         app = self.open(width=60, env={"NO_COLOR": "1"})

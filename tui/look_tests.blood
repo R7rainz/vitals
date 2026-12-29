@@ -1,0 +1,17 @@
+namespace vitals.tui
+
+test "colours from the settings are read, and others are named" {
+    assert colour_of("#0a7") == colour_of("#00aa77") && colour_of("rgb(0, 170, 119)") == colour_of("#00AA77")
+    for bad in ["", "#12", "#12345g", "rgb(1,2)", "rgb(1,2,300)", "white"] { assert colour_of(bad) is .None }
+    let l = Look {}
+    assert l.take(vitals.config.Theme { accent: "#ff0000", background: "white" }) == "vitals.theme.background"
+    assert l.mark == ui.tokens.PackedColor.hex(0xFF0000) && l.ground == Look {}.ground
+}
+
+test "the accents are the terminal's own, and none is yellow" {
+    let l = Look {}
+    for c in [l.live, l.bad, l.need, l.mark, l.hit] {
+        assert c.tag() == ui.tokens.PackedColor.ansi(0).tag()
+        assert c != ui.tokens.PackedColor.ansi(3) && c != ui.tokens.PackedColor.ansi(11)
+    }
+}

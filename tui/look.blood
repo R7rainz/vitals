@@ -1,20 +1,26 @@
-/// Every colour, sign and key of the terminal app in one place, so a settings file can replace them later.
+/// Every colour, sign and key of the terminal app in one place, so settings can replace them.
 /// `Look.pen` turns a role into what the terminal can show. The rest of the app only names roles.
 namespace vitals.tui
 
 /// What a piece of text means. Never a colour directly.
 @derive(Copy, std.Eq, std.Show)
-pub enum Ink { Text, Soft, Strong, Live, Bad, Need, Mark }
+pub enum Ink { Text, Soft, Strong, Live, Bad, Need, Mark, Hit }
 
+/// The accents are the terminal's own palette, so they fit any theme. Blue and magenta are the bright ones, because
+/// the plain ones are unreadable on black in many terminals. Ground and greys are fixed to be readable together.
 pub struct Look {
-    /// Colours as 0xRRGGBB. 0 follows the terminal's light or dark ground.
-    pub live: u32 = 0
-    pub bad: u32 = 0
-    pub soft: u32 = 0
-    pub mark: u32 = 0
-    /// Ground and text of everything that needs the person: the one loud colour.
-    pub need: u32 = 0xFFD60A
-    pub need_text: u32 = 0x1C1800
+    pub ground: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x000000)
+    pub text: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xE7E5E4)
+    pub strong: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xF5F5F5)
+    pub soft: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x8F8A86)
+    /// Borders, and the ground of the line the cursor is on.
+    pub line: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x262626)
+    pub live: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(2)
+    pub bad: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(9)
+    /// Ground of everything that needs the person: the one loud colour.
+    pub need: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(13)
+    pub mark: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(12)
+    pub hit: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(6)
     /// Signs for each state. A state never shows by colour alone.
     pub working: str = "●"
     pub queued: str = "○"
@@ -26,7 +32,7 @@ pub struct Look {
     pub keys: Keys = Keys {}
 }
 
-/// One letter each. Arrows, Enter, Esc, Tab, Page Up and Page Down are fixed.
+/// One key each. Arrows, Enter, Esc, Page Up and Page Down are fixed, and so are 1 to 9.
 @derive(Copy)
 pub struct Keys {
     pub new: u32 = 'n'
@@ -36,6 +42,18 @@ pub struct Keys {
     pub delete: u32 = 'x'
     pub accounts: u32 = 'c'
     pub quit: u32 = 'q'
+    pub help: u32 = '?'
+    pub find: u32 = 'f'
+    pub search: u32 = '/'
+    pub search_all: u32 = 'g'
+    pub next: u32 = ']'
+    pub previous: u32 = '['
+    pub last: u32 = '`'
+    /// The next one that asks or failed.
+    pub waiting: u32 = 9
+    /// While a search in a timeline is on.
+    pub next_hit: u32 = 'n'
+    pub previous_hit: u32 = 'N'
     /// On the accounts screen.
     pub change: u32 = 'e'
     pub switch: u32 = 'o'
@@ -45,6 +63,9 @@ pub struct Keys {
     /// Shown while the daemon is gone.
     pub start_again: u32 = 'S'
 }
+
+/// How a key is written on the screen.
+pub fn key_name(code: u32) -> str { if code == 9 { "Tab" } else { std.text.from_scalar(code) } }
 
 pub fn Look.sign(l: Look, state: str) -> str {
     match state {
@@ -66,29 +87,67 @@ pub fn ink_of(state: str) -> Ink {
     }
 }
 
-/// The style for a role. Without colour the terminal's bold, dim and reverse take over.
+/// The colours of surfaces. Without colour the terminal keeps its own ground.
+pub fn Look.theme(l: Look, depth: std.sys.ColorDepth) -> tui.Theme {
+    if depth is .Mono { return tui.Theme.dark(depth) }
+    tui.Theme { base: l.ground, sunken: l.line, overlay: l.ground, selected: l.line, border: l.line, text: tui.InkPen { foreground: l.text }, depth, ..tui.Theme.dark(depth) }
+}
+
+/// The style for a role. Without colour bold, dim, underline and reverse take over.
 pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
-    let plain = t.depth is .Mono
-    match ink {
-        .Text => tui.Style.from_pen(t.text)
-        .Strong => tui.Style { bold: true, ..tui.Style.from_pen(t.text) }
-        .Soft => tinted(t.quiet, l.soft, plain)
-        .Live => tinted(t.ok, l.live, plain)
-        .Bad => tinted(t.danger, l.bad, plain)
-        // The accent of the package is red, which here means trouble.
-        .Mark => tinted(tui.InkPen { foreground: t.link.foreground, attributes: ui.tokens.ATTR_BOLD }, l.mark, plain)
-        .Need => if plain { tui.Style { reverse: true, bold: true } } else {
-            tui.Style { foreground: rgb(l.need_text), background: rgb(l.need), bold: true }
+    if t.depth is .Mono {
+        return match ink {
+            .Text | .Live => tui.Style {}
+            .Soft => tui.Style { dim: true }
+            .Strong | .Bad | .Mark => tui.Style { bold: true }
+            .Need => tui.Style { reverse: true, bold: true }
+            .Hit => tui.Style { underline: true, bold: true }
         }
+    }
+    match ink {
+        .Text => tui.Style { foreground: l.text }
+        .Soft => tui.Style { foreground: l.soft }
+        .Strong => tui.Style { foreground: l.strong, bold: true }
+        .Live => tui.Style { foreground: l.live }
+        .Bad => tui.Style { foreground: l.bad }
+        .Mark => tui.Style { foreground: l.mark, bold: true }
+        .Hit => tui.Style { foreground: l.hit, bold: true }
+        .Need => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.need, bold: true }
     }
 }
 
-priv fn tinted(pen: tui.InkPen, own: u32, plain: bool) -> tui.Style {
-    let style = tui.Style.from_pen(pen)
-    if own != 0 && !plain { style.foreground = rgb(own) }
-    style
+/// Takes over the colours from `vitals.lua`. Returns the first one that cannot be read, or nothing.
+pub fn Look.take(mut l: Look, theme: vitals.config.Theme) -> str {
+    let wrong = ""
+    for (name, value) in [("accent", theme.accent.clone()), ("background", theme.background.clone()), ("text", theme.text.clone())] {
+        if value.is_empty() { continue }
+        let c = colour_of(value) ?? {
+            if wrong.is_empty() { wrong = "vitals.theme.$name" }
+            continue
+        }
+        match name {
+            "accent" => l.mark = c
+            "background" => l.ground = c
+            _ => l.text = c
+        }
+    }
+    wrong
 }
 
-priv fn rgb(c: u32) -> ui.tokens.PackedColor {
-    ui.tokens.PackedColor.rgb((c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8())
+/// `#rgb`, `#rrggbb` or `rgb(r, g, b)`.
+pub fn colour_of(text: str) -> Option<ui.tokens.PackedColor> {
+    let s = text.trim().lower()
+    if s.starts_with("rgb(") && s.ends_with(")") {
+        let parts = [std.num.parse_u64(p.trim()) ?? 256 for p in std.text.split(s[4..s.len() - 1].clone(), ",")]
+        if parts.len() != 3 || parts[0] > 255 || parts[1] > 255 || parts[2] > 255 { return .None }
+        return .Some(ui.tokens.PackedColor.rgb(parts[0].to_u8(), parts[1].to_u8(), parts[2].to_u8()))
+    }
+    if !s.starts_with("#") || (s.len() != 4 && s.len() != 7) { return .None }
+    let sum: u32 = 0
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        let digit: u32 = if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { return .None }
+        sum = if s.len() == 4 { sum << 8 | digit * 17 } else { sum << 4 | digit }
+    }
+    .Some(ui.tokens.PackedColor.hex(sum))
 }

@@ -16,6 +16,7 @@ fn ready(width: u64) -> App {
     app.fit(width, 24, 10_000)
     let _ = app.on_msg(online([some_agent("a", "working"), some_agent("b", "needs_you"), some_agent("c", "idle")]))
     app.fit(width, 24, 10_000)
+    app.calls.clear()
     app
 }
 
@@ -34,10 +35,11 @@ test "a daemon is started once when none answers, and a lost one is not started 
     let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
     assert app.calls == [Call.Start] && app.link is .Starting
     let _ = app.on_msg(online([]))
+    app.calls.clear()
     let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
-    assert app.calls.len() == 1 && app.link is .Lost
+    assert app.calls.is_empty() && app.link is .Lost
     press(mut app, "S")
-    assert app.calls.len() == 2
+    assert app.calls == [Call.Start]
 }
 
 test "a daemon of somebody else is never started or replaced" {

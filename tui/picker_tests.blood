@@ -1,0 +1,54 @@
+namespace vitals.tui
+
+fn names(keys: Vec<str>) -> Vec<Choice> { [Choice { key: k.clone(), text: k.clone() } for k in keys] }
+
+fn listed(p: Picker) -> str { std.text.join([p.all[i].key.clone() for i in p.shown], " ") }
+
+fn type_in(mut p: Picker, text: str) { for c in text.chars() { let _ = p.on_key(c, 0, 5) } }
+
+test "nothing typed keeps the given order, typing ranks the best first" {
+    let p = Picker.open(.Agents, "", names(["Shop checkout", "Docs", "Checks"]))
+    assert listed(p) == "Shop checkout Docs Checks"
+    type_in(mut p, "chec")
+    assert listed(p) == "Checks Shop checkout" && p.at == 0
+    type_in(mut p, "zzz")
+    assert listed(p) == "" && p.held() is .None
+    assert p.on_key(terminal.KEY_ENTER, 0, 5) is .Stay
+}
+
+test "an empty list can be opened, moved in and closed" {
+    let p = Picker.open(.Agents, "", [])
+    let _ = p.on_key(terminal.KEY_DOWN, 0, 5)
+    let _ = p.on_key('p', terminal.MOD_CTRL, 5)
+    assert p.held() is .None && p.on_key(terminal.KEY_ESCAPE, 0, 5) is .Close
+}
+
+test "arrows and Ctrl+N, Ctrl+P move, and stop at the ends" {
+    let p = Picker.open(.Agents, "", names(["a", "b", "c"]))
+    let _ = p.on_key('n', terminal.MOD_CTRL, 5)
+    assert p.at == 1
+    let _ = p.on_key(terminal.KEY_PAGE_DOWN, 0, 5)
+    assert p.at == 2
+    let _ = p.on_key('p', terminal.MOD_CTRL, 5)
+    let _ = p.on_key(terminal.KEY_UP, 0, 5)
+    let _ = p.on_key(terminal.KEY_UP, 0, 5)
+    assert p.at == 0
+}
+
+test "news keeps the places and the highlighted choice" {
+    let p = Picker.open(.Agents, "", names(["a", "b", "c"]))
+    p.at = 1
+    p.renew(names(["new", "c", "b", "a"]))
+    assert listed(p) == "a b c new" && p.at == 1
+    p.renew(names(["a", "c", "new"]))
+    assert listed(p) == "a c new" && p.held() is .Some(c) && c.key == "c"
+}
+
+test "matched letters light up, also beside letters of more than one byte" {
+    let text = "漢 Docs"
+    let pieces = lit_up(text, matched("dc", text), .Text)
+    assert join_text(pieces) == text
+    assert [p.text.clone() for p in pieces if p.ink is .Hit] == ["D", "c"]
+    assert light([Piece { text: "Run the RUN" }], "run")[2] == Piece { text: "RUN", ink: .Hit }
+    assert light([Piece { text: "Run the RUN" }], "RUN").len() == 2
+}
