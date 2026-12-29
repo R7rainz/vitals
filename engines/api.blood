@@ -27,6 +27,7 @@ priv struct Talk {
     last: bool
     messages: Vec<str>
     file: str
+    skills: Vec<vitals.skills.Skill>
 }
 
 pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
@@ -50,6 +51,7 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
         turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir),
         model: if turn.model.is_empty() { account.model.clone() } else { turn.model.clone() },
         last: turn.accounts.get_cloned(turn.accounts.len() - 1) == .Some(account.id.clone()), messages, file,
+        skills: vitals.skills.load_skills(turn.home, turn.dir),
     }
     try {
         // Rewritten once per turn, which also drops a line that a crash left half written.
@@ -121,7 +123,7 @@ priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
     let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
     // The daemon's own API is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
-    let out = provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, caller) }
+    let out = provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) }
     let shown = clip(without_key(out.text, t.key), MAX_TOOL_TEXT)
     emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL) })
     Outcome { id: call.id.clone(), ok: out.ok, text: shown }
@@ -161,7 +163,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
 }
 
 priv fn request_for(t: Talk) -> Request {
-    let tools = vitals.tools.all_tools()
+    let tools = vitals.tools.all_tools(t.skills)
     let dir = vitals.core.agent_dir(t.turn.home, t.turn.agent)
     if t.openai {
         return Request {

@@ -1,0 +1,33 @@
+namespace vitals.skills
+
+test "a skill file gives its description and text, also when the description is folded or quoted" {
+    let a = read_skill("a", "---\nname: a\ndescription: \"Fills forms: PDF. Use for forms.\"\n---\n\n# Hi\ntext\n") ?? { assert false; return }
+    assert a.about == "Fills forms: PDF. Use for forms."
+    assert a.text == "# Hi\ntext"
+    let b = read_skill("b", "---\r\ndescription: >\r\n  Two\r\n  lines\r\nother: x\r\n---\r\nbody") ?? { assert false; return }
+    assert b.about == "Two lines"
+}
+
+test "a file without a header, description or end is not a skill" {
+    for bad in ["", "# Just text", "---\nname: a\n---\nbody", "---\ndescription: never closed\n"] {
+        assert read_skill("x", bad) is .None
+    }
+}
+
+test "the person's skill wins over the project's, and unsafe or broken folders are ignored" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let project = "${tmp.path()}/project"
+        for (dir, about) in [("$project/.claude/skills/deploy", "project"), ("$home/skills/deploy", "mine"), ("$home/skills/Bad Name", "bad")] {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text("$dir/SKILL.md", "---\ndescription: $about\n---\nbody")?
+        }
+        std.sys.Fs.make_dir_all("$home/skills/empty")?
+        let all = load_skills(home, project)
+        assert all.len() == built_in().len() + 1
+        assert all[all.len() - 1].about == "mine"
+        assert all[all.len() - 1].dir == "$home/skills/deploy"
+    }
+}

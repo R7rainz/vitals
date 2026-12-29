@@ -1,0 +1,31 @@
+/// The tool that loads a skill. Its description lists the skills, so every engine learns about them the same way.
+namespace vitals.tools
+
+/// Claude Code cuts tool descriptions at 2,048 characters.
+const MAX_LIST: u64 = 1900
+const MAX_ABOUT: u64 = 240
+
+@derive(std.Json)
+struct UseSkill { name: str }
+
+pub fn skill_tools(skills: Vec<vitals.skills.Skill>) -> Vec<Tool> {
+    let list = "Load the instructions for a kind of work before you start it. Skills:"
+    let left_out: Vec<str> = []
+    for s in skills {
+        let line = "\n- ${s.name}: ${vitals.engines.clip(s.about, MAX_ABOUT)}"
+        if list.len() + line.len() > MAX_LIST { left_out.push(s.name.clone()) } else { list.push(line) }
+    }
+    if !left_out.is_empty() { list.push(vitals.engines.clip("\nAlso: ${std.text.join(left_out, ", ")}", 120)) }
+    [Tool {
+        name: "use_skill"
+        about: list
+        schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"Name from the list"}},"required":["name"]}"#
+    }]
+}
+
+pub fn run_skill(name: str, input: str, skills: Vec<vitals.skills.Skill>) -> Option<ToolOutput> {
+    if name != "use_skill" { return .None }
+    let want = std.json.decode<UseSkill>(input) ?? return .Some(ToolOutput.bad("use_skill needs a name"))
+    let .Some(s) = skills.find({ s => s.name == want.name }) else { return .Some(ToolOutput.bad("There is no skill called ${want.name}")) }
+    .Some(ToolOutput.good(if s.dir.is_empty() { s.text.clone() } else { "Files of this skill are in ${s.dir}\n\n${s.text}" }))
+}

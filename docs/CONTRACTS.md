@@ -59,6 +59,12 @@ Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`: send the coordinator the wording.
 
+## A skill
+
+A folder with a `SKILL.md`: a header with `description` (what it does and when to use it), then instructions. This is
+Claude's own format, so skills work in both. The folder's name is the skill's name. Skills are read from the project's
+`.claude/skills`, then `<home>/skills`, and are loaded with the tool `use_skill`. Built-in ones are in `skills/built_in.blood`.
+
 ## HTTP API
 
 On `127.0.0.1` only. Every `/api` call needs the key: the `vitals_key` cookie, or `Authorization: Bearer <key>`.
