@@ -498,6 +498,61 @@ class Daemon(unittest.TestCase):
         self.assertEqual(c["slots"], 8)
         self.assertIn("vitals.lua line", c["error"])
 
+    def tool(self, agent, name, arguments):
+        """Calls one shared tool the way Claude Code does, through `vitals mcp`."""
+        p = subprocess.Popen([f"{ROOT}/vitals", "mcp", agent, self.home, str(PORT)], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True)
+        try:
+            for message in (
+                {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                             "clientInfo": {"name": "test", "version": "1"}}},
+                {"method": "notifications/initialized"},
+                {"id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}},
+            ):
+                p.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+            p.stdin.flush()
+            while True:
+                answer = json.loads(p.stdout.readline())
+                if answer.get("id") == 2:
+                    result = answer["result"]
+                    return not result.get("isError", False), result["content"][0]["text"]
+        finally:
+            p.kill()
+            p.communicate()
+
+    def test_an_agent_changes_settings_and_open_apps_hear_of_it(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        stream = urllib.request.urlopen(urllib.request.Request(
+            URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+        ok, text = self.tool(lead, "change_setting", {"name": "theme.accent", "value": "#ff69b4"})
+        self.assertTrue(ok, text)
+        self.assertIn('value ""', text)  # how to undo it
+        line = ""
+        while line.strip() != "event: config":
+            line = stream.readline().decode()
+        self.assertEqual(json.loads(stream.readline().decode()[5:])["theme"]["accent"], "#ff69b4")
+        self.assertTrue(self.tool(lead, "change_setting", {"name": "keys.next", "value": "l"})[0])
+        with open(f"{self.home}/vitals.lua") as f:
+            written = f.read()
+        self.assertTrue(written.endswith('vitals.theme.accent = "#ff69b4"\nvitals.keys.next = "l"\n'), written)
+        ok, listed = self.tool(lead, "show_settings", {})
+        self.assertIn("keys.next = l (default ])", listed)
+        self.assertIn("theme.bad = the default, your terminal's bright red", listed)
+
+        for name, value, why in (("keys.reply", "a", "vitals.keys.answer and vitals.keys.reply"),
+                                 ("theme.accent", "pink", "must be a colour"), ("nope", "1", "There is no setting")):
+            ok, text = self.tool(lead, "change_setting", {"name": name, "value": value})
+            self.assertFalse(ok, text)
+            self.assertIn(why, text)
+        helper = self.call("POST", "/api/agents", {"name": "h", "dir": "/tmp", "parent": lead})[1]["id"]
+        ok, text = self.tool(helper, "change_setting", {"name": "theme.accent", "value": "#000"})
+        self.assertIn("A helper cannot change settings", text)
+        with open(f"{self.home}/vitals.lua") as f:
+            self.assertEqual(f.read(), written)
+        self.assertEqual(self.call("POST", "/api/config", {"line": "vitals.slots = 0"})[0], 422)
+        self.assertEqual(self.call("POST", "/api/config", {"line": "while true do end"})[0], 422)
+        self.assertEqual(self.call("POST", "/api/config", {"wrong": 1})[0], 422)
+
     def test_a_prompt_is_checked_and_suggestions_are_listed(self):
         good, bad = (self.call("POST", "/api/check-prompt", {"text": t})[1]
                      for t in ("Fix the typo in README line 3", "make it better and stuff"))
