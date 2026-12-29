@@ -3,7 +3,7 @@
 # against its published checksum. Without it search_files still works, but with the much slower system grep.
 set -eu
 cd "$(dirname "$0")/.."
-[ -x bgrep ] && exit 0
+[ -x bgrep ] && [ -f bgrep-LICENSE.txt ] && exit 0
 VERSION=0.1.9
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) target=macos-arm64 sum=dee688d0274f37107aac96eafc5f37cba7df2dbac00aa06e11bc685c518c37d1 ;;
@@ -18,4 +18,6 @@ echo "$sum  $tmp/bgrep.tar.gz" | shasum -a 256 -c - >/dev/null
 tar -xzf "$tmp/bgrep.tar.gz" -C "$tmp"
 found=$(find "$tmp" -type f -name bgrep | head -1)
 chmod +x "$found"
+# Its license travels with it in a release.
+cat "$(dirname "$found")/LICENSE" "$(dirname "$found")/UNICODE-LICENSE.txt" >bgrep-LICENSE.txt
 mv "$found" bgrep
