@@ -1,5 +1,5 @@
 """Real, cheap Claude Code runs through the daemon. They cost a little, so they are run by hand.
-Usage: python3 tests/real_claude.py [turn|team|stop]..."""
+Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut]..."""
 import json, os, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -119,13 +119,39 @@ def review():
     print(open(f"{repo}/mean.py").read())
 
 
-daemon = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home},
-                          stderr=subprocess.DEVNULL)
-try:
+def cut():
+    """Everything is killed in the middle of the work. The agent should finish it without redoing the first steps."""
+    global daemon
+    id = start("Cut", "Do these one at a time, each with its own shell command: append the line `one` to log.txt, run `sleep 21.37`, "
+                      "append `two` to log.txt, append `three` to log.txt. Then tell me the launch colour from notes.txt.")
+    end = time.time() + 60
+    while not subprocess.run(["pgrep", "-f", "^sleep 21.37$"], capture_output=True).stdout and time.time() < end:
+        time.sleep(0.2)
+    call(f"/api/agents/{id}/prompt", {"text": "Also append the line `milk` to log.txt at the very end."})
+    daemon.kill()
+    daemon.wait()
+    time.sleep(3)
+    print("engines left:", len(subprocess.run(["pgrep", "-f", f"vitals.*{home}|^sleep 21.37$"], capture_output=True, text=True).stdout.split()))
+    daemon = serve()
+    print("cut off:", agents()[-1]["cut_off"], "| log:", open(f"{work}/log.txt").read().split())
+    call("/api/continue", {})
+    settle()
+    show(id)
+    print("log:", open(f"{work}/log.txt").read().split())
+
+
+def serve():
+    started = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home},
+                               stderr=subprocess.DEVNULL)
     time.sleep(1)
-    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review"]:
+    return started
+
+
+daemon = serve()
+try:
+    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review", "cut"]:
         print(f"\n== {name}")
-        {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review}[name]()
+        {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review, "cut": cut}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()

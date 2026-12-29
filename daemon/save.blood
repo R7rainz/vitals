@@ -15,6 +15,21 @@ priv struct Saves { store: str, root: str }
 /// inside this one, stay out until the next start, whatever happens to the ignore rules meanwhile.
 pub fn save_files(home: str, a: vitals.core.Agent, starts: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let s = open_saves(home, a)?
+    // Left by a Git that was killed. Only one thread at a time works for an agent, so it is nobody's.
+    std.sys.Fs.remove("${s.store}/index.lock") ?? ()
+    match (try s.save(starts)) {
+        .Ok(commit) => commit.clone()
+        .Err(e) => {
+            if !starts { fail e.clone() }
+            // A clean-up of the project's Git can remove objects we borrowed. Reading every file again brings them back.
+            std.sys.Fs.remove("${s.store}/index") ?? ()
+            let _ = s.git(["update-ref", "-d", "refs/heads/saves"])?
+            s.save(true)?
+        }
+    }
+}
+
+priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let list = "${s.store}/left-out"
     // Files the project tracks although a rule ignores them. Also fixed at the start: `git add -f` must not bring in more.
     let tracked = "${s.store}/tracked"
@@ -58,8 +73,9 @@ pub fn changed_files(home: str, a: vitals.core.Agent, before: str, after: str) -
 }
 
 /// Takes back what changed from `before` to `after`. Refuses when one of those files was changed again since, up to
-/// `now`: guessing where the old lines belong could spoil the newer work.
-pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+/// `now`: guessing where the old lines belong could spoil the newer work. Returns the folder with a copy of every file
+/// it removed or changed, or nothing when there was none.
+pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let s = open_saves(home, a)?
     let files = s.differ(before, after)?
     let later = s.differ(after, now)?
@@ -67,12 +83,15 @@ pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: 
     if !clash.is_empty() {
         fail CopyError { message: "Nothing was undone, because these files were changed again since: ${vitals.engines.clip(std.text.join(clash, ", "), 500)}" }
     }
+    let kept = s.keep(files, "$home/undone/${a.id}-${vitals.engines.clip(now, 12)}") catch {
+        CopyError { message } => fail CopyError { message: "Nothing was undone, because the files could not be copied to a safe place first: $message" }
+    }
     let patch = "${s.store}/undo.patch"
     let _ = s.git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()])?
     let applied = try s.git(["apply", "--whitespace=nowarn", patch.clone()])
     let _ = try std.sys.Fs.remove(patch)
     if applied is .Err(e) {
-        fail CopyError { message: "Not everything could be put back: ${e.message}" }
+        fail CopyError { message: "Not everything could be put back: ${e.message}${if kept.is_empty() { "" } else { ". The files as they were are in $kept" }}" }
     }
     // Git knows only 644 and 755. A private file must not become readable for others.
     let modes = (std.sys.Fs.read_text("${s.store}/modes-$before") ?? "").split("\0")
@@ -82,6 +101,28 @@ pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: 
         cmd.args = [modes[i * 2].clone(), "${s.root}/${modes[i * 2 + 1]}"]
         let _ = std.sys.Process.run(cmd) catch { _ => fail CopyError { message: "The files are back, but the permissions of ${modes[i * 2 + 1]} could not be" } }
     }
+    kept
+}
+
+/// Copies `files` to `folder`, with their permissions. It is not deleted with the agent: something the agent moved here
+/// from a place Git ignores may exist nowhere else.
+/// shortcut: these copies are never cleaned up, add a limit when they take too much space.
+priv fn Saves.keep(s: Saves, files: Vec<str>, folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let names = ""
+    for f in files { if (try std.sys.Fs.lstat("${s.root}/$f")).is_ok() { names.push("./$f\0") } }
+    if names.is_empty() { return "" }
+    let list = "${s.store}/keep"
+    let pack = "${s.store}/keep.tar"
+    write_saved(list, names)?
+    defer std.sys.Fs.remove(pack) ?? ()
+    std.sys.Fs.make_dir_all(folder) catch { e => fail unsaved(e) }
+    let steps: [[str]; 2] = [["-C", s.root.clone(), "--null", "-T", list.clone(), "-cf", pack.clone()], ["-C", folder.clone(), "-xpf", pack.clone()]]
+    for args in steps {
+        let cmd = std.sys.command("tar")
+        for x in args { cmd.args.push(x.clone()) }
+        let _ = run_git_exact(cmd)?
+    }
+    folder.clone()
 }
 
 /// Remembers where the running turn started, for the case that this program dies before the turn ends.
@@ -99,11 +140,16 @@ pub fn project_root(dir: str) -> str needs { std.sys.Process } fails { CopyError
     git(dir, ["rev-parse", "--show-toplevel"]) catch { CopyError { .. } => fail CopyError { message: "$dir is not in a Git project" } }
 }
 
-/// Finds the agent's store, making it the first time. It is deleted with the agent.
+/// Finds the agent's store, making it the first time. It is deleted with the agent. It belongs to one project for good:
+/// after a `git init` in a subfolder, the same names would mean other files.
 priv fn open_saves(home: str, a: vitals.core.Agent) -> Saves needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let root = project_root(a.dir)?
     let s = Saves { store: "${vitals.core.agent_dir(home, a.id)}/saves", root }
-    if std.sys.Fs.exists("${s.store}/ready") ?? false { return s }
+    if std.sys.Fs.exists("${s.store}/ready") ?? false {
+        let first = read_saved("${s.store}/ready")?
+        if first != s.root { fail CopyError { message: "This folder now belongs to another Git project (${s.root}, before: $first). Start a new agent here" } }
+        return s
+    }
     let format = git(s.root, ["rev-parse", "--show-object-format"])?
     let _ = s.git(["init", "-q", "--template=", "--object-format=$format"])?
     std.sys.Fs.make_dir_all("${s.store}/info") catch { e => fail unsaved(e) }
@@ -112,7 +158,7 @@ priv fn open_saves(home: str, a: vitals.core.Agent) -> Saves needs { std.sys.Fs,
     write_saved("${s.store}/info/exclude", std.sys.Fs.read_text(git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])?) ?? "")?
     // What the project's own store already holds is not stored twice. Git keeps such objects for two weeks after last use.
     write_saved("${s.store}/objects/info/alternates", "${git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])?}\n")?
-    write_saved("${s.store}/ready", "")?
+    write_saved("${s.store}/ready", s.root)?
     s
 }
 

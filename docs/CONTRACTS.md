@@ -22,15 +22,16 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `message` | one agent wrote to another | `text`, `why` = the other agent |
 | `need` | a question for the person | `text` |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
-| `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for |
+| `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. `why` = `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed | `text` = what happened and what to do |
-| `stopped` | stopped on purpose, or cut off by a restart | `text` |
+| `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it |
 | `done` | the turn ended | `text` |
 
 ## Runner
 
-`vitals runner` reads one JSON object on stdin, then prints one event per line on stdout and exits.
+`vitals runner` reads one line with a JSON object on stdin, then prints one event per line on stdout and exits.
+Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
 Status 0 means it printed `done` or `error` itself. Anything else, and the daemon records an `error`.
 
 | Field | Meaning |
@@ -70,7 +71,7 @@ Claude's own format, so skills work in both. The folder's name is the skill's na
 
 ## HTTP API
 
-On `127.0.0.1` only. Every `/api` call needs the key: the `vitals_key` cookie, or `Authorization: Bearer <key>`.
+On `127.0.0.1` only. Every `/api` call needs `Authorization: Bearer <key>`.
 Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain sentence"}`.
 
 | Call | Body | Answer |
@@ -84,7 +85,9 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
-| `POST /api/agents/{id}/undo` | `{seq}` of a `changed` event | Agent. Ends in `done`, or in `error` with nothing touched when the same lines changed since. 409 while anyone works in that folder |
+| `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed. 409 while anyone works in that folder |
+| `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
+| `POST /api/continue` | | State. Every agent that was cut off goes on |
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion}` for the agent's project. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
@@ -100,7 +103,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 
 A secret is only ever sent in, never returned.
 
-`Agent.proof` is `proved`, `not_proved`, `no_check`, or empty when the last turn changed no files. Show it instead of
+`Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be listed, or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
 folder during a turn counts as that turn's, so agents that edit side by side should each have their own copy.
 
