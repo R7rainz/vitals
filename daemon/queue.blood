@@ -20,12 +20,15 @@ pub shareable service Queue {
     fn is_busy(agent: str) -> bool;
     /// Forgets what other agents sent to `agent` and it has not read yet. The person's own prompts stay.
     fn forget(agent: str);
+    /// No turn may start from now on.
     fn close();
+    fn is_closed() -> bool;
 }
 
 priv struct QueueState {
     busy: Set<str>
     waiting: Vec<Job>
+    closed: bool
 }
 
 pub layer Queue.Live: Queue {
@@ -63,7 +66,12 @@ pub layer Queue.Live: Queue {
         })
     }
 
-    fn close() { std.sync.Channel.close(line) }
+    fn close() {
+        std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
+        std.sync.Channel.close(line)
+    }
+
+    fn is_closed() -> bool { std.sync.Shared.with_mutex(state, { s => s.closed }) }
 }
 
 priv fn new_line() -> std.sync.Channel<Job> { std.sync.Channel.new(0) }
@@ -71,5 +79,5 @@ priv fn new_line() -> std.sync.Channel<Job> { std.sync.Channel.new(0) }
 priv fn release_line(move line: std.sync.Channel<Job>) { std.sync.Channel.release(move line) }
 
 priv fn new_state() -> std.sync.Shared<std.sync.Mutex<QueueState>> {
-    std.sync.Shared.new_mutex(QueueState { busy: [], waiting: [] })
+    std.sync.Shared.new_mutex(QueueState { busy: [], waiting: [], closed: false })
 }

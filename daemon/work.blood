@@ -45,10 +45,11 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys
     }
 }
 
-priv fn run_job(job: Job, port: u64) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
     if vitals.core.Hub.take_stop(agent.id) { return tell(agent.id, "stopped", "Stopped before it started") }
+    if Queue.is_closed() { return tell(agent.id, "stopped", "Vitals closed before this started. Send it again.") }
     if agent.own_copy && agent.branch.is_empty() {
         let (dir, branch) = make_copy(vitals.core.Hub.home(), agent) catch {
             CopyError { message } => return tell(agent.id, "error", message)

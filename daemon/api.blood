@@ -183,6 +183,9 @@ priv fn need(req: http.Request, agent: vitals.core.Agent) -> http.Response needs
 /// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
 const MAX_UNATTENDED: u64 = 25
 
+/// Starts the text of a message its agent has not read yet.
+const WAITS: str = "Will read this after the current turn: "
+
 /// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends. Returns `false`,
 /// and asks the person, when agents have kept this one going for too long.
 pub fn send(id: str, text: str, from: str) -> bool needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Stdio } {
@@ -194,7 +197,7 @@ pub fn send(id: str, text: str, from: str) -> bool needs { vitals.core.Hub, Queu
     let busy = if vitals.core.Hub.find(id) is .Some(a) { occupied(a) } else { false }
     publish(vitals.core.Event {
         kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
-        text: if busy { "Will read this after the current turn: $text" } else { text.clone() },
+        text: if busy { "$WAITS$text" } else { text.clone() },
     })
     let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), from: who })
     true

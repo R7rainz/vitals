@@ -235,6 +235,21 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.agent(cut)["state"], "stopped")
         self.assertIn("say", self.kinds(done))
 
+    def test_a_waiting_message_is_never_lost_silently(self):
+        for how, words in ((signal.SIGKILL, "had not read this yet"), (signal.SIGTERM, "closed before this started")):
+            id = self.new("slow slow slow slow slow slow slow slow")
+            self.wait(id, "working")
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow slow remember the milk"})
+            self.proc.send_signal(how)
+            began = time.time()
+            self.proc.wait(10)
+            self.assertLess(time.time() - began, 3)
+            self.start()
+            self.assertEqual(self.agent(id)["state"], "stopped")
+            events = self.call("GET", f"/api/agents/{id}/events")[1]
+            self.assertIn(words, events[-1]["text"])
+            self.assertIn("milk", events[-1]["text"] + events[-2]["text"])
+
     def test_a_second_daemon_on_the_same_data_refuses(self):
         r = subprocess.run([f"{ROOT}/vitals", "serve", "--port", "7802"], env={**os.environ, "VITALS_HOME": self.home},
                            capture_output=True, text=True, timeout=5)
