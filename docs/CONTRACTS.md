@@ -37,7 +37,7 @@ Status 0 means it printed `done` or `error` itself. Anything else, and the daemo
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
 | `handoff` | what happened so far. Used when the turn cannot continue `session` |
-| `model`, `effort` | what the person picked, empty means the account's default. An API-key account always uses its own `model`, because the pick may not exist there |
+| `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
 | `home`, `port` | data folder and daemon port |
 
 ## An engine

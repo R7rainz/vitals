@@ -64,8 +64,10 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
     }
 }
 
+/// Short on purpose, and the same for every provider. It must not change within a conversation: that would throw away
+/// the provider's cached copy of everything after it.
 priv fn system_prompt(dir: str) -> str {
-    "You are an agent working on this computer, in the folder $dir. A person follows every step you take, so say in each tool call, in plain words, why you make it. If the folder has an AGENTS.md or CLAUDE.md, read it before you change anything. Do the work with your tools instead of describing it, check the result, and finish with a short answer: what you did, and what is still open or was not checked."
+    "You are an agent working on this computer, in the folder $dir.\n${HOUSE_RULES.trim()}\nIf the folder has an AGENTS.md or CLAUDE.md, read it before you change anything. Do the work with your tools instead of describing it. Open a file before you say anything about it. When you need several things that do not depend on each other, ask for them in one go. Make the smallest change that fully does what was asked. Ask the person before anything that is hard to undo or that others would see, such as deleting work, pushing or sending. Check the result, then finish with a short answer: what you did, and what is still open or was not checked."
 }
 
 /// Messages of an earlier turn. Lines that are not JSON were cut off by a crash.
@@ -118,14 +120,14 @@ priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt,
 /// Runs one tool and shows it to the person.
 priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
     let (text, why) = describe(call.name, call.text)
-    emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_DETAIL) })
+    emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_DETAIL), call: call.id.clone() })
     let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port }
     let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
     // The daemon's own API is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     let out = provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) }
     let shown = clip(without_key(out.text, t.key), MAX_TOOL_TEXT)
-    emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL) })
+    emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL), call: call.id.clone() })
     Outcome { id: call.id.clone(), ok: out.ok, text: shown }
 }
 
