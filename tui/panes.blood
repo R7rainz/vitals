@@ -1,0 +1,229 @@
+/// The parts of the body: the agent list, the open agent, the accounts and the form on top of them. Only draws,
+/// and only what is on the screen.
+namespace vitals.tui
+
+/// Rows above the timeline: who, where, how much, and a line.
+pub const STORY_HEAD: u64 = 4
+
+/// Column widths of the list. Steps and tokens go first when there is no room.
+@derive(Copy)
+priv struct Columns { priv name: u64, priv doing: u64, priv counts: bool }
+
+const WORD: u64 = 9
+const TIME: u64 = 9
+const COUNT: u64 = 7
+
+priv fn columns(width: u64) -> Columns {
+    let counts = width >= 78
+    let left = width - 3 - WORD - 1 - TIME - (if counts { 2 * COUNT } else { 0 })
+    let name = std.num.clamp<u64>(left * 2 / 5, 10, 28)
+    Columns { name, doing: std.u64.saturating_sub(left, name + 2), counts }
+}
+
+fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let width = a.list_width()
+    let c = columns(width)
+    if a.rows.is_empty() {
+        if a.link is .Online {
+            a.line(mut v, t, width, false, [])
+            a.line(mut v, t, width, false, [Piece { text: "  No agents yet", ink: .Strong }])
+            a.line(mut v, t, width, false, [Piece { text: "  Press ", ink: .Soft }, Piece { text: std.text.from_scalar(a.look.keys.new), ink: .Mark }, Piece { text: " to give the first one a task", ink: .Soft }])
+        }
+        return
+    }
+    let counts = if c.counts { "${pad_left("steps", COUNT)}${pad_left("tokens", COUNT)}" } else { "" }
+    a.line(mut v, t, width, false, [Piece { text: "   ${pad("state", WORD)}${pad("agent", c.name)} ${pad("doing", c.doing)} ${pad_left("time", TIME)}$counts", ink: .Soft }])
+    let end = std.num.min<u64>(a.rows.len(), a.top + a.list_rows())
+    for r in a.top..end {
+        let x = a.agents[a.rows[r].at]
+        let here = x.id == a.cursor
+        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+        let ink = ink_of(x.state)
+        let branch = if a.rows[r].depth == 0 { "" } else { "${std.text.repeat("  ", a.rows[r].depth - 1)}└ " }
+        let parts: Vec<Piece> = [
+            Piece { text: if here { a.look.cursor.clone() } else { " " }, ink: .Mark }
+            Piece { text: "${a.look.sign(x.state)} ${pad(word, WORD - 1)}", ink }
+            Piece { text: " " }
+            Piece { text: branch.clone(), ink: .Soft }
+            Piece { text: pad(clean(x.name, false), std.u64.saturating_sub(c.name, branch.str_width())), ink: if here || x.state == "needs_you" { .Strong } else { .Text } }
+            Piece { text: " ${pad(doing, c.doing)} ", ink: if x.state is "failed" { .Bad } else if x.state is "working" | "needs_you" { .Text } else { .Soft } }
+            Piece { text: pad_left(time_of(x, a.now), TIME), ink: .Soft }
+        ]
+        if c.counts { parts.push(Piece { text: "${pad_left("${x.steps}", COUNT)}${pad_left(short(x.tokens_in + x.tokens_out), COUNT)}", ink: .Soft }) }
+        a.line(mut v, t, width, here && a.pane is .List, parts)
+        v.on_click(Msg.Click { on: .Agent { row: r } })
+    }
+}
+
+fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let width = a.story_width()
+    let i = a.find(a.reader.story.id) ?? return
+    let x = a.agents[i]
+    let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+    let time = time_of(x, a.now)
+    let name = a.name_of(x.id)
+    let state = " ${a.look.sign(x.state)} $word "
+    let room = std.u64.saturating_sub(width, state.str_width() + time.str_width() + 3)
+    let title = ui.tokens.fit(name, room, .Right)
+    let rest = std.u64.saturating_sub(room, title.str_width() + 2)
+    a.line(mut v, t, width, false, [
+        Piece { text: state, ink: ink_of(x.state) }
+        Piece { text: " $title", ink: .Strong }
+        Piece { text: "  ${pad(doing, rest)} ", ink: .Soft }
+        Piece { text: time, ink: .Soft }
+    ])
+    let place = short_dir(x.dir, a.user_home)
+    if !x.branch.is_empty() { place = "$place, own copy on branch ${clean(x.branch, false)}" }
+    a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(place, width - 2, .Left)}", ink: .Soft }])
+    let facts = [plural(x.steps, "step"), "${short(x.tokens_in + x.tokens_out)} tokens"].to_vec()
+    if x.failed_steps > 0 { facts.insert(1, "${x.failed_steps} failed") ?? () }
+    if x.cost_micros > 0 { facts.push("about ${money(x.cost_micros)} at API prices") }
+    if !x.model.is_empty() { facts.push(clean(x.model, false)) }
+    if !x.account.is_empty() { facts.push("account ${clean(x.account, false)}") }
+    a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(std.text.join(facts, ", "), width - 2, .Right)}", ink: .Soft }])
+    a.draw_place(mut v, t, width)
+    a.draw_items(mut v, t, width)
+}
+
+/// The line under the head. Says when older or newer events are out of sight.
+priv fn App.draw_place(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    let r = a.reader
+    let text = if !r.story.loaded { " Loading " } else if r.at_start() && r.story.from > 0 { " ↑ shows older events " } else if !r.heights.is_following_tail() { " End shows the newest " } else { "" }
+    let right = std.num.min<u64>(2, width)
+    let left = std.u64.saturating_sub(width, text.str_width() + right)
+    a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat("─", left)}$text${std.text.repeat("─", right)}", ink: .Soft }])
+}
+
+priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    let r = a.reader
+    let range = r.heights.visible_range(r.page, 0)
+    let skip = range.offset_y - range.first_y
+    let left = r.page
+    for i in range.first..range.end {
+        let item = r.story.items[i]
+        let who = if item.kind is .Asked | .Wrote { a.who(item.why) } else { "" }
+        let picked = a.pane is .Story && r.picked is .Some(p) && p == i
+        let first = true
+        for l in lines_of(item, who, a.look, width - 2, a.now) {
+            let blank = l.pieces.is_empty()
+            let lit = picked && first && !blank
+            if !blank { first = false }
+            if skip > 0 {
+                skip -= 1
+                continue
+            }
+            if left == 0 { return }
+            left -= 1
+            let parts: Vec<Piece> = [Piece { text: "${if lit { a.look.cursor } else { " " }}${std.text.repeat(" ", l.indent)}", ink: .Mark }]
+            for p in l.pieces { parts.push(p.clone()) }
+            a.line(mut v, t, width, lit, parts)
+            if r.can_pick(i) { v.on_click(Msg.Click { on: .Item { at: i } }) }
+        }
+    }
+}
+
+/// Who sent a prompt, as the start of a sentence.
+priv fn App.who(a: App, id: str) -> str { if id == "you" || id.is_empty() { "You" } else { a.name_of(id) } }
+
+fn App.draw_accounts(a: App, mut v: tui.View<Msg>, t: tui.Theme, list: Vec<vitals.accounts.AccountView>) {
+    let width = a.width
+    v.col(width: .Fill, height: .Fill) { mut v =>
+        a.line(mut v, t, width, false, [Piece { text: " Accounts", ink: .Strong }, Piece { text: "  Agents use the first one that is ready", ink: .Soft }])
+        a.line(mut v, t, width, false, [])
+        let title = std.num.clamp<u64>(width / 4, 12, 30)
+        for i in 0..list.len() {
+            let x = list[i]
+            let here = i == a.account_at
+            let health = health_of(x, a.tokens_on(x.id), a.now)
+            let ink: Ink = match x.state { "ready" => .Live, "off" => .Soft, _ => .Bad }
+            let sign = match x.state { "ready" => a.look.working.clone(), "off" => a.look.queued.clone(), _ => a.look.failed.clone() }
+            let room = std.u64.saturating_sub(width, title + 27)
+            a.line(mut v, t, width, here, [
+                Piece { text: if here { a.look.cursor.clone() } else { " " }, ink: .Mark }
+                Piece { text: "${pad_left("${i + 1}", 2)} ", ink: .Soft }
+                Piece { text: "$sign ", ink }
+                Piece { text: pad(title_of(x), title), ink: .Strong }
+                Piece { text: " ${pad(kind_of(x), 18)} ", ink: .Soft }
+                Piece { text: ui.tokens.fit(health, room, .Right), ink: if x.state is "ready" | "off" { .Text } else { .Bad } }
+            ])
+            v.on_click(Msg.Click { on: .Account { at: i } })
+        }
+        if list.get_view(a.account_at) is .Some(x) && x.state == "login" && x.kind == "claude" {
+            a.line(mut v, t, width, false, [])
+            a.line(mut v, t, width, false, [Piece { text: " Run this in another terminal, then press ${std.text.from_scalar(a.look.keys.fixed)}:", ink: .Text }])
+            a.line(mut v, t, width, false, [Piece { text: "   ${login_command(x)}", ink: .Mark }])
+        }
+    }
+}
+
+// The form
+
+priv fn rows_of(f: Field, height: u64) -> u64 {
+    if f.kind is .Text { rows } { std.num.min<u64>(rows, std.num.max<u64>(std.u64.saturating_sub(height, 18), 3)) } else { 1 }
+}
+
+/// Border, title, fields and the line for problems.
+fn form_height(f: Form, height: u64) -> u64 {
+    let sum: u64 = 4
+    for x in f.fields { sum += rows_of(x, height) + (if x.label.is_empty() && x.hint.is_empty() { 0 } else { 1 }) }
+    sum
+}
+
+fn App.draw_form(a: App, mut v: tui.View<Msg>, t: tui.Theme, f: Form) {
+    let reply = f.goal is .Reply { .. }
+    let width = if reply { a.story_width() } else { std.num.min<u64>(a.width, 84) }
+    let inner = width - 4
+    let height = form_height(f, a.height)
+    let left = if reply { a.width - width } else { (a.width - width) / 2 }
+    let top = if reply { std.u64.saturating_sub(a.height, height + 1) } else { std.u64.saturating_sub(a.height, height) / 2 }
+    v.overlay("form", anchor: .Absolute, offset_x: left.to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height),
+        background: t.overlay, border: .Rounded, border_color: t.border_focus, padding: .x(1), backdrop: false) { mut v =>
+        a.line(mut v, t, inner, false, [Piece { text: f.title.clone(), ink: .Strong }])
+        for i in 0..f.fields.len() { a.draw_field(mut v, t, f, i, inner) }
+        let last = if f.sent { Piece { text: "Sending...", ink: .Soft } } else { Piece { text: ui.tokens.fit(f.problem, inner, .Right), ink: .Bad } }
+        a.line(mut v, t, inner, false, [last])
+    }
+}
+
+priv fn App.draw_field(a: App, mut v: tui.View<Msg>, t: tui.Theme, f: Form, i: u64, width: u64) {
+    let x = f.fields[i]
+    let here = i == f.at
+    if !x.label.is_empty() || !x.hint.is_empty() {
+        let gap = if x.label.is_empty() { "" } else { "  " }
+        a.line(mut v, t, width, false, [
+            Piece { text: x.label.clone(), ink: if here { .Mark } else { .Text } }
+            Piece { text: "$gap${ui.tokens.fit(x.hint, std.u64.saturating_sub(width, x.label.str_width() + 2), .Right)}", ink: .Soft }
+        ])
+        v.on_click(Msg.Click { on: .Field { at: i } })
+    }
+    if x.kind is .Choice { values, at } {
+        let parts: Vec<Piece> = []
+        for j in 0..values.len() {
+            parts.push(Piece { text: "${if j == at { "(•)" } else { "( )" }} ${values[j]}   ", ink: if j != at { .Soft } else if here { .Mark } else { .Text } })
+        }
+        a.line(mut v, t, width, here, parts)
+        v.on_click(Msg.Click { on: .Field { at: i } })
+        return
+    }
+    let rows = rows_of(x, a.height)
+    let typed = x.input.text()
+    let caret = x.input.caret()
+    if x.kind is .Secret {
+        caret = typed[0..caret].char_count()
+        typed = std.text.repeat("*", typed.char_count())
+    }
+    let (lines, row, col) = laid_out(typed, caret, width)
+    let from = std.u64.saturating_sub(row + 1, rows)
+    let shown = std.text.join(lines, "\n")
+    let ink = tui.Style.from_pen(t.text)
+    if here && !f.sent {
+        v.input_box("typing", shown, foreground: ink.foreground, background: t.sunken, width: wide(width), height: wide(rows),
+            cursor_col: col.to_u32(), cursor_row: row.to_u32(), scroll_y: from.to_u32(), multiline: rows > 1)
+        return
+    }
+    for j in 0..rows {
+        let text = if lines.get_view(j) is .Some(l) { l.to_owned() } else { "" }
+        v.text(text, foreground: ink.foreground, background: t.sunken, width: wide(width), height: .fixed(1))
+        v.on_click(Msg.Click { on: .Field { at: i } })
+    }
+}

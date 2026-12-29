@@ -8,7 +8,8 @@ const DEFAULT_PORT: u16 = 7717
 const HELP: str = """
 Vitals: run many agents and see what each one is doing.
 
-  vitals serve [--port N]   start, then open the printed address
+  vitals [--port N]         open the app. Starts Vitals when it is not running yet
+  vitals serve [--port N]   run without the app, for use in a browser
   vitals help               show this
 
 Data is kept in ~/.vitals, or in $$VITALS_HOME.
@@ -17,7 +18,11 @@ Data is kept in ~/.vitals, or in $$VITALS_HOME.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
-        match args.get_cloned(0) ?? "help" {
+        match args.get_cloned(0) ?? "--port" {
+            "--port" => {
+                let port = port_from(args, 0) ?? return bad_port()
+                provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } { vitals.tui.run(port) }
+            }
             "runner" => vitals.engines.run_turn()
             "serve" => serve(args)
             "mcp" => tools_for(args)
@@ -40,17 +45,9 @@ priv fn tools_for(args: Vec<str>) -> u8 needs { std.sys.Host } {
 }
 
 priv fn serve(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
-    let port = if args.get_cloned(1) == .Some("--port") {
-        std.num.parse_u64(args.get_cloned(2) ?? "") ?? 0
-    } else {
-        DEFAULT_PORT.to_u64()
-    }
-    if port == 0 || port > 65535 {
-        std.sys.Stdio.eprintln("vitals: --port needs a number from 1 to 65535")
-        return 2
-    }
+    let port = port_from(args, 1) ?? return bad_port()
     try {
-        vitals.daemon.serve(port.to_u16())?
+        vitals.daemon.serve(port)?
         0
     } catch {
         vitals.daemon.CannotStart { message } => {
@@ -62,4 +59,16 @@ priv fn serve(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
             1
         }
     }
+}
+
+/// The number after `--port` at place `at`, or the usual port. `.None` when it is not a port.
+priv fn port_from(args: Vec<str>, at: u64) -> Option<u16> {
+    if args.get_cloned(at) != .Some("--port") { return .Some(DEFAULT_PORT) }
+    let port = std.num.parse_u64(args.get_cloned(at + 1) ?? "") ?? 0
+    if port == 0 || port > 65535 { .None } else { .Some(port.to_u16()) }
+}
+
+priv fn bad_port() -> u8 needs { std.sys.Host } {
+    std.sys.Stdio.eprintln("vitals: --port needs a number from 1 to 65535")
+    2
 }

@@ -1,0 +1,121 @@
+/// Questions the app asks the person: a message, a new agent, an account. Holds the fields and what was typed.
+/// Which call a finished form makes is in app.blood, how it looks in screen.blood.
+namespace vitals.tui
+
+/// What a form is for.
+@derive(std.Eq, std.Show)
+pub enum Goal {
+    /// A message to agent `id`, or the answer to its question.
+    Reply { id: str }
+    NewAgent
+    /// `id` is empty for an account that does not exist yet.
+    Account { id: str }
+}
+
+@derive(std.Eq, std.Show)
+pub enum FieldKind {
+    /// `rows` lines are visible. With more than 1, the text may have line breaks.
+    Text { rows: u64 }
+    /// Shown as dots.
+    Secret
+    /// One of a few fixed values, changed with Space.
+    Choice { values: Vec<str>, at: u64 }
+}
+
+pub struct Field {
+    pub key: str
+    pub label: str
+    pub hint: str = ""
+    pub kind: FieldKind = .Text { rows: 1 }
+    pub input: tui.TextInputState
+}
+
+pub struct Form {
+    pub goal: Goal
+    pub title: str
+    /// The word for what Enter does.
+    pub submit: str
+    pub fields: Vec<Field>
+    pub at: u64 = 0
+    /// Why it was refused. What was typed stays.
+    pub problem: str = ""
+    /// Sent, and not answered yet.
+    pub sent: bool = false
+}
+
+pub fn text_field(key: str, label: str, hint: str, rows: u64, value: str) -> Field {
+    let input = if rows > 1 { tui.TextInputState.multiline() } else { tui.TextInputState.single_line() }
+    Field { key: key.clone(), label: label.clone(), hint: hint.clone(), kind: .Text { rows }, input: input.with_text(value.clone()) }
+}
+
+pub fn choice_field(key: str, label: str, hint: str, move values: Vec<str>, at: u64) -> Field {
+    Field { key: key.clone(), label: label.clone(), hint: hint.clone(), kind: .Choice { values, at }, input: tui.TextInputState.single_line() }
+}
+
+/// What was typed or chosen for `key`.
+pub fn Form.value(f: Form, key: str) -> str {
+    for x in f.fields {
+        if x.key != key { continue }
+        return match x.kind {
+            .Choice { values, at } => values.get_cloned(at) ?? ""
+            _ => x.input.text().trim()
+        }
+    }
+    ""
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum FormAct { Stay, Submit, Close, Changed { at: u64 } }
+
+/// Tab and Shift+Tab move between fields, Enter sends the form, Esc closes it. Everything else is typing.
+pub fn Form.on_key(mut f: Form, code: u32, mods: u8) -> FormAct {
+    let n = f.fields.len()
+    if code == terminal.KEY_ESCAPE { return .Close }
+    if f.sent || n == 0 { return .Stay }
+    if code == terminal.KEY_TAB {
+        f.at = if mods & terminal.MOD_SHIFT != 0 { (f.at + n - 1) % n } else { (f.at + 1) % n }
+        return .Stay
+    }
+    let at = f.at
+    if f.fields[at].kind is .Choice { values, at: now } {
+        let count = values.len()
+        if code == terminal.KEY_ENTER { return .Submit }
+        if code == ' ' || code == terminal.KEY_RIGHT || code == terminal.KEY_LEFT {
+            let next = (now + if code == terminal.KEY_LEFT { count - 1 } else { 1 }) % count
+            f.fields[at].kind = .Choice { values: values.clone(), at: next }
+            return .Changed { at }
+        }
+        if code == terminal.KEY_DOWN { f.at = (at + 1) % n }
+        if code == terminal.KEY_UP { f.at = (at + n - 1) % n }
+        return .Stay
+    }
+    let several = f.fields[at].kind is .Text { rows } && rows > 1
+    if !several && code == terminal.KEY_DOWN { f.at = (at + 1) % n }
+    if !several && code == terminal.KEY_UP { f.at = (at + n - 1) % n }
+    if f.fields[at].input.handle_key(tui.KeyEvent { code, mods }) is .Submit { .Submit } else { .Stay }
+}
+
+pub fn Form.paste(mut f: Form, text: str) {
+    let at = f.at
+    if f.sent || at >= f.fields.len() || f.fields[at].kind is .Choice { .. } { return }
+    let _ = f.fields[at].input.paste(text)
+}
+
+/// Typed text broken into lines of `width` cells, and where the caret is in them.
+pub fn laid_out(text: str, caret: u64, width: u64) -> (Vec<str>, u64, u64) {
+    let out: Vec<str> = []
+    let (row, col): (u64, u64) = (0, 0)
+    let at: u64 = 0
+    // One cell stays free so the caret fits behind a full line.
+    let room = std.num.max<u64>(width, 2) - 1
+    while at <= text.len() {
+        let start = at
+        let line = ui.tokens.next_wrapped_line(text, room, mut at)
+        if caret >= start {
+            row = out.len()
+            col = std.num.min<u64>(text[start..std.num.max<u64>(std.num.min<u64>(caret, text.len()), start)].str_width(), room)
+        }
+        out.push(text[line.start..line.end].clone())
+    }
+    (out, row, col)
+}

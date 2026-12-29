@@ -1,0 +1,103 @@
+/// Plain words for people: what an agent is doing as one sentence, and times and numbers written short.
+/// Pure: no drawing, no clock. `clean` is the one door for text that came from an agent.
+namespace vitals.tui
+
+/// After this long without any sign of life a working agent says so.
+const SILENT_MS: u64 = 60_000
+
+/// `text` without terminal control sequences, which could move the cursor, recolour or fake the screen.
+/// `lines` keeps line breaks, otherwise they become spaces.
+pub fn clean(text: str, lines: bool) -> str {
+    if !terminal.has_term_hazard(text) { return text.clone() }
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    terminal.push_sanitized(mut out, text, lines)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// `8s`, `4m 12s`, `2h 5m`, `3d 4h`
+pub fn span(ms: u64) -> str {
+    let s = ms / 1000
+    if s < 60 { return "${s}s" }
+    if s < 3600 { return "${s / 60}m ${s % 60}s" }
+    if s < 86400 { return "${s / 3600}h ${s % 3600 / 60}m" }
+    "${s / 86400}d ${s % 86400 / 3600}h"
+}
+
+pub fn ago(ts: u64, now: u64) -> str {
+    let m = since(ts, now) / 60_000
+    if m < 1 { return "just now" }
+    if m < 60 { return "${m}m ago" }
+    if m < 1440 { return "${m / 60}h ago" }
+    "${m / 1440}d ago"
+}
+
+/// Milliseconds from `ts` to `now`, 0 when the clock was set back.
+pub fn since(ts: u64, now: u64) -> u64 { if now > ts { now - ts } else { 0 } }
+
+/// `950`, `12.4k`, `1.2M`
+pub fn short(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    if n < 100_000 { return "${n / 1000}.${n % 1000 / 100}k" }
+    if n < 1_000_000 { return "${n / 1000}k" }
+    if n < 100_000_000 { return "${n / 1_000_000}.${n % 1_000_000 / 100_000}M" }
+    "${n / 1_000_000}M"
+}
+
+/// Empty when nothing was reported. API-key accounts always report 0, and "$0" would be untrue.
+pub fn money(micros: u64) -> str {
+    if micros == 0 { return "" }
+    if micros < 10_000 { return "under $$0.01" }
+    let cents = micros % 1_000_000 / 10_000
+    "$$${micros / 1_000_000}.${if cents < 10 { "0" } else { "" }}$cents"
+}
+
+pub fn plural(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
+
+/// The start of `text` on one line, at most `max` characters wide.
+pub fn first_words(text: str, max: u64) -> str {
+    let near: view str = text[0..text.floor_char_boundary(std.num.min<u64>(text.len(), max * 4))]
+    ui.tokens.fit(std.text.join(std.text.split_whitespace(near), " "), max, .Right)
+}
+
+/// `(state, details)` in plain words. `helpers` is how many of the helpers it started are busy, and of how many.
+pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, str) {
+    let doing = clean(a.doing, false)
+    match a.state {
+        "needs_you" => ("Asks you", doing)
+        "failed" => ("Failed", doing)
+        "stopped" => ("Stopped", if doing == "Stopped" { "" } else { doing })
+        "queued" => ("Queued", "Waiting for a free slot")
+        "working" => {
+            let silent = since(a.updated, now)
+            ("Working", if silent > SILENT_MS { "$doing (no news for ${span(silent)})" } else { doing })
+        }
+        _ => {
+            let (busy, all) = helpers
+            if busy > 0 { ("Waiting", "for $busy of ${plural(all, "helper")}") } else if a.turns > 0 { ("Finished", "") } else { ("Ready", "for a task") }
+        }
+    }
+}
+
+/// `text` in exactly `width` cells, cut or filled up.
+pub fn pad(text: str, width: u64) -> str {
+    let short = ui.tokens.fit(text, width, .Right)
+    let gap = std.u64.saturating_sub(width, short.str_width())
+    "$short${std.text.repeat(" ", gap)}"
+}
+
+pub fn pad_left(text: str, width: u64) -> str {
+    let short = ui.tokens.fit(text, width, .Right)
+    let gap = std.u64.saturating_sub(width, short.str_width())
+    "${std.text.repeat(" ", gap)}$short"
+}
+
+/// A folder with the person's own folder written as `~`.
+pub fn short_dir(dir: str, home: str) -> str {
+    if !home.is_empty() && (dir == home || dir.starts_with("$home/")) { return clean("~${dir[home.len()..]}", false) }
+    clean(dir, false)
+}
+
+/// How long the turn has taken, or how long ago the last one ended.
+pub fn time_of(a: vitals.core.Agent, now: u64) -> str {
+    if a.is_busy() { span(since(a.turn_started, now)) } else { ago(if a.updated > 0 { a.updated } else { a.created }, now) }
+}

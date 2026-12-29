@@ -1,0 +1,77 @@
+namespace vitals.tui
+
+fn ev(seq: u64, kind: str, text: str) -> vitals.core.Event {
+    vitals.core.Event { seq, ts: seq * 1000, agent: "a1", kind: kind.clone(), text: text.clone() }
+}
+
+fn shown(s: Story) -> str {
+    let out: Vec<str> = []
+    for i in s.items { if !i.hidden && !(i.kind is .Fold && i.text.is_empty()) { out.push("${i.kind}: ${i.text}") } }
+    std.text.join(out, " | ").replace("Kind.", "")
+}
+
+test "a turn reads as request, steps, answer and end" {
+    let s = Story.new("a1", 0)
+    let step = vitals.core.Event { tool: "read_file", why: "To see it", detail: "{}", ..ev(3, "tool", "Reads a.txt") }
+    let result = vitals.core.Event { tool: "read_file", ok: false, detail: "gone", ..ev(4, "result", "") }
+    let usage = vitals.core.Event { tokens_in: 1000, tokens_out: 500, ..ev(6, "usage", "") }
+    let good = s.fill([ev(1, "user", "Fix it"), ev(2, "session", "x"), step, result, ev(5, "say", "Done."), usage, ev(7, "done", "")])
+    assert good
+    assert shown(s) == "Asked: Fix it | Step: Reads a.txt | Say: Done. | Ended: Finished"
+    assert s.items[2].state is .Failed && s.items[2].output == "gone" && s.items[2].took == 1000
+    assert s.items[4].why == "took 6s, 1.5k tokens"
+}
+
+test "live pieces grow one answer, and the full answer replaces them" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([])
+    assert s.take(ev(1, "user", "Hi")) is .Added
+    assert s.take(ev(1, "delta", "Hel")) is .Added
+    assert s.take(ev(1, "delta", "lo")) is .Added
+    assert shown(s) == "Asked: Hi | Live: Hello"
+    assert s.take(ev(2, "say", "Hello.")) is .Added
+    assert shown(s) == "Asked: Hi | Say: Hello."
+}
+
+test "an answer whose start was missed says so" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Hi")])
+    let _ = s.take(ev(1, "delta", "rest"))
+    assert shown(s) == "Asked: Hi | Live: … rest"
+}
+
+test "events are never lost and never doubled" {
+    let s = Story.new("a1", 0)
+    assert s.take(ev(1, "user", "Hi")) is .Missing
+    let _ = s.fill([ev(1, "user", "Hi")])
+    assert s.take(ev(1, "user", "Hi")) is .Known
+    assert s.take(ev(3, "say", "late")) is .Missing
+    let _ = s.fill([ev(1, "user", "Hi"), ev(2, "say", "one"), ev(3, "say", "late")])
+    assert shown(s) == "Asked: Hi | Say: one | Say: late"
+    let joined = s.fill([ev(9, "say", "much later")])
+    assert !joined
+}
+
+test "older steps fold and unfold" {
+    let s = Story.new("a1", 0)
+    let events = [ev(1, "user", "Go")].to_vec()
+    for i in 2..12 { events.push(vitals.core.Event { tool: "t", ..ev(i, "tool", "Step $i") }) }
+    let _ = s.fill(events)
+    assert shown(s).starts_with("Asked: Go | Fold: 4 earlier steps | Step: Step 6 |")
+    s.toggle(1)
+    assert shown(s).contains("Step: Step 2 |")
+    s.toggle(1)
+    assert !shown(s).contains("Step: Step 2 |")
+}
+
+test "a finished turn that asked something waits for the answer" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), ev(2, "need", "Which one?"), ev(3, "done", "")])
+    assert shown(s) == "Asked: Go | Question: Which one? | Ended: Waits for your answer"
+}
+
+test "text from an agent cannot steer the terminal" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "say", "a\u{1b}[2Jb\u{7}\nc"), vitals.core.Event { tool: "t", detail: "\u{1b}]0;x\u{7}", ..ev(2, "tool", "\u{1b}[31mred\nline") }])
+    for i in s.items { assert !terminal.has_term_hazard(i.text.replace("\n", "")) && !terminal.has_term_hazard(i.input) }
+}
