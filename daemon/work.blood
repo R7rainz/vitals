@@ -1,0 +1,131 @@
+/// Runs turns: starts one runner process per turn, saves and publishes what it prints, and stops it on
+/// request. A runner that dies badly becomes an `error` event here and affects nothing else.
+namespace vitals.daemon
+
+const MAX_LINE: u64 = 16 * 1024 * 1024
+/// How often a silent runner is checked for a stop request.
+const POLL_NS: u64 = 200_000_000
+
+/// Saves `e` and sends it, with the updated agent, to every open page.
+pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, http.SseHub, std.sys.Stdio } {
+    let stored = vitals.core.Hub.record(e) catch {
+        err => {
+            std.sys.Stdio.eprintln("vitals: an event could not be saved: $err")
+            return
+        }
+    }
+    let .Some(saved) = stored else { return }
+    let _ = http.SseHub.publish("all", http.SseFrame { event: "event", data: saved.to_line() })
+    if saved.is_saved() { publish_agent(saved.agent) }
+}
+
+pub fn publish_agent(id: str) needs { vitals.core.Hub, http.SseHub } {
+    if vitals.core.Hub.find(id) is .Some(a) {
+        let _ = http.SseHub.publish("all", http.SseFrame { event: "agent", data: std.json.encode(a) })
+    }
+}
+
+/// One thread's life: take a job, run it and any prompt that waited behind it, repeat.
+pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    while Queue.take() is .Some(first) {
+        let next: Option<Job> = .Some(move first)
+        while next is .Some(job) {
+            run_job(job, port)
+            next = Queue.finish(job.agent)
+            // It was shown as a message while it waited. Now it starts a turn of its own.
+            if next is .Some(waited) { tell(waited.agent, "user", waited.prompt) }
+        }
+    }
+}
+
+priv fn run_job(job: Job, port: u64) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let .Some(agent) = vitals.core.Hub.find(job.agent) else { return }
+    if vitals.core.Hub.take_stop(agent.id) { return tell(agent.id, "stopped", "Stopped before it started") }
+    let turn = vitals.engines.Turn {
+        agent: agent.id.clone(), dir: agent.dir.clone(), prompt: job.prompt.clone(),
+        accounts: ready_accounts(vitals.core.Hub.home()),
+        session: agent.session.clone(), session_account: agent.session_account.clone(),
+        handoff: handoff_for(agent), model: agent.model.clone(), effort: agent.effort.clone(),
+        home: vitals.core.Hub.home(), port,
+    }
+    match (try run_runner(turn)) {
+        .Ok(end) => match end {
+            .Clean => {}
+            .Stopped => tell(agent.id, "stopped", "Stopped")
+            .Crashed(why) => tell(agent.id, "error", "The turn ended unexpectedly ($why). Send the prompt again to continue.")
+        }
+        .Err(e) => tell(agent.id, "error", "The turn could not start: $e")
+    }
+}
+
+priv enum RunnerEnd { Clean, Stopped, Crashed(str) }
+
+priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
+    needs { vitals.core.Hub, http.SseHub, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError }
+{
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    cmd.args = ["runner"]
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = std.sys.Stream.Inherit
+    let child = std.sys.spawn_io(cmd, options)?
+    let sent = try child.write_all(std.json.encode(turn))
+    child.close_stdin()
+    let ended = false
+    let pending = std.bytes.Bytes.new()
+    if sent is .Ok(_) {
+        loop {
+            if vitals.core.Hub.take_stop(turn.agent) {
+                child.abort()
+                return RunnerEnd.Stopped
+            }
+            let got = try child.read_stdout_within(mut pending, POLL_NS)
+            if got is .Err(e) {
+                if e.kind is std.sys.IoKind.TimedOut { continue }
+                break
+            }
+            if got is .Ok(n) && n == 0 { break }
+            for line in vitals.core.take_lines(mut pending, MAX_LINE) {
+                let e = vitals.core.Event.from_line(line) ?? continue
+                if e.kind == "done" || e.kind == "error" { ended = true }
+                publish(vitals.core.Event { agent: turn.agent.clone(), ..e })
+            }
+        }
+    }
+    let exit = child.wait()?
+    if ended { RunnerEnd.Clean } else { RunnerEnd.Crashed(exit_text(exit)) }
+}
+
+priv fn exit_text(e: std.sys.Exit) -> str {
+    match e {
+        .Code { code } => "status $code"
+        .Signal { number } => "signal $number"
+        .Unknown => "unknown reason"
+    }
+}
+
+pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, http.SseHub, std.sys.Stdio } {
+    publish(vitals.core.Event { kind: kind.clone(), agent: agent.clone(), text: text.clone(), ok: kind != "error" })
+}
+
+/// Accounts to try, best first.
+priv fn ready_accounts(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = vitals.accounts.load(home) ?? []
+    for a in all { if a.enabled { out.push(a.id.clone()) } }
+    out
+}
+
+/// The conversation so far in a few lines, for an account that has not seen it.
+priv fn handoff_for(agent: vitals.core.Agent) -> str needs { std.sys.Fs, vitals.core.Hub } {
+    let lines: Vec<str> = []
+    let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 60) ?? []
+    for e in events {
+        match e.kind {
+            "user" => lines.push("Person: ${vitals.engines.clip(e.text, 600)}")
+            "say" => lines.push("Agent: ${vitals.engines.clip(e.text, 600)}")
+            "tool" => lines.push("Step: ${e.text}")
+            _ => {}
+        }
+    }
+    std.text.join(lines, "\n")
+}

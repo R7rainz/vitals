@@ -16,6 +16,7 @@ blood check          # types, about a second
 blood test           # changed tests
 blood lint           # once, before a commit
 ./build.sh           # native binary in ./vitals
+python3 tests/daemon_test.py   # the real program, from outside
 ```
 
 Use `blood guide`, `blood guide std` and `blood map --sig 'http.*'` for exact signatures. Do not guess

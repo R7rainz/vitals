@@ -18,6 +18,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **No `?` after `with_mutex(...)`.** A failure inside the closure passes straight through to the enclosing function.
 
+- **`std.sys.Fs.stat` does not follow links.** `/tmp` is a link on a Mac. Call `std.sys.Fs.resolve` first.
+- **Inside `provide { A.Live(..) }` a layer may fail to start.** Create anything that must be consumed (a server, a
+  file) inside the block, not before it.
+- **Service calls that cross threads need a `shareable` service.** `std.sys.Env` is not one. Read it before the `fork`.
+
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,

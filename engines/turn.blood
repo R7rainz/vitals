@@ -1,0 +1,44 @@
+/// What a runner is asked to do, and how an engine says it ended. The JSON shape is in
+/// docs/CONTRACTS.md. `emit` is the only way anything in a runner speaks to the daemon.
+namespace vitals.engines
+
+@derive(std.Json)
+pub struct Turn {
+    pub agent: str
+    pub dir: str
+    pub prompt: str
+    pub accounts: Vec<str> = []
+    pub session: str = ""
+    pub session_account: str = ""
+    pub handoff: str = ""
+    pub model: str = ""
+    pub effort: str = ""
+    pub home: str
+    pub port: u64 = 0
+}
+
+/// How one engine's attempt at a turn ended.
+pub enum Ending {
+    Done
+    Failed(str)
+    /// This account cannot serve now. `until` is Unix seconds, or 0 when only the person can fix it.
+    AccountDown { reason: str, until: u64 }
+}
+
+/// Longest tool output kept in an event.
+pub const MAX_DETAIL: u64 = 4000
+
+/// Prints one event line. A closed pipe means the daemon is gone, so there is nobody left to tell.
+pub fn emit(e: vitals.core.Event) needs { std.sys.Stdio } {
+    let line = e.to_line()
+    line.push("\n")
+    let _ = try std.sys.Stdio.write_out(line)
+}
+
+/// `text` cut to `max` bytes on a character boundary, saying how much was left out.
+pub fn clip(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    let end = text.floor_char_boundary(max)
+    let kept: view str = text[0..end]
+    "$kept\n... ${text.len() - end} more bytes"
+}

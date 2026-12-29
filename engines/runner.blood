@@ -1,0 +1,65 @@
+/// The runner process: one agent turn, then exit. Tries the given accounts in order and moves on only
+/// when an account is down. Reports everything as events and keeps nothing.
+namespace vitals.engines
+
+/// Runs the turn described on stdin. Returns the process exit status.
+pub fn run_turn() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    let turn = read_turn() ?? {
+        std.sys.Stdio.eprintln("vitals runner: no valid turn on stdin")
+        return 2
+    }
+    let known = vitals.accounts.load(turn.home) ?? {
+        emit(vitals.core.Event { kind: "error", ok: false, text: "The account list (accounts.json) cannot be read. Fix or delete it." })
+        return 0
+    }
+    for id in turn.accounts {
+        let account = known.find({ a => a.id == id }) ?? continue
+        emit(vitals.core.Event {
+            kind: "status", text: "Starting with ${label_of(account)}", account: account.id.clone(),
+        })
+        match run_engine(turn, account) {
+            .Done => {
+                emit(vitals.core.Event.of("done", "Finished"))
+                return 0
+            }
+            .Failed(message) => {
+                emit(vitals.core.Event { kind: "error", ok: false, text: message.clone() })
+                return 0
+            }
+            .AccountDown { reason, until } => emit(vitals.core.Event {
+                kind: "account", ok: false, account: account.id.clone(),
+                text: "${label_of(account)} ${down_text(reason)}, trying the next account",
+                detail: "{\"reason\":\"$reason\",\"until\":$until}",
+            })
+        }
+    }
+    emit(vitals.core.Event {
+        kind: "error", ok: false,
+        text: "No account can answer right now. Log in again, or wait for a limit to reset, then continue.",
+    })
+    0
+}
+
+priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Turn>(std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?)?
+}
+
+priv fn run_engine(turn: Turn, account: vitals.accounts.Account) -> Ending
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process }
+{
+    match account.kind {
+        "claude" => run_claude(turn, account)
+        "test" => run_test(turn, account)
+        _ => Ending.Failed("Account ${account.id} has an unknown kind: ${account.kind}")
+    }
+}
+
+pub fn label_of(a: vitals.accounts.Account) -> str { if a.label.is_empty() { a.id.clone() } else { a.label.clone() } }
+
+priv fn down_text(reason: str) -> str {
+    match reason {
+        "login" => "needs a new login"
+        "limit" => "reached its limit"
+        _ => "is not answering"
+    }
+}

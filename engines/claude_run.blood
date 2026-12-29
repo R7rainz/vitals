@@ -1,0 +1,51 @@
+/// The process side of the Claude Code engine: starts it, feeds the prompt, reads it line by line.
+namespace vitals.engines
+
+/// Lines longer than this are dropped instead of growing without end.
+const MAX_LINE: u64 = 16 * 1024 * 1024
+
+pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let cmd = std.sys.command(std.sys.Env.var("VITALS_CLAUDE") ?? "claude")
+    cmd.args = claude_args(turn, account.id, "")
+    cmd.cwd = turn.dir.clone()
+    if !account.config_dir.is_empty() { cmd.env = .Some(with_config_dir(account.config_dir)) }
+    // Its error text goes to ours, which the daemon keeps for the failure message.
+    cmd.stderr = std.sys.Stream.Inherit
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = std.sys.Stream.Inherit
+    let child = std.sys.spawn_io(cmd, options) catch {
+        std.sys.IoError { kind, .. } => return Ending.Failed("Claude Code could not be started ($kind). Install it, or add an API key account.")
+    }
+    let sent = try child.write_all(prompt_for(turn, account.id))
+    child.close_stdin()
+    let read = ClaudeRead { account: account.id.clone() }
+    if sent is .Ok(_) { pump_lines(mut child, mut read) }
+    let _ = child.wait() ?? std.sys.Exit.Code { code: 1 }
+    std.mem.take(mut read.ending) ?? classify("")
+}
+
+/// The prompt, led by what already happened when this account does not know the conversation.
+pub fn prompt_for(turn: Turn, account: str) -> str {
+    let continues = !turn.session.is_empty() && turn.session_account == account
+    if continues || turn.handoff.is_empty() { return turn.prompt.clone() }
+    "You are continuing work that was started earlier. What happened so far:\n${turn.handoff}\n\nDo not repeat finished steps. The request now:\n${turn.prompt}"
+}
+
+priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) needs { std.sys.Stdio } {
+    let pending = std.bytes.Bytes.new()
+    while (child.read_stdout_some(mut pending) ?? 0) > 0 {
+        for line in vitals.core.take_lines(mut pending, MAX_LINE) {
+            for e in translate(mut read, line) { emit(e) }
+        }
+    }
+}
+
+/// This process's environment with the account's own Claude Code folder.
+priv fn with_config_dir(dir: str) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key != "CLAUDE_CONFIG_DIR" { out.push("$key=$value") }
+    }
+    out.push("CLAUDE_CONFIG_DIR=$dir")
+    out
+}

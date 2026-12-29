@@ -1,0 +1,61 @@
+/// The line of work between the web API and the threads that run turns. Guarantees that one agent never
+/// runs two turns at once: a prompt for a busy agent waits here until its current turn ends.
+namespace vitals.daemon
+
+pub struct Job {
+    pub agent: str
+    pub prompt: str
+}
+
+pub shareable service Queue {
+    /// Hands `job` to a free thread, or keeps it for later when its agent is busy. `true` if handed over.
+    fn submit(job: Job) -> bool;
+    /// Waits for the next job. `.None` once the daemon is closing.
+    fn take() -> Option<Job>;
+    /// Says the agent's turn ended, and returns the prompt that was waiting for it, if any.
+    fn finish(agent: str) -> Option<Job>;
+    fn close();
+}
+
+priv struct QueueState {
+    busy: Set<str>
+    waiting: Vec<Job>
+}
+
+pub layer Queue.Live: Queue {
+    let line: std.sync.Channel<Job> = new_line()
+    let state: std.sync.Shared<std.sync.Mutex<QueueState>> = new_state()
+    defer release_line(move line)
+
+    fn submit(job: Job) -> bool {
+        let now = std.sync.Shared.with_mutex(state, { mut s =>
+            if s.busy.insert(job.agent.clone()) { return true }
+            s.waiting.push(job.clone())
+            false
+        })
+        if now { let _ = line.try_send(job.clone()) }
+        now
+    }
+
+    fn take() -> Option<Job> { (try line.recv()).ok() }
+
+    fn finish(agent: str) -> Option<Job> {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            for i in 0..s.waiting.len() {
+                if s.waiting[i].agent == agent { return (try s.waiting.remove(i)).ok() }
+            }
+            let _ = s.busy.remove(agent)
+            Option<Job>.None
+        })
+    }
+
+    fn close() { std.sync.Channel.close(line) }
+}
+
+priv fn new_line() -> std.sync.Channel<Job> { std.sync.Channel.new(0) }
+
+priv fn release_line(move line: std.sync.Channel<Job>) { std.sync.Channel.release(move line) }
+
+priv fn new_state() -> std.sync.Shared<std.sync.Mutex<QueueState>> {
+    std.sync.Shared.new_mutex(QueueState { busy: [], waiting: [] })
+}

@@ -1,0 +1,26 @@
+/// An account: a named way to reach a model. The list lives in `accounts.json`, in priority order.
+/// A secret is never part of this record, so the record is safe to show and log.
+namespace vitals.accounts
+
+@derive(std.Json)
+pub struct Account {
+    pub id: str
+    /// `claude` (the user's Claude Code login), `api` (a key), or `test` (no network).
+    pub kind: str
+    pub label: str = ""
+    pub enabled: bool = true
+    /// Claude Code config folder. Empty means the default login.
+    pub config_dir: str = ""
+    pub base_url: str = ""
+    /// Used when a turn does not name a model.
+    pub model: str = ""
+}
+
+/// The saved accounts, or the default Claude Code login when none were set up yet.
+pub fn load(home: str) -> Vec<Account> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = "$home/accounts.json"
+    if !std.sys.Fs.exists(path)? {
+        return [Account { id: "claude", kind: "claude", label: "Claude Code" }]
+    }
+    std.json.decode<Vec<Account>>(std.sys.Fs.read_text(path)?)?
+}

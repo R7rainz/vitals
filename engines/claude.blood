@@ -1,0 +1,157 @@
+/// Runs the user's own installed Claude Code for one turn and translates its output to events.
+/// It never reads a login: each account is only a config folder handed over in `CLAUDE_CONFIG_DIR`.
+/// `translate` is pure, so saved sample output can test it without the program.
+namespace vitals.engines
+
+/// What `translate` has learned so far in this turn.
+pub struct ClaudeRead {
+    pub account: str
+    pub ending: Option<Ending> = .None
+    /// Tool names by call id, because results only carry the id.
+    pub tools: Map<str, str> = Map.new()
+}
+
+/// The command for one turn. Lean on purpose: see "Claude Code as an engine" in docs/LESSONS.md.
+pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
+    let args: Vec<str> = [
+        "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
+        "--permission-mode", "auto",
+    ]
+    if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
+    if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
+    if !mcp_config.is_empty() { args.push("--mcp-config"); args.push(mcp_config.clone()) }
+    if !turn.session.is_empty() && turn.session_account == account {
+        args.push("--resume")
+        args.push(turn.session.clone())
+    }
+    args
+}
+
+/// Turns one output line into events. Unknown lines give none: the format grows over time.
+pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
+    let out: Vec<vitals.core.Event> = []
+    let v = std.json.Value.parse(line) ?? return out
+    match text_at(v, "type") {
+        "system" => {
+            if text_at(v, "subtype") == "init" {
+                out.push(vitals.core.Event {
+                    kind: "session", detail: text_at(v, "session_id"),
+                    account: read.account.clone(), model: text_at(v, "model"),
+                })
+            }
+        }
+        "stream_event" => {
+            if v.get_view("event") is .Some(ev) && ev.get_view("delta") is .Some(d) {
+                let piece = text_at(d, "text")
+                if !piece.is_empty() { out.push(vitals.core.Event.of("delta", piece)) }
+            }
+        }
+        "assistant" => read_blocks(mut read, v, mut out)
+        "user" => read_blocks(mut read, v, mut out)
+        "rate_limit_event" => read_limit(mut read, v, mut out)
+        "result" => read_result(mut read, v, mut out)
+        _ => {}
+    }
+    out
+}
+
+priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
+    let .Some(message) = v.get_view("message") else { return }
+    let .Some(content) = message.get_view("content") else { return }
+    for i in 0..content.len() {
+        let .Some(block) = content.at_view(i) else { continue }
+        match text_at(block, "type") {
+            "text" => out.push(vitals.core.Event.of("say", text_at(block, "text")))
+            "thinking" => {
+                let thought = text_at(block, "thinking")
+                if !thought.is_empty() { out.push(vitals.core.Event.of("think", thought)) }
+            }
+            "tool_use" => {
+                let name = text_at(block, "name")
+                read.tools.insert(text_at(block, "id"), name.clone())
+                let input = block.get_view("input")
+                let raw = if input is .Some(x) { x.encode() } else { "" }
+                let (text, why) = describe(name, raw)
+                out.push(vitals.core.Event { kind: "tool", text, why, tool: name, detail: clip(raw, MAX_DETAIL) })
+            }
+            "tool_result" => {
+                let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
+                let name = read.tools.get_cloned(text_at(block, "tool_use_id")) ?? ""
+                out.push(vitals.core.Event {
+                    kind: "result", tool: name, ok: !bad, detail: clip(result_text(block), MAX_DETAIL),
+                })
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A tool result is either plain text or a list of text blocks.
+priv fn result_text(block: std.json.Value) -> str {
+    let .Some(content) = block.get_view("content") else { return "" }
+    if content.as_str() is .Some(s) { return s.clone() }
+    let parts: Vec<str> = []
+    for i in 0..content.len() {
+        if content.at_view(i) is .Some(part) { parts.push(text_at(part, "text")) }
+    }
+    std.text.join(parts, "\n")
+}
+
+/// Reports the fullest limit window, which is the one that will stop the account first.
+priv fn read_limit(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
+    let .Some(info) = v.get_view("rate_limit_info") else { return }
+    let used: f64 = 0.0
+    let resets = number_at(info, "resetsAt")
+    if info.get_view("unifiedWindows") is .Some(windows) {
+        for name in ["five_hour", "seven_day"] {
+            let .Some(w) = windows.get_view(name) else { continue }
+            let u = if w.get_view("utilization") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
+            if u >= used { used = u; resets = number_at(w, "resetsAt") }
+        }
+    }
+    let percent = (used * 100.0).to_u64()
+    out.push(vitals.core.Event {
+        kind: "limit", account: read.account.clone(), text: "$percent% of the limit used",
+        detail: "{\"used\":$used,\"resets\":$resets}",
+    })
+    if text_at(info, "status") == "rejected" {
+        read.ending = .Some(Ending.AccountDown { reason: "limit", until: resets })
+    }
+}
+
+priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
+    if v.get_view("usage") is .Some(u) {
+        let cost = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
+        let cached = number_at(u, "cache_read_input_tokens")
+        out.push(vitals.core.Event {
+            kind: "usage", account: read.account.clone(),
+            tokens_in: number_at(u, "input_tokens") + number_at(u, "cache_creation_input_tokens") + cached,
+            tokens_out: number_at(u, "output_tokens"), tokens_cached: cached,
+            cost_micros: (cost * 1_000_000.0).to_u64(),
+        })
+    }
+    if read.ending is .Some(_) { return }
+    let bad = if v.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
+    read.ending = .Some(if bad { classify(text_at(v, "result")) } else { Ending.Done })
+}
+
+/// Decides from an error sentence whether another account could help.
+pub fn classify(message: str) -> Ending {
+    let m = std.text.ascii_lower_str(message)
+    for sign in ["not logged in", "/login", "oauth", "authentication", "invalid api key", "401"] {
+        if m.contains(sign) { return Ending.AccountDown { reason: "login", until: 0 } }
+    }
+    for sign in ["usage limit", "rate limit", "limit reached", "hit your limit", "out of credits", "429"] {
+        if m.contains(sign) { return Ending.AccountDown { reason: "limit", until: 0 } }
+    }
+    Ending.Failed(if message.is_empty() { "Claude Code stopped without saying why" } else { message.clone() })
+}
+
+pub fn text_at(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+pub fn number_at(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+}

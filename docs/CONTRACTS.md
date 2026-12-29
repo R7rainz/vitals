@@ -45,6 +45,19 @@ One function in `engines/`: `fn run_<name>(turn: Turn, account: Account) -> Endi
 `Ending` is `.Done`, `.Failed(message)` or `.AccountDown { reason, until }`. Only the last one makes the runner try
 the next account.
 
+## A tool
+
+Types are in `tools/tool.blood`. A group of tools is two functions in its own file:
+
+- `pub fn <group>_tools() -> Vec<Tool>` lists them
+- `pub fn run_<group>(name: str, input: std.json.Value, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
+  when the name is not in this group
+
+Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D). The coordinator joins them in
+`tools/all.blood`, which the API engine and the MCP server both use. Tool names are `snake_case` verbs, such as `read_file`.
+A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
+New tools also get a plain sentence in `engines/describe.blood`: send the coordinator the wording.
+
 ## HTTP API
 
 On `127.0.0.1` only. Every `/api` call needs the key: the `vitals_key` cookie, or `Authorization: Bearer <key>`.

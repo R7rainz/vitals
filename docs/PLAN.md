@@ -25,6 +25,9 @@ Each one has a gate. The next does not start until the gate passes on `main`.
 | M2 | Insight and Lua settings | 1 worker | See lane E |
 | M3 | Whole-product test, independent review, first release | Coordinator and a fresh reviewer | A person's full path run on the real binary. No open serious findings |
 
+**M0 passed on 2026-12-29.** Real Claude Code turn with a follow-up that remembered it. 12 outside tests pass:
+crash isolation, restart, stop, failover, 20 agents on 8 slots. 12 idle agents: 4.2 MB. Program: 1.5 MB.
+
 ## Lanes
 
 A lane may edit only the folders it owns. Everything between lanes is fixed in [CONTRACTS.md](CONTRACTS.md).

@@ -1,0 +1,54 @@
+namespace vitals.engines
+
+// Shortened lines from a real run of Claude Code 2.1.358.
+const INIT: str = r#"{"type":"system","subtype":"init","session_id":"s-1","model":"claude-haiku-5-5"}"#
+const DELTA: str = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"po"}}}"#
+const TOOL: str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"wc -w notes.txt","description":"Count words"}}]}}"#
+const RESULT: str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"no such file"}]}]}}"#
+const LIMIT: str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":100,"unifiedWindows":{"five_hour":{"utilization":0.02,"resetsAt":100},"seven_day":{"utilization":0.34,"resetsAt":200}}}}"#
+const END: str = r#"{"type":"result","is_error":false,"result":"pong","total_cost_usd":0.001,"usage":{"input_tokens":2,"cache_creation_input_tokens":8,"cache_read_input_tokens":90,"output_tokens":4}}"#
+
+test "each kind of Claude Code line becomes the right event" {
+    let read = ClaudeRead { account: "main" }
+    assert translate(mut read, INIT)[0].detail == "s-1"
+    assert translate(mut read, DELTA)[0].text == "po"
+    let step = translate(mut read, TOOL)
+    assert step[0].text == "Count words"
+    assert step[0].why == "wc -w notes.txt"
+    let back = translate(mut read, RESULT)
+    assert back[0].tool == "Bash"
+    assert !back[0].ok
+    assert back[0].detail == "no such file"
+    let usage = translate(mut read, END)
+    assert usage[0].tokens_in == 100
+    assert usage[0].cost_micros == 1000
+    assert read.ending is .Some(.Done)
+}
+
+test "the fullest limit window is the one reported" {
+    let read = ClaudeRead { account: "main" }
+    let e = translate(mut read, LIMIT)
+    assert e[0].text == "34% of the limit used"
+    assert e[0].detail == r#"{"used":0.34,"resets":200}"#
+}
+
+test "unknown and broken lines are ignored" {
+    let read = ClaudeRead { account: "main" }
+    for line in ["", "not json", "[]", r#"{"type":"brand_new"}"#, r#"{"type":"assistant"}"#, r#"{"type":"user","message":{"content":5}}"#] {
+        assert translate(mut read, line).is_empty()
+    }
+}
+
+test "login and limit messages call for another account, others do not" {
+    assert classify("Not logged in. Please run /login") is .AccountDown { reason: "login", .. }
+    assert classify("You've hit your limit, resets 5pm") is .AccountDown { reason: "limit", .. }
+    assert classify("The file is too large") is .Failed(_)
+}
+
+test "only the account that owns a conversation resumes it" {
+    let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", session: "s-1", session_account: "one", handoff: "did X" }
+    assert claude_args(turn, "one", "").contains("--resume")
+    assert !claude_args(turn, "two", "").contains("--resume")
+    assert prompt_for(turn, "one") == "go"
+    assert prompt_for(turn, "two").contains("did X")
+}

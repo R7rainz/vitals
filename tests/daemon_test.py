@@ -1,0 +1,150 @@
+"""Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
+No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
+import json, os, signal, subprocess, tempfile, time, unittest, urllib.error, urllib.request, warnings
+
+warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 7801
+URL = f"http://127.0.0.1:{PORT}"
+
+
+class Daemon(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="vitals-test-")
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "one", "kind": "test"}, {"id": "last", "kind": "test"}], f)
+        self.start()
+
+    def tearDown(self):
+        self.proc.kill()
+        self.proc.wait()
+
+    def start(self):
+        env = {**os.environ, "VITALS_HOME": self.home}
+        with open(f"{self.home}/log", "a") as log:
+            self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log)
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(URL, timeout=1).read()
+                break
+            except OSError:
+                time.sleep(0.1)
+        with open(f"{self.home}/key") as f:
+            self.key = f.read()
+
+    def call(self, method, path, body=None, headers=None):
+        h = {"Authorization": f"Bearer {self.key}", **(headers or {})}
+        data = None if body is None else json.dumps(body).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(URL + path, data, h, method=method), timeout=5) as r:
+                return r.status, json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"null")
+
+    def new(self, prompt):
+        status, agent = self.call("POST", "/api/agents", {"name": "t", "dir": "/tmp", "prompt": prompt})
+        self.assertEqual(status, 200, agent)
+        return agent["id"]
+
+    def agent(self, id):
+        return next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)
+
+    def wait(self, id, *states, seconds=10):
+        end = time.time() + seconds
+        while time.time() < end:
+            a = self.agent(id)
+            if a["state"] in states:
+                return a
+            time.sleep(0.05)
+        self.fail(f"still {a['state']}: {a['doing']}")
+
+    def kinds(self, id):
+        return [e["kind"] for e in self.call("GET", f"/api/agents/{id}/events")[1]]
+
+    def test_only_the_owner_gets_in(self):
+        for headers in ({"Authorization": "Bearer wrong"}, {"Origin": "http://evil.example"}, {"Host": "evil.example"}):
+            self.assertIn(self.call("GET", "/api/state", headers=headers)[0], (401, 403), headers)
+        self.assertEqual(oct(os.stat(f"{self.home}/key").st_mode & 0o777), "0o600")
+
+    def test_a_turn_finishes_and_is_counted(self):
+        a = self.wait(self.new("step step"), "idle")
+        self.assertEqual((a["steps"], a["tokens_in"], a["turns"]), (2, 10, 1))
+
+    def test_next_account_takes_over(self):
+        id = self.new("limit step")
+        self.assertEqual(self.wait(id, "idle")["account"], "last")
+        self.assertIn("account", self.kinds(id))
+
+    def test_a_crashed_runner_hurts_only_its_own_turn(self):
+        bad, good = self.new("step crash"), self.new("slow step")
+        self.assertIn("unexpectedly", self.wait(bad, "failed")["doing"])
+        self.wait(good, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{bad}/prompt", {"text": "step"})[0], 200)
+        self.wait(bad, "idle")
+
+    def test_stop_is_quick_and_leaves_no_process(self):
+        id = self.new("slow slow slow slow slow slow slow slow")
+        self.wait(id, "working")
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped", seconds=2)
+        left = subprocess.run(["pgrep", "-P", str(self.proc.pid)], capture_output=True, text=True).stdout
+        self.assertEqual(left, "")
+
+    def test_a_prompt_for_a_busy_agent_waits_its_turn(self):
+        id = self.new("slow step")
+        self.wait(id, "working")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        end = time.time() + 8
+        while self.agent(id)["turns"] < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.wait(id, "idle")
+        kinds = self.kinds(id)
+        self.assertEqual(kinds.count("done"), 2)
+        self.assertLess(kinds.index("done"), len(kinds) - 1 - kinds[::-1].index("user"))
+
+    def test_more_agents_than_slots_all_finish(self):
+        ids = [self.new("slow step") for _ in range(20)]
+        for id in ids:
+            self.wait(id, "idle", seconds=20)
+
+    def test_a_restart_keeps_history_and_marks_cut_off_turns(self):
+        done, cut = self.new("step"), self.new("slow slow slow slow slow slow")
+        self.wait(done, "idle")
+        self.wait(cut, "working")
+        self.proc.send_signal(signal.SIGKILL)
+        self.proc.wait()
+        self.start()
+        self.assertEqual(self.agent(cut)["state"], "stopped")
+        self.assertIn("say", self.kinds(done))
+
+    def test_a_second_daemon_on_the_same_data_refuses(self):
+        r = subprocess.run([f"{ROOT}/vitals", "serve", "--port", "7802"], env={**os.environ, "VITALS_HOME": self.home},
+                           capture_output=True, text=True, timeout=5)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("already running", r.stderr)
+
+    def test_bad_requests_are_explained(self):
+        self.assertEqual(self.call("POST", "/api/agents", {"dir": "/no/such"})[0], 422)
+        self.assertEqual(self.call("POST", "/api/agents", {"wrong": 1})[0], 422)
+        self.assertEqual(self.call("GET", "/api/agents/none/events")[0], 404)
+
+    def test_pages_see_events_live(self):
+        r = urllib.request.urlopen(urllib.request.Request(
+            URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+        self.new("step")
+        seen = ""
+        while "Finished" not in seen:
+            seen += r.readline().decode()
+        self.assertIn("event: agent", seen)
+        self.assertIn("Reading notes.txt", seen)
+
+    def test_idle_memory_stays_small(self):
+        for _ in range(12):
+            self.wait(self.new("step"), "idle")
+        kb = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(self.proc.pid)]))
+        print(f"\n12 idle agents: {kb / 1024:.1f} MB in total")
+        self.assertLess(kb, 30_000)
+
+
+if __name__ == "__main__":
+    unittest.main(warnings="ignore")

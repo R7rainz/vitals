@@ -1,0 +1,38 @@
+/// Decides who may talk to the daemon. It can run commands on this machine, so a web page open in the
+/// same browser must not be able to reach it: `Host` stops DNS tricks, `Origin` stops other sites, and
+/// the key stops everything else.
+namespace vitals.daemon
+
+@derive(std.Json)
+struct Problem { error: str }
+
+pub fn problem(status: u16, text: str) -> http.Response { http.Response.json(status, Problem { error: text.clone() }) }
+
+/// The refusal for `req`, or `.None` when it may go on. The page itself needs no key: it holds no data.
+pub fn guard(req: http.Request, key: str, port: u64) -> Option<http.Response> {
+    let host = req.header("Host") ?? ""
+    if host != "127.0.0.1:$port" && host != "localhost:$port" {
+        return .Some(problem(403, "This address is not allowed"))
+    }
+    if req.header("Origin") is .Some(origin) && origin != "http://$host" {
+        return .Some(problem(403, "Requests from other sites are not allowed"))
+    }
+    let path = std.bytes.to_str(req.path()) ?? ""
+    if !path.starts_with("/api") { return .None }
+    let given = req.bearer() ?? cookie_key(req.header("Cookie") ?? "")
+    if same(given, key) { return .None }
+    .Some(problem(401, "Open Vitals with the `vitals` command to log this browser in"))
+}
+
+pub fn cookie_key(header: str) -> str {
+    for part in header.split(";") {
+        let piece = part.trim()
+        if piece.starts_with("vitals_key=") { return piece["vitals_key=".len()..].clone() }
+    }
+    ""
+}
+
+/// Equality that takes the same time wherever the difference is.
+pub fn same(a: str, b: str) -> bool {
+    !b.is_empty() && std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b))
+}

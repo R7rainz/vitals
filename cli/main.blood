@@ -1,6 +1,52 @@
-/// Command line entry point.
+/// Command line entry point. `runner` is internal: the daemon starts it for every turn.
 namespace vitals
 
-pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out("vitals\n")? }
+const DEFAULT_PORT: u16 = 7717
+
+const HELP: str = """
+Vitals: run many agents and see what each one is doing.
+
+  vitals serve [--port N]   start, then open the printed address
+  vitals help               show this
+
+Data is kept in ~/.vitals, or in $$VITALS_HOME.
+"""
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        match args.get_cloned(0) ?? "help" {
+            "runner" => vitals.engines.run_turn()
+            "serve" => serve(args)
+            _ => {
+                std.sys.Stdio.eprintln(HELP)
+                0
+            }
+        }
+    }
+}
+
+priv fn serve(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    let port = if args.get_cloned(1) == .Some("--port") {
+        std.num.parse_u64(args.get_cloned(2) ?? "") ?? 0
+    } else {
+        DEFAULT_PORT.to_u64()
+    }
+    if port == 0 || port > 65535 {
+        std.sys.Stdio.eprintln("vitals: --port needs a number from 1 to 65535")
+        return 2
+    }
+    try {
+        vitals.daemon.serve(port.to_u16())?
+        0
+    } catch {
+        vitals.daemon.CannotStart { message } => {
+            std.sys.Stdio.eprintln("vitals: $message")
+            1
+        }
+        _ => {
+            std.sys.Stdio.eprintln("vitals: the data folder ${vitals.core.home_dir()} cannot be used")
+            1
+        }
+    }
 }

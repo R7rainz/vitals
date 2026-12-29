@@ -1,0 +1,23 @@
+/// An engine without a model, for tests and for trying the interface. The prompt is a script, one
+/// word per step: `step`, `slow` (waits), `fail`, `limit`, `ask`, `crash` (ends the process).
+namespace vitals.engines
+
+pub fn run_test(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    for word in turn.prompt.split(" ") {
+        match word {
+            "step" => {
+                emit(vitals.core.Event { kind: "tool", tool: "read", text: "Reading notes.txt", why: "To see what is there" })
+                emit(vitals.core.Event { kind: "result", tool: "read", detail: "hello" })
+            }
+            "slow" => std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000_000 })
+            "fail" => return Ending.Failed("The test asked for a failure")
+            "limit" => if account.id != "last" { return Ending.AccountDown { reason: "limit", until: 0 } }
+            "ask" => emit(vitals.core.Event.of("need", "Which colour do you want?"))
+            "crash" => std.sys.Process.exit(101)
+            _ => {}
+        }
+    }
+    emit(vitals.core.Event.of("say", "Test answer from ${account.id}"))
+    emit(vitals.core.Event { kind: "usage", tokens_in: 10, tokens_out: 5, account: account.id.clone() })
+    Ending.Done
+}
