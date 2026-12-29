@@ -112,7 +112,7 @@ Why: [DEVELOPER_LOOP.md](DEVELOPER_LOOP.md). Built in this order, each part usef
 | Claude Code changes its output | Unknown lines are ignored, and the turn still ends with a clear message | Saved sample output is a test |
 | The daemon crashes | It restarts, marks running turns `stopped`, and offers to continue | Event files are append only |
 | An account cannot be tested here | Test against a fake server and say so in STATUS | Never described as working |
-| The Mac gets hot or low on memory | `macwatch` pauses heavy jobs, and no new worker starts | The coordinator carries on alone |
+| The computer gets hot or low on memory | Heavy jobs wait in a queue, and no new worker starts | The coordinator carries on alone |
 | A worker is stuck or off course | It asks after 2 failed attempts. The coordinator takes over from its branch | Every worker commits as it goes |
 | A merge breaks `main` | Undo that merge, fix on the branch | A tag at every gate: `m0`, `m1`, ... |
 

@@ -77,11 +77,7 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Never list all processes with their environment (`ps -E`).** It shows other programs' tokens. Look at one named process,
   and never print what a secret check saw.
 
-## This Mac
+## macOS
 
 - **macOS `grep` compares `--exclude-dir` with `./name`,** so `--exclude-dir='.*'` skips everything.
 - **`osascript` reads an argument that starts with a dash as its own option** unless `--` comes first.
-
-- **`macwatch` can be switched off by another chat.** Check `macwatch status` before each worker, not once.
-
-- **Run builds and full test runs through `~/.jcode/scratch/bin/heavy`.** It queues them so the laptop stays cool.

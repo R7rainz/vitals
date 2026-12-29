@@ -39,5 +39,6 @@ change: tell an agent what you want, in plain words, or edit `~/.vitals/vitals.l
 - [docs/PLAN.md](docs/PLAN.md): what is being built, by whom, and the fallbacks
 - [docs/DEVELOPER_LOOP.md](docs/DEVELOPER_LOOP.md): how good developers work with agents, and what Vitals does for each step
 - [docs/CONTRACTS.md](docs/CONTRACTS.md): events, runner protocol, HTTP API
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to send a change
 - [AGENTS.md](AGENTS.md): rules for anyone (human or agent) changing this code
 - [docs/LESSONS.md](docs/LESSONS.md): mistakes already made, so nobody repeats them

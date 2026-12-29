@@ -42,3 +42,5 @@ what happened, why, what to do instead. One entry, three lines at most.
 ## Commits
 
 Small, in the imperative, each one passing `blood check` and `blood test`. Never commit secrets.
+`main` only takes pull requests: work on a branch. The repository is public, so keep personal names, machine paths and
+session ids out of files and commit messages.
