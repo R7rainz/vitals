@@ -1,0 +1,184 @@
+/// The `browser` tool group: real Chrome, headless, for pages that need JavaScript. It owns finding
+/// and running Chrome with a throwaway profile. It never touches the person's own profile.
+///
+/// Safety: the page is first fetched with curl, which checks every redirect. Chrome then gets the
+/// final address, can reach only that one host at the address already checked, and every other
+/// request goes to a proxy that is not there. So third-party scripts do not load.
+namespace vitals.tools
+
+const PAGE_SECONDS: u64 = 30
+const MAX_DOM: u64 = 10_000_000
+
+pub fn browser_tools() -> Vec<Tool> {
+    [
+        Tool {
+            name: "open_page",
+            about: "Read a public web page in a real browser, after its JavaScript has run. Slower than fetch_page: use it when fetch_page finds little or nothing. It cannot click or type.",
+            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"},"part":{"type":"integer","description":"Which part of a long page, starting at 1"}},"required":["url"]}"#,
+        },
+        Tool {
+            name: "screenshot",
+            about: "Take a picture of a public web page as a browser shows it. Saves a PNG in your folder and returns its path.",
+            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"}},"required":["url"]}"#,
+        },
+    ]
+}
+
+pub fn run_browser(name: str, input: std.json.Value, dir: str) -> Option<ToolOutput>
+    needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock }
+{
+    match name {
+        "open_page" => .Some(open_page(input))
+        "screenshot" => .Some(screenshot(input, dir))
+        _ => .None
+    }
+}
+
+priv fn open_page(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let url = text_field(input, "url")
+    if url.is_empty() { return ToolOutput.bad("Give the page's address in \"url\".") }
+    let ready = try prepare_visit(url)
+    let .Ok(visit) = ready else { return ToolOutput.bad(why_not(ready)) }
+    let ran = try run_chrome(visit, ["--dump-dom"])
+    let .Ok(dom) = ran else { return ToolOutput.bad(chrome_why(ran)) }
+    if dom.is_empty() { return ToolOutput.bad("Chrome showed nothing for that page. Try fetch_page.") }
+    let body = page_text(parse_page(dom.view_of()), visit.url)
+    render_page(url, visit.url, visit.status, body, part_field(input))
+}
+
+priv fn screenshot(input: std.json.Value, dir: str) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let url = text_field(input, "url")
+    if url.is_empty() { return ToolOutput.bad("Give the page's address in \"url\".") }
+    let ready = try prepare_visit(url)
+    let .Ok(visit) = ready else { return ToolOutput.bad(why_not(ready)) }
+    let path = "${std.path.trim_dir_in(.Posix, dir)}/screenshot-${file_part(visit.host)}-${std.sys.Clock.now()}.png"
+    let ran = try run_chrome(visit, ["--screenshot=$path", "--window-size=1280,1600"])
+    if ran is .Err(e) { return ToolOutput.bad(e.why) }
+    if !(std.sys.Fs.exists(path) ?? false) { return ToolOutput.bad("Chrome did not save a picture. Check that the folder $dir exists and can be written.") }
+    ToolOutput.good("Saved a picture of ${visit.url} to $path")
+}
+
+/// An address that has been checked and followed to where it ends up.
+priv struct Visit {
+    url: str
+    host: str
+    port: u64
+    address: str
+    status: u64
+    chrome: str
+}
+
+priv fn prepare_visit(url: str) -> Visit needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs } fails { WebRefusal } {
+    let .Some(chrome) = find_chrome() else {
+        fail WebRefusal { why: "Chrome is not installed here, so pages cannot be run or pictured. Use fetch_page, which reads pages without it." }
+    }
+    let page = fetch(url)?
+    let target = check_url(page.url)?
+    let address = target.addrs.get_view(0).map_or("", { move a => a.to_owned() })
+    Visit { url: target.url.clone(), host: target.host.clone(), port: target.port, address: address, status: page.status, chrome: chrome }
+}
+
+priv fn why_not(got: Result<Visit, WebRefusal>) -> str {
+    if got is .Err(e) { return e.why.clone() }
+    "The page could not be opened."
+}
+
+priv fn chrome_why(got: Result<std.bytes.Bytes, WebRefusal>) -> str {
+    if got is .Err(e) { return e.why.clone() }
+    "Chrome could not open the page."
+}
+
+/// `VITALS_CHROME` names the program to use. Otherwise the usual places on a Mac and on Linux.
+priv fn find_chrome() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let places: Vec<str> = []
+    if std.sys.Env.var("VITALS_CHROME") is .Some(path) {
+        places.push(path.clone())
+    } else {
+        let apps = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        ]
+        for app in apps { places.push(app.clone()) }
+        let home = std.sys.Env.var("HOME") ?? ""
+        for app in apps { places.push("$home$app") }
+        places.push("/usr/bin/google-chrome")
+        places.push("/usr/bin/chromium")
+        places.push("/usr/bin/chromium-browser")
+    }
+    for place in places {
+        if std.sys.Fs.exists(place) ?? false { return .Some(place.clone()) }
+    }
+    .None
+}
+
+/// Flags that keep Chrome quiet, private and unable to reach anything but the checked host.
+priv fn chrome_args(visit: Visit, profile: str, action: Vec<str>) -> Vec<str> {
+    let address = if visit.address.contains(":") { "[${visit.address}]" } else { visit.address.clone() }
+    let args: Vec<str> = [
+        "--headless=new", "--user-data-dir=$profile", "--no-first-run", "--no-default-browser-check",
+        // Never ask the Mac for the person's saved passwords.
+        "--use-mock-keychain", "--password-store=basic",
+        "--disable-gpu", "--disable-extensions", "--disable-sync", "--disable-default-apps",
+        "--disable-background-networking", "--disable-component-update", "--disable-breakpad",
+        "--disable-crash-reporter", "--mute-audio", "--hide-scrollbars",
+        // Ways around a proxy, closed.
+        "--disable-quic", "--dns-prefetch-disable", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--virtual-time-budget=8000", "--timeout=15000",
+        "--proxy-server=http://127.0.0.1:9",
+        "--proxy-bypass-list=<-loopback>;${visit.host}:${visit.port}",
+        "--host-resolver-rules=MAP ${visit.host} $address",
+    ]
+    for a in action { args.push(a.clone()) }
+    args.push(visit.url.clone())
+    args
+}
+
+/// Runs Chrome once and returns what it printed. Its whole process group is gone on return, and so
+/// is the throwaway profile.
+priv fn run_chrome(visit: Visit, action: Vec<str>) -> std.bytes.Bytes needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { WebRefusal } {
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let profile = "${std.path.trim_dir_in(.Posix, tmp)}/vitals-chrome-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    // Fails if it exists, so what is removed below is only ever what was made here.
+    let made = try std.sys.Fs.create_dir_mode(profile, 448)
+    if made is .Err(_) { fail WebRefusal { why: "A temporary folder for Chrome could not be made." } }
+    defer std.sys.Fs.remove_tree(profile) ?? ()
+
+    let cmd = std.sys.command(visit.chrome)
+    cmd.args = chrome_args(visit, profile, action)
+    let options = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }
+    let started = try std.sys.spawn_io(cmd, options)
+    let .Ok(child) = move started else { fail WebRefusal { why: "Chrome could not be started. Use fetch_page instead." } }
+    // Kills what is left of the group, helpers included, however this function ends.
+    defer child.abort()
+
+    let printed = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + PAGE_SECONDS * 1_000_000_000
+    loop {
+        let read = try child.read_stdout_within(mut printed, 50_000_000)
+        if read is .Ok(n) && n == 0 { break }
+        if printed.len() > MAX_DOM { fail WebRefusal { why: "The page is too large to read." } }
+        // A helper can hold the output open after Chrome itself has finished.
+        if (child.try_wait() ?? .None) is .Some(_) {
+            while (child.read_stdout_within(mut printed, 100_000_000) ?? 0) > 0 && printed.len() <= MAX_DOM {}
+            break
+        }
+        if std.sys.Clock.now() > deadline { fail WebRefusal { why: "Chrome took longer than $PAGE_SECONDS seconds with that page. Try fetch_page." } }
+        // An error other than time running out means there is nothing more to read.
+        if read is .Err(e) && !(e.kind is .TimedOut) { std.sys.Clock.sleep(std.time.millis(20)) }
+    }
+    let _ = child.wait_within(5_000_000_000) ?? .None
+    printed
+}
+
+/// Keeps a host name usable inside a file name.
+priv fn file_part(host: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        let keep = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-'
+        out.push_byte(if keep { c } else { '_' })
+    }
+    out.into_str_lossy()
+}
