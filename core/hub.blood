@@ -1,0 +1,83 @@
+/// Shared live state of the daemon: every agent record, and the one way to change it (`record`).
+/// Handlers and runner threads all go through this service, so order and numbering stay correct.
+/// Keeps records in memory and events on disk, which is why idle agents cost almost nothing.
+namespace vitals.core
+
+pub shareable service Hub {
+    fn home() -> str;
+    fn all() -> Vec<Agent>;
+    fn find(id: str) -> Option<Agent>;
+    /// Registers a new agent and saves it.
+    fn add(a: Agent) fails { std.sys.IoError };
+    fn remove(id: str) fails { std.sys.IoError };
+    /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent.
+    fn record(e: Event) -> Option<Event> fails { std.sys.IoError };
+    /// Asks a running turn to stop. The runner's reader notices within a moment.
+    fn ask_stop(id: str);
+    /// Whether a stop was asked for. Reading it clears it.
+    fn take_stop(id: str) -> bool;
+}
+
+priv struct HubState {
+    agents: std.OrderedMap<str, Agent>
+    stops: Set<str>
+}
+
+pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<HubState>> = fresh_state(agents)
+
+    fn home() -> str { home.clone() }
+
+    fn all() -> Vec<Agent> {
+        std.sync.Shared.with_mutex(state, { s => s.agents.values() })
+    }
+
+    fn find(id: str) -> Option<Agent> {
+        std.sync.Shared.with_mutex(state, { s => s.agents.get_cloned(id) })
+    }
+
+    fn add(a: Agent) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            save_agent(home, a)?
+            s.agents.insert(a.id.clone(), a.clone())
+        })
+    }
+
+    fn remove(id: str) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            std.sys.Fs.remove_tree(agent_dir(home, id))?
+            let _ = s.agents.remove(id)
+        })
+    }
+
+    fn record(e: Event) -> Option<Event> fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let a = s.agents.get_cloned(e.agent) ?? return Option<Event>.None
+            let stored = e.clone()
+            stored.ts = now_ms()
+            stored.seq = if e.is_saved() { a.last_seq + 1 } else { a.last_seq }
+            a.apply(stored)
+            // The event goes first: if the record write fails, a restart still has the truth.
+            if stored.is_saved() {
+                append_event(home, stored)?
+                save_agent(home, a)?
+            }
+            s.agents.insert(e.agent.clone(), move a)
+            Option<Event>.Some(move stored)
+        })
+    }
+
+    fn ask_stop(id: str) {
+        std.sync.Shared.with_mutex(state, { mut s => let _ = s.stops.insert(id.clone()) })
+    }
+
+    fn take_stop(id: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s => s.stops.remove(id) })
+    }
+}
+
+priv fn fresh_state(agents: Vec<Agent>) -> std.sync.Shared<std.sync.Mutex<HubState>> {
+    let map: std.OrderedMap<str, Agent> = std.OrderedMap.new()
+    for a in agents { map.insert(a.id.clone(), a.clone()) }
+    std.sync.Shared.new_mutex(HubState { agents: map, stops: [] })
+}

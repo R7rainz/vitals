@@ -1,0 +1,70 @@
+# Contracts
+
+What the parts agree on. Only the coordinator changes this file.
+
+## Event kinds
+
+Fields are in `core/event.blood`. What each kind does to an agent is in `core/agent.blood`.
+
+| Kind | Meaning | Uses |
+|---|---|---|
+| `user` | a person or another agent sent a prompt | `text`, `why` = who sent it |
+| `status` | the turn moved on | `text` |
+| `delta` | piece of an answer. Shown live, never saved | `text` |
+| `say` | the full answer text | `text` |
+| `think` | reasoning the model chose to show | `text` |
+| `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input |
+| `result` | the step ended | `tool`, `ok`, `detail` = output, cut to 4,000 characters |
+| `usage` | tokens and cost | token fields, `account`, `model` |
+| `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>}` |
+| `account` | an account failed and the next one takes over | `account` = the failed one, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>}` |
+| `session` | the engine's conversation id | `detail`, `account` |
+| `message` | one agent wrote to another | `text`, `why` = the other agent |
+| `need` | a question for the person | `text` |
+| `error` | the turn failed | `text` = what happened and what to do |
+| `stopped` | stopped on purpose, or cut off by a restart | `text` |
+| `done` | the turn ended | `text` |
+
+## Runner
+
+`vitals runner` reads one JSON object on stdin, then prints one event per line on stdout and exits.
+Status 0 means it printed `done` or `error` itself. Anything else, and the daemon records an `error`.
+
+| Field | Meaning |
+|---|---|
+| `agent`, `dir`, `prompt` | who, where, what |
+| `accounts` | healthy account ids, best first |
+| `session`, `session_account` | conversation to continue, and the account it belongs to |
+| `handoff` | what happened so far. Used when the turn cannot continue `session` |
+| `model`, `effort` | empty means the account's default |
+| `home`, `port` | data folder and daemon port |
+
+## An engine
+
+One function in `engines/`: `fn run_<name>(turn: Turn, account: Account) -> Ending`. It emits events as it goes.
+`Ending` is `.Done`, `.Failed(message)` or `.AccountDown { reason, until }`. Only the last one makes the runner try
+the next account.
+
+## HTTP API
+
+On `127.0.0.1` only. Every `/api` call needs the key: the `vitals_key` cookie, or `Authorization: Bearer <key>`.
+Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain sentence"}`.
+
+| Call | Body | Answer |
+|---|---|---|
+| `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
+| `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` carries the updated Agent |
+| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,worktree?}` | Agent |
+| `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
+| `POST /api/agents/{id}/stop` | | Agent |
+| `DELETE /api/agents/{id}` | | `{}` |
+| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
+| `POST /api/accounts` | `{id,kind,label,base_url?,model?,config_dir?,secret?}` | same list |
+| `POST /api/accounts/order` | `["id",...]` | same list |
+| `DELETE /api/accounts/{id}` | | same list |
+| `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
+| `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
+| `GET /api/config` | | settings read from `vitals.lua`, including the theme |
+
+A secret is only ever sent in, never returned.

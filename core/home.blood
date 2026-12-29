@@ -1,0 +1,32 @@
+/// Where Vitals keeps its files, plus the clock and id helpers everything shares.
+/// `$VITALS_HOME` moves the whole folder, which is how tests and second copies stay apart.
+namespace vitals.core
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("VITALS_HOME") is .Some(dir) { return dir.clone() }
+    let user = std.sys.Env.var("HOME") ?? "/tmp"
+    std.path.join(user, ".vitals")
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { 0 } else { (ns / 1_000_000).to_u64() }
+}
+
+/// `n` random bytes as lowercase hex.
+pub fn random_hex(n: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let out = std.bytes.Bytes.new()
+    for b in std.sys.Random.bytes(n)? { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// Ids become file names, so anything outside `a-z 0-9 -` is refused.
+pub fn is_safe_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+        if !ok { return false }
+    }
+    true
+}

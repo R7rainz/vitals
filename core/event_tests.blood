@@ -1,0 +1,23 @@
+namespace vitals.core
+
+test "an event survives a round trip and leaves empty fields out" {
+    let e = Event { kind: "tool", text: "Reading a file", tool: "read", tokens_in: 7 }
+    let line = e.to_line()
+    assert !line.contains("detail")
+    assert !line.contains("\n")
+    let back = Event.from_line(line)?
+    assert back.tool == "read"
+    assert back.tokens_in == 7
+    assert back.ok
+}
+
+test "a newline in text stays inside one line" {
+    let e = Event.of("say", "one\ntwo")
+    assert !e.to_line().contains("\n")
+    assert Event.from_line(e.to_line())?.text == "one\ntwo"
+}
+
+test "only deltas are not saved" {
+    assert !Event.of("delta", "x").is_saved()
+    assert Event.of("say", "x").is_saved()
+}

@@ -52,10 +52,7 @@ One flat record. Empty fields are left out. Defined in `core/event.blood`, and t
 | `account`, `model` | who answered |
 | `tokens_in`, `tokens_out`, `tokens_cached`, `cost_micros` | usage. One micro is a millionth of a dollar |
 
-Kinds: `user`, `say`, `delta`, `think`, `tool`, `result`, `usage`, `limit`, `account`, `message`,
-`need`, `status`, `error`, `done`.
-
-`delta` events are streamed to the page and not saved. The full `say` that follows is saved.
+The kinds, the runner protocol and the HTTP API are in [CONTRACTS.md](CONTRACTS.md).
 
 ## Agent states
 
@@ -91,6 +88,7 @@ turn had already run tools, the next account is told what was done, so work is n
 | `insight/` | statistics, prompt check, habit suggestions |
 | `web/` | the page. Plain HTML, CSS and JavaScript, no build step |
 | `cli/` | command line entry points |
+| `config/` | reads `vitals.lua` |
 
 Dependencies point one way: `cli` and `daemon` may use everything, `engines` and `tools` may use
 `core` and `accounts`, and `core` uses nothing of ours.

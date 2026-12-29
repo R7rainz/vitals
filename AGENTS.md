@@ -1,6 +1,7 @@
 # Rules for working on Vitals
 
 Read this, then [docs/LESSONS.md](docs/LESSONS.md), before your first edit. Both are short.
+Working on a lane? Also read [docs/PLAN.md](docs/PLAN.md) and [docs/CONTRACTS.md](docs/CONTRACTS.md).
 
 ## Goal
 

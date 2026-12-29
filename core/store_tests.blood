@@ -1,0 +1,48 @@
+namespace vitals.core
+
+/// Leaves half an event at the end of the file, as a crash would.
+priv fn tear(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("$home/agents/a1/events.jsonl", std.sys.OpenHow.Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, r#"{"kind":"sa"#)?
+}
+
+test "events come back in order, after a cursor, and a torn last line is skipped" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        save_agent(home, Agent { id: "a1", name: "One", dir: "/" })?
+        for i in 1..=5 { append_event(home, Event { kind: "say", agent: "a1", seq: i, text: "n$i" })? }
+        tear(home)?
+        let got = read_events(home, "a1", 2, 100)?
+        assert got.len() == 3
+        assert got[0].text == "n3"
+        assert read_events(home, "a1", 0, 2)?[0].text == "n4"
+        repair_events(home, "a1")?
+        append_event(home, Event { kind: "say", agent: "a1", seq: 6, text: "after the crash" })?
+        assert read_events(home, "a1", 5, 9)?[0].text == "after the crash"
+    }
+}
+
+test "a damaged record is reported and the others still load" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        save_agent(home, Agent { id: "good", name: "Good", dir: "/" })?
+        std.sys.Fs.make_dir_all("$home/agents/bad")?
+        std.sys.write_text("$home/agents/bad/agent.json", "{oops")?
+        let bad: Vec<str> = []
+        let all = load_agents(home, mut bad)?
+        assert all.len() == 1
+        assert bad.len() == 1
+    }
+}
+
+test "ids that could leave the folder are refused" {
+    assert is_safe_id("a1-b2")
+    assert !is_safe_id("../x")
+    assert !is_safe_id("")
+    assert !is_safe_id("A")
+}

@@ -10,6 +10,14 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   `package.blood`, then run `blood pkg lock`.
 - **The first `blood pkg` download of a package takes 30 to 60 seconds and prints nothing.** It is not stuck.
 
+- **A layer's `let` step may only be one plain call.** Build the value in a helper `fn` and call that.
+- **File handles (`Fd`), tasks and `Shared` must be consumed on every path.** Write `defer close_quiet(move fd)` on
+  the line after opening, before anything that can fail.
+- **`@std.Json(omit_empty: true)` works on `str`, `Vec`, `Option` and `Map`, not on numbers or `bool`.**
+- **When `blood test` says a definition is "refused", run `blood check`.** It shows the root error, not the echo.
+
+- **No `?` after `with_mutex(...)`.** A failure inside the closure passes straight through to the enclosing function.
+
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,

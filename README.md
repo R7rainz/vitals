@@ -18,5 +18,7 @@ Run many agents at once and always see, in plain words, what each one is doing a
 ## Read next
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it fits together, and why
+- [docs/PLAN.md](docs/PLAN.md): what is being built, by whom, and the fallbacks
+- [docs/CONTRACTS.md](docs/CONTRACTS.md): events, runner protocol, HTTP API
 - [AGENTS.md](AGENTS.md): rules for anyone (human or agent) changing this code
 - [docs/LESSONS.md](docs/LESSONS.md): mistakes already made, so nobody repeats them

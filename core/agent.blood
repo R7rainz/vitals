@@ -1,0 +1,87 @@
+/// One agent's record, and `apply`, the single place where an event changes it.
+/// Pure: no files, no clock. The page, the API and the statistics all show what `apply` computed.
+namespace vitals.core
+
+@derive(std.Json)
+pub struct Agent {
+    pub id: str
+    pub name: str
+    /// Folder the agent works in.
+    pub dir: str
+    /// The agent that started this one, or empty when a person did.
+    pub parent: str = ""
+    /// `idle`, `queued`, `working`, `needs_you`, `failed` or `stopped`.
+    pub state: str = "idle"
+    /// What it is doing right now, as one plain sentence.
+    pub doing: str = ""
+    pub model: str = ""
+    pub effort: str = ""
+    /// Git branch of its own worktree, or empty when it shares the folder.
+    pub branch: str = ""
+    pub account: str = ""
+    /// The engine's own conversation id. Only valid on `session_account`.
+    pub session: str = ""
+    pub session_account: str = ""
+    pub created: u64 = 0
+    pub updated: u64 = 0
+    pub turn_started: u64 = 0
+    pub worked_ms: u64 = 0
+    /// Sequence number of the last saved event.
+    pub last_seq: u64 = 0
+    pub turns: u64 = 0
+    pub steps: u64 = 0
+    pub failed_steps: u64 = 0
+    pub tokens_in: u64 = 0
+    pub tokens_out: u64 = 0
+    pub tokens_cached: u64 = 0
+    pub cost_micros: u64 = 0
+}
+
+/// Whether a turn is running or about to run.
+pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
+
+/// Folds one event into the record.
+pub fn Agent.apply(mut a: Agent, e: Event) {
+    a.updated = e.ts
+    if e.is_saved() { a.last_seq = e.seq }
+    if !e.account.is_empty() { a.account = e.account.clone() }
+    if !e.model.is_empty() { a.model = e.model.clone() }
+    match e.kind {
+        "user" => {
+            a.turns += 1
+            a.turn_started = e.ts
+            a.state = "queued"
+            a.doing = "Waiting for a free slot"
+        }
+        "status" => {
+            a.state = "working"
+            a.doing = e.text.clone()
+        }
+        "tool" => {
+            a.steps += 1
+            a.doing = e.text.clone()
+        }
+        "result" => { if !e.ok { a.failed_steps += 1 } }
+        "usage" => {
+            a.tokens_in += e.tokens_in
+            a.tokens_out += e.tokens_out
+            a.tokens_cached += e.tokens_cached
+            a.cost_micros += e.cost_micros
+        }
+        "session" => {
+            a.session = e.detail.clone()
+            a.session_account = e.account.clone()
+        }
+        "need" => a.finish("needs_you", e)
+        "error" => a.finish("failed", e)
+        "stopped" => a.finish("stopped", e)
+        "done" => { if a.state != "needs_you" { a.finish("idle", e) } }
+        _ => {}
+    }
+}
+
+priv fn Agent.finish(mut a: Agent, state: str, e: Event) {
+    if a.is_busy() && a.turn_started > 0 && e.ts > a.turn_started { a.worked_ms += e.ts - a.turn_started }
+    a.state = state.clone()
+    a.doing = e.text.clone()
+}

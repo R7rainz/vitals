@@ -1,0 +1,71 @@
+/// Files on disk: `agents/<id>/agent.json` (rewritten) and `agents/<id>/events.jsonl` (append only).
+/// The event file is the truth. The record is a cache of it that makes startup fast.
+namespace vitals.core
+
+/// Most of an event file ever read back in one request.
+const MAX_EVENT_BYTES: u64 = 64 * 1024 * 1024
+
+pub fn agent_dir(home: str, id: str) -> str { "$home/agents/$id" }
+
+pub fn save_agent(home: str, a: Agent) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = agent_dir(home, a.id)
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write_atomic("$dir/agent.json", std.json.encode(a))?
+}
+
+/// Every readable agent. A damaged record is skipped and named in `bad`, so one broken file
+/// never stops the rest from loading.
+pub fn load_agents(home: str, mut bad: Vec<str>) -> Vec<Agent> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Agent> = []
+    if !std.sys.Fs.exists("$home/agents")? { return out }
+    for entry in std.sys.Fs.list("$home/agents")? {
+        if !is_safe_id(entry.name) { continue }
+        match read_agent("$home/agents/${entry.name}/agent.json") {
+            .Some(a) => out.push(a.clone()),
+            .None => bad.push(entry.name.clone()),
+        }
+    }
+    out
+}
+
+priv fn read_agent(path: str) -> Option<Agent> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    (try std.json.decode<Agent>(text)).ok()
+}
+
+pub fn append_event(home: str, e: Event) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("${agent_dir(home, e.agent)}/events.jsonl", std.sys.OpenHow.Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let line = e.to_line()
+    line.push("\n")
+    std.sys.Fs.write_all(fd, line)?
+}
+
+/// Ends a line that a crash left half written, so the next event does not get glued to it.
+pub fn repair_events(home: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${agent_dir(home, id)}/events.jsonl"
+    if !std.sys.Fs.exists(path)? { return }
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    if size == 0 { return }
+    let last = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, size - 1, 1, mut last)?
+    if last.len() == 1 && last.byte(0) != '\n' { let _ = std.sys.Fs.write_at(fd, size, "\n")? }
+}
+
+/// Saved events after sequence number `after`, at most `limit` of the newest ones.
+/// A half-written last line, left by a crash, is skipped.
+pub fn read_events(home: str, id: str, after: u64, limit: u64) -> Vec<Event> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Event> = []
+    let path = "${agent_dir(home, id)}/events.jsonl"
+    if !std.sys.Fs.exists(path)? { return out }
+    let raw = std.sys.Fs.read_regular_bounded(path, MAX_EVENT_BYTES)?
+    let text = std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(move raw))
+    for line in text.lines() {
+        if (try Event.from_line(line)).ok() is .Some(e) {
+            if e.seq > after { out.push(e.clone()) }
+        }
+    }
+    if out.len() > limit { out.slice(out.len() - limit, out.len()) } else { out }
+}

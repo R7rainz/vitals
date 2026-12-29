@@ -1,0 +1,38 @@
+namespace vitals.core
+
+priv fn at(ts: u64, seq: u64, kind: str, text: str) -> Event {
+    Event { kind: kind.clone(), text: text.clone(), ts, seq }
+}
+
+test "a turn moves an agent from queued to working to idle and adds up its time" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(at(1000, 1, "user", "hi"))
+    assert a.state == "queued"
+    a.apply(at(1100, 2, "status", "Starting"))
+    a.apply(at(1200, 3, "tool", "Reading a file"))
+    assert a.state == "working"
+    assert a.doing == "Reading a file"
+    a.apply(at(3000, 4, "done", "Finished"))
+    assert a.state == "idle"
+    assert a.worked_ms == 2000
+    assert a.steps == 1
+    assert a.last_seq == 4
+}
+
+test "a question outlives the end of the turn that asked it" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(at(1, 1, "user", "hi"))
+    a.apply(at(2, 2, "need", "Which colour?"))
+    a.apply(at(3, 3, "done", ""))
+    assert a.state == "needs_you"
+    assert a.doing == "Which colour?"
+}
+
+test "usage adds up across turns" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(Event { kind: "usage", tokens_in: 5, tokens_out: 2, cost_micros: 10 })
+    a.apply(Event { kind: "usage", tokens_in: 5, tokens_out: 1, cost_micros: 1 })
+    assert a.tokens_in == 10
+    assert a.tokens_out == 3
+    assert a.cost_micros == 11
+}

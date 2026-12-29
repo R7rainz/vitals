@@ -1,0 +1,26 @@
+namespace vitals.core
+
+test "the hub numbers events, folds them into the agent and survives a restart" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        provide { Hub.Live(home, []) } {
+            Hub.add(Agent { id: "a1", name: "One", dir: "/" })?
+            let first = Hub.record(Event { kind: "user", agent: "a1", text: "hi" })?
+            assert first is .Some(_)
+            let _ = Hub.record(Event { kind: "delta", agent: "a1", text: "h" })?
+            let _ = Hub.record(Event { kind: "done", agent: "a1", text: "Finished" })?
+            assert Hub.record(Event { kind: "say", agent: "ghost" })? is .None
+            let .Some(a) = Hub.find("a1") else { assert false; return }
+            assert a.last_seq == 2
+            assert a.state == "idle"
+            Hub.ask_stop("a1")
+            assert Hub.take_stop("a1")
+            assert !Hub.take_stop("a1")
+        }
+        let bad: Vec<str> = []
+        assert load_agents(home, mut bad)?[0].last_seq == 2
+        assert read_events(home, "a1", 0, 10)?.len() == 2
+    }
+}

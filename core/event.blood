@@ -1,0 +1,43 @@
+/// The event record: the only thing that crosses process boundaries and the only thing stored.
+/// A runner prints these one JSON object per line, the daemon saves and forwards them, and the page
+/// reads them. Field meanings are in docs/ARCHITECTURE.md. This file knows nothing about files,
+/// network or engines.
+namespace vitals.core
+
+@derive(std.Json)
+pub struct Event {
+    pub seq: u64 = 0
+    pub ts: u64 = 0
+    @std.Json(omit_empty: true)
+    pub agent: str = ""
+    pub kind: str
+    @std.Json(omit_empty: true)
+    pub text: str = ""
+    @std.Json(omit_empty: true)
+    pub why: str = ""
+    @std.Json(omit_empty: true)
+    pub tool: str = ""
+    @std.Json(omit_empty: true)
+    pub detail: str = ""
+    pub ok: bool = true
+    @std.Json(omit_empty: true)
+    pub account: str = ""
+    @std.Json(omit_empty: true)
+    pub model: str = ""
+    pub tokens_in: u64 = 0
+    pub tokens_out: u64 = 0
+    pub tokens_cached: u64 = 0
+    pub cost_micros: u64 = 0
+}
+
+/// An event with only a kind and a sentence, the common case.
+pub fn Event.of(kind: str, text: str) -> Event {
+    Event { kind: kind.clone(), text: text.clone() }
+}
+
+/// `delta` events are for the live page only. The full `say` that follows them is what gets saved.
+pub fn Event.is_saved(e: Event) -> bool { e.kind != "delta" }
+
+pub fn Event.to_line(e: Event) -> str { std.json.encode(e) }
+
+pub fn Event.from_line(line: str) -> Event fails { std.json.Bad } { std.json.decode<Event>(line)? }
