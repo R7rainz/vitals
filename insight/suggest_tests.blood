@@ -1,0 +1,217 @@
+namespace vitals.insight
+
+/// Creation times used below, far enough apart to keep agents in order.
+const DAY: u64 = 86_400_000
+/// Later than any settings file written while the tests run.
+const LATER: u64 = 4_000_000_000_000
+
+priv fn person(i: u64, effort: str) -> vitals.core.Agent {
+    vitals.core.Agent { id: "a$i", name: "Agent $i", dir: "/", effort: effort.clone(), created: i * DAY, updated: i * DAY }
+}
+
+/// Saves the history of one agent: who asked, with which model, and how long it waited to start.
+priv fn history(home: str, id: str, model: str, asked: u64, wait: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(vitals.core.agent_dir(home, id))?
+    let lines = [e.to_line() for e in [
+        vitals.core.Event { kind: "user", agent: id.clone(), seq: 1, ts: asked, text: "do it", why: "you", model: model.clone() },
+        vitals.core.Event { kind: "status", agent: id.clone(), seq: 2, ts: asked + wait, text: "Starting" },
+        vitals.core.Event { kind: "done", agent: id.clone(), seq: 3, ts: asked + wait + 1000, text: "Finished" },
+    ]]
+    std.sys.write_text("${vitals.core.agent_dir(home, id)}/events.jsonl", "${std.text.join(lines, "\n")}\n")?
+}
+
+/// Agents `a1..=an`, the first `same` of them started with `model`, the rest without a choice.
+priv fn picks(home: str, n: u64, same: u64, model: str) -> Vec<vitals.core.Agent> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<vitals.core.Agent> = []
+    for i in 1..=n {
+        history(home, "a$i", if i <= same { model } else { "" }, i * DAY, 10)?
+        out.push(person(i, ""))
+    }
+    out
+}
+
+priv fn ids(all: Vec<Suggestion>) -> str { std.text.join([s.id.clone() for s in all], " ") }
+
+test "a model picked almost every time is offered, with the counts" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let got = suggestions(home, picks(home, 12, 10, "claude-opus-4-1")?)?
+        assert got.len() == 1
+        assert got[0].id == "model:claude-opus-4-1"
+        assert got[0].evidence == "10 of your last 12 agents were started with claude-opus-4-1."
+        assert got[0].change == "vitals.model = \"claude-opus-4-1\""
+    }
+}
+
+test "too little evidence, or a mixed habit, says nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert suggestions(home, [])?.is_empty()
+        assert suggestions(home, picks(home, 9, 9, "opus")?)?.is_empty()
+        assert suggestions(home, picks(home, 13, 10, "opus")?)?.is_empty()
+        assert suggestions(home, picks(home, 13, 0, "")?)?.is_empty()
+    }
+}
+
+test "helpers and hostile model names are not habits" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let helpers = picks(home, 12, 12, "opus")?
+        for a in mut helpers { a.parent = "a0" }
+        assert suggestions(home, helpers)?.is_empty()
+        assert suggestions(home, picks(home, 12, 12, "x\" os.exit() --")?)?.is_empty()
+    }
+}
+
+test "an effort picked almost every time is offered" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let agents = [person(i, if i < 11 { "high" } else { "low" }) for i in 1..=12]
+        let got = suggestions(home, agents)?
+        assert ids(got) == "effort:high"
+        assert got[0].evidence == "10 of your last 12 agents were started with high effort."
+        assert got[0].change == "vitals.effort = \"high\""
+        // Only the newest count, so a habit that changed long ago is forgotten.
+        let many = [person(i, if i <= 100 { "low" } else { "max" }) for i in 1..=150]
+        assert ids(suggestions(home, many)?) == "effort:max"
+    }
+}
+
+test "accepting writes the line and the suggestion goes away" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let agents = picks(home, 12, 12, "opus")?
+        for a in mut agents { a.effort = "high" }
+        assert ids(suggestions(home, agents)?) == "model:opus effort:high"
+        assert ids(answer(home, agents, "model:opus", true)?) == "effort:high"
+        assert std.sys.Fs.read_text("$home/vitals.lua")? == "vitals.model = \"opus\"\n"
+        assert ids(suggestions(home, agents)?) == "effort:high"
+    }
+}
+
+test "a refused suggestion is remembered and never returns" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let agents = picks(home, 12, 12, "opus")?
+        assert answer(home, agents, "model:opus", false)?.is_empty()
+        assert suggestions(home, agents)?.is_empty()
+        assert !std.sys.Fs.exists("$home/vitals.lua")?
+        // Another model is another habit.
+        assert ids(suggestions(home, picks(home, 12, 12, "sonnet")?)?) == "model:sonnet"
+    }
+}
+
+test "an id that is not on the list changes nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        for bad in ["model:opus", "effort:high\nmore-slots", "", "../x"] {
+            for accept in [true, false] {
+                let done: Option<Vec<Suggestion>> = try answer(home, [], bad, accept)
+                assert done is .None
+            }
+        }
+        assert !std.sys.Fs.exists("$home/vitals.lua")?
+        assert !std.sys.Fs.exists("$home/insights_rejected.txt")?
+    }
+}
+
+/// Twelve agents whose turns each waited `wait` milliseconds after `asked`.
+priv fn waited(home: str, asked: u64, wait: u64) -> Vec<vitals.core.Agent> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<vitals.core.Agent> = []
+    for i in 1..=12 {
+        history(home, "w$i", "", asked, wait)?
+        out.push(vitals.core.Agent { id: "w$i", name: "W", dir: "/", parent: "a1", updated: i })
+    }
+    out
+}
+
+test "turns that keep waiting suggest more slots" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let agents = waited(home, LATER, 180_000)?
+        let got = suggestions(home, agents)?
+        assert ids(got) == "more-slots"
+        assert got[0].evidence == "12 of your last 12 turns waited more than 10 seconds to start. The longest waited 3 minutes."
+        assert got[0].change == "vitals.slots = 12"
+        // With room for everyone, nothing waited for a slot.
+        std.sys.write_text("$home/vitals.lua", "vitals.slots = 20\n")?
+        assert suggestions(home, agents)?.is_empty()
+        assert suggestions(home, waited(home, LATER, 500)?)?.is_empty()
+    }
+}
+
+test "waits from before the settings changed are not counted again" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let agents = waited(home, DAY, 60_000)?
+        assert ids(suggestions(home, agents)?) == "more-slots"
+        assert answer(home, agents, "more-slots", true)?.is_empty()
+        assert vitals.config.load(home).slots == 12
+        std.sys.write_text("$home/vitals.lua", "-- touched\n")?
+        assert suggestions(home, agents)?.is_empty()
+    }
+}
+
+test "a delay that was not for a slot does not count" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let agents: Vec<vitals.core.Agent> = []
+        for i in 1..=12 {
+            let id = "c$i"
+            std.sys.Fs.make_dir_all(vitals.core.agent_dir(home, id))?
+            // Making its Git copy took a minute, then it started.
+            vitals.core.append_event(home, vitals.core.Event { kind: "user", agent: id.clone(), ts: LATER })?
+            vitals.core.append_event(home, vitals.core.Event { kind: "copy", agent: id.clone(), ts: LATER + 60_000 })?
+            vitals.core.append_event(home, vitals.core.Event { kind: "status", agent: id.clone(), ts: LATER + 60_001 })?
+            agents.push(vitals.core.Agent { id: id.clone(), name: "C", dir: "/" })
+        }
+        assert suggestions(home, agents)?.is_empty()
+    }
+}
+
+test "damaged, huge, strange or missing histories are passed over" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let agents = picks(home, 12, 12, "opus")?
+        let long = std.bytes.Bytes.new()
+        for _ in 0..40_000 { long.push_str("é") }
+        for (name, content) in [
+            ("junk", "not json\n\x00\x01\n{\"kind\":\"user\"\n"),
+            ("noline", "{\"kind\":\"user\""),
+            ("empty", ""),
+            ("huge", "{\"kind\":\"user\",\"text\":\"${long.to_str()?}\",\"model\":\"other\"}\n"),
+        ] {
+            std.sys.Fs.make_dir_all(vitals.core.agent_dir(home, name))?
+            std.sys.write_text("${vitals.core.agent_dir(home, name)}/events.jsonl", content)?
+            agents.push(vitals.core.Agent { id: name.clone(), name: "X", dir: "/", created: 99 * DAY })
+        }
+        agents.push(vitals.core.Agent { id: "gone", name: "X", dir: "/", created: 99 * DAY })
+        agents.push(vitals.core.Agent { id: "../..", name: "X", dir: "/", created: 99 * DAY })
+        let got = suggestions(home, agents)?
+        assert ids(got) == "model:opus"
+        // None of them says what was picked, so none of them counts against the habit.
+        assert got[0].evidence == "12 of your last 12 agents were started with opus."
+    }
+}

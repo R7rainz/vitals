@@ -1,0 +1,199 @@
+/// Habits worth a setting, read from the agent list and the saved events. Each suggestion carries the
+/// counts behind it and changes nothing until the person accepts it. Reading is bounded, so the cost
+/// stays the same however long Vitals has been used: see the first two constants.
+namespace vitals.insight
+
+/// Only this many of the newest agents are looked at.
+const RECENT: u64 = 50
+/// And only this much of one history, from its start or its end: at most about 6 MB in all.
+const WINDOW: u64 = 64 * 1024
+/// Fewer cases than this is chance, not a habit.
+const ENOUGH: u64 = 10
+/// A turn that waited this long to start was held up, not just starting.
+const SLOW_MS: u64 = 10_000
+const MIN_SLOW: u64 = 5
+const MAX_SLOTS: u64 = 64
+const MAX_REJECTED_BYTES: u64 = 64 * 1024
+
+/// One line of `GET /api/insights`.
+@derive(std.Json)
+pub struct Suggestion {
+    /// Stays the same for the same habit, so a refusal can be remembered.
+    pub id: str
+    pub text: str
+    pub evidence: str
+    /// The line accepting it adds to `vitals.lua`.
+    pub change: str
+}
+
+pub fn suggestions(home: str, agents: Vec<vitals.core.Agent>) -> Vec<Suggestion> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let settings = vitals.config.load(home)
+    // Habits are the person's own choices. Helpers take theirs from the agent that started them.
+    let started = newest([a.clone() for a in agents if a.parent.is_empty()], true)
+    let out: Vec<Suggestion> = []
+    if model_habit(home, started, settings.model) is .Some(s) { out.push(s.clone()) }
+    if effort_habit(started, settings.effort) is .Some(s) { out.push(s.clone()) }
+    if slots_habit(home, agents, settings.slots) is .Some(s) { out.push(s.clone()) }
+    let refused = rejected(home)?
+    out.retain({ s => !refused.contains(s.id) })
+    out
+}
+
+/// `POST /api/insights/{id}`. Accepting adds the change to `vitals.lua`. Refusing remembers the id so
+/// it never comes back. Answers the list without it.
+pub fn answer(home: str, agents: Vec<vitals.core.Agent>, id: str, accept: bool) -> Vec<Suggestion>
+    needs { std.sys.Fs } fails { vitals.config.Refused, std.sys.IoError }
+{
+    let all = suggestions(home, agents)?
+    // Only an id that is on the list now is acted on, so nothing from a request is written as it came.
+    let .Some(at) = all.find_index({ s => s.id == id }) else {
+        fail vitals.config.Refused { message: "That suggestion is no longer there. Reload the page." }
+    }
+    if accept { vitals.config.add_line(home, all[at].change)? } else { remember(home, all[at].id)? }
+    all.retain({ s => s.id != id })
+    all
+}
+
+/// The newest `RECENT` of them, by when they started or when they last did something.
+priv fn newest(move all: Vec<vitals.core.Agent>, by_start: bool) -> Vec<vitals.core.Agent> {
+    all.sort_by({ a, b => if by_start { b.created.cmp(a.created) } else { b.updated.cmp(a.updated) } })
+    if all.len() > RECENT { all.slice(0, RECENT) } else { all }
+}
+
+/// The choice made at least four times in five, and how often. Empty means no choice and never wins.
+priv fn favourite(choices: Vec<str>) -> Option<(str, u64)> {
+    if choices.len() < ENOUGH { return .None }
+    for c in choices {
+        if c.is_empty() { continue }
+        let n: u64 = 0
+        for other in choices { if other == c { n += 1 } }
+        if n * 5 >= choices.len() * 4 { return .Some((c.clone(), n)) }
+    }
+    .None
+}
+
+priv fn model_habit(home: str, started: Vec<vitals.core.Agent>, current: str) -> Option<Suggestion> needs { std.sys.Fs } {
+    let picks: Vec<str> = []
+    for a in started {
+        if picked_model(home, a.id) is .Some(m) { picks.push(m.clone()) }
+    }
+    let .Some((model, n)) = favourite(picks) else { return .None }
+    // The name ends up inside a line of Lua.
+    if model == current || !vitals.config.is_model_name(model) { return .None }
+    .Some(Suggestion {
+        id: "model:$model",
+        text: "You pick $model for almost every new agent. Make it the default?",
+        evidence: "$n of your last ${picks.len()} agents were started with $model.",
+        change: "vitals.model = \"$model\"",
+    })
+}
+
+priv fn effort_habit(started: Vec<vitals.core.Agent>, current: str) -> Option<Suggestion> {
+    let .Some((effort, n)) = favourite([a.effort.clone() for a in started]) else { return .None }
+    let known: Vec<str> = ["low", "medium", "high", "xhigh", "max"]
+    if effort == current || !known.contains(effort) { return .None }
+    .Some(Suggestion {
+        id: "effort:$effort",
+        text: "You pick $effort effort for almost every new agent. Make it the default?",
+        evidence: "$n of your last ${started.len()} agents were started with $effort effort.",
+        change: "vitals.effort = \"$effort\"",
+    })
+}
+
+priv fn slots_habit(home: str, agents: Vec<vitals.core.Agent>, slots: u64) -> Option<Suggestion> needs { std.sys.Fs } {
+    // With no more agents than slots, nothing can have been waiting for one.
+    if agents.len() <= slots || slots >= MAX_SLOTS { return .None }
+    // Waits from before the settings were last changed say nothing about them as they are now.
+    let since = changed_at("$home/vitals.lua")
+    let waits: Vec<u64> = []
+    for a in newest([x.clone() for x in agents], false) { add_waits(home, a.id, since, mut waits) }
+    let slow: u64 = 0
+    let longest: u64 = 0
+    for w in waits {
+        if w > SLOW_MS { slow += 1 }
+        if w > longest { longest = w }
+    }
+    if waits.len() < ENOUGH || slow < MIN_SLOW || slow * 5 < waits.len() { return .None }
+    let more = if slots + 4 > MAX_SLOTS { MAX_SLOTS } else { slots + 4 }
+    .Some(Suggestion {
+        id: "more-slots",
+        text: "Your agents often wait for a turn. Let $more work at once instead of $slots? Each one that works uses some memory.",
+        evidence: "$slow of your last ${waits.len()} turns waited more than 10 seconds to start. The longest waited ${duration(longest)}.",
+        change: "vitals.slots = $more",
+    })
+}
+
+priv fn duration(ms: u64) -> str {
+    if ms < 120_000 { "${ms / 1000} seconds" } else { "${ms / 60_000} minutes" }
+}
+
+/// Adds how long each turn in the end of one history waited between being asked and starting.
+priv fn add_waits(home: str, id: str, since: u64, mut waits: Vec<u64>) needs { std.sys.Fs } {
+    let .Some(text) = window(home, id, true) else { return }
+    let asked: Option<u64> = .None
+    for line in text.lines() {
+        // Decoding is the slow part, and only a question and what follows it matter.
+        if asked is .None && !line.contains("\"kind\":\"user\"") { continue }
+        let .Some(e) = (try vitals.core.Event.from_line(line)).ok() else { continue }
+        match e.kind {
+            "user" => asked = if e.ts >= since { .Some(e.ts) } else { .None }
+            "message" => {}
+            "status" | "stopped" => {
+                if asked is .Some(at) && e.ts >= at { waits.push(e.ts - at) }
+                asked = .None
+            }
+            // Anything else, such as making a Git copy first, means the delay was not for a slot.
+            _ => asked = .None
+        }
+    }
+}
+
+/// The model the person chose when starting the agent, which its first event carries. Empty when
+/// they chose none, and nothing when the history does not say.
+priv fn picked_model(home: str, id: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(text) = window(home, id, false) else { return .None }
+    let end = (try text.find("\n")).ok() ?? return .None
+    let line: view str = text[0..end]
+    let .Some(e) = (try vitals.core.Event.from_line(line.clone())).ok() else { return .None }
+    if e.kind != "user" { return .None }
+    .Some(e.model.clone())
+}
+
+/// The first or last `WINDOW` bytes of an agent's history. A line cut in half does not decode and is
+/// skipped by the callers.
+priv fn window(home: str, id: str, from_end: bool) -> Option<str> needs { std.sys.Fs } {
+    if !vitals.core.is_safe_id(id) { return .None }
+    (try read_window("${vitals.core.agent_dir(home, id)}/events.jsonl", from_end)).ok()
+}
+
+priv fn read_window(path: str, from_end: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let at = if from_end && size > WINDOW { size - WINDOW } else { 0 }
+    let out = std.bytes.Bytes.new()
+    while out.len() < WINDOW {
+        if std.sys.Fs.read_at(fd, at + out.len(), WINDOW - out.len(), mut out)? == 0 { break }
+    }
+    std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(move out))
+}
+
+priv fn changed_at(path: str) -> u64 needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? return 0
+    if info.modified.ns < 0 { 0 } else { (info.modified.ns / 1_000_000).to_u64() }
+}
+
+/// Refused ids, one per line.
+priv fn rejected(home: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$home/insights_rejected.txt"
+    if !std.sys.Fs.exists(path)? { return [] }
+    let bytes = std.sys.Fs.read_regular_bounded(path, MAX_REJECTED_BYTES)?
+    std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(move bytes)).lines()
+}
+
+priv fn remember(home: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(home)?
+    let fd = std.sys.Fs.open("$home/insights_rejected.txt", std.sys.OpenHow.Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "$id\n")?
+}
