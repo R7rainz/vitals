@@ -83,7 +83,7 @@ The owner chose a terminal app as the main interface on 2026-12-29. The web page
 
 ### G. Developer loop
 Why: [DEVELOPER_LOOP.md](DEVELOPER_LOOP.md). Built in this order, each part useful alone.
-- **Owns:** `loop/`, plus small changes in `daemon/` and `core/`
+- **Owns:** `daemon/save*`, `daemon/check*`, `daemon/review*`, plus small changes in `daemon/` and `core/`
 - **Achieves:**
   1. **Proof:** a project names its check command. Vitals runs it when a turn that changed files ends. If it fails, the agent
      gets the output and continues, at most 3 times. The person sees `proved`, `not proved` or `no check`, never a bare "done"

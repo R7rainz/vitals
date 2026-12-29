@@ -12,9 +12,9 @@ The person's job is deciding what "done" means and judging the evidence. The age
 | 1. Say | Gives the goal, the limits and what done looks like, not the steps | Prompt check with a better version | Nothing records what "done" means |
 | 2. Agree | For big or unclear work, settles the plan first | Agents can ask questions | No plan-first start |
 | 3. Build | Runs independent work side by side, each in its own copy | Teams, own Git copies, live view | None |
-| 4. Prove | Reads evidence, not claims | Commands and results are in the history | "Done" is only the agent's word |
-| 5. Judge | Gets a fresh reviewer who did not write it | An agent can start a helper | No one-step review |
-| 6. Undo | Throws away a bad attempt and starts clean | Git copies only | No save point before a turn |
+| 4. Prove | Reads evidence, not claims | Runs the project's check itself and sends failed work back, up to 3 times | None |
+| 5. Judge | Gets a fresh reviewer who did not write it | One action starts one, and its findings go back to the author | None |
+| 6. Undo | Throws away a bad attempt and starts clean | Every turn can be undone, and so can the undo. The agent is told | None |
 | 7. Learn | Turns a repeated correction into a lasting rule | Suggestions from daily use | Does not offer project rules |
 
 ## Where this comes from

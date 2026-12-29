@@ -84,6 +84,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
 | `POST /api/agents/{id}/undo` | `{seq}` of a `changed` event | Agent. Ends in `done`, or in `error` with nothing touched when the same lines changed since. 409 while anyone works in that folder |
+| `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion}` for the agent's project. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
 | `DELETE /api/agents/{id}` | | `{}` |

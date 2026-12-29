@@ -296,6 +296,22 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.wait(id, "idle")["proof"], "not_proved")
         self.assertEqual(len(self.events(id, "check")), 7 + 2)
 
+    def test_a_review_goes_back_to_the_author(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step")
+        self.wait(id, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/review")[0], 422)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+        self.wait(id, "idle")
+        status, reviewer = self.call("POST", f"/api/agents/{id}/review")
+        self.assertEqual((status, reviewer["parent"], reviewer["name"]), (200, id, "Review of p"))
+        self.wait(reviewer["id"], "idle")
+        end = time.time() + 5
+        while self.agent(id)["turns"] < 3 and time.time() < end:
+            time.sleep(0.05)
+        self.wait(id, "idle")
+        self.assertIn("Review of p", self.events(id, "user")[-1]["text"])
+
     def test_stop_ends_a_running_check(self):
         repo, _ = self.project()
         id = self.in_project(repo, "step")

@@ -68,7 +68,7 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
     }
     let after = before.clone()
     let verdict: Option<vitals.core.Event> = .None
-    let prompt = job.prompt.clone()
+    let prompt = with_undo_note(job.prompt, vitals.core.read_events(home, agent.id, 0, 0, 60) ?? [])
     let ending = vitals.core.Event.of("done", "Finished")
     let sent_back: u64 = 0
     loop {
@@ -154,7 +154,7 @@ priv fn undo_change(agent: vitals.core.Agent, seq: u64)
             take_back(home, agent, range.before, range.after)?
             publish_change(agent, now, save_files(home, agent)?)
         } catch { CopyError { message } => return tell(agent.id, "error", message) }
-        return tell(agent.id, "done", "Undone: ${e.text}")
+        return tell(agent.id, "done", "$UNDONE${e.text}")
     }
     tell(agent.id, "error", "There is no change with that number to undo")
 }
