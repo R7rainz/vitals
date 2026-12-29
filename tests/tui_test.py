@@ -1,0 +1,215 @@
+"""Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
+Usage: ./build.sh && python3 tests/tui_test.py"""
+import fcntl, json, os, pty, re, select, signal, struct, subprocess, tempfile, termios, time, unittest, urllib.request, warnings
+
+warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 7805
+ESC, ENTER, DOWN = "\x1b", "\r", "\x1b[B"
+# What must be undone when the app ends: other screen, mouse, focus, paste, hidden cursor.
+MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": "h"}
+
+
+def squeeze(text):
+    """Without control sequences and blanks, because the app jumps over blanks instead of printing them."""
+    text = re.sub(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[P_^][^\x1b]*\x1b\\|\x1b\[[0-9;:?<>=]*[ -/]*[@-~]|\x1b.", "", text)
+    return re.sub(r"\s", "", text)
+
+
+class App:
+    def __init__(self, home, width=80, height=24, env=None):
+        self.size, self.out = (height, width), ""
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir("/tmp")
+            os.execve(f"{ROOT}/vitals", ["vitals", "--port", str(PORT)],
+                      {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+        self.resize(height)
+        self.before = termios.tcgetattr(self.fd)
+
+    def resize(self, height):
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, self.size[1], 0, 0))
+
+    def read(self, seconds):
+        end, got = time.time() + seconds, ""
+        while time.time() < end:
+            if select.select([self.fd], [], [], 0.05)[0]:
+                try:
+                    got += os.read(self.fd, 65536).decode("utf-8", "replace")
+                except OSError:
+                    break
+        self.out += got
+        return got
+
+    def keys(self, *keys):
+        for k in keys:
+            os.write(self.fd, k.encode())
+            self.read(0.15)  # Esc right before another key would mean Alt
+
+    def screen(self):
+        """Everything on the screen now. A new size makes the app print all of it, not just what changed."""
+        self.resize(self.size[0] + 1)
+        self.read(0.15)
+        self.resize(self.size[0])
+        return squeeze(self.read(0.25))
+
+    def end(self):
+        """Exit status, waiting at most 5 seconds. Negative is a signal."""
+        for _ in range(100):
+            self.read(0.05)
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                self.pid = 0
+                return os.waitstatus_to_exitcode(status)
+        raise AssertionError("the app did not end")
+
+    def close(self):
+        if self.pid:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+        os.close(self.fd)
+
+
+class Tui(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="vitals-tui-test-")
+        os.mkdir(f"{self.home}/data", 0o700)
+        with open(f"{self.home}/data/accounts.json", "w") as f:
+            json.dump([{"id": "one", "kind": "test"}], f)
+        self.apps = []
+
+    def tearDown(self):
+        for a in self.apps:
+            a.close()
+        self.kill_daemon()
+
+    def open(self, **options):
+        a = App(self.home, **options)
+        self.apps.append(a)
+        return a
+
+    def daemon(self):
+        """Process ids of the daemon this test uses, never of another one."""
+        out = subprocess.run(["lsof", "-nP", "-t", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True, text=True).stdout
+        return [int(p) for p in out.split()]
+
+    def kill_daemon(self):
+        for p in self.daemon():
+            os.kill(p, signal.SIGKILL)
+        end = time.time() + 5
+        while self.daemon() and time.time() < end:
+            time.sleep(0.05)
+
+    def see(self, app, text, seconds=8):
+        end = time.time() + seconds
+        while time.time() < end:
+            shown = app.screen()
+            if squeeze(text) in shown:
+                return shown
+        self.fail(f"not on the screen: {text}\n{shown}")
+
+    def call(self, method, path, body=None):
+        with open(f"{self.home}/data/key") as f:
+            h = {"Authorization": f"Bearer {f.read()}"}
+        data = None if body is None else json.dumps(body).encode()
+        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data, h, method=method), timeout=5) as r:
+            return json.loads(r.read())
+
+    def new(self, name, prompt):
+        return self.call("POST", "/api/agents", {"name": name, "dir": "/tmp", "prompt": prompt})["id"]
+
+    def agent(self, id):
+        return next(a for a in self.call("GET", "/api/state")["agents"] if a["id"] == id)
+
+    def test_start_give_a_task_follow_up_and_delete(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("n", "step say", ENTER)
+        self.see(app, "Finished")
+        app.keys(ENTER)
+        self.see(app, "You asked")
+        app.keys("r", "step again", ENTER)
+        self.see(app, "Sent to")
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        self.assertEqual(self.agent(id)["turns"], 2)
+        self.see(app, "step again")
+        app.keys("x", "y")
+        self.see(app, "No agents yet")
+
+    def test_answer_a_question(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Asker", "step")
+        self.see(app, "Finished")
+        self.call("POST", f"/api/agents/{id}/need", {"text": "Which colour?"})
+        self.see(app, "Asker asks: Which colour?")
+        app.keys("a", "Blue", ENTER)
+        self.see(app, "Sent to Asker")
+        self.assertNotIn(squeeze("press a to answer"), app.screen())
+        self.assertIn("Blue", [e.get("text") for e in self.call("GET", f"/api/agents/{id}/events")])
+
+    def test_the_daemon_dies_and_comes_back(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Survivor", "step")
+        self.see(app, "Finished")
+        app.keys(ENTER)
+        self.see(app, "You asked")
+        self.kill_daemon()
+        self.see(app, "Vitals is not running", 12)
+        self.see(app, "Survivor")  # what was known stays
+        app.keys("S")
+        end = time.time() + 8
+        while "notrunning" in app.screen() or "Connecting" in app.screen():
+            self.assertLess(time.time(), end, "did not connect again")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step after the crash"})
+        shown = self.see(app, "step after the crash")
+        self.assertEqual(shown.count("stepafterthecrash"), 1)
+
+    def test_agents_keep_running_when_the_app_closes(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Long", "slow " * 20)
+        self.see(app, "Working")
+        app.keys("q")
+        self.assertEqual(app.end(), 0)
+        self.assertEqual(self.agent(id)["state"], "working")
+        self.call("POST", f"/api/agents/{id}/stop")
+
+    def test_every_way_out_restores_the_terminal(self):
+        ways = {
+            "q": lambda a: a.keys("q"), "Ctrl-C": lambda a: a.keys("\x03"),
+            "kill": lambda a: os.kill(a.pid, signal.SIGTERM), "closed window": lambda a: os.kill(a.pid, signal.SIGHUP),
+            "crash": lambda a: os.kill(a.pid, signal.SIGSEGV), "trap": lambda a: os.kill(a.pid, signal.SIGABRT),
+        }
+        for name, leave in ways.items():
+            with self.subTest(name):
+                app = self.open()
+                self.see(app, "Vitals")
+                leave(app)
+                app.end()
+                self.assertEqual(termios.tcgetattr(app.fd)[3], app.before[3], "typing stays broken")
+                for mode, off in MODES.items():
+                    found = re.findall(rf"\x1b\[\?(?:\d+;)*{mode}(?:;\d+)*([hl])", app.out)
+                    self.assertEqual(found[-1:], [off], f"mode {mode}")
+
+    def test_agent_text_cannot_steer_the_terminal(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.new("Evil\x1b]0;hacked\x07", "step \x1b[2J\x1b]0;hacked\x07 \x1b[31mred")
+        self.see(app, "Finished")
+        app.keys(ENTER)
+        self.see(app, "You asked")
+        self.assertNotIn("\x1b]0;hacked", app.out)
+
+    def test_no_colour_and_narrow(self):
+        app = self.open(width=60, env={"NO_COLOR": "1"})
+        self.see(app, "No agents yet")
+        self.new("Plain", "step")
+        self.see(app, "Finished")
+        self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:3[0-8]|4[0-8]|9[0-7])[;m]", app.out), "colour was used")
+
+
+if __name__ == "__main__":
+    unittest.main()

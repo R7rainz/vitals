@@ -9,7 +9,7 @@ pub const STORY_HEAD: u64 = 4
 @derive(Copy)
 priv struct Columns { priv name: u64, priv doing: u64, priv counts: bool }
 
-const WORD: u64 = 9
+const WORD: u64 = 10
 const TIME: u64 = 9
 const COUNT: u64 = 7
 
@@ -79,7 +79,7 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if x.failed_steps > 0 { facts.insert(1, "${x.failed_steps} failed") ?? () }
     if x.cost_micros > 0 { facts.push("about ${money(x.cost_micros)} at API prices") }
     if !x.model.is_empty() { facts.push(clean(x.model, false)) }
-    if !x.account.is_empty() { facts.push("account ${clean(x.account, false)}") }
+    if !x.account.is_empty() { facts.push("via ${clean(x.account, false)}") }
     a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(std.text.join(facts, ", "), width - 2, .Right)}", ink: .Soft }])
     a.draw_place(mut v, t, width)
     a.draw_items(mut v, t, width)
@@ -177,7 +177,7 @@ fn App.draw_form(a: App, mut v: tui.View<Msg>, t: tui.Theme, f: Form) {
     let left = if reply { a.width - width } else { (a.width - width) / 2 }
     let top = if reply { std.u64.saturating_sub(a.height, height + 1) } else { std.u64.saturating_sub(a.height, height) / 2 }
     v.overlay("form", anchor: .Absolute, offset_x: left.to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height),
-        background: t.overlay, border: .Rounded, border_color: t.border_focus, padding: .x(1), backdrop: false) { mut v =>
+        background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
         a.line(mut v, t, inner, false, [Piece { text: f.title.clone(), ink: .Strong }])
         for i in 0..f.fields.len() { a.draw_field(mut v, t, f, i, inner) }
         let last = if f.sent { Piece { text: "Sending...", ink: .Soft } } else { Piece { text: ui.tokens.fit(f.problem, inner, .Right), ink: .Bad } }
