@@ -1,0 +1,94 @@
+/// The chat completions API that OpenAI and many other servers speak: builds the request and reads the stream.
+/// Pure: no files, no network.
+namespace vitals.engines
+
+/// `extras` asks for token counts and an effort level, which some servers refuse.
+priv fn openai_body(model: str, effort: str, system: str, messages: Vec<str>, tools: Vec<vitals.tools.Tool>, extras: bool) -> str {
+    let listed = [
+        "{\"type\":\"function\",\"function\":{\"name\":${quoted(t.name)},\"description\":${quoted(t.about)},\"parameters\":${t.schema}}}" for t in tools
+    ]
+    let more = if extras { ",\"stream_options\":{\"include_usage\":true}" } else { "" }
+    if extras && !effort.is_empty() { more.push(",\"reasoning_effort\":${quoted(effort)}") }
+    let all: Vec<str> = ["{\"role\":\"system\",\"content\":${quoted(system)}}"]
+    all.append_cloned(messages)
+    "{\"model\":${quoted(model)},\"stream\":true$more,\"tools\":[${std.text.join(listed, ",")}],\"messages\":[${std.text.join(all, ",")}]}"
+}
+
+priv fn read_openai(mut r: Reply, v: std.json.Value) -> Vec<vitals.core.Event> {
+    let out: Vec<vitals.core.Event> = []
+    if r.model.is_empty() { r.model = text_at(v, "model") }
+    if v.get_view("usage") is .Some(u) && !u.is_null() {
+        r.tokens_in = number_at(u, "prompt_tokens")
+        r.tokens_out = number_at(u, "completion_tokens")
+        if u.get_view("prompt_tokens_details") is .Some(d) { r.tokens_cached = number_at(d, "cached_tokens") }
+    }
+    let .Some(choices) = v.get_view("choices") else { return out }
+    let .Some(choice) = choices.at_view(0) else { return out }
+    if choice.get_view("delta") is .Some(d) {
+        let thought = text_at(d, "reasoning_content")
+        if !thought.is_empty() { grow(mut r, "thinking", thought) }
+        let text = text_at(d, "content")
+        if !text.is_empty() {
+            grow(mut r, "text", text)
+            out.push(vitals.core.Event.of("delta", text))
+        }
+        if d.get_view("tool_calls") is .Some(calls) {
+            for i in 0..calls.len() { if calls.at_view(i) is .Some(c) { read_call(mut r, c) } }
+        }
+    }
+    let why = text_at(choice, "finish_reason")
+    if !why.is_empty() {
+        r.end = match why {
+            "length" => "length"
+            "content_filter" => "refused"
+            // Some servers say `stop` although they ask for tools.
+            _ => if r.blocks.any({ b => b.kind == "tool" }) { "tools" } else { "done" }
+        }
+        for b in r.blocks { if b.kind == "thinking" { out.push(vitals.core.Event.of("think", b.text)) } }
+    }
+    out
+}
+
+/// Adds to the last block when it is of this kind, or starts one.
+priv fn grow(mut r: Reply, kind: str, text: str) {
+    let n = r.blocks.len()
+    if n > 0 && r.blocks[n - 1].kind == kind {
+        r.blocks[n - 1].text.push(text)
+    } else {
+        r.blocks.push(Block { kind: kind.clone(), text: text.clone() })
+    }
+}
+
+/// The first piece of a call has its id and name, later pieces only more of the input.
+priv fn read_call(mut r: Reply, c: std.json.Value) {
+    let .Some(f) = c.get_view("function") else { return }
+    let name = text_at(f, "name")
+    if !name.is_empty() {
+        let id = text_at(c, "id")
+        r.blocks.push(Block { kind: "tool", name, id: if id.is_empty() { "call_${r.blocks.len()}" } else { id } })
+    }
+    // Pieces of parallel calls may be mixed, so `index` counts the calls, not the blocks.
+    let wanted = if c.get_view("index") is .Some(i) { i.as_u64() } else { Option<u64>.None }
+    let seen: u64 = 0
+    let at: Option<u64> = .None
+    for i in 0..r.blocks.len() {
+        if r.blocks[i].kind != "tool" { continue }
+        if wanted is .None || wanted == .Some(seen) { at = .Some(i) }
+        seen += 1
+    }
+    if at is .Some(i) { r.blocks[i].text.push(text_at(f, "arguments")) }
+}
+
+priv fn openai_message(r: Reply) -> str {
+    let text = text_of_reply(r)
+    let calls = [
+        "{\"id\":${quoted(b.id)},\"type\":\"function\",\"function\":{\"name\":${quoted(b.name)},\"arguments\":${quoted(input_object(b))}}}" for b in calls_of(r)
+    ]
+    let content = if text.is_empty() { "null" } else { quoted(text) }
+    let tools = if calls.is_empty() { "" } else { ",\"tool_calls\":[${std.text.join(calls, ",")}]" }
+    "{\"role\":\"assistant\",\"content\":$content$tools}"
+}
+
+priv fn openai_results(outcomes: Vec<Outcome>) -> Vec<str> {
+    ["{\"role\":\"tool\",\"tool_call_id\":${quoted(o.id)},\"content\":${quoted(o.text)}}" for o in outcomes]
+}

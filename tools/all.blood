@@ -1,4 +1,5 @@
 /// Joins the tool groups. `shared_tools` are what Claude Code gets on top of its own file and shell tools.
+/// An engine without tools of its own gets `all_tools`.
 namespace vitals.tools
 
 pub fn shared_tools() -> Vec<Tool> { team_tools() }
@@ -7,4 +8,20 @@ pub fn shared_tools() -> Vec<Tool> { team_tools() }
 pub fn run_shared(name: str, input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
     if run_team(name, input, caller) is .Some(out) { return out }
     ToolOutput.bad("There is no tool called $name")
+}
+
+pub fn all_tools() -> Vec<Tool> {
+    let all = files_tools()
+    all.append_move(move shell_tools())
+    all.append_move(move shared_tools())
+    all
+}
+
+/// Runs any tool, for an agent that works in `dir`.
+pub fn run_tool(name: str, input: str, dir: str, caller: Caller) -> ToolOutput
+    needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    if run_files(name, input, dir) is .Some(out) { return out }
+    if run_shell(name, input, dir) is .Some(out) { return out }
+    run_shared(name, input, caller)
 }

@@ -1,0 +1,113 @@
+/// Sends one request with the system's `curl` and reads the reply as it streams in. The key travels only on
+/// curl's stdin. It must never reach its arguments, an event, a log or an error text.
+namespace vitals.engines
+
+/// Most of an error page kept to explain a failure.
+const MAX_ERROR_BODY: u64 = 16 * 1024
+
+priv struct Request {
+    url: str
+    /// Whole header lines. One of them holds the key.
+    headers: Vec<str>
+    body: str
+    /// Where the body waits for curl. It is private to the owner, like everything in the data folder.
+    body_file: str
+}
+
+/// What came back besides the reply itself.
+priv struct Answer {
+    /// HTTP status, or 0 when no answer came at all.
+    status: u64 = 0
+    /// Seconds the server asked to wait, or 0.
+    retry_after: u64 = 0
+    /// The error page, or curl's own words when there was none.
+    problem: str = ""
+}
+
+/// Sends `q`, feeds `reply`, and shows text as it arrives.
+priv fn send_request(q: Request, mut reply: Reply) -> Answer needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.write(q.body_file, std.bytes.of_str(q.body))? // new files are 0600
+    let cmd = std.sys.command("curl")
+    // `-q` comes first: it ignores the person's own .curlrc, which could log or redirect the request.
+    cmd.args = ["-q", "--config", "-"]
+    let options = std.sys.SpawnOptions.piped()
+    // Same group as this runner, so ending the runner ends it too.
+    options.own_group = false
+    let child = std.sys.spawn_io(cmd, options)?
+    let sent = try child.write_all(curl_config(q))
+    child.close_stdin()
+    let answer = Answer {}
+    let in_head = true
+    let pending = std.bytes.Bytes.new()
+    loop {
+        let got = child.read_stdout_some(mut pending) ?? 0
+        let lines = vitals.core.take_lines(mut pending, MAX_LINE)
+        // An error page often ends without a line break.
+        if got == 0 && !pending.is_empty() { lines.push(pending.to_str() ?? "") }
+        for line in lines {
+            if in_head {
+                in_head = !read_head(mut answer, line)
+            } else if answer.status == 200 {
+                if line.starts_with("data:") {
+                    for e in read_data(mut reply, line[5..line.len()]) { emit(e) }
+                }
+            } else if answer.problem.len() < MAX_ERROR_BODY {
+                answer.problem.push(line)
+            }
+        }
+        if got == 0 { break }
+    }
+    let said = std.bytes.Bytes.new()
+    while (child.read_stderr_some(mut said) ?? 0) > 0 {}
+    let _ = child.wait() ?? std.sys.Exit.Unknown
+    if answer.problem.is_empty() { answer.problem = (said.to_str() ?? "").trim() }
+    if sent is .Err(_) && answer.problem.is_empty() { answer.problem = "curl ended early" }
+    answer
+}
+
+/// Reads one header line. True when the headers are over.
+priv fn read_head(mut a: Answer, line: str) -> bool {
+    let text = line.trim()
+    if text.starts_with("HTTP/") {
+        a.status = std.num.parse_u64(text.split(" ").get_cloned(1) ?? "") ?? 0
+        a.retry_after = 0
+        return false
+    }
+    // A 1xx answer is only an announcement. The real headers follow.
+    if text.is_empty() { return a.status >= 200 }
+    let lower = std.text.ascii_lower_str(text)
+    if lower.starts_with("retry-after:") { a.retry_after = std.num.parse_u64(lower[12..lower.len()].trim()) ?? 0 }
+    false
+}
+
+/// curl's settings, one per line. It stops when nothing arrives for five minutes, and never follows a redirect,
+/// because that would hand the key to another address.
+priv fn curl_config(q: Request) -> str {
+    let local = q.url.starts_with("http://")
+    let out = """
+silent
+show-error
+no-buffer
+include
+suppress-connect-headers
+globoff
+connect-timeout = 20
+speed-limit = 1
+speed-time = 300
+header = "content-type: application/json"
+header = "expect:"
+
+"""
+    // Plain http is only ever this machine, and a proxy would read the key.
+    out.push(if local { "proto = \"=http\"\nnoproxy = \"*\"\n" } else { "proto = \"=https\"\n" })
+    for h in q.headers { out.push("header = ${curl_quoted(h)}\n") }
+    out.push("data-binary = ${curl_quoted("@${q.body_file}")}\n")
+    out.push("url = ${curl_quoted(q.url)}\n")
+    out
+}
+
+/// A value in curl's config format. A line break would start a new setting.
+priv fn curl_quoted(s: str) -> str {
+    let safe = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+    "\"$safe\""
+}

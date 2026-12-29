@@ -1,0 +1,73 @@
+namespace vitals.tools
+
+priv fn sh(dir: str, input: str) -> ToolOutput needs { std.sys.Process, std.sys.Clock } {
+    run_shell("run_command", input, dir) ?? ToolOutput.bad("not a shell tool")
+}
+
+test "a command runs in the folder and tells how it ended" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let ok = sh(dir, r#"{"command":"echo \"it's $HOME\" > f; cat f; echo oops >&2"}"#)
+        assert ok.ok
+        assert ok.text.contains("it's /")
+        assert ok.text.contains("oops")
+        assert std.sys.Fs.exists("$dir/f")?
+        let bad = sh(dir, r#"{"command":"echo why; exit 3"}"#)
+        assert !bad.ok
+        assert bad.text == "Exit status 3\nwhy\n"
+        // Nothing to type into, so it ends instead of waiting for a person.
+        assert sh(dir, r#"{"command":"cat"}"#).text == "(no output)"
+        assert !sh(dir, r#"{"cmd":"ls"}"#).ok
+    }
+}
+
+/// Whether the process whose number the command under test wrote to `pid` still runs a moment later.
+priv fn still_runs(dir: str) -> bool needs { std.sys.Process, std.sys.Clock } {
+    sh(dir, r#"{"command":"sleep 0.3; kill -0 $(cat pid)"}"#).ok
+}
+
+test "a slow command is stopped in time, with everything it started" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let from = std.sys.Clock.now()
+        let slow = sh(dir, r#"{"command":"echo begin; sleep 60 & echo $! > pid; sleep 60","timeout":1}"#)
+        assert std.sys.Clock.now() - from < 3_000_000_000
+        assert !slow.ok
+        assert slow.text.contains("Stopped after 1 seconds")
+        assert slow.text.contains("begin")
+        assert !std.sys.Fs.read_text("$dir/pid")?.trim().is_empty()
+        assert !still_runs(dir)
+    }
+}
+
+test "a process left in the background neither blocks nor survives the command" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let from = std.sys.Clock.now()
+        let out = sh(dir, r#"{"command":"sleep 60 & echo $! > pid; echo done"}"#)
+        assert out.ok
+        assert out.text == "done\n"
+        assert std.sys.Clock.now() - from < 3_000_000_000
+        assert !std.sys.Fs.read_text("$dir/pid")?.trim().is_empty()
+        assert !still_runs(dir)
+    }
+}
+
+test "endless output keeps its start and end, and a small memory" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let out = sh(tmp.path(), r#"{"command":"echo first; yes | head -c 3000000; echo last"}"#)
+        assert out.ok
+        assert out.text.starts_with("first\n")
+        assert out.text.ends_with("last\n")
+        assert out.text.contains("bytes left out")
+        assert out.text.len() < 31_000
+    }
+}
