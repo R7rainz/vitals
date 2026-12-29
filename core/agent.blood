@@ -75,6 +75,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.steps += 1
             a.doing = e.text.clone()
         }
+        "say" => { if a.state == "working" { a.doing = headline(e.text) } }
         "result" => { if !e.ok { a.failed_steps += 1 } }
         "usage" => {
             a.tokens_in += e.tokens_in
@@ -96,6 +97,13 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "done" => { if a.state != "needs_you" { a.finish("idle", e) } }
         _ => {}
     }
+}
+
+/// The first line of an answer or update, short enough for a list.
+priv fn headline(text: str) -> str {
+    let first = ""
+    for line in text.lines() { if first.is_empty() { first = line.trim() } }
+    first[0..first.floor_char_boundary(std.num.min(first.len(), 200))].clone()
 }
 
 priv fn Agent.finish(mut a: Agent, state: str, e: Event) {

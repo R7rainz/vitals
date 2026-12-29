@@ -2,14 +2,14 @@
 
 ## The idea in one paragraph
 
-A small daemon owns the state and the web page. Each agent turn runs in a separate short-lived
+A small daemon owns the state. The terminal app and the web page are its clients. Each agent turn runs in a separate short-lived
 process, the **runner**, which prints one JSON event per line. The daemon appends every event to a
 file and forwards it to open browsers. Events are the only source of truth: the page, statistics,
 notifications and habit suggestions are all read from them.
 
 ```mermaid
 flowchart LR
-  UI[Web page] -->|HTTP| D[Daemon]
+  UI[Terminal app or web page] -->|HTTP| D[Daemon]
   CLI[vitals command] -->|HTTP| D
   D -->|live events| UI
   D -->|spawns per turn| R1[Runner: agent 1]
@@ -86,6 +86,8 @@ turn had already run tools, the next account is told what was done, so work is n
 | `tools/` | what an agent can do: files, shell, web, browser, other agents |
 | `daemon/` | HTTP API, live stream, process supervision |
 | `insight/` | statistics, prompt check, habit suggestions |
+| `tui/` | the terminal app, the main interface |
+| `skills/` | instructions an agent loads when a task needs them |
 | `web/` | the page. Plain HTML, CSS and JavaScript, no build step |
 | `cli/` | command line entry points |
 | `config/` | reads `vitals.lua` |

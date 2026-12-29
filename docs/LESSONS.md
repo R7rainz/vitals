@@ -32,6 +32,17 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 
+- **Usage reports and update checks held every turn open for 0.9 s after its answer.**
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` ends that. It also drops five tools we do not use (plugins, push messages).
+- **`"alwaysLoad": true` on our MCP server saves a round trip per turn** for 500 tokens. `ENABLE_TOOL_SEARCH=false` does the
+  same for everything and costs 19,000 tokens, so it is not worth it.
+- **With both, two prompts that took 9.6 s took 4.8 s** (one run each, Haiku 5.5, 2026-12-29).
+
+## Prompts for models
+
+- **Follow Claude's own guides, and read the page of the exact model**: platform.claude.com/docs, "Prompting best practices".
+  Add a rule only for a behaviour you have seen. Old habits such as "CRITICAL: you MUST" make current models worse.
+
 ## Telling the truth about agents
 
 - **Our own tool said "agent finished" two seconds after it started, with 0 of 7 tasks done.** Vitals reports a turn as
