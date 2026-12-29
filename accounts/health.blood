@@ -1,0 +1,79 @@
+/// Which accounts can answer now, learned from `account` and `limit` events. The rules are pure. The result is
+/// kept in `health.json`, so a login that expired yesterday is not tried again after a restart.
+namespace vitals.accounts
+
+/// How long to leave an account alone when nobody said when its limit resets.
+const UNKNOWN_RESET_S: u64 = 15 * 60
+/// How long after a server or network failure, which is often over quickly.
+const AFTER_ERROR_S: u64 = 60
+/// Fuller than this, an account goes behind the others.
+const NEARLY_FULL: f64 = 0.97
+
+@derive(std.Json)
+pub struct Health {
+    pub id: str
+    /// Why it is down: `login`, `limit` or `error`. Empty when nothing is wrong.
+    pub down: str = ""
+    /// Unix seconds when it is worth trying again. 0 means only the person can fix it.
+    pub until: u64 = 0
+    /// Share of the limit used, 0 to 1, and when that window starts over.
+    pub used: f64 = 0.0
+    pub resets: u64 = 0
+}
+
+@derive(std.Json)
+priv struct DownDetail { reason: str = "error", until: u64 = 0 }
+
+@derive(std.Json, Copy)
+priv struct LimitDetail { used: f64 = 0.0, resets: u64 = 0 }
+
+pub fn Health.is_down(h: Health, now: u64) -> bool { !h.down.is_empty() && (h.until == 0 || h.until > now) }
+
+pub fn Health.is_nearly_full(h: Health, now: u64) -> bool { h.used > NEARLY_FULL && h.resets > now }
+
+/// Learns from one event. `now` is Unix seconds. Other kinds of event change nothing.
+pub fn Health.apply(mut h: Health, e: vitals.core.Event, now: u64) {
+    if e.kind == "account" {
+        let d = std.json.decode<DownDetail>(e.detail) ?? DownDetail {}
+        h.down = d.reason.clone()
+        h.until = match d.reason {
+            "login" => 0
+            "limit" => later(d.until, now, UNKNOWN_RESET_S)
+            _ => later(d.until, now, AFTER_ERROR_S)
+        }
+    }
+    if e.kind == "limit" {
+        let d = std.json.decode<LimitDetail>(e.detail) ?? return
+        h.used = d.used
+        h.resets = later(d.resets, now, UNKNOWN_RESET_S)
+    }
+}
+
+/// `at` when it is a real moment ahead, otherwise `wait` seconds from now.
+priv fn later(at: u64, now: u64, wait: u64) -> u64 { if at > now { at } else { now + wait } }
+
+priv fn health_of(all: Vec<Health>, id: str) -> Health {
+    all.find({ h => h.id == id }) ?? Health { id: id.clone() }
+}
+
+/// Ids to try, best first: the person's order, with nearly full accounts moved behind the rest.
+pub fn ready_order(accounts: Vec<Account>, health: Vec<Health>, now: u64) -> Vec<str> {
+    let first: Vec<str> = []
+    let last: Vec<str> = []
+    for a in accounts {
+        let h = health_of(health, a.id)
+        if !a.enabled || h.is_down(now) { continue }
+        if h.is_nearly_full(now) { last.push(a.id.clone()) } else { first.push(a.id.clone()) }
+    }
+    first.append_move(move last)
+    first
+}
+
+/// A damaged or missing file only means nothing is known yet, so it never blocks a turn.
+priv fn load_health(home: str) -> Vec<Health> needs { std.sys.Fs } {
+    std.json.decode<Vec<Health>>(std.sys.Fs.read_text("$home/health.json") ?? "[]") ?? []
+}
+
+priv fn save_health(home: str, all: Vec<Health>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("$home/health.json", std.json.encode(all))?
+}
