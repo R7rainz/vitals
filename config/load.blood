@@ -56,7 +56,7 @@ priv fn from_source(source: std.bytes.Bytes) -> Settings {
     match attempt(source.view_of()) {
         .Loaded(settings) => settings.clone()
         .Unfinished(line, why) => broken("vitals.lua line $line: $why")
-        .Failed(why, _) => broken("${blame(source.view_of())}: $why")
+        .Failed(why) => broken("${blame(source.view_of(), why)}: $why")
     }
 }
 
@@ -69,8 +69,8 @@ priv enum Attempt {
     Loaded(Settings),
     /// It is not complete Lua. The line is the one Lua gave.
     Unfinished(u64, str),
-    /// It ran but failed. `true` when a value was wrong, which a later line may still put right.
-    Failed(str, bool),
+    /// It ran but failed, or left a value that is wrong.
+    Failed(str),
 }
 
 priv fn attempt(source: [u8]) -> Attempt {
@@ -89,38 +89,47 @@ priv fn attempt(source: [u8]) -> Attempt {
         try {
             .Loaded(settings_of(value)?)
         } catch {
-            Wrong { why } => .Failed(why, true)
+            Wrong { why } => .Failed(why)
         }
     } catch {
-        lua.Error { kind, message } => .Failed(explain(kind, message), false)
+        lua.Error { kind, message } => .Failed(explain(kind, message))
     }
 }
 
-/// Lua gives no line for an error while running, so run longer and longer beginnings of the file and
-/// name the statement that turned a good file into a failing one.
-priv fn blame(source: [u8]) -> str {
+/// Lua gives no line for an error while running, so run beginnings of the file and halve the search
+/// until the statement that brings in the failure is found. Halving keeps a long file quick.
+priv fn blame(source: [u8], why: str) -> str {
+    let ends = [i + 1 for i in 0..source.len() if source[i] == '\n' || i + 1 == source.len()]
+    // The first `good` lines do not fail this way and the first `bad` lines do.
     let good: u64 = 0
-    let bad: Option<(u64, u64)> = .None
-    let line: u64 = 0
-    for i in 0..source.len() {
-        if source[i] != '\n' && i + 1 != source.len() { continue }
-        line += 1
-        match attempt(source[0..i + 1]) {
-            .Loaded(_) => {
-                good = line
-                bad = .None
-            }
-            .Unfinished(_, _) => {}
-            .Failed(_, can_be_fixed) => {
-                if bad is .None { bad = .Some((good + 1, line)) }
-                // Running on would only repeat the same failure, which for a loop is slow.
-                if !can_be_fixed { break }
-            }
-        }
+    let bad = ends.len()
+    while probe(source, ends, good, bad, why) is .Some((lines, fails_too)) {
+        if fails_too { bad = lines } else { good = lines }
     }
-    match bad {
-        .Some((first, last)) => if first == last { "vitals.lua line $last" } else { "vitals.lua lines $first to $last" }
-        .None => "vitals.lua"
+    if bad == good + 1 { "vitals.lua line $bad" } else { "vitals.lua lines ${good + 1} to $bad" }
+}
+
+/// A number of lines between `good` and `bad`, near the middle, that is complete Lua by itself, and
+/// whether it fails the same way. Nothing when they are all one statement.
+priv fn probe(source: [u8], ends: Vec<u64>, good: u64, bad: u64, why: str) -> Option<(u64, bool)> {
+    let middle = (good + bad) / 2
+    let lines = middle
+    while lines > good {
+        if fails_the_same(source[0..ends[lines - 1]], why) is .Some(same) { return .Some((lines, same)) }
+        lines -= 1
+    }
+    for above in middle + 1..bad {
+        if fails_the_same(source[0..ends[above - 1]], why) is .Some(same) { return .Some((above, same)) }
+    }
+    .None
+}
+
+/// Nothing when `source` stops in the middle of a statement.
+priv fn fails_the_same(source: [u8], why: str) -> Option<bool> {
+    match attempt(source) {
+        .Loaded(_) => .Some(false)
+        .Unfinished(_, _) => .None
+        .Failed(other) => .Some(other == why)
     }
 }
 

@@ -82,6 +82,17 @@ test "a wrong value names its line and the setting" {
     }
 }
 
+test "the line is found in a long file, past a mistake that was put right" {
+    provide { std.sys.Host } {
+        let filler = std.bytes.Bytes.new()
+        for _ in 0..300 { filler.push_str("vitals.slots = 3\n") }
+        let many = filler.to_str()?
+        assert error_of("${many}vitals.slots = 'x'\n").starts_with("vitals.lua line 301: ")
+        assert loaded("vitals.slots = 'x'\n$many").error == ""
+        assert error_of("vitals.slots = 'x'\nvitals.slots = 1\n${many}vitals.effort = 'huge'\n$many").starts_with("vitals.lua line 303: vitals.effort")
+    }
+}
+
 test "a value put right later in the file is fine" {
     provide { std.sys.Host } {
         let got = loaded("vitals.slots = 'x'\nvitals.slots = 4\n")
