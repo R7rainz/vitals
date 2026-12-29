@@ -5,6 +5,8 @@ import json, os, subprocess, sys, tempfile, time, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = os.environ.get("VITALS_TEST_MODEL", "claude-haiku-5-5")
 home, work = tempfile.mkdtemp(prefix="vitals-real-"), tempfile.mkdtemp(prefix="vitals-work-")
+with open(f"{home}/vitals.lua", "w") as f:  # no banners during tests
+    f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
 with open(f"{work}/notes.txt", "w") as f:
     f.write("The launch colour is teal.\n")
 

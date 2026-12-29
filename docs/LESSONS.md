@@ -25,6 +25,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   file) inside the block, not before it.
 - **Service calls that cross threads need a `shareable` service.** `std.sys.Env` is not one. Read it before the `fork`.
 
+- **`r#"..."#` ends at the first `"#`,** which a colour such as `"#0a7"` contains. Use `r##"..."##`.
+- **Lua errors at run time carry no line number.** `config/load.blood` finds the line by running the start of the file.
+
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,
@@ -53,7 +56,17 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   was a stop. Change plans with small updates, never a full replacement while workers run, and say what changed and why.
 - **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
 
+## Working in lanes
+
+- **Names are shared by a whole namespace, test files included.** Two lanes that each pass can clash after a merge. Give
+  test helpers a specific name, and run `blood check` after every merge.
+- **Never list all processes with their environment (`ps -E`).** It shows other programs' tokens. Look at one named process,
+  and never print what a secret check saw.
+
 ## This Mac
+
+- **macOS `grep` compares `--exclude-dir` with `./name`,** so `--exclude-dir='.*'` skips everything.
+- **`osascript` reads an argument that starts with a dash as its own option** unless `--` comes first.
 
 - **`macwatch` can be switched off by another chat.** Check `macwatch status` before each worker, not once.
 

@@ -17,6 +17,8 @@ class Daemon(unittest.TestCase):
         self.home = tempfile.mkdtemp(prefix="vitals-test-")
         with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
             f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
+        with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
+            f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         with open(f"{self.home}/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}, {"id": "last", "kind": "test"}], f)
         self.start()
@@ -251,6 +253,24 @@ class Daemon(unittest.TestCase):
             events = self.call("GET", f"/api/agents/{id}/events")[1]
             self.assertIn(words, events[-1]["text"])
             self.assertIn("milk", events[-1]["text"] + events[-2]["text"])
+
+    def test_settings_apply_and_a_broken_file_is_explained(self):
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write('vitals.theme.accent = "#0a7"\n')
+        self.assertEqual(self.call("GET", "/api/config")[1]["theme"]["accent"], "#0a7")
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("vitals.slots = \n")
+        c = self.call("GET", "/api/config")[1]
+        self.assertEqual(c["slots"], 8)
+        self.assertIn("vitals.lua line", c["error"])
+
+    def test_a_prompt_is_checked_and_suggestions_are_listed(self):
+        good, bad = (self.call("POST", "/api/check-prompt", {"text": t})[1]
+                     for t in ("Fix the typo in README line 3", "make it better and stuff"))
+        self.assertGreater(good["score"], bad["score"])
+        self.assertTrue(bad["findings"][0]["fix"])
+        self.assertEqual(self.call("GET", "/api/insights")[1], [])
+        self.assertEqual(self.call("POST", "/api/insights/nope", {"accept": True})[0], 422)
 
     def test_a_second_daemon_on_the_same_data_refuses(self):
         r = subprocess.run([f"{ROOT}/vitals", "serve", "--port", "7802"], env={**os.environ, "VITALS_HOME": self.home},

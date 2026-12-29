@@ -18,7 +18,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `usage` | tokens and cost | token fields, `account`, `model` |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>}` |
 | `account` | an account failed and the next one takes over | `account` = the failed one, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>}` |
-| `session` | the engine's conversation id | `detail`, `account` |
+| `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | one agent wrote to another | `text`, `why` = the other agent |
 | `need` | a question for the person | `text` |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |

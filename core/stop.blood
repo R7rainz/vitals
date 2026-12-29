@@ -20,9 +20,15 @@ pub fn stop_tree(root: u64) needs { std.sys.Process, std.sys.Clock } {
     for pid in all { if is_running(pid) { let _ = try std.sys.Process.kill(pid, SIGKILL) } }
 }
 
-/// Signal 0 only asks whether the process exists. A finished child that nobody reaped yet still counts, which
-/// costs at most the grace time.
-priv fn is_running(pid: u64) -> bool needs { std.sys.Process } { (try std.sys.Process.kill(pid, 0)).is_ok() }
+/// Signal 0 only asks whether the process exists. A finished child that its parent has not collected yet still does, so
+/// `ps` has to say whether it is one of those (`Z`).
+priv fn is_running(pid: u64) -> bool needs { std.sys.Process } {
+    if (try std.sys.Process.kill(pid, 0)).is_err() { return false }
+    let cmd = std.sys.command("ps")
+    cmd.args = ["-o", "stat=", "-p", "$pid"]
+    let state = (std.sys.Process.run(cmd) catch { _ => return false }).stdout.trim()
+    !state.is_empty() && !state.starts_with("Z")
+}
 
 priv fn process_table() -> str needs { std.sys.Process } {
     let cmd = std.sys.command("ps")

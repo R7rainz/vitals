@@ -84,6 +84,8 @@ class Api(unittest.TestCase):
     def setUp(self):
         Model.script, Model.seen = {}, []
         self.home, self.dir = tempfile.mkdtemp(prefix="vitals-api-"), os.path.realpath(tempfile.mkdtemp(prefix="vitals-work-"))
+        with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
+            f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         self.log = f"{self.home}/daemon.log"
         self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)],
                                      env={**os.environ, "VITALS_HOME": self.home}, stderr=open(self.log, "a"))
