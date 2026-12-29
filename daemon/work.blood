@@ -60,7 +60,7 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
     }
     if job.undo > 0 { return undo_change(agent, job.undo) }
     let home = vitals.core.Hub.home()
-    let before = save_files(home, agent) catch {
+    let before = save_files(home, agent, true) catch {
         CopyError { message } => {
             if agent.turns == 1 { tell(agent.id, "status", "This work cannot be undone from here: $message") }
             ""
@@ -74,7 +74,7 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
     loop {
         ending = run_part(turn_for(agent, prompt, port))
         let last = after.clone()
-        after = if before.is_empty() { "" } else { save_files(home, agent) ?? last.clone() }
+        after = if before.is_empty() { "" } else { save_files(home, agent, false) ?? last.clone() }
         let asks = if vitals.core.Hub.find(agent.id) is .Some(now) { now.state == "needs_you" } else { true }
         // Nothing new since the last check would only fail the same way again.
         if ending.kind != "done" || asks || after == last { break }
@@ -132,7 +132,7 @@ priv fn failed_with(text: str) -> vitals.core.Event { vitals.core.Event { kind: 
 priv fn publish_change(agent: vitals.core.Agent, before: str, after: str)
     needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
 {
-    let files = changed_files(agent.dir, before, after) ?? ""
+    let files = changed_files(vitals.core.Hub.home(), agent, before, after) ?? ""
     let count: u64 = 0
     for _ in files.lines() { count += 1 }
     publish(vitals.core.Event {
@@ -150,9 +150,9 @@ priv fn undo_change(agent: vitals.core.Agent, seq: u64)
         if e.kind != "changed" { continue }
         let range = e.call.split_once("..") ?? continue
         try {
-            let now = save_files(home, agent)?
+            let now = save_files(home, agent, true)?
             take_back(home, agent, range.before, range.after)?
-            publish_change(agent, now, save_files(home, agent)?)
+            publish_change(agent, now, save_files(home, agent, false)?)
         } catch { CopyError { message } => return tell(agent.id, "error", message) }
         return tell(agent.id, "done", "$UNDONE${e.text}")
     }

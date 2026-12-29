@@ -320,12 +320,9 @@ priv fn review(agent: vitals.core.Agent) -> http.Response
 
 priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Process } {
     if occupied(agent) { return problem(409, "Stop this agent before deleting it") }
-    // Asked before its own copy, and so its folder, is gone.
-    let project = project_of(agent.dir) ?? ""
     if !agent.branch.is_empty() {
         drop_copy(vitals.core.Hub.home(), agent) catch { CopyError { message } => return problem(409, message) }
     }
-    if !project.is_empty() { drop_saves(project, agent.id) }
     vitals.core.Hub.remove(agent.id) catch { std.sys.IoError { kind, .. } => return problem(500, "The agent's files could not be deleted ($kind)") }
     let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
     http.Response.text(200, "{}").with_content_type("application/json")

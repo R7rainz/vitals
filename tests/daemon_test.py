@@ -1,6 +1,6 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import json, os, signal, subprocess, tempfile, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import json, os, re, signal, subprocess, tempfile, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -8,8 +8,19 @@ PORT = int(os.environ.get("VITALS_TEST_PORT", 7801))  # set it when several peop
 URL = f"http://127.0.0.1:{PORT}"
 
 
-def running(pattern):
-    return subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True).stdout.split()
+def running(pattern, below=None):
+    """Process ids whose command matches. With `below`, only among the descendants of that process: other people may be
+    running these tests on the same machine."""
+    rows = [line.split(None, 2) for line in subprocess.check_output(["ps", "-axo", "pid=,ppid=,command="], text=True).splitlines()]
+    family, grew = {str(below)}, True
+    while below and grew:
+        more = {pid for pid, parent, *_ in rows if parent in family} - family
+        family, grew = family | more, bool(more)
+    return [pid for pid, _, *cmd in rows if (not below or pid in family) and re.search(pattern, " ".join(cmd))]
+
+
+def alive(pids):
+    return [p for p in pids if subprocess.run(["ps", "-p", p, "-o", "stat="], capture_output=True, text=True).stdout.strip()]
 
 
 class Daemon(unittest.TestCase):
@@ -106,20 +117,25 @@ class Daemon(unittest.TestCase):
     def test_stop_ends_everything_the_turn_started(self):
         id = self.new("spawn")
         end = time.time() + 5
-        while not running("sleep 6[12]") and time.time() < end:
+        while len(running("sleep 6[12]", self.proc.pid)) < 3 and time.time() < end:
             time.sleep(0.05)
-        self.assertEqual(len(running("sleep 6[12]")), 3)  # the shell and both sleeps
+        started = running("sleep 6[12]", self.proc.pid)
+        self.assertEqual(len(started), 3)  # the shell and both sleeps
+        started += running("vitals runner", self.proc.pid)
         self.call("POST", f"/api/agents/{id}/stop")
         self.wait(id, "stopped", seconds=3)
-        self.assertEqual(running("sleep 6[12]"), [])
-        self.assertEqual(running("vitals runner"), [])
+        self.assertEqual(alive(started), [])
 
     def test_runners_end_when_the_daemon_is_gone(self):
         self.wait(self.new("slow step slow step slow step slow step"), "working")
+        started = running("vitals runner", self.proc.pid)
+        self.assertTrue(started)
         self.proc.kill()
         self.proc.wait()
-        time.sleep(2.5)
-        self.assertEqual(running("vitals runner"), [])
+        end = time.time() + 6
+        while alive(started) and time.time() < end:
+            time.sleep(0.1)
+        self.assertEqual(alive(started), [])
 
     def test_a_lead_is_woken_once_when_all_its_helpers_are_done(self):
         lead = self.new("step")
@@ -241,6 +257,7 @@ class Daemon(unittest.TestCase):
     def test_a_turn_can_be_undone_and_the_undo_too(self):
         repo, git = self.project()
         before = git("status", "--porcelain"), git("diff", "--cached"), git("rev-parse", "HEAD")
+        refs = git("for-each-ref")
         id = self.in_project(repo, "edit")
         self.assertEqual(self.wait(id, "idle")["proof"], "no_check")
         self.assertEqual(self.read(f"{repo}/work.txt"), "one\nline\n")
@@ -265,7 +282,86 @@ class Daemon(unittest.TestCase):
         self.assertIn("Nothing was undone", self.wait(id, "failed")["doing"])
         self.assertEqual(self.read(f"{repo}/work.txt"), "mine\n")
         self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 200)
-        self.assertEqual(git("for-each-ref", "refs/vitals"), "")
+        self.assertEqual(git("for-each-ref"), refs)  # the repository itself was never written to
+
+    def tree(self, repo):
+        """Every file outside .git with its bytes, mode and link target, and the exact state of the person's repository."""
+        out = {}
+        for folder, dirs, files in os.walk(repo):
+            dirs[:] = [d for d in dirs if d != ".git"]  # repositories inside a project are left out of save points
+            for name in files + [d for d in dirs if os.path.islink(f"{folder}/{d}")]:
+                path = f"{folder}/{name}"
+                info = os.lstat(path)
+                out[path] = os.readlink(path) if os.path.islink(path) else (open(path, "rb").read(), info.st_mode)
+        return out
+
+    def undone(self, command, prepare=lambda repo, git: None):
+        """The project after a turn that ran `command` was undone, which must be the project before it."""
+        repo, git = self.project()
+        prepare(repo, git)
+        before, state = self.tree(repo), (git("status", "--porcelain"), git("for-each-ref"), git("stash", "list"))
+        id = self.in_project(repo, "sh " + command)
+        self.assertEqual(self.wait(id, "idle", "failed")["state"], "idle", command)
+        change = self.events(id, "changed")
+        self.assertEqual(len(change), 1, command)
+        after = self.tree(repo)
+        self.assertNotEqual(after, before, command)
+        self.call("POST", f"/api/agents/{id}/undo", {"seq": change[0]["seq"]})
+        a = self.wait(id, "idle", "failed")
+        self.assertEqual(a["state"], "idle", (command, a["doing"]))
+        self.assertEqual(self.tree(repo), before, command)
+        self.assertEqual((git("status", "--porcelain"), git("for-each-ref"), git("stash", "list")), state, command)
+        self.call("POST", f"/api/agents/{id}/undo", {"seq": self.events(id, "changed")[1]["seq"]})
+        self.assertEqual(self.wait(id, "idle", "failed")["state"], "idle", command)
+        self.assertEqual(self.tree(repo), after, command)
+
+    def test_undo_never_loses_what_was_there_before(self):
+        def put(path, data, mode="wb"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, mode) as f:
+                f.write(data)
+
+        def nested(repo, git):
+            put(f"{repo}/inner/mine.txt", b"never committed")
+            subprocess.run(["git", "-C", f"{repo}/inner", "init", "-q"], check=True)
+
+        def notebook(repo, git):
+            # A filter that drops lines when Git stores the file, as notebook cleaners do. Installed both ways.
+            git("config", "filter.strip.clean", "grep -v output")
+            put(f"{repo}/.gitattributes", b"*.nb filter=strip\n")
+            put(f"{repo}/.git/info/attributes", b"*.nb2 filter=strip\n")
+            for name in ("a.nb", "b.nb2"):
+                put(f"{repo}/{name}", b"code\noutput: three hours\n")
+            git("add", ".")
+
+        def windows(repo, git):
+            put(f"{repo}/.gitattributes", b"* text=auto\n")
+            put(f"{repo}/w.bat", b"one\r\ntwo\r\n")
+            git("add", "."), git("config", "core.autocrlf", "input")
+
+        def odd(repo, git):
+            put(f"{repo}/.gitignore", "secret\n lead*\nü*\n".encode())
+            for name in (" lead space", "ünïcode", "new\nline", "quote\"s", "[ab]*", ":(top)x", "-dash"):
+                put(f"{repo}/{name}", name.encode())
+
+        def modes(repo, git):
+            put(f"{repo}/run.sh", b"#!/bin/sh\n")
+            os.chmod(f"{repo}/run.sh", 0o755)
+            os.symlink("work.txt", f"{repo}/link"), os.symlink("/nowhere", f"{repo}/broken")
+
+        for command, prepare in (
+            ("echo '*.log' > .gitignore", None),                               # `secret` is no longer ignored
+            ("git add -f secret; echo x >> work.txt; git reset -q secret", None),
+            ("git add -f secret && echo x >> work.txt && git rm -q --cached secret", None),
+            ("rm -rf inner/.git; echo x >> work.txt", nested),
+            ("echo more >> a.nb; echo more >> b.nb2; rm work.txt", notebook),
+            ("printf 'three\\r\\n' >> w.bat", windows),
+            ("echo '*.log' > .gitignore; rm -- -dash '[ab]*'; echo x > ':(top)x'", odd),
+            ("chmod 644 run.sh; rm link; ln -s staged link; rm broken; mv work.txt moved.txt", modes),
+            ("mkdir -p a/b/c && echo x > a/b/c/d && rm -r 'new file'", None),
+        ):
+            with self.subTest(command):
+                self.undone(command, prepare or (lambda repo, git: None))
 
     def test_undo_waits_for_others_in_the_same_folder(self):
         repo, _ = self.project()
@@ -329,12 +425,13 @@ class Daemon(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/check", {"command": "sleep 63"})
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
         end = time.time() + 5
-        while not running("sleep 6[3]") and time.time() < end:
+        while not running("sleep 6[3]", self.proc.pid) and time.time() < end:
             time.sleep(0.05)
-        self.assertTrue(running("sleep 6[3]"))
+        started = running("sleep 6[3]", self.proc.pid)
+        self.assertTrue(started)
         self.call("POST", f"/api/agents/{id}/stop")
         self.assertEqual(self.wait(id, "stopped", seconds=3)["proof"], "no_check")
-        self.assertEqual(running("sleep 6[3]"), [])
+        self.assertEqual(alive(started), [])
         self.assertEqual(len(self.events(id, "changed")), 1)
 
     def test_a_check_is_shared_by_copies_and_suggested_from_the_files(self):
