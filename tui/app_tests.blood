@@ -161,3 +161,12 @@ test "every size draws without falling over" {
     press(mut app, "n")
     for w in [20u16, 40, 80, 119, 120, 200] { assert !picture(mut app, w, false).is_empty() }
 }
+
+test "settings changed while the app is open count at once, and removed ones go back" {
+    let app = ready(80)
+    let _ = app.on_msg(frame("config", "{\"keys\":{\"quit\":\"Z\"},\"theme\":{\"text\":\"#ff0000\"}}"))
+    assert app.on_key('Z', 0) is .Quit && !(app.on_key('q', 0) is .Quit)
+    assert picture(mut app, 80, false).contains("Z quit")
+    let _ = app.on_msg(frame("config", "{}"))
+    assert app.on_key('q', 0) is .Quit && app.look.text == Look {}.text
+}

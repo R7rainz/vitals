@@ -65,7 +65,13 @@ pub struct Keys {
 }
 
 /// How a key is written on the screen.
-pub fn key_name(code: u32) -> str { if code == 9 { "Tab" } else { std.text.from_scalar(code) } }
+pub fn key_name(code: u32) -> str {
+    match code {
+        9 => "Tab"
+        ' ' => "Space"
+        _ => std.text.from_scalar(code)
+    }
+}
 
 pub fn Look.sign(l: Look, state: str) -> str {
     match state {
@@ -116,10 +122,15 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     }
 }
 
-/// Takes over the colours from `vitals.lua`. Returns the first one that cannot be read, or nothing.
-pub fn Look.take(mut l: Look, theme: vitals.config.Theme) -> str {
+/// The colours and keys the person set, and the usual ones for the rest. Also names the first colour that cannot be read.
+pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
+    let l = Look {}
     let wrong = ""
-    for (name, value) in [("accent", theme.accent.clone()), ("background", theme.background.clone()), ("text", theme.text.clone())] {
+    let t = s.theme
+    for (name, value) in [
+        ("accent", t.accent.clone()), ("background", t.background.clone()), ("text", t.text.clone()), ("strong", t.strong.clone()), ("soft", t.soft.clone())
+        ("line", t.line.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone()), ("hit", t.hit.clone())
+    ] {
         if value.is_empty() { continue }
         let c = colour_of(value) ?? {
             if wrong.is_empty() { wrong = "vitals.theme.$name" }
@@ -128,10 +139,52 @@ pub fn Look.take(mut l: Look, theme: vitals.config.Theme) -> str {
         match name {
             "accent" => l.mark = c
             "background" => l.ground = c
-            _ => l.text = c
+            "text" => l.text = c
+            "strong" => l.strong = c
+            "soft" => l.soft = c
+            "line" => l.line = c
+            "live" => l.live = c
+            "bad" => l.bad = c
+            "need" => l.need = c
+            _ => l.hit = c
         }
     }
-    wrong
+    for (name, text) in s.keys.entries() {
+        let code = vitals.config.key_code(text)
+        if code != 0 { l.keys.set(name, code) }
+    }
+    (l, wrong)
+}
+
+fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.reply, k.stop, k.delete, k.accounts, k.quit, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again] }
+
+fn Keys.set(mut k: Keys, name: str, code: u32) {
+    match name {
+        "new" => k.new = code
+        "answer" => k.answer = code
+        "reply" => k.reply = code
+        "stop" => k.stop = code
+        "delete" => k.delete = code
+        "accounts" => k.accounts = code
+        "quit" => k.quit = code
+        "help" => k.help = code
+        "find" => k.find = code
+        "search" => k.search = code
+        "search_all" => k.search_all = code
+        "next" => k.next = code
+        "previous" => k.previous = code
+        "last" => k.last = code
+        "waiting" => k.waiting = code
+        "next_hit" => k.next_hit = code
+        "previous_hit" => k.previous_hit = code
+        "change" => k.change = code
+        "switch" => k.switch = code
+        "fixed" => k.fixed = code
+        "earlier" => k.earlier = code
+        "later" => k.later = code
+        "start_again" => k.start_again = code
+        _ => {}
+    }
 }
 
 /// `#rgb`, `#rrggbb` or `rgb(r, g, b)`.
