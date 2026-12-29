@@ -81,6 +81,25 @@ The owner chose a terminal app as the main interface on 2026-12-29. The web page
 - **Fallback:** if Lua cannot do it, a JSON settings file with the same names
 - **Model:** Sonnet
 
+### G. Developer loop
+Why: [DEVELOPER_LOOP.md](DEVELOPER_LOOP.md). Built in this order, each part useful alone.
+- **Owns:** `loop/`, plus small changes in `daemon/` and `core/`
+- **Achieves:**
+  1. **Proof:** a project names its check command. Vitals runs it when a turn that changed files ends. If it fails, the agent
+     gets the output and continues, at most 3 times. The person sees `proved`, `not proved` or `no check`, never a bare "done"
+  2. **Save points:** the project's files are saved before each turn, and one action restores them
+  3. **Review:** one action starts a fresh agent that sees the request and the diff, not the conversation
+  4. **Limits:** a cap on turns and tokens per agent, shown before it is reached
+  5. **Learn:** a correction made twice is offered as a line for the project's notes, added only when accepted
+  6. **Plan first:** an optional start where the agent proposes a plan and changes nothing until the person agrees
+- **Done when:** a real agent breaks a test, is sent back by Vitals and fixes it. A restore returns every file exactly,
+  including untracked ones, and leaves the person's own branch, index and stash untouched. A check that never passes stops after 3
+- **Fallback:** no check command: say `no check` and offer to find one. Not a Git folder: no save points, and say so
+  before the turn. Check hangs: stop it after its time limit and report `not proved`
+- **Backup:** a restore first saves the current files, so a restore can itself be undone
+- **Safety:** a check command is code. One found in a project runs only after the person accepts it once
+- **Who:** the coordinator, because it touches the core
+
 ## If something goes wrong
 
 | If | Then | Backup |
