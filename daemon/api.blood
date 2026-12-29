@@ -114,7 +114,9 @@ priv fn asset(kind: str, text: str) -> http.Response {
 priv fn events(req: http.Request, id: str) -> http.Response needs { vitals.core.Hub, std.sys.Fs } {
     let query = std.bytes.to_str(req.query()) ?? ""
     let after = std.num.parse_u64(std.url.query_param(query, "after") ?? "0") ?? 0
-    let found = vitals.core.read_events(vitals.core.Hub.home(), id, after, MAX_EVENTS) catch {
+    let before = std.num.parse_u64(std.url.query_param(query, "before") ?? "0") ?? 0
+    let limit = std.num.parse_u64(std.url.query_param(query, "limit") ?? "") ?? MAX_EVENTS
+    let found = vitals.core.read_events(vitals.core.Hub.home(), id, after, before, if limit < MAX_EVENTS { limit } else { MAX_EVENTS }) catch {
         std.sys.IoError { kind, .. } => return problem(500, "The history of this agent cannot be read ($kind)")
     }
     http.Response.json(200, found)
@@ -189,7 +191,7 @@ pub fn send(id: str, text: str, from: str) -> bool needs { vitals.core.Hub, Queu
         if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
         return false
     }
-    let busy = if vitals.core.Hub.find(id) is .Some(a) { a.is_busy() } else { false }
+    let busy = if vitals.core.Hub.find(id) is .Some(a) { occupied(a) } else { false }
     publish(vitals.core.Event {
         kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
         text: if busy { "Will read this after the current turn: $text" } else { text.clone() },
@@ -198,17 +200,21 @@ pub fn send(id: str, text: str, from: str) -> bool needs { vitals.core.Hub, Queu
     true
 }
 
+/// Whether a turn of this agent is running or lined up. Its state alone cannot tell: an agent that asked the
+/// person something shows `needs_you` while the turn that asked is still ending.
+priv fn occupied(a: vitals.core.Agent) -> bool needs { Queue } { a.is_busy() || Queue.is_busy(a.id) }
+
 /// Stops an agent and the helpers working for it.
-priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    let helpers = vitals.core.Hub.all().filter { a => a.parent == agent.id && a.is_busy() }
+priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let helpers = vitals.core.Hub.all().filter { a => a.parent == agent.id && occupied(a) }
     // The lead goes first, so a helper that ends now does not wake it.
-    if agent.is_busy() { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
+    if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
     for h in helpers { vitals.core.Hub.ask_stop(h.id) }
     current(agent.id)
 }
 
-priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Process } {
-    if agent.is_busy() { return problem(409, "Stop this agent before deleting it") }
+priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Process } {
+    if occupied(agent) { return problem(409, "Stop this agent before deleting it") }
     if !agent.branch.is_empty() {
         drop_copy(vitals.core.Hub.home(), agent) catch { CopyError { message } => return problem(409, message) }
     }

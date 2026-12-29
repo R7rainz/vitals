@@ -173,6 +173,22 @@ class Daemon(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(self.agent(lead)["turns"], 2)
 
+    def test_an_early_answer_counts_once_and_stop_works_while_asking(self):
+        id = self.new("slow slow slow")
+        self.wait(id, "working")
+        self.call("POST", f"/api/agents/{id}/need", {"text": "Which one?"})
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 409)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow"})
+        self.assertEqual(self.agent(id)["turns"], 1)
+        end = time.time() + 6
+        while self.agent(id)["turns"] < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.wait(id, "working")
+        self.assertEqual(self.agent(id)["turns"], 2)
+        self.call("POST", f"/api/agents/{id}/need", {"text": "And now?"})
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped", seconds=3)
+
     def test_an_agent_with_its_own_copy_works_on_a_branch(self):
         repo = tempfile.mkdtemp(prefix="vitals-repo-")
         git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
