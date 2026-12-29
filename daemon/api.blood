@@ -26,6 +26,7 @@ const R_REVIEW: u32 = 23
 const R_SEARCH: u32 = 24
 const R_CONTINUE: u32 = 25
 const R_CONTINUE_ALL: u32 = 26
+const R_CONFIG_SET: u32 = 27
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -60,6 +61,9 @@ struct Undo { seq: u64, sure: bool = false }
 @derive(std.Json)
 struct NewPrompt { text: str, from: str = "" }
 
+@derive(std.Json)
+struct NewLine { line: str }
+
 pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
@@ -77,6 +81,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
         b.add(.Get, "/api/insights", R_INSIGHTS)?
         b.add(.Post, "/api/insights/{id}", R_INSIGHT_ANSWER)?
         b.add(.Get, "/api/config", R_CONFIG)?
+        b.add(.Post, "/api/config", R_CONFIG_SET)?
         b.add(.Post, "/api/agents", R_CREATE)?
         b.add(.Post, "/api/agents/{id}/prompt", R_PROMPT)?
         b.add(.Post, "/api/agents/{id}/need", R_NEED)?
@@ -120,6 +125,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
             http.Response.json(200, found)
         }
         R_CONFIG => http.Response.json(200, vitals.config.load(vitals.core.Hub.home()))
+        R_CONFIG_SET => change_config(req)
         R_CHECK_PROMPT => {
             let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
             http.Response.json(200, vitals.insight.check_prompt(ask.text))
@@ -196,13 +202,34 @@ priv fn accounts(route: u32, req: http.Request) -> http.Response needs { vitals.
     }
 }
 
-priv fn insights(route: u32, req: http.Request) -> http.Response needs { vitals.core.Hub, std.sys.Fs } {
+/// Adds one line to `vitals.lua`, as `change_setting` asks, and answers with the settings as they are then.
+priv fn change_config(req: http.Request) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Fs } {
+    let ask = req.json<NewLine>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+    let home = vitals.core.Hub.home()
+    vitals.config.add_line(home, ask.line) catch {
+        vitals.config.Refused { message } => return problem(422, message)
+        std.sys.IoError { kind, .. } => return problem(500, "vitals.lua cannot be saved ($kind)")
+    }
+    http.Response.json(200, tell_config(home))
+}
+
+/// Tells every open app the settings, so a change shows at once.
+priv fn tell_config(home: str) -> vitals.config.Settings needs { http.SseHub, std.sys.Fs } {
+    let now = vitals.config.load(home)
+    let _ = http.SseHub.publish("all", http.SseFrame { event: "config", data: std.json.encode(now) })
+    now
+}
+
+priv fn insights(route: u32, req: http.Request) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Fs } {
     let home = vitals.core.Hub.home()
     let agents = vitals.core.Hub.all()
     try {
-        http.Response.json(200, if route == R_INSIGHTS { vitals.insight.suggestions(home, agents)? } else {
+        let left = if route == R_INSIGHTS { vitals.insight.suggestions(home, agents)? } else {
             vitals.insight.answer(home, agents, req.param(0) ?? "", req.json<InsightAnswer>()?.accept)?
-        })
+        }
+        // Accepting a suggestion changes the settings too.
+        if route == R_INSIGHT_ANSWER { let _ = tell_config(home) }
+        http.Response.json(200, left)
     } catch {
         vitals.config.Refused { message } => problem(422, message)
         http.Answered { .. } => problem(422, "The request is not in the expected form")

@@ -20,14 +20,18 @@ Run many agents at once and always see, in plain words, what each one is doing a
 
 ## Start
 
-You need a Mac or Linux, `git`, `curl`, Blood 0.0.26, and Claude Code logged in or an API key.
+On a Mac with Apple silicon, one command installs or updates it, without root:
 
 ```sh
-./build.sh
-./vitals
+curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
+vitals
 ```
 
-Press `n` to give the first agent a task. `vitals help` lists the other commands. Settings are in `~/.vitals/vitals.lua`.
+This needs a published release: `./release.sh` builds its two files. From source you need a Mac or Linux, Blood 0.0.26,
+`git` and `curl`: run `./build.sh && ./vitals`. Either way, log in to Claude Code or add an API key.
+
+Press `n` to give the first agent a task. `vitals help` lists the other commands. Colours, keys and notifications are yours to
+change: tell an agent what you want, in plain words, or edit `~/.vitals/vitals.lua`.
 
 ## Read next
 

@@ -10,12 +10,19 @@ pub struct Notify {
     pub done: bool = true
 }
 
-/// The colours of the interface. An empty one keeps the interface's own.
+/// The colours of the terminal app, one for each meaning. An empty one keeps the app's own.
 @derive(std.Json)
 pub struct Theme {
     pub accent: str = ""
     pub background: str = ""
     pub text: str = ""
+    pub strong: str = ""
+    pub soft: str = ""
+    pub line: str = ""
+    pub live: str = ""
+    pub bad: str = ""
+    pub need: str = ""
+    pub hit: str = ""
 }
 
 /// What `GET /api/config` answers. An empty `model` or `effort` means the account's default.
@@ -26,6 +33,8 @@ pub struct Settings {
     pub effort: str = ""
     pub notify: Notify = Notify {}
     pub theme: Theme = Theme {}
+    /// Only the keys the person moved, by action: one character, `tab` or `space`.
+    pub keys: Map<str, str> = Map.new()
     /// Why `vitals.lua` was ignored, as one sentence. The rest is then the defaults.
     @std.Json(omit_empty: true)
     pub error: str = ""
@@ -45,10 +54,32 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "effort" => out.effort = one_of(e.value, ["", "low", "medium", "high", "xhigh", "max"], "vitals.effort")?
             "notify" => out.notify = notify_of(e.value)?
             "theme" => out.theme = theme_of(e.value)?
+            "keys" => out.keys = keys_of(e.value)?
             _ => fail unknown("vitals.$name")
         }
     }
     out
+}
+
+priv fn keys_of(value: lua.Value) -> Map<str, str> fails { Wrong } {
+    let out: Map<str, str> = Map.new()
+    let known = [k.name.clone() for k in knobs()]
+    for e in table_of(value, "vitals.keys must stay a table, such as vitals.keys.quit = \"Q\"")? {
+        let name = key_of(e, "vitals.keys")?
+        if !known.contains("keys.$name") { fail unknown("vitals.keys.$name") }
+        let .Some(text) = text_of(e.value) else { fail bad_key(name) }
+        if text.is_empty() { continue }
+        let code = key_code(text)
+        if code == 0 { fail bad_key(name) }
+        if is_fixed(code) { fail bad_key(name) }
+        out.insert(name.clone(), text.clone())
+    }
+    if key_clash(out) is .Some(why) { fail Wrong { why: why.clone() } }
+    out
+}
+
+priv fn bad_key(name: str) -> Wrong {
+    Wrong { why: "vitals.keys.$name must be one character in quotes, or \"tab\" or \"space\". The app keeps Enter, Esc, the arrows, j, k and 1 to 9 for itself" }
 }
 
 priv fn notify_of(value: lua.Value) -> Notify fails { Wrong } {
@@ -73,6 +104,13 @@ priv fn theme_of(value: lua.Value) -> Theme fails { Wrong } {
             "accent" => out.accent = colour(e.value, "vitals.theme.accent")?
             "background" => out.background = colour(e.value, "vitals.theme.background")?
             "text" => out.text = colour(e.value, "vitals.theme.text")?
+            "strong" => out.strong = colour(e.value, "vitals.theme.strong")?
+            "soft" => out.soft = colour(e.value, "vitals.theme.soft")?
+            "line" => out.line = colour(e.value, "vitals.theme.line")?
+            "live" => out.live = colour(e.value, "vitals.theme.live")?
+            "bad" => out.bad = colour(e.value, "vitals.theme.bad")?
+            "need" => out.need = colour(e.value, "vitals.theme.need")?
+            "hit" => out.hit = colour(e.value, "vitals.theme.hit")?
             _ => fail unknown("vitals.theme.$name")
         }
     }
@@ -116,8 +154,7 @@ priv fn one_of(value: lua.Value, allowed: Vec<str>, name: str) -> str fails { Wr
     fail Wrong { why: "$name must be one of $shown, in quotes" }
 }
 
-// The next two values leave this file: a model name becomes a program argument and a colour goes into
-// the interface's styling, so only the characters they can really need are let through.
+// A model name becomes a program argument, so only the characters it can really need are let through.
 
 priv fn model_name(value: lua.Value) -> str fails { Wrong } {
     if text_of(value) is .Some(s) && is_model_name(s) { return s.clone() }
@@ -127,11 +164,26 @@ priv fn model_name(value: lua.Value) -> str fails { Wrong } {
 /// Whether `s` can be a model name. Empty counts: it means no choice.
 pub fn is_model_name(s: str) -> bool { s.len() <= 100 && !s.starts_with("-") && only(s, "-._:/@[]") }
 
+/// Only what the terminal app can read: `#rgb`, `#rrggbb`, `rgb(r, g, b)` or empty.
 priv fn colour(value: lua.Value, name: str) -> str fails { Wrong } {
-    if text_of(value) is .Some(s) && s.len() <= 64 && only(s, "#(),.% /-") && !std.text.ascii_lower_str(s).contains("url(") {
-        return s.clone()
+    if text_of(value) is .Some(s) && is_colour(s) { return s.clone() }
+    fail Wrong { why: "$name must be a colour in quotes, such as \"#ff69b4\" or \"rgb(255, 105, 180)\"" }
+}
+
+priv fn is_colour(text: str) -> bool {
+    let s = std.text.ascii_lower_str(text.trim())
+    if s.starts_with("rgb(") && s.ends_with(")") {
+        let parts = s[4..s.len() - 1].clone().split(",")
+        return parts.len() == 3 && !parts.any({ p => (std.num.parse_u64(p.trim()) ?? 256) > 255 })
     }
-    fail Wrong { why: "$name must be a colour in quotes, such as \"#0a7\" or \"teal\"" }
+    if s.starts_with("#") && (s.len() == 4 || s.len() == 7) {
+        for i in 1..s.len() {
+            let c = s.byte(i)
+            if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+        }
+        return true
+    }
+    s.is_empty()
 }
 
 /// Every byte is an ASCII letter, digit or one of `extra`.
