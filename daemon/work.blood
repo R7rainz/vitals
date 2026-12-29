@@ -7,7 +7,7 @@ const MAX_LINE: u64 = 16 * 1024 * 1024
 const POLL_NS: u64 = 200_000_000
 
 /// Saves `e` and sends it, with the updated agent, to every open page.
-pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let stored = vitals.core.Hub.record(e) catch {
         err => {
             std.sys.Stdio.eprintln("vitals: an event could not be saved: $err")
@@ -20,16 +20,17 @@ pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, http.SseHub, std.s
     }
     let _ = http.SseHub.publish("all", http.SseFrame { event: "event", data: saved.to_line() })
     if saved.is_saved() { publish_agent(saved.agent) }
+    notice_of(saved)
 }
 
-pub fn publish_agent(id: str) needs { vitals.core.Hub, http.SseHub } {
+pub fn publish_agent(id: str) needs { vitals.core.Hub, Notices, http.SseHub } {
     if vitals.core.Hub.find(id) is .Some(a) {
         let _ = http.SseHub.publish("all", http.SseFrame { event: "agent", data: std.json.encode(a) })
     }
 }
 
 /// One thread's life: take a job, run it and any prompt that waited behind it, repeat.
-pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     while Queue.take() is .Some(first) {
         let next: Option<Job> = .Some(move first)
         while next is .Some(job) {
@@ -45,7 +46,7 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys
     }
 }
 
-priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
     if vitals.core.Hub.take_stop(agent.id) { return tell(agent.id, "stopped", "Stopped before it started") }
@@ -57,11 +58,12 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, http.SseHub
         publish(vitals.core.Event { kind: "copy", agent: agent.id.clone(), text: branch, detail: dir.clone() })
         agent.dir = dir
     }
+    let settings = vitals.config.load(vitals.core.Hub.home())
     let turn = vitals.engines.Turn {
         agent: agent.id.clone(), dir: agent.dir.clone(), prompt: job.prompt.clone(),
         accounts: vitals.accounts.ready(vitals.core.Hub.home(), vitals.core.now_ms() / 1000) ?? [],
         session: agent.session.clone(), session_account: agent.session_account.clone(),
-        handoff: handoff_for(agent), model: agent.model.clone(), effort: agent.effort.clone(),
+        handoff: handoff_for(agent), model: picked(agent.model, settings.model), effort: picked(agent.effort, settings.effort),
         home: vitals.core.Hub.home(), port,
     }
     match (try run_runner(turn)) {
@@ -74,10 +76,13 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, http.SseHub
     }
 }
 
+/// The agent's own setting, or the one from `vitals.lua`. The agent's record keeps only what the person picked for it.
+priv fn picked(own: str, usual: str) -> str { if own.is_empty() { usual.clone() } else { own.clone() } }
+
 priv enum RunnerEnd { Clean, Stopped, Crashed(str) }
 
 priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
-    needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
+    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
     let cmd = std.sys.command(std.sys.Process.self_path()?)
     cmd.args = ["runner"]
@@ -120,7 +125,7 @@ priv fn exit_text(e: std.sys.Exit) -> str {
     }
 }
 
-pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     publish(vitals.core.Event { kind: kind.clone(), agent: agent.clone(), text: text.clone(), ok: kind != "error" })
 }
 

@@ -15,6 +15,8 @@ def running(pattern):
 class Daemon(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="vitals-test-")
+        with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
+            f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         with open(f"{self.home}/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}, {"id": "last", "kind": "test"}], f)
         self.start()

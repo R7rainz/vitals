@@ -4,13 +4,19 @@ namespace vitals.tools
 
 pub fn shared_tools(skills: Vec<vitals.skills.Skill>) -> Vec<Tool> {
     let all = team_tools()
+    all.append_move(move web_tools())
+    all.append_move(move browser_tools())
     all.append_move(move skill_tools(skills))
     all
 }
 
 /// Runs one shared tool. An unknown name is an ordinary answer, because models do invent names.
-pub fn run_shared(name: str, input: str, skills: Vec<vitals.skills.Skill>, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+pub fn run_shared(name: str, input: str, dir: str, skills: Vec<vitals.skills.Skill>, caller: Caller) -> ToolOutput
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Clock, std.sys.Net }
+{
     if run_team(name, input, caller) is .Some(out) { return out }
+    if run_web(name, input, dir) is .Some(out) { return out }
+    if run_browser(name, input, dir) is .Some(out) { return out }
     if run_skill(name, input, skills) is .Some(out) { return out }
     ToolOutput.bad("There is no tool called $name")
 }
@@ -24,9 +30,9 @@ pub fn all_tools(skills: Vec<vitals.skills.Skill>) -> Vec<Tool> {
 
 /// Runs any tool, for an agent that works in `dir`.
 pub fn run_tool(name: str, input: str, dir: str, skills: Vec<vitals.skills.Skill>, caller: Caller) -> ToolOutput
-    needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock }
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Clock, std.sys.Net }
 {
     if run_files(name, input, dir) is .Some(out) { return out }
     if run_shell(name, input, dir) is .Some(out) { return out }
-    run_shared(name, input, skills, caller)
+    run_shared(name, input, dir, skills, caller)
 }

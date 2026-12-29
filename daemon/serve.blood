@@ -2,9 +2,6 @@
 /// Ctrl-C or a normal kill, then stops the running turns.
 namespace vitals.daemon
 
-/// How many turns may run at the same time.
-const SLOTS: u64 = 8
-
 /// Something the person can fix, in a sentence.
 @derive(std.Show)
 pub struct CannotStart { message: str }
@@ -26,7 +23,7 @@ pub fn prepare(home: str) -> (str, Vec<vitals.core.Agent>)
 }
 
 /// Turns that were running when the daemon last ended cannot be running now.
-pub fn mark_cut_off() needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     for a in vitals.core.Hub.all() {
         if !a.is_busy() { continue }
         let text = "Cut off when Vitals restarted. Send a prompt to continue."
@@ -63,7 +60,8 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
     defer std.sys.Fs.Lock.release(move lock)
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
-    provide { vitals.core.Hub.Live(home, agents), Queue.Live, http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
+    let slots = vitals.config.load(home).slots
+    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
         let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port }) catch {
             _ => fail CannotStart { message: "Port $port is taken. Choose another with --port" }
         }
@@ -72,8 +70,9 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
         mark_cut_off()
         std.sys.Stdio.eprintln("Vitals is ready: http://127.0.0.1:$at/?key=$key")
         scope {
-            let workers = fork { let _ = std.tasks.for_n_bounded(SLOTS, SLOTS) { _ => work_loop(at) } }
-            provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, SLOTS) } {
+            let workers = fork { let _ = std.tasks.for_n_bounded(slots, slots) { _ => work_loop(at) } }
+            let notices = fork { notice_loop() }
+            provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, slots) } {
                 try { server.run_on_signals(signals)? } catch {
                     _ => std.sys.Stdio.eprintln("vitals: the web server stopped")
                 }
@@ -82,6 +81,8 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
             Queue.close()
             for a in vitals.core.Hub.all() { if a.is_busy() || Queue.is_busy(a.id) { vitals.core.Hub.ask_stop(a.id) } }
             workers.join_ok()
+            Notices.end()
+            notices.join_ok()
         }
     }
 }
