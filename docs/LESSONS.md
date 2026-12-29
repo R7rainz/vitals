@@ -56,6 +56,15 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   was a stop. Change plans with small updates, never a full replacement while workers run, and say what changed and why.
 - **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
 
+- **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
+  engine too. A child should watch something that closes when its parent dies.
+- **`pgrep` for a common command finds other people's.** A test waited for `sleep 20`, found a stranger's, and went on too
+  early. Use a value nobody else would pick.
+
+- **A real agent paired titles with the wrong prices, and later skipped a row while filtering 20 of them by eye.** Give
+  agents tools that keep related values together. A hint in the tool text to filter with a command was ignored in three
+  of three runs, so do not count on hints: a check on the result is what catches it.
+
 ## Working in lanes
 
 - **Names are shared by a whole namespace, test files included.** Two lanes that each pass can clash after a merge. Give

@@ -19,8 +19,8 @@ pub fn web_tools() -> Vec<Tool> {
         },
         Tool {
             name: "extract",
-            about: "Pull matching elements out of a public web page, such as every title in a list. Selectors: tag, .class, #id, [attr], and spaces for inside.",
-            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"},"selector":{"type":"string","description":"For example: ul.results li a"},"attribute":{"type":"string","description":"Return this attribute, such as href, instead of the text"}},"required":["url","selector"]}"#,
+            about: "Pull matching elements out of a public web page, such as every title in a list. For several values per item, select the item and name the values in fields: that keeps them together. Selectors: tag, .class, #id, [attr], and spaces for inside.",
+            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"},"selector":{"type":"string","description":"For example: ul.results li a"},"attribute":{"type":"string","description":"Return this attribute, such as href, instead of the text"},"fields":{"type":"array","items":{"type":"string"},"description":"Selectors inside each match, one row per match. Add @name for an attribute. For example: [\"h3 a@title\", \".price\"]"}},"required":["url","selector"]}"#,
         },
     ]
 }
@@ -100,15 +100,17 @@ priv fn extract(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std.sy
     let tree = parse_page(page.text)
     let attribute = std.text.ascii_lower_str(text_field(input, "attribute"))
     let base = base_of(tree, page.url)
+    let fields: Vec<Field> = []
+    for text in texts_field(input, "fields") {
+        let parts = text.split("@")
+        let .Some(inside) = parse_selector(parts[0]) else { return ToolOutput.bad("The field \"$text\" cannot be read. Use a selector, and @name after it for an attribute.") }
+        fields.push(Field { path: inside.clone(), attribute: if parts.len() > 1 { std.text.ascii_lower_str(parts[1].trim()) } else { "" } })
+    }
     let lines = ""
     let shown: u64 = 0
     let total: u64 = 0
     for i in select(tree, path) {
-        let value = if attribute.is_empty() {
-            Option.Some(text_content(tree, i))
-        } else {
-            attribute_of(tree, i, attribute, base)
-        }
+        let value = if fields.is_empty() { value_of(tree, i, attribute, base) } else { Option.Some(row_of(tree, i, fields, base)) }
         if value is .Some(v) {
             total += 1
             if shown < MAX_MATCHES && lines.len() < PART_SIZE {
@@ -121,6 +123,22 @@ priv fn extract(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std.sy
     if total == 0 { return ToolOutput.good("Nothing on the page matches $what. Server answer: ${page.status}.") }
     let more = if shown < total { ", the first $shown shown" } else { "" }
     ToolOutput.good("$total matches for $what$more.\n${mark_untrusted(page.url, lines.trim())}")
+}
+
+priv struct Field { path: Vec<Compound>, attribute: str }
+
+/// A missing value is said, so the ones after it never move up into its place.
+priv fn row_of(tree: Page, row: u64, fields: Vec<Field>, base: str) -> str {
+    let out: Vec<str> = []
+    for f in fields {
+        let found = if first_inside(tree, row, f.path) is .Some(i) { value_of(tree, i, f.attribute, base) } else { Option<str>.None }
+        out.push(found ?? "[missing]")
+    }
+    std.text.join(out, " | ")
+}
+
+priv fn value_of(tree: Page, index: u64, attribute: str, base: str) -> Option<str> {
+    if attribute.is_empty() { .Some(text_content(tree, index)) } else { attribute_of(tree, index, attribute, base) }
 }
 
 /// Addresses come back whole, so they can be opened as they are.
@@ -140,6 +158,17 @@ priv fn refused(got: Result<Fetched, WebRefusal>) -> ToolOutput {
 pub fn text_field(input: std.json.Value, key: str) -> str {
     if input.get_view(key) is .Some(v) && v.as_str() is .Some(s) { return s.trim() }
     ""
+}
+
+priv fn texts_field(input: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(list) = input.get_view(key) else { return out }
+    let at: u64 = 0
+    while list.at_view(at) is .Some(item) {
+        if item.as_str() is .Some(s) && !s.trim().is_empty() { out.push(s.trim()) }
+        at += 1
+    }
+    out
 }
 
 /// The part asked for. Models sometimes send numbers as text.

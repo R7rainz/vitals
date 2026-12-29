@@ -12,6 +12,7 @@ Run many agents at once and always see, in plain words, what each one is doing a
 | You cannot tell what a subagent is doing | Every action becomes one plain sentence with a reason, on one shared timeline |
 | Idle sessions eat memory | An idle agent is a file on disk. It has no process |
 | One crash takes everything down | Each agent turn runs in its own short-lived process |
+| Work is lost when the computer dies | Every step is on disk when it happens. A cut-off agent goes on from where it was |
 | An account hits its limit mid-task | Accounts have an order, and work moves to the next healthy one |
 | Hidden startup tokens | Agents start lean, and tokens are counted for each one |
 | "Done" is only the agent's word | Vitals runs your project's own check and sends failed work back, up to 3 times |
