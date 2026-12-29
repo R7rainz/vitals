@@ -89,9 +89,9 @@ Why: [DEVELOPER_LOOP.md](DEVELOPER_LOOP.md). Built in this order, each part usef
      gets the output and continues, at most 3 times. The person sees `proved`, `not proved` or `no check`, never a bare "done"
   2. **Save points:** the project's files are saved before each turn, and one action restores them
   3. **Review:** one action starts a fresh agent that sees the request and the diff, not the conversation
-  4. **Limits:** a cap on turns and tokens per agent, shown before it is reached
-  5. **Learn:** a correction made twice is offered as a line for the project's notes, added only when accepted
-  6. **Plan first:** an optional start where the agent proposes a plan and changes nothing until the person agrees
+  4. **Limits** (after the first release): a cap on tokens per agent. Already there: 25 turns without the person, 3 times sent back
+  5. **Learn** (after the first release): a correction made twice is offered as a line for the project's notes, added only when accepted
+  6. **Plan first** (after the first release): an optional start where the agent proposes a plan and changes nothing until the person agrees
 - **Done when:** a real agent breaks a test, is sent back by Vitals and fixes it. A restore returns every file exactly,
   including untracked ones, and leaves the person's own branch, index and stash untouched. A check that never passes stops after 3
 - **Fallback:** no check command: say `no check` and offer to find one. Not a Git folder: no save points, and say so

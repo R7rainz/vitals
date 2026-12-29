@@ -17,10 +17,11 @@ class Model(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        raw = self.rfile.read(int(self.headers["content-length"])).decode()
+        body = json.loads(raw)
         key = self.headers.get("x-api-key") or self.headers.get("authorization", "").removeprefix("Bearer ")
         name = next((n for n, k in KEYS.items() if k == key), "unknown")
-        Model.seen.append({"account": name, "path": self.path, "body": body})
+        Model.seen.append({"account": name, "path": self.path, "body": body, "raw": raw})
         status, headers, chunks = Model.script[name].pop(0)
         self.send_response(status)
         for k, v in headers.items():
@@ -207,6 +208,29 @@ class Api(unittest.TestCase):
         self.assertIn("Do not repeat finished steps", handed)
         step = next(e for e in self.events(id) if e["kind"] == "tool")
         self.assertEqual((step["text"], step["why"]), ("Writing a.txt", "To keep the result"))
+
+    def test_each_request_starts_exactly_like_the_one_before(self):
+        """Providers reuse work only for an identical beginning, so one changed byte there costs money and time."""
+        look = ("run_command", {"command": "date +%N; echo '\u00e9 \"quoted\"'", "description": "Look"})
+        for api, reply, tool in (("anthropic", anthropic, anthropic), ("openai", openai, lambda call: openai(call=call))):
+            with self.subTest(api):
+                Model.seen.clear()
+                self.accounts("first", api=api)
+                Model.script = {"first": [tool(look), reply("One"), tool(look), reply("Two")]}
+                id = self.start()
+                self.assertEqual(self.wait(id, "idle", "failed")["state"], "idle")
+                self.call("POST", f"/api/agents/{id}/prompt", {"text": "Again"})
+                end = time.time() + 10
+                while len(Model.seen) < 4 and time.time() < end:
+                    time.sleep(0.05)
+                self.wait(id, "idle", "failed")
+                raws = [r["raw"] for r in Model.seen]
+                self.assertEqual(len(raws), 4)
+                for earlier, later in zip(raws, raws[1:]):
+                    self.assertTrue(earlier.endswith("]}"), earlier[-40:])
+                    self.assertTrue(later.startswith(earlier[:-2]), os.path.commonprefix([earlier, later])[-80:])
+                if api == "anthropic":
+                    self.assertTrue(all(r["body"]["cache_control"] == {"type": "ephemeral"} for r in Model.seen))
 
     def test_chat_completions_with_a_tool(self):
         self.accounts("first", api="openai")
