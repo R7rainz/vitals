@@ -79,6 +79,21 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.wait(id, "idle")["account"], "last")
         self.assertIn("account", self.kinds(id))
 
+    def test_accounts_are_managed_over_the_api_and_never_show_secrets(self):
+        status, all = self.call("POST", "/api/accounts", {"id": "key1", "kind": "api", "label": "Mine", "model": "m", "secret": "sk-hidden"})
+        self.assertEqual(status, 200, all)
+        self.assertEqual([a["id"] for a in all], ["one", "last", "key1"])
+        self.assertNotIn("sk-hidden", json.dumps(all))
+        self.assertEqual([a["id"] for a in self.call("POST", "/api/accounts/order", ["last", "key1", "one"])[1]], ["last", "key1", "one"])
+        self.assertEqual(self.wait(self.new("step"), "idle")["account"], "last")
+        self.assertEqual(len(self.call("DELETE", "/api/accounts/key1")[1]), 2)
+        self.assertEqual(self.call("POST", "/api/accounts", {"id": "../x", "kind": "api"})[0], 422)
+
+    def test_a_used_up_account_is_skipped_by_the_next_turn(self):
+        self.wait(self.new("limit"), "idle")
+        self.assertEqual(self.call("GET", "/api/accounts")[1][0]["state"], "limit")
+        self.assertNotIn("account", self.kinds(self.wait(self.new("limit"), "idle")["id"]))
+
     def test_a_crashed_runner_hurts_only_its_own_turn(self):
         bad, good = self.new("step crash"), self.new("slow step")
         self.assertIn("unexpectedly", self.wait(bad, "failed")["doing"])
