@@ -63,6 +63,7 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
     if a.form is .Some(f) { a.draw_form(mut v, t, f) }
     if a.picker is .Some(p) { a.draw_picker(mut v, t, p) }
     if a.typing is .Some(q) { a.draw_typing(mut v, t, q) }
+    if a.confirm is .Some(.Undo { id, why, .. }) && !why.is_empty() { a.draw_unsure(mut v, t, "Undo the changes of ${a.name_of(id)}?", why) }
     if a.help { a.draw_help(mut v, t) }
 }
 
@@ -138,6 +139,7 @@ priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             .Stop { id } => "Stop ${a.name_of(id)}?"
             .Delete { id } => "Delete ${a.name_of(id)} and its history?"
             .DeleteAccount { id } => "Remove the account $id?"
+            .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
         }
         return a.line(mut v, t, a.width, false, [Piece { text: pad(" $text  y yes, any other key no", a.width), ink: .Need }])
     }
@@ -210,6 +212,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         out.push(letter(k.reply, if a.agents[i].state == "needs_you" { "answer" } else { "message" }))
         if a.agents[i].is_busy() { out.push(letter(k.stop, "stop")) } else { out.push(letter(k.delete, "delete")) }
     }
+    if reading && a.reader.change() is .Some(_) { out.push(letter(k.undo, "undo")) }
     if reading { out.push(letter(k.search, "search")) } else { out.push(letter(k.new, "new agent")) }
     out.push(letter(k.find, "find"))
     out.push(letter(k.help, "all keys"))

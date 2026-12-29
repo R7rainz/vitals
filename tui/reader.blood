@@ -157,6 +157,16 @@ priv fn Reader.next_pick(r: Reader, down: bool) -> Option<u64> {
     }
 }
 
+/// The change an undo means: the picked one, else the newest.
+pub fn Reader.change(r: Reader) -> Option<u64> {
+    if r.picked is .Some(i) && i < r.story.items.len() && r.story.items[i].can_undo { return r.picked }
+    loop (i: u64 = r.story.items.len()) {
+        if i == 0 { break .None }
+        if r.story.items[i - 1].can_undo { break .Some(i - 1) }
+        continue(i - 1)
+    }
+}
+
 /// Moves the text by `lines`.
 pub fn Reader.scroll(mut r: Reader, lines: i64) { r.heights.scroll_by(lines, r.page) }
 

@@ -5,7 +5,7 @@ namespace vitals.tui
 /// Latest steps of a block that stay visible.
 const STEPS_SHOWN: u64 = 6
 @derive(Copy, std.Eq, std.Show)
-pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Warning, Ended, Failed, Fold }
+pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Told, Warning, Ended, Failed, Fold }
 
 @derive(Copy, std.Eq, std.Show)
 pub enum StepState { Running, Ok, Failed, Unknown }
@@ -25,6 +25,8 @@ pub struct Item {
     pub took: u64 = 0
     /// Unfolded by the person.
     pub open: bool = false
+    /// A list of changed files that can be taken back.
+    pub can_undo: bool = false
     /// An older step of a folded block.
     pub hidden: bool = false
 }
@@ -115,6 +117,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         "need" => .Question
         "done" | "stopped" => .Ended
         "error" => .Failed
+        // Something the person has to know, such as where files were kept.
+        "note" => .Told
         _ => if e.ok { .Note } else { .Warning }
     }
     let why = e.why.clone()
@@ -127,12 +131,12 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     if kind is .Question { s.asks = true }
     if kind is .Ended | .Failed {
         why = s.end_turn(e.ts)
-        if e.kind == "done" { text = if s.asks { "Waits for your answer" } else { "Finished" } }
+        if e.kind == "done" { text = if s.asks { "Waits for your answer" } else if text.is_empty() { "Finished" } else { text } }
     }
     // The changed files, or what the check printed.
     let output = if e.kind is "changed" | "check" { clean(e.detail, true) } else { "" }
     if e.kind == "copy" { text = "Works in its own copy of the project, on branch $text" }
-    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output })
+    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok })
 }
 
 /// What the turn took and used, as words. Steps that never got a result will not get one any more.

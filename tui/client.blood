@@ -9,6 +9,9 @@ const RETRY: std.time.Duration = std.time.millis(500)
 /// Most news handed over at once.
 const MAX_BATCH: u64 = 4096
 
+/// The HTTP status with which the daemon asks for a yes.
+const ASKS: u64 = 428
+
 /// Something the app asks the daemon for.
 @derive(std.Eq, std.Show)
 pub enum Call {
@@ -24,6 +27,8 @@ pub enum Call {
     Delete { id: str }
     GoOn { id: str }
     GoOnAll
+    /// Takes back the change that event `seq` lists. `sure` only after the person read why the daemon asks again.
+    Undo { id: str, seq: u64, sure: bool }
     Settings
     Accounts
     SaveAccount { body: str }
@@ -46,6 +51,8 @@ pub enum Msg {
     News { items: Vec<Signal> }
     Answer { call: Call, text: str }
     Refused { call: Call, why: str }
+    /// The daemon wants a yes from the person first.
+    Unsure { call: Call, why: str }
     /// A click on something.
     Click { on: Target }
 }
@@ -124,7 +131,10 @@ pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move i
     loop {
         let call = calls.recv() ?? return
         let msg = try { Msg.Answer { call: call.clone(), text: make(at, call)? } } catch {
-            vitals.tools.DaemonError { message } => Msg.Refused { call: call.clone(), why: clean(message, false) }
+            vitals.tools.DaemonError { message, status } => {
+                let why = clean(message, false)
+                if status == ASKS { Msg.Unsure { call: call.clone(), why } } else { Msg.Refused { call: call.clone(), why } }
+            }
         }
         if inbox.send(msg) is .Err(_) { return }
         let _ = waker.wake()
@@ -147,6 +157,7 @@ priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, st
         .Delete { id } => vitals.tools.delete(at, "/api/agents/$id")?
         .GoOn { id } => vitals.tools.post(at, "/api/agents/$id/continue", "{}")?
         .GoOnAll => vitals.tools.post(at, "/api/continue", "{}")?
+        .Undo { id, seq, sure } => vitals.tools.post(at, "/api/agents/$id/undo", if sure { "{\"seq\":$seq,\"sure\":true}" } else { "{\"seq\":$seq}" })?
         .Settings => vitals.tools.get(at, "/api/config")?
         .Accounts => vitals.tools.get(at, "/api/accounts")?
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?

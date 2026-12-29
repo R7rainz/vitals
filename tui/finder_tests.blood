@@ -178,3 +178,33 @@ test "the page with all keys shows them, and any key closes it" {
     press(mut app, "x")
     assert !app.help && app.confirm is .None
 }
+
+test "undo asks first, and is sure only after the daemon's warning was read" {
+    let app = ready(80)
+    app.cursor = "a"
+    app.agents[app.find("a") ?? 0].last_seq = 3
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let changed = vitals.core.Event { ..said(2, "2 files changed") }
+    changed.kind = "changed"
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode([said(1, "x"), changed, said(3, "Done")].to_vec()) })
+    app.calls.clear()
+    app.fit(80, 24, 10_000)
+    press(mut app, "un")
+    assert app.calls.is_empty()
+    press(mut app, "uy")
+    let first = Call.Undo { id: "a", seq: 2, sure: false }
+    assert app.calls == [first.clone()]
+    let warning = "This change was recorded after a crash and may include your own edits, which would be taken back too."
+    let _ = app.on_msg(.Unsure { call: first.clone(), why: warning.clone() })
+    let text = picture(mut app, 80, false)
+    assert text.contains("recorded after a crash") && text.contains("taken back too.")
+    press(mut app, "n")
+    assert app.calls.len() == 1 && app.confirm is .None
+    let _ = app.on_msg(.Unsure { call: first.clone(), why: warning.clone() })
+    press(mut app, "y")
+    assert app.calls[1] == Call.Undo { id: "a", seq: 2, sure: true }
+    press(mut app, "r")
+    let _ = app.on_msg(.Unsure { call: first, why: warning.clone() })
+    press(mut app, "yes")
+    assert app.calls.len() == 2 && app.form is .Some(f) && f.value("text") == "yes"
+}

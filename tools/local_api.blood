@@ -4,7 +4,11 @@ namespace vitals.tools
 
 /// A refusal or a missing daemon, as a sentence.
 @derive(std.Show)
-pub struct DaemonError { message: str }
+pub struct DaemonError {
+    message: str
+    /// The HTTP status of a refusal, 0 when there was no answer.
+    status: u64 = 0
+}
 
 @derive(std.Json)
 struct Refusal { error: str }
@@ -28,11 +32,11 @@ priv fn call(caller: Caller, move req: http.ClientRequest) -> str needs { http.C
         let text = reply.text()?
         if reply.status >= 400 {
             let why = (std.json.decode<Refusal>(text) ?? Refusal { error: "Vitals refused (status ${reply.status})" }).error
-            fail DaemonError { message: why }
+            fail DaemonError { message: why, status: reply.status.to_u64() }
         }
         text
     } catch {
-        DaemonError { message } => fail DaemonError { message }
+        DaemonError { message, status } => fail DaemonError { message, status }
         _ => fail DaemonError { message: "Vitals is not running on port ${caller.port}" }
     }
 }

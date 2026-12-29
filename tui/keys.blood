@@ -112,6 +112,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.stop => a.stop()
         c if c == k.delete => a.delete()
         c if c == k.go_on => a.go_on()
+        c if c == k.undo => a.undo()
         c if c == k.go_on_all => if a.cut_count() > 0 { a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
         c if c == k.accounts => {
             a.accounts = .Some([])
@@ -128,6 +129,8 @@ priv fn call_for(c: Confirm) -> Call {
         .Stop { id } => .Stop { id: id.clone() }
         .Delete { id } => .Delete { id: id.clone() }
         .DeleteAccount { id } => .DeleteAccount { id: id.clone() }
+        // Sure only when the warning was on the screen.
+        .Undo { id, seq, why, .. } => .Undo { id: id.clone(), seq, sure: !why.is_empty() }
     }
 }
 
@@ -325,6 +328,20 @@ priv fn App.delete(mut a: App) {
 priv fn App.go_on(mut a: App) {
     let i = a.find(a.cursor) ?? return
     if a.agents[i].cut_off { a.calls.push(.GoOn { id: a.cursor.clone() }) } else { a.say("${a.name_of(a.cursor)} was not cut off", false) }
+}
+
+/// Asks before taking back the picked change, or the newest one.
+priv fn App.undo(mut a: App) {
+    if a.cursor.is_empty() { return }
+    if a.reader.story.id != a.cursor || !a.reader.story.loaded {
+        a.start_reading()
+        return a.say("Press ${key_name(a.look.keys.undo)} again to undo its last change", false)
+    }
+    let at = a.reader.change() ?? return a.say("There are no changed files to undo here", false)
+    a.pane = .Story
+    a.reader.picked = .Some(at)
+    let i = a.reader.story.items[at]
+    a.confirm = .Some(.Undo { id: a.cursor.clone(), seq: i.seq, what: i.text.clone(), why: "" })
 }
 
 priv fn App.new_agent(a: App) -> Form {

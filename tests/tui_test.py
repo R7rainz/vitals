@@ -183,6 +183,28 @@ class Tui(unittest.TestCase):
         shown = self.see(app, "step after the crash")
         self.assertEqual(shown.count("stepafterthecrash"), 1)
 
+    def test_undo_takes_back_changed_files(self):
+        repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-"))
+        with open(f"{repo}/work.txt", "w") as f:
+            f.write("mine\n")
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "one"]):
+            subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})
+        self.see(app, "Changes not checked")
+        app.keys(ENTER)
+        self.see(app, "1 file changed")
+        app.keys("u", "n")
+        with open(f"{repo}/work.txt") as f:
+            self.assertNotEqual(f.read(), "mine\n")
+        app.keys("u")
+        self.see(app, 'Undo "1 file changed" of Painter?')
+        app.keys("y")
+        self.see(app, "Undone")
+        with open(f"{repo}/work.txt") as f:
+            self.assertEqual(f.read(), "mine\n")
+
     def test_an_unsent_message_survives_a_crash_of_the_app(self):
         app = self.open()
         self.see(app, "No agents yet")

@@ -94,10 +94,25 @@ pub fn all_keys(k: Keys) -> Vec<(str, str)> {
         (key_name(k.stop), "stop the agent")
         (key_name(k.delete), "delete the agent")
         ("${key_name(k.go_on)}  ${key_name(k.go_on_all)}", "go on after a cut, or all")
+        (key_name(k.undo), "undo changed files")
         (key_name(k.accounts), "accounts")
         (key_name(k.help), "this page")
         (key_name(k.quit), "close. Agents keep working")
     ]
+}
+
+/// A question with too much to read for one line.
+fn App.draw_unsure(a: App, mut v: tui.View<Msg>, t: tui.Theme, title: str, why: str) {
+    let width = std.num.min<u64>(a.width, 80)
+    let lines: Vec<Line> = []
+    wrap([Piece { text: why.clone() }], width - 4, 0, 0, mut lines)
+    v.overlay("unsure", anchor: .Center, width: wide(width), height: wide(lines.len() + 6), background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
+        a.line(mut v, t, width - 4, false, [Piece { text: title.clone(), ink: .Strong }])
+        a.line(mut v, t, width - 4, false, [])
+        for l in lines { a.line(mut v, t, width - 4, false, l.pieces) }
+        a.line(mut v, t, width - 4, false, [])
+        a.line(mut v, t, width - 4, false, [Piece { text: "y", ink: .Mark }, Piece { text: " undo anyway   ", ink: .Soft }, Piece { text: "any other key", ink: .Mark }, Piece { text: " leave the files as they are", ink: .Soft }])
+    }
 }
 
 fn App.draw_help(a: App, mut v: tui.View<Msg>, t: tui.Theme) {

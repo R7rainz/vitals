@@ -10,7 +10,13 @@ pub enum Pane { List, Story }
 
 /// Something that needs a yes first.
 @derive(std.Eq, std.Show)
-pub enum Confirm { Stop { id: str }, Delete { id: str }, DeleteAccount { id: str } }
+pub enum Confirm {
+    Stop { id: str }
+    Delete { id: str }
+    DeleteAccount { id: str }
+    /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
+    Undo { id: str, seq: u64, what: str, why: str }
+}
 
 pub struct App {
     pub look: Look = Look {}
@@ -122,6 +128,10 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
         }
         .Refused { call, why } => {
             a.refused(call, why)
+            .Redraw
+        }
+        .Unsure { call, why } => {
+            a.unsure(call, why)
             .Redraw
         }
         .Click { on } => a.on_click(on)
@@ -362,6 +372,8 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say("${a.name_of(id)} goes on", false)
             if a.update(text) { a.list_changed(a.row_at()) }
         }
+        // How it went is an event of the agent.
+        .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
         .GoOnAll => a.say("All that were cut off go on", false)
         .Settings => {
             a.dress(text)
@@ -373,6 +385,16 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             if a.accounts is .Some(_) { a.accounts = .Some(list) }
         }
     }
+}
+
+/// The daemon warns before it does this. A yes must never come from a key meant for something else.
+priv fn App.unsure(mut a: App, call: Call, why: str) {
+    let .Undo { id, seq, .. } = call else { return a.say(why, true) }
+    if a.form is .Some(_) || a.picker is .Some(_) || a.typing is .Some(_) || a.confirm is .Some(_) {
+        return a.say("Nothing was undone yet. Press ${key_name(a.look.keys.undo)} again to see why", true)
+    }
+    a.help = false
+    a.confirm = .Some(.Undo { id: id.clone(), seq, what: "", why: why.clone() })
 }
 
 /// A form stays open with what was typed. A lost connection has its own line and reads everything again.
