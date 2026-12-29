@@ -21,6 +21,9 @@ const R_CHECK_PROMPT: u32 = 16
 const R_INSIGHTS: u32 = 17
 const R_INSIGHT_ANSWER: u32 = 18
 const R_CONFIG: u32 = 19
+const R_CHECK: u32 = 20
+const R_CHECK_SET: u32 = 21
+const R_UNDO: u32 = 22
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -41,6 +44,12 @@ struct NewAgent {
 
 @derive(std.Json)
 struct InsightAnswer { accept: bool }
+
+@derive(std.Json)
+struct NewCheck { command: str }
+
+@derive(std.Json)
+struct Undo { seq: u64 }
 
 @derive(std.Json)
 struct NewPrompt { text: str, from: str = "" }
@@ -67,6 +76,9 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
         b.add(.Post, "/api/agents/{id}/prompt", R_PROMPT)?
         b.add(.Post, "/api/agents/{id}/need", R_NEED)?
         b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
+        b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
+        b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
+        b.add(.Post, "/api/agents/{id}/undo", R_UNDO)?
         b.add(.Delete, "/api/agents/{id}", R_DELETE)?
     }
 
@@ -96,13 +108,15 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
         }
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
-        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE => {
+        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
                 R_PROMPT => prompt(req, agent)
                 R_NEED => need(req, agent)
                 R_STOP => stop(agent)
+                R_CHECK | R_CHECK_SET => check(meta.route_id, req, agent)
+                R_UNDO => undo(req, agent)
                 _ => delete(agent)
             }
         }
@@ -247,11 +261,43 @@ priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub,
     current(agent.id)
 }
 
+priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, std.sys.Fs, std.sys.Process } {
+    let home = vitals.core.Hub.home()
+    try {
+        if route == R_CHECK_SET { set_check(home, agent.dir, req.json<NewCheck>()?.command)? }
+        http.Response.json(200, view_check(home, agent.dir))
+    } catch {
+        CopyError { message } => problem(422, message)
+        http.Answered { .. } => problem(422, "The request is not in the expected form")
+        std.sys.IoError { kind, .. } => problem(500, "The check could not be saved ($kind)")
+    }
+}
+
+/// Lines up an undo. A thread does it, since Git may need a moment.
+priv fn undo(req: http.Request, agent: vitals.core.Agent) -> http.Response
+    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+{
+    let ask = req.json<Undo>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+    if ask.seq == 0 { return problem(422, "Say which change to undo") }
+    let root = project_root(agent.dir) catch { CopyError { message } => return problem(422, message) }
+    for a in vitals.core.Hub.all() {
+        if occupied(a) && (a.id == agent.id || (project_root(a.dir) ?? "") == root) {
+            return problem(409, "${a.name} is still working in this folder. Stop it or wait, then undo")
+        }
+    }
+    tell(agent.id, "status", "Putting the files back")
+    let _ = Queue.submit(Job { agent: agent.id.clone(), prompt: "", from: "you", undo: ask.seq })
+    current(agent.id)
+}
+
 priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Process } {
     if occupied(agent) { return problem(409, "Stop this agent before deleting it") }
+    // Asked before its own copy, and so its folder, is gone.
+    let project = project_of(agent.dir) ?? ""
     if !agent.branch.is_empty() {
         drop_copy(vitals.core.Hub.home(), agent) catch { CopyError { message } => return problem(409, message) }
     }
+    if !project.is_empty() { drop_saves(project, agent.id) }
     vitals.core.Hub.remove(agent.id) catch { std.sys.IoError { kind, .. } => return problem(500, "The agent's files could not be deleted ($kind)") }
     let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
     http.Response.text(200, "{}").with_content_type("application/json")

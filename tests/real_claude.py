@@ -71,13 +71,36 @@ def stop():
     print("after stop:", len(pids()), "processes,", agents()[-1]["state"])
 
 
+def proof():
+    """The check knows a rule the prompt does not mention, so the first attempt should be sent back. Then it is undone."""
+    repo = tempfile.mkdtemp(prefix="vitals-proof-")
+    first = "def price(quantity):\n    return quantity * 99\n"
+    with open(f"{repo}/price.py", "w") as f:
+        f.write(first)
+    with open(f"{repo}/check.py", "w") as f:
+        f.write("from price import price\nassert price(1) == 99\n"
+                "assert price(11) == 925, f'a price is a whole number, rounded down: {price(11)!r}'\nprint('ok')\n")
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"]):
+        subprocess.run(["git", "-C", repo, *args], check=True)
+    id = call("/api/agents", {"name": "Proof", "dir": repo, "model": MODEL, "prompt": ""})["id"]
+    call(f"/api/agents/{id}/check", {"command": "python3 -B check.py"})
+    call(f"/api/agents/{id}/prompt", {"text": "Give 15 percent off in price.py for 10 or more items. Only edit that file, run nothing."})
+    settle()
+    show(id)
+    print("proof:", agents()[-1]["proof"])
+    change = [e for e in call(f"/api/agents/{id}/events") if e["kind"] == "changed"][-1]
+    call(f"/api/agents/{id}/undo", {"seq": change["seq"]})
+    settle()
+    print("undone:", open(f"{repo}/price.py").read() == first)
+
+
 daemon = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home},
                           stderr=subprocess.DEVNULL)
 try:
     time.sleep(1)
-    for name in sys.argv[1:] or ["turn", "team", "stop"]:
+    for name in sys.argv[1:] or ["turn", "team", "stop", "proof"]:
         print(f"\n== {name}")
-        {"turn": turn, "team": team, "stop": stop}[name]()
+        {"turn": turn, "team": team, "stop": stop, "proof": proof}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()

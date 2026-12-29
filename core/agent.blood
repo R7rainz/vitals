@@ -29,6 +29,8 @@ pub struct Agent {
     pub reported: u64 = 0
     /// Turns in a row that agents asked for, with no word from the person.
     pub unattended: u64 = 0
+    /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, or empty when no file changed.
+    pub proof: str = ""
     pub account: str = ""
     /// The engine's own conversation id. Only valid on `session_account`.
     pub session: str = ""
@@ -65,6 +67,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             if a.state != "needs_you" || a.asked_by.is_empty() { a.asked_by = e.why.clone() }
             a.unattended = if e.why == "you" { 0 } else { a.unattended + 1 }
             a.state = "queued"
+            a.proof = ""
             a.doing = "Waiting for a free slot"
         }
         "status" => {
@@ -91,6 +94,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.dir = e.detail.clone()
             a.branch = e.text.clone()
         }
+        "changed" => a.proof = "no_check"
+        "check" => a.proof = if e.ok { "proved" } else { "not_proved" }
         "need" => a.finish("needs_you", e)
         "error" => a.finish("failed", e)
         "stopped" => a.finish("stopped", e)

@@ -8,6 +8,10 @@ pub fn run_turn() -> u8 needs { std.sys.Host } {
         std.sys.Stdio.eprintln("vitals runner: no valid turn on stdin")
         return 2
     }
+    if !turn.check.is_empty() {
+        emit(check_event(turn.check, turn.dir))
+        return 0
+    }
     let known = vitals.accounts.load(turn.home) ?? {
         emit(vitals.core.Event { kind: "error", ok: false, text: "The account list (accounts.json) cannot be read. Fix or delete it." })
         return 0
@@ -42,6 +46,23 @@ pub fn run_turn() -> u8 needs { std.sys.Host } {
         text: "No account can answer right now. Log in again, or wait for a limit to reset, then continue.",
     })
     0
+}
+
+@derive(std.Json)
+priv struct CheckInput { command: str, timeout: u64 }
+
+/// Longest a project's check may take, in seconds.
+const CHECK_SECONDS: u64 = 600
+
+priv fn check_event(command: str, dir: str) -> vitals.core.Event needs { std.sys.Process, std.sys.Clock } {
+    let input = std.json.encode(CheckInput { command: command.clone(), timeout: CHECK_SECONDS })
+    let out = vitals.tools.run_shell("run_command", input, dir) ?? vitals.tools.ToolOutput.bad("The check could not be started")
+    // The end of the output is where test programs say what failed.
+    let from = out.text.floor_char_boundary(if out.text.len() > MAX_DETAIL { out.text.len() - MAX_DETAIL } else { 0 })
+    vitals.core.Event {
+        kind: "check", ok: out.ok, detail: out.text[from..out.text.len()].clone(),
+        text: if out.ok { "Proved: `$command` passed" } else { "Not proved: `$command` failed" },
+    }
 }
 
 /// Most lines handed over. The newest matter most.
