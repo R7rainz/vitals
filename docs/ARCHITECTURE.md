@@ -84,7 +84,7 @@ turn had already run tools, the next account is told what was done, so work is n
 | `accounts/` | account list, order and health |
 | `engines/` | turn a prompt into events. One file per backend |
 | `tools/` | what an agent can do: files, shell, web, browser, other agents |
-| `daemon/` | HTTP API, live stream, process supervision |
+| `daemon/` | HTTP API, live stream, process supervision, save points and undo, the project's check, reviews |
 | `insight/` | statistics, prompt check, habit suggestions |
 | `tui/` | the terminal app, the main interface |
 | `skills/` | instructions an agent loads when a task needs them |
