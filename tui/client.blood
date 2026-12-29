@@ -139,8 +139,7 @@ pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move i
         let call = calls.recv() ?? return
         let msg = try { Msg.Answer { call: call.clone(), text: make(at, call)? } } catch {
             vitals.tools.DaemonError { message, status } => {
-                let why = clean(message, false)
-                if status == ASKS { Msg.Unsure { call: call.clone(), why } } else { Msg.Refused { call: call.clone(), why } }
+                if status == ASKS { Msg.Unsure { call: call.clone(), why: clean(with_file_words(message), true) } } else { Msg.Refused { call: call.clone(), why: clean(message, false) } }
             }
         }
         if inbox.send(msg) is .Err(_) { return }

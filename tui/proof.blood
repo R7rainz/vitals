@@ -63,7 +63,14 @@ pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
     let lines: Vec<Line> = []
     match a.confirm {
         .Some(.Undo { id, why, .. }) if !why.is_empty() => {
-            wrap([Piece { text: why.clone() }], width, 0, 0, mut lines)
+            plain(why, .Text, width, 0, mut lines)
+            // Title, blanks, the choice and the border take 6 rows.
+            let room = std.num.max<u64>(std.u64.saturating_sub(a.height, 8), 3)
+            if lines.len() > room {
+                let more = lines.len() - room + 1
+                lines.truncate(room - 1)
+                lines.push(Line { pieces: [Piece { text: "and $more more. Enter on the change in the timeline shows all", ink: .Soft }] })
+            }
             .Some(("Undo the changes of ${a.name_of(id)}?", lines, "undo anyway"))
         }
         .Some(.Check { command, project, .. }) if !command.is_empty() => {
