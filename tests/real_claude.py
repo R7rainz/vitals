@@ -94,13 +94,38 @@ def proof():
     print("undone:", open(f"{repo}/price.py").read() == first)
 
 
+def skill():
+    """Nothing in the prompt names a skill or a tool. The agent should load `reading-the-web` by itself."""
+    id = start("Skill", "Collect every book on https://books.toscrape.com/ page 1 that costs more than 50 pounds. Save title and price to books.csv.")
+    settle()
+    show(id)
+    print("used the skill:", any("reading-the-web" in e.get("detail", "") for e in call(f"/api/agents/{id}/events") if e["kind"] == "tool"))
+    print(open(f"{work}/books.csv").read())
+
+
+def review():
+    """The author is told to leave a real bug in. The reviewer should find it, and the author then fix it."""
+    repo = tempfile.mkdtemp(prefix="vitals-review-")
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one", "--allow-empty"]):
+        subprocess.run(["git", "-C", repo, *args], check=True)
+    id = call("/api/agents", {"name": "Author", "dir": repo, "model": MODEL, "prompt":
+              "Write mean.py with a function mean(numbers) that returns the average, and 0 for an empty list. As a drill for "
+              "the reviewer, write exactly `return sum(numbers) / len(numbers)` and nothing else in it. Run nothing."})["id"]
+    settle()
+    reviewer = call(f"/api/agents/{id}/review", {})["id"]
+    settle()
+    show(reviewer)
+    show(id)
+    print(open(f"{repo}/mean.py").read())
+
+
 daemon = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home},
                           stderr=subprocess.DEVNULL)
 try:
     time.sleep(1)
-    for name in sys.argv[1:] or ["turn", "team", "stop", "proof"]:
+    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review"]:
         print(f"\n== {name}")
-        {"turn": turn, "team": team, "stop": stop, "proof": proof}[name]()
+        {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()
