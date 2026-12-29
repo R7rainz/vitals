@@ -1,8 +1,16 @@
 /// An engine without a model, for tests and for trying the interface. The prompt is a script, one
 /// word per step: `step`, `edit` (adds a line to work.txt), `slow` (waits), `fail`, `limit`, `ask`, `crash` (ends the process).
+/// A prompt that starts with `sh ` runs the rest as a shell command.
 namespace vitals.engines
 
 pub fn run_test(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    if turn.prompt.starts_with("sh ") {
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["-c", turn.prompt[3..turn.prompt.len()].clone()]
+        cmd.cwd = turn.dir.clone()
+        let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        if done is .None { return Ending.Failed("The test command failed") }
+    }
     for word in turn.prompt.split(" ") {
         match word {
             "step" => {

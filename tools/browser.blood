@@ -9,8 +9,11 @@
 /// that also listens on the computer's public address is public as far as the rule can tell.
 namespace vitals.tools
 
-const PAGE_SECONDS: u64 = 30
+// Together at most half a minute: the run that fast-forwards the page's timers, then the plain one.
+const PATIENT_SECONDS: u64 = 20
+const PLAIN_SECONDS: u64 = 10
 const MAX_DOM: u64 = 10_000_000
+const STALLED: str = "Chrome did not finish running this page, so this is how it looked when it first loaded. Anything its scripts add later is missing."
 
 pub fn browser_tools() -> Vec<Tool> {
     [
@@ -43,10 +46,12 @@ priv fn open_page(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std.
     if url.is_empty() { return ToolOutput.bad("Give the page's address in \"url\".") }
     let ready = try prepare_visit(url)
     let .Ok(visit) = ready else { return ToolOutput.bad(why_not(ready)) }
-    let ran = try run_chrome(visit, ["--dump-dom"])
-    let .Ok(dom) = ran else { return ToolOutput.bad(chrome_why(ran)) }
+    let ran = try drive(visit, ["--dump-dom"])
+    if ran is .Err(e) { return ToolOutput.bad(e.why) }
+    let .Ok((dom, stalled)) = move ran else { return ToolOutput.bad("Chrome could not open the page.") }
     if dom.is_empty() { return ToolOutput.bad("Chrome showed nothing for that page. Try fetch_page.") }
     let body = page_text(parse_page(dom.view_of()), visit.url)
+    if stalled { body = "[$STALLED]\n\n$body" }
     if visit.status >= 400 {
         // Some sites turn curl away but not a browser, so the page is still shown.
         body = "[A plain request was answered with ${visit.status}. This is what Chrome showed.]\n\n$body"
@@ -60,10 +65,11 @@ priv fn screenshot(input: std.json.Value, dir: str) -> ToolOutput needs { std.sy
     let ready = try prepare_visit(url)
     let .Ok(visit) = ready else { return ToolOutput.bad(why_not(ready)) }
     let path = "${std.path.trim_dir_in(.Posix, dir)}/screenshot-${file_part(visit.host)}-${std.sys.Clock.now()}.png"
-    let ran = try run_chrome(visit, ["--screenshot=$path", "--window-size=1280,1600"])
+    let ran = try drive(visit, ["--screenshot=$path", "--window-size=1280,1600"])
     if ran is .Err(e) { return ToolOutput.bad(e.why) }
     if !(std.sys.Fs.exists(path) ?? false) { return ToolOutput.bad("Chrome did not save a picture. Check that the folder $dir exists and can be written.") }
-    ToolOutput.good("Saved a picture of ${visit.url} to $path")
+    let note = if ran is .Ok((_, true)) { "\n$STALLED" } else { "" }
+    ToolOutput.good("Saved a picture of ${visit.url} to $path$note")
 }
 
 /// An address that has been checked and followed to where it ends up.
@@ -86,11 +92,6 @@ priv fn prepare_visit(url: str) -> Visit needs { std.sys.Env, std.sys.Dns, std.s
 priv fn why_not(got: Result<Visit, WebRefusal>) -> str {
     if got is .Err(e) { return e.why.clone() }
     "The page could not be opened."
-}
-
-priv fn chrome_why(got: Result<std.bytes.Bytes, WebRefusal>) -> str {
-    if got is .Err(e) { return e.why.clone() }
-    "Chrome could not open the page."
 }
 
 /// `VITALS_CHROME` names the program to use. Otherwise the usual places on a Mac and on Linux.
@@ -119,7 +120,7 @@ priv fn find_chrome() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// Flags that keep Chrome quiet, private and unable to reach anything except through the proxy.
-priv fn chrome_args(visit: Visit, proxy: u16, profile: str, action: Vec<str>) -> Vec<str> {
+priv fn chrome_args(visit: Visit, proxy: u16, profile: str, action: Vec<str>, patient: bool) -> Vec<str> {
     let args: Vec<str> = [
         "--headless=new", "--user-data-dir=$profile", "--no-first-run", "--no-default-browser-check",
         // Never ask the Mac for the person's saved passwords.
@@ -127,23 +128,41 @@ priv fn chrome_args(visit: Visit, proxy: u16, profile: str, action: Vec<str>) ->
         "--disable-gpu", "--disable-extensions", "--disable-sync", "--disable-default-apps",
         "--disable-background-networking", "--disable-component-update", "--disable-breakpad",
         "--disable-crash-reporter", "--mute-audio", "--hide-scrollbars",
+        // Calls home to Google that slow every page down.
+        "--disable-features=NetworkTimeServiceQuerying,OptimizationHints,OptimizationGuideModelDownloading,MediaRouter,Translate,AccountConsistency",
+        "--disable-domain-reliability", "--no-pings", "--disable-component-extensions-with-background-pages",
         // Ways around a proxy, closed.
         "--disable-quic", "--dns-prefetch-disable", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-        "--virtual-time-budget=8000", "--timeout=15000",
         // Everything goes to the proxy, this computer's own addresses included, and Chrome itself
         // looks no name up.
         "--proxy-server=http://127.0.0.1:$proxy",
         "--proxy-bypass-list=<-loopback>",
         "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     ]
+    if patient {
+        // Page timers run fast, so that what scripts add after loading is there too.
+        args.push("--virtual-time-budget=8000")
+        args.push("--timeout=15000")
+    } else {
+        args.push("--timeout=8000")
+    }
     for a in action { args.push(a.clone()) }
     args.push(visit.url.clone())
     args
 }
 
-/// Runs Chrome once and returns what it printed. Its whole process group is gone on return, and so
-/// are its proxy and its throwaway profile.
-priv fn run_chrome(visit: Visit, action: Vec<str>) -> std.bytes.Bytes needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } fails { WebRefusal } {
+/// What Chrome printed, and whether it had to be run the plain way. Chrome stalls for good on a
+/// page that moves on by script after a moment while its timers are being run fast, so a stalled run
+/// is tried once more without that.
+priv fn drive(visit: Visit, action: Vec<str>) -> (std.bytes.Bytes, bool) needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } fails { WebRefusal } {
+    if run_chrome(visit, action, true)? is .Some(printed) { return (printed.clone(), false) }
+    if run_chrome(visit, action, false)? is .Some(printed) { return (printed.clone(), true) }
+    fail WebRefusal { why: "Chrome took too long with that page. Try fetch_page." }
+}
+
+/// Runs Chrome once and returns what it printed, or `.None` when it did not finish in time. Its whole
+/// process group is gone on return, and so are its proxy and its throwaway profile.
+priv fn run_chrome(visit: Visit, action: Vec<str>, patient: bool) -> Option<std.bytes.Bytes> needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } fails { WebRefusal } {
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let profile = "${std.path.trim_dir_in(.Posix, tmp)}/vitals-chrome-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
     // Fails if it exists, so what is removed below is only ever what was made here.
@@ -155,7 +174,7 @@ priv fn run_chrome(visit: Visit, action: Vec<str>) -> std.bytes.Bytes needs { st
     defer proxy.close()
 
     let cmd = std.sys.command(visit.chrome)
-    cmd.args = chrome_args(visit, proxy.port, profile, action)
+    cmd.args = chrome_args(visit, proxy.port, profile, action, patient)
     let options = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }
     let started = try std.sys.spawn_io(cmd, options)
     let .Ok(child) = move started else { fail WebRefusal { why: "Chrome could not be started. Use fetch_page instead." } }
@@ -163,7 +182,7 @@ priv fn run_chrome(visit: Visit, action: Vec<str>) -> std.bytes.Bytes needs { st
     defer child.abort()
 
     let printed = std.bytes.Bytes.new()
-    let deadline = std.sys.Clock.now() + PAGE_SECONDS * 1_000_000_000
+    let deadline = std.sys.Clock.now() + (if patient { PATIENT_SECONDS } else { PLAIN_SECONDS }) * 1_000_000_000
     loop {
         let moved = proxy.step()
         let read = try child.read_stdout_within(mut printed, 0)
@@ -174,11 +193,11 @@ priv fn run_chrome(visit: Visit, action: Vec<str>) -> std.bytes.Bytes needs { st
             while (child.read_stdout_within(mut printed, 100_000_000) ?? 0) > 0 && printed.len() <= MAX_DOM {}
             break
         }
-        if std.sys.Clock.now() > deadline { fail WebRefusal { why: "Chrome took longer than $PAGE_SECONDS seconds with that page. Try fetch_page." } }
+        if std.sys.Clock.now() > deadline { return .None }
         if !moved && read is .Err(_) { std.sys.Clock.sleep(std.time.millis(5)) }
     }
     let _ = child.wait_within(5_000_000_000) ?? .None
-    printed
+    .Some(printed)
 }
 
 /// Keeps a host name usable inside a file name.

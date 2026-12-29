@@ -45,6 +45,7 @@ priv fn fetch_page(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std
     } else {
         page.text.clone()
     }
+    if body.trim().is_empty() { body = "[No text on this page. It may need JavaScript: try open_page.]" }
     render_page(url, page.url, page.status, body, part_field(input))
 }
 
@@ -53,12 +54,7 @@ pub fn render_page(asked: str, url: str, status: u64, body: str, part: u64) -> T
     let out = ""
     if status >= 400 { out.push("The server answered $status.\n\n") }
     if url != asked && url != "$asked/" { out.push("Read from $url\n\n") }
-    let text = if body.trim().is_empty() {
-        "[No text on this page. It may need JavaScript: try open_page.]"
-    } else {
-        take_part(body, part)
-    }
-    out.push(mark_untrusted(url, text))
+    out.push(mark_untrusted(url, take_part(body, part)))
     if status >= 400 { ToolOutput.bad(out) } else { ToolOutput.good(out) }
 }
 
@@ -82,7 +78,7 @@ priv fn find_links(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std
         }
     }
     let head = if total == 0 {
-        "No links found. Server answer: ${page.status}."
+        return ToolOutput.good("No links found. Server answer: ${page.status}.")
     } else if shown < total {
         "$total links, the first $shown shown. Use filter to narrow them."
     } else {

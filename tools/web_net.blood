@@ -33,7 +33,7 @@ pub fn fetch(url: str) -> Fetched needs { std.sys.Env, std.sys.Dns, std.sys.Proc
             next = reply.redirect.clone()
         } else {
             if !is_text(reply.content_type) {
-                fail WebRefusal { why: "That address is a ${reply.content_type} file, not a page of text." }
+                fail WebRefusal { why: "That address is a ${kind_name(reply.content_type)} file, not a page of text." }
             }
             let decoded = decode_page(reply.body.view_of(), reply.content_type)
             let .Ok(text) = decoded else {
@@ -128,10 +128,26 @@ priv fn same_address(allowed: Vec<str>, got: str) -> bool {
 
 priv fn is_text(content_type: str) -> bool {
     let kind = std.text.ascii_lower_str(content_type)
-    let main = ""
-    for part in kind.split(";") { if main.is_empty() { main = part.trim() } }
+    let main = main_type(kind)
     main.is_empty() || main.starts_with("text/") || main.ends_with("+xml") || main.ends_with("+json")
         || main == "application/json" || main == "application/xml" || main == "application/javascript"
+}
+
+priv fn main_type(content_type: str) -> str {
+    for part in content_type.split(";") { return part.trim() }
+    ""
+}
+
+/// The server chooses this text and it is shown outside the untrusted marker, so only a short,
+/// plain type name gets through.
+priv fn kind_name(content_type: str) -> str {
+    let kind = std.text.ascii_lower_str(main_type(content_type))
+    if kind.len() > 60 { return "binary" }
+    for i in 0..kind.len() {
+        let c = kind.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' || c == '+' || c == '-' || c == '.') { return "binary" }
+    }
+    kind
 }
 
 pub fn is_html(content_type: str, text: str) -> bool {

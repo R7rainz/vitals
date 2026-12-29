@@ -1,58 +1,127 @@
-/// Save points: the files of a project before and after a turn, kept as hidden Git commits under
-/// `refs/vitals/<agent>`. Never touches the person's branch, index or stash. Files Git ignores are not saved.
+/// Save points: the files of a project before and after a turn. They live in a Git store of our own beside the
+/// agent's history, so the person's repository is only ever read, never written.
+/// The rule above all others: an undo may only remove or change what the turn itself added or changed.
 namespace vitals.daemon
 
+/// Every byte exactly as it is on disk. This file outranks the project's own rules, which may drop parts of a file
+/// (a notebook's results) or change its line endings, and then an undo could not put it back.
+const EXACT: str = "* -text -eol -ident -filter -working-tree-encoding\n"
+
+/// Our store for one agent, and the project it watches.
+priv struct Saves { store: str, root: str }
+
 /// Saves every file as it is now and returns the commit that holds them. Unchanged files give the same commit again.
-/// shortcut: hashes every new file on each call, use a kept index if a turn in a large project starts slowly
-pub fn save_files(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let root = project_root(a.dir)?
-    let index = "${vitals.core.agent_dir(home, a.id)}/index"
-    // Starting from the real index keeps files that are tracked although a rule ignores them, and is fast.
-    let real = git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?
-    let _ = std.sys.Fs.copy_file(real, index) ?? {
-        let _ = try std.sys.Fs.remove(index)
-        0
+/// `starts` marks the first save of a turn or an undo. Files that Git ignores at that moment, and other repositories
+/// inside this one, stay out until the next start, whatever happens to the ignore rules meanwhile.
+pub fn save_files(home: str, a: vitals.core.Agent, starts: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let s = open_saves(home, a)?
+    let list = "${s.store}/left-out"
+    // Files the project tracks although a rule ignores them. Also fixed at the start: `git add -f` must not bring in more.
+    let tracked = "${s.store}/tracked"
+    let ignored = s.files("ls-files -z -o -i --exclude-standard --directory")?
+    if starts {
+        write_saved(list, "$ignored${s.nested()?}")?
+        let theirs = std.sys.command("git")
+        theirs.args = ["-C", s.root.clone(), "ls-files", "-z", "-c", "-i", "--exclude-standard"]
+        write_saved(tracked, readable_names(run_git_exact(theirs)?)?)?
     }
-    let _ = index_git(index, root, ["add", "-A"])?
-    let tree = index_git(index, root, ["write-tree"])?
-    let ref = "refs/vitals/${a.id}"
-    let last = git(root, ["rev-parse", "-q", "--verify", ref.clone()]) ?? ""
-    if !last.is_empty() && git(root, ["rev-parse", "$last^{tree}"])? == tree { return last }
+    let specs = "."
+    // Git takes care of what is still ignored, and refuses to hear about it.
+    let now = [i.clone() for i in ignored.split("\0") if !i.is_empty()]
+    for path in "${read_saved(list)?}${s.nested()?}".split("\0") {
+        if !path.is_empty() && !now.any({ i => i == path || (i.ends_with("/") && path.starts_with(i)) }) {
+            specs.push("\0:(top,exclude,literal)$path")
+        }
+    }
+    write_saved("${s.store}/what", specs)?
+    let _ = s.git(["add", "-A", "--pathspec-from-file=${s.store}/what", "--pathspec-file-nul"])?
+    let kept: Vec<str> = ["update-index", "--add", "--remove", "--"]
+    for path in read_saved(tracked)?.split("\0") { if !path.is_empty() { kept.push(path.clone()) } }
+    if kept.len() > 4 { let _ = s.git(kept)? }
+    let tree = s.git(["write-tree"])?
+    let last = s.git(["rev-parse", "-q", "--verify", "refs/heads/saves"]) ?? ""
+    if !last.is_empty() && s.git(["rev-parse", "$last^{tree}"])? == tree { return last }
     let args: Vec<str> = ["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree, "-m", "Files saved by Vitals"]
     if !last.is_empty() { args.push("-p"); args.push(last.clone()) }
-    let commit = git(root, args)?
-    let _ = git(root, ["update-ref", ref, commit.clone()])?
+    let commit = s.git(args)?
+    let _ = s.git(["update-ref", "refs/heads/saves", commit.clone()])?
     commit
 }
 
 /// The files that differ between two save points, one `A`, `M` or `D`, a tab and a path per line.
-pub fn changed_files(dir: str, before: str, after: str) -> str needs { std.sys.Process } fails { CopyError } {
-    git(project_root(dir)?, ["diff-tree", "-r", "--name-status", before.clone(), after.clone()])?
+pub fn changed_files(home: str, a: vitals.core.Agent, before: str, after: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    open_saves(home, a)?.git(["diff-tree", "-r", "--name-status", before.clone(), after.clone()])?
 }
 
 /// Takes back what changed from `before` to `after`, and leaves later edits elsewhere alone. All or nothing.
 pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let root = project_root(a.dir)?
-    let patch = "${vitals.core.agent_dir(home, a.id)}/undo.patch"
-    let _ = git(root, ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()])?
-    let applied = try git(root, ["apply", "--whitespace=nowarn", patch.clone()])
+    let s = open_saves(home, a)?
+    let patch = "${s.store}/undo.patch"
+    let _ = s.git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()])?
+    let applied = try s.git(["apply", "--whitespace=nowarn", patch.clone()])
     let _ = try std.sys.Fs.remove(patch)
     if applied is .Err(e) {
         fail CopyError { message: "Nothing was undone, because these files were changed again since: ${e.message}" }
     }
 }
 
-/// Forgets the save points of a deleted agent. Git clears the space later.
-pub fn drop_saves(project: str, id: str) needs { std.sys.Process } {
-    let _ = try git(project, ["update-ref", "-d", "refs/vitals/$id"])
+pub fn project_root(dir: str) -> str needs { std.sys.Process } fails { CopyError } {
+    git(dir, ["rev-parse", "--show-toplevel"]) catch { CopyError { .. } => fail CopyError { message: "$dir is not in a Git project" } }
 }
 
-pub fn project_root(dir: str) -> str needs { std.sys.Process } fails { CopyError } { git(dir, ["rev-parse", "--show-toplevel"])? }
+/// Finds the agent's store, making it the first time. It is deleted with the agent.
+priv fn open_saves(home: str, a: vitals.core.Agent) -> Saves needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let root = project_root(a.dir)?
+    let s = Saves { store: "${vitals.core.agent_dir(home, a.id)}/saves", root }
+    if std.sys.Fs.exists("${s.store}/ready") ?? false { return s }
+    let format = git(s.root, ["rev-parse", "--show-object-format"])?
+    let _ = s.git(["init", "-q", "--template=", "--object-format=$format"])?
+    std.sys.Fs.make_dir_all("${s.store}/info") catch { e => fail unsaved(e) }
+    std.sys.Fs.make_dir_all("${s.store}/objects/info") catch { e => fail unsaved(e) }
+    write_saved("${s.store}/info/attributes", EXACT)?
+    write_saved("${s.store}/info/exclude", std.sys.Fs.read_text(git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])?) ?? "")?
+    // What the project's own store already holds is not stored twice. Git keeps such objects for two weeks after last use.
+    write_saved("${s.store}/objects/info/alternates", "${git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])?}\n")?
+    write_saved("${s.store}/ready", "")?
+    s
+}
 
-/// Git working on an index of ours in place of the person's.
-priv fn index_git(index: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } {
+/// Other repositories inside this one. Git lists them as a folder, and everything else as files.
+priv fn Saves.nested(s: Saves) -> str needs { std.sys.Process } fails { CopyError } {
+    let out = ""
+    for path in s.files("ls-files -z -o --exclude-standard")?.split("\0") { if path.ends_with("/") { out.push("$path\0") } }
+    out
+}
+
+priv fn Saves.git(s: Saves, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { run_git(s.command(args))? }
+
+/// File names exactly as they are, each followed by a zero byte.
+priv fn Saves.files(s: Saves, args: str) -> str needs { std.sys.Process } fails { CopyError } {
+    readable_names(run_git_exact(s.command([a.clone() for a in args.split(" ")]))?)?
+}
+
+/// A name we cannot read could not be protected, so there is no save point then.
+priv fn readable_names(names: str) -> str fails { CopyError } {
+    if names.contains("\u{FFFD}") { fail CopyError { message: "A file name in this project is not valid text" } }
+    names.clone()
+}
+
+priv fn Saves.command(s: Saves, args: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.command("/usr/bin/env")
-    cmd.args = ["GIT_INDEX_FILE=$index", "git", "-C", dir.clone()]
+    cmd.args = ["-u", "GIT_INDEX_FILE", "GIT_DIR=${s.store}", "GIT_WORK_TREE=${s.root}", "git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-C", s.root.clone()]
     for a in args { cmd.args.push(a.clone()) }
-    run_git(cmd)?
+    cmd
 }
+
+priv fn write_saved(path: str, text: str) needs { std.sys.Fs } fails { CopyError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { e => fail unsaved(e) }
+}
+
+priv fn read_saved(path: str) -> str needs { std.sys.Fs } fails { CopyError } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail CopyError { message: "The save points could not be read ($kind)" }
+        std.Malformed { .. } => fail CopyError { message: "The save points are damaged" }
+    }
+}
+
+priv fn unsaved(e: std.sys.IoError) -> CopyError { CopyError { message: "The save point could not be written (${e.kind})" } }

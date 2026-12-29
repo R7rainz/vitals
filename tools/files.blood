@@ -130,9 +130,28 @@ priv fn edit_file(ask: EditInput, dir: str) -> ToolOutput needs { std.sys.Fs } f
     ToolOutput.good("Edited ${ask.file_path}")
 }
 
+/// Where `bgrep` is when it was shipped: next to this program.
+priv fn fast_search() -> str needs { std.sys.Process } { "${std.path.parent(std.sys.Process.self_path() ?? "/") ?? "/"}/bgrep" }
+
+/// Every line with the literal `word`, ignoring case, in the files called `file` below `root`. For our own data only.
+pub fn lines_with(root: str, file: str, word: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let fast = fast_search()
+    let cmd = std.sys.command(fast)
+    if std.sys.Fs.exists(fast) ?? false {
+        cmd.args = ["--no-config", "--no-ignore", "--hidden", "--no-filename", "-iF", "--no-line-number", "--glob=$file", "-e", word.clone(), "--", root.clone()]
+    } else {
+        cmd = std.sys.command("grep")
+        cmd.args = ["-rhiF", "--include=$file", "-e", word.clone(), "--", root.clone()]
+    }
+    let options = std.sys.SpawnOptions { stdin: .Null, ..std.sys.SpawnOptions.piped() }
+    options.stderr = std.sys.Stream.Null
+    // shortcut: a very common word in huge histories is cut at 8 MB, page the results when that is ever felt
+    run_to_end(cmd, options, 3, 0, 8_000_000)?.text
+}
+
 /// Blood's own `bgrep` when it was shipped next to this program: 17 to 47 times faster than `grep` on 7,900 files.
 priv fn search_command(ask: SearchInput) -> std.sys.Command needs { std.sys.Fs, std.sys.Process } {
-    let fast = "${std.path.parent(std.sys.Process.self_path() ?? "/") ?? "/"}/bgrep"
+    let fast = fast_search()
     if std.sys.Fs.exists(fast) ?? false {
         let cmd = std.sys.command(fast)
         cmd.args = ["--no-config", "-nH", "--sort", "path", "-e", ask.pattern.clone()]

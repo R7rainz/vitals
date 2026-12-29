@@ -36,7 +36,12 @@ priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { C
 }
 
 priv fn run_git(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { CopyError } {
-    try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
+    run_git_exact(cmd)?.trim()
+}
+
+/// The output as it is. File names may start or end with a space.
+priv fn run_git_exact(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { CopyError } {
+    try { std.sys.Process.run(cmd)?.stdout } catch {
         std.sys.Nonzero { output } => fail CopyError { message: output.stderr.trim() }
         std.sys.IoError { kind, .. } => fail CopyError { message: "Git could not be started ($kind)" }
     }

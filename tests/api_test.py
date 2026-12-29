@@ -2,9 +2,11 @@
 and above all that a key never shows up anywhere. Usage: ./build.sh && python3 tests/api_test.py"""
 import http.server, json, os, re, signal, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.request, warnings
 
+import daemon_test  # for its ways to look at processes
+
 warnings.simplefilter("ignore", ResourceWarning)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = 7811
+PORT = int(os.environ.get("VITALS_TEST_PORT", 7811))
 URL = f"http://127.0.0.1:{PORT}"
 KEYS = {name: f"sk-secret-{name}-0123456789" for name in ("first", "second", "third")}
 
@@ -165,7 +167,7 @@ class Api(unittest.TestCase):
         }
         id = self.start()
         self.until(lambda: Model.seen and Model.seen[-1]["account"] == "third")
-        curl = self.running("curl -q --config -")  # the third reply takes a moment, so it is running now
+        curl = daemon_test.running("^curl -q --config -", self.proc.pid)  # the third reply takes a moment, so it is running now
         self.assertEqual(len(curl), 1)
         # Arguments and environment. Never print this: the environment belongs to the person running the test.
         shown = subprocess.check_output(["ps", "-ww", "-E", "-o", "command=", "-p", curl[0]], text=True, errors="replace")
@@ -289,11 +291,12 @@ class Api(unittest.TestCase):
 
         Model.script = {"first": [anthropic("slow", pause=3)]}
         id = self.start()
-        self.until(lambda: self.running("curl -q --config -"))
+        self.until(lambda: daemon_test.running("^curl -q --config -", self.proc.pid))
+        curl = daemon_test.running("^curl -q --config -", self.proc.pid)
         self.call("POST", f"/api/agents/{id}/stop")
         self.wait(id, "stopped", seconds=5)
         time.sleep(0.3)
-        self.assertEqual(self.running("curl -q --config -"), [])
+        self.assertEqual(daemon_test.alive(curl), [])
 
     def running(self, pattern):
         return subprocess.run(["pgrep", "-f", f"^{pattern}"], capture_output=True, text=True).stdout.split()

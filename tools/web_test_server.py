@@ -84,8 +84,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/sneaky":
             # A page that tries to make the browser read from the private server.
             page = """<p>public words</p><img src="%s"><iframe src="%s"></iframe>
-<script>fetch('%s').catch(()=>{}); setTimeout(()=>{location.href='%s'}, 50)</script>""" % ((private,) * 4)
+<script>fetch('%s').catch(()=>{}); location.replace('%s')</script>""" % ((private,) * 4)
             self.send(200, page.encode())
+        elif path == "/moves":
+            # Moving on by script a moment later is what stalls Chrome's fast timers.
+            self.send(200, b"<p>before the move</p><script>setTimeout(()=>{location.href='/list'},50)</script>")
+        elif path == "/linger":
+            # A server that ignores `Connection: close` and keeps the line open.
+            self.send(200, b"<p>lingering</p>")
+            self.close_connection = False
         elif path == "/hits":
             self.send(200, ("hits=%d" % len(private_hits)).encode(), "text/plain")
         else:
