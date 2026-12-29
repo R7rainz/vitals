@@ -1,0 +1,96 @@
+namespace vitals.tools
+
+/// A compact picture of the tree: `tag(children)` with text in quotes.
+priv fn shape(page: Page, from: u64, to: u64) -> str {
+    let out = ""
+    let at = from
+    while at < to {
+        let n = page.nodes[at].end
+        if page.nodes[at].tag.is_empty() {
+            out.push("'${page.nodes[at].text}'")
+        } else {
+            out.push(page.nodes[at].tag)
+            if n > at + 1 { out.push("(${shape(page, at + 1, n)})") }
+        }
+        at = n
+        if at < to { out.push(" ") }
+    }
+    out
+}
+
+priv fn read(html_text: str) -> str {
+    let page = parse_page(std.bytes.of_str(html_text))
+    shape(page, 1, page.nodes.len())
+}
+
+test "tags, text and comments" {
+    assert read("<!doctype html><P>Hi <b>there</B><!-- no --></p>") == "p('Hi ' b('there'))"
+    assert read("a < b & c &amp; &lt;x&gt;") == "'a < b & c & <x>'"
+    assert read("<br/><img src=a.png>end") == "br img 'end'"
+}
+
+test "missing end tags are filled in" {
+    assert read("<ul><li>one<li>two</ul>after") == "ul(li('one') li('two')) 'after'"
+    assert read("<p>one<div>two</div>") == "p('one') div('two')"
+    assert read("<table><tr><td>a<td>b<tr><td>c</table>x") == "table(tr(td('a') td('b')) tr(td('c'))) 'x'"
+    assert read("<div><p>a</div>b") == "div(p('a')) 'b'"
+    assert read("<b><i>x</b>y</i>z") == "b(i('x')) 'y' 'z'"
+}
+
+test "script and style bodies are not read as markup or text" {
+    assert read("<script>if (a<b) document.write('<p>no</p>')</SCRIPT><p>yes") == "script p('yes')"
+    assert read("<style>p>a{}</style>ok") == "style 'ok'"
+    assert read("<title>A &amp; <b></title>z") == "title('A & <b>') 'z'"
+}
+
+test "attributes in every style" {
+    let page = parse_page(std.bytes.of_str("<a href=\"x?a=1&amp;b=2\" CLASS='k m' data-n=5 hidden>t</a>"))
+    assert (page.nodes[1].attr("href") ?? "") == "x?a=1&b=2"
+    assert (page.nodes[1].attr("class") ?? "") == "k m"
+    assert (page.nodes[1].attr("data-n") ?? "") == "5"
+    assert (page.nodes[1].attr("hidden") ?? "none") == ""
+    assert (page.nodes[1].attr("title") ?? "none") == "none"
+}
+
+test "cut off pages still read" {
+    for broken in ["<", "</", "<!", "<!--", "<a", "<a href=", "<a href=\"x", "<p><", "<script>", "<title>x", "<a b='", "</ >", "<é>", "<a é=é>é"] {
+        let page = parse_page(std.bytes.of_str(broken))
+        assert page.nodes.len() >= 1
+    }
+    assert read("<a x<p>y</p>") == "a(p('y'))"
+}
+
+test "deep and huge pages stay bounded" {
+    let deep = ""
+    for i in 0..2000 { deep.push("<div>") }
+    for i in 0..2000 { deep.push("</span>") }
+    let page = parse_page(std.bytes.of_str(deep))
+    assert page.nodes.len() == 2001
+    assert page.nodes[0].end == 2001
+}
+
+/// Every node's range must lie inside its parent's, whatever the input was.
+priv fn is_tree(page: Page) -> bool {
+    for i in 1..page.nodes.len() {
+        let parent = page.nodes[i].parent
+        if parent >= i || page.nodes[i].end <= i || page.nodes[i].end > page.nodes[parent].end { return false }
+    }
+    true
+}
+
+test "random bytes never trap and always make a tree" {
+    let pieces = ["<", ">", "/", "=", "\"", "'", "!", "-", "?", " ", "&", ";", "a", "p", "li", "td", "tr", "div", "script", "title", "</", "<!--", "é", "\n"]
+    let rng = std.rand.seeded(7)
+    for round in 0..3000 {
+        let bytes: Vec<u8> = []
+        let length = rng.below(120)
+        for i in 0..length {
+            if rng.below(8) == 0 {
+                bytes.push(rng.below(256).to_u8())
+            } else {
+                for b in std.bytes.of_str(pieces[rng.below(pieces.len())]) { bytes.push(b) }
+            }
+        }
+        assert is_tree(parse_page(bytes))
+    }
+}

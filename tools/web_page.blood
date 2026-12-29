@@ -1,0 +1,301 @@
+/// A small, forgiving HTML reader. Pure: no I/O. It must never trap, whatever bytes it is given.
+/// It owns turning text into a flat tree. It does not decide what is worth reading (web_text does).
+namespace vitals.tools
+
+/// Elements nested deeper than this are flattened into their parent, so hostile pages stay cheap.
+const MAX_DEPTH: u64 = 256
+const MAX_NODES: u64 = 150_000
+const MAX_ATTRS: u64 = 64
+
+pub struct Attr {
+    pub name: str
+    pub value: str
+}
+
+/// One element or run of text. Nodes are kept in document order, so what is inside node `i` is
+/// `i+1 .. end`. A flat list, not a tree of boxes, so deep nesting never reaches the call stack.
+pub struct Node {
+    /// Lowercase element name. Empty for a run of text.
+    pub tag: str
+    pub text: str
+    pub attrs: Vec<Attr>
+    pub parent: u64
+    pub end: u64
+}
+
+pub struct Page {
+    /// `nodes[0]` is the whole document.
+    pub nodes: Vec<Node>
+    /// The page had more parts than are kept.
+    pub cut: bool
+}
+
+priv struct Builder {
+    nodes: Vec<Node>
+    /// Indices of the elements not yet closed. The first is the document.
+    open: Vec<u64>
+}
+
+pub fn Node.attr(n: Node, name: str) -> Option<str> {
+    for a in n.attrs { if a.name == name { return .Some(a.value.clone()) } }
+    .None
+}
+
+pub fn parse_page(src: [u8]) -> Page {
+    let b = Builder { nodes: [], open: [] }
+    b.nodes.push(Node { tag: "#root", text: "", attrs: [], parent: 0, end: 1 })
+    b.open.push(0)
+    let at: u64 = 0
+    let text_from: u64 = 0
+    while at < src.len() && b.nodes.len() < MAX_NODES {
+        if src[at] != '<' || !starts_markup(src, at) {
+            at += 1
+        } else {
+            add_text(mut b, src, text_from, at)
+            at = read_markup(mut b, src, at)
+            text_from = at
+        }
+    }
+    let cut = at < src.len()
+    if !cut { add_text(mut b, src, text_from, src.len()) }
+    while b.open.len() > 0 { pop(mut b) }
+    Page { nodes: std.mem.take(mut b.nodes), cut: cut }
+}
+
+/// A `<` not followed by one of these is ordinary text.
+priv fn starts_markup(src: [u8], at: u64) -> bool {
+    let c = byte_at(src, at + 1)
+    is_letter(c) || c == '/' || c == '!' || c == '?'
+}
+
+/// Handles the markup starting at `at` and returns where it ends. Always past `at`.
+priv fn read_markup(mut b: Builder, src: [u8], at: u64) -> u64 {
+    if starts_with_lower(src, at, "<!--") { return after(src, at + 4, "-->") }
+    let second = byte_at(src, at + 1)
+    if second == '/' && is_letter(byte_at(src, at + 2)) {
+        let stop = name_end(src, at + 2)
+        close(mut b, lower_str(src, at + 2, stop))
+        return after(src, stop, ">")
+    }
+    if !is_letter(second) { return after(src, at + 1, ">") }
+    let stop = name_end(src, at + 1)
+    let tag = lower_str(src, at + 1, stop)
+    let attrs: Vec<Attr> = []
+    let next = read_attrs(src, stop, mut attrs)
+    let self_closed = next >= 2 && byte_at(src, next - 2) == '/'
+    close_implied(mut b, tag)
+    let index = b.nodes.len()
+    b.nodes.push(Node { tag: tag.clone(), text: "", attrs: move attrs, parent: top(b), end: index + 1 })
+    if is_raw(tag) && !self_closed { return read_raw(mut b, src, next, tag, index) }
+    if !is_void(tag) && !self_closed && b.open.len() < MAX_DEPTH { b.open.push(index) }
+    next
+}
+
+/// The inside of `<script>`, `<title>` and the like is not markup. Only titles and text boxes keep it.
+priv fn read_raw(mut b: Builder, src: [u8], from: u64, tag: str, index: u64) -> u64 {
+    let closer = "</$tag"
+    let at = from
+    while at < src.len() && !starts_with_lower(src, at, closer) { at += 1 }
+    if tag == "title" || tag == "textarea" {
+        let text = html.decode_entities(slice(src, from, at))
+        if !text.is_empty() {
+            let child = b.nodes.len()
+            b.nodes.push(Node { tag: "", text: text, attrs: [], parent: index, end: child + 1 })
+        }
+    }
+    let end = b.nodes.len()
+    set_end(mut b, index, end)
+    after(src, at, ">")
+}
+
+/// Reads attributes from `from` and returns the position just past the closing `>`.
+priv fn read_attrs(src: [u8], from: u64, mut into: Vec<Attr>) -> u64 {
+    let at = from
+    while at < src.len() {
+        let c = src[at]
+        if c == '>' { return at + 1 }
+        // A `<` here means the tag was never closed.
+        if c == '<' { return at }
+        if is_space(c) || c == '/' || c == '=' {
+            at += 1
+        } else {
+            let stop = at
+            while stop < src.len() && !ends_attr_name(src[stop]) { stop += 1 }
+            let name = lower_str(src, at, stop)
+            let value = ""
+            at = skip_space(src, stop)
+            if byte_at(src, at) == '=' { at = read_value(src, skip_space(src, at + 1), mut value) }
+            if into.len() < MAX_ATTRS && !name.is_empty() {
+                into.push(Attr { name: name, value: value })
+            }
+        }
+    }
+    at
+}
+
+priv fn read_value(src: [u8], from: u64, mut value: str) -> u64 {
+    let quote = byte_at(src, from)
+    if quote == '"' || quote == '\'' {
+        let stop = from + 1
+        while stop < src.len() && src[stop] != quote { stop += 1 }
+        value = html.decode_entities_in(slice(src, from + 1, stop), .Attribute)
+        return if stop < src.len() { stop + 1 } else { stop }
+    }
+    let stop = from
+    while stop < src.len() && !is_space(src[stop]) && src[stop] != '>' { stop += 1 }
+    value = html.decode_entities_in(slice(src, from, stop), .Attribute)
+    stop
+}
+
+priv fn add_text(mut b: Builder, src: [u8], from: u64, to: u64) {
+    if to <= from { return }
+    let index = b.nodes.len()
+    b.nodes.push(Node { tag: "", text: html.decode_entities(slice(src, from, to)), attrs: [], parent: top(b), end: index + 1 })
+}
+
+priv fn top(b: Builder) -> u64 { open_at(b, b.open.len() - 1) }
+
+priv fn open_at(b: Builder, depth: u64) -> u64 { if depth < b.open.len() { b.open[depth] } else { 0 } }
+
+priv fn pop(mut b: Builder) {
+    let end = b.nodes.len()
+    let index = b.open.pop() ?? 0
+    set_end(mut b, index, end)
+}
+
+priv fn set_end(mut b: Builder, index: u64, end: u64) {
+    if index < b.nodes.len() { b.nodes[index].end = end }
+}
+
+priv fn tag_at(b: Builder, depth: u64) -> str {
+    let index = open_at(b, depth)
+    if index < b.nodes.len() { b.nodes[index].tag.clone() } else { "" }
+}
+
+/// An end tag closes the nearest open element of that name. With none open it is ignored.
+priv fn close(mut b: Builder, tag: str) {
+    let depth = b.open.len()
+    while depth > 1 {
+        depth -= 1
+        if tag_at(b, depth) == tag {
+            while b.open.len() > depth { pop(mut b) }
+            return
+        }
+    }
+}
+
+/// Pages leave out many end tags: a new `<li>` ends the one before it, a block ends a paragraph.
+priv fn close_implied(mut b: Builder, tag: str) {
+    let depth = b.open.len()
+    while depth > 1 {
+        depth -= 1
+        let old = tag_at(b, depth)
+        if ends_on_open(tag, old) {
+            while b.open.len() > depth { pop(mut b) }
+            // A new row also has to end the row around a cell, so keep looking from the top.
+            depth = b.open.len()
+        } else if stops_search(tag, old) {
+            return
+        }
+    }
+}
+
+priv fn ends_on_open(new: str, old: str) -> bool {
+    match new {
+        "li" => old == "li"
+        "dt" | "dd" => old == "dt" || old == "dd"
+        "option" => old == "option"
+        "tr" => old == "tr"
+        "td" | "th" => old == "td" || old == "th"
+        "tbody" | "thead" | "tfoot" => old == "tbody" || old == "thead" || old == "tfoot" || old == "tr"
+        _ => old == "p" && is_block(new)
+    }
+}
+
+priv fn stops_search(new: str, old: str) -> bool {
+    match new {
+        "li" => old == "ul" || old == "ol"
+        "dt" | "dd" => old == "dl"
+        "tr" => old == "table" || old == "tbody" || old == "thead" || old == "tfoot"
+        "td" | "th" => old == "table" || old == "tr"
+        _ => is_block(old) || old == "td" || old == "th" || old == "body"
+    }
+}
+
+pub fn is_block(tag: str) -> bool {
+    match tag {
+        "address" | "article" | "aside" | "blockquote" | "body" | "dd" | "details" | "div" | "dl" | "dt" => true
+        "fieldset" | "figcaption" | "figure" | "footer" | "form" | "header" | "hr" | "li" | "main" => true
+        "nav" | "ol" | "p" | "pre" | "section" | "summary" | "table" | "ul" | "caption" => true
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true
+        _ => false
+    }
+}
+
+priv fn is_void(tag: str) -> bool {
+    match tag {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" => true
+        "link" | "meta" | "param" | "source" | "track" | "wbr" => true
+        _ => false
+    }
+}
+
+priv fn is_raw(tag: str) -> bool {
+    match tag {
+        "script" | "style" | "title" | "textarea" | "iframe" | "noembed" | "noframes" | "xmp" => true
+        _ => false
+    }
+}
+
+/// The position just past the next `mark`, or the end of the page.
+priv fn after(src: [u8], from: u64, mark: str) -> u64 {
+    let at = from
+    while at < src.len() {
+        if starts_with_lower(src, at, mark) { return at + mark.len() }
+        at += 1
+    }
+    src.len()
+}
+
+/// Whether the page reads `lit` at `at`, ignoring case. `lit` must be lowercase.
+priv fn starts_with_lower(src: [u8], at: u64, lit: str) -> bool {
+    for i in 0..lit.len() {
+        if lower(byte_at(src, at + i)) != lit.byte(i) { return false }
+    }
+    true
+}
+
+priv fn byte_at(src: [u8], at: u64) -> u8 { if at < src.len() { src[at] } else { 0 } }
+
+priv fn slice(src: [u8], from: u64, to: u64) -> str {
+    if from >= to || to > src.len() { return "" }
+    let out = std.bytes.Bytes.with_capacity(to - from)
+    out.push_bytes(src[from..to])
+    out.into_str_lossy()
+}
+
+priv fn lower_str(src: [u8], from: u64, to: u64) -> str { std.text.ascii_lower_str(slice(src, from, to)) }
+
+priv fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 12 }
+
+priv fn ends_attr_name(c: u8) -> bool { is_space(c) || c == '=' || c == '>' || c == '/' || c == '<' }
+
+priv fn skip_space(src: [u8], from: u64) -> u64 {
+    let at = from
+    while at < src.len() && is_space(src[at]) { at += 1 }
+    at
+}
+
+priv fn name_end(src: [u8], from: u64) -> u64 {
+    let at = from
+    while at < src.len() {
+        let c = src[at]
+        if !(is_letter(c) || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == ':' || c == '.') { return at }
+        at += 1
+    }
+    at
+}
