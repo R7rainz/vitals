@@ -3,7 +3,7 @@
 namespace vitals.insight
 
 /// Verbs that say what is wanted.
-const ACTIONS: str = "add analyse analyze animate answer audit build bump cache center change check choose clean close commit compare connect convert count create debug delete deploy design disable document download draft drop enable explain extract fetch filter find finish fix format generate give handle hide hook ignore implement improve increase insert install integrate investigate keep launch limit link lint list load localize log look make measure merge migrate monitor move open optimise optimize parse pick pin plan plot port profile publish push read rebase redesign reduce refactor release remove rename render replace reproduce research reset resume retry return revert review rewrite run save scrape send set setup ship show simplify skip sort speed split start stop style summarise summarize support switch tell test tidy translate try tune undo update upgrade upload use validate verify wire write"
+const ACTIONS: str = "add analyse analyze animate answer audit build bump cache center change check choose clean close commit compare connect convert count create debug delete deploy design disable document download draft drop enable explain extract fetch filter find finish fix format generate give handle hide hook ignore implement improve increase insert install integrate investigate keep launch limit link lint list load localize log look make measure merge migrate monitor move open optimise optimize parse pick pin plan plot port profile publish push read rebase recommend redesign reduce refactor release remove rename render replace reproduce research reset resume retry return revert review rewrite run save scrape send set setup ship show simplify skip sort speed split start stop style suggest summarise summarize support switch tell test tidy translate try tune undo update upgrade upload use validate verify wire write"
 /// Verbs that change something which already exists, so the prompt should say where.
 const CHANGES: str = "add animate bump center change convert debug delete disable enable fix handle hide hook implement improve increase migrate move optimise optimize redesign reduce refactor remove rename replace rewrite simplify speed style tidy clean update upgrade wire"
 /// Verbs whose result is a matter of opinion unless the prompt says what finished looks like.
@@ -11,7 +11,7 @@ const OPEN_ENDED: str = "build clean create debug design fix implement improve i
 /// Verbs that can easily change more than was meant.
 const SWEEPING: str = "clean improve migrate optimise optimize redesign refactor rewrite simplify tidy"
 /// Verbs that usually follow up on another task and are not a task of their own.
-const FOLLOW_UPS: str = "check commit document explain keep list push report return run show summarise summarize tell test try use verify"
+const FOLLOW_UPS: str = "check commit document explain keep list push recommend report return run show suggest summarise summarize tell test try use verify"
 /// Words that come before the verb and carry nothing.
 const LEAD_INS: str = "also and at btw can could finally first hello help hey hi i i'd it just let let's lets like me must need next now oh ok okay please plus should so then to u want we while would you you're youre"
 /// Words that say nothing about which task a clause is, so sharing one does not relate two tasks.
@@ -174,6 +174,19 @@ fn is_question(words: Vec<Word>) -> bool {
     let .Some(i) = head(words, 0, words.len()) else { return false }
     let first = words[i].low.clone()
     has(QUESTIONS, first) || (words[words.len() - 1].raw.ends_with("?") && !has(ACTIONS, first))
+}
+
+/// Whether it asks for ideas about a change it seems to want made. An agent asked to "suggest" tends
+/// to describe the change and leave the files alone. `opening` are the verbs the clauses start with.
+fn asks_for_ideas(opening: Vec<str>, spaced_text: str) -> bool {
+    let asked = opening.any({ v => v == "suggest" || v == "recommend" }) ||
+        any_phrase(spaced_text, ["any suggestions", "some suggestions", "give me suggestions", "what would you change", "what would you improve"])
+    let about_a_change = any_phrase(spaced_text, ["fix", "fixes", "change", "changes", "improve", "improvements", "update", "updates",
+        "edits", "refactor", "rewrite", "simplify", "optimise", "optimize"])
+    let ideas_only = any_phrase(spaced_text, ["do not change", "don't change", "dont change", "do not edit", "don't edit", "just suggest",
+        "only suggest", "just ideas", "only ideas", "no changes", "before changing", "before you change", "without changing"])
+    // "fix it and suggest what else to improve" already asks for a change.
+    asked && about_a_change && !ideas_only && !opening.any({ v => has(CHANGES, v) })
 }
 
 /// Whether there is any sign of what is wanted.

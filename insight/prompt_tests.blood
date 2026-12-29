@@ -10,6 +10,7 @@ priv fn found(text: str) -> str {
             else if f.issue.contains("work is done") { "done" }
             else if f.issue.contains("stay as it is") { "limits" }
             else if f.issue.contains("many things") { "vague" }
+            else if f.issue.contains("asks for ideas") { "ideas" }
             else { "other" }
         out.push(code)
     }
@@ -83,6 +84,32 @@ test "sweeping work is asked for limits" {
     assert found("create a new export page that returns a CSV file of all orders") == ""
     // A small edit in the same prompt must not excuse the large one.
     assert found("refactor the storage module and bump the version") == "done limits"
+}
+
+test "asking for suggestions when the change is wanted is pointed out" {
+    for wanted in [
+        "can you suggest some changes to the login page",
+        "suggest a fix for the crash in main.rs",
+        "what would you change in src/app.ts",
+        "the signup test is flaky, any suggestions to fix it?",
+        "could you recommend changes to the README",
+    ] {
+        assert found(wanted) == "ideas"
+    }
+    for fine in [
+        "suggest some changes to the login page, but do not change anything yet",
+        "fix the login page and suggest what else to change",
+        "add a suggestions box to the settings page",
+        "change the colour of the suggest button in the header",
+        "suggest a name for this function",
+        "which charting library do you recommend?",
+        "how do I fix the login page?",
+    ] {
+        assert !found(fine).contains("ideas")
+    }
+    let got = check_prompt("can you suggest some changes to the login page")
+    assert got.score == 85
+    assert got.better.contains("Make the change or only describe it? [fill in:")
 }
 
 test "vague words are quoted back" {
