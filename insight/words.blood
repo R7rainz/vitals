@@ -13,18 +13,18 @@ const SWEEPING: str = "clean improve migrate optimise optimize redesign refactor
 /// Verbs that usually follow up on another task and are not a task of their own.
 const FOLLOW_UPS: str = "check commit document explain keep list push report return run show summarise summarize tell test try use verify"
 /// Words that come before the verb and carry nothing.
-const LEAD_INS: str = "also and btw can could finally first hello help hey hi i i'd just let let's lets like me must need next now oh ok okay please plus should so then to u want we would you"
+const LEAD_INS: str = "also and at btw can could finally first hello help hey hi i i'd it just let let's lets like me must need next now oh ok okay please plus should so then to u want we while would you you're youre"
 /// Words that say nothing about which task a clause is, so sharing one does not relate two tasks.
 const COMMON: str = "a all also an and any app as at be but by code file for from in into is it its me my new of on one or our page so some that the their them then there this to too up we when with you your"
 /// The first word of a question.
-const QUESTIONS: str = "are did does has have how is what where which who why"
+const QUESTIONS: str = "are did does has have how how's is what what's whats where where's which who why why's"
 /// A short message starting with one of these answers the agent and needs no checking.
 const ANSWERS: str = "approved continue do go great lgtm no nope ok okay perfect proceed retry stop sure thank thanks yeah yep yes"
 /// Nouns that name a part of a project.
 const PLACES: str = "api backend banner blog button card chart checkout class cli command compiler component config configuration controller css daemon dashboard database dialog directory docs documentation endpoint engine field folder footer form frontend function header homepage hook html icon landing layout lexer library login logo menu method migration modal model module nav navbar package page panel parser pipeline query readme route schema screen script section server service settings sidebar signup site stylesheet suite tab table test tests view website workflow"
 const FILE_ENDINGS: str = "blood c cpp css env go h html java js json jsx kt lock lua md php py rb rs sh sql swift toml ts tsx txt vue xml yaml yml"
 /// Words that leave the result open. The first group stops mattering once success is described.
-const COMPARATIVES: str = "beautiful better cleaner fast faster improve intuitive modern nice nicer optimise optimize polished pretty robust user-friendly"
+const COMPARATIVES: str = "beautiful better cleaner fast faster improve intuitive modern nice nicer optimise optimize polished pretty robust ugly user-friendly"
 const ALWAYS_VAGUE: str = "appropriate correctly properly somehow something stuff things whatever etc"
 const VAGUE_PHRASES: str = "clean up|tidy up|make it work|fix it|fix this|fix that|sort of|kind of|a bit|user friendly|as needed"
 
@@ -178,7 +178,8 @@ fn is_question(words: Vec<Word>) -> bool {
 
 /// Whether there is any sign of what is wanted.
 fn says_what(words: Vec<Word>, spaced_text: str) -> bool {
-    words.any({ w => has(ACTIONS, w.low) }) || any_phrase(spaced_text, ["want", "wants", "need", "needs", "should"])
+    words.any({ w => has(ACTIONS, w.low) }) ||
+    any_phrase(spaced_text, ["want", "wants", "need", "needs", "should", "do the same", "do that", "do this", "do it"])
 }
 
 /// Whether it points at a file, a part of the project or anything quoted.
@@ -253,9 +254,8 @@ fn vague_words(words: Vec<Word>, spaced_text: str, done_is_said: bool) -> Vec<st
         }
     }
     for phrase in VAGUE_PHRASES.split("|") {
-        // "fix this bug in parse()" points at something, so only a bare "fix this" is vague.
-        let bare_pointer = phrase.starts_with("fix ")
-        let found = if bare_pointer { spaced_text.ends_with(" $phrase ") } else { spaced_text.contains(" $phrase ") }
+        // "the button does nothing, fix it" already says what "it" is. A bare "fix it" does not.
+        let found = spaced_text.contains(" $phrase ") && (!phrase.starts_with("fix ") || words.len() <= 4)
         if found { out.push(phrase.clone()) }
     }
     out

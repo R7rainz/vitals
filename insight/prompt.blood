@@ -98,9 +98,11 @@ priv fn read(text: str) -> Missing {
     }
     let changes = changes_existing || verbs.any({ v => has(CHANGES, v) })
     out.where_ = changes && !says_where(words, text)
-    out.done = !done_is_said && !is_mechanical(said) && (changes_existing || verbs.any({ v => has(OPEN_ENDED, v) }))
-    let large = words.len() >= 8 && verbs.any({ v => has("build create implement", v) })
-    out.limits = !says_limits(said) && !is_mechanical(said) && (large || verbs.any({ v => has(SWEEPING, v) }))
+    let mechanical = is_mechanical(said)
+    let sweeping = verbs.any({ v => has(SWEEPING, v) })
+    out.done = !done_is_said && (sweeping || (!mechanical && (changes_existing || verbs.any({ v => has(OPEN_ENDED, v) }))))
+    let large = !done_is_said && !mechanical && words.len() >= 8 && verbs.any({ v => has("build create implement", v) })
+    out.limits = !says_limits(said) && (large || sweeping)
     out
 }
 
