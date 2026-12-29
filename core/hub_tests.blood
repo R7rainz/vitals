@@ -1,5 +1,27 @@
 namespace vitals.core
 
+test "a parent hears once, after its last helper is done" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { Hub.Live(tmp.path(), []) } {
+            for id in ["h1", "h2"] {
+                Hub.add(Agent { id: id.clone(), name: id.clone(), dir: "/", parent: "lead" })?
+                let _ = Hub.record(Event { kind: "user", agent: id.clone(), why: "lead" })?
+            }
+            let _ = Hub.record(Event { kind: "done", agent: "h1" })?
+            assert Hub.collect("lead")?.is_empty()
+            let _ = Hub.record(Event { kind: "error", agent: "h2" })?
+            assert Hub.collect("lead")?.len() == 2
+            assert Hub.collect("lead")?.is_empty()
+            // A person talking to a helper directly is not the parent's business.
+            let _ = Hub.record(Event { kind: "user", agent: "h1", why: "you" })?
+            let _ = Hub.record(Event { kind: "done", agent: "h1" })?
+            assert Hub.collect("lead")?.is_empty()
+        }
+    }
+}
+
 test "the hub numbers events, folds them into the agent and survives a restart" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

@@ -18,6 +18,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **No `?` after `with_mutex(...)`.** A failure inside the closure passes straight through to the enclosing function.
 
+- **Lists and calls that keep a value need an owned one.** Write `.clone()` on borrowed parts, such as parameters, consts
+  and the item of a `for` loop, or the check says `view_escapes` or `moved_read_param`.
 - **`std.sys.Fs.stat` does not follow links.** `/tmp` is a link on a Mac. Call `std.sys.Fs.resolve` first.
 - **Inside `provide { A.Live(..) }` a layer may fail to start.** Create anything that must be consumed (a server, a
   file) inside the block, not before it.
@@ -30,6 +32,16 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 
+## Telling the truth about agents
+
+- **Our own tool said "agent finished" two seconds after it started, with 0 of 7 tasks done.** Vitals reports a turn as
+  finished only on a `done` event from its runner. Silence, a quiet process or an idle moment is never "finished".
+- **A worker sat idle for seven minutes because its first prompt never arrived.** We had waved away its "finished, 0 of 7"
+  notice as noise. After starting a worker, check within a minute that it has made a tool call.
+- **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
+
 ## This Mac
+
+- **`macwatch` can be switched off by another chat.** Check `macwatch status` before each worker, not once.
 
 - **Run builds and full test runs through `~/.jcode/scratch/bin/heavy`.** It queues them so the laptop stays cool.

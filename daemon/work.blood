@@ -7,7 +7,7 @@ const MAX_LINE: u64 = 16 * 1024 * 1024
 const POLL_NS: u64 = 200_000_000
 
 /// Saves `e` and sends it, with the updated agent, to every open page.
-pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, http.SseHub, std.sys.Stdio } {
+pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let stored = vitals.core.Hub.record(e) catch {
         err => {
             std.sys.Stdio.eprintln("vitals: an event could not be saved: $err")
@@ -15,6 +15,9 @@ pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, http.SseHub, std.s
         }
     }
     let .Some(saved) = stored else { return }
+    vitals.accounts.note(vitals.core.Hub.home(), saved, saved.ts / 1000) catch {
+        err => std.sys.Stdio.eprintln("vitals: the health of an account could not be saved: $err")
+    }
     let _ = http.SseHub.publish("all", http.SseFrame { event: "event", data: saved.to_line() })
     if saved.is_saved() { publish_agent(saved.agent) }
 }
@@ -26,24 +29,35 @@ pub fn publish_agent(id: str) needs { vitals.core.Hub, http.SseHub } {
 }
 
 /// One thread's life: take a job, run it and any prompt that waited behind it, repeat.
-pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     while Queue.take() is .Some(first) {
         let next: Option<Job> = .Some(move first)
         while next is .Some(job) {
             run_job(job, port)
             next = Queue.finish(job.agent)
+            if !(next is .Some(_)) { report_to_lead(job.agent) }
             // It was shown as a message while it waited. Now it starts a turn of its own.
-            if next is .Some(waited) { tell(waited.agent, "user", waited.prompt) }
+            if next is .Some(waited) {
+                publish(vitals.core.Event { kind: "user", agent: waited.agent.clone(), text: waited.prompt.clone(), why: waited.from.clone() })
+            }
         }
     }
 }
 
-priv fn run_job(job: Job, port: u64) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
-    let .Some(agent) = vitals.core.Hub.find(job.agent) else { return }
+priv fn run_job(job: Job, port: u64) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
+    let agent = found.clone()
     if vitals.core.Hub.take_stop(agent.id) { return tell(agent.id, "stopped", "Stopped before it started") }
+    if agent.own_copy && agent.branch.is_empty() {
+        let (dir, branch) = make_copy(vitals.core.Hub.home(), agent) catch {
+            CopyError { message } => return tell(agent.id, "error", message)
+        }
+        publish(vitals.core.Event { kind: "copy", agent: agent.id.clone(), text: branch, detail: dir.clone() })
+        agent.dir = dir
+    }
     let turn = vitals.engines.Turn {
         agent: agent.id.clone(), dir: agent.dir.clone(), prompt: job.prompt.clone(),
-        accounts: ready_accounts(vitals.core.Hub.home()),
+        accounts: vitals.accounts.ready(vitals.core.Hub.home(), vitals.core.now_ms() / 1000) ?? [],
         session: agent.session.clone(), session_account: agent.session_account.clone(),
         handoff: handoff_for(agent), model: agent.model.clone(), effort: agent.effort.clone(),
         home: vitals.core.Hub.home(), port,
@@ -61,7 +75,7 @@ priv fn run_job(job: Job, port: u64) needs { vitals.core.Hub, http.SseHub, std.s
 priv enum RunnerEnd { Clean, Stopped, Crashed(str) }
 
 priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
-    needs { vitals.core.Hub, http.SseHub, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError }
+    needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
     let cmd = std.sys.command(std.sys.Process.self_path()?)
     cmd.args = ["runner"]
@@ -75,6 +89,7 @@ priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
     if sent is .Ok(_) {
         loop {
             if vitals.core.Hub.take_stop(turn.agent) {
+                vitals.core.stop_tree(child.pid().to_u64())
                 child.abort()
                 return RunnerEnd.Stopped
             }
@@ -103,16 +118,8 @@ priv fn exit_text(e: std.sys.Exit) -> str {
     }
 }
 
-pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, http.SseHub, std.sys.Stdio } {
+pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     publish(vitals.core.Event { kind: kind.clone(), agent: agent.clone(), text: text.clone(), ok: kind != "error" })
-}
-
-/// Accounts to try, best first.
-priv fn ready_accounts(home: str) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
-    let all = vitals.accounts.load(home) ?? []
-    for a in all { if a.enabled { out.push(a.id.clone()) } }
-    out
 }
 
 /// The conversation so far in a few lines, for an account that has not seen it.

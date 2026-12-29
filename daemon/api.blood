@@ -12,6 +12,11 @@ const R_STOP: u32 = 7
 const R_DELETE: u32 = 8
 const R_SCRIPT: u32 = 9
 const R_STYLE: u32 = 10
+const R_NEED: u32 = 11
+const R_ACCOUNTS: u32 = 12
+const R_ACCOUNT_PUT: u32 = 13
+const R_ACCOUNT_ORDER: u32 = 14
+const R_ACCOUNT_DELETE: u32 = 15
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -27,13 +32,14 @@ struct NewAgent {
     parent: str = ""
     model: str = ""
     effort: str = ""
+    own_copy: bool = false
 }
 
 @derive(std.Json)
 struct NewPrompt { text: str, from: str = "" }
 
 pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
-    needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", R_PAGE)?
@@ -42,8 +48,13 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
         b.add(.Get, "/api/state", R_STATE)?
         b.add(.Get, "/api/stream", R_STREAM)?
         b.add(.Get, "/api/agents/{id}/events", R_EVENTS)?
+        b.add(.Get, "/api/accounts", R_ACCOUNTS)?
+        b.add(.Post, "/api/accounts", R_ACCOUNT_PUT)?
+        b.add(.Post, "/api/accounts/order", R_ACCOUNT_ORDER)?
+        b.add(.Delete, "/api/accounts/{id}", R_ACCOUNT_DELETE)?
         b.add(.Post, "/api/agents", R_CREATE)?
         b.add(.Post, "/api/agents/{id}/prompt", R_PROMPT)?
+        b.add(.Post, "/api/agents/{id}/need", R_NEED)?
         b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
         b.add(.Delete, "/api/agents/{id}", R_DELETE)?
     }
@@ -59,7 +70,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) -> http.Response
-    needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
         R_PAGE => page(req, key)
@@ -67,11 +78,13 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
         R_STYLE => asset("text/css; charset=utf-8", vitals.web.APP_CSS)
         R_STATE => http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
         R_CREATE => create(req)
-        R_EVENTS | R_PROMPT | R_STOP | R_DELETE => {
+        R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
+        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
                 R_PROMPT => prompt(req, agent)
+                R_NEED => need(req, agent)
                 R_STOP => stop(agent)
                 _ => delete(agent)
             }
@@ -115,12 +128,31 @@ priv fn create(req: http.Request) -> http.Response
     let id = vitals.core.random_hex(6) ?? return problem(500, "No random id could be made")
     let agent = vitals.core.Agent {
         id: "a$id", name: if ask.name.is_empty() { "Agent" } else { ask.name.clone() },
-        dir, parent: ask.parent.clone(), model: ask.model.clone(), effort: ask.effort.clone(),
+        dir, parent: ask.parent.clone(), model: ask.model.clone(), effort: ask.effort.clone(), own_copy: ask.own_copy,
         created: vitals.core.now_ms(),
     }
     vitals.core.Hub.add(agent) catch { std.sys.IoError { kind, .. } => return problem(500, "The agent could not be saved ($kind)") }
     if ask.prompt.trim().is_empty() { publish_agent(agent.id) } else { send(agent.id, ask.prompt, ask.parent) }
     current(agent.id)
+}
+
+/// Changes the account list when asked to, then answers with the list as it is now.
+priv fn accounts(route: u32, req: http.Request) -> http.Response needs { vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
+    let home = vitals.core.Hub.home()
+    try {
+        match route {
+            R_ACCOUNT_PUT => vitals.accounts.put(home, req.json<vitals.accounts.NewAccount>()?)?
+            R_ACCOUNT_ORDER => vitals.accounts.reorder(home, req.json<Vec<str>>()?)?
+            R_ACCOUNT_DELETE => vitals.accounts.remove(home, req.param(0) ?? "")?
+            _ => {}
+        }
+        http.Response.json(200, vitals.accounts.list(home, vitals.core.now_ms() / 1000)?)
+    } catch {
+        vitals.accounts.Refused { message } => problem(422, message)
+        http.Answered { .. } => problem(422, "The request is not in the expected form")
+        std.sys.IoError { kind, .. } => problem(500, "The account list cannot be read or saved ($kind)")
+        std.json.Bad { .. } | std.Malformed { .. } => problem(500, "The account list (accounts.json) is damaged. Fix or delete it.")
+    }
 }
 
 /// The folder behind `path`, following shortcuts, because `stat` describes a shortcut and not its target.
@@ -132,7 +164,7 @@ priv fn real_folder(path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
-    needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Stdio }
+    needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Stdio }
 {
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
@@ -140,15 +172,21 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
     current(agent.id)
 }
 
+priv fn need(req: http.Request, agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+    tell(agent.id, "need", ask.text)
+    current(agent.id)
+}
+
 /// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends.
-pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Stdio } {
+pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let who = if from.is_empty() { "you" } else { from.clone() }
     let busy = if vitals.core.Hub.find(id) is .Some(a) { a.is_busy() } else { false }
     publish(vitals.core.Event {
-        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who,
+        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
         text: if busy { "Will read this after the current turn: $text" } else { text.clone() },
     })
-    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone() })
+    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), from: who })
 }
 
 priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub } {
@@ -156,8 +194,11 @@ priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub 
     current(agent.id)
 }
 
-priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, http.SseHub } {
+priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Process } {
     if agent.is_busy() { return problem(409, "Stop this agent before deleting it") }
+    if !agent.branch.is_empty() {
+        drop_copy(vitals.core.Hub.home(), agent) catch { CopyError { message } => return problem(409, message) }
+    }
     vitals.core.Hub.remove(agent.id) catch { std.sys.IoError { kind, .. } => return problem(500, "The agent's files could not be deleted ($kind)") }
     let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
     http.Response.text(200, "{}").with_content_type("application/json")

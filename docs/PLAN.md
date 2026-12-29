@@ -22,7 +22,7 @@ Each one has a gate. The next does not start until the gate passes on `main`.
 |---|---|---|---|
 | M0 | Foundation: events, storage, daemon, runner, Claude Code engine, test engine | Coordinator | A real prompt answered through the daemon and seen live. Killing a runner leaves the daemon up. Idle memory measured |
 | M1 | Four lanes in parallel, below | 3 workers and the coordinator | Each lane's own "done when", then all merged with every test passing |
-| M2 | Insight and Lua settings | 1 worker | See lane E |
+| M2 | Insight and Lua settings | 1 worker | See lane E. Started before M1 closed, because it shares no folder with it |
 | M3 | Whole-product test, independent review, first release | Coordinator and a fresh reviewer | A person's full path run on the real binary. No open serious findings |
 
 **M0 passed on 2026-12-29.** Real Claude Code turn with a follow-up that remembered it. 12 outside tests pass:

@@ -1,37 +1,82 @@
-"""One real, cheap Claude Code turn through the daemon. Costs a little, so it is run by hand.
-Usage: python3 tests/real_claude.py"""
-import json, os, subprocess, tempfile, time, urllib.request
+"""Real, cheap Claude Code runs through the daemon. They cost a little, so they are run by hand.
+Usage: python3 tests/real_claude.py [turn|team|stop]..."""
+import json, os, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL = os.environ.get("VITALS_TEST_MODEL", "claude-haiku-5-5")
 home, work = tempfile.mkdtemp(prefix="vitals-real-"), tempfile.mkdtemp(prefix="vitals-work-")
 with open(f"{work}/notes.txt", "w") as f:
     f.write("The launch colour is teal.\n")
-daemon = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home})
-try:
-    time.sleep(1)
+
+
+def call(path, body=None):
     with open(f"{home}/key") as f:
         key = f.read()
+    req = urllib.request.Request("http://127.0.0.1:7803" + path, None if body is None else json.dumps(body).encode(),
+                                 {"Authorization": "Bearer " + key})
+    return json.loads(urllib.request.urlopen(req, timeout=5).read())
 
-    def call(path, body=None):
-        req = urllib.request.Request("http://127.0.0.1:7803" + path, body and json.dumps(body).encode(),
-                                     {"Authorization": "Bearer " + key})
-        return json.loads(urllib.request.urlopen(req, timeout=5).read())
 
-    def finish(id):
-        while True:
-            a = next(a for a in call("/api/state")["agents"] if a["id"] == id)
-            if a["state"] not in ("queued", "working"):
-                return a
-            time.sleep(0.3)
+def agents():
+    return call("/api/state")["agents"]
 
-    id = call("/api/agents", {"name": "Real", "dir": work, "model": "claude-haiku-5-5",
-                              "prompt": "Read notes.txt, then run `wc -w notes.txt`, then tell me the launch colour."})["id"]
-    finish(id)
-    call(f"/api/agents/{id}/prompt", {"text": "What colour did you just tell me? One word."})
-    last = finish(id)
+
+def start(name, prompt):
+    return call("/api/agents", {"name": name, "dir": work, "model": MODEL, "prompt": prompt})["id"]
+
+
+def settle(seconds=240):
+    """Waits until nobody is busy for two seconds, since a lead is woken after its helpers."""
+    end, quiet = time.time() + seconds, 0
+    while quiet < 2 and time.time() < end:
+        quiet = 0 if any(a["state"] in ("queued", "working") for a in agents()) else quiet + 0.25
+        time.sleep(0.25)
+
+
+def show(id):
     for e in call(f"/api/agents/{id}/events"):
-        print(e["seq"], e["kind"].ljust(8), e.get("text", "")[:90], "|", e.get("why", "")[:50], "|", e.get("detail", "")[:60].replace("\n", " "))
-    print({k: last[k] for k in ("state", "turns", "steps", "failed_steps", "tokens_in", "tokens_out", "cost_micros", "worked_ms")})
+        if e["kind"] not in ("limit", "session"):
+            print("  ", e["seq"], e["kind"].ljust(7), e.get("text", "")[:110].replace("\n", " "), "|", e.get("why", "")[:70])
+
+
+def turn():
+    id = start("Real", "Read notes.txt, then run `wc -w notes.txt`, then tell me the launch colour.")
+    settle()
+    call(f"/api/agents/{id}/prompt", {"text": "What colour did you just tell me? One word."})
+    settle()
+    show(id)
+
+
+def team():
+    start("Lead", "Use two helpers at the same time. One writes a two-line poem about rain to rain.txt, the other a two-line "
+                  "poem about sun to sun.txt. When they are done, read both files and tell me which you like better.")
+    settle()
+    for a in agents():
+        print(f"\n{a['name']} ({a['id']}) parent={a['parent'] or '-'} {a['state']} turns={a['turns']} steps={a['steps']}")
+        show(a["id"])
+    print("\nfiles:", sorted(os.listdir(work)))
+
+
+def stop():
+    id = start("Stop me", "Run exactly this shell command in the foreground and wait for it: sleep 247")
+    end = time.time() + 60
+    pids = lambda: subprocess.run(["pgrep", "-f", "sleep 247"], capture_output=True, text=True).stdout.split()
+    while not pids() and time.time() < end:
+        time.sleep(0.2)
+    print("before stop:", len(pids()), "processes")
+    call(f"/api/agents/{id}/stop", {})
+    settle()
+    print("after stop:", len(pids()), "processes,", agents()[-1]["state"])
+
+
+daemon = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", "7803"], env={**os.environ, "VITALS_HOME": home},
+                          stderr=subprocess.DEVNULL)
+try:
+    time.sleep(1)
+    for name in sys.argv[1:] or ["turn", "team", "stop"]:
+        print(f"\n== {name}")
+        {"turn": turn, "team": team, "stop": stop}[name]()
+    print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()
-    print("daemon exit", daemon.wait(15))
+    daemon.wait(15)

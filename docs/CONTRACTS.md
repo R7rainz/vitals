@@ -21,6 +21,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `session` | the engine's conversation id | `detail`, `account` |
 | `message` | one agent wrote to another | `text`, `why` = the other agent |
 | `need` | a question for the person | `text` |
+| `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `error` | the turn failed | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off by a restart | `text` |
 | `done` | the turn ended | `text` |
@@ -50,11 +51,11 @@ the next account.
 Types are in `tools/tool.blood`. A group of tools is two functions in its own file:
 
 - `pub fn <group>_tools() -> Vec<Tool>` lists them
-- `pub fn run_<group>(name: str, input: std.json.Value, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
+- `pub fn run_<group>(name: str, input: str, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
   when the name is not in this group
 
 Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D). The coordinator joins them in
-`tools/all.blood`, which the API engine and the MCP server both use. Tool names are `snake_case` verbs, such as `read_file`.
+`tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`: send the coordinator the wording.
 
@@ -68,16 +69,27 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
 | `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` carries the updated Agent |
-| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,worktree?}` | Agent |
+| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?}` | Agent |
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
+| `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/stop` | | Agent |
 | `DELETE /api/agents/{id}` | | `{}` |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
-| `POST /api/accounts` | `{id,kind,label,base_url?,model?,config_dir?,secret?}` | same list |
+| `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |
 | `POST /api/accounts/order` | `["id",...]` | same list |
 | `DELETE /api/accounts/{id}` | | same list |
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
+| `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
 | `GET /api/config` | | settings read from `vitals.lua`, including the theme |
 
 A secret is only ever sent in, never returned.
+
+## Settings
+
+`<home>/vitals.lua` is run in Blood's sandbox and only fills a table named `vitals`, one assignment per setting:
+`vitals.slots = 8`, `vitals.theme.accent = "#0a7"`. A missing file means the defaults. A broken one means the defaults
+plus `error` in `GET /api/config`, which the page shows.
+
+A suggestion's `change` is one such line. Accepting it adds that line to the end of the file, after checking that the
+file still loads. So a person can read, edit or delete everything Vitals ever learned.

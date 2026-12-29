@@ -3,6 +3,14 @@
 /// `translate` is pure, so saved sample output can test it without the program.
 namespace vitals.engines
 
+/// Told to every agent. Kept short: it is sent with every request.
+const HOUSE_RULES: str = """
+You run inside Vitals. A person follows many agents at once by reading one plain sentence per step, so give every
+command a short description in everyday words. Parts of the work that are truly independent can go to helpers with
+start_helper: say what each is for, then end your turn. You are woken with their results. If only the person can
+decide something, use ask_person and end your turn.
+"""
+
 /// What `translate` has learned so far in this turn.
 pub struct ClaudeRead {
     pub account: str
@@ -20,7 +28,11 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
     ]
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
-    if !mcp_config.is_empty() { args.push("--mcp-config"); args.push(mcp_config.clone()) }
+    if !mcp_config.is_empty() {
+        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", "mcp__vitals", "--append-system-prompt", HOUSE_RULES.clone()] {
+            args.push(part.clone())
+        }
+    }
     if !turn.session.is_empty() && turn.session_account == account {
         args.push("--resume")
         args.push(turn.session.clone())

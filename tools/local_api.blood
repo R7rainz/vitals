@@ -1,0 +1,34 @@
+/// The one client for the daemon's own HTTP API, used by agent tools and the command line. Local only, so it
+/// may use plain HTTP.
+namespace vitals.tools
+
+/// A refusal or a missing daemon, as a sentence.
+@derive(std.Show)
+pub struct DaemonError { message: str }
+
+@derive(std.Json)
+struct Refusal { error: str }
+
+pub fn get(caller: Caller, path: str) -> str needs { http.Client, std.sys.Fs } fails { DaemonError } {
+    call(caller, http.ClientRequest.get("http://127.0.0.1:${caller.port}$path"))?
+}
+
+pub fn post(caller: Caller, path: str, body: str) -> str needs { http.Client, std.sys.Fs } fails { DaemonError } {
+    call(caller, http.ClientRequest.post("http://127.0.0.1:${caller.port}$path").with_json_body(body))?
+}
+
+priv fn call(caller: Caller, move req: http.ClientRequest) -> str needs { http.Client, std.sys.Fs } fails { DaemonError } {
+    let key = std.sys.Fs.read_text("${caller.home}/key") ?? fail DaemonError { message: "Vitals has not been started yet" }
+    try {
+        let reply = http.Client.execute(req.with_header("Authorization", "Bearer ${key.trim()}")?)?
+        let text = reply.text()?
+        if reply.status >= 400 {
+            let why = (std.json.decode<Refusal>(text) ?? Refusal { error: "Vitals refused (status ${reply.status})" }).error
+            fail DaemonError { message: why }
+        }
+        text
+    } catch {
+        DaemonError { message } => fail DaemonError { message }
+        _ => fail DaemonError { message: "Vitals is not running on port ${caller.port}" }
+    }
+}
