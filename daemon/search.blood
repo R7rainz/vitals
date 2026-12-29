@@ -1,0 +1,35 @@
+/// Finds words in the history of every agent. The files are searched by `bgrep`, and only lines that contain the
+/// longest word are ever read here, so long histories stay cheap.
+namespace vitals.daemon
+
+/// Most results in one answer, newest first.
+const MAX_FOUND: u64 = 200
+
+/// Saved events whose words contain every word of `query`, ignoring case.
+pub fn search_histories(home: str, query: str) -> Vec<vitals.core.Event> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let words: Vec<str> = []
+    for w in std.text.lower(query).split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    let longest = ""
+    for w in words { if w.len() > longest.len() { longest = w.clone() } }
+    if longest.is_empty() { return [] }
+    // Written the way it stands in the file, where a quote is `\"`.
+    let quoted = std.json.encode(longest)
+    let lines = vitals.tools.lines_with("$home/agents", "events.jsonl", quoted[1..quoted.len() - 1].clone())?
+    let found: Vec<vitals.core.Event> = []
+    for line in lines.lines() {
+        let e = vitals.core.Event.from_line(line) ?? continue
+        if is_match(e, words) { found.push(e) }
+    }
+    found.sort_by_key({ e => std.u64.MAX - e.ts })
+    found.slice(0, std.num.min(found.len(), MAX_FOUND))
+}
+
+/// Only what a person reads counts, so a search for "tool" does not find every step.
+pub fn is_match(e: vitals.core.Event, words: Vec<str>) -> bool {
+    match e.kind {
+        "user" | "say" | "tool" | "message" | "need" | "error" => {}
+        _ => return false
+    }
+    let text = std.text.lower("${e.text} ${e.why}")
+    words.all({ w => text.contains(w) })
+}

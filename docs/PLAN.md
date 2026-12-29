@@ -47,6 +47,8 @@ The owner chose a terminal app as the main interface on 2026-12-29. The web page
 - **Achieves:** `vitals` opens it. All agents at a glance as a tree, one plain-word timeline, answer, stop, accounts
 - **Done when:** a test drives the real program in a pseudo-terminal through start, follow, answer, stop and a daemon
   restart. Checked on real screens at 80x24 and large, with 0, 1, 12 and 50 agents, and without colour
+- **Look, set by the owner:** pure black (#000000), no yellow or orange. Accents from his Ghostty theme, Karasu Night
+- **Fuzzy finding, set by the owner:** as in his Neovim: Space is the leader, `Space f f` finds an agent
 - **Fallback:** if Blood's `tui` package blocks us, finish the web page instead
 - **Model:** Opus. It is design judgement
 

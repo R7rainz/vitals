@@ -79,6 +79,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
 | `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
+| `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?}` | Agent |
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |

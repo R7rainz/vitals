@@ -25,6 +25,7 @@ const R_CHECK: u32 = 20
 const R_CHECK_SET: u32 = 21
 const R_UNDO: u32 = 22
 const R_REVIEW: u32 = 23
+const R_SEARCH: u32 = 24
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -64,6 +65,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
         b.add(.Get, "/app.css", R_STYLE)?
         b.add(.Get, "/api/state", R_STATE)?
         b.add(.Get, "/api/stream", R_STREAM)?
+        b.add(.Get, "/api/search", R_SEARCH)?
         b.add(.Get, "/api/agents/{id}/events", R_EVENTS)?
         b.add(.Get, "/api/accounts", R_ACCOUNTS)?
         b.add(.Post, "/api/accounts", R_ACCOUNT_PUT)?
@@ -103,6 +105,13 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
         R_STYLE => asset("text/css; charset=utf-8", vitals.web.APP_CSS)
         R_STATE => http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
         R_CREATE => create(req)
+        R_SEARCH => {
+            let query = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "q") ?? ""
+            let found = search_histories(vitals.core.Hub.home(), query) catch {
+                std.sys.IoError { kind, .. } => return problem(500, "The histories cannot be searched ($kind)")
+            }
+            http.Response.json(200, found)
+        }
         R_CONFIG => http.Response.json(200, vitals.config.load(vitals.core.Hub.home()))
         R_CHECK_PROMPT => {
             let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }

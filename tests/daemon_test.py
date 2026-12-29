@@ -1,10 +1,10 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import json, os, signal, subprocess, tempfile, time, unittest, urllib.error, urllib.request, warnings
+import json, os, signal, subprocess, tempfile, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = 7801
+PORT = int(os.environ.get("VITALS_TEST_PORT", 7801))  # set it when several people test at once
 URL = f"http://127.0.0.1:{PORT}"
 
 
@@ -311,6 +311,16 @@ class Daemon(unittest.TestCase):
             time.sleep(0.05)
         self.wait(id, "idle")
         self.assertIn("Review of p", self.events(id, "user")[-1]["text"])
+
+    def test_every_history_can_be_searched(self):
+        ids = [self.new(p) for p in ('step Paint "the" café roof', "step unrelated")]
+        for id in ids:
+            self.wait(id, "idle")
+        find = lambda q: [(e["agent"], e["kind"]) for e in self.call("GET", "/api/search?q=" + urllib.parse.quote(q))[1]]
+        self.assertEqual(find('ROOF "THE" café'), [(ids[0], "user")])
+        self.assertEqual(find("roof missing"), [])
+        self.assertEqual(find("  "), [])
+        self.assertEqual({a for a, _ in find("reading")}, set(ids))
 
     def test_stop_ends_a_running_check(self):
         repo, _ = self.project()

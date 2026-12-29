@@ -4,7 +4,7 @@ import http.server, json, os, re, signal, subprocess, tempfile, threading, time,
 
 warnings.simplefilter("ignore", ResourceWarning)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = 7811
+PORT = int(os.environ.get("VITALS_TEST_PORT", 7811))
 URL = f"http://127.0.0.1:{PORT}"
 KEYS = {name: f"sk-secret-{name}-0123456789" for name in ("first", "second", "third")}
 
