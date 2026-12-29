@@ -1,5 +1,6 @@
 /// Files on disk: `agents/<id>/agent.json` (rewritten) and `agents/<id>/events.jsonl` (append only).
-/// The event file is the truth. The record is a cache of it that makes startup fast.
+/// The event file is the truth. The record is a cache of it that makes startup fast, saved at landmarks only.
+/// Both are pushed to the disk itself, so work is still there after the power goes.
 namespace vitals.core
 
 /// Histories are read from their end in pieces of this size, so a long one costs no more than a short one.
@@ -10,7 +11,10 @@ pub fn agent_dir(home: str, id: str) -> str { "$home/agents/$id" }
 pub fn save_agent(home: str, a: Agent) needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = agent_dir(home, a.id)
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.Fs.write_atomic("$dir/agent.json", std.json.encode(a))?
+    let events = "$dir/events.jsonl"
+    // Made here, because files made by appending could be read by other users.
+    if !std.sys.Fs.exists(events)? { std.sys.Fs.write(events, std.bytes.of_str(""))? }
+    std.sys.Fs.write_durable("$dir/agent.json", std.json.encode(a), .Ordered)?
 }
 
 /// Every readable agent. A damaged record is skipped and named in `bad`, so one broken file
@@ -21,11 +25,18 @@ pub fn load_agents(home: str, mut bad: Vec<str>) -> Vec<Agent> needs { std.sys.F
     for entry in std.sys.Fs.list("$home/agents")? {
         if !is_safe_id(entry.name) { continue }
         match read_agent("$home/agents/${entry.name}/agent.json") {
-            .Some(a) => out.push(a.clone()),
+            .Some(a) => out.push(caught_up(home, a)?),
             .None => bad.push(entry.name.clone()),
         }
     }
     out
+}
+
+/// The record with every event that came after it was last saved.
+priv fn caught_up(home: str, a: Agent) -> Agent needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = a.clone()
+    for e in read_events(home, a.id, a.last_seq, 0, std.u64.MAX)? { now.apply(e) }
+    now
 }
 
 priv fn read_agent(path: str) -> Option<Agent> needs { std.sys.Fs } {
@@ -39,6 +50,7 @@ pub fn append_event(home: str, e: Event) needs { std.sys.Fs } fails { std.sys.Io
     let line = e.to_line()
     line.push("\n")
     std.sys.Fs.write_all(fd, line)?
+    std.sys.Fs.sync(fd, if e.is_landmark() { .Stable } else { .Ordered })?
 }
 
 /// Ends a line that a crash left half written, so the next event does not get glued to it.

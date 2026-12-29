@@ -3,11 +3,30 @@
 namespace vitals.engines
 
 /// Runs the turn described on stdin. Returns the process exit status.
-pub fn run_turn() -> u8 needs { std.sys.Host } {
+pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let turn = read_turn() ?? {
         std.sys.Stdio.eprintln("vitals runner: no valid turn on stdin")
         return 2
     }
+    scope {
+        let watch = fork { end_with_daemon() }
+        // Does not wait for the watch, which only returns when the daemon is gone.
+        std.sys.Process.exit(run_accounts(turn))
+        watch.join_ok()
+    }
+    0
+}
+
+/// Waits until the daemon's end of stdin closes. Then nobody can see or stop this turn any more, so everything it
+/// started has to end with it. A quiet engine would otherwise work on for minutes, beside its own replacement.
+priv fn end_with_daemon() needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let rest = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut rest) ?? 0) > 0 { rest.clear() }
+    vitals.core.stop_below(std.sys.Process.pid().to_u64())
+    std.sys.Process.exit(3)
+}
+
+priv fn run_accounts(turn: Turn) -> u8 needs { std.sys.Host } {
     if !turn.check.is_empty() {
         emit(check_event(turn.check, turn.dir))
         return 0
@@ -106,7 +125,9 @@ priv fn with_progress(turn: Turn, account: str, done: Vec<str>) -> Turn {
 }
 
 priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    std.json.decode<Turn>(std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?)?
+    let line = std.bytes.Bytes.new()
+    while line.is_empty() || line.byte(line.len() - 1) != '\n' { if std.sys.Stdio.read_in(mut line)? == 0 { break } }
+    std.json.decode<Turn>(line.to_str()?)?
 }
 
 priv fn run_engine(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {

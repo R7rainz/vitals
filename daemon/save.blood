@@ -40,11 +40,15 @@ pub fn save_files(home: str, a: vitals.core.Agent, starts: bool) -> str needs { 
     if kept.len() > 4 { let _ = s.git(kept)? }
     let tree = s.git(["write-tree"])?
     let last = s.git(["rev-parse", "-q", "--verify", "refs/heads/saves"]) ?? ""
-    if !last.is_empty() && s.git(["rev-parse", "$last^{tree}"])? == tree { return last }
+    if !last.is_empty() && s.git(["rev-parse", "$last^{tree}"])? == tree {
+        if starts { s.note_modes(last)? }
+        return last
+    }
     let args: Vec<str> = ["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree, "-m", "Files saved by Vitals"]
     if !last.is_empty() { args.push("-p"); args.push(last.clone()) }
     let commit = s.git(args)?
     let _ = s.git(["update-ref", "refs/heads/saves", commit.clone()])?
+    if starts { s.note_modes(commit)? }
     commit
 }
 
@@ -53,16 +57,42 @@ pub fn changed_files(home: str, a: vitals.core.Agent, before: str, after: str) -
     open_saves(home, a)?.git(["diff-tree", "-r", "--name-status", before.clone(), after.clone()])?
 }
 
-/// Takes back what changed from `before` to `after`, and leaves later edits elsewhere alone. All or nothing.
-pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+/// Takes back what changed from `before` to `after`. Refuses when one of those files was changed again since, up to
+/// `now`: guessing where the old lines belong could spoil the newer work.
+pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let s = open_saves(home, a)?
+    let files = s.differ(before, after)?
+    let later = s.differ(after, now)?
+    let clash = [f.clone() for f in files if later.contains(f)]
+    if !clash.is_empty() {
+        fail CopyError { message: "Nothing was undone, because these files were changed again since: ${vitals.engines.clip(std.text.join(clash, ", "), 500)}" }
+    }
     let patch = "${s.store}/undo.patch"
     let _ = s.git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()])?
     let applied = try s.git(["apply", "--whitespace=nowarn", patch.clone()])
     let _ = try std.sys.Fs.remove(patch)
     if applied is .Err(e) {
-        fail CopyError { message: "Nothing was undone, because these files were changed again since: ${e.message}" }
+        fail CopyError { message: "Not everything could be put back: ${e.message}" }
     }
+    // Git knows only 644 and 755. A private file must not become readable for others.
+    let modes = (std.sys.Fs.read_text("${s.store}/modes-$before") ?? "").split("\0")
+    for i in 0..modes.len() / 2 {
+        if !files.contains(modes[i * 2 + 1]) { continue }
+        let cmd = std.sys.command("chmod")
+        cmd.args = [modes[i * 2].clone(), "${s.root}/${modes[i * 2 + 1]}"]
+        let _ = std.sys.Process.run(cmd) catch { _ => fail CopyError { message: "The files are back, but the permissions of ${modes[i * 2 + 1]} could not be" } }
+    }
+}
+
+/// Remembers where the running turn started, for the case that this program dies before the turn ends.
+pub fn note_turn(home: str, a: vitals.core.Agent, before: str) needs { std.sys.Fs } {
+    let path = "${vitals.core.agent_dir(home, a.id)}/saves/turn"
+    // Only the undo of a turn that is cut off depends on it, so a failure here must not stop the turn.
+    if before.is_empty() { std.sys.Fs.remove(path) ?? () } else { std.sys.Fs.write_durable(path, before, .Ordered) ?? () }
+}
+
+pub fn turn_start(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text("${vitals.core.agent_dir(home, a.id)}/saves/turn") ?? ""
 }
 
 pub fn project_root(dir: str) -> str needs { std.sys.Process } fails { CopyError } {
@@ -84,6 +114,25 @@ priv fn open_saves(home: str, a: vitals.core.Agent) -> Saves needs { std.sys.Fs,
     write_saved("${s.store}/objects/info/alternates", "${git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])?}\n")?
     write_saved("${s.store}/ready", "")?
     s
+}
+
+/// Names of the files that differ between two save points.
+priv fn Saves.differ(s: Saves, from: str, to: str) -> Vec<str> needs { std.sys.Process } fails { CopyError } {
+    let out: Vec<str> = []
+    for path in s.files("diff-tree -r -z --name-only $from $to")?.split("\0") { if !path.is_empty() { out.push(path.clone()) } }
+    out
+}
+
+/// Notes the files whose permissions Git would forget.
+priv fn Saves.note_modes(s: Saves, commit: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let odd = ""
+    for path in s.files("ls-files -z")?.split("\0") {
+        if path.is_empty() { continue }
+        let info = std.sys.Fs.lstat("${s.root}/$path") ?? continue
+        let mode = info.mode & 0o777
+        if info.kind is .File && mode != 0o644 && mode != 0o755 { odd.push("${mode >> 6 & 7}${mode >> 3 & 7}${mode & 7}\0$path\0") }
+    }
+    if !odd.is_empty() { write_saved("${s.store}/modes-$commit", odd)? }
 }
 
 /// Other repositories inside this one. Git lists them as a folder, and everything else as files.

@@ -71,7 +71,7 @@ Claude's own format, so skills work in both. The folder's name is the skill's na
 
 ## HTTP API
 
-On `127.0.0.1` only. Every `/api` call needs the key: the `vitals_key` cookie, or `Authorization: Bearer <key>`.
+On `127.0.0.1` only. Every `/api` call needs the key: `Authorization: Bearer <key>`.
 Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain sentence"}`.
 
 | Call | Body | Answer |
@@ -89,7 +89,9 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion}` for the agent's project. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
-| `DELETE /api/agents/{id}` | | `{}` |
+| `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
+| `POST /api/agents/{id}/continue` | | Agent. Lets one that was cut off (`cut_off`) go on |
+| `POST /api/continue` | | the state. Every cut-off agent goes on |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
 | `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |
 | `POST /api/accounts/order` | `["id",...]` | same list |
@@ -102,7 +104,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 
 A secret is only ever sent in, never returned.
 
-`Agent.proof` is `proved`, `not_proved`, `no_check`, or empty when the last turn changed no files. Show it instead of
+`Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` (the changes could not be listed), or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
 folder during a turn counts as that turn's, so agents that edit side by side should each have their own copy.
 

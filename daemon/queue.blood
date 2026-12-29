@@ -22,6 +22,10 @@ pub shareable service Queue {
     fn is_busy(agent: str) -> bool;
     /// Forgets what other agents sent to `agent` and it has not read yet. The person's own prompts stay.
     fn forget(agent: str);
+    /// Keeps turns from starting in `folder` while files are being put back there. `false` if it is held already.
+    fn hold(folder: str) -> bool;
+    fn let_go(folder: str);
+    fn is_held(folder: str) -> bool;
     /// No turn may start from now on.
     fn close();
     fn is_closed() -> bool;
@@ -30,6 +34,7 @@ pub shareable service Queue {
 priv struct QueueState {
     busy: Set<str>
     waiting: Vec<Job>
+    held: Set<str>
     closed: bool
 }
 
@@ -68,6 +73,10 @@ pub layer Queue.Live: Queue {
         })
     }
 
+    fn hold(folder: str) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.held.insert(folder.clone()) }) }
+    fn let_go(folder: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.held.remove(folder) }) }
+    fn is_held(folder: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.held.contains(folder) }) }
+
     fn close() {
         std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
         std.sync.Channel.close(line)
@@ -81,5 +90,5 @@ priv fn new_line() -> std.sync.Channel<Job> { std.sync.Channel.new(0) }
 priv fn release_line(move line: std.sync.Channel<Job>) { std.sync.Channel.release(move line) }
 
 priv fn new_state() -> std.sync.Shared<std.sync.Mutex<QueueState>> {
-    std.sync.Shared.new_mutex(QueueState { busy: [], waiting: [], closed: false })
+    std.sync.Shared.new_mutex(QueueState { busy: [], waiting: [], held: [], closed: false })
 }

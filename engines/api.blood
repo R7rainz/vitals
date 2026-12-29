@@ -142,6 +142,8 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
         let answer = send_request(request_for(t), mut reply)?
         answer.problem = without_key(answer.problem, t.key)
         reply.error = without_key(reply.error, t.key)
+        // Providers have been seen to repeat what they were sent. This goes to the history and to the saved conversation.
+        for i in 0..reply.blocks.len() { reply.blocks[i].text = without_key(reply.blocks[i].text, t.key) }
         match judge(t, answer, reply, tries, vitals.core.now_ms() / 1000) {
             .Good => return reply
             .Again { seconds, why } => {

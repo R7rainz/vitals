@@ -22,33 +22,6 @@ pub fn prepare(home: str) -> (str, Vec<vitals.core.Agent>)
     (std.sys.Fs.read_text(key_file)?.trim(), agents)
 }
 
-/// Turns that were running when the daemon last ended cannot be running now.
-pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    for a in vitals.core.Hub.all() {
-        if !a.is_busy() { continue }
-        let text = "Cut off when Vitals restarted. Send a prompt to continue."
-        for m in unread(vitals.core.read_events(vitals.core.Hub.home(), a.id, 0, 0, 200) ?? []) {
-            text = "$text\nIt had not read this yet, so send it again: ${vitals.engines.clip(m, 600)}"
-        }
-        tell(a.id, "stopped", text)
-    }
-}
-
-/// Messages that waited for the current turn to end and never became a turn of their own.
-pub fn unread(events: Vec<vitals.core.Event>) -> Vec<str> {
-    let out: Vec<str> = []
-    for e in events {
-        match e.kind {
-            "message" => { if e.text.starts_with(WAITS) { out.push(e.text.replace(WAITS, "")) } }
-            "user" => {
-                for i in 0..out.len() { if out[i] == e.text { let _ = try out.remove(i); break } }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
 pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
     fails { CannotStart, std.sys.IoError, std.Malformed, std.os.Errno }
 {
@@ -68,7 +41,7 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
         defer handle.release()
         let at = handle.port().to_u64()
         mark_cut_off()
-        std.sys.Stdio.eprintln("Vitals is ready: http://127.0.0.1:$at/?key=$key")
+        std.sys.Stdio.eprintln("Vitals is ready on port $at. Open it with: vitals --port $at")
         scope {
             let workers = fork { let _ = std.tasks.for_n_bounded(slots, slots) { _ => work_loop(at) } }
             let notices = fork { notice_loop() }

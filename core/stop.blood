@@ -11,6 +11,13 @@ const GRACE_MS: u64 = 1200
 pub fn stop_tree(root: u64) needs { std.sys.Process, std.sys.Clock } {
     let all = descendants(process_table(), root)
     all.push(root)
+    end_all(all)
+}
+
+/// The same for everything below `root`, but not `root` itself.
+pub fn stop_below(root: u64) needs { std.sys.Process, std.sys.Clock } { end_all(descendants(process_table(), root)) }
+
+priv fn end_all(all: Vec<u64>) needs { std.sys.Process, std.sys.Clock } {
     for pid in all { let _ = try std.sys.Process.kill(pid, SIGTERM) }
     let waited: u64 = 0
     while waited < GRACE_MS && all.any({ pid => is_running(pid) }) {

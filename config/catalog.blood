@@ -104,13 +104,11 @@ fn key_clash(set: Map<str, str>) -> Option<str> {
             return .Some("vitals.keys.${a.name} cannot be \"=\", which already moves an account later on the accounts screen")
         }
     }
+    let used = [set.lookup(a.name) ?? a.default.clone() for a in all]
     for i in 0..all.len() {
         for j in i + 1..all.len() {
-            if all[i].screens & all[j].screens == 0 { continue }
-            let first = set.lookup(all[i].name) ?? all[i].default.clone()
-            let second = set.lookup(all[j].name) ?? all[j].default.clone()
-            if key_code(first) == key_code(second) {
-                return .Some("vitals.keys.${all[i].name} and vitals.keys.${all[j].name} are both \"$first\". Give one of them another key first")
+            if all[i].screens & all[j].screens != 0 && key_code(used[i]) == key_code(used[j]) {
+                return .Some("vitals.keys.${all[i].name} and vitals.keys.${all[j].name} are both \"${used[i]}\". Give one of them another key first")
             }
         }
     }

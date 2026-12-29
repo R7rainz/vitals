@@ -218,10 +218,8 @@ class Daemon(unittest.TestCase):
         a = self.wait(id, "idle")
         self.assertEqual(a["branch"], f"vitals/{id}")
         self.assertTrue(a["dir"].endswith(f"/worktrees/{id}/sub/") and os.path.exists(a["dir"] + "f"), a["dir"])
-        open(a["dir"] + "unsaved", "w").close()
-        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 409)
-        os.remove(a["dir"] + "unsaved")
-        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 200)
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}"), (200, {}))
+        self.assertFalse(os.path.exists(a["dir"]))
         self.assertIn(f"vitals/{id}", subprocess.check_output(git + ["branch"], text=True))
         plain = self.call("POST", "/api/agents", {"dir": self.home, "prompt": "step", "own_copy": True})[1]["id"]
         self.assertIn("not in a Git repository", self.wait(plain, "failed")["doing"])
@@ -473,8 +471,113 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.agent(cut)["state"], "stopped")
         self.assertIn("say", self.kinds(done))
 
+    def test_a_copy_with_anything_unsaved_outlives_its_agent(self):
+        def commit_on_no_branch(folder):
+            subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "checkout", "-q", "--detach"], check=True)
+            subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", "--allow-empty"], check=True)
+
+        repo, _ = self.project()
+        for leave in (lambda f: open(f"{f}/secret", "w").close(), lambda f: open(f"{f}/new", "w").close(), commit_on_no_branch):
+            id = self.in_project(repo, "step", own_copy=True)
+            folder = self.wait(id, "idle")["dir"].rstrip("/")
+            leave(folder)
+            self.assertEqual(self.call("DELETE", f"/api/agents/{id}"), (200, {"kept": folder}))
+            self.assertTrue(os.path.exists(folder))
+
+    def test_work_goes_on_after_everything_died(self):
+        repo, _ = self.project()
+        for how in (signal.SIGKILL, signal.SIGTERM):  # the power goes, or the computer shuts down properly
+            with self.subTest(how):
+                id = self.in_project(repo, "Paint the roof")
+                self.wait(id, "idle")
+                self.call("POST", f"/api/agents/{id}/prompt", {"text": "sh echo half > half.txt; sleep 7; echo late > late.txt"})
+                end = time.time() + 5
+                while not os.path.exists(f"{repo}/half.txt") and time.time() < end:
+                    time.sleep(0.05)
+                self.call("POST", f"/api/agents/{id}/prompt", {"text": "and remember the milk"})
+                self.proc.send_signal(how)
+                self.proc.wait(10)
+                self.start()
+                a = self.agent(id)
+                self.assertEqual((a["state"], a["cut_off"]), ("stopped", True))
+                # What it had changed is on record and can be undone.
+                change = self.events(id, "changed")[-1]
+                self.assertEqual(change["detail"], "A\thalf.txt")
+                self.assertEqual(self.call("POST", "/api/continue")[0], 200)
+                a = self.wait(id, "idle")
+                self.assertEqual((a["cut_off"], self.events(id, "user")[-1]["text"]), (False, "Continue where you were cut off"))
+                self.assertEqual(self.call("POST", f"/api/agents/{id}/continue")[0], 409)
+                self.call("POST", f"/api/agents/{id}/undo", {"seq": change["seq"]})
+                self.wait(id, "idle")
+                self.assertFalse(os.path.exists(f"{repo}/half.txt"))
+        time.sleep(4)
+        self.assertFalse(os.path.exists(f"{repo}/late.txt"), "the engine went on working after Vitals was gone")
+
+    def test_steps_after_the_last_saved_record_are_not_forgotten(self):
+        id = self.new("step step")
+        self.wait(id, "idle")
+        self.proc.kill()
+        self.proc.wait()
+        with open(f"{self.home}/agents/{id}/agent.json") as f:
+            record = json.load(f)
+        with open(f"{self.home}/agents/{id}/agent.json", "w") as f:  # as it was before the turn
+            json.dump({**record, "last_seq": 0, "steps": 0, "turns": 0, "state": "idle", "tokens_in": 0}, f)
+        self.start()
+        a = self.agent(id)
+        self.assertEqual((a["last_seq"], a["steps"], a["turns"], a["tokens_in"]), (record["last_seq"], 2, 1, 10))
+
+    def test_undo_refuses_to_guess_and_keeps_private_files_private(self):
+        repo, _ = self.project()
+        with open(f"{repo}/ports", "w") as f:
+            f.write("1\n2\n3\n1\n2\n3\n")
+        os.chmod(f"{repo}/ports", 0o600)
+        id = self.in_project(repo, "sh sed -i.bak '1s/1/7/' ports && rm ports.bak")
+        self.wait(id, "idle")
+        change = self.events(id, "changed")[0]["seq"]
+        with open(f"{repo}/ports", "a") as f:
+            f.write("4\n")
+        self.call("POST", f"/api/agents/{id}/undo", {"seq": change})
+        self.assertIn("changed again since: ports", self.wait(id, "failed")["doing"])
+        self.assertTrue(self.read(f"{repo}/ports").startswith("7") and self.read(f"{repo}/ports").endswith("4\n"))
+        with open(f"{repo}/ports", "r+") as f:
+            f.truncate(12)
+        self.call("POST", f"/api/agents/{id}/undo", {"seq": change})
+        self.wait(id, "idle")
+        self.assertEqual((self.read(f"{repo}/ports")[0], os.stat(f"{repo}/ports").st_mode & 0o777), ("1", 0o600))
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/undo", {"seq": 2**64 - 1})[0], 422)
+
+    def test_a_half_done_undo_says_so_and_can_be_returned_from(self):
+        repo, _ = self.project()
+        for folder in ("a", "z"):
+            os.mkdir(f"{repo}/{folder}")
+            with open(f"{repo}/{folder}/f", "w") as f:
+                f.write("old\n")
+        id = self.in_project(repo, "sh echo new > a/f; echo new > z/f")
+        self.wait(id, "idle")
+        os.chmod(f"{repo}/z", 0o500)
+        try:
+            self.call("POST", f"/api/agents/{id}/undo", {"seq": self.events(id, "changed")[0]["seq"]})
+            self.assertIn("Not everything could be put back", self.wait(id, "failed")["doing"])
+        finally:
+            os.chmod(f"{repo}/z", 0o700)
+        moved = [f for f in "az" if self.read(f"{repo}/{f}/f") == "old\n"]
+        self.assertEqual(len(self.events(id, "changed")), 1 + bool(moved))
+
+    def test_an_agent_cannot_pick_the_check_for_its_own_work(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step")
+        self.wait(id, "idle")
+        self.call("POST", f"/api/agents/{id}/check", {"command": "false"})
+        swap = f"curl -s -H 'Authorization: Bearer {self.key}' -d '{{\"command\":\"true\"}}' {URL}/api/agents/{id}/check; echo x >> work.txt"
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "sh " + swap})
+        self.assertEqual(self.wait(id, "idle")["proof"], "not_proved")
+        self.assertIn("is now `true`", self.events(id, "note")[-1]["text"])
+        # A turn that changes nothing does not wash that away.
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual(self.wait(id, "idle")["proof"], "not_proved")
+
     def test_a_waiting_message_is_never_lost_silently(self):
-        for how, words in ((signal.SIGKILL, "had not read this yet"), (signal.SIGTERM, "closed before this started")):
+        for how in (signal.SIGKILL, signal.SIGTERM):
             id = self.new("slow slow slow slow slow slow slow slow")
             self.wait(id, "working")
             self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow slow remember the milk"})
@@ -484,9 +587,8 @@ class Daemon(unittest.TestCase):
             self.assertLess(time.time() - began, 3)
             self.start()
             self.assertEqual(self.agent(id)["state"], "stopped")
-            events = self.call("GET", f"/api/agents/{id}/events")[1]
-            self.assertIn(words, events[-1]["text"])
-            self.assertIn("milk", events[-1]["text"] + events[-2]["text"])
+            self.assertTrue(self.agent(id)["cut_off"])
+            self.assertTrue(any("milk" in e["text"] for e in self.events(id, "message")))
 
     def test_settings_apply_and_a_broken_file_is_explained(self):
         with open(f"{self.home}/vitals.lua", "a") as f:
