@@ -1,0 +1,162 @@
+/// Every setting a person can change: what it does, its default, and for keys the screens it is used on.
+/// One list, so the tool that shows settings, the key conflict check and the tests cannot drift apart.
+/// The defaults are the terminal app's (`tui/look.blood`).
+namespace vitals.config
+
+/// The screens of the terminal app. Two actions may share a key only when no screen has both. The search
+/// keys come before the others while a search is on, so they only have to differ from each other.
+const MAIN: u32 = 1
+const SEARCH: u32 = 2
+const ACCOUNTS: u32 = 4
+
+/// One setting as `show_settings` lists it.
+pub struct Knob {
+    /// Its name after `vitals.`, such as `theme.accent`.
+    pub name: str
+    pub about: str
+    /// The default in words or as a value.
+    pub default: str
+}
+
+/// A key the person can move.
+struct Action {
+    name: str
+    default: str
+    screens: u32
+    about: str
+}
+
+priv fn actions() -> Vec<Action> {
+    let list: Vec<(str, str, u32, str)> = [
+        ("new", "n", MAIN | ACCOUNTS, "start a new agent")
+        ("answer", "a", MAIN | ACCOUNTS, "answer the agent that asks")
+        ("reply", "r", MAIN, "write to the agent")
+        ("stop", "s", MAIN, "stop the agent")
+        ("delete", "x", MAIN | ACCOUNTS, "delete the agent or account")
+        ("accounts", "c", MAIN, "open the accounts screen")
+        ("quit", "q", MAIN | ACCOUNTS, "close the app")
+        ("help", "?", MAIN | ACCOUNTS, "show the keys")
+        ("find", "f", MAIN, "find in this agent")
+        ("search", "/", MAIN, "search this timeline")
+        ("search_all", "g", MAIN, "search every agent")
+        ("next", "]", MAIN, "go to the next agent")
+        ("previous", "[", MAIN, "go to the previous agent")
+        ("last", "`", MAIN, "go back to the last agent")
+        ("waiting", "tab", MAIN, "go to the next agent that asks or failed")
+        ("next_hit", "n", SEARCH, "next search result")
+        ("previous_hit", "N", SEARCH, "previous search result")
+        ("change", "e", ACCOUNTS, "change an account")
+        ("switch", "o", ACCOUNTS, "switch an account on or off")
+        ("fixed", "f", ACCOUNTS, "mark an account as fixed")
+        ("earlier", "-", ACCOUNTS, "move an account earlier")
+        ("later", "+", ACCOUNTS, "move an account later")
+        ("start_again", "S", MAIN, "start Vitals again when it is gone")
+    ]
+    [Action { name: n.clone(), default: d.clone(), screens: s, about: a.clone() } for (n, d, s, a) in list]
+}
+
+/// Keys the app keeps for moving around and choosing. Enter, Esc and the other named keys have no
+/// word here at all, so they cannot be taken.
+priv fn is_fixed(code: u32) -> bool { (code >= '1' && code <= '9') || code == 'j' || code == 'k' }
+
+/// The key a word in `vitals.lua` stands for, or 0 when it is none.
+pub fn key_code(text: str) -> u32 {
+    if text.len() == 1 && text.byte(0) > 32 && text.byte(0) < 127 { return text.byte(0).to_u32() }
+    match std.text.ascii_lower_str(text) {
+        "tab" => 9
+        "space" => 32
+        _ => 0
+    }
+}
+
+/// Every setting, in the order they are shown.
+pub fn knobs() -> Vec<Knob> {
+    let out: Vec<Knob> = [
+        knob("slots", "how many agents work at once, 1 to 64. Applies after Vitals restarts", "8")
+        knob("model", "model for new agents, \"\" for the account's default", "\"\"")
+        knob("effort", "effort for new agents: low, medium, high, xhigh, max or \"\"", "\"\"")
+        knob("notify.need", "Mac notification when an agent asks you something, true or false", "true")
+        knob("notify.failed", "Mac notification when an agent fails, true or false", "true")
+        knob("notify.done", "Mac notification when an agent finishes, true or false", "true")
+        knob("theme.accent", "marks and headings", "your terminal's bright blue")
+        knob("theme.background", "the ground of the app", "#000000")
+        knob("theme.text", "ordinary text", "#E7E5E4")
+        knob("theme.strong", "names and other bold text", "#F5F5F5")
+        knob("theme.soft", "quiet text such as times and hints", "#8F8A86")
+        knob("theme.line", "borders and the line the cursor is on", "#262626")
+        knob("theme.live", "agents at work", "your terminal's green")
+        knob("theme.bad", "failures", "your terminal's bright red")
+        knob("theme.need", "everything that waits for you", "your terminal's bright magenta")
+        knob("theme.hit", "search results", "your terminal's cyan")
+    ]
+    for a in actions() { out.push(Knob { name: "keys.${a.name}", about: a.about.clone(), default: a.default.clone() }) }
+    out
+}
+
+priv fn knob(name: str, about: str, default: str) -> Knob { Knob { name: name.clone(), about: about.clone(), default: default.clone() } }
+
+/// The first two actions that ended up on one key on a screen they share, as a sentence.
+fn key_clash(set: Map<str, str>) -> Option<str> {
+    let all = actions()
+    // `+` needs Shift, so the accounts screen always takes `=` for moving an account later.
+    for a in all {
+        if a.name != "later" && a.screens & ACCOUNTS != 0 && set.lookup(a.name) == .Some("=") {
+            return .Some("vitals.keys.${a.name} cannot be \"=\", which already moves an account later on the accounts screen")
+        }
+    }
+    for i in 0..all.len() {
+        for j in i + 1..all.len() {
+            let a = all[i].name.clone()
+            let b = all[j].name.clone()
+            let first = set.lookup(a) ?? all[i].default.clone()
+            let second = set.lookup(b) ?? all[j].default.clone()
+            if all[i].screens & all[j].screens != 0 && key_code(first) == key_code(second) {
+                return .Some("vitals.keys.$a and vitals.keys.$b are both \"$first\". Give one of them another key first")
+            }
+        }
+    }
+    .None
+}
+
+/// The value `s` has for the setting called `name`, as a word. Empty means the default.
+pub fn value_of(s: Settings, name: str) -> str {
+    match name {
+        "slots" => "${s.slots}"
+        "model" => s.model.clone()
+        "effort" => s.effort.clone()
+        "notify.need" => "${s.notify.need}"
+        "notify.failed" => "${s.notify.failed}"
+        "notify.done" => "${s.notify.done}"
+        "theme.accent" => s.theme.accent.clone()
+        "theme.background" => s.theme.background.clone()
+        "theme.text" => s.theme.text.clone()
+        "theme.strong" => s.theme.strong.clone()
+        "theme.soft" => s.theme.soft.clone()
+        "theme.line" => s.theme.line.clone()
+        "theme.live" => s.theme.live.clone()
+        "theme.bad" => s.theme.bad.clone()
+        "theme.need" => s.theme.need.clone()
+        "theme.hit" => s.theme.hit.clone()
+        _ => if name.starts_with("keys.") { s.keys.lookup(name[5..name.len()].clone()) ?? "" } else { "" }
+    }
+}
+
+/// The line of Lua that gives the setting called `name` this value, where empty means the default. Only
+/// a known name gets through, and the value cannot be anything but a value.
+pub fn line_for(name: str, value: str) -> str fails { Refused } {
+    let .Some(knob) = knobs().find({ k => k.name == name }) else {
+        fail Refused { message: "There is no setting called ${clip(name, 60)}. show_settings lists them all" }
+    }
+    // The number and the yes-or-no settings are written bare, everything else in quotes.
+    if name == "slots" || name.starts_with("notify.") {
+        let word = if value.is_empty() { knob.default.clone() } else { value.clone() }
+        let number: Option<u64> = try std.num.parse_u64(word)
+        let fits = if name == "slots" { number is .Some(_) } else { word == "true" || word == "false" }
+        if !fits { fail Refused { message: "vitals.$name takes ${if name == "slots" { "a whole number" } else { "true or false" }}" } }
+        return "vitals.$name = $word"
+    }
+    for i in 0..value.len() {
+        if value.byte(i) < 32 { fail Refused { message: "A value must be one line of plain text" } }
+    }
+    "vitals.$name = \"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}
