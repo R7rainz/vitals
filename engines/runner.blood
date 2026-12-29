@@ -12,12 +12,16 @@ pub fn run_turn() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.
         emit(vitals.core.Event { kind: "error", ok: false, text: "The account list (accounts.json) cannot be read. Fix or delete it." })
         return 0
     }
+    let done = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move done)
     for id in turn.accounts {
         let account = known.find({ a => a.id == id }) ?? continue
         emit(vitals.core.Event {
             kind: "status", text: "Starting with ${label_of(account)}", account: account.id.clone(),
         })
-        match run_engine(turn, account) {
+        let attempt = with_progress(turn, account.id, std.sync.Shared.with_mutex(done, { d => d.clone() }))
+        let ending = provide { Overhear(done) } { run_engine(attempt, account) }
+        match ending {
             .Done => {
                 emit(vitals.core.Event.of("done", "Finished"))
                 return 0
@@ -38,6 +42,46 @@ pub fn run_turn() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.
         text: "No account can answer right now. Log in again, or wait for a limit to reset, then continue.",
     })
     0
+}
+
+/// Most lines handed over. The newest matter most.
+const MAX_NOTES: u64 = 300
+
+/// Everything an engine does passes through stdout as events, so listening there needs no help from any engine.
+priv layer Overhear(done: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } {
+        let line = std.bytes.to_str(bytes) ?? ""
+        let e = vitals.core.Event.from_line(line) ?? vitals.core.Event.of("", "")
+        let note = note_of(e)
+        if !note.is_empty() { std.sync.Shared.with_mutex(done, { mut d => d.push(note.clone()) }) }
+        std.sys.Stdio.write_out(bytes)?
+    }
+    ..
+}
+
+/// One line about a finished piece of work, or empty for events that are not work.
+priv fn note_of(e: vitals.core.Event) -> str {
+    match e.kind {
+        "tool" => "Step: ${e.text} ${clip(e.detail, 300)}"
+        "result" => "${if e.ok { "It worked" } else { "It failed" }}: ${clip(e.detail, 300)}"
+        "say" => "Said: ${clip(e.text, 600)}"
+        _ => ""
+    }
+}
+
+/// The turn as the next account should see it, so it does not repeat what another one just did.
+priv fn with_progress(turn: Turn, account: str, done: Vec<str>) -> Turn {
+    let next = turn.clone()
+    if done.is_empty() { return next }
+    let from = if done.len() > MAX_NOTES { done.len() - MAX_NOTES } else { 0 }
+    let steps = "Done just now for this request, by another account:\n${std.text.join(done.slice(from, done.len()), "\n")}"
+    if !turn.session.is_empty() && turn.session_account == account {
+        // It continues its own conversation, and engines do not read `handoff` then.
+        next.prompt = "$steps\n\nDo not repeat finished steps. The request:\n${turn.prompt}"
+    } else {
+        next.handoff = "${turn.handoff}\n$steps"
+    }
+    next
 }
 
 priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
