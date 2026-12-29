@@ -1,0 +1,47 @@
+namespace vitals.accounts
+
+const NOW: u64 = 1_800_000_000
+
+priv fn down(reason: str, until: u64) -> Health {
+    let h = Health { id: "a" }
+    h.apply(vitals.core.Event { kind: "account", detail: "{\"reason\":\"$reason\",\"until\":$until}" }, NOW)
+    h
+}
+
+priv fn used(id: str, share: f64, resets: u64) -> Health {
+    let h = Health { id: id.clone() }
+    h.apply(vitals.core.Event { kind: "limit", detail: "{\"used\":$share,\"resets\":$resets}" }, NOW)
+    h
+}
+
+test "a failed login stays down, a limit ends at its reset, an error ends soon" {
+    assert down("login", 0).is_down(NOW + 1_000_000_000)
+    assert down("login", NOW + 5).is_down(NOW + 1_000_000_000)
+
+    assert down("limit", NOW + 300).is_down(NOW + 299)
+    assert !down("limit", NOW + 300).is_down(NOW + 300)
+    // Nobody said when, or the time given is already over.
+    assert down("limit", 0).is_down(NOW + 899)
+    assert !down("limit", 0).is_down(NOW + 900)
+    assert down("limit", NOW - 5).is_down(NOW + 899)
+
+    assert down("error", 0).is_down(NOW + 59)
+    assert !down("error", 0).is_down(NOW + 60)
+}
+
+test "a nearly full account goes behind the others but is still used" {
+    let accounts: Vec<Account> = [Account { id: id.clone(), kind: "test" } for id in ["a", "b", "c"]]
+    assert ready_order(accounts, [used("a", 0.98, NOW + 50)], NOW) == ["b", "c", "a"]
+    assert ready_order(accounts, [used("a", 0.97, NOW + 50)], NOW) == ["a", "b", "c"]
+    // Its window started over, so the old number says nothing.
+    assert ready_order(accounts, [used("a", 0.98, NOW + 50)], NOW + 50) == ["a", "b", "c"]
+    assert ready_order(accounts, [down("login", 0), used("b", 1.0, 0)], NOW) == ["c", "b"]
+    accounts[2].enabled = false
+    assert ready_order(accounts, [], NOW) == ["a", "b"]
+}
+
+test "an unreadable detail never makes an account look fine" {
+    let h = Health { id: "a" }
+    h.apply(vitals.core.Event { kind: "account", detail: "{oops" }, NOW)
+    assert h.is_down(NOW)
+}

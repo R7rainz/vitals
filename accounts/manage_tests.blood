@@ -1,0 +1,119 @@
+namespace vitals.accounts
+
+const KEY: str = "sk-test-1234567890"
+
+priv fn api_account(id: str, secret: str) -> NewAccount {
+    NewAccount { id: id.clone(), kind: "api", label: "Mine", model: "some-model", secret: secret.clone() }
+}
+
+priv fn ids(all: Vec<AccountView>) -> str { std.text.join([a.id.clone() for a in all], " ") }
+
+/// The sentence `put` refuses with, or empty when it accepts.
+priv fn refusal(home: str, ask: NewAccount) -> str needs { std.sys.Fs } {
+    try {
+        put(home, ask)?
+        ""
+    } catch {
+        Refused { message } => message.clone()
+        _ => "other failure"
+    }
+}
+
+test "accounts keep their order, and a key is private and never shown" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        put(home, api_account("work", KEY))?
+        put(home, NewAccount { id: "second", kind: "claude", config_dir: "/tmp/second" })?
+        // The default login was there before anything was saved, so it stays first.
+        assert ids(list(home, 0)?) == "claude work second"
+        reorder(home, ["second", "work", "claude"])?
+        assert ids(list(home, 0)?) == "second work claude"
+
+        assert read_secret(home, "work") == .Some(KEY)
+        assert std.sys.Fs.stat("$home/secrets")?.mode & 511 == 448
+        assert std.sys.Fs.stat("$home/secrets/work")?.mode & 511 == 384
+        assert !std.sys.Fs.read_text("$home/accounts.json")?.contains(KEY)
+        assert !std.json.encode(list(home, 0)?).contains(KEY)
+
+        remove(home, "work")?
+        assert ids(list(home, 0)?) == "second claude"
+        assert !std.sys.Fs.exists("$home/secrets/work")?
+    }
+}
+
+test "an order that misses, repeats or invents an account changes nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        put(home, api_account("work", KEY))?
+        for bad in ["work", "work work", "work ghost", "work claude claude"] {
+            let done: Option<()> = try reorder(home, bad.split(" "))
+            assert done is .None
+        }
+        assert ids(list(home, 0)?) == "claude work"
+    }
+}
+
+test "what cannot work or is not safe is refused with a sentence" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert refusal(home, api_account("../key", KEY)).contains("a to z")
+        assert refusal(home, api_account("a", "")).contains("Enter the key")
+        assert refusal(home, api_account("a", "two\nlines")).contains("character")
+        assert refusal(home, NewAccount { model: "", ..api_account("a", KEY) }).contains("model")
+        assert refusal(home, NewAccount { api: "other", ..api_account("a", KEY) }).contains("anthropic or openai")
+        assert refusal(home, NewAccount { base_url: "http://example.com", ..api_account("a", KEY) }).contains("https://")
+        assert refusal(home, NewAccount { id: "a", kind: "claude", config_dir: "~/x" }).contains("full path")
+        assert refusal(home, NewAccount { id: "a", kind: "magic" }).contains("kind")
+        assert !std.sys.Fs.exists("$home/accounts.json")?
+    }
+}
+
+test "a saved key is not sent to a new address" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        put(home, api_account("a", KEY))?
+        assert refusal(home, NewAccount { label: "New name", ..api_account("a", "") }) == ""
+        assert refusal(home, NewAccount { base_url: "https://evil.example", ..api_account("a", "") }).contains("enter the key again")
+        assert refusal(home, NewAccount { api: "openai", ..api_account("a", "") }).contains("enter the key again")
+        assert read_secret(home, "a") == .Some(KEY)
+    }
+}
+
+test "saving an account again brings it back after a failed login" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        put(home, api_account("a", KEY))?
+        note(home, vitals.core.Event { kind: "account", account: "a", detail: r#"{"reason":"login","until":0}"# }, 100)?
+        assert ready(home, 9_999_999)? == ["claude"]
+        assert list(home, 9_999_999)?[1].state == "login"
+        put(home, api_account("a", ""))?
+        assert ready(home, 200)? == ["claude", "a"]
+    }
+}
+
+priv fn base(url: str, api: str) -> Option<str> {
+    let a = Account { id: "a", kind: "api", base_url: url.clone(), api: api.clone() }
+    a.base()
+}
+
+test "only https, or this machine, may receive a key" {
+    assert base("", "") == .Some("https://api.anthropic.com")
+    assert base("", "openai") == .Some("https://api.openai.com/v1")
+    assert base("https://example.com/v1/", "openai") == .Some("https://example.com/v1")
+    assert base("http://127.0.0.1:8080", "") == .Some("http://127.0.0.1:8080")
+    assert base("http://localhost:1/v1", "") == .Some("http://localhost:1/v1")
+    for bad in [
+        "http://example.com", "http://localhost.evil.example", "http://127.0.0.1@evil.example", "https://me:pw@example.com",
+        "file:///etc/passwd", "ftp://example.com", "example.com", "https://example.com/?x=", "https://example.com/#x",
+    ] { assert base(bad, "") is .None }
+}

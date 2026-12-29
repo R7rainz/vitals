@@ -1,0 +1,168 @@
+/// What the daemon calls: list, save, remove and reorder accounts, note what happened to them, and ask which
+/// are ready. Every change holds one lock, because requests and running turns arrive on different threads.
+namespace vitals.accounts
+
+/// A change that was not made, in a sentence for the person.
+@derive(std.Show)
+pub struct Refused { pub message: str }
+
+/// The body of `POST /api/accounts`. Naming an existing id changes that account.
+@derive(std.Json)
+pub struct NewAccount {
+    pub id: str
+    pub kind: str
+    pub label: str = ""
+    pub enabled: bool = true
+    pub config_dir: str = ""
+    pub api: str = ""
+    pub base_url: str = ""
+    pub model: str = ""
+    /// Only ever sent in. Empty keeps the saved one.
+    pub secret: str = ""
+}
+
+/// One line of `GET /api/accounts`.
+@derive(std.Json)
+pub struct AccountView {
+    pub id: str
+    pub kind: str
+    pub label: str
+    pub enabled: bool
+    /// `ready`, `off`, or why it is down: `login`, `limit`, `error`.
+    pub state: str
+    pub used: f64
+    /// Unix seconds when it is ready again, or when its limit starts over. 0 when unknown.
+    pub resets: u64
+    pub api: str
+    pub base_url: str
+    pub model: str
+    pub config_dir: str
+}
+
+/// Every account in priority order. `now` is Unix seconds, here and below.
+pub fn list(home: str, now: u64) -> Vec<AccountView> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let health = load_health(home)
+    [view_of(a, health_of(health, a.id), now) for a in load(home)?]
+}
+
+priv fn view_of(a: Account, h: Health, now: u64) -> AccountView {
+    let down = h.is_down(now)
+    AccountView {
+        id: a.id.clone(), kind: a.kind.clone(), label: a.label.clone(), enabled: a.enabled,
+        state: if !a.enabled { "off" } else if down { h.down.clone() } else { "ready" },
+        used: if h.resets > now { h.used } else { 0.0 },
+        resets: if down { h.until } else if h.resets > now { h.resets } else { 0 },
+        api: a.api.clone(), base_url: a.base_url.clone(), model: a.model.clone(), config_dir: a.config_dir.clone(),
+    }
+}
+
+/// Ids to try for a turn, best first. Empty when nobody can answer.
+pub fn ready(home: str, now: u64) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    ready_order(load(home)?, load_health(home), now)
+}
+
+/// Remembers what an `account` or `limit` event says. Safe to call with every event.
+pub fn note(home: str, e: vitals.core.Event, now: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (e.kind != "account" && e.kind != "limit") || e.account.is_empty() { return }
+    std.sys.Fs.with_lock("$home/accounts.lock", .Exclusive) {
+        let all = load_health(home)
+        let h = health_of(all, e.account)
+        h.apply(e, now)
+        all.retain({ x => x.id != e.account })
+        all.push(move h)
+        save_health(home, all)?
+    }?
+}
+
+/// Adds an account at the end, or changes the one with this id. Either way it counts as working again,
+/// because saving it is how a person says the login or key was fixed.
+pub fn put(home: str, ask: NewAccount) needs { std.sys.Fs }
+    fails { Refused, std.sys.IoError, std.Malformed, std.json.Bad }
+{
+    check(ask)?
+    std.sys.Fs.with_lock("$home/accounts.lock", .Exclusive) {
+        let all = load(home)?
+        let at = all.find_index({ a => a.id == ask.id })
+        let fresh = account_of(ask)
+        if ask.kind == "api" {
+            if ask.secret.is_empty() {
+                if read_secret(home, ask.id) is .None { fail Refused { message: "Enter the key for this account" } }
+                // Otherwise a changed address could be used to collect the saved key.
+                if at is .Some(i) && (all[i].base() != fresh.base() || all[i].api != fresh.api) {
+                    fail Refused { message: "The address changed, so enter the key again" }
+                }
+            } else {
+                write_secret(home, ask.id, ask.secret)?
+            }
+        }
+        if at is .Some(i) { all[i] = move fresh } else { all.push(move fresh) }
+        save(home, all)?
+        forget(home, ask.id)?
+    }?
+}
+
+pub fn remove(home: str, id: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.with_lock("$home/accounts.lock", .Exclusive) {
+        let all = load(home)?
+        let before = all.len()
+        all.retain({ a => a.id != id })
+        if all.len() == before { fail Refused { message: "There is no such account" } }
+        remove_secret(home, id)?
+        save(home, all)?
+        forget(home, id)?
+    }?
+}
+
+/// Puts the accounts in the order of `ids`, which must name each one exactly once.
+pub fn reorder(home: str, ids: Vec<str>) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.with_lock("$home/accounts.lock", .Exclusive) {
+        let all = load(home)?
+        let next: Vec<Account> = []
+        for id in ids {
+            if next.any({ a => a.id == id }) { break }
+            if all.find({ a => a.id == id }) is .Some(a) { next.push(a.clone()) }
+        }
+        if next.len() != all.len() || ids.len() != all.len() {
+            fail Refused { message: "The account list changed. Reload the page and order it again" }
+        }
+        save(home, next)?
+    }?
+}
+
+priv fn forget(home: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = load_health(home)
+    all.retain({ h => h.id != id })
+    save_health(home, all)?
+}
+
+priv fn account_of(ask: NewAccount) -> Account {
+    Account {
+        id: ask.id.clone(), kind: ask.kind.clone(), label: ask.label.clone(), enabled: ask.enabled,
+        config_dir: ask.config_dir.clone(), api: ask.api.clone(), base_url: ask.base_url.clone(), model: ask.model.clone(),
+    }
+}
+
+priv fn check(ask: NewAccount) fails { Refused } {
+    if !vitals.core.is_safe_id(ask.id) {
+        fail Refused { message: "An account id may only use a to z, 0 to 9 and -, up to 64 characters" }
+    }
+    match ask.kind {
+        "claude" => if !ask.config_dir.is_empty() && !ask.config_dir.starts_with("/") {
+            fail Refused { message: "The Claude Code folder must be a full path that starts with /" }
+        }
+        "api" => {
+            if ask.api != "" && ask.api != "anthropic" && ask.api != "openai" {
+                fail Refused { message: "The API must be anthropic or openai" }
+            }
+            if account_of(ask).base() is .None {
+                fail Refused { message: "The address must start with https://. Only this machine (localhost) may use http://" }
+            }
+            if ask.model.trim().is_empty() { fail Refused { message: "Name the model this account should use" } }
+            if !ask.secret.is_empty() && !is_sendable(ask.secret) {
+                fail Refused { message: "The key contains a space or a character that keys never have" }
+            }
+        }
+        "test" => {}
+        _ => fail Refused { message: "The account kind must be claude or api" }
+    }
+}

@@ -11,6 +11,9 @@ pub struct Account {
     pub enabled: bool = true
     /// Claude Code config folder. Empty means the default login.
     pub config_dir: str = ""
+    /// For `api`: `anthropic` (Messages API, also when empty) or `openai` (any chat completions server).
+    pub api: str = ""
+    /// For `api`. Empty means the provider's own address. For `openai` it includes the `/v1`.
     pub base_url: str = ""
     /// Used when a turn does not name a model.
     pub model: str = ""
@@ -23,4 +26,29 @@ pub fn load(home: str) -> Vec<Account> needs { std.sys.Fs } fails { std.sys.IoEr
         return [Account { id: "claude", kind: "claude", label: "Claude Code" }]
     }
     std.json.decode<Vec<Account>>(std.sys.Fs.read_text(path)?)?
+}
+
+priv fn save(home: str, all: Vec<Account>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("$home/accounts.json", std.json.encode(all))?
+}
+
+/// The address requests go to, without a trailing slash, or `.None` when a key must not be sent there:
+/// anything but https, except this machine itself.
+pub fn Account.base(a: Account) -> Option<str> {
+    let given = if !a.base_url.is_empty() {
+        a.base_url.clone()
+    } else if a.api == "openai" {
+        "https://api.openai.com/v1"
+    } else {
+        "https://api.anthropic.com"
+    }
+    let url = std.url.parse(given) ?? return .None
+    let local = url.scheme == "http" && (url.host == "127.0.0.1" || url.host == "localhost")
+    if url.scheme != "https" && !local { return .None }
+    // A name before the host (`http://localhost@evil.example`) is a trick, and `?` or `#` would swallow the path.
+    if !url.userinfo.is_empty() || url.text.contains("?") || url.text.contains("#") { return .None }
+    let end = url.text.len()
+    while end > 0 && url.text.byte(end - 1) == '/' { end -= 1 }
+    let kept: view str = url.text[0..end]
+    .Some(kept.to_owned())
 }
