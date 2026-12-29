@@ -27,6 +27,7 @@ pub struct Look {
     pub needs_you: str = "?"
     pub failed: str = "✕"
     pub stopped: str = "■"
+    pub cut_off: str = "↻"
     pub finished: str = "✓"
     pub cursor: str = "▌"
     pub keys: Keys = Keys {}
@@ -40,6 +41,9 @@ pub struct Keys {
     pub reply: u32 = 'r'
     pub stop: u32 = 's'
     pub delete: u32 = 'x'
+    /// Lets an agent that was cut off go on, or all of them.
+    pub go_on: u32 = 'o'
+    pub go_on_all: u32 = 'C'
     pub accounts: u32 = 'c'
     pub quit: u32 = 'q'
     pub help: u32 = '?'
@@ -80,15 +84,20 @@ pub fn Look.sign(l: Look, state: str) -> str {
         "needs_you" => l.needs_you.clone()
         "failed" => l.failed.clone()
         "stopped" => l.stopped.clone()
+        "cut_off" => l.cut_off.clone()
         _ => l.finished.clone()
     }
 }
+
+/// The state a person sees: cut off is not the same as stopped on purpose.
+pub fn state_of(a: vitals.core.Agent) -> str { if a.cut_off { "cut_off" } else { a.state.clone() } }
 
 pub fn ink_of(state: str) -> Ink {
     match state {
         "working" => .Live
         "failed" => .Bad
         "needs_you" => .Need
+        "cut_off" => .Mark
         _ => .Soft
     }
 }
@@ -156,7 +165,7 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
     (l, wrong)
 }
 
-fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.reply, k.stop, k.delete, k.accounts, k.quit, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again] }
+fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.reply, k.stop, k.delete, k.go_on, k.go_on_all, k.accounts, k.quit, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again] }
 
 fn Keys.set(mut k: Keys, name: str, code: u32) {
     match name {
@@ -165,6 +174,8 @@ fn Keys.set(mut k: Keys, name: str, code: u32) {
         "reply" => k.reply = code
         "stop" => k.stop = code
         "delete" => k.delete = code
+        "go_on" => k.go_on = code
+        "go_on_all" => k.go_on_all = code
         "accounts" => k.accounts = code
         "quit" => k.quit = code
         "help" => k.help = code

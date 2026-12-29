@@ -1,0 +1,38 @@
+/// Messages that were typed and not sent. They are kept in `drafts.json` in the Vitals home, so closing the app or a
+/// crash does not lose them. Only messages come here, never a key typed for an account.
+namespace vitals.tui
+
+/// Longest time a typed word is only in memory.
+const SAVE_EVERY: u64 = 1000
+
+pub fn load_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
+    std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/drafts.json") ?? "{}") ?? Map.new()
+}
+
+pub fn App.set_draft(mut a: App, id: str, text: str) {
+    if (a.drafts.get_cloned(id) ?? "") == text { return }
+    if text.is_empty() { let _ = a.drafts.remove(id) } else { a.drafts.insert(id.clone(), text.clone()) }
+    let _ = a.unsaved.insert(id.clone())
+}
+
+/// Writes changed drafts, once a second at most unless it is `last`.
+pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
+    if a.unsaved.is_empty() || !last && since(a.saved_at, a.now) < SAVE_EVERY { return }
+    a.saved_at = a.now
+    // Another window may have saved some too, so only those that changed here are replaced.
+    let all = load_drafts(home)
+    for id in a.unsaved.items_view() { if a.drafts.get_cloned(id) is .Some(text) { all.insert(id.clone(), text) } else { let _ = all.remove(id) } }
+    try {
+        let file = std.sys.AtomicFile.create("$home/drafts.json", 384)? // 0600: only the owner
+        match try file.write_all(std.bytes.of_str(std.json.encode(all))) {
+            .Ok(_) => std.sys.AtomicFile.commit_durable(move file, .Ordered)?
+            .Err(e) => {
+                std.sys.AtomicFile.abort(move file)
+                fail e
+            }
+        }
+        a.unsaved.clear()
+    } catch {
+        std.sys.IoError { kind, .. } => a.say("Unsent messages cannot be saved ($kind)", true)
+    }
+}

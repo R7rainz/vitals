@@ -183,6 +183,42 @@ class Tui(unittest.TestCase):
         shown = self.see(app, "step after the crash")
         self.assertEqual(shown.count("stepafterthecrash"), 1)
 
+    def test_an_unsent_message_survives_a_crash_of_the_app(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.new("Baker", "step")
+        self.see(app, "Finished")
+        app.keys("r", "half a thought")
+        time.sleep(1.5)
+        app.read(0.1)
+        os.kill(app.pid, signal.SIGKILL)
+        self.assertEqual(os.stat(f"{self.home}/data/drafts.json").st_mode & 0o777, 0o600)
+        again = self.open()
+        self.see(again, "Finished")
+        again.keys("r")
+        self.see(again, "half a thought")
+        again.keys(" more", ENTER)
+        self.see(again, "Sent to Baker")
+        again.keys("q")
+        self.assertEqual(again.end(), 0)
+        with open(f"{self.home}/data/drafts.json") as f:
+            self.assertEqual(json.load(f), {})
+
+    def test_work_cut_off_by_a_crash_goes_on(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Long", "slow " * 40)
+        self.see(app, "Working")
+        self.kill_daemon()
+        self.see(app, "Vitals is not running", 12)
+        app.keys("S")
+        self.see(app, "1 agent was cut off. Press C to continue it", 12)
+        self.assertTrue(self.agent(id)["cut_off"])
+        app.keys("C")
+        self.see(app, "Working")
+        self.assertFalse(self.agent(id)["cut_off"])
+        self.assertNotIn(squeeze("cut off. Press"), app.screen())
+
     def test_agents_keep_running_when_the_app_closes(self):
         app = self.open()
         self.see(app, "No agents yet")

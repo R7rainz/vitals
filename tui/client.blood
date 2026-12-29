@@ -22,6 +22,8 @@ pub enum Call {
     Prompt { id: str, text: str }
     Stop { id: str }
     Delete { id: str }
+    GoOn { id: str }
+    GoOnAll
     Settings
     Accounts
     SaveAccount { body: str }
@@ -143,6 +145,8 @@ priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, st
         .Prompt { id, text } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone() }))?
         .Stop { id } => vitals.tools.post(at, "/api/agents/$id/stop", "{}")?
         .Delete { id } => vitals.tools.delete(at, "/api/agents/$id")?
+        .GoOn { id } => vitals.tools.post(at, "/api/agents/$id/continue", "{}")?
+        .GoOnAll => vitals.tools.post(at, "/api/continue", "{}")?
         .Settings => vitals.tools.get(at, "/api/config")?
         .Accounts => vitals.tools.get(at, "/api/accounts")?
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?

@@ -30,7 +30,7 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
 }
 
 pub fn App.body_rows(a: App) -> u64 {
-    let used = 2 + (if a.asking() is .Some(_) { 1 } else { 0 }) + (if a.trouble().is_empty() { 0 } else { 1 })
+    let used = 2 + (if a.asking() is .Some(_) { 1 } else { 0 }) + (if a.trouble().is_empty() { 0 } else { 1 }) + (if a.cut_line().is_empty() { 0 } else { 1 })
     std.num.max<u64>(std.u64.saturating_sub(a.height, used), 1)
 }
 
@@ -52,6 +52,11 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
         if a.asking() is .Some(id) { a.draw_asking(mut v, t, id) }
         let trouble = a.trouble()
         if !trouble.is_empty() { a.line(mut v, t, a.width, false, [Piece { text: " $trouble", ink: .Bad }]) }
+        let cut = a.cut_line()
+        if !cut.is_empty() {
+            a.line(mut v, t, a.width, false, [Piece { text: " ${a.look.cut_off} $cut", ink: .Mark }])
+            v.on_click(Msg.Click { on: .Key { code: a.look.keys.go_on_all } })
+        }
         v.col(width: .Fill, height: wide(a.body_rows()), clip: true) { mut v => a.draw_body(mut v, t) }
         a.draw_bottom(mut v, t)
     }
@@ -88,6 +93,8 @@ priv fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if working > 0 { parts.push(Piece { text: "${a.look.working} $working working  ", ink: .Live }) }
     if queued > 0 { parts.push(Piece { text: "${a.look.queued} $queued waiting for a free slot  ", ink: .Soft }) }
     if failed > 0 { parts.push(Piece { text: "${a.look.failed} $failed failed  ", ink: .Bad }) }
+    let cut = a.cut_count()
+    if cut > 0 { parts.push(Piece { text: "${a.look.cut_off} $cut cut off  ", ink: .Mark }) }
     parts.push(Piece { text: plural(a.agents.len(), "agent"), ink: .Soft })
     a.line(mut v, t, a.width, false, parts)
 }
@@ -102,6 +109,14 @@ priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str) {
     let text = " ${a.look.needs_you} ${a.name_of(id)} asks: ${first_words(clean(a.agents[i].doing, false), a.width)}"
     a.line(mut v, t, a.width, false, [Piece { text: "${pad(text, std.u64.saturating_sub(a.width, key.str_width()))}$key", ink: .Need }])
     v.on_click(Msg.Click { on: .Asking })
+}
+
+/// Offers to let agents go on that a crash or a shutdown cut off. Empty when there are none, or Esc put it away.
+pub fn App.cut_line(a: App) -> str {
+    let n = a.cut_count()
+    if n == 0 || a.cut_seen || !(a.link is .Online) { return "" }
+    let (were, them) = if n == 1 { ("was", "it") } else { ("were", "them") }
+    "${plural(n, "agent")} $were cut off. Press ${key_name(a.look.keys.go_on_all)} to continue $them, Esc to hide this"
 }
 
 /// What is wrong with the connection, or nothing.
@@ -191,6 +206,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
     if reading { out.push(hint("Esc", terminal.KEY_ESCAPE, "back")) }
     if a.find(a.cursor) is .Some(i) {
         if reading { if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) } } else { out.push(hint("Enter", terminal.KEY_ENTER, "open")) }
+        if a.agents[i].cut_off { out.push(letter(k.go_on, "go on")) }
         out.push(letter(k.reply, if a.agents[i].state == "needs_you" { "answer" } else { "message" }))
         if a.agents[i].is_busy() { out.push(letter(k.stop, "stop")) } else { out.push(letter(k.delete, "delete")) }
     }

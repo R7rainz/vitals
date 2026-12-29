@@ -50,8 +50,13 @@ pub struct App {
     pub confirm: Option<Confirm> = .None
     pub note: str = ""
     pub note_is_bad: bool = false
-    /// Messages that were typed and not sent, by agent.
+    /// The line about agents that were cut off was put away.
+    pub cut_seen: bool = false
+    /// Messages that were typed and not sent, by agent. The one for a new agent has an empty name.
     pub drafts: Map<str, str> = Map.new()
+    /// Whose drafts changed since they were last written to the disk, and when that was.
+    pub unsaved: Set<str> = []
+    pub saved_at: u64 = 0
     pub calls: Vec<Call> = []
     pub now: u64 = 0
     pub width: u64 = 80
@@ -63,6 +68,16 @@ pub const WIDE: u64 = 120
 
 @derive(std.Json)
 struct Overview { agents: Vec<vitals.core.Agent>, slots: u64 = 0 }
+
+@derive(std.Json)
+struct Deleted { kept: str = "" }
+
+/// How many agents were cut off and have not gone on.
+pub fn App.cut_count(a: App) -> u64 {
+    let n: u64 = 0
+    for x in a.agents { if x.cut_off { n += 1 } }
+    n
+}
 
 pub fn App.is_wide(a: App) -> bool { a.width >= WIDE }
 
@@ -162,6 +177,7 @@ priv fn App.start_from(mut a: App, state: str) {
     a.set_link(.Online)
     a.agents = now.agents.clone()
     a.slots = now.slots
+    a.cut_seen = false
     a.list_changed(before)
     a.calls.push(.Settings)
     a.reader.waiting = .None
@@ -204,7 +220,7 @@ priv fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
 priv fn App.forget(mut a: App, id: str) {
     let before = a.row_at()
     if a.find(id) is .Some(i) { let _ = try a.agents.remove(i) }
-    let _ = a.drafts.remove(id)
+    a.set_draft(id, "")
     let _ = a.places.remove(id)
     a.list_changed(before)
 }
@@ -324,22 +340,29 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Create => {
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
             a.form = .None
-            let _ = a.drafts.remove("")
+            a.set_draft("", "")
             let _ = a.put(new)
             a.list_changed(a.row_at())
             a.go(new.id)
         }
         .Prompt { id, .. } => {
-            let _ = a.drafts.remove(id)
+            a.set_draft(id, "")
             a.form = .None
             a.say("Sent to ${a.name_of(id)}", false)
             if a.update(text) { a.list_changed(a.row_at()) }
         }
         .Stop { id } => a.say("${a.name_of(id)} is being stopped", false)
         .Delete { id } => {
-            a.say("${a.name_of(id)} is deleted", false)
+            let kept = (std.json.decode<Deleted>(text) ?? Deleted {}).kept
+            // The path comes first, so a small window does not cut it off.
+            a.say(if kept.is_empty() { "${a.name_of(id)} is deleted" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
             a.forget(id)
         }
+        .GoOn { id } => {
+            a.say("${a.name_of(id)} goes on", false)
+            if a.update(text) { a.list_changed(a.row_at()) }
+        }
+        .GoOnAll => a.say("All that were cut off go on", false)
         .Settings => {
             a.dress(text)
         }

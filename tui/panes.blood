@@ -41,12 +41,12 @@ fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
         let x = a.agents[a.rows[r].at]
         let here = x.id == a.cursor
         let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-        let ink = ink_of(x.state)
+        let ink = ink_of(state_of(x))
         let branch = if a.rows[r].depth == 0 { "" } else { "${std.text.repeat("  ", a.rows[r].depth - 1)}└ " }
         let parts: Vec<Piece> = [
             Piece { text: if here { a.look.cursor.clone() } else { " " }, ink: .Mark }
             Piece { text: if r < 9 { "${r + 1} " } else { "  " }, ink: .Soft }
-            Piece { text: "${a.look.sign(x.state)} ${pad(word, WORD - 1)}", ink }
+            Piece { text: "${a.look.sign(state_of(x))} ${pad(word, WORD - 1)}", ink }
             Piece { text: " " }
             Piece { text: branch.clone(), ink: .Soft }
             Piece { text: pad(clean(x.name, false), std.u64.saturating_sub(c.name, branch.str_width())), ink: if here || x.state == "needs_you" { .Strong } else { .Text } }
@@ -66,12 +66,12 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
     let time = time_of(x, a.now)
     let name = a.name_of(x.id)
-    let state = " ${a.look.sign(x.state)} $word "
+    let state = " ${a.look.sign(state_of(x))} $word "
     let room = std.u64.saturating_sub(width, state.str_width() + time.str_width() + 3)
     let title = ui.tokens.fit(name, room, .Right)
     let rest = std.u64.saturating_sub(room, title.str_width() + 2)
     a.line(mut v, t, width, false, [
-        Piece { text: state, ink: ink_of(x.state) }
+        Piece { text: state, ink: ink_of(state_of(x)) }
         Piece { text: " $title", ink: .Strong }
         Piece { text: "  ${pad(doing, rest)} ", ink: .Soft }
         Piece { text: time, ink: .Soft }

@@ -129,8 +129,10 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         why = s.end_turn(e.ts)
         if e.kind == "done" { text = if s.asks { "Waits for your answer" } else { "Finished" } }
     }
+    // The changed files, or what the check printed.
+    let output = if e.kind is "changed" | "check" { clean(e.detail, true) } else { "" }
     if e.kind == "copy" { text = "Works in its own copy of the project, on branch $text" }
-    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why })
+    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output })
 }
 
 /// What the turn took and used, as words. Steps that never got a result will not get one any more.
@@ -252,7 +254,7 @@ pub fn Story.has(s: Story, at: u64, query: str) -> (bool, bool) {
     let i = s.items[at]
     if i.kind is .Fold { return (false, false) }
     let shown = !places_of(i.text, query).is_empty()
-    let inside = i.kind is .Step && (!places_of(i.why, query).is_empty() || !places_of(i.input, query).is_empty() || !places_of(i.output, query).is_empty())
+    let inside = i.kind is .Step | .Note | .Warning && (!places_of(i.why, query).is_empty() || !places_of(i.input, query).is_empty() || !places_of(i.output, query).is_empty())
     (shown, inside)
 }
 

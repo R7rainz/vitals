@@ -170,3 +170,41 @@ test "settings changed while the app is open count at once, and removed ones go 
     let _ = app.on_msg(frame("config", "{}"))
     assert app.on_key('q', 0) is .Quit && app.look.text == Look {}.text
 }
+
+test "agents that were cut off are offered to go on, one or all, and look different from stopped ones" {
+    let app = App {}
+    app.fit(80, 24, 10_000)
+    let cut = [vitals.core.Agent { cut_off: true, ..some_agent("a", "stopped") }, vitals.core.Agent { cut_off: true, ..some_agent("b", "stopped") }, some_agent("c", "stopped")]
+    let _ = app.on_msg(online(cut.to_vec()))
+    app.calls.clear()
+    let text = picture(mut app, 80, false)
+    assert text.contains("2 agents were cut off. Press C to continue them") && text.contains("Cut off") && text.contains("Stopped")
+    app.go("c")
+    press(mut app, "o")
+    assert app.calls.is_empty() && app.note.contains("was not cut off")
+    app.go("a")
+    press(mut app, "oC")
+    assert app.calls == [Call.GoOn { id: "a" }, Call.GoOnAll]
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert !picture(mut app, 80, false).contains("Press C")
+}
+
+test "every key typed into a message is a draft at once, a key for an account never is" {
+    let app = ready(80)
+    press(mut app, "nBuild it")
+    assert app.drafts.get_cloned("") == .Some("Build it") && app.unsaved.contains("")
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    app.unsaved.clear()
+    app.accounts = .Some([])
+    press(mut app, "n")
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    press(mut app, "secret")
+    assert app.form is .Some(f) && f.value("label") == "secret"
+    assert app.unsaved.is_empty() && app.drafts.len() == 1
+}
+
+test "a folder that was kept is named after deleting" {
+    let app = ready(80)
+    let _ = app.on_msg(.Answer { call: .Delete { id: "c" }, text: "{\"kept\":\"/Users/me/.vitals/worktrees/c\"}" })
+    assert app.note.starts_with("Kept ~/.vitals/worktrees/c")
+}

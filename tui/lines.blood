@@ -42,8 +42,11 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64, now: u64) -> Vec<L
             out.push(Line { pieces: [Piece { text: " ${look.needs_you} It asks you ", ink: .Need }] })
             out.append_move(formatted(item.text, width, 2))
         }
-        .Note => wrap([Piece { text: item.text.clone(), ink: .Soft }], width, 2, 2, mut out)
-        .Warning => wrap([Piece { text: item.text.clone(), ink: .Bad }], width, 2, 2, mut out)
+        .Note | .Warning => {
+            let sign = if item.output.is_empty() { "" } else if item.open { "▾ " } else { "▸ " }
+            wrap([Piece { text: "$sign${item.text}", ink: if item.kind is .Note { .Soft } else { .Bad } }], width, 2, 2, mut out)
+            if item.open { plain(item.output, .Text, width, 6, mut out) }
+        }
         .Ended | .Failed => {
             let bad = item.kind is .Failed
             let text = if bad { "Failed: ${item.text}" } else { item.text.clone() }
