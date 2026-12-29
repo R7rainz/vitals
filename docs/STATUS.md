@@ -20,3 +20,28 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Web reading, browser | works. Small models may still skip a row when they filter by eye | unit tests, `tests/real_claude.py skill`: right in 3 of 4 runs with rows, the 4th skipped one of 8 |
 | Prompt check, suggestions, Lua settings | works | unit tests, `tests/daemon_test.py` |
 | Mac notifications | sent. Nobody has yet confirmed seeing the banner | unit tests |
+
+## Next, in this order
+
+Written at the end of 2026-12-29. Numbers like R5 are from `tests/review/REPORT.md` on the review branch.
+
+1. **Finish the pull request from `terminal-app-and-settings`:** the terminal app, settings by asking an agent, the installer, the
+   contribution rules and the test workflow. Before it can be opened: run `blood test` on it, run `tests/tui_test.py` with
+   nothing else on port 7805 (4 of its 12 tests failed while another Vitals used that port, not checked again since), and
+   see the workflow pass on GitHub. It has never run. Then require it for `main`.
+2. **Words that get lost.** When Vitals closes, waiting messages must stay messages and not become turns (R5). A new prompt
+   after a cut must also carry the messages left unread (R6). A stop somebody asked for drops messages from other agents (R11).
+   After a normal close, a lead hears only from helpers that really finished (R12).
+3. **Two engines in one folder.** Once its stdin has closed, the runner must wait for its watch, start no other account, and
+   stop what is left until nothing is (R7).
+4. **Checks that are skipped in silence.** Git ended by a signal gives an empty message, which counts as "no problem" (R9).
+5. **Full disk** (R14), and **projects with thousands of tracked but ignored files** (R15).
+6. **Copies kept by an undo:** folder 0700, removed after 30 days. Check that older undos still work after `git gc`.
+7. **Stop is slow** when Git hangs or when the agent waits for a slot (R16).
+8. **The key:** a provider's key can show in the live stream (finding 25), and the app sends its own key to whatever listens on
+   the port (finding 22).
+9. **In the app:** undo, which asks first when the daemon answers 428. Then start a review, set the check, split view, and
+   memory and CPU with 0, 12 and 50 agents.
+10. A second attack on the undo changes, the whole product on a quiet computer, a licence, then the first release.
+
+Known limit for now: a command that detaches itself completely survives Stop (finding 17).
