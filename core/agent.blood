@@ -14,7 +14,10 @@ pub struct Agent {
     pub state: str = "idle"
     /// What it is doing right now, as one plain sentence.
     pub doing: str = ""
+    /// The model the person picked. Empty means the account decides.
     pub model: str = ""
+    /// The model the last turn really used.
+    pub ran_on: str = ""
     pub effort: str = ""
     /// Whether it gets its own Git worktree, so it cannot collide with other agents.
     pub own_copy: bool = false
@@ -24,6 +27,8 @@ pub struct Agent {
     pub asked_by: str = ""
     /// How many of its turns were already reported to its parent.
     pub reported: u64 = 0
+    /// Turns in a row that agents asked for, with no word from the person.
+    pub unattended: u64 = 0
     pub account: str = ""
     /// The engine's own conversation id. Only valid on `session_account`.
     pub session: str = ""
@@ -51,12 +56,14 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     a.updated = e.ts
     if e.is_saved() { a.last_seq = e.seq }
     if !e.account.is_empty() { a.account = e.account.clone() }
-    if !e.model.is_empty() { a.model = e.model.clone() }
+    if !e.model.is_empty() { a.ran_on = e.model.clone() }
     match e.kind {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
-            a.asked_by = e.why.clone()
+            // An answer to a question continues the asker's work, so the asker still hears the result.
+            if a.state != "needs_you" || a.asked_by.is_empty() { a.asked_by = e.why.clone() }
+            a.unattended = if e.why == "you" { 0 } else { a.unattended + 1 }
             a.state = "queued"
             a.doing = "Waiting for a free slot"
         }

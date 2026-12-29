@@ -34,6 +34,7 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys
         let next: Option<Job> = .Some(move first)
         while next is .Some(job) {
             run_job(job, port)
+            if vitals.core.Hub.find(job.agent) is .Some(a) && a.state == "stopped" { Queue.forget(job.agent) }
             next = Queue.finish(job.agent)
             if !(next is .Some(_)) { report_to_lead(job.agent) }
             // It was shown as a message while it waited. Now it starts a turn of its own.
@@ -44,10 +45,11 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys
     }
 }
 
-priv fn run_job(job: Job, port: u64) needs { vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
     if vitals.core.Hub.take_stop(agent.id) { return tell(agent.id, "stopped", "Stopped before it started") }
+    if Queue.is_closed() { return tell(agent.id, "stopped", "Vitals closed before this started. Send it again.") }
     if agent.own_copy && agent.branch.is_empty() {
         let (dir, branch) = make_copy(vitals.core.Hub.home(), agent) catch {
             CopyError { message } => return tell(agent.id, "error", message)
@@ -125,7 +127,7 @@ pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, http.SseH
 /// The conversation so far in a few lines, for an account that has not seen it.
 priv fn handoff_for(agent: vitals.core.Agent) -> str needs { std.sys.Fs, vitals.core.Hub } {
     let lines: Vec<str> = []
-    let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 60) ?? []
+    let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 0, 60) ?? []
     for e in events {
         match e.kind {
             "user" => lines.push("Person: ${vitals.engines.clip(e.text, 600)}")

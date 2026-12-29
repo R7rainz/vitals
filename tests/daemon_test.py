@@ -136,6 +136,59 @@ class Daemon(unittest.TestCase):
         for part in ("Test answer", "failed: The test asked for a failure", "slow step"):
             self.assertIn(part, report[0]["text"])
 
+    def test_stopping_a_lead_stops_its_helpers_and_it_stays_stopped(self):
+        for lead_prompt, state in (("step", "idle"), ("slow slow slow slow slow slow", "working")):
+            lead = self.new(lead_prompt)
+            self.wait(lead, state)
+            helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow slow slow", "parent": lead})[1]["id"]
+            self.wait(helper, "working")
+            self.call("POST", f"/api/agents/{lead}/stop")
+            self.wait(helper, "stopped", seconds=4)
+            self.wait(lead, "stopped", seconds=4)
+            time.sleep(1)
+            self.assertEqual((self.agent(lead)["state"], self.agent(lead)["turns"]), ("stopped", 1))
+
+    def test_agents_cannot_keep_each_other_going_forever(self):
+        id, other = self.new("step"), self.new("step")
+        self.wait(id, "idle")
+        for n in range(25):
+            self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": "step", "from": other})[0], 200)
+            self.wait(id, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": "step", "from": other})[0], 409)
+        self.assertIn("25 turns", self.wait(id, "needs_you")["doing"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual(self.wait(id, "idle")["unattended"], 0)
+
+    def test_a_lead_hears_from_a_helper_after_the_person_answered_it(self):
+        lead = self.new("step")
+        self.wait(lead, "idle")
+        helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow", "parent": lead})[1]["id"]
+        self.wait(helper, "working")
+        self.call("POST", f"/api/agents/{helper}/need", {"text": "Which one?"})
+        time.sleep(3)
+        self.assertEqual((self.agent(helper)["state"], self.agent(lead)["turns"]), ("needs_you", 1))
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
+        end = time.time() + 5
+        while self.agent(lead)["turns"] < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.agent(lead)["turns"], 2)
+
+    def test_an_early_answer_counts_once_and_stop_works_while_asking(self):
+        id = self.new("slow slow slow")
+        self.wait(id, "working")
+        self.call("POST", f"/api/agents/{id}/need", {"text": "Which one?"})
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 409)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow"})
+        self.assertEqual(self.agent(id)["turns"], 1)
+        end = time.time() + 6
+        while self.agent(id)["turns"] < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.wait(id, "working")
+        self.assertEqual(self.agent(id)["turns"], 2)
+        self.call("POST", f"/api/agents/{id}/need", {"text": "And now?"})
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped", seconds=3)
+
     def test_an_agent_with_its_own_copy_works_on_a_branch(self):
         repo = tempfile.mkdtemp(prefix="vitals-repo-")
         git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -181,6 +234,21 @@ class Daemon(unittest.TestCase):
         self.start()
         self.assertEqual(self.agent(cut)["state"], "stopped")
         self.assertIn("say", self.kinds(done))
+
+    def test_a_waiting_message_is_never_lost_silently(self):
+        for how, words in ((signal.SIGKILL, "had not read this yet"), (signal.SIGTERM, "closed before this started")):
+            id = self.new("slow slow slow slow slow slow slow slow")
+            self.wait(id, "working")
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow slow remember the milk"})
+            self.proc.send_signal(how)
+            began = time.time()
+            self.proc.wait(10)
+            self.assertLess(time.time() - began, 3)
+            self.start()
+            self.assertEqual(self.agent(id)["state"], "stopped")
+            events = self.call("GET", f"/api/agents/{id}/events")[1]
+            self.assertIn(words, events[-1]["text"])
+            self.assertIn("milk", events[-1]["text"] + events[-2]["text"])
 
     def test_a_second_daemon_on_the_same_data_refuses(self):
         r = subprocess.run([f"{ROOT}/vitals", "serve", "--port", "7802"], env={**os.environ, "VITALS_HOME": self.home},

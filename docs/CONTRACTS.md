@@ -13,8 +13,8 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
 | `think` | reasoning the model chose to show | `text` |
-| `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input |
-| `result` | the step ended | `tool`, `ok`, `detail` = output, cut to 4,000 characters |
+| `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
+| `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters |
 | `usage` | tokens and cost | token fields, `account`, `model` |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>}` |
 | `account` | an account failed and the next one takes over | `account` = the failed one, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>}` |
@@ -37,7 +37,7 @@ Status 0 means it printed `done` or `error` itself. Anything else, and the daemo
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
 | `handoff` | what happened so far. Used when the turn cannot continue `session` |
-| `model`, `effort` | empty means the account's default |
+| `model`, `effort` | what the person picked, empty means the account's default. An API-key account always uses its own `model`, because the pick may not exist there |
 | `home`, `port` | data folder and daemon port |
 
 ## An engine
@@ -68,11 +68,12 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` carries the updated Agent |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent |
+| `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?}` | Agent |
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
-| `POST /api/agents/{id}/stop` | | Agent |
+| `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
 | `DELETE /api/agents/{id}` | | `{}` |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
 | `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |

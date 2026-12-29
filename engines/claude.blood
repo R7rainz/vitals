@@ -85,13 +85,14 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
                 let input = block.get_view("input")
                 let raw = if input is .Some(x) { x.encode() } else { "" }
                 let (text, why) = describe(name, raw)
-                out.push(vitals.core.Event { kind: "tool", text, why, tool: name, detail: clip(raw, MAX_DETAIL) })
+                out.push(vitals.core.Event { kind: "tool", text, why, tool: name, detail: clip(raw, MAX_DETAIL), call: text_at(block, "id") })
             }
             "tool_result" => {
                 let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
                 let name = read.tools.get_cloned(text_at(block, "tool_use_id")) ?? ""
                 out.push(vitals.core.Event {
                     kind: "result", tool: name, ok: !bad, detail: clip(result_text(block), MAX_DETAIL),
+                    call: text_at(block, "tool_use_id"),
                 })
             }
             _ => {}

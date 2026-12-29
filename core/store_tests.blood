@@ -15,13 +15,36 @@ test "events come back in order, after a cursor, and a torn last line is skipped
         save_agent(home, Agent { id: "a1", name: "One", dir: "/" })?
         for i in 1..=5 { append_event(home, Event { kind: "say", agent: "a1", seq: i, text: "n$i" })? }
         tear(home)?
-        let got = read_events(home, "a1", 2, 100)?
+        let got = read_events(home, "a1", 2, 0, 100)?
         assert got.len() == 3
         assert got[0].text == "n3"
-        assert read_events(home, "a1", 0, 2)?[0].text == "n4"
+        assert read_events(home, "a1", 0, 0, 2)?[0].text == "n4"
         repair_events(home, "a1")?
         append_event(home, Event { kind: "say", agent: "a1", seq: 6, text: "after the crash" })?
-        assert read_events(home, "a1", 5, 9)?[0].text == "after the crash"
+        assert read_events(home, "a1", 5, 0, 9)?[0].text == "after the crash"
+    }
+}
+
+test "a history longer than one piece is read back whole, in pages, with no line lost at a border" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        save_agent(home, Agent { id: "a1", name: "One", dir: "/" })?
+        // Uneven lengths, one longer than a whole piece, so borders fall everywhere.
+        for i in 1..=300 {
+            let size = if i == 150 { 600_000 } else { (i * 37) % 5000 }
+            append_event(home, Event { kind: "say", agent: "a1", seq: i, text: "é".repeat(size) })?
+        }
+        let all = read_events(home, "a1", 0, 0, 1000)?
+        assert all.len() == 300
+        for i in 0..300 { assert all[i].seq == i + 1 }
+        let page = read_events(home, "a1", 0, 200, 60)?
+        assert page.len() == 60
+        assert page[0].seq == 140
+        assert page[59].seq == 199
+        assert read_events(home, "a1", 195, 200, 60)?.len() == 4
+        assert read_events(home, "a1", 300, 0, 60)?.is_empty()
     }
 }
 

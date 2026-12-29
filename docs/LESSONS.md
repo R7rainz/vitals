@@ -38,6 +38,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   finished only on a `done` event from its runner. Silence, a quiet process or an idle moment is never "finished".
 - **A worker sat idle for seven minutes because its first prompt never arrived.** We had waved away its "finished, 0 of 7"
   notice as noise. After starting a worker, check within a minute that it has made a tool call.
+- **Replacing the coordinator's plan emptied every worker's task list without a word.** All four had to ask whether it
+  was a stop. Change plans with small updates, never a full replacement while workers run, and say what changed and why.
 - **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
 
 ## This Mac
