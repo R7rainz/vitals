@@ -231,6 +231,19 @@ class Api(unittest.TestCase):
         self.assertEqual(self.wait(self.start(), "idle", "failed")["state"], "idle")
         self.assertEqual(len(Model.seen), 3)
 
+    def test_an_unreachable_server_is_left_for_the_next_account(self):
+        self.accounts("first", "second")
+        saved = json.load(open(f"{self.home}/accounts.json"))
+        saved[0]["base_url"] = "http://127.0.0.1:9"  # nothing listens there
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump(saved, f)
+        Model.script = {"second": [anthropic("Here")]}
+        id = self.start()
+        a = self.wait(id, "idle", "failed")
+        self.assertEqual((a["state"], a["account"]), ("idle", "second"))
+        self.assertEqual([json.loads(e["detail"])["reason"] for e in self.events(id) if e["kind"] == "account"], ["error"])
+        self.assertEqual(self.key_places(), [])
+
     def test_an_older_server_gets_a_simpler_request(self):
         self.accounts("first")
         Model.script = {"first": [error(400, "thinking: unknown field"), anthropic("Fine")]}

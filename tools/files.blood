@@ -73,13 +73,13 @@ priv fn locate(dir: str, path: str) -> str needs { std.sys.Fs } fails { Outside,
 }
 
 /// The text of the file at the already located `real`. It refuses a link put there in the meantime.
-priv fn text_of(real: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn file_text(real: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(real, MAX_FILE)?
     (try bytes.to_str()).ok()
 }
 
 priv fn read_file(ask: ReadInput, dir: str) -> ToolOutput needs { std.sys.Fs } fails { Outside, std.sys.IoError } {
-    let .Some(text) = text_of(locate(dir, ask.file_path)?)? else {
+    let .Some(text) = file_text(locate(dir, ask.file_path)?)? else {
         return ToolOutput.bad("${ask.file_path} is not a text file")
     }
     let lines = text.split("\n")
@@ -118,7 +118,7 @@ priv fn save_over(real: str, text: str) needs { std.sys.Fs } fails { std.sys.IoE
 
 priv fn edit_file(ask: EditInput, dir: str) -> ToolOutput needs { std.sys.Fs } fails { Outside, std.sys.IoError } {
     let real = locate(dir, ask.file_path)?
-    let .Some(text) = text_of(real)? else { return ToolOutput.bad("${ask.file_path} is not a text file") }
+    let .Some(text) = file_text(real)? else { return ToolOutput.bad("${ask.file_path} is not a text file") }
     if ask.old_string.is_empty() { return ToolOutput.bad("old_string is empty. Use write_file to create a file") }
     let at = text.find(ask.old_string) ?? {
         return ToolOutput.bad("old_string is not in ${ask.file_path}. Read the file and copy the text exactly")
