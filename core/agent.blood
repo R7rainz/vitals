@@ -29,7 +29,10 @@ pub struct Agent {
     pub reported: u64 = 0
     /// Turns in a row that agents asked for, with no word from the person.
     pub unattended: u64 = 0
-    /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, or empty when no file changed.
+    /// Whether its turn ended because Vitals or the computer did, so it can go on.
+    pub cut_off: bool = false
+    /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be
+    /// listed, or empty when no file changed.
     pub proof: str = ""
     pub account: str = ""
     /// The engine's own conversation id. Only valid on `session_account`.
@@ -63,14 +66,18 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
-            // An answer to a question continues the asker's work, so the asker still hears the result.
-            if a.state != "needs_you" || a.asked_by.is_empty() { a.asked_by = e.why.clone() }
+            // An answer to a question, or a push after a cut, continues the asker's work, so the asker still hears the result.
+            if (a.state != "needs_you" && !a.cut_off) || a.asked_by.is_empty() { a.asked_by = e.why.clone() }
             a.unattended = if e.why == "you" { 0 } else { a.unattended + 1 }
             a.state = "queued"
-            a.proof = ""
+            a.cut_off = false
+            // Work that failed its check stays so until something is changed and checked again.
+            if a.proof != "not_proved" { a.proof = "" }
             a.doing = "Waiting for a free slot"
         }
         "status" => {
+            // A question stays open while the turn that asked it goes on, also on another account.
+            if a.state == "needs_you" { return }
             a.state = "working"
             a.doing = e.text.clone()
         }
@@ -81,10 +88,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
         "result" => { if !e.ok { a.failed_steps += 1 } }
         "usage" => {
-            a.tokens_in += e.tokens_in
-            a.tokens_out += e.tokens_out
-            a.tokens_cached += e.tokens_cached
-            a.cost_micros += e.cost_micros
+            a.tokens_in = std.u64.saturating_add(a.tokens_in, e.tokens_in)
+            a.tokens_out = std.u64.saturating_add(a.tokens_out, e.tokens_out)
+            a.tokens_cached = std.u64.saturating_add(a.tokens_cached, e.tokens_cached)
+            a.cost_micros = std.u64.saturating_add(a.cost_micros, e.cost_micros)
         }
         "session" => {
             a.session = e.detail.clone()
@@ -94,11 +101,14 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.dir = e.detail.clone()
             a.branch = e.text.clone()
         }
-        "changed" => a.proof = "no_check"
+        "changed" => a.proof = if e.ok { "no_check" } else { "unknown" }
         "check" => a.proof = if e.ok { "proved" } else { "not_proved" }
         "need" => a.finish("needs_you", e)
         "error" => a.finish("failed", e)
-        "stopped" => a.finish("stopped", e)
+        "stopped" => {
+            a.finish("stopped", e)
+            a.cut_off = e.why == "cut_off"
+        }
         "done" => { if a.state != "needs_you" { a.finish("idle", e) } }
         _ => {}
     }

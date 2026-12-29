@@ -35,6 +35,8 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, Notices, http.SseHub
         let next: Option<Job> = .Some(move first)
         while next is .Some(job) {
             run_job(job, port)
+            // Pressed in the very last moment. Without this it would be dropped, and a waiting message would start a turn.
+            if vitals.core.Hub.take_stop(job.agent) { tell(job.agent, "stopped", "Stopped") }
             if vitals.core.Hub.find(job.agent) is .Some(a) && a.state == "stopped" { Queue.forget(job.agent) }
             next = Queue.finish(job.agent)
             if !(next is .Some(_)) { report_to_lead(job.agent) }
@@ -50,7 +52,7 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
     if vitals.core.Hub.take_stop(agent.id) { return tell(agent.id, "stopped", "Stopped before it started") }
-    if Queue.is_closed() { return tell(agent.id, "stopped", "Vitals closed before this started. Send it again.") }
+    if Queue.is_closed() { return cut_off(agent.id, "Vitals closed before this started. It can go on from here.") }
     if agent.own_copy && agent.branch.is_empty() {
         let (dir, branch) = make_copy(vitals.core.Hub.home(), agent) catch {
             CopyError { message } => return tell(agent.id, "error", message)
@@ -58,34 +60,44 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
         publish(vitals.core.Event { kind: "copy", agent: agent.id.clone(), text: branch, detail: dir.clone() })
         agent.dir = dir
     }
-    if job.undo > 0 { return undo_change(agent, job.undo) }
     let home = vitals.core.Hub.home()
+    let root = project_root(agent.dir) ?? ""
+    if job.undo > 0 { return undo_change(agent, job.undo, root) }
+    while Queue.is_held(root) { std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 }) }
     let before = save_files(home, agent, true) catch {
         CopyError { message } => {
-            if agent.turns == 1 { tell(agent.id, "status", "This work cannot be undone from here: $message") }
+            if agent.turns == 1 { tell(agent.id, "note", "Work here cannot be undone or checked: $message") }
             ""
         }
     }
+    note_turn(home, agent, before)
+    // Read before the turn: an agent must not get to choose the check for its own work.
+    let command = check_of(home, agent.dir)
     let after = before.clone()
+    let unsure = ""
     let verdict: Option<vitals.core.Event> = .None
     let prompt = with_undo_note(job.prompt, vitals.core.read_events(home, agent.id, 0, 0, 60) ?? [])
     let ending = vitals.core.Event.of("done", "Finished")
     let sent_back: u64 = 0
     loop {
-        ending = run_part(turn_for(agent, prompt, port))
+        ending = run_part(turn_for(agent, prompt, port, sent_back == 0))
         let last = after.clone()
-        after = if before.is_empty() { "" } else { save_files(home, agent, false) ?? last.clone() }
+        if !before.is_empty() {
+            after = save_files(home, agent, false) catch { CopyError { message } => { unsure = message; last.clone() } }
+        }
+        if ending.kind == "done" && vitals.core.Hub.take_stop(agent.id) { ending = vitals.core.Event.of("stopped", "Stopped") }
         let asks = if vitals.core.Hub.find(agent.id) is .Some(now) { now.state == "needs_you" } else { true }
-        // Nothing new since the last check would only fail the same way again.
-        if ending.kind != "done" || asks || after == last { break }
-        let command = check_of(home, agent.dir)
-        if command.is_empty() { break }
+        if ending.kind != "done" || asks || command.is_empty() { break }
+        // Nothing new since the last check would only end the same way again.
+        if unsure.is_empty() && after == last { break }
         tell(agent.id, "status", "Checking the work with `$command`")
-        let result = run_part(vitals.engines.Turn { check: command, dir: project_root(agent.dir) ?? agent.dir.clone(), ..turn_for(agent, "", port) })
+        let result = run_part(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, false) })
         if result.kind != "check" {
             ending = result
             break
         }
+        // What the check itself wrote is not the agent's work.
+        if !before.is_empty() { after = save_files(home, agent, false) ?? after.clone() }
         verdict = .Some(result.clone())
         if result.ok || sent_back == MAX_SENT_BACK { break }
         sent_back += 1
@@ -93,21 +105,27 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
         prompt = "The project's check failed after your changes. Fix the cause in the work, not the check. If your changes did not cause it, change nothing and say so.\n\n${result.detail}"
         agent = vitals.core.Hub.find(agent.id) ?? return
     }
-    if after != before { publish_change(agent, before, after) }
+    if !unsure.is_empty() {
+        publish(vitals.core.Event { kind: "changed", ok: false, agent: agent.id.clone(), text: "The files this turn changed could not be listed: $unsure" })
+    } else if after != before { publish_change(agent, before, after) }
+    note_turn(home, agent, "")
     if verdict is .Some(v) { publish(vitals.core.Event { agent: agent.id.clone(), ..v.clone() }) }
+    // Closing Vitals stops the turn, but nobody asked for this work to end.
+    if ending.kind == "stopped" && Queue.is_closed() { return cut_off(agent.id, "Cut off because Vitals closed. It can go on from here.") }
     publish(vitals.core.Event { agent: agent.id.clone(), ..ending })
 }
 
 /// How often failed work goes back to the agent before the person hears `not proved`.
 const MAX_SENT_BACK: u64 = 3
 
-priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64) -> vitals.engines.Turn needs { std.sys.Fs, std.sys.Clock, vitals.core.Hub } {
+/// `is_new` when the newest `user` event is this very prompt, which must not be told twice.
+priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, is_new: bool) -> vitals.engines.Turn needs { std.sys.Fs, std.sys.Clock, vitals.core.Hub } {
     let settings = vitals.config.load(vitals.core.Hub.home())
     vitals.engines.Turn {
         agent: agent.id.clone(), dir: agent.dir.clone(), prompt: prompt.clone(),
         accounts: vitals.accounts.ready(vitals.core.Hub.home(), vitals.core.now_ms() / 1000) ?? [],
         session: agent.session.clone(), session_account: agent.session_account.clone(),
-        handoff: handoff_for(agent), model: picked(agent.model, settings.model), effort: picked(agent.effort, settings.effort),
+        handoff: handoff_for(agent, is_new), model: picked(agent.model, settings.model), effort: picked(agent.effort, settings.effort),
         home: vitals.core.Hub.home(), port,
     }
 }
@@ -129,7 +147,7 @@ priv fn run_part(turn: vitals.engines.Turn) -> vitals.core.Event
 priv fn failed_with(text: str) -> vitals.core.Event { vitals.core.Event { kind: "error", ok: false, text: text.clone() } }
 
 /// Says which files changed. The event's number is what an undo asks for, so an undo can be undone too.
-priv fn publish_change(agent: vitals.core.Agent, before: str, after: str)
+pub fn publish_change(agent: vitals.core.Agent, before: str, after: str)
     needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
 {
     let files = changed_files(vitals.core.Hub.home(), agent, before, after) ?? ""
@@ -141,22 +159,36 @@ priv fn publish_change(agent: vitals.core.Agent, before: str, after: str)
     })
 }
 
-priv fn undo_change(agent: vitals.core.Agent, seq: u64)
-    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+priv fn undo_change(agent: vitals.core.Agent, seq: u64, root: str)
+    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
 {
+    if !Queue.hold(root) { return tell(agent.id, "error", "Another undo is running in this folder. Try again in a moment") }
+    defer Queue.let_go(root)
+    // Asked again here: someone may have started since the person pressed undo. Whoever starts now waits for us.
+    if worker_in(root, agent.id) is .Some(name) { return tell(agent.id, "error", "Nothing was undone: $name started working in this folder") }
     let home = vitals.core.Hub.home()
     let found = vitals.core.read_events(home, agent.id, seq - 1, seq + 1, 1) ?? []
     for e in found {
         if e.kind != "changed" { continue }
         let range = e.call.split_once("..") ?? continue
-        try {
-            let now = save_files(home, agent, true)?
-            take_back(home, agent, range.before, range.after)?
-            publish_change(agent, now, save_files(home, agent, false)?)
-        } catch { CopyError { message } => return tell(agent.id, "error", message) }
-        return tell(agent.id, "done", "$UNDONE${e.text}")
+        let now = save_files(home, agent, true) catch { CopyError { message } => return tell(agent.id, "error", "Nothing was undone: $message") }
+        let problem = ""
+        take_back(home, agent, range.before, range.after, now) catch { CopyError { message } => { problem = message } }
+        let then = save_files(home, agent, false) ?? now.clone()
+        // Also after a failure: what was put back must be on record, so the person can return from it.
+        if then != now { publish_change(agent, now, then) }
+        if !problem.is_empty() { return tell(agent.id, "error", problem) }
+        return tell(agent.id, "done", if then == now { "Nothing was left to undo" } else { "$UNDONE${e.text}" })
     }
     tell(agent.id, "error", "There is no change with that number to undo")
+}
+
+/// Somebody other than `but` with a turn running or lined up in the project at `root`.
+pub fn worker_in(root: str, but: str) -> Option<str> needs { vitals.core.Hub, Queue, std.sys.Process } {
+    for a in vitals.core.Hub.all() {
+        if a.id != but && (a.is_busy() || Queue.is_busy(a.id)) && (project_root(a.dir) ?? "") == root { return .Some(a.name.clone()) }
+    }
+    .None
 }
 
 /// The agent's own setting, or the one from `vitals.lua`. The agent's record keeps only what the person picked for it.
@@ -172,8 +204,8 @@ priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
     let options = std.sys.SpawnOptions.piped()
     options.stderr = std.sys.Stream.Inherit
     let child = std.sys.spawn_io(cmd, options)?
-    let sent = try child.write_all(std.json.encode(turn))
-    child.close_stdin()
+    // Its stdin stays open. When it closes, because this program died, the runner ends itself and its engine.
+    let sent = try child.write_all("${std.json.encode(turn)}\n")
     let ended: Option<vitals.core.Event> = .None
     let pending = std.bytes.Bytes.new()
     if sent is .Ok(_) {
@@ -214,10 +246,13 @@ pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, Notices, 
 }
 
 /// The conversation so far in a few lines, for an account that has not seen it.
-priv fn handoff_for(agent: vitals.core.Agent) -> str needs { std.sys.Fs, vitals.core.Hub } {
+priv fn handoff_for(agent: vitals.core.Agent, is_new: bool) -> str needs { std.sys.Fs, vitals.core.Hub } {
     let lines: Vec<str> = []
     let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 0, 60) ?? []
+    let newest: u64 = 0
+    for e in events { if e.kind == "user" && is_new { newest = e.seq } }
     for e in events {
+        if e.seq == newest { continue }
         match e.kind {
             "user" => lines.push("Person: ${vitals.engines.clip(e.text, 600)}")
             "say" => lines.push("Agent: ${vitals.engines.clip(e.text, 600)}")

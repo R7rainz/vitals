@@ -1,0 +1,23 @@
+namespace vitals.daemon
+
+priv fn past(kind: str, text: str) -> vitals.core.Event { vitals.core.Event { kind: kind.clone(), text: text.clone(), why: "you" } }
+
+test "an agent that goes on hears the request, its steps and what it had not read, even when cut off twice" {
+    let events: Vec<vitals.core.Event> = [
+        past("user", "Older work"), past("tool", "Reading old.txt"), past("done", "Finished"),
+        past("user", "Add a discount"), past("tool", "Editing price.py"), past("message", "${WAITS}Round it down"),
+        past("stopped", "Cut off"),
+    ]
+    let first = resume_prompt(events)
+    assert first.contains("Add a discount")
+    assert first.contains("- Editing price.py (you)")
+    assert first.contains("Round it down")
+    assert !first.contains("old")
+    events.push(past("user", GO_ON))
+    events.push(past("tool", "Reading price.py"))
+    let second = resume_prompt(events)
+    assert second.contains("Add a discount")
+    assert second.contains("Editing price.py")
+    assert second.contains("Reading price.py")
+    assert !second.contains("Round it down")
+}
