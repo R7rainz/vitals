@@ -137,6 +137,22 @@ class Tui(unittest.TestCase):
         app.keys("x", "y")
         self.see(app, "No agents yet")
 
+    def test_find_an_agent_and_search_every_history(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.new("Painter", "step mauve")
+        self.new("Baker", "step bread")
+        self.see(app, "2 agents")
+        app.keys("\x06", "bak")  # Ctrl+F
+        self.see(app, "1 of 2")
+        app.keys(ENTER)
+        self.see(app, "step bread")
+        app.keys("g", "mauve")
+        self.see(app, "1 hit")
+        app.keys(ENTER)
+        self.see(app, "searching: mauve")
+        self.see(app, "step mauve")
+
     def test_answer_a_question(self):
         app = self.open()
         self.see(app, "No agents yet")
