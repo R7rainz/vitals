@@ -28,10 +28,13 @@ pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.
 pub fn drop_copy(home: str, a: vitals.core.Agent, in_use: bool) -> str needs { std.sys.Fs, std.sys.Process } {
     let path = "$home/worktrees/${a.id}"
     if !(std.sys.Fs.exists(path) ?? true) { return "" }
-    let left = git(path, ["status", "--porcelain", "--ignored"]) ?? "unknown"
+    // Said in full, because the person's Git settings can leave some of it out.
+    let left = git(path, ["status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=none"]) ?? "unknown"
+    // Any other letter is a file whose edits Git was told not to report.
+    let hidden = (git(path, ["ls-files", "-v"]) ?? "unknown").lines().any({ l => !l.starts_with("H ") })
     // Commits made on no branch would be lost with the folder.
     let on_branch = (try git(path, ["symbolic-ref", "-q", "HEAD"])).is_ok()
-    if in_use || !left.is_empty() || !on_branch { return path }
+    if in_use || !left.is_empty() || hidden || !on_branch { return path }
     let _ = git(path, ["worktree", "remove", path.clone()]) ?? return path
     ""
 }

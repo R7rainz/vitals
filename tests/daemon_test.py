@@ -477,7 +477,13 @@ class Daemon(unittest.TestCase):
             subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", "--allow-empty"], check=True)
 
         repo, _ = self.project()
-        for leave in (lambda f: open(f"{f}/secret", "w").close(), lambda f: open(f"{f}/new", "w").close(), commit_on_no_branch):
+        subprocess.run(["git", "-C", repo, "config", "status.showUntrackedFiles", "no"], check=True)
+        def hidden_edit(folder):
+            subprocess.run(["git", "-C", folder, "update-index", "--assume-unchanged", "work.txt"], check=True)
+            with open(f"{folder}/work.txt", "a") as f:
+                f.write("mine\n")
+
+        for leave in (hidden_edit, lambda f: open(f"{f}/secret", "w").close(), lambda f: open(f"{f}/new", "w").close(), commit_on_no_branch):
             id = self.in_project(repo, "step", own_copy=True)
             folder = self.wait(id, "idle")["dir"].rstrip("/")
             leave(folder)
@@ -507,7 +513,8 @@ class Daemon(unittest.TestCase):
                 a = self.wait(id, "idle")
                 self.assertEqual((a["cut_off"], self.events(id, "user")[-1]["text"]), (False, "Continue where you were cut off"))
                 self.assertEqual(self.call("POST", f"/api/agents/{id}/continue")[0], 409)
-                self.call("POST", f"/api/agents/{id}/undo", {"seq": change["seq"]})
+                self.assertEqual(self.call("POST", f"/api/agents/{id}/undo", {"seq": change["seq"]})[0], 428 if how == signal.SIGKILL else 200)
+                self.call("POST", f"/api/agents/{id}/undo", {"seq": change["seq"], "sure": True})
                 self.wait(id, "idle")
                 self.assertFalse(os.path.exists(f"{repo}/half.txt"))
         time.sleep(4)
@@ -575,6 +582,85 @@ class Daemon(unittest.TestCase):
         # A turn that changes nothing does not wash that away.
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
         self.assertEqual(self.wait(id, "idle")["proof"], "not_proved")
+
+    def undo(self, id, seq, **more):
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/undo", {"seq": seq, **more})[0], 200)
+        return self.wait(id, "idle", "failed")
+
+    def test_undo_refuses_when_the_folder_became_another_project(self):
+        repo, _ = self.project()
+        os.mkdir(f"{repo}/app")
+        with open(f"{repo}/app/draft", "w") as f:
+            f.write("never committed\n")
+        a = self.call("POST", "/api/agents", {"name": "p", "dir": f"{repo}/app", "prompt": "sh echo 1 > one"})[1]
+        self.wait(a["id"], "idle")
+        change = self.events(a["id"], "changed")[0]["seq"]
+        self.call("POST", f"/api/agents/{a['id']}/prompt", {"text": "sh git init -q; echo 2 > two"})
+        self.assertEqual(self.wait(a["id"], "idle")["proof"], "unknown")
+        self.assertIn("another Git project", self.undo(a["id"], change)["doing"])
+        self.assertEqual(sorted(os.listdir(f"{repo}/app")), [".git", "draft", "one", "two"])
+
+    def test_what_an_undo_removes_is_kept_even_after_the_agent_is_gone(self):
+        repo, _ = self.project()
+        os.chmod(f"{repo}/secret", 0o600)
+        id = self.in_project(repo, "sh mv secret moved")
+        self.wait(id, "idle")
+        self.undo(id, self.events(id, "changed")[0]["seq"])
+        self.assertFalse(os.path.exists(f"{repo}/moved"))
+        folder = self.events(id, "note")[-1]["text"].split(" kept in ")[1]
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 200)
+        self.assertEqual((self.read(f"{folder}/moved"), os.stat(f"{folder}/moved").st_mode & 0o777), ("s", 0o600))
+
+    def test_an_undo_that_vitals_did_not_get_to_is_not_turned_into_more_work(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "edit")
+        self.wait(id, "idle")
+        seq = self.events(id, "changed")[0]["seq"]
+        for how in (signal.SIGKILL, signal.SIGTERM):
+            others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
+            for o in others:  # every slot is taken, so the undo has to wait
+                self.wait(o, "working")
+            self.call("POST", f"/api/agents/{id}/undo", {"seq": seq})
+            self.proc.send_signal(how)
+            self.proc.wait(20)
+            self.start()
+            a = self.agent(id)
+            self.assertEqual((a["state"], a["cut_off"]), ("failed", False), a["doing"])
+            self.assertIn("ress it again", a["doing"])
+
+    def test_work_that_waited_for_a_slot_goes_on_after_a_shutdown(self):
+        for how in (signal.SIGKILL, signal.SIGTERM):
+            for o in [self.new("slow slow slow slow slow slow") for _ in range(8)]:
+                self.wait(o, "working")
+            id = self.new("step")
+            self.proc.send_signal(how)
+            self.proc.wait(20)
+            self.start()
+            self.assertEqual((self.agent(id)["state"], self.agent(id)["cut_off"]), ("stopped", True))
+            self.call("POST", f"/api/agents/{id}/continue")
+            self.wait(id, "idle")
+
+    def test_a_clean_up_of_the_projects_git_does_not_end_checks_and_undo(self):
+        repo, git = self.project()
+        id = self.in_project(repo, "edit")
+        self.wait(id, "idle")
+        self.call("POST", f"/api/agents/{id}/check", {"command": "false"})
+        git("reset", "-q", "staged"), git("reflog", "expire", "--expire=now", "--all"), git("gc", "-q", "--prune=now")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+        self.assertEqual(self.wait(id, "idle", seconds=30)["proof"], "not_proved")
+        self.undo(id, self.events(id, "changed")[-1]["seq"])
+        self.assertEqual(self.read(f"{repo}/work.txt"), "one\nline\n")
+
+    def test_a_turn_that_could_not_be_saved_says_so_every_time(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step")
+        self.wait(id, "idle")
+        self.call("POST", f"/api/agents/{id}/check", {"command": "true"})
+        os.chmod(f"{repo}/new file", 0)
+        for proof in ("proved", "proved"):
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+            self.assertEqual(self.wait(id, "idle")["proof"], proof)
+            self.assertFalse(self.events(id, "changed")[-1]["ok"])
 
     def test_a_waiting_message_is_never_lost_silently(self):
         for how in (signal.SIGKILL, signal.SIGTERM):

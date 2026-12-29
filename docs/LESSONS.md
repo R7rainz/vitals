@@ -65,6 +65,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   agents tools that keep related values together. A hint in the tool text to filter with a command was ignored in three
   of three runs, so do not count on hints: a check on the result is what catches it.
 
+- **An undo deleted the only copy of files the agent had moved.** We had listed every case we could think of, and the
+  reviewer found more. Anything that deletes now copies first, outside the thing it cleans up.
+- **Closing Vitals looked like the person pressing Stop.** One signal with two meanings lost waiting work. Ask why
+  something stopped before deciding what it means.
+
 ## Working in lanes
 
 - **Names are shared by a whole namespace, test files included.** Two lanes that each pass can clash after a merge. Give

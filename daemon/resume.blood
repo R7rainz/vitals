@@ -16,14 +16,24 @@ const MAX_STEPS_TOLD: u64 = 60
 pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let home = vitals.core.Hub.home()
     for a in vitals.core.Hub.all() {
-        let waiting = unread(vitals.core.read_events(home, a.id, 0, 0, 200) ?? [])
-        if !a.is_busy() && (a.state != "needs_you" || waiting.is_empty()) { continue }
         let before = turn_start(home, a)
         if !before.is_empty() {
-            let now = save_files(home, a, false) ?? before.clone()
-            if now != before { publish_change(a, before, now) }
+            let problem = ""
+            let now = save_files(home, a, false) catch { CopyError { message } => { problem = message; before.clone() } }
+            if !problem.is_empty() { publish_unsure(a.id, problem) }
+            // Nobody saw when the work stopped, so this may hold the person's own edits from after it.
+            if now != before { publish_change(a, before, now, CUT_OFF) }
             note_turn(home, a, "")
         }
+        let waiting = unread(vitals.core.read_events(home, a.id, 0, 0, 200) ?? [])
+        if a.is_busy() && a.doing == UNDOING {
+            // Never `cut_off`: going on would send the old request, and redo what the person wanted taken back.
+            let how = if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
+            let more = if waiting.is_empty() { "" } else { " Not read yet, send it again: ${std.text.join(waiting, "\n")}" }
+            tell(a.id, "error", "$how$more")
+            continue
+        }
+        if !a.is_busy() && (a.state != "needs_you" || waiting.is_empty()) { continue }
         cut_off(a.id, "Cut off when Vitals or the computer stopped. It can go on from here.")
     }
 }
@@ -35,7 +45,7 @@ pub fn cut_off(id: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub
 /// Lets a cut-off agent go on. `false` when it was not cut off.
 pub fn go_on(a: vitals.core.Agent) -> bool needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     if !a.cut_off { return false }
-    let prompt = resume_prompt(vitals.core.read_events(vitals.core.Hub.home(), a.id, 0, 0, 2000) ?? [])
+    let prompt = resume_prompt(vitals.core.read_events(vitals.core.Hub.home(), a.id, 0, 0, std.u64.MAX) ?? [])
     // Whoever asked for the work still gets the result.
     let who = if a.asked_by.is_empty() { "you" } else { a.asked_by.clone() }
     publish(vitals.core.Event { kind: "user", agent: a.id.clone(), text: GO_ON, why: who.clone() })
