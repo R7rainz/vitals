@@ -80,6 +80,16 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `DELETE /api/accounts/{id}` | | same list |
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
+| `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
 | `GET /api/config` | | settings read from `vitals.lua`, including the theme |
 
 A secret is only ever sent in, never returned.
+
+## Settings
+
+`<home>/vitals.lua` is run in Blood's sandbox and only fills a table named `vitals`, one assignment per setting:
+`vitals.slots = 8`, `vitals.theme.accent = "#0a7"`. A missing file means the defaults. A broken one means the defaults
+plus `error` in `GET /api/config`, which the page shows.
+
+A suggestion's `change` is one such line. Accepting it adds that line to the end of the file, after checking that the
+file still loads. So a person can read, edit or delete everything Vitals ever learned.
