@@ -36,6 +36,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **Our own tool said "agent finished" two seconds after it started, with 0 of 7 tasks done.** Vitals reports a turn as
   finished only on a `done` event from its runner. Silence, a quiet process or an idle moment is never "finished".
+- **A worker sat idle for seven minutes because its first prompt never arrived.** We had waved away its "finished, 0 of 7"
+  notice as noise. After starting a worker, check within a minute that it has made a tool call.
+- **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
 
 ## This Mac
 
