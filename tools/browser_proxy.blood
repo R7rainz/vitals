@@ -113,6 +113,8 @@ priv fn pump(mut t: Tunnel) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.En
                 return true
             }
             if t.passing { t.to_server.push_bytes(sent.view_of()) }
+            // More after a `GET` is another request, which needs its own check: Chrome asks again.
+            if !t.passing && n > 0 { t.finished = true }
             moved += n
         }
         if t.to_browser.len() < HELD {
