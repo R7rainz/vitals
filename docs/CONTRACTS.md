@@ -57,7 +57,8 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
 - `pub fn run_<group>(name: str, input: str, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
   when the name is not in this group
 
-Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D). The coordinator joins them in
+Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
+`show_settings` and `change_setting`, which only a person's own request may use, and no helper can). The coordinator joins them in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`: send the coordinator the wording.
@@ -77,7 +78,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: config` the settings after a change made through the API |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?}` | Agent |
@@ -96,7 +97,8 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | settings read from `vitals.lua`, including the theme |
+| `GET /api/config` | | `{slots,model,effort,notify:{need,failed,done},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `POST /api/config` | `{line}`, one line of `vitals.lua` | the settings. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
 
@@ -109,6 +111,14 @@ folder during a turn counts as that turn's, so agents that edit side by side sho
 `<home>/vitals.lua` is run in Blood's sandbox and only fills a table named `vitals`, one assignment per setting:
 `vitals.slots = 8`, `vitals.theme.accent = "#0a7"`. A missing file means the defaults. A broken one means the defaults
 plus `error` in `GET /api/config`, which the page shows.
+
+The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
+
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.notify.{need,failed,done}`.
+- `vitals.theme.<name>` for `accent background text strong soft line live bad need hit`: `#rgb`, `#rrggbb` or
+  `rgb(r, g, b)`. Empty is the app's own colour.
+- `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the
+  arrows, `j`, `k` and `1` to `9` stay with the app, and two actions on one screen cannot share a key.
 
 A suggestion's `change` is one such line. Accepting it adds that line to the end of the file, after checking that the
 file still loads. So a person can read, edit or delete everything Vitals ever learned.
