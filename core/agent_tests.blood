@@ -19,6 +19,26 @@ test "a turn moves an agent from queued to working to idle and adds up its time"
     assert a.last_seq == 4
 }
 
+priv fn step(ts: u64, tool: str) -> Event { Event { tool: tool.clone(), ..at(ts, 2, "tool", "") } }
+
+test "the newest steps are kept in two letters each" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(at(1000, 1, "user", "hi"))
+    a.apply(step(1000, "Read"))
+    assert a.beats == "r."
+    a.apply(at(1050, 3, "result", ""))
+    a.apply(step(2000, "mcp__vitals__edit_file"))
+    a.apply(Event { ok: false, ..at(7000, 4, "result", "") })
+    a.apply(step(8000, "Bash"))
+    a.apply(step(8000, "Grep"))
+    assert a.beats == "r0f4x.s."
+    a.apply(at(8200, 5, "done", ""))
+    assert a.beats == "r0f4x1s1"
+    a.apply(at(8300, 6, "result", ""))
+    for _ in 0..70u64 { a.apply(step(9000, "Read")) }
+    assert a.beats == "r.".repeat(60)
+}
+
 test "a question outlives the end of the turn that asked it" {
     let a = Agent { id: "a", name: "A", dir: "/" }
     a.apply(at(1, 1, "user", "hi"))
