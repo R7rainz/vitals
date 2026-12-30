@@ -5,6 +5,8 @@ namespace vitals.tui
 
 /// What the daemon puts before a message that its agent reads after the turn.
 const WAITS: str = "Will read this after the current turn: "
+/// The same while the agent waits for the person.
+const WAITS_FOR_ANSWER: str = "Will read this after your answer: "
 
 @derive(Copy, std.Eq, std.Show)
 pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Told, Warning, Ended, Failed, Fold }
@@ -25,6 +27,8 @@ pub struct Item {
     pub tool: str = ""
     /// The real name of the tool, the lines it changed, and how many.
     pub name: str = ""
+    /// What a command is for, as the agent says.
+    pub about: str = ""
     pub diff: str = ""
     pub count: str = ""
     /// All it was given, when the diff does not say it.
@@ -34,6 +38,8 @@ pub struct Item {
     pub took: u64 = 0
     /// Unfolded by the person.
     pub open: bool = false
+    /// A yes does it at once. What it does stands in the question.
+    pub wants_yes: bool = false
     /// A list of changed files that can be taken back.
     pub can_undo: bool = false
     /// Folded away.
@@ -44,6 +50,8 @@ pub struct Item {
     pub file: str = ""
     /// A blank line goes before it.
     pub gap: bool = false
+    /// The first thing the agent does after a message, so its name goes before it.
+    pub starts: bool = false
 }
 
 /// A message its agent reads when the turn ends.
@@ -67,9 +75,13 @@ pub struct Story {
     pub is_past: bool = false
     pub items: Vec<Item> = []
     pub waiting: Vec<Waiting> = []
+    /// Places in `items` of what the person said.
+    pub asks: Vec<u64> = []
     /// First item changed since the screen last measured, so only those are measured again.
     pub changed: u64 = 0
     priv asked: u64 = 0
+    /// Something of the agent stands under the last message.
+    priv spoke: bool = false
     priv tokens: u64 = 0
     /// The start of the answer being written was missed.
     priv cut: bool = true
@@ -122,12 +134,21 @@ priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
 }
 
 priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
-    if e.kind == "message" && e.text.starts_with(WAITS) {
-        s.waiting.push(Waiting { text: clean(e.text[WAITS.len()..].clone(), true), from: e.why.clone() })
-        return
+    for start in [WAITS.clone(), WAITS_FOR_ANSWER.clone()] {
+        if e.kind == "message" && e.text.starts_with(start) {
+            s.waiting.push(Waiting { text: clean(e.text[start.len()..].clone(), true), from: e.why.clone() })
+            return
+        }
     }
-    let text = clean(e.text, true)
-    if e.kind == "user" { s.waiting = [w.clone() for w in s.waiting if !text.contains(w.text)] }
+    if e.kind == "setup" { return s.add_setup(e) }
+    let acts = e.kind == "need" && !e.detail.is_empty()
+    let text = if acts { bare(e.text) } else { clean(e.text, true) }
+    if e.kind == "user" {
+        // With an answer the agent also reads what others sent meanwhile, though the answer does not repeat it.
+        let answers = s.question() is .Some(_)
+        s.waiting = [w.clone() for w in s.waiting if !text.contains(w.text) && (w.from == "you" || !answers)]
+    }
+    if e.kind == "stopped" && e.why != "cut_off" { s.end_question() }
     // A stop drops what other agents sent. The person's own message starts the next turn.
     if e.kind == "stopped" { s.waiting = [w.clone() for w in s.waiting if w.from == "you"] }
     s.end_live()
@@ -166,7 +187,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         text = "Own copy of the project, on branch $text"
         s.dir = e.detail.clone()
     }
-    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok })
+    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
 }
 
 /// What the turn took and used, as words. Steps that never got a result will not get one any more.
@@ -178,7 +199,16 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
     if s.asked > 0 { facts.push(span(since(s.asked, ts))) }
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
     s.asked = 0
-    std.text.join(facts, ", ")
+    std.text.join(facts, "   ")
+}
+
+/// The question the person has not answered yet.
+pub fn Story.question(s: Story) -> Option<u64> {
+    loop (i: u64 = s.items.len()) {
+        if i == 0 || s.items[i - 1].kind is .Asked { break .None }
+        if s.items[i - 1].kind is .Question { break if s.items[i - 1].state is .Running { .Some(i - 1) } else { .None } }
+        continue(i - 1)
+    }
 }
 
 /// A question is open until somebody writes to the agent.
@@ -202,6 +232,24 @@ priv fn Story.first_waiting(s: Story) -> u64 {
     }
 }
 
+/// What the chat runs on now. Only the newest such line stays, because the ones before it say nothing any more.
+priv fn Story.add_setup(mut s: Story, e: vitals.core.Event) {
+    let now = std.json.decode<vitals.core.Setup>(e.detail) ?? return
+    let named = e.text.starts_with("Its name is now") && !e.text.contains("From its next turn")
+    let call = if named { "named" } else { "setup" }
+    loop (i: u64 = s.items.len()) {
+        if i == 0 { break () }
+        if s.items[i - 1].kind is .Note && s.items[i - 1].call == call && !s.items[i - 1].hidden {
+            s.items[i - 1].hidden = true
+            s.touch(i - 1)
+            break ()
+        }
+        continue(i - 1)
+    }
+    let (model, effort) = (if now.model.is_empty() { "default model" } else { now.model.clone() }, if now.effort.is_empty() { "default effort" } else { now.effort.clone() })
+    s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call, text: clean(if named { "Now called ${now.name}" } else { "Now: $model, $effort" }, false) })
+}
+
 priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {
     s.end_live()
     let w = work_of(e.tool, e.detail, s.dir)
@@ -210,7 +258,7 @@ priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {
     // Without what it was given, the words of the event are all there is.
     let on = if !w.on.is_empty() || !e.detail.is_empty() { w.on } else { clean(e.text, false).replace("Reading ", "") }
     let step = Item {
-        kind: .Step, seq: e.seq, ts: e.ts, text: on.clone(), name: w.name.clone(), call: e.call.clone(), tool: e.tool.clone(), diff: w.diff.clone(), count: w.count.clone()
+        kind: .Step, seq: e.seq, ts: e.ts, text: on.clone(), name: w.name.clone(), about: w.about.clone(), call: e.call.clone(), tool: e.tool.clone(), diff: w.diff.clone(), count: w.count.clone()
         input: if w.diff.is_empty() { clean(e.detail, true) } else { "" }, quiet: bare == "ask_person", file: if reads { on.clone() } else { "" }
     }
     let quiet = step.quiet
@@ -283,7 +331,8 @@ priv fn Story.add_piece(mut s: Story, e: vitals.core.Event) {
 priv fn Story.end_live(mut s: Story) {
     let n = s.items.len()
     if n > 0 && s.items[n - 1].kind is .Live {
-        let _ = s.items.pop() ?? return
+        let live = s.items.pop() ?? return
+        if live.starts { s.spoke = false }
         s.touch(n - 1)
     }
 }
@@ -296,6 +345,17 @@ priv fn Story.push(mut s: Story, move item: Item) {
         .Step | .Think | .Fold => !(before is .Step | .Think | .Fold)
         .Note | .Warning | .Told | .Ended => !(before is .Note | .Warning | .Told)
         _ => true
+    }
+    match item.kind {
+        .Asked => {
+            s.spoke = false
+            if item.why is "" | "you" { s.asks.push(s.items.len()) }
+        }
+        .Say | .Live | .Think | .Step | .Fold | .Question => if !s.spoke && !item.quiet {
+            item.starts = true
+            s.spoke = true
+        }
+        _ => {}
     }
     s.items.push(move item)
 }

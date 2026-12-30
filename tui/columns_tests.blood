@@ -31,7 +31,7 @@ test "side by side shows as many agents as fit, those that need the person or wo
     assert app.columns.len() == 3 && in_columns(app)[0] == "a" && in_columns(app)[1] == "b"
     let sum: u64 = 0
     for i in 0..3 { sum += app.column_width(i) }
-    assert sum + 2 == 180
+    assert sum + 2 * BETWEEN == 180
 }
 
 test "every column gets its own events, live and loaded" {
@@ -53,7 +53,7 @@ test "keys work on the agent in focus, and the arrows change it" {
     assert app.cursor == "b" && app.reader.story.id == "b"
     press(mut app, "rYes")
     let _ = app.on_key(terminal.KEY_ENTER, 0)
-    assert app.calls.contains(Call.Prompt { id: "b", text: "Yes" })
+    assert app.calls.contains(Call.Prompt { id: "b", text: "Yes", question: 0 })
     let _ = app.on_key(terminal.KEY_ESCAPE, 0)
     let _ = app.on_key(terminal.KEY_RIGHT, 0)
     assert app.cursor == "a" && in_columns(app) == ["a", "b"]
@@ -65,7 +65,8 @@ test "going to an agent uses its column when it has one, else the one in focus" 
     assert app.focus == 1 && in_columns(app) == ["a", "b"]
     app.go("c")
     assert app.focus == 1 && in_columns(app) == ["a", "c"]
-    let _ = app.on_msg(.Click { on: .Column { at: 0 } })
+    app.start_reading()
+    mouse(mut app, terminal.MOUSE_PRESS, (3, 12))
     assert app.cursor == "a"
 }
 

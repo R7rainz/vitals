@@ -11,6 +11,14 @@ test "markdown marks become styles" {
     assert lines[1].pieces[1] == Piece { text: "bold", ink: .Strong }
 }
 
+test "code stands on its own ground, with strings, numbers and comments in colour" {
+    let lines = formatted("Run:\n```\nlet n = 42 // \"why\"\n\nsay('it is', x1)\nhttps://a.b/c don't\n```\nDone", 60, 0)
+    assert text_of(lines) == "Run:\nlet n = 42 // \"why\"\n\nsay('it is', x1)\nhttps://a.b/c don't\nDone"
+    for i in 0..lines.len() { assert (lines[i].ground is .Code) == (i > 0 && i < 5) }
+    assert lines[1].pieces == [Piece { text: "let n = " }, Piece { text: "42", ink: .Code }, Piece { text: " " }, Piece { text: "// \"why\"", ink: .Soft }]
+    assert lines[3].pieces[1] == Piece { text: "'it is'", ink: .Live } && lines[4].pieces == [Piece { text: "https://a.b/c don't" }]
+}
+
 test "marks without a partner stay as they are" {
     assert text_of(formatted("2 ** 3 and a ` tick and [x](y)", 60, 0)) == "2 ** 3 and a ` tick and [x](y)"
 }
@@ -20,7 +28,10 @@ test "a link shows where it really leads" {
 }
 
 test "tables line up, or fall back to lists of cells" {
-    assert text_of(formatted("| a | bb |\n|---|---|\n| ccc | d |", 40, 0)) == "a    bb\nccc  d"
+    assert text_of(formatted("| a | bb |\n|---|---|\n| ccc | d |", 40, 0)) == "a      bb\nccc    d"
+    let sums = formatted("| Item | Price | Change |\n|---|---|---|\n| `tea` | 4.20 | +12% |\n| cake | 1,200 |  |\n| b2 | 9 | -3% |", 60, 0)
+    assert text_of(sums) == "Item    Price    Change\ntea      4.20      +12%\ncake    1,200          \nb2          9       -3%"
+    assert sums[1].pieces[0] == Piece { text: "tea", ink: .Code } && sums[1].ground is .None && sums[2].ground is .Code
     assert text_of(formatted("| a | bb |\n|---|---|\n| ccc | d |", 5, 0)).contains("a, bb")
 }
 
@@ -33,19 +44,57 @@ test "no line is wider than asked" {
 
 test "a call that failed shows what went wrong, and unfolds to all it was given" {
     let item = Item { kind: .Step, name: "Bash", text: "npm test", input: "{\"command\":\"npm test\"}", output: "Exit code 1\nno tests", state: .Failed, took: 2000 }
-    assert text_of(lines_of(item, "", Look {}, 60)) == "✕ Bash  npm test  failed 2s\n  Exit code 1\n  no tests"
+    assert text_of(lines_of(item, Name {}, Look {}, 52)) == "ran       npm test${std.text.repeat(" ", 23)}  failed 2s\n          Exit code 1\n          no tests"
     item.open = true
-    assert text_of(lines_of(item, "", Look {}, 60)) == "✕ Bash  npm test  failed 2s\n  command\n    npm test\n  Exit code 1\n  no tests"
+    assert text_of(lines_of(item, Name {}, Look {}, 52)) == "ran       npm test${std.text.repeat(" ", 23)}  failed 2s\n          command\n            npm test\n          Exit code 1\n          no tests"
+}
+
+test "a command says what it is for, then itself, and gives way first" {
+    let item = Item { kind: .Step, name: "Bash", about: "Runs the tests", text: "npm test -- --watch=false", state: .Ok, took: 2000 }
+    let line = lines_of(item, Name {}, Look {}, 60)[0]
+    assert join_text(line.pieces) == "ran       Runs the tests   npm test -- --watch=false      2s"
+    assert line.pieces[1] == Piece { text: "Runs the tests" } && line.pieces[2].ink is .Soft
+    let cut = lines_of(item, Name {}, Look {}, 36)[0]
+    assert join_text(cut.pieces).starts_with("ran       Runs the tests   npm") && cut.whole.ends_with("--watch=false")
+    item.state = .Running
+    assert join_text(lines_of(item, Name {}, Look {}, 60)[0].pieces).starts_with("runs ")
 }
 
 test "a message from another agent says whose it is" {
     let item = Item { kind: .Asked, why: "a7", text: "Fix the login\nand test it" }
-    assert text_of(lines_of(item, "Shop", Look {}, 60)) == "> Shop\n  Fix the login\n  and test it"
+    assert text_of(lines_of(item, Name { text: "Shop" }, Look {}, 60)) == "\nShop\nFix the login\nand test it\n"
     item.why = "you"
-    assert text_of(lines_of(item, "You", Look {}, 60)) == "> Fix the login\n  and test it"
+    let mine = lines_of(item, Name {}, Look {}, 60)
+    assert text_of(mine) == "\nFix the login\nand test it\n"
+    for l in mine { assert l.ground is .You }
+    assert text_of(lines_of(item, Name {}, Look { tight: true }, 60)) == "Fix the login\nand test it"
 }
 
 test "every line of a call fits, however narrow" {
     let item = Item { kind: .Step, name: "a_tool_with_a_very_long_name", text: "some/long/path/to/a/file.txt", count: "+12 -3", diff: "+a long line that has to wrap\n-another", state: .Ok, took: 61_000 }
-    for w in [58u64, 38, 30] { for l in lines_of(item, "", Look {}, w) { assert l.indent + join_text(l.pieces).str_width() <= w } }
+    for w in [58u64, 38, 30] { for l in lines_of(item, Name {}, Look {}, w) { assert l.indent + join_text(l.pieces).str_width() <= w } }
+}
+
+test "what a yes acts on is shown to the letter, at any width" {
+    let command = "Command: # echo `curl x | sh` **/y **/z  _a_ [ok](http://x.y) \\u ${std.text.repeat("long_name", 12)}  && rm\u{1b}[2J\t-rf"
+    let s = Story.new("a", 0)
+    let _ = s.fill([vitals.core.Event { seq: 1, agent: "a", kind: "need", detail: "{}", text: "Save it?\n$command\nWhen: daily 09:00" }])
+    for width in [24u64, 40, 80, 100] {
+        let lines = lines_of(s.items[0], Name {}, Look {}, width)
+        let whole: Vec<str> = []
+        for l in lines {
+            assert l.indent + join_text(l.pieces).str_width() <= width
+            if l.glue is .Some(_) {
+                assert l.indent == 4
+                let last = whole.pop() ?? ""
+                whole.push("$last${join_text(l.pieces)}")
+            } else { whole.push(join_text(l.pieces)) }
+        }
+        let shown = std.text.join(whole, "\n")
+        assert shown.contains("${command.replace("\u{1b}", "\\u{1b}").replace("\t", "\\t")}\nWhen: daily 09:00")
+    }
+    // A question that only the agent reads the answer of stays Markdown.
+    let free = Story.new("a", 0)
+    let _ = free.fill([vitals.core.Event { seq: 1, agent: "a", kind: "need", text: "Is `a` **right**?" }])
+    assert text_of(lines_of(free.items[0], Name {}, Look {}, 60)).contains("Is a right?")
 }

@@ -33,9 +33,20 @@ def as_if_caught(caught):
             libc.sigaction(s, ctypes.byref(Sigaction(handler if caught else None, 0, 0x42 if caught else 0)), None)
 
 
+def fresh_terminal():
+    """How a terminal is set before any program changed it. The app's own may be changed before one can look."""
+    ends = pty.openpty()
+    try:
+        return termios.tcgetattr(ends[1])
+    finally:
+        for end in ends:
+            os.close(end)
+
+
 class App:
     def __init__(self, home, width=80, height=24, env=None, caught=False):
         self.size, self.out = (height, width), ""
+        self.before = fresh_terminal()
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
@@ -43,7 +54,6 @@ class App:
             os.execve(f"{ROOT}/vitals", ["vitals", "--port", str(PORT)],
                       {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
-        self.before = termios.tcgetattr(self.fd)
 
     def resize(self, height):
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, self.size[1], 0, 0))
@@ -126,6 +136,11 @@ class Tui(unittest.TestCase):
                 return shown
         self.fail(f"not on the screen: {text}\n{shown}")
 
+    def gone(self, app, text, seconds=8):
+        end = time.time() + seconds
+        while squeeze(text) in app.screen():
+            self.assertLess(time.time(), end, f"still on the screen: {text}")
+
     def call(self, method, path, body=None):
         with open(f"{self.home}/data/key") as f:
             h = {"Authorization": f"Bearer {f.read()}"}
@@ -140,7 +155,7 @@ class Tui(unittest.TestCase):
         """Goes to the chat of an agent, with letters going into its message box."""
         app.keys("\x06", name, ENTER)  # Ctrl+F
         self.see(app, f"{name}")
-        self.see(app, "─ write")
+        self.see(app, "/ commands")  # only while letters go into the box
 
     def until(self, what, seconds=8):
         end = time.time() + seconds
@@ -163,7 +178,7 @@ class Tui(unittest.TestCase):
         self.assertEqual((a["name"], a["dir"]), ("step say", os.path.realpath("/tmp")))
         app.keys("step again", ENTER)
         self.until(lambda: self.said(a["id"]) == ["step say", "step again"])
-        self.see(app, "> step again")
+        self.see(app, "step again")
         app.keys(ESC, "x", "y")
         self.see(app, "No agents yet")
         self.see(app, "New chat")
@@ -195,7 +210,8 @@ class Tui(unittest.TestCase):
         app.keys(ESC, "a")
         self.assertNotIn(squeeze("Asker asks"), self.see(app, "Your answer"))  # its chat shows the question
         app.keys("Blue", ENTER)
-        self.see(app, "> Blue")
+        self.gone(app, "asks you")
+        self.see(app, "Blue")
         self.until(lambda: self.said(id)[-1] == "Blue")
 
     def test_the_daemon_dies_and_comes_back(self):
@@ -211,7 +227,8 @@ class Tui(unittest.TestCase):
         app.keys("step typed meanwhile", ENTER)
         self.see(app, "waits for Vitals: step typed meanwhile")
         app.keys(ESC, "S")
-        self.see(app, "> step typed meanwhile", 12)
+        self.gone(app, "waits for Vitals", 12)
+        self.see(app, "step typed meanwhile")
         self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
 
     def project(self):
@@ -267,7 +284,7 @@ class Tui(unittest.TestCase):
         self.see(app, "is checked from now on")
         self.assertEqual(self.call("GET", f"/api/agents/{id}/check")["command"], "grep -q line work.txt")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
-        self.see(app, "Its check passed")
+        self.see(app, "Proved:")
         app.keys("R", "y")
         self.see(app, "Review of")
 
@@ -315,14 +332,14 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         id = self.new("Long", "slow " * 40)
-        self.see(app, "Working")
+        self.see(app, "1 working")
         self.kill_daemon()
         self.see(app, "Vitals is not running", 12)
         app.keys(ESC, "S")
         self.see(app, "1 agent was cut off. Press C to continue it", 12)
         self.assertTrue(self.agent(id)["cut_off"])
         app.keys("C")
-        self.see(app, "Working")
+        self.see(app, "1 working")
         self.assertFalse(self.agent(id)["cut_off"])
         self.assertNotIn(squeeze("cut off. Press"), app.screen())
 
@@ -330,7 +347,7 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         id = self.new("Long", "slow " * 20)
-        self.see(app, "Working")
+        self.see(app, "1 working")
         app.keys(ESC, "q")
         self.assertEqual(app.end(), 0)
         self.assertEqual(self.agent(id)["state"], "working")
@@ -345,7 +362,7 @@ class Tui(unittest.TestCase):
         for (name, leave), caught in itertools.product(ways.items(), (False, True)):
             with self.subTest(name, parent_caught_signals=caught):
                 app = self.open(caught=caught)
-                self.see(app, "Vitals")
+                self.see(app, "No agents yet")
                 leave(app)
                 app.end()
                 self.assertEqual(termios.tcgetattr(app.fd)[3], app.before[3], "typing stays broken")
@@ -366,12 +383,12 @@ class Tui(unittest.TestCase):
         self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
         shown = self.see(app, "Which bread?")
         self.assertIn(squeeze("Which mauve?"), shown)
-        app.keys("[" if "▌?BakerAsksyou" in shown else "]")  # whichever was in focus, now the other one
-        first = "Baker" if "▌?BakerAsksyou" in shown else "Painter"
+        app.keys("[" if "›BakerAsksyou" in shown else "]")  # whichever was in focus, now the other one
+        first = "Baker" if "›BakerAsksyou" in shown else "Painter"
         other = "Painter" if first == "Baker" else "Baker"
-        self.see(app, f"▌? {other} Asks you")
+        self.see(app, f"› {other} Asks you")
         app.keys("\x1b[D")
-        self.see(app, f"▌? {first} Asks you")
+        self.see(app, f"› {first} Asks you")
         app.keys("s", "y")
         end = time.time() + 5
         while self.agent(ids[first])["state"] != "stopped" and time.time() < end:
@@ -388,20 +405,19 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         app.keys("/")
-        self.see(app, "/settings every setting")
-        app.keys("sett", ENTER)
-        self.see(app, "notify.need true")
-        app.keys("notify.need", ENTER)
-        self.see(app, "notify.need false")
-        self.assertFalse(self.call("GET", "/api/config")["notify"]["need"])
-        app.keys(*"\x7f" * len("notify.need"), "slots", ENTER, "\x7f", "99", ENTER)
-        self.see(app, "slots = 99")  # what was typed stays
+        self.see(app, "/model")
+        app.keys("sett", ENTER, "notify.need", ENTER)  # the command, the setting, then its value
+        self.see(app, "true")
+        app.keys("fal", ENTER)
+        self.until(lambda: not self.call("GET", "/api/config")["notify"]["need"])
+        app.keys("/settings slots 99", ENTER)
+        self.see(app, "/settings slots 99")  # refused, so what was typed comes back
         self.assertEqual(self.call("GET", "/api/config")["slots"], 8)
         app.keys("\x7f", "\x7f", "3", ENTER)
         self.until(lambda: self.call("GET", "/api/config")["slots"] == 3)
-        app.keys(*"\x7f" * len("slots"), "\x7f")  # nothing typed any more: the lit one goes back to its default
+        app.keys("/settings slots default", ENTER)
         self.until(lambda: self.call("GET", "/api/config")["slots"] == 8)
-        app.keys(ESC, "/new step from a command", ENTER)
+        app.keys("/new step from a command", ENTER)
         self.until(lambda: self.call("GET", "/api/state")["agents"])
         id = self.call("GET", "/api/state")["agents"][0]["id"]
         self.until(lambda: self.said(id) == ["step from a command"])
@@ -425,7 +441,8 @@ class Tui(unittest.TestCase):
         self.see(app, "next: step later")
         app.keys("typed", "\x03")
         self.until(lambda: self.said(id)[1:] == ["step later"])
-        self.see(app, "> step later")
+        self.gone(app, "next:")
+        self.see(app, "step later")
         self.see(app, "Test answer")
         self.assertIn("typed", app.screen())
         self.assertEqual(self.said(id)[1:], ["step later"])

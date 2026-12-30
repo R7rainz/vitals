@@ -10,7 +10,7 @@ pub fn App.open_picker(mut a: App, seek: Seek) {
         .Agents => Picker.open(seek, "Find an agent", a.agent_choices())
         .Folders => Picker.open(seek, "Pick a folder", a.folder_choices())
         .Histories => Picker.open(seek, "Search every history", [])
-        .Settings => Picker.open(seek, "Settings", a.setting_choices())
+        .Messages => Picker.open(seek, "Your messages", a.message_choices())
     })
 }
 
@@ -27,7 +27,7 @@ pub fn App.agent_choices(a: App) -> Vec<Choice> {
 }
 
 /// Each folder an agent worked in, the last used on top.
-priv fn App.folder_choices(a: App) -> Vec<Choice> {
+fn App.folder_choices(a: App) -> Vec<Choice> {
     let seen: Set<str> = []
     let out: Vec<Choice> = []
     for i in a.newest_first() {
@@ -39,35 +39,31 @@ priv fn App.folder_choices(a: App) -> Vec<Choice> {
     out
 }
 
-priv fn App.newest_first(a: App) -> Vec<u64> {
+fn App.newest_first(a: App) -> Vec<u64> {
     let order = [i for i in 0..a.agents.len()]
     order.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[y].updated.cmp(a.agents[x].updated) })
     order
 }
 
 pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
-    if p.seek is .Settings {
-        if !p.editing.is_empty() && code == terminal.KEY_ENTER { return a.set_setting(p.editing, p.input.text().trim()) }
-        if !p.editing.is_empty() && code == terminal.KEY_ESCAPE {
-            p.end_edit()
-            a.picker = .Some(p)
-            return
-        }
-        if p.editing.is_empty() && p.input.is_empty() && code == terminal.KEY_BACKSPACE && p.held() is .Some(c) { return a.set_setting(c.key, "") }
-    }
+    if p.seek is .Messages && a.message_key(p, code, mods) { return }
+    let held = p.held()
     let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
     a.picker = .Some(p.clone())
     match act {
         .Stay => {}
         .Typed => a.search_all()
-        .Close => a.picker = .None
+        .Close => {
+            a.picker = .None
+            if p.seek is .Messages { a.go_back() }
+        }
         .Take => a.take_choice(p)
     }
+    if p.seek is .Messages && act is .Stay | .Typed && p.held() is .Some(c) && !(held is .Some(h) && h.key == c.key) { a.follow_choice(p) }
 }
 
 pub fn App.take_choice(mut a: App, p: Picker) {
     let c = p.held() ?? return
-    if p.seek is .Settings { return a.change_setting(c.key) }
     a.picker = .None
     match p.seek {
         .Agents => {
@@ -81,7 +77,7 @@ pub fn App.take_choice(mut a: App, p: Picker) {
             a.form = .Some(next)
         }
         .Histories => a.go_to_hit(c, p.input.text())
-        .Settings => {}
+        .Messages => if a.message_at(c.seq) is .Some(k) { a.to_message(k) }
     }
 }
 

@@ -17,6 +17,17 @@ fn has_said(mut a: App, events: Vec<vitals.core.Event>) {
     let _ = a.on_msg(.Answer { call, text: std.json.encode(events) })
 }
 
+test "keys pressed before Vitals answered keep their effect" {
+    let app = starting()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    assert !app.is_writing() && app.on_key('q', 0) is .Quit
+    let other = starting()
+    assert !(other.on_key('c', terminal.MOD_CTRL) is .Quit)
+    let _ = other.on_msg(online([some_agent("a", "idle")]))
+    assert other.is_writing() && other.on_key('c', terminal.MOD_CTRL) is .Quit
+}
+
 test "the first message starts an agent in this folder, named by its first words" {
     let app = starting()
     // Typed before Vitals is there: it waits, and is sent once.
@@ -56,11 +67,11 @@ test "letters go into the box or are keys, and the screen says which" {
     let app = ready(80)
     app.go("a")
     press(mut app, "i")
-    assert app.is_writing() && picture(mut app, 80, false).contains("─ write ─")
+    assert app.is_writing() && !picture(mut app, 80, false).contains("  keys  ")
     press(mut app, "x q?")
     assert app.box.input.text() == "x q?" && app.confirm is .None && !app.menu
     let _ = app.on_key(terminal.KEY_ESCAPE, 0)
-    assert !app.is_writing() && picture(mut app, 80, false).contains("─ keys ─")
+    assert !app.is_writing() && picture(mut app, 80, false).contains("  keys  ")
     press(mut app, " ")
     assert app.menu && app.box.input.text() == "x q?"
 }
@@ -97,7 +108,7 @@ test "a message that was refused comes back, before what was typed since" {
     app.go("a")
     press(mut app, "ione")
     enter(mut app)
-    let sent = Call.Prompt { id: "a", text: "one" }
+    let sent = Call.Prompt { id: "a", text: "one", question: 0 }
     assert app.calls.contains(sent) && app.box.input.is_empty()
     // The draft on the disk still has it until it arrived.
     assert app.drafts.get_cloned("a") == .Some("one")
@@ -182,4 +193,16 @@ test "the box grows with the text, and the conversation keeps its room" {
     press(mut app, "end")
     let text = picture(mut app, 80, false)
     assert app.talk_rows() < before && app.talk_rows() >= 8 && text.contains("end")
+}
+
+test "what was typed is written in the first pause, however the keys and the clock fall" {
+    let app = writing_to("a")
+    app.saved_at = 10_000
+    app.by_key = true
+    press(mut app, "h")
+    app.now = 10_400
+    assert !app.saves_now()
+    // The next drawing comes from the clock, not from a key.
+    app.now = 10_900
+    assert app.saves_now()
 }

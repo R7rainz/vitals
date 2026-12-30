@@ -14,7 +14,12 @@ pub shareable service Schedule {
     fn find(id: str) -> Option<vitals.automations.Automation>;
     /// Edits the one with the id in `ask`, or adds it with that id.
     fn edit(ask: vitals.automations.Ask) -> vitals.automations.Automation fails { vitals.automations.Refused, std.sys.IoError };
-    /// Counts also when the disk is full. A restart then forgets it, which is better than a run that starts twice.
+    /// Notes that a run starts, before it does. When that cannot be kept nothing may start, or it would start again after the
+    /// next start of Vitals.
+    fn start(id: str, chat: str, at: u64) -> Option<vitals.automations.Automation> fails { std.sys.IoError };
+    /// Writes the list as it is, to learn whether that is possible.
+    fn keep() fails { std.sys.IoError };
+    /// Counts also when the disk is full. A restart then forgets it.
     fn change(id: str, c: vitals.automations.Change) -> Option<vitals.automations.Automation>;
     fn remove(id: str) fails { std.sys.IoError };
     /// Lets those that wait for their chat try again.
@@ -40,6 +45,23 @@ priv struct ScheduleState {
     /// Due, but their chat has no room for them. `retry` lets them try again, so nobody has to look every minute.
     waiting: Set<str>
     look: u64
+}
+
+/// Applies `c` to the one with this id and returns it.
+priv fn ScheduleState.put(mut s: ScheduleState, id: str, c: vitals.automations.Change) -> Option<vitals.automations.Automation> needs { std.sys.Clock } {
+    for i in 0..s.list.len() {
+        if s.list[i].id != id { continue }
+        s.list[i].apply(c)
+        // Only now is this time over. `Ended` is about the run before it.
+        if !(c is .Ended { .. }) {
+            s.let_go(id)
+            if c is .Waits(_) { let _ = s.waiting.insert(id.clone()) }
+            let now = vitals.core.now_ms()
+            if !(c is .Later { .. } | .Waits(_)) && s.list[i].enabled && s.list[i].next > 0 && s.list[i].next <= now { s.list[i].advance(now) }
+        }
+        return .Some(s.list[i].clone())
+    }
+    .None
 }
 
 priv fn ScheduleState.is_taken(s: ScheduleState, id: str) -> bool { s.starting.contains(id) || s.waiting.contains(id) }
@@ -81,24 +103,31 @@ pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Sc
 
     fn change(id: str, c: vitals.automations.Change) -> Option<vitals.automations.Automation> {
         let done = std.sync.Shared.with_mutex(state, { mut s =>
-            for i in 0..s.list.len() {
-                if s.list[i].id != id { continue }
-                s.list[i].apply(c)
-                // Only now is this time over. `Ended` is about the run before it.
-                if !(c is .Ended { .. }) {
-                    s.let_go(id)
-                    if c is .Waits(_) { let _ = s.waiting.insert(id.clone()) }
-                    let now = vitals.core.now_ms()
-                    if !(c is .Later { .. } | .Waits(_)) && s.list[i].enabled && s.list[i].next > 0 && s.list[i].next <= now { s.list[i].advance(now) }
-                }
-                keep_schedule(home, s.list)
-                return Option<vitals.automations.Automation>.Some(s.list[i].clone())
-            }
-            Option<vitals.automations.Automation>.None
+            let now = s.put(id, c)
+            if now is .Some(_) { keep_schedule(home, s.list) }
+            now
         })
         let _ = line.try_send(1)
         done
     }
+
+    fn start(id: str, chat: str, at: u64) -> Option<vitals.automations.Automation> fails { std.sys.IoError } {
+        let done = std.sync.Shared.with_mutex(state, { mut s =>
+            let before = s.list.clone()
+            let now = s.put(id, .Started { chat: chat.clone(), at })
+            vitals.automations.save(home, s.list) catch {
+                e => {
+                    s.list = before
+                    fail e
+                }
+            }
+            now
+        })
+        let _ = line.try_send(1)
+        done
+    }
+
+    fn keep() fails { std.sys.IoError } { std.sync.Shared.with_mutex(state, { s => vitals.automations.save(home, s.list)? }) }
 
     fn remove(id: str) fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>

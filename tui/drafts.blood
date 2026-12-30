@@ -3,8 +3,10 @@
 /// has how the person left the app.
 namespace vitals.tui
 
-/// Longest time a typed word is only in memory.
+/// While somebody types, a write to the disk at each key would be felt.
 const SAVE_EVERY: u64 = 1000
+/// Between keys there is time. The screen is drawn once a second at least, so nothing typed is only in memory for longer.
+const SAVE_IDLE: u64 = 250
 
 pub fn load_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
     std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/drafts.json") ?? "{}") ?? Map.new()
@@ -16,9 +18,16 @@ pub fn App.set_draft(mut a: App, id: str, text: str) {
     let _ = a.unsaved.insert(id.clone())
 }
 
-/// Writes changed drafts, once a second at most unless it is `last`.
+/// Whether it is time to write what changed. Runs with every drawing.
+fn App.saves_now(mut a: App) -> bool {
+    let wait = if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
+    a.by_key = false
+    !a.unsaved.is_empty() && since(a.saved_at, a.now) >= wait
+}
+
+/// Writes changed drafts, not too often unless it is `last`.
 pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
-    if a.unsaved.is_empty() || !last && since(a.saved_at, a.now) < SAVE_EVERY { return }
+    if !a.saves_now() && !(last && !a.unsaved.is_empty()) { return }
     a.saved_at = a.now
     // Another window may have saved some too, so only those that changed here are replaced.
     let all = load_drafts(home)
@@ -43,9 +52,9 @@ priv fn write_own(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoE
     }
 }
 
-/// How the person left the app: the agent they read last, and whether they keep the list open.
+/// How the person left the app: the agent they read last, whether they keep the list open, and the commands they use.
 @derive(std.Json, std.Eq)
-pub struct LastView { pub agent: str = "", pub list: bool = false }
+pub struct LastView { pub agent: str = "", pub list: bool = false, pub used: Vec<Used> = [] }
 
 pub fn load_view(home: str) -> LastView needs { std.sys.Fs } {
     std.json.decode<LastView>(std.sys.Fs.read_text("$home/view.json") ?? "{}") ?? LastView {}
@@ -53,7 +62,7 @@ pub fn load_view(home: str) -> LastView needs { std.sys.Fs } {
 
 /// Writes it when it changed. A failure costs one key press at the next start, so it is not worth a message.
 pub fn App.save_view(mut a: App, home: str) needs { std.sys.Fs } {
-    let now = LastView { agent: if a.read.is_empty() { a.view_saved.agent.clone() } else { a.read.clone() }, list: a.list_open }
+    let now = LastView { agent: if a.read.is_empty() { a.view_saved.agent.clone() } else { a.read.clone() }, list: a.list_open, used: [Used { name: u.name.clone(), n: u.n } for u in a.used] }
     if now == a.view_saved { return }
     let _ = try write_own("$home/view.json", std.json.encode(now))
     a.view_saved = now

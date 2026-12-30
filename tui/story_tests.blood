@@ -26,7 +26,7 @@ test "a turn reads as request, calls, answer and end" {
     assert shown(s) == "Asked: Fix it | Step: a.txt | Say: Done. | Ended: "
     let read = s.items[place_of(s, "a.txt")]
     assert read.state is .Failed && read.output == "gone" && read.took == 1000 && read.name == "read_file"
-    assert s.items[s.items.len() - 1].why == "6s, 1.5k tokens"
+    assert s.items[s.items.len() - 1].why == "6s   1.5k tokens"
 }
 
 test "live pieces grow one answer, and the full answer replaces them" {
@@ -78,9 +78,9 @@ test "changed files and a check are one line that unfolds, and can be found" {
     let _ = s.fill([ev(1, "user", "Fix it"), changed, check])
     assert shown(s) == "Asked: Fix it | Note: 1 file changed | Warning: Not proved: `npm test` failed"
     assert s.fits(1, "login.ts") && s.fits(2, "tests failed")
-    let closed = lines_of(s.items[2], "", Look {}, 60).len()
+    let closed = lines_of(s.items[2], Name { text: "opus" }, Look {}, 60).len()
     s.toggle(2)
-    assert closed == 1 && lines_of(s.items[2], "", Look {}, 60).len() == 2
+    assert closed == 1 && lines_of(s.items[2], Name { text: "opus" }, Look {}, 60).len() == 2
 }
 
 fn call_of(seq: u64, tool: str, call: str, input: str) -> vitals.core.Event {
@@ -126,7 +126,7 @@ test "a question shows by itself, and the call that asked it only when it failed
         let _ = s.fill([ev(1, "user", "Go"), start.clone(), call_of(3, "mcp__vitals__ask_person", "", "{}"), ev(4, "need", "Which **one**?"), result_of(5, "mcp__vitals__ask_person", good)])
         assert shown(s) == if good { "Asked: Go | Question: Which **one**?" } else { "Asked: Go | Step:  | Question: Which **one**?" }
         let at = place_of(s, "Which **one**?")
-        assert text_of(lines_of(s.items[at], "", Look {}, 60)) == "\n? Which one?" && s.items[at].state is .Running
+        assert text_of(lines_of(s.items[at], Name { text: "opus" }, Look {}, 60)) == "\nopus\n? Which one?" && s.items[at].state is .Running
         let _ = s.fill([ev(6, "user", "This")])
         assert s.items[at].state is .Ok
     }
@@ -154,6 +154,30 @@ test "a conversation looks like one" {
         ev(10, "say", "Done."), vitals.core.Event { tokens_in: 200_000, tokens_out: 36_000, ..ev(11, "usage", "") }, ev(29, "done", "Finished"),
     ])
     let out: Vec<Line> = []
-    for i in s.items { out.append_move(lines_of(i, "", Look {}, 60)) }
-    assert text_of(out) == "\n> Fix the readme\n\nI'll look at it first.\n\n* Read  README.md\n* Edit  README.md  +1 -1\n   a\n  -b\n  +c\n* Bash  npm test  2s\n  1\n  2\n  3\n  4\n  ▸ 3 more lines\n\nDone.\n\n28s, 236k tokens"
+    for i in s.items { out.append_move(lines_of(i, Name { text: "opus" }, Look {}, 60)) }
+    assert text_of(out) == "\n\nFix the readme\n\n\nopus\nI'll look at it first.\n\nread      README.md\nchanged   README.md${std.text.repeat(" ", 34)}  +1 -1\n           a\n          -b\n          +c\nran       npm test${std.text.repeat(" ", 38)}  2s\n          1\n          2\n          3\n          4\n          ▸ 3 more lines\n\nDone.\n\n28s   236k tokens"
+}
+
+test "with an answer the agent has read what others sent meanwhile, and only that" {
+    let s = Story.new("a", 0)
+    let _ = s.fill([
+        ev(1, "need", "Which colour?"), vitals.core.Event { why: "a2", ..ev(2, "message", "${WAITS_FOR_ANSWER}Tests are done") }
+        vitals.core.Event { why: "a2", ..ev(3, "message", "${WAITS}And hurry") }, vitals.core.Event { why: "you", ..ev(4, "message", "${WAITS}And the docs") }
+    ])
+    assert s.waiting.len() == 3 && s.waiting[0].text == "Tests are done"
+    let _ = s.fill([vitals.core.Event { why: "you", ..ev(5, "user", "red") }])
+    assert s.waiting == [Waiting { text: "And the docs", from: "you" }]
+}
+
+fn set(seq: u64, text: str, detail: str) -> vitals.core.Event { vitals.core.Event { detail: detail.clone(), ..ev(seq, "setup", text) } }
+
+test "of the lines about model and effort only the newest stays" {
+    let s = Story.new("a", 0)
+    let _ = s.fill([
+        set(1, "From its next turn on it uses opus", "{\"name\":\"A\",\"model\":\"opus\",\"effort\":\"\"}"), ev(2, "user", "Go")
+        set(3, "From its next turn on its effort is high", "{\"name\":\"A\",\"model\":\"opus\",\"effort\":\"high\"}")
+        set(4, "Its name is now Shop", "{\"name\":\"Shop\",\"model\":\"opus\",\"effort\":\"high\"}")
+        set(5, "From its next turn on its effort is max", "{\"name\":\"Shop\",\"model\":\"opus\",\"effort\":\"max\"}")
+    ])
+    assert [i.text.clone() for i in s.items if i.kind is .Note && !i.hidden] == ["Now called Shop", "Now: opus, max"]
 }

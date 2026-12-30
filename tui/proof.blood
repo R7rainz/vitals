@@ -5,7 +5,7 @@ namespace vitals.tui
 /// Longer commands would not fit on a small screen together with the question.
 const LONGEST: u64 = 400
 
-/// Rows a question needs besides what there is to read: title, blanks, the choice and the border.
+/// Rows a question needs besides what there is to read: title, blanks, the choice and the air around it.
 pub const QUESTION: u64 = 6
 
 /// `project` is the folder the check belongs to, when the daemon names it.
@@ -36,7 +36,7 @@ pub fn App.review(mut a: App) {
 pub fn App.check_came(mut a: App, id: str, answer: str) {
     let c = std.json.decode<Check>(answer) ?? return a.say("The check of this project cannot be read", true)
     let i = a.find(id) ?? return
-    if a.cursor != id || a.is_asking() { return }
+    if a.cursor != id || a.is_asking() && !(a.is_writing() && a.box.input.is_empty()) { return }
     let project = short_dir(if c.project.is_empty() { a.agents[i].dir } else { c.project }, a.user_home)
     let hint = if !c.command.is_empty() { "Empty means no check" } else if !c.suggestion.is_empty() { "Suggested, because of the project's files" } else { "Such as: npm test" }
     let command = clean(if c.command.is_empty() { c.suggestion } else { c.command }, false)

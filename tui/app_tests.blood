@@ -59,7 +59,7 @@ test "the question is on the screen, and one key answers it" {
     assert !picture(mut app, 80, false).contains("press a to answer")
     press(mut app, "aYes")
     let _ = app.on_key(terminal.KEY_ENTER, 0)
-    assert app.calls.contains(Call.Prompt { id: "b", text: "Yes" })
+    assert app.calls.contains(Call.Prompt { id: "b", text: "Yes", question: 0 })
 }
 
 test "the question can be answered from the accounts screen too" {
@@ -72,7 +72,7 @@ test "state shows as a word without colour too" {
     let app = ready(80)
     let text = picture(mut app, 80, true)
     // The list has a sign for each, and the open one says it in words.
-    assert text.contains("● Agent a") && text.contains("? Agent b") && text.contains("✓ Agent c") && text.contains("Asks you")
+    assert text.contains("● Agent a") && text.contains("? Agent b") && text.contains("✓ Agent c") && text.contains("1 asks you")
 }
 
 test "an agent that starts late does not take the person away from what is being typed" {
@@ -115,7 +115,7 @@ test "stopping and deleting ask first" {
 test "the list opens and closes, and the timeline gets its room" {
     let app = ready(80)
     // Nothing was open before: the list shows, and what the cursor is on beside it.
-    assert app.shows_list() && app.pane is .List && app.reader.story.id == app.cursor && app.story_width() == 47
+    assert app.shows_list() && app.pane is .List && app.reader.story.id == app.cursor && app.story_width() == 48
     let _ = app.on_key(terminal.KEY_DOWN, 0)
     assert app.reader.story.id == app.cursor
     let _ = app.on_key(terminal.KEY_RIGHT, 0)
@@ -235,7 +235,7 @@ test "agents that were cut off are offered to go on, one or all, and look differ
     let _ = app.on_msg(online(cut.to_vec()))
     app.calls.clear()
     let text = picture(mut app, 80, false)
-    assert text.contains("2 agents were cut off. Press C to continue them") && text.contains("↻ Agent a") && text.contains("■ Agent c") && text.contains("Cut off")
+    assert text.contains("2 agents were cut off. Press C to continue") && text.contains("↻ Agent a") && text.contains("■ Agent c") && text.contains("Cut off")
     app.go("c")
     app.calls.clear()
     press(mut app, "o")

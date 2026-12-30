@@ -34,6 +34,7 @@ pub fn App.groups(a: App) -> Vec<Group> {
         if !reading { go.push(hint("Enter", terminal.KEY_ENTER, "open the agent")) } else if a.reader.picked is .Some(_) { go.push(hint("Enter", terminal.KEY_ENTER, "unfold or fold")) }
     }
     if reading && a.is_split() { go.push(hint("← →", 0, "agent beside it")) }
+    if reading && !a.reader.story.asks.is_empty() { go.append_move([letter(k.previous_ask, "your message before"), letter(k.next_ask, "your next message"), letter(k.timeline, "all your messages")]) }
     if many { go.append_move([letter(k.next, "next agent"), letter(k.previous, "agent before it")]) }
     if a.find(a.before) is .Some(_) { go.push(letter(k.last, "where you were")) }
     if a.agents.any({ x => x.state is "needs_you" | "failed" }) { go.push(letter(k.waiting, "one that waits")) }
@@ -45,6 +46,11 @@ pub fn App.groups(a: App) -> Vec<Group> {
     if a.find(a.cursor) is .Some(i) {
         let x = a.agents[i]
         mine.push(letter(k.write, "write a message"))
+        if a.asks_yes() { mine.push(hint("y", 'y', "yes to its question")) }
+        if a.has_box() { mine.push(letter(k.agent, "model, effort, name")) }
+        let answer = if a.has_box() { a.last_answer() } else { "" }
+        if !answer.is_empty() { mine.push(letter(k.copy, "copy the answer")) }
+        if answer.contains("```") { mine.push(letter(k.copy_code, "copy its code")) }
         if x.cut_off { mine.push(letter(k.go_on, "let it go on")) }
         if a.can_stop(x.id) { mine.push(letter(k.stop, "stop it")) }
         if !x.is_busy() {
@@ -67,7 +73,7 @@ pub fn App.groups(a: App) -> Vec<Group> {
     let view: Vec<Hint> = []
     if !a.rows.is_empty() { view.push(letter(k.list, if a.shows_list() { "close the list" } else { "list of agents" })) }
     if many && a.is_wide() { view.push(letter(k.split, if a.split { "one agent" } else { "side by side" })) }
-    if reading { view.append_move([hint("PgUp PgDn", 0, "a page"), hint("Home End", 0, "oldest or newest")]) }
+    if reading { view.append_move([hint("PgUp PgDn", 0, "a page"), hint("Home End", 0, "oldest or newest"), hint("Drag", 0, "select and copy"), hint("Option+drag", 0, "select as the terminal does")]) }
 
     let all = [Group { title: "Go to", keys: go }, Group { title: "This agent", keys: mine }, Group { title: "Work", keys: work }
         Group { title: "Search", keys: find }, Group { title: "View", keys: view }, Group { title: "Vitals", keys: last }]
@@ -96,14 +102,17 @@ priv fn packed(groups: Vec<Group>, most: u64) -> Vec<Vec<Cell>> {
     }
 }
 
-priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>(a.width / CELL, 1)) }
+priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>((a.width - a.margin() + 1) / CELL, 1)) }
 
 /// `(rows on the screen, rows in all)`
 fn App.menu_size(a: App) -> (u64, u64) {
     let rows: u64 = 0
     for c in a.menu_columns() { rows = std.num.max<u64>(rows, c.len()) }
-    (std.num.min<u64>(rows, a.height - 4), rows)
+    (std.num.min<u64>(rows, a.height - a.menu_air() - 2), rows)
 }
+
+/// Blank rows above and below.
+priv fn App.menu_air(a: App) -> u64 { if a.is_roomy() { 2 } else { 0 } }
 
 /// A key while the menu is open. Returns whether it still has to do its action.
 fn App.menu_key(mut a: App, code: u32) -> bool {
@@ -123,12 +132,13 @@ fn App.draw_menu(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let columns = a.menu_columns()
     let (seen, rows) = a.menu_size()
     let top = std.num.min<u64>(a.menu_top, rows - seen)
-    let width = std.num.min<u64>(a.width / columns.len(), 40)
+    let width = std.num.min<u64>((a.width - a.margin() + 1) / columns.len(), 40)
     // Above the bottom line.
-    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 2).to_i16(), width: wide(a.width), height: wide(seen + 1), background: t.overlay, backdrop: false) { mut v =>
-        a.line(mut v, t, a.width, false, [Piece { text: std.text.repeat("─", a.width), ink: .Soft }])
+    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 1 - a.menu_air()).to_i16(), width: wide(a.width), height: wide(seen + a.menu_air()), background: t.overlay, backdrop: false) { mut v =>
+        if a.is_roomy() { a.line(mut v, t, a.width, false, []) }
         for r in top..top + seen {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                v.spacer(wide(a.margin() - 1), .fixed(1))
                 for c in columns {
                     let parts: Vec<Piece> = []
                     let code: u32 = 0

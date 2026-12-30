@@ -14,6 +14,7 @@ pub enum Confirm {
     Stop { id: str }
     Delete { id: str }
     DeleteAccount { id: str }
+    DeleteAutomation { id: str, name: str }
     Review { id: str }
     Check { id: str, project: str, command: str }
     /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
@@ -73,14 +74,45 @@ pub struct App {
     /// An empty chat is open. Its first message starts an agent.
     pub fresh: bool = false
     /// Model and effort for that agent.
-    pub fresh_model: str = ""
-    pub fresh_effort: str = ""
+    /// The text selected with the mouse, the button, and how far behind the edge the mouse is while it is down.
+    pub selected: Option<Selection> = .None
+    pub press: Option<Press> = .None
+    pub drag_col: u64 = 0
+    pub drag_row: u64 = 0
+    pub pull: i64 = 0
+    /// Whether a `Beat` is wanted, and whether one is on its way.
+    pub beat: bool = false
+    pub beating: bool = false
+    /// The code block under the mouse: its item and its number.
+    pub over: Option<(u64, u64)> = .None
+    /// Text for the clipboard of the terminal, because this computer has no other.
+    pub to_terminal: Option<str> = .None
+    pub setup: Fresh = Fresh {}
+    pub wish: Option<Wish> = .None
+    /// What the list above the box can offer besides agents.
+    pub models: Vec<vitals.accounts.ModelView> = []
+    pub known_accounts: Vec<vitals.accounts.AccountView> = []
+    pub automations: Vec<vitals.automations.Automation> = []
+    /// The line of a list that a click opened, while the box keeps what is in it.
+    pub asked: str = ""
+    /// Commands that ran in this window, and how often each was used at all.
+    pub ran: Vec<(u64, str)> = []
+    pub used: Vec<Used> = []
     /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
-    pub offer_at: u64 = 0
+    pub offer_at: Option<u64> = .None
     pub offer_off: bool = false
+    /// The dot under the mouse, and the message that is lit after a jump until a moment.
+    pub card: Option<Dot> = .None
+    pub glow: Option<(u64, u64)> = .None
+    /// Where the chat was before the list of messages opened. Nothing means at its end.
+    pub came_from: Option<Place> = .None
     /// Skills of the folder `skills_of`.
-    pub skills: Vec<Command> = []
+    pub skills: Vec<Skill> = []
     pub skills_of: str = ""
+    /// Whether they have come.
+    pub skills_here: bool = false
+    /// The question that was shown from its start because it is longer than the screen.
+    pub read_from_start: u64 = 0
     pub settings: vitals.config.Settings = vitals.config.Settings {}
     /// Choose the chat to begin with when the first list of agents comes.
     pub opening: bool = false
@@ -100,6 +132,8 @@ pub struct App {
     pub cut_seen: bool = false
     /// Messages that were typed and not sent, by agent. The one for a new agent has an empty name.
     pub drafts: Map<str, str> = Map.new()
+    /// Whether a key led to the drawing that comes next.
+    pub by_key: bool = false
     /// Whose drafts changed since they were last written to the disk, and when that was.
     pub unsaved: Set<str> = []
     pub saved_at: u64 = 0
@@ -115,6 +149,10 @@ pub struct App {
 
 /// From this width on, timelines fit side by side.
 pub const WIDE: u64 = 120
+
+/// What `GET /api/models` answers.
+@derive(std.Json)
+pub struct Offered { pub models: Vec<vitals.accounts.ModelView> = [] }
 
 @derive(std.Json)
 struct Overview { agents: Vec<vitals.core.Agent>, slots: u64 = 0 }
@@ -178,6 +216,10 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
             a.unsure(call, why)
             .Redraw
         }
+        .Beat => {
+            a.on_beat()
+            .Redraw
+        }
         .Click { on } => a.on_click(on)
     }
 }
@@ -216,11 +258,6 @@ priv fn App.dress(mut a: App, settings: str) {
     let (look, wrong) = Look.of(s)
     a.look = look
     a.settings = s.clone()
-    if a.picker is .Some(p) && p.seek is .Settings {
-        let next = p.clone()
-        next.renew(a.setting_choices())
-        a.picker = .Some(next)
-    }
     if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
     else if !wrong.is_empty() { a.say("$wrong must be a colour such as #8cb4e2 or rgb(140, 180, 226)", true) }
 }
@@ -239,7 +276,12 @@ priv fn App.start_from(mut a: App, state: str) {
     a.cut_seen = false
     a.list_changed(before)
     // Not when the person already typed something for a new agent.
-    if a.opening && a.outbox.is_empty() && a.box.input.is_empty() { a.open_first() }
+    if a.opening && a.accounts is .None && a.outbox.is_empty() && a.box.input.is_empty() {
+        // Esc counts, also when it was pressed before the first answer.
+        let was = a.writing
+        a.open_first()
+        a.writing = was
+    }
     a.opening = false
     a.send_waiting()
     a.calls.push(.Settings)
@@ -267,7 +309,7 @@ priv fn App.lose(mut a: App, foreign: bool) -> bool {
 }
 
 /// Takes the newest record of one agent. Older ones than we have are skipped.
-priv fn App.update(mut a: App, data: str) -> bool {
+fn App.update(mut a: App, data: str) -> bool {
     let new = std.json.decode<vitals.core.Agent>(data) ?? return false
     a.put(new)
 }
@@ -319,14 +361,14 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Create => {
             let from_box = a.message_done(call, true)
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
-            if !from_box { a.was_sent(call) }
+            if !from_box { a.was_sent(call) } else { a.setup = Fresh {} }
             let _ = a.put(new)
             a.list_changed(a.row_at())
             // Not when the person went on to something else.
             let away = if from_box { !a.fresh } else { a.is_writing() && !a.box.input.is_empty() }
             if a.form is .Some(_) || away { return }
             // What was typed while the agent started is for that agent.
-            let more = if from_box { a.box.input.text() } else { "" }
+            let more = if from_box { a.box.text() } else { "" }
             if !more.is_empty() { a.put_in_box("") }
             a.go(new.id)
             a.write()
@@ -365,21 +407,38 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
         .GoOnAll => a.say("All that were cut off go on", false)
         .Settings => a.dress(text)
-        .SetConfig { .. } => {
-            if a.picker is .Some(p) && p.seek is .Settings {
-                let next = p.clone()
-                next.end_edit()
-                a.picker = .Some(next)
-            }
+        .SetConfig { line } => {
             a.dress(text)
+            a.say("Saved: ${line.replace("vitals.", "")}", false)
         }
-        .Skills { .. } => a.skills = std.json.decode<Vec<Command>>(text) ?? []
+        .Skills { .. } => {
+            a.skills = std.json.decode<Vec<Skill>>(text) ?? []
+            a.skills_here = true
+        }
+        .Models => a.models = (std.json.decode<Offered>(text) ?? Offered {}).models.clone()
+        .Automations => a.automations = std.json.decode<Vec<vitals.automations.Automation>>(text) ?? []
+        .SetAutomation { .. } => {
+            let x = std.json.decode<vitals.automations.Automation>(text) ?? return
+            a.say("${first_words(clean(x.name, false), 40)} is ${if x.enabled { "on" } else { "off" }}", false)
+            a.calls.push(.Automations)
+        }
+        .RunAutomation { .. } => a.say("It runs now, in a chat of its own", false)
+        .DeleteAutomation { .. } => {
+            a.say("Deleted. Its chats stay", false)
+            a.calls.push(.Automations)
+        }
         // What changed is an event of the agent.
-        .SetUp { .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
+        .Copy { text: what } => {
+            let by_terminal = !text.is_empty()
+            if by_terminal { a.to_terminal = .Some(what.clone()) }
+            a.say(copied(what, by_terminal), false)
+        }
+        .SetUp { id, .. } => a.set_up_done(call, id, text)
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
             if call is .SaveAccount { .. } { a.was_sent(call) }
             a.account_at = std.num.min<u64>(a.account_at, std.u64.saturating_sub(list.len(), 1))
+            a.known_accounts = [x.clone() for x in list]
             if a.accounts is .Some(_) { a.accounts = .Some(list) }
         }
     }
@@ -402,7 +461,15 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
     if call is .Search { .. } { a.searching = "" }
     if a.message_done(call, false) { return a.say(why, true) }
     // An older Vitals knows no skills. The other commands still work.
-    if call is .Skills { .. } { return }
+    if call is .Skills { .. } {
+        a.skills_here = true
+        return
+    }
+    if call is .Models | .Automations { return }
+    // What was typed for it comes back.
+    if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
+    // What was shown at once was not taken.
+    if call is .SetUp { .. } { a.wish = .None }
     if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
         return

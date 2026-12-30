@@ -1,0 +1,365 @@
+/// Selecting text in the chat with the mouse, and what is copied from it: the text itself, without our margins and line
+/// ends, and code as the agent wrote it. Also what the keys and `/copy` copy. How it gets to the clipboard is in client.blood.
+namespace vitals.tui
+
+/// Presses on the same cell within this time count together: a word, then a paragraph.
+const TWICE_MS: u64 = 400
+/// The word at the right end of a code block that copies it.
+const COPY: str = "copy "
+
+/// A cell of the conversation: line `line` of item `item`, and how far into the text.
+@derive(Copy, std.Eq, std.Show)
+pub struct Spot { pub item: u64, pub line: u64, pub col: u64 }
+
+/// The left button went down in the conversation.
+pub struct Press { pub col: u64, pub row: u64, pub at: u64, pub spot: Spot, pub held: bool = true, pub count: u64 = 1 }
+
+/// Selected text. `story` and `first` say which timeline it counts in, so it ends when another one or another part is loaded.
+pub struct Selection { pub story: str, pub first: u64, pub width: u64, pub from: Spot, pub to: Spot }
+
+priv fn before(x: Spot, y: Spot) -> bool { x.item < y.item || x.item == y.item && (x.line < y.line || x.line == y.line && x.col < y.col) }
+
+/// The byte of `text` at cell `cells`, at the start of a whole letter.
+fn byte_at(text: str, cells: u64) -> u64 {
+    let (at, wide): (u64, u64) = (0, 0)
+    while at < text.len() {
+        let next = at + 1
+        while next < text.len() && text.floor_char_boundary(next) != next { next += 1 }
+        let w = text[at..next].str_width()
+        if wide + w > cells { break }
+        wide += w
+        at = next
+    }
+    at
+}
+
+/// The first and the last cell, in the order of the text.
+priv fn Selection.ends(s: Selection) -> (Spot, Spot) { if before(s.to, s.from) { (s.to, s.from) } else { (s.from, s.to) } }
+
+/// The cells of a line that are selected, the second one not included.
+fn Selection.cells(s: Selection, item: u64, line: u64) -> Option<(u64, u64)> {
+    let (a, b) = s.ends()
+    let here = Spot { item, line, col: 0 }
+    if before(here, Spot { col: 0, ..a }) || before(Spot { col: 0, ..b }, here) { return .None }
+    let from = if item == a.item && line == a.line { a.col } else { 0 }
+    let to = if item == b.item && line == b.line { std.u64.saturating_add(b.col, 1) } else { std.u64.MAX }
+    .Some((from, to))
+}
+
+/// `pieces` with the cells from `from` to `to` lit.
+fn picked_out(pieces: Vec<Piece>, from: u64, to: u64) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let at: u64 = 0
+    for p in pieces {
+        let a = byte_at(p.text, std.u64.saturating_sub(from, at))
+        let b = std.num.max<u64>(byte_at(p.text, std.u64.saturating_sub(to, at)), a)
+        if a > 0 { out.push(Piece { text: p.text[0..a].clone(), ink: p.ink }) }
+        if b > a { out.push(Piece { text: p.text[a..b].clone(), ink: p.ink, lit: true }) }
+        if b < p.text.len() { out.push(Piece { text: p.text[b..].clone(), ink: p.ink }) }
+        at += p.text.str_width()
+    }
+    out
+}
+
+/// What is copied of one line.
+priv fn part_of(l: Line, from: u64, to: u64) -> str {
+    let shown = join_text(l.pieces)
+    let (a, b) = (std.u64.saturating_sub(from, l.indent), std.u64.saturating_sub(to, l.indent))
+    let start = byte_at(shown, a)
+    // A line that was cut to fit is copied whole, when the cut is part of it.
+    if !l.whole.is_empty() && b >= shown.str_width() { return l.whole[std.num.min<u64>(byte_at(l.whole, a), l.whole.len())..].clone() }
+    let text = shown[start..std.num.max<u64>(byte_at(shown, b), start)].clone()
+    if start > 0 { return text }
+    "${std.text.repeat(" ", l.own)}${if text.starts_with("• ") && l.pieces[0].text == "• " { "- ${text["• ".len()..]}" } else { text }}"
+}
+
+/// The lines of item `i` as they are on the screen.
+fn App.lines_in(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
+    let item = r.story.items[i]
+    lines_of(item, if item.starts { a.voice(r.story.id) } else if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width - a.before() - a.margin())
+}
+
+priv fn App.first_seq(a: App) -> u64 { if a.reader.story.items.is_empty() { 0 } else { a.reader.story.items[0].seq } }
+
+/// What is selected in the timeline in focus.
+fn App.selection(a: App) -> Option<Selection> {
+    let s = (a.selected ?? return .None).clone()
+    let (_, b) = s.ends()
+    if s.story == a.reader.story.id && s.first == a.first_seq() && s.width == a.story_width() && b.item < a.reader.story.items.len() { .Some(s) } else { .None }
+}
+
+fn App.selected_text(a: App) -> str {
+    let s = a.selection() ?? return ""
+    let (from, to) = s.ends()
+    let out = ""
+    let any = false
+    for i in from.item..to.item + 1 {
+        let lines = a.lines_in(a.reader, i, s.width)
+        for n in 0..lines.len() {
+            if lines[n].mute || !any && lines[n].pieces.is_empty() { continue }
+            let (x, y) = s.cells(i, n) ?? continue
+            if any { out.push(lines[n].glue ?? "\n") }
+            out.push(part_of(lines[n], x, y))
+            any = true
+        }
+    }
+    let end = out.len()
+    while end > 0 && out.byte(end - 1) == '\n' { end -= 1 }
+    out[0..end].clone()
+}
+
+// The mouse
+
+/// Where the timeline in focus starts on the screen.
+priv fn App.talk_top(a: App) -> u64 { a.body_top() + a.head_rows() }
+
+/// Whether nothing lies over the conversation.
+fn App.is_bare(a: App) -> bool { a.picker is .None && a.form is .None && a.confirm is .None && a.typing is .None && a.accounts is .None && !a.menu && a.offered().is_empty() && a.reader.is_open() && (a.pane is .Story || a.has_both()) }
+
+/// The cell of the text under the mouse, or the nearest one.
+fn App.spot_at(a: App, col: u64, row: u64) -> Option<Spot> {
+    let r = a.reader
+    if r.story.items.is_empty() { return .None }
+    let range = r.heights.visible_range(r.page, 0)
+    let y = range.offset_y + std.num.min<i64>(std.u64.saturating_sub(row, a.talk_top()).to_i64(), r.page - 1)
+    let col = std.u64.saturating_sub(col, a.story_left() + a.before())
+    let last: Option<Spot> = .None
+    for i in range.first..range.end {
+        let (top, tall) = (r.heights.top(i), r.heights.height(i))
+        if tall < 1 { continue }
+        if y < top + tall { return .Some(Spot { item: i, line: std.num.max<i64>(y - top, 0).to_u64(), col }) }
+        last = .Some(Spot { item: i, line: (tall - 1).to_u64(), col: std.u32.MAX.to_u64() })
+    }
+    last
+}
+
+/// The left button goes down. In a chat this may become a selection, a click, or both.
+fn App.mouse_down(mut a: App, col: u64, row: u64) -> bool {
+    let had = a.selected is .Some(_)
+    a.selected = .None
+    let was = a.press.clone()
+    a.press = .None
+    if !a.is_bare() || row < a.talk_top() || row >= a.talk_top() + a.talk_rows() || col < a.body_left() { return had }
+    if a.is_split() {
+        let i = std.num.min<u64>((col - a.body_left()) / (a.column_width(0) + BETWEEN), a.columns.len() - 1)
+        if i != a.focus { a.go(a.id_in(i)) }
+    }
+    let right = a.story_left() + a.story_width() - if a.has_rail() { RAIL } else { 0 }
+    if col < a.story_left() || col >= right { return had }
+    let spot = a.spot_at(col, row) ?? return had
+    let count: u64 = if was is .Some(p) && p.col == col && p.row == row && since(p.at, a.now) <= TWICE_MS { p.count % 3 + 1 } else { 1 }
+    a.press = .Some(Press { col, row, at: a.now, spot, count })
+    if count == 1 { return true }
+    let lines = a.lines_in(a.reader, spot.item, a.story_width())
+    if spot.line >= lines.len() { return true }
+    let (from, to) = if count == 2 {
+        let l = lines[spot.line]
+        let (x, y) = word_at(join_text(l.pieces), std.u64.saturating_sub(spot.col, l.indent))
+        if y == x { return true }
+        (Spot { col: l.indent + x, ..spot }, Spot { col: l.indent + y - 1, ..spot })
+    } else {
+        let (x, y) = (spot.line, spot.line)
+        while x > 0 && lines[x].glue is .Some(_) { x -= 1 }
+        while y + 1 < lines.len() && lines[y + 1].glue is .Some(_) { y += 1 }
+        (Spot { item: spot.item, line: x, col: 0 }, Spot { item: spot.item, line: y, col: std.u32.MAX.to_u64() })
+    }
+    a.select(from, to)
+    true
+}
+
+priv fn App.select(mut a: App, from: Spot, to: Spot) { a.selected = .Some(Selection { story: a.reader.story.id.clone(), first: a.first_seq(), width: a.story_width(), from, to }) }
+
+/// The cells of the word at cell `at`. Paths and names of things count as one word.
+fn word_at(text: str, at: u64) -> (u64, u64) {
+    let i = byte_at(text, at)
+    if i >= text.len() || !in_word(text.byte(i)) { return (at, at) }
+    let (from, to) = (i, i)
+    while from > 0 && in_word(text.byte(from - 1)) { from -= 1 }
+    while to < text.len() && in_word(text.byte(to)) { to += 1 }
+    // The point that ends a sentence is no part of its last word.
+    while to > from + 1 && text.byte(to - 1) is '.' | ':' { to -= 1 }
+    let start = text[0..from].str_width()
+    (start, start + text[from..to].str_width())
+}
+
+priv fn in_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c >= 128 || c is '_' | '-' | '.' | '/' | '~' | '@' | ':' | '+' | '#' | '%' | '$' }
+
+/// The mouse moves with the button down. Behind the edge the text moves on, faster further out.
+fn App.mouse_drag(mut a: App, col: u64, row: u64) -> bool {
+    let p = (a.press ?? return false).clone()
+    if !p.held { return false }
+    if a.selected is .None && col == p.col && row == p.row { return false }
+    let (top, end) = (a.talk_top(), a.talk_top() + a.talk_rows())
+    a.pull = if row < top { -(top - row).to_i64() } else if row >= end { (row - end + 1).to_i64() } else { 0 }
+    a.drag_col = col
+    a.drag_row = row
+    a.extend(p.spot)
+    if a.pull != 0 && !a.beating { a.beat = true }
+    true
+}
+
+priv fn App.extend(mut a: App, start: Spot) {
+    if a.pull != 0 { a.reader.scroll(std.num.clamp<i64>(a.pull, -5, 5)) }
+    let to = a.spot_at(a.drag_col, a.drag_row) ?? return
+    let from = if a.selected is .Some(s) { s.from } else { start }
+    a.select(from, to)
+}
+
+/// Goes on while the mouse rests behind the edge.
+fn App.on_beat(mut a: App) {
+    a.beating = false
+    let .Some(p) = a.press else { return }
+    if !p.held || a.pull == 0 { return }
+    let start = p.spot
+    a.extend(start)
+    a.beat = true
+}
+
+/// The button is up again: copies what is selected, or was a click.
+fn App.mouse_up(mut a: App) -> bool {
+    let p = (a.press ?? return false).clone()
+    if !p.held { return false }
+    a.press = .Some(Press { held: false, ..p.clone() })
+    a.pull = 0
+    if a.selected is .Some(_) {
+        let text = a.selected_text()
+        if text.trim().is_empty() { a.selected = .None } else { a.to_clipboard(text) }
+        return true
+    }
+    if p.count > 1 { return false }
+    let at = p.spot.item
+    if at >= a.reader.story.items.len() { return false }
+    if a.over is .Some((item, block)) && item == at && p.spot.col + COPY.len() >= a.text_width() && a.is_copy_row(p.spot, block) {
+        if code_in(a.reader.story.items[at].text).get_cloned(block - 1) is .Some(text) { a.to_clipboard(text) }
+        return true
+    }
+    if !a.reader.can_pick(at) { return false }
+    let _ = a.on_click(.Item { column: a.focus, at })
+    true
+}
+
+/// The code block under the mouse, by its item and its place in it. Returns whether that is another one than before.
+fn App.over_code(mut a: App, col: u64, row: u64) -> bool {
+    let next: Option<(u64, u64)> = .None
+    let inside = row >= a.talk_top() && row < a.talk_top() + a.talk_rows() && col >= a.story_left() && col < a.story_left() + a.story_width()
+    if inside && a.is_bare() && a.spot_at(col, row) is .Some(s) && a.reader.story.items[s.item].text.contains("```") {
+        let lines = a.lines_in(a.reader, s.item, a.story_width())
+        if s.line < lines.len() && lines[s.line].block > 0 { next = .Some((s.item, lines[s.line].block)) }
+    }
+    if next == a.over { return false }
+    a.over = next
+    true
+}
+
+/// Whether the word that copies stands in this row: the first one of the block.
+priv fn App.is_copy_row(a: App, s: Spot, block: u64) -> bool {
+    let lines = a.lines_in(a.reader, s.item, a.story_width())
+    s.line < lines.len() && lines[s.line].block == block && (s.line == 0 || lines[s.line - 1].block != block)
+}
+
+/// `pieces` in `width` cells, with the word that copies at the right end.
+fn with_copy(pieces: Vec<Piece>, width: u64) -> Vec<Piece> {
+    let room = std.u64.saturating_sub(width, COPY.len() + 1)
+    let out: Vec<Piece> = []
+    let at: u64 = 0
+    for p in pieces {
+        let text = p.text[0..byte_at(p.text, std.u64.saturating_sub(room, at))].clone()
+        at += text.str_width()
+        out.push(Piece { text, ..p.clone() })
+    }
+    out.push(Piece { text: "${std.text.repeat(" ", width - COPY.len() - at)}$COPY", ink: .Mark })
+    out
+}
+
+fn App.to_clipboard(mut a: App, text: str) { a.calls.push(.Copy { text: with_tabs(text) }) }
+
+// Without a mouse
+
+/// The code blocks of a text in Markdown, each exactly as it was written.
+fn code_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let block: Option<Vec<str>> = .None
+    for line in text.lines() {
+        if line.trim().starts_with("```") {
+            block = if block is .Some(b) {
+                out.push(std.text.join(b, "\n"))
+                .None
+            } else { .Some([]) }
+        } else if block is .Some(b) {
+            let more = b.clone()
+            more.push(line.clone())
+            block = .Some(more)
+        }
+    }
+    // One that is still being written.
+    if block is .Some(b) { if !b.is_empty() { out.push(std.text.join(b, "\n")) } }
+    out
+}
+
+/// The text of what the keys point at: the picked step, the message that was jumped to, or the last answer.
+priv fn App.pointed_at(a: App) -> str {
+    let s = a.reader.story
+    if a.reader.picked is .Some(i) && i < s.items.len() {
+        let x = s.items[i].clone()
+        return std.text.join([t.clone() for t in [x.text.clone(), x.diff.clone(), x.output.clone()] if !t.is_empty()], "\n")
+    }
+    if a.reader.spot is .Some(seq) && a.message_at(seq) is .Some(k) { return s.items[s.asks[k]].text.clone() }
+    a.last_answer()
+}
+
+fn App.last_answer(a: App) -> str {
+    let s = a.reader.story
+    loop (i: u64 = s.items.len()) {
+        if i == 0 { break "" }
+        if s.items[i - 1].kind is .Say | .Live { break s.items[i - 1].text.clone() }
+        continue(i - 1)
+    }
+}
+
+/// `what` is empty for the text itself, `code` for its last code block, or `chat` for everything.
+fn App.copy_words(mut a: App, what: str, from: str) {
+    let blocks = code_in(from)
+    let text = match what {
+        "code" => blocks.pop() ?? ""
+        "chat" => a.whole_chat()
+        _ => from.clone()
+    }
+    if text.trim().is_empty() { return a.say(if what == "code" { "There is no code in it" } else { "There is nothing to copy yet" }, true) }
+    a.to_clipboard(text)
+}
+
+fn App.copy_pointed(mut a: App, code: bool) {
+    let text = a.pointed_at()
+    a.copy_words(if code { "code" } else { "" }, text)
+}
+
+fn App.copy_command(mut a: App, what: str) {
+    if !(what is "" | "code" | "chat") { return a.say("/copy takes the last answer, /copy code its last code block, /copy chat everything", true) }
+    let text = a.last_answer()
+    a.copy_words(what, text)
+}
+
+/// The loaded part of the chat in Markdown: who said what, and one line for each step.
+priv fn App.whole_chat(a: App) -> str {
+    let out: Vec<str> = []
+    let voice = ""
+    for x in a.reader.story.items {
+        let who = match x.kind {
+            .Asked | .Wrote => if x.why is "" | "you" { "You" } else { a.who(x.why).text }
+            .Say | .Live | .Question | .Step => a.name_of(a.reader.story.id)
+            _ => continue
+        }
+        if x.hidden || x.text.is_empty() { continue }
+        if who != voice { out.push("## $who") }
+        voice = who
+        out.push(if x.kind is .Step { "- ${x.name} ${x.text}" } else { x.text.clone() })
+    }
+    std.text.join(out, "\n\n")
+}
+
+/// What the line at the bottom says after `text` was copied.
+fn copied(text: str, by_terminal: bool) -> str {
+    let n = text.lines().len()
+    let what = if n == 1 { "1 line" } else { "$n lines" }
+    if by_terminal { "Sent $what to your terminal's clipboard" } else { "Copied $what" }
+}

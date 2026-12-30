@@ -10,9 +10,17 @@ const WHEEL: i64 = 3
 
 /// One event from the terminal. `raw` holds pasted text.
 pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
+    a.by_key = ev is .Key { .. }
     match ev {
         // A key held down is never an answer to a question.
         .Key { code, mods, kind, .. } => if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { .None } else { a.on_key(code, mods) }
+        .Mouse { kind: terminal.MOUSE_MOVE, col, row, .. } => {
+            let dots = a.hover(col.to_u64(), row.to_u64())
+            if a.over_code(col.to_u64(), row.to_u64()) || dots { .Redraw } else { .None }
+        }
+        .Mouse { kind: terminal.MOUSE_PRESS, button: 0, col, row, .. } => if a.mouse_down(col.to_u64(), row.to_u64()) { .Redraw } else { .None }
+        .Mouse { kind: terminal.MOUSE_DRAG, button: 0, col, row, .. } => if a.mouse_drag(col.to_u64(), row.to_u64()) { .Redraw } else { .None }
+        .Mouse { kind: terminal.MOUSE_RELEASE, .. } => if a.mouse_up() { .Redraw } else { .None }
         .Mouse { kind, col, .. } => {
             let by = if kind == terminal.MOUSE_SCROLL_UP { -WHEEL } else if kind == terminal.MOUSE_SCROLL_DOWN { WHEEL } else { return .None }
             a.on_wheel(col.to_u64(), by)
@@ -36,7 +44,8 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
             } else if a.has_box() && a.confirm is .None && !a.menu {
                 a.writing = true
                 a.load_box()
-                let _ = a.box.input.paste(text)
+                a.box.paste(text)
+                a.offer_at = .None
                 a.keep_box()
             }
             .Redraw
@@ -50,6 +59,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     if mods & terminal.MOD_CTRL != 0 && (code == 'c' || code == 'C') { return a.interrupt() }
     a.pressed_at = 0
     a.note = ""
+    a.selected = .None
     a.free_top = false
     if a.confirm is .Some(c) {
         if a.hides_command() && (code == 'y' || code == 'Y') { return .None }
@@ -74,6 +84,14 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.search_key(t.clone(), code, mods)
         return .Redraw
     }
+    if a.form is .None && a.accounts is .None && mods & terminal.MOD_ALT != 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
+        if a.reader.is_open() { a.next_message(code == terminal.KEY_DOWN) }
+        return .Redraw
+    }
+    if code == terminal.KEY_TAB && mods & terminal.MOD_SHIFT != 0 && a.has_box() && a.form is .None {
+        a.next_effort()
+        return .Redraw
+    }
     let is_find = mods & terminal.MOD_CTRL != 0 && code == 'f'
     if a.form is .Some(f) {
         if is_find {
@@ -91,6 +109,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.open_picker(.Agents)
         return .Redraw
     }
+    if !a.asked.is_empty() && a.offer_key(code, mods) { return .Redraw }
     if a.is_writing() {
         a.load_box()
         a.box_key(code, mods)
@@ -124,6 +143,8 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         return .Redraw
     }
     match code {
+        // With a message or a step picked, the same letter copies that.
+        c if c == 'y' && a.asks_yes() && a.reader.picked is .None && a.reader.spot is .None => a.say_yes()
         c if c == k.find => a.open_picker(.Agents)
         c if c == k.search_all => a.open_picker(.Histories)
         c if c == k.search => a.start_typing()
@@ -142,6 +163,12 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.review => a.review()
         c if c == k.check => if !a.cursor.is_empty() { a.calls.push(.Check { id: a.cursor.clone() }) }
         c if c == k.go_on_all => if a.cut_count() > 0 { a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
+        c if c == k.previous_ask => if a.reader.is_open() { a.next_message(false) }
+        c if c == k.next_ask => if a.reader.is_open() { a.next_message(true) }
+        c if c == k.timeline => a.open_timeline()
+        c if c == k.agent => if a.has_box() { a.form = .Some(a.setup_form()) }
+        c if c == k.copy => a.copy_pointed(false)
+        c if c == k.copy_code => a.copy_pointed(true)
         c if c == k.split => a.toggle_split()
         c if c == k.list => a.toggle_list()
         c if c == k.accounts => {
@@ -159,6 +186,7 @@ priv fn call_for(c: Confirm) -> Call {
         .Stop { id } => .Stop { id: id.clone() }
         .Delete { id } => .Delete { id: id.clone() }
         .DeleteAccount { id } => .DeleteAccount { id: id.clone() }
+        .DeleteAutomation { id, .. } => .DeleteAutomation { id: id.clone() }
         .Review { id } => .Review { id: id.clone() }
         .Check { id, command, .. } => .SetCheck { id: id.clone(), command: command.clone() }
         // Sure only when the warning was on the screen.
@@ -186,7 +214,7 @@ pub fn way_of(code: u32) -> Way {
 // The list
 
 priv fn App.list_key(mut a: App, code: u32) {
-    let page = std.num.max<u64>(a.body_rows(), 2).to_i64() - 1
+    let page = std.num.max<u64>(a.list_rows(), 2).to_i64() - 1
     match way_of(code) {
         .Up => a.move_cursor(-1)
         .Down => a.move_cursor(1)
@@ -264,6 +292,7 @@ fn App.to_newest(mut a: App) {
     } else {
         a.reader.heights.set_follow_tail(true, a.reader.page)
         a.reader.picked = .None
+        a.reader.spot = .None
     }
 }
 
@@ -279,11 +308,11 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
     if a.reader.is_open() && col >= a.list_width() {
         // The column under the mouse moves, whichever is in focus.
         let back = a.focus
-        if a.is_split() { a.turn_to(std.num.min<u64>(std.u64.saturating_sub(col, a.body_left()) / (a.column_width(0) + 1), a.columns.len() - 1)) }
+        if a.is_split() { a.turn_to(std.num.min<u64>(std.u64.saturating_sub(col, a.body_left()) / (a.column_width(0) + BETWEEN), a.columns.len() - 1)) }
         if by < 0 && a.reader.at_start() { a.earlier() } else if by > 0 && a.reader.at_end() { a.later() } else { a.reader.scroll(by) }
         a.turn_to(back)
     } else {
-        a.top = std.num.clamp<i64>(a.top.to_i64() + by, 0, std.num.max<i64>(a.rows.len().to_i64() - a.body_rows().to_i64(), 0)).to_u64()
+        a.top = std.num.clamp<i64>(a.top.to_i64() + by, 0, std.num.max<i64>(a.rows.len().to_i64() - a.list_rows().to_i64(), 0)).to_u64()
         a.free_top = true
     }
     .Redraw
@@ -296,7 +325,6 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
             a.jump_to(row)
             a.write()
         }
-        .Column { at } => if at < a.columns.len() { a.go(a.id_in(at)) }
         .Item { column, at } => {
             a.pane = .Story
             if column < a.columns.len() { a.go(a.id_in(column)) }
@@ -316,9 +344,15 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         }
         .Asking => a.answer()
         .Box => a.write()
+        .Model => a.ask_list("/model ")
+        .Effort => a.ask_list("/effort ")
+        .Dot { at } => {
+            a.card = .None
+            a.to_message(at)
+        }
         .Offer { at } => {
-            let all = a.offered()
-            if at < all.len() { a.take_command(all[at].name) }
+            let rows = a.offered()
+            if at < rows.len() { a.take_offer(rows[at], a.asked.is_empty()) }
         }
         .Key { code } => return a.on_key(code, 0)
     }
