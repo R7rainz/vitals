@@ -10,7 +10,8 @@ pub shareable service Hub {
     /// Registers a new agent and saves it.
     fn add(a: Agent) fails { std.sys.IoError };
     fn remove(id: str) fails { std.sys.IoError };
-    /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent.
+    /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent and for an event that no
+    /// longer fits, see `Agent.takes`.
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError };
     /// Helpers whose work `parent` asked for and has not heard back about. Empty while any of its helpers
     /// is still busy, waits for the person or a reminder, or was cut off, so the parent hears once, with everything. Each finished turn is
@@ -62,6 +63,7 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
             let a = s.agents.get_cloned(e.agent) ?? return Option<Event>.None
+            if !a.takes(e) { return Option<Event>.None }
             let was = a.clone()
             let stored = e.clone()
             stored.ts = now_ms()

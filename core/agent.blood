@@ -74,6 +74,14 @@ pub struct Setup { pub name: str, pub model: str, pub effort: str }
 /// Whether a turn is running or about to run.
 pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
 
+/// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
+/// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
+pub fn Agent.takes(a: Agent, e: Event) -> bool {
+    if e.kind == "paused" || (e.kind == "need" && e.why == NO_ACCOUNT) { return a.is_busy() || a.paused }
+    if e.kind == "user" && !e.account.is_empty() { return a.paused }
+    true
+}
+
 /// Folds one event into the record.
 pub fn Agent.apply(mut a: Agent, e: Event) {
     a.updated = e.ts
