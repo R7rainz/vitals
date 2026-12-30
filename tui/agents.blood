@@ -15,6 +15,7 @@ const RIGHT: u64 = 12
 fn App.open_overview(mut a: App) {
     if a.rows.is_empty() { return a.say("There are no agents yet", false) }
     if a.split { a.end_split() }
+    a.end_team()
     a.accounts = .None
     a.overview = true
     if a.fresh || a.find(a.cursor) is .None {
@@ -28,17 +29,17 @@ fn App.open_overview(mut a: App) {
 
 fn App.is_overview(a: App) -> bool { a.overview && a.pane is .List }
 
-/// Who gets what is typed: the agent after `@`, else the lit one.
+/// Who gets what is typed: the agent after `@` among all of them, else the lit one.
 fn App.addressed(a: App) -> Option<u64> {
     let text = a.box.input.text()
-    if !text.starts_with("@") { return a.find(a.cursor) }
+    if !a.is_overview() || !text.starts_with("@") { return a.find(a.cursor) }
     let (who, _) = a.named_in(text[1..])
     if who.len() == 1 { .Some(who[0]) } else { .None }
 }
 
 /// Its name, to stand before the text. Empty in a chat, where that is no question.
 fn App.recipient(a: App) -> str {
-    if !a.is_overview() { return "" }
+    if !a.is_overview() && !a.is_lit() { return "" }
     let none = if a.box.input.text().starts_with("@") { "To" } else { "New chat" }
     "${ui.tokens.fit(if a.addressed() is .Some(i) { clean(a.agents[i].name, false) } else { none }, std.num.min<u64>(a.width / 3, 24), .Right)}  "
 }
@@ -149,8 +150,7 @@ fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             let x = a.agents[a.rows[r].at]
             let (here, asks) = (x.id == a.cursor, x.state == "needs_you")
             let ground: Ground = if here { .Lit } else if asks { .Ask } else { .None }
-            let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-            let said = if doing.is_empty() || x.state == "idle" { "$word $doing".trim().clone() } else { doing }
+            let said = row_words(x, a.helpers_of(x.id), a.now)
             let deep = std.text.repeat("  ", a.rows[r].depth)
             let name = "$deep${clean(x.name, false)}"
             let (high, low) = trace(x.beats, bars, true, x.state == "working", since(x.beat_from, a.now))

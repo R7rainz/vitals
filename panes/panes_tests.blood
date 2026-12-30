@@ -54,6 +54,11 @@ test "the words of every other terminal, with the focus left where it is" {
 
 test "a folder whose name is a command for tmux stays a name" {
     assert words_for(Place { terminal: .Tmux, at: "%1" }, [], "/a #(touch x)", []).contains("/a ##(touch x)")
+    // A `;` at the end of any word would end the command there. The one of our own stays.
+    let split = words_for(Place { terminal: .Tmux, at: "%1" }, [], "/odd;", ["env", "HOME=/a\\;", "b;c"])
+    assert split.contains("/odd\\;") && split.contains("HOME=/a\\\\;") && split.contains("b;c")
+    assert std.text.join(words_to_start("/odd;", ["env", "HOME=/a;"]), "|") == "tmux|new-session|-c|/odd\\;|--|env|HOME=/a\\;|;|set-option|mouse|on"
+    assert words_for(Place { terminal: .Rex, at: "me" }, [], "/odd;", []).contains("/odd;")
 }
 
 priv fn opener(home: str) -> Opener { Opener { place: Place { terminal: .Rex, at: "block:1" }, home: home.clone(), port: 7717, dir: "/work", program: "/bin/vitals", path: "/bin" } }

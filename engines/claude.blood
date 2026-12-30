@@ -143,11 +143,11 @@ priv fn read_limit(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.
     if info.get_view("unifiedWindows") is .Some(.Object { keys, values }) {
         for i in 0..std.num.min<u64>(keys.len(), values.len()) {
             let models = [f.clone() for f in FAMILIES if keys[i].ends_with("_$f")]
-            windows.push(vitals.accounts.Window { name: keys[i].clone(), used: share_at(values[i], "utilization"), resets: number_at(values[i], "resetsAt"), scoped: !models.is_empty(), models })
+            windows.push(vitals.accounts.Window { name: keys[i].clone(), used: share_at(values[i], "utilization"), resets: moment_at(values[i], "resetsAt"), scoped: !models.is_empty(), models })
             if text_at(values[i], "status") == "rejected" { refused.push(keys[i].clone()) }
         }
     }
-    if windows.is_empty() { windows.push(vitals.accounts.Window { name: "limit", used: share_at(info, "utilization"), resets: number_at(info, "resetsAt") }) }
+    if windows.is_empty() { windows.push(vitals.accounts.Window { name: "limit", used: share_at(info, "utilization"), resets: moment_at(info, "resetsAt") }) }
     // Limits that some models have to themselves. Their names say nothing, but this request counted for `claimed`.
     if info.get_view("usageScopes") is .Some(scopes) {
         if scopes.get_view("claimed") is .Some(own) && own.is_object() {
@@ -171,12 +171,12 @@ priv fn read_limit(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.
         let named = text_at(info, "rateLimitType")
         let which = if refused.is_empty() || refused.contains(named) { named } else { refused[0].clone() }
         let w = windows.find({ w => w.name == which }) ?? vitals.accounts.Window { name: "" }
-        read.ending = .Some(Ending.AccountDown { reason: "limit", until: if w.resets > 0 { w.resets } else { number_at(info, "resetsAt") }, window: if w.scoped { w.name.clone() } else { "" } })
+        read.ending = .Some(Ending.AccountDown { reason: "limit", until: if w.resets > 0 { w.resets } else { moment_at(info, "resetsAt") }, window: if w.scoped { w.name.clone() } else { "" } })
     }
 }
 
 priv fn scope_of(name: str, v: std.json.Value, models: Vec<str>) -> vitals.accounts.Window {
-    vitals.accounts.Window { name: name.clone(), used: if is_at_limit(v) { 1.0 } else { share_at(v, "utilization") }, resets: number_at(v, "resets_at"), scoped: true, models: models.clone() }
+    vitals.accounts.Window { name: name.clone(), used: if is_at_limit(v) { 1.0 } else { share_at(v, "utilization") }, resets: moment_at(v, "resets_at"), scoped: true, models: models.clone() }
 }
 
 priv fn is_at_limit(v: std.json.Value) -> bool { if v.get_view("at_limit") is .Some(x) { x.as_bool() ?? false } else { false } }
@@ -186,12 +186,12 @@ priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .So
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     if v.get_view("usage") is .Some(u) {
         let cost = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
-        let cached = number_at(u, "cache_read_input_tokens")
+        let cached = count_at(u, "cache_read_input_tokens")
         out.push(vitals.core.Event {
             kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },
-            tokens_in: number_at(u, "input_tokens") + number_at(u, "cache_creation_input_tokens") + cached,
-            tokens_out: number_at(u, "output_tokens"), tokens_cached: cached,
-            cost_micros: (cost * 1_000_000.0).to_u64(),
+            tokens_in: count_at(u, "input_tokens") + count_at(u, "cache_creation_input_tokens") + cached,
+            tokens_out: count_at(u, "output_tokens"), tokens_cached: cached,
+            cost_micros: std.num.min((cost * 1_000_000.0).to_u64(), MAX_COUNT),
         })
     }
     if read.ending is .Some(_) { return }
@@ -236,3 +236,12 @@ pub fn text_at(v: std.json.Value, key: str) -> str {
 pub fn number_at(v: std.json.Value, key: str) -> u64 {
     if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 }
 }
+
+/// More tokens, or millionths of a dollar, than any turn can use. A service can send any number, and a sum of those must not overflow.
+const MAX_COUNT: u64 = 1_000_000_000_000
+
+/// Tokens that a service reports.
+pub fn count_at(v: std.json.Value, key: str) -> u64 { std.num.min(number_at(v, key), MAX_COUNT) }
+
+/// Unix seconds that a service reports, 0 when it cannot mean them.
+priv fn moment_at(v: std.json.Value, key: str) -> u64 { vitals.accounts.real_moment(number_at(v, key)) }

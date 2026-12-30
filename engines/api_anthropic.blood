@@ -21,8 +21,8 @@ priv fn read_anthropic(mut r: Reply, v: std.json.Value) -> Vec<vitals.core.Event
             let .Some(m) = v.get_view("message") else { return out }
             r.model = text_at(m, "model")
             if m.get_view("usage") is .Some(u) {
-                r.tokens_cached = number_at(u, "cache_read_input_tokens")
-                r.tokens_in = number_at(u, "input_tokens") + number_at(u, "cache_creation_input_tokens") + r.tokens_cached
+                r.tokens_cached = count_at(u, "cache_read_input_tokens")
+                r.tokens_in = count_at(u, "input_tokens") + count_at(u, "cache_creation_input_tokens") + r.tokens_cached
             }
         }
         "content_block_start" => {
@@ -55,7 +55,7 @@ priv fn read_anthropic(mut r: Reply, v: std.json.Value) -> Vec<vitals.core.Event
             }
         }
         "message_delta" => {
-            if v.get_view("usage") is .Some(u) { r.tokens_out = number_at(u, "output_tokens") }
+            if v.get_view("usage") is .Some(u) { r.tokens_out = count_at(u, "output_tokens") }
             let .Some(d) = v.get_view("delta") else { return out }
             r.end = match text_at(d, "stop_reason") {
                 "" => ""
