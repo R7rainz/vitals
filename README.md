@@ -3,7 +3,7 @@
 <img src="docs/media/vitals.svg" width="100%" alt="Vitals. Many coding agents, one terminal, and you see what each one is doing.">
 
 [![test](https://github.com/R7rainz/vitals/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/R7rainz/vitals/actions/workflows/test.yml)
-[![MIT licence](https://img.shields.io/badge/licence-MIT-2ee6a6?labelColor=000)](LICENSE)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-83e8c3?labelColor=000)](LICENSE)
 [![written in Blood](https://img.shields.io/badge/written_in-Blood-ff5c6c?labelColor=000)](https://blood-lang.org)
 
 **[Guide](https://r7rainz.github.io/vitals/)** · **[Start](#start)** · **[Contribute](CONTRIBUTING.md)** · **[What works today](docs/STATUS.md)**
@@ -16,7 +16,7 @@ circles, and you no longer know which tab was which.
 **Vitals keeps a pulse on all of them.** Talk to an agent in your terminal, let it lead a team, and look up at any moment to see who
 works, who is done and who needs you.
 
-<img src="docs/media/demo.gif" width="100%" alt="A task is typed, the agent fixes and proves it. Then all agents on one screen: one asks which colour the logo should have, and gets its answer from there.">
+<img src="docs/media/demo.gif" width="100%" alt="One message is typed, and the agent starts four helpers. They stand at the top with what they do and how far they are, such as 2 of 5. One asks in pink whether it may change two old tests, gets a yes, and all go on.">
 
 <sub>The real app. The agents follow a script here, so that the recording is short.</sub>
 
