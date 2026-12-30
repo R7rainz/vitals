@@ -80,6 +80,12 @@ fn App.lines_in(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     lines_of(item, if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width - a.before() - a.margin())
 }
 
+/// Row `n` of item `i` in the timeline in focus.
+fn App.row_in(a: App, i: u64, n: u64) -> Option<Line> {
+    if a.reader.kept_for(i, n, n + 1) is .Some(k) { return a.reader.kept[k].lines.get_cloned(n - a.reader.kept[k].from) }
+    a.lines_in(a.reader, i, a.story_width()).get_cloned(n)
+}
+
 priv fn App.first_seq(a: App) -> u64 { if a.reader.story.items.is_empty() { 0 } else { a.reader.story.items[0].seq } }
 
 /// What is selected in the timeline in focus.
@@ -238,9 +244,8 @@ fn App.mouse_up(mut a: App) -> bool {
         if code_in(a.reader.story.items[at].text).get_cloned(block - 1) is .Some(text) { a.to_clipboard(text) }
         return true
     }
-    let lines = a.lines_in(a.reader, at, a.story_width())
-    if p.spot.line < lines.len() && !lines[p.spot.line].opens.is_empty() {
-        a.calls.push(.OpenFile { path: lines[p.spot.line].opens.clone() })
+    if a.row_in(at, p.spot.line) is .Some(l) && !l.opens.is_empty() {
+        a.calls.push(.OpenFile { path: l.opens.clone() })
         return true
     }
     if !a.reader.can_pick(at) || a.reader.story.items[at].kind is .Say { return false }
@@ -253,8 +258,7 @@ fn App.over_code(mut a: App, col: u64, row: u64) -> bool {
     let next: Option<(u64, u64)> = .None
     let inside = row >= a.talk_top() && row < a.talk_top() + a.talk_rows() && col >= a.story_left() && col < a.story_left() + a.story_width()
     if inside && a.is_bare() && a.spot_at(col, row) is .Some(s) && a.reader.story.items[s.item].text.contains("```") {
-        let lines = a.lines_in(a.reader, s.item, a.story_width())
-        if s.line < lines.len() && lines[s.line].block > 0 { next = .Some((s.item, lines[s.line].block)) }
+        if a.row_in(s.item, s.line) is .Some(l) && l.block > 0 { next = .Some((s.item, l.block)) }
     }
     if next == a.over { return false }
     a.over = next
@@ -263,8 +267,9 @@ fn App.over_code(mut a: App, col: u64, row: u64) -> bool {
 
 /// Whether the word that copies stands in this row: the first one of the block.
 priv fn App.is_copy_row(a: App, s: Spot, block: u64) -> bool {
-    let lines = a.lines_in(a.reader, s.item, a.story_width())
-    s.line < lines.len() && lines[s.line].block == block && (s.line == 0 || lines[s.line - 1].block != block)
+    let l = a.row_in(s.item, s.line) ?? return false
+    if l.block != block { return false }
+    s.line == 0 || !(a.row_in(s.item, s.line - 1) is .Some(b) && b.block == block)
 }
 
 /// `pieces` in `width` cells, with the word that copies at the right end.
