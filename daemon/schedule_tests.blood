@@ -69,6 +69,12 @@ test "a run is only over once it has started or was skipped, so a kill before th
                 let _ = Schedule.change("m3", .Later { until: later, note: "Waits" })
                 let _ = Schedule.change("m4", .Skipped("Nothing to do"))
                 assert due_ids(Schedule.take_due(later)) == "m3"
+                // Its chat is busy: nobody asks again until something ended there. It is still due after a restart.
+                let _ = Schedule.change("m3", .Waits("Waits for your answer in A"))
+                assert Schedule.take_due(later + 60_000).is_empty()
+                assert vitals.automations.load(home, later)?[2].next <= later
+                Schedule.retry()
+                assert due_ids(Schedule.take_due(later)) == "m3"
                 // Switched off while it was about to start, and on again: its next time counts.
                 for on in [false, true] { let _ = Schedule.edit(vitals.automations.Ask { id: "m3", enabled: .Some(on) })? }
                 assert Schedule.take_due(later).is_empty() && due_ids(Schedule.take_due(later + hour)).contains("m3")

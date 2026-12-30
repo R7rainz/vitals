@@ -147,7 +147,8 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 | `note` | the last thing to know about it, as a sentence: why a run was skipped, or why it is off. Show it |
 
 - One run at a time. While the last one is `going`, the next is skipped, and `note` says so. When the chat it goes on in is busy
-  with something else, the run waits for that instead.
+  with something else, or asks the person something, the run waits for that instead, and `note` says so. It then starts as soon as
+  the chat is free.
 - `next` moves on only when a run has started or was skipped. When Vitals is killed in between, the run comes once after the next
   start. It never comes twice.
 - What was missed while Vitals was off or the computer slept gives one run afterwards.
@@ -165,8 +166,8 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
   No setting turns that off.
 - A chat may change or delete only its own reminders, and a reminder stays one: once, without a command, in its own chat.
 - A reminder, which has no command and wakes only its own chat, may be set in any turn, also by a helper: 5 open ones per agent. Its turn counts as one without the
-  person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet. It also
-  comes when the chat waits for an answer, but not while the chat is cut off: then it waits for Continue.
+  person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet. While
+  the chat works, asks the person something or is cut off, the reminder waits, so it never closes a question.
 
 ## Answering a question
 

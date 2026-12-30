@@ -1504,6 +1504,36 @@ wait
         self.assertEqual(self.events(helper, "user")[1]["text"], "The reminder you set: step")
         self.assertEqual(self.call("GET", "/api/automations")[1], [])
 
+    def test_what_comes_due_does_not_close_an_open_question(self):
+        chat = self.wait(self.new("ask"), "needs_you")["id"]
+        self.assertTrue(self.tool(chat, "remind_me", {"when": "in 20m", "text": "step"})[0])
+        run = self.plan(agent=chat, dir=None, prompt="step")
+        reminder = next(a["id"] for a in self.call("GET", "/api/automations")[1] if a["id"] != run)
+        self.make_due(reminder, run)
+        for id in (reminder, run):
+            self.assertTrue(self.until(lambda: self.planned(id)["note"] == "Waits for your answer in t"), self.planned(id))
+        time.sleep(1)
+        a = self.agent(chat)
+        self.assertEqual((a["state"], a["turns"], a["question"]), ("needs_you", 1, self.events(chat, "need")[0]["seq"]))
+        self.assertEqual(self.answer(chat, "blue", question=a["question"])[0], 200)
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 4, seconds=10))  # the answer, then both, and not a minute later
+        self.wait(chat, "idle")
+        self.assertEqual(self.events(chat, "user")[1]["text"], "blue")
+        self.assertTrue(self.until(lambda: [(a["id"], a["note"]) for a in self.call("GET", "/api/automations")[1]] == [(run, "")]))
+
+        # A yes that needs no turn lets it start as well, and without a question nothing waits.
+        self.answer(chat, "step"), self.wait(chat, "idle")
+        self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})
+        self.wait(chat, "needs_you")
+        self.make_due(run)
+        self.assertTrue(self.until(lambda: "your answer" in self.planned(run)["note"]))
+        turns = self.agent(chat)["turns"]
+        self.answer(chat, "yes", question=self.agent(chat)["question"])
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == turns + 2, seconds=10))  # the yes counts as one
+        self.wait(chat, "idle")
+        self.make_due(run)
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == turns + 3, seconds=10))
+
     def test_stop_ends_a_reminder_and_a_reminder_does_not_undo_a_cut(self):
         chat = self.wait(self.new("step"), "idle")["id"]
         self.tool(chat, "remind_me", {"when": "in 20m", "text": "x"})
