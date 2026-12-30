@@ -109,15 +109,19 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.open_picker(.Agents)
         return .Redraw
     }
+    if mods & terminal.MOD_CTRL != 0 && code == 'g' {
+        if a.overview { a.start_reading() } else { a.open_overview() }
+        return .Redraw
+    }
     if mods & terminal.MOD_CTRL != 0 && code == 'o' && a.accounts is .None {
         a.toggle_work()
         return .Redraw
     }
-    if !a.asked.is_empty() && a.offer_key(code, mods) { return .Redraw }
+    if !a.asked.is_empty() && a.offer_key(code, mods) { return if a.leaving { .Quit } else { .Redraw } }
     if a.is_writing() {
         a.load_box()
         a.box_key(code, mods)
-        return .Redraw
+        return if a.leaving { .Quit } else { .Redraw }
     }
     if mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0 { return .None }
     let k = a.look.keys

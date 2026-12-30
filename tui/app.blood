@@ -119,6 +119,12 @@ pub struct App {
     pub settings: vitals.config.Settings = vitals.config.Settings {}
     /// Choose the chat to begin with when the first list of agents comes.
     pub opening: bool = false
+    /// The list takes the whole window and shows how each agent works. See agents.blood.
+    pub overview: bool = false
+    /// What it opens with.
+    pub start: Start = .Last
+    /// The person typed `/quit`.
+    pub leaving: bool = false
     /// When Ctrl+C was pressed without anything to stop.
     pub pressed_at: u64 = 0
     /// The Git branch of folders, and which one was read last.
@@ -223,7 +229,10 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
             a.on_beat()
             .Redraw
         }
-        .Click { on } => a.on_click(on)
+        .Click { on } => {
+            let act = a.on_click(on)
+            if a.leaving { .Quit } else { act }
+        }
     }
 }
 

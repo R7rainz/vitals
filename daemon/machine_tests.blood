@@ -1,0 +1,43 @@
+namespace vitals.daemon
+
+test "what the system prints is read, and anything else stays unknown" {
+    assert cpu_in("      cpu    load average\n us sy id   1m   5m   15m\n 25 10 65  14.81 14.72 16.35\n 33 47 20  14.81 14.72 16.35\n") == .Some(0.8)
+    for bad in ["", "iostat: command not found", "1 2 3", " us sy id   1m   5m   15m", "10 10 10 1.0 1.0 1.0"] { assert cpu_in(bad) is .None }
+    let batt = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=23593059)\t81%; charging; 2:01 remaining present: true\n"
+    assert battery_in(batt) == .Some(Battery { level: 0.81, plugged: true })
+    assert battery_in(batt.replace("AC Power", "Battery Power")) == .Some(Battery { level: 0.81, plugged: false })
+    assert battery_in("Now drawing from 'AC Power'\n") is .None && battery_in("") is .None
+    assert heat_in("com.apple.system.thermalpressurelevel 2\n") == .Some("hot") && heat_in("com.apple.system.thermalpressurelevel 9") is .None && heat_in("") is .None
+}
+
+test "the load of the agents holds all they started, and Vitals is the daemon with its apps" {
+    let table = """
+        10     1    10  2048   5.0 /opt/my tools/vitals
+        11     1    11  1024   1.0 /opt/my tools/vitals
+        20    10    20  4096  10.0 /opt/my tools/vitals
+        21    20    20  8192 100.0 claude
+        22    21    22  1024  50.0 /bin/sh
+        30    10    10  9999  90.0 caffeinate
+        40     1    40  9999  90.0 Finder
+    """
+    let l = loads_of(tasks_in(table), 10, 10) ?? (Load {}, Load {})
+    assert l.0.memory == 3 * 1024 * 1024 && (l.0.cpu - 0.006).abs() < 0.0001
+    assert l.1.memory == 13 * 1024 * 1024 && (l.1.cpu - 0.16).abs() < 0.0001
+    assert loads_of(tasks_in(table), 99, 10) is .None && tasks_in("garbage\n1 2 3").is_empty()
+}
+
+test "the computer is looked at only when somebody asks, and not again within five seconds" {
+    provide { std.sys.Host } {
+        provide { Monitor.Live } {
+            assert Monitor.newest(10_000) is .None && Monitor.wanted()
+            Monitor.seen(Machine { at: 11_000, cpu: .Some(0.5) })
+            assert Monitor.newest(12_000) is .Some(m) && m.at == 11_000
+            let _ = Monitor.newest(15_000)
+            assert Monitor.wanted()
+            // Only two wishes came of these three calls.
+            Monitor.close()
+            assert !Monitor.wanted()
+        }
+        assert std.json.encode(Machine { at: 5, cpu: .Some(0.5) }) == r#"{"at":5,"cpu":0.5}"#
+    }
+}

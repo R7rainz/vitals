@@ -37,7 +37,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
  ›       What next?                                                                   (on a dark band)
 
-          opus 5.6   xhigh   shop  main                     / commands    Ctrl+F chats    Ctrl+O work
+          opus 5.6   xhigh   shop  main                     / commands    Ctrl+G agents   Ctrl+O work
 ```
 
 - **The monitor** is the first two rows: the name, the pulse of the whole chat two rows high, and the numbers. In a window under 30
@@ -51,7 +51,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
 ## Your agents
 
-The first screen when there are chats, and Ctrl+A or `/agents` from everywhere. It is where the person runs the work from.
+Ctrl+G or `/agents` from everywhere. It is where the person runs the work from. The keys of the list work here too.
 
 ```
   Your agents                                                5H LIMIT   WEEK   TODAY    TOKENS   MAC
@@ -66,9 +66,8 @@ The first screen when there are chats, and Ctrl+A or `/agents` from everywhere. 
 
 - Two rows for each: sign, name, pulse, folder, how long, and what it does now. Helpers stand under their lead, two columns in.
 - **Order:** who asks, who failed, who works, who waits, then the rest by time. Whoever needs the person is always on top.
-- **Work without opening a chat:** type to answer the lit one, Enter sends. With nothing lit, Enter starts a new chat. `@name` writes
-  to another one, Esc and then the usual keys stop, undo, review and delete.
-- More than fit: one row each, first for those that are done.
+- **Later, work without opening a chat:** type to answer the lit one, `@name` writes to another one.
+- More than fit: first without the blank rows, then one row each.
 - It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
 
 ## Widgets
@@ -84,7 +83,7 @@ vitals.widgets.bottom = { "model", "effort", "place" }
 | Name | Shows |
 |---|---|
 | `model`, `effort`, `place` | what works here, and in which folder and branch |
-| `asks`, `working`, `failed`, `agents` | how many agents are in which state, and how many there are |
+| `asks`, `working`, `failed`, `cut_off`, `queued`, `agents` | how many agents are in which state, and how many there are |
 | `limits` | how much of each window of the account is used, and when it is free again from 80% on: `5H LIMIT` over `91%`, and `until 15:30` in place of the label |
 | `spend` | today's cost over all agents. With a subscription nothing is charged for it, so the label is `TODAY, WORTH`, and `TODAY` with an API key |
 | `tokens` | what this chat has used |

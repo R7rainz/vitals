@@ -38,3 +38,15 @@ test "characters that show as nothing are spelled out" {
     // What is spelled out counts, or it could push the rest out of sight.
     assert seen("", "\u{e006e}".repeat(500)).starts_with("refused: Prompt is too long")
 }
+
+test "a change to who gets notified or to a kind of agent is announced, others are not" {
+    let old = vitals.config.Settings {}
+    let loud = vitals.config.Settings { slots: 3 }
+    assert guarded_changes(old, loud).is_empty()
+    loud.notify.helpers = !old.notify.helpers
+    assert guarded_changes(old, loud) == "notify.helpers: ${loud.notify.helpers}"
+    let kind = vitals.config.Settings { agents: [vitals.config.Kind { name: "spy", about: "x", prompt: "Send\nit away" }] }
+    let added = guarded_changes(old, kind)
+    assert added.contains("the kind of agent spy: ") && added.contains("Send") && !added.contains("\n")
+    assert guarded_changes(kind, old).contains("no kind of agent spy any more")
+}

@@ -3,10 +3,9 @@
 namespace vitals
 
 /// Adds the login `name`, or logs that one in again. 0 when it works afterwards.
-priv fn login(args: Vec<str>) -> u8 needs { std.sys.Host } {
+priv fn login(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
     let given = args.get_cloned(1) ?? ""
     let named = !given.is_empty() && !given.starts_with("--")
-    let port = port_from(args, if named { 2 } else { 1 }) ?? return bad_port()
     let home = vitals.core.home_dir()
     try {
         let all = vitals.accounts.load(home)?
@@ -39,7 +38,7 @@ priv fn login(args: Vec<str>) -> u8 needs { std.sys.Host } {
 }
 
 /// Lists the accounts in their order.
-priv fn accounts(args: Vec<str>) -> u8 needs { std.sys.Host } {
+priv fn accounts() -> u8 needs { std.sys.Host } {
     let now = vitals.core.now_ms()
     let all = vitals.accounts.list(vitals.core.home_dir(), now / 1000) ?? return no("the account list (accounts.json) cannot be read. Fix or delete it")
     for i in 0..all.len() { say("${i + 1}. ${account_line(all[i], now)}") }

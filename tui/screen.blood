@@ -25,6 +25,7 @@ pub struct Hint { pub key: str, pub code: u32, pub label: str }
 
 /// Takes the size of the screen and brings everything that depends on it up to date. Runs before every frame.
 pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
+    if !(a.pane is .List) { a.overview = false }
     let had_both = a.has_both()
     a.too_small = width < LEAST_WIDTH || height < LEAST_HEIGHT
     // Nothing is drawn below that, but sizes are still worked out, so they never go below it.
@@ -87,10 +88,10 @@ pub fn App.head_rows(a: App) -> u64 { if !a.is_split() { 0 } else if a.is_roomy(
 pub fn App.talk_rows(a: App) -> u64 { std.num.max<u64>(std.u64.saturating_sub(a.body_rows(), a.head_rows() + a.box_height()), 1) }
 
 /// Rows for agents in the list.
-pub fn App.list_rows(a: App) -> u64 { if a.has_both() { std.num.max<u64>(a.height - if a.is_roomy() { 2 } else { 0 }, 1) } else { a.body_rows() } }
+pub fn App.list_rows(a: App) -> u64 { if a.has_both() { std.num.max<u64>(a.height - if a.is_roomy() { 2 } else { 0 }, 1) } else if a.overview { std.num.max<u64>(a.body_rows() / a.agent_rows(), 1) } else { a.body_rows() } }
 
 /// Whether the list and a timeline fit beside each other.
-pub fn App.has_both(a: App) -> bool { a.width >= BOTH }
+pub fn App.has_both(a: App) -> bool { a.width >= BOTH && !a.overview }
 
 /// The list shows while the keys work on it, and beside the timeline when the person opened it to stay.
 pub fn App.shows_list(a: App) -> bool { !a.rows.is_empty() && a.accounts is .None && (a.pane is .List || a.list_open && a.has_both()) }
@@ -155,6 +156,7 @@ priv fn App.draw_main(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 
 priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.accounts is .Some(list) { return a.draw_accounts(mut v, t, list) }
+    if a.shows_list() && a.overview { return a.draw_overview(mut v, t) }
     if a.shows_list() && !a.has_both() { return a.draw_list(mut v, t) }
     if a.is_split() { return a.draw_columns(mut v, t) }
     v.row(width: .Fill, height: .Fill) { mut v =>
@@ -196,7 +198,7 @@ priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str, wid
     let sign = "${std.text.repeat(" ", a.margin())}${fill(a.look.needs_you, std.num.max<u64>(a.before() - a.margin(), 2))}"
     let room = std.u64.saturating_sub(width, sign.str_width() + a.margin() + key.str_width())
     let text = "${a.name_of(id)} asks: ${unmarked(first_words(clean(a.agents[i].doing, false), a.width))}"
-    a.line_on(mut v, t, width, .Ask, [Piece { text: "$sign${pad(text, room)}", ink: .Ask }, Piece { text: key, ink: .Soft }])
+    a.line_on(mut v, t, width, .Need, [Piece { text: "$sign${pad(text, room)}", ink: .Ask }, Piece { text: key, ink: .Soft }])
     v.on_click(Msg.Click { on: .Asking })
 }
 

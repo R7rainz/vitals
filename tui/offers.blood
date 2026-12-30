@@ -48,7 +48,7 @@ pub fn App.offered(a: App) -> Vec<Offer> {
         let rows = a.ranked_names(all, name)
         return if rows.is_empty() { a.mistyped(all, name, "") } else { rows }
     }
-    let c = all.find({ c => c.name == name }) ?? return a.mistyped(all, name, text[end + 1..].clone())
+    let c = command_called(all, name) ?? return a.mistyped(all, name, text[end + 1..].clone())
     a.values(c, text[end + 1..].clone())
 }
 
@@ -61,7 +61,15 @@ priv fn row_of(c: Command) -> Offer {
 }
 
 priv fn App.ranked_names(a: App, all: Vec<Command>, typed: str) -> Vec<Offer> {
-    if !typed.is_empty() { return ranked([row_of(c) for c in all], typed, 1) }
+    if !typed.is_empty() {
+        let rows = ranked([row_of(c) for c in all], typed, 1)
+        // Its other name, for whoever knows it from elsewhere. Only when the first one is not there already.
+        for c in all { for other in c.also { if other.starts_with(typed) && !c.name.starts_with(typed) {
+            for i in 0..rows.len() { if rows[i].text == "/${c.name}" { let _ = try rows.remove(i); break } }
+            rows.insert(0, row_of(Command { name: other.clone(), ..c.clone() })) ?? ()
+        } } }
+        return rows
+    }
     let often: Vec<Used> = [Used { name: u.name.clone(), n: u.n } for u in a.used if u.n >= OFTEN && all.any({ c => c.name == u.name })]
     often.sort_by({ (x: Used, y: Used) -> std.Ordering => y.n.cmp(x.n) })
     often.truncate(OFTEN_ROWS)
@@ -369,7 +377,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
 struct Switch { id: str, enabled: bool }
 
 /// The name that was most likely meant, when `word` is only mistyped.
-fn meant(word: str, names: Vec<str>) -> Option<str> {
+pub fn meant(word: str, names: Vec<str>) -> Option<str> {
     let best: Option<str> = .None
     let least = (word.len() + 1) / 3 + 1
     for n in names {

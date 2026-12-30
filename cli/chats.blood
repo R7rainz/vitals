@@ -1,0 +1,153 @@
+/// Chats from the command line, without the app: `vitals run`, `vitals list` and `vitals stop`. For a quick look, and for scripts.
+namespace vitals
+
+/// Between two looks at a chat that works.
+const LOOK: std.time.Duration = std.time.millis(400)
+/// How long Vitals may take to start.
+const START_MS: u64 = 15_000
+
+/// Statuses `vitals run` ends with, next to 0.
+const DID_FAIL: u8 = 1
+const HAS_QUESTION: u8 = 3
+
+/// Asks the Vitals on `at.port`, and starts one when there is none.
+priv fn reach(at: vitals.tools.Caller) needs { http.Client, std.sys.Host, std.tasks.Tasks } fails { vitals.tools.DaemonError } {
+    let first = try vitals.tools.key_for(at)
+    match first {
+        .Ok(_) => return
+        // Another program has the port.
+        .Err(e) => if e.status > 0 { fail e }
+    }
+    let _ = vitals.tui.start_daemon(at)?
+    let end = vitals.core.now_ms() + START_MS
+    loop {
+        let _ = try std.tasks.sleep(LOOK)
+        match try vitals.tools.key_for(at) {
+            .Ok(_) => return
+            .Err(e) => if vitals.core.now_ms() > end { fail e }
+        }
+    }
+}
+
+@derive(std.Json)
+struct Chats { agents: Vec<vitals.core.Agent> }
+
+priv fn chats(at: vitals.tools.Caller) -> Vec<vitals.core.Agent> needs { http.Client, std.sys.Host, std.tasks.Tasks } fails { vitals.tools.DaemonError } {
+    (std.json.decode<Chats>(vitals.tools.get(at, "/api/state")?) ?? fail vitals.tools.DaemonError { message: "Vitals answered in an unknown form. Is it another version?" }).agents
+}
+
+/// `vitals list`
+priv fn list(at: vitals.tools.Caller) -> u8 needs { http.Client, std.sys.Host, std.tasks.Tasks } {
+    try {
+        reach(at)?
+        let all = chats(at)?
+        if all.is_empty() { say("No chats yet. Start one with: vitals \"what you want done\"") }
+        for l in list_lines(all, vitals.core.now_ms(), std.sys.Env.var("HOME") ?? "") { say(l) }
+        0
+    } catch { vitals.tools.DaemonError { message, .. } => no(message) }
+}
+
+/// One line for each chat, helpers under their lead: name, state, how long, folder, what it does.
+fn list_lines(all: Vec<vitals.core.Agent>, now: u64, home: str) -> Vec<str> {
+    [{
+        let a = all[r.at]
+        let (word, doing) = vitals.tui.sentence(a, (0, 0), now)
+        let name = "${std.text.repeat("  ", r.depth)}${vitals.tui.clean(a.name, false)}"
+        "${column(name, 28)}${column(word, 11)}${column(vitals.tui.time_of(a, now), 14)}${column(vitals.tui.short_dir(a.dir, home), 26)}${vitals.tui.first_words(doing, 60)}".trim_end().clone()
+    } for r in vitals.tui.arrange(all)]
+}
+
+priv fn column(text: str, width: u64) -> str {
+    let t = ui.tokens.fit(text, width - 2, .Right)
+    "$t${std.text.repeat(" ", width - t.str_width())}"
+}
+
+/// `vitals stop <name>`
+priv fn stop(at: vitals.tools.Caller, word: str) -> u8 needs { http.Client, std.sys.Host, std.tasks.Tasks } {
+    if word.is_empty() { return no("say which chat to stop, such as: vitals stop \"Login page\". vitals list shows them") }
+    try {
+        // Nothing works while no Vitals runs, so none is started for this.
+        let _ = vitals.tools.key_for(at)?
+        let all = chats(at)?
+        let found = vitals.core.called(all, word)
+        if found.len() != 1 { return no(which(all, found, word)) }
+        let a = all[found[0]]
+        if !a.is_busy() { return no("${vitals.tui.clean(a.name, false)} is not working") }
+        let _ = vitals.tools.post(at, "/api/agents/${a.id}/stop", "{}")?
+        say("${vitals.tui.clean(a.name, false)} is being stopped")
+        0
+    } catch { vitals.tools.DaemonError { message, .. } => no(message) }
+}
+
+/// Why a name did not say which chat is meant.
+fn which(all: Vec<vitals.core.Agent>, found: Vec<u64>, word: str) -> str {
+    if found.is_empty() { return "there is no chat called \"$word\". vitals list shows them" }
+    let ids = std.text.join(["\n  ${all[i].id}  ${vitals.tui.clean(all[i].name, false)}" for i in found], "")
+    "${found.len()} chats fit \"$word\". Use the id of the one you mean:$ids"
+}
+
+@derive(std.Json)
+struct NewChat { name: str, dir: str, prompt: str }
+
+/// `vitals run "prompt"`: starts a chat here, waits for it and prints its answer. What is no answer goes to the error output.
+priv fn answer(at: vitals.tools.Caller, prompt: str) -> u8 needs { http.Client, std.sys.Host, std.tasks.Tasks } {
+    if prompt.is_empty() { return no("say what to do, such as: vitals run \"list the open TODOs\"") }
+    try {
+        reach(at)?
+        let dir = std.sys.Fs.resolve(".") ?? return no("this folder cannot be read")
+        let made = vitals.tools.post(at, "/api/agents", std.json.encode(NewChat { name: vitals.tui.chat_name(prompt), dir, prompt: prompt.clone() }))?
+        let chat = std.json.decode<vitals.core.Agent>(made) ?? return no("Vitals answered in an unknown form. Is it another version?")
+        std.sys.Stdio.eprintln("${vitals.tui.clean(chat.name, false)} works. Ctrl+C leaves it working, vitals stop ${chat.id} ends it")
+        let told = Told {}
+        loop {
+            let news = std.json.decode<Vec<vitals.core.Event>>(vitals.tools.get(at, "/api/agents/${chat.id}/events?after=${told.seq}")?) ?? []
+            for e in news {
+                let aside = told.take(e)
+                if !aside.is_empty() { std.sys.Stdio.eprintln(vitals.tui.clean(aside, true)) }
+            }
+            if told.status is .Some(status) {
+                // Its helpers still work, and it hears from them.
+                let more = status == 0 && (chats(at)?).any({ a => a.id == chat.id && a.is_busy() || a.parent == chat.id && (a.is_busy() || a.reported < a.turns && a.state == "idle") })
+                if !more {
+                    if !told.answer.is_empty() { say(vitals.tui.clean(told.answer, true)) }
+                    return status
+                }
+            }
+            let _ = try std.tasks.sleep(LOOK)
+        }
+        0
+    } catch { vitals.tools.DaemonError { message, .. } => no(message) }
+}
+
+/// What `vitals run` has heard from its chat so far.
+struct Told {
+    pub seq: u64 = 0
+    /// The last thing it said.
+    pub answer: str = ""
+    /// Set once the turn has ended.
+    pub status: Option<u8> = .None
+}
+
+/// Takes in one event. Returns what the person should read beside the answer.
+fn Told.take(mut t: Told, e: vitals.core.Event) -> str {
+    t.seq = e.seq
+    match e.kind {
+        "user" => t.status = .None
+        // What it says after a question does not take its place.
+        "say" => if t.status is .None { t.answer = e.text.clone() }
+        "need" => {
+            t.answer = e.text.clone()
+            t.status = .Some(HAS_QUESTION)
+        }
+        "error" | "stopped" => {
+            t.status = .Some(DID_FAIL)
+            return e.text.clone()
+        }
+        // After a question the turn still ends.
+        "done" => if t.status is .None { t.status = .Some(0) }
+        "paused" | "account" => return e.text.clone()
+        "check" => if !e.ok { return e.text.clone() }
+        _ => {}
+    }
+    ""
+}

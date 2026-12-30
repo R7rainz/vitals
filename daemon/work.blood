@@ -354,6 +354,12 @@ priv fn run_runner(turn: vitals.engines.Turn) -> (RunnerEnd, str)
                     pause = FIRST_LOOK_MS
                     next_look = std.num.min(next_look, vitals.core.now_ms() + pause)
                 }
+                if e.kind == "usage" {
+                    let name = if vitals.core.Hub.find(turn.agent) is .Some(a) { a.name.clone() } else { "" }
+                    vitals.insight.note_spend(home, vitals.core.Event { agent: turn.agent.clone(), ..e.clone() }, name, vitals.core.now_ms()) catch {
+                        err => std.sys.Stdio.eprintln("vitals: what was used could not be saved: $err")
+                    }
+                }
                 if e.kind == "done" || e.kind == "error" || e.kind == "check" || e.kind == "paused" { ended = .Some(move e) } else {
                     publish(vitals.core.Event { agent: turn.agent.clone(), ..e })
                 }

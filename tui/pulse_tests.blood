@@ -51,21 +51,6 @@ test "while it runs, what happens now stands beside the bars" {
     for width in 1..120 { assert join_text(pulse_row(item, true, "Runs all the tests so far", 13_000, width).pieces).str_width() <= std.num.max<u64>(width, 6) }
 }
 
-test "a trace has the newest steps at the right of a flat line, one or two rows high" {
-    let (high, low) = trace("r0e7x3f7", 8, true, false, 0)
-    assert join_text(high) == "     █ █" && join_text(low) == "▁▁▁▁▂███"
-    assert [p.ink for p in low] == [Ink.Faint, Ink.Read, Ink.Change, Ink.Run, Ink.Bad]
-    // Too narrow for all of them: the oldest go. One row alone uses all eight heights.
-    let (_, one) = trace("r0e7x3f7", 2, false, false, 0)
-    assert join_text(one) == "▄█"
-    // The last one is green while the agent works, and grows while its step runs.
-    let (_, live) = trace("r0x.", 4, false, true, 5000)
-    assert join_text(live) == "▁▁▁▅" && live[live.len() - 1].ink == Ink.Live
-    // Nothing done yet, and text that is no list of steps.
-    assert join_text(trace("", 5, true, false, 0).1) == "▁▁▁▁▁" && join_text(trace("zzz", 3, true, false, 0).1).str_width() == 3
-    for n in [0u64, 1, 59, 60] { for wide in [1u64, 16, 60, 200] { assert join_text(trace(std.text.repeat("x4", n), wide, true, true, 0).0).str_width() == wide } }
-}
-
 /// A chat with a finished turn: a remark, two steps, the answer.
 fn worked() -> Vec<vitals.core.Event> {
     [

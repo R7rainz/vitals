@@ -1,0 +1,75 @@
+/// Where the app begins.
+namespace vitals.tui
+
+/// What was asked for on the command line.
+@derive(std.Eq, std.Show)
+pub enum Start {
+    /// Where the person left it.
+    Last
+    /// An empty chat, or one that starts with these words.
+    New { text: str }
+    /// The newest chat of this folder. Work that was cut off goes on.
+    Newest
+    /// The list of chats.
+    Choose
+    /// The chat with this id or name.
+    Named { word: str }
+}
+
+/// Opens it, once the agents are known.
+fn App.open_first(mut a: App) {
+    match a.start {
+        .Last => if a.newest_here(a.last_open) is .Some(i) { a.enter(i) } else { a.new_chat() }
+        .New { text } => {
+            a.new_chat()
+            if !text.trim().is_empty() {
+                a.load_box()
+                a.put_in_box(text)
+                a.send()
+            }
+        }
+        .Newest => if a.newest_here("") is .Some(i) {
+            a.enter(i)
+            if a.agents[i].cut_off { a.calls.push(.GoOn { id: a.agents[i].id.clone() }) }
+        } else {
+            a.new_chat()
+            a.say("There is no chat in this folder yet. This is a new one", false)
+        }
+        .Choose => {
+            a.new_chat()
+            if a.agents.is_empty() { a.say("There are no chats yet. This is a new one", false) } else { a.open_picker(.Agents) }
+        }
+        .Named { word } => {
+            let found = vitals.core.called(a.agents, word)
+            if found.len() == 1 { return a.enter(found[0]) }
+            a.new_chat()
+            if found.is_empty() { return a.say("There is no chat called \"${clean(word, false)}\". This is a new one", true) }
+            a.open_picker(.Agents)
+            if a.picker is .Some(p) {
+                let next = p.clone()
+                next.input.set_text(word.clone())
+                next.typed()
+                next.filter()
+                a.picker = .Some(next)
+            }
+        }
+    }
+}
+
+priv fn App.enter(mut a: App, i: u64) {
+    a.go(a.agents[i].id.clone())
+    a.write()
+}
+
+/// The chat `wanted` if it belongs to this folder, else the one here that did something last.
+priv fn App.newest_here(a: App, wanted: str) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..a.agents.len() {
+        let x = a.agents[i]
+        if x.dir != a.here || !x.parent.is_empty() { continue }
+        if x.id == wanted { return .Some(i) }
+        if best is .Some(b) && a.agents[b].updated >= x.updated { continue }
+        best = .Some(i)
+    }
+    best
+}
