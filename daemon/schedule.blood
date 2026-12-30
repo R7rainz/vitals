@@ -19,6 +19,10 @@ pub shareable service Schedule {
     fn remove(id: str) fails { std.sys.IoError };
     /// Lets those that wait for their chat try again.
     fn retry();
+    /// Wakes the planner, because the accounts or who waits for them have changed.
+    fn look();
+    /// Wakes it at `at` for those that wait for an account. 0 for never. Only the planner calls it.
+    fn look_at(at: u64);
     /// Lines it up for now, whatever its time says.
     fn run_now(id: str);
     /// Those that are due. None comes again before `change` has said what became of it.
@@ -35,6 +39,7 @@ priv struct ScheduleState {
     starting: Set<str>
     /// Due, but their chat has no room for them. `retry` lets them try again, so nobody has to look every minute.
     waiting: Set<str>
+    look: u64
 }
 
 priv fn ScheduleState.is_taken(s: ScheduleState, id: str) -> bool { s.starting.contains(id) || s.waiting.contains(id) }
@@ -108,6 +113,9 @@ pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Sc
         if some { let _ = line.try_send(1) }
     }
 
+    fn look() { let _ = line.try_send(1) }
+    fn look_at(at: u64) { std.sync.Shared.with_mutex(state, { mut s => s.look = at }) }
+
     fn run_now(id: str) {
         std.sync.Shared.with_mutex(state, { mut s => let _ = s.by_hand.insert(id.clone()) })
         let _ = line.try_send(1)
@@ -129,7 +137,7 @@ pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Sc
 
     fn sleep() -> bool {
         let next = std.sync.Shared.with_mutex(state, { s =>
-            let first: u64 = 0
+            let first = s.look
             for a in s.list { if a.enabled && a.next > 0 && !s.is_taken(a.id) && (first == 0 || a.next < first) { first = a.next } }
             if !s.by_hand.is_empty() { first = 1 }
             first
@@ -149,7 +157,7 @@ priv fn keep_schedule(home: str, list: Vec<vitals.automations.Automation>) needs
 }
 
 priv fn new_schedule(list: Vec<vitals.automations.Automation>) -> std.sync.Shared<std.sync.Mutex<ScheduleState>> {
-    std.sync.Shared.new_mutex(ScheduleState { list: list.clone(), by_hand: [], starting: [], waiting: [] })
+    std.sync.Shared.new_mutex(ScheduleState { list: list.clone(), by_hand: [], starting: [], waiting: [], look: 0 })
 }
 
 priv fn new_bell() -> std.sync.Channel<u8> { std.sync.Channel.new(0) }

@@ -55,7 +55,7 @@ pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, vitals.core.Hub,
     while Queue.take() is .Some(first) {
         let id = first.agent.clone()
         // The turn it was to wait for may have ended with a question in the same moment.
-        let holds = if vitals.core.Hub.find(id) is .Some(a) { first.late && must_wait(a, first.from) } else { false }
+        let holds = if vitals.core.Hub.find(id) is .Some(a) { first.late && (must_wait(a, first.from) || a.paused) } else { false }
         let next = if holds { next_job(id) } else { Option<Job>.Some(move first) }
         loop {
             // It was shown as a message while it waited. Now it starts a turn of its own.
@@ -66,6 +66,7 @@ pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, vitals.core.Hub,
             let .Some(job) = next else {
                 report_to_lead(id)
                 end_runs()
+                if vitals.core.Hub.find(id) is .Some(a) && a.paused { Schedule.look() }
                 break
             }
             run_job(job, port, user)
@@ -83,6 +84,10 @@ pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, vitals.core.Hub,
 
 /// What an agent does next, now that its turn has ended.
 priv fn next_job(id: str) -> Option<Job> needs { Queue, vitals.core.Hub } {
+    if vitals.core.Hub.find(id) is .Some(a) && a.paused {
+        Queue.finish_paused(id)
+        return .None
+    }
     if vitals.core.Hub.find(id) is .Some(a) && a.state == "needs_you" { Queue.finish_asking(id, a.parent) } else { Queue.finish(id) }
 }
 
@@ -99,7 +104,7 @@ priv fn close_job(job: Job) needs { Queue, vitals.core.Hub, Notices, http.SseHub
 
 /// For a turn that never began. The API may have said so already, as soon as the person pressed Stop.
 pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    if vitals.core.Hub.find(id) is .Some(a) && a.state != "stopped" { tell(id, "stopped", "Stopped before it started") }
+    if vitals.core.Hub.find(id) is .Some(a) && a.state != "stopped" { tell(id, "stopped", if a.paused { "Stopped" } else { "Stopped before it started" }) }
 }
 
 priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
@@ -147,8 +152,18 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
     if late { return say_stopped(agent.id) }
     let ending = vitals.core.Event.of("done", "Finished")
     let sent_back: u64 = 0
+    // The event that asked for this turn. Its text is the prompt, which must not be told twice.
+    let request = vitals.core.Event { kind: "user", seq: agent.last_seq + 1 }
+    for e in recent { if e.kind == "user" { request = e.clone() } }
     loop {
-        ending = run_part(turn_for(agent, prompt, port, sent_back == 0))
+        let turn = turn_for(agent, prompt, port, if sent_back == 0 { request.seq } else { agent.last_seq + 1 })
+        // Its conversation is with another account. One that waited has said so already.
+        if turn.accounts.get_cloned(0) is .Some(to) && !turn.session.is_empty() && to != turn.session_account && request.account.is_empty() && sent_back == 0 {
+            if vitals.accounts.free_for(home, vitals.core.now_ms() / 1000, model_of(agent), agent.session_account) is .Some(x) && x.id == to {
+                tell(agent.id, "note", vitals.accounts.goes_on_text(home, agent.session_account, x, model_of(agent), vitals.core.now_ms()))
+            }
+        }
+        ending = if turn.accounts.is_empty() { vitals.core.Event.of("paused", "") } else { run_part(turn) }
         let last = after.clone()
         if !before.is_empty() {
             after = save_files(home, agent, false) catch { CopyError { message } => { unsure = message; last.clone() } }
@@ -159,7 +174,7 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
         // Nothing new since the last check would only end the same way again.
         if unsure.is_empty() && after == last { break }
         tell(agent.id, "status", "Checking the work with `$command`")
-        let result = run_part(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, false) })
+        let result = run_part(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, 0) })
         if result.kind != "check" {
             ending = result
             break
@@ -183,21 +198,22 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
         if vitals.core.Hub.find(agent.id) is .Some(a) && a.state == "needs_you" { return tell(agent.id, "done", "Finished") }
         return cut_off(agent.id, "Cut off because Vitals closed. It can go on from here.")
     }
+    if ending.kind == "paused" { return pause(agent.id) }
     publish(vitals.core.Event { agent: agent.id.clone(), ..ending })
 }
 
 /// How often failed work goes back to the agent before the person hears `not proved`.
 const MAX_SENT_BACK: u64 = 3
 
-/// `is_new` when the newest `user` event is this very prompt, which must not be told twice.
-priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, is_new: bool) -> vitals.engines.Turn needs { std.sys.Fs, std.sys.Clock, vitals.core.Hub } {
+/// The events below `before` are what happened before `prompt`.
+priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, before: u64) -> vitals.engines.Turn needs { std.sys.Fs, std.sys.Clock, vitals.core.Hub } {
     let settings = vitals.config.load(vitals.core.Hub.home())
     let model = picked(agent.model, settings.model)
     vitals.engines.Turn {
         agent: agent.id.clone(), dir: agent.dir.clone(), prompt: prompt.clone(),
-        accounts: vitals.accounts.ready(vitals.core.Hub.home(), vitals.core.now_ms() / 1000, picked(model, agent.ran_on), agent.session_account) ?? [],
+        accounts: vitals.accounts.ready(vitals.core.Hub.home(), vitals.core.now_ms() / 1000, model_of(agent), agent.session_account) ?? [],
         session: agent.session.clone(), session_account: agent.session_account.clone(),
-        handoff: handoff_for(agent, is_new), model, effort: picked(agent.effort, settings.effort),
+        before, model, effort: picked(agent.effort, settings.effort),
         home: vitals.core.Hub.home(), port, role: if settings.agents.find({ k => k.name == agent.kind }) is .Some(k) { k.prompt.clone() } else { "" },
     }
 }
@@ -281,7 +297,7 @@ priv fn undo_change(agent: vitals.core.Agent, seq: u64, root: str)
 /// Somebody other than `but` with a turn running or lined up in the project at `root`.
 pub fn worker_in(root: str, but: str) -> Option<str> needs { vitals.core.Hub, Queue, std.sys.Process } {
     for a in vitals.core.Hub.all() {
-        if a.id != but && (a.is_busy() || Queue.is_busy(a.id)) && (project_root(a.dir) ?? "") == root { return .Some(a.name.clone()) }
+        if a.id != but && ((a.is_busy() && !a.paused) || Queue.is_busy(a.id)) && (project_root(a.dir) ?? "") == root { return .Some(a.name.clone()) }
     }
     .None
 }
@@ -338,7 +354,7 @@ priv fn run_runner(turn: vitals.engines.Turn) -> (RunnerEnd, str)
                     pause = FIRST_LOOK_MS
                     next_look = std.num.min(next_look, vitals.core.now_ms() + pause)
                 }
-                if e.kind == "done" || e.kind == "error" || e.kind == "check" { ended = .Some(move e) } else {
+                if e.kind == "done" || e.kind == "error" || e.kind == "check" || e.kind == "paused" { ended = .Some(move e) } else {
                     publish(vitals.core.Event { agent: turn.agent.clone(), ..e })
                 }
             }
@@ -362,22 +378,4 @@ priv fn exit_text(e: std.sys.Exit) -> str {
 
 pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     publish(vitals.core.Event { kind: kind.clone(), agent: agent.clone(), text: text.clone(), ok: kind != "error" })
-}
-
-/// The conversation so far in a few lines, for an account that has not seen it.
-priv fn handoff_for(agent: vitals.core.Agent, is_new: bool) -> str needs { std.sys.Fs, vitals.core.Hub } {
-    let lines: Vec<str> = []
-    let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 0, 60) ?? []
-    let newest: u64 = 0
-    for e in events { if e.kind == "user" && is_new { newest = e.seq } }
-    for e in events {
-        if e.seq == newest { continue }
-        match e.kind {
-            "user" => lines.push("Person: ${vitals.engines.clip(e.text, 600)}")
-            "say" => lines.push("Agent: ${vitals.engines.clip(e.text, 600)}")
-            "tool" => lines.push("Step: ${e.text}")
-            _ => {}
-        }
-    }
-    std.text.join(lines, "\n")
 }

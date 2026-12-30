@@ -26,6 +26,8 @@ pub shareable service Queue {
     /// The same for an agent that asks the person something. Only an answer goes on, from them or from `lead`. What other
     /// agents sent leaves the line, because it comes with the answer: see `with_unread`.
     fn finish_asking(agent: str, lead: str) -> Option<Job>;
+    /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`.
+    fn finish_paused(agent: str);
     /// Whether the agent has a turn running or handed over.
     fn is_busy(agent: str) -> bool;
     /// Forgets what other agents sent to `agent` and it has not read yet. The person's own prompts stay.
@@ -91,6 +93,13 @@ pub layer Queue.Live: Queue {
             s.waiting = s.waiting.filter { j => j.agent != agent || j.from == "you" }
             if next is .None { let _ = s.busy.remove(agent) }
             next
+        })
+    }
+
+    fn finish_paused(agent: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.waiting = s.waiting.filter { j => j.agent != agent }
+            let _ = s.busy.remove(agent)
         })
     }
 

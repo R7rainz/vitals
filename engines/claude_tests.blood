@@ -39,6 +39,12 @@ priv fn scoped(status: str, kind: str, own: str) -> str {
     "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"$status\",\"resetsAt\":100,\"rateLimitType\":\"$kind\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.5,\"resetsAt\":100,\"status\":\"allowed\"},\"seven_day_sonnet\":{\"utilization\":0.9,\"resetsAt\":300}},\"usageScopes\":{$own\"others\":{\"264d05e766ec\":{\"utilization\":0,\"resets_at\":200,\"at_limit\":false}}}}}"
 }
 
+test "a conversation that is gone is told apart from other failures" {
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 77"]}"#)
+    assert read.ending is .Some(.Failed(why)) && why.contains(NO_CONVERSATION)
+}
+
 test "a limit of one model stops only that model" {
     let read = ClaudeRead { account: "main" }
     let _ = translate(mut read, INIT.replace("claude-haiku-5-5", "claude-opus-5-6"))

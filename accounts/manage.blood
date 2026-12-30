@@ -170,3 +170,80 @@ priv fn check(ask: NewAccount) fails { Refused } {
         _ => fail Refused { message: "The account kind must be claude or api" }
     }
 }
+
+/// The name the person gave it.
+pub fn Account.shown(a: Account) -> str { if a.label.is_empty() { a.id.clone() } else { a.label.clone() } }
+
+/// Why an account does not answer, as in `main is used up until 15:40`. `until` is Unix seconds, `now` Unix milliseconds.
+/// `model` is empty unless only that one is used up.
+pub fn down_text(a: Account, reason: str, until: u64, model: str, now: u64) -> str needs { std.sys.Clock } {
+    let when = if until * 1000 > now { " until ${vitals.core.time_text(until * 1000, now)}" } else { "" }
+    let what = if model.is_empty() { "" } else { " for $model" }
+    match reason {
+        "login" => "${a.shown()} needs a new login"
+        "limit" => "${a.shown()} is used up$what$when"
+        "full" => "${a.shown()} is almost used up$what$when"
+        "off" => "${a.shown()} is switched off"
+        _ => "${a.shown()} is not answering"
+    }
+}
+
+pub fn switch_text(to: Account, from: Account, reason: str, until: u64, model: str, now: u64) -> str needs { std.sys.Clock } {
+    "Goes on with ${to.shown()}, because ${down_text(from, reason, until, model, now)}"
+}
+
+/// What has to happen before an account can serve again.
+pub enum Wait {
+    /// `at` is Unix seconds.
+    Until { who: str, at: u64 }
+    /// Only the person can help. In a sentence that says how.
+    Person(str)
+    /// Nobody can say when.
+    Broken(str)
+}
+
+/// What an agent waits for that found no account for `model`.
+pub fn wait_for(home: str, now: u64, model: str) -> Wait needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let health = load_health(home)
+    let on = load(home)?.filter { a => a.enabled }
+    let first: Option<(str, u64)> = .None
+    let login: Option<Account> = .None
+    for a in on {
+        let h = health_of(health, a.id)
+        if h.is_shaky(now) { continue }
+        // One that is free by now was fixed a moment ago.
+        let at = h.free_at(now, model) ?? now + 1
+        if at == 0 { login = .Some(login ?? a.clone()) } else if !(first is .Some(f) && f.1 <= at) { first = .Some((a.shown(), at)) }
+    }
+    if first is .Some(f) { return .Until { who: f.0.clone(), at: f.1 } }
+    if login is .Some(a) { return .Person("No account can go on. ${if a.kind == "claude" { "${a.shown()} needs a new login: run `vitals login ${a.id}` in a terminal" } else { "The key of ${a.shown()} is refused: enter it again in the list of accounts" }}") }
+    if on.is_empty() { return .Person("There is no account to work with. Switch one on in the list of accounts, or run `vitals login` in a terminal") }
+    .Broken("${std.text.join([a.shown() for a in on], " and ")} ${if on.len() == 1 { "is" } else { "are" }} not answering. Send the prompt again to continue.")
+}
+
+/// The account that lets a waiting agent go on now.
+pub fn free_for(home: str, now: u64, model: str, current: str) -> Option<Account> needs { std.sys.Fs } {
+    let (all, health) = (load(home) ?? return .None, load_health(home))
+    for id in ready_order(all, health, now, model, current) {
+        if !health_of(health, id).is_shaky(now) { return all.find({ a => a.id == id }) }
+    }
+    .None
+}
+
+/// What the person reads when work goes on with `to` that was done by the account `from`. `now` is Unix milliseconds.
+pub fn goes_on_text(home: str, from: str, to: Account, model: str, now: u64) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let plain = "Goes on with ${to.shown()}"
+    if from == to.id { return plain }
+    let .Some(old) = (load(home) ?? return plain).find({ a => a.id == from }) else { return plain }
+    if !old.enabled { return switch_text(to, old, "off", 0, "", now) }
+    let h = health_of(load_health(home), from)
+    if h.free_at(now / 1000, model) is .Some(until) { return switch_text(to, old, if h.down.is_empty() { "limit" } else { h.down.clone() }, until, if h.down.is_empty() { model.clone() } else { "" }, now) }
+    if h.is_nearly_full(now / 1000, model) { switch_text(to, old, "full", 0, "", now) } else { plain }
+}
+
+/// Forgets which logins failed, because the person says that they are fixed.
+pub fn try_logins_again(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.with_lock("$home/accounts.lock", .Exclusive) {
+        save_health(home, load_health(home).filter { h => h.down != "login" })?
+    }?
+}

@@ -8,7 +8,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 | Kind | Meaning | Uses |
 |---|---|---|
-| `user` | a prompt starts a turn | `text`, `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>` |
+| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>` |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
@@ -17,11 +17,11 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters |
 | `usage` | tokens and cost | token fields, `account`, `model` |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
-| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":""}` |
-| `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds, empty when only the person can end the wait |
+| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
+| `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` as for `user` |
-| `need` | a question for the person. Its `seq` is the number of the question | `text`. `detail`: what a yes would do, for Vitals itself |
+| `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it. `detail`: what a yes would do, for Vitals itself |
 | `note` | something the person should know. Changes nothing | `text` |
 | `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between. A `user` event follows when it starts |
@@ -39,7 +39,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
 While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,
 a failure or a killed Vitals, `daemon/leftovers.blood` ends those before anything else starts in that folder.
-Status 0 means it printed `done` or `error` itself. Anything else, and the daemon records an `error`.
+Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no text: the daemon knows what the agent waits for. Anything else, and the daemon records an `error`.
 
 | Field | Meaning |
 |---|---|
@@ -47,7 +47,7 @@ Status 0 means it printed `done` or `error` itself. Anything else, and the daemo
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
 | `role` | extra instructions of its kind, empty for none |
-| `handoff` | what happened so far. Used when the turn cannot continue `session` |
+| `before` | the agent's events numbered below this happened before the prompt. The runner reads them when an account has to be told what happened |
 | `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
 | `home`, `port` | data folder and daemon port |
 | `check`, `check_seconds` | when set, only this command is run, for so long at most, and one `check` event is printed instead of `done` |
@@ -55,7 +55,7 @@ Status 0 means it printed `done` or `error` itself. Anything else, and the daemo
 ## An engine
 
 One function in `engines/`: `fn run_<name>(turn: Turn, account: Account) -> Ending`. It emits events as it goes.
-`Ending` is `.Done`, `.Failed(message)` or `.AccountDown { reason, until }`. Only the last one makes the runner try
+`Ending` is `.Done`, `.Failed(message)` or `.AccountDown { reason, until, window }`. Only the last one makes the runner try
 the next account.
 
 ## A tool
@@ -195,7 +195,8 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
   logged in again, or the agent gets another model. Then a `user` event with a text that begins with `Goes on with ` follows. What
   others send it meanwhile waits as a `message`. Stop ends the wait. A restart of Vitals does not.
 - **All need a login.** Then waiting does not help: the agent is `needs_you` with `paused` true and `resumes` 0, and its question says what
-  to run. It still goes on by itself as soon as an account works. An answer starts a turn, which asks again if nothing changed.
+  to run. It still goes on by itself as soon as an account works. An answer waits as a `message` and lets Vitals try the logins again.
+- **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
 - One notification says that work stands still, and one that it goes on, however many agents wait.
 
 ## Answering a question

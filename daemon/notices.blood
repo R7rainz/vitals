@@ -27,6 +27,8 @@ priv fn release_notice_line(move line: std.sync.Channel<vitals.insight.Notice>) 
 /// Lines up a notification when `e` deserves one. Settings are read only then, so ordinary events stay cheap.
 fn notice_of(e: vitals.core.Event) needs { Notices, vitals.core.Hub, std.sys.Fs } {
     if e.kind != "need" && e.kind != "error" && e.kind != "done" { return }
+    // The planner says that once for all who wait.
+    if e.why == vitals.core.NO_ACCOUNT { return }
     let .Some(agent) = vitals.core.Hub.find(e.agent) else { return }
     // One helper that asks is enough to bring the person here. The others of the same lead show in the app.
     if e.kind == "need" && !agent.parent.is_empty() {

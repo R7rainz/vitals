@@ -39,6 +39,9 @@ pub struct Agent {
     pub question: u64 = 0
     /// Whether its turn ended because Vitals or the computer did, so it can go on.
     pub cut_off: bool = false
+    /// Whether it waits for an account. `resumes` is when one is free again, in Unix milliseconds, 0 when only the person can help.
+    pub paused: bool = false
+    pub resumes: u64 = 0
     /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be
     /// listed, or empty when no file changed.
     pub proof: str = ""
@@ -74,13 +77,18 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     if e.is_saved() { a.last_seq = e.seq }
     if !e.account.is_empty() { a.account = e.account.clone() }
     if !e.model.is_empty() { a.ran_on = e.model.clone() }
+    let was_paused = a.paused
+    if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && a.state != "needs_you") {
+        a.paused = e.kind == "need" && e.why == NO_ACCOUNT
+        a.resumes = 0
+    }
     match e.kind {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
             // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
             // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
-            let continues = a.state == "needs_you" || a.cut_off || e.why.starts_with("reminder:")
+            let continues = a.state == "needs_you" || a.cut_off || was_paused || e.why.starts_with("reminder:")
             if !continues || a.parent.is_empty() || a.asked_by != a.parent { a.asked_by = e.why.clone() }
             // The person asked for every run of an automation, so its count starts anew.
             a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
@@ -136,6 +144,13 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "need" => {
             a.finish("needs_you", e)
             a.question = e.seq
+        }
+        "paused" => {
+            a.finish("queued", e)
+            // Waiting is not work.
+            a.turn_started = 0
+            a.paused = true
+            a.resumes = std.num.parse_u64(e.detail) ?? 0
         }
         // The person can still answer what it asked before that.
         "error" => { if a.state != "needs_you" { a.finish("failed", e) } }
