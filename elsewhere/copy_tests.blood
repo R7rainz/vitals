@@ -1,0 +1,24 @@
+namespace vitals.elsewhere
+
+test "only work that ended with the agent's words is finished" {
+    for (last, ends) in [("say", "done"), ("tool", "stopped"), ("result", "stopped"), ("", "stopped")] {
+        let (t, out) = (Turns {}, Vec<vitals.core.Event>.new())
+        t.prompt("One", 1, mut out)
+        t.add(vitals.core.Event.of("tool", "x"), 2, mut out)
+        // The next message of the person came, so nobody waits for this one.
+        t.prompt("Two", 3, mut out)
+        if !last.is_empty() { t.add(vitals.core.Event.of(last, "x"), 4, mut out) }
+        t.close(mut out)
+        let kinds = [e.kind.clone() for e in out if e.kind is "done" | "stopped"]
+        assert kinds == ["done", ends.clone()]
+        let k = Known {}
+        for e in out { k.add(e) }
+        assert k.text("jcode", Told {}).contains("You had not finished this when the chat came here") == (ends == "stopped") && !k.text("jcode", Told {}).contains("The person stopped you")
+    }
+    // The person stopped it, which is an end too.
+    let (t, out) = (Turns {}, Vec<vitals.core.Event>.new())
+    t.prompt("One", 1, mut out)
+    t.stop(2, mut out)
+    t.close(mut out)
+    assert [e.why.clone() for e in out if e.kind == "stopped"] == ["you"]
+}

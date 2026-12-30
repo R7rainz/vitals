@@ -99,7 +99,7 @@ pub fn read_chat(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs {
 
 /// Turns a chat of another program into ours: each prompt starts a turn, and the turn before it has ended then.
 /// `until` is when nothing in it can be later, because its file has not changed since.
-struct Turns { works: bool = false, at: u64 = 0, until: u64 = 0 }
+struct Turns { works: bool = false, at: u64 = 0, until: u64 = 0, last: str = "" }
 
 /// Times never go back, whatever the file says, and one that lies ahead does not take the others along.
 fn Turns.pass(mut t: Turns, ts: u64) { if t.until == 0 || ts <= t.until { t.at = std.num.max(t.at, ts) } }
@@ -107,6 +107,7 @@ fn Turns.pass(mut t: Turns, ts: u64) { if t.until == 0 || ts <= t.until { t.at =
 fn Turns.prompt(mut t: Turns, text: str, ts: u64, mut out: Vec<vitals.core.Event>) {
     t.end(mut out)
     t.works = true
+    t.last = ""
     t.pass(ts)
     out.push(vitals.core.Event { kind: "user", ts: t.at, text: text.clone(), why: "you" })
 }
@@ -114,6 +115,7 @@ fn Turns.prompt(mut t: Turns, text: str, ts: u64, mut out: Vec<vitals.core.Event
 /// Anything the agent did.
 fn Turns.add(mut t: Turns, e: vitals.core.Event, ts: u64, mut out: Vec<vitals.core.Event>) {
     t.pass(ts)
+    t.last = e.kind.clone()
     out.push(vitals.core.Event { ts: t.at, ..e.clone() })
 }
 
@@ -127,6 +129,13 @@ fn Turns.end(mut t: Turns, mut out: Vec<vitals.core.Event>) {
     if !t.works { return }
     t.works = false
     out.push(vitals.core.Event { kind: "done", ts: t.at, text: "Finished" })
+}
+
+/// Where the chat ends. Finished work ends with the agent's words, and this may have been copied in the middle of a step.
+fn Turns.close(mut t: Turns, mut out: Vec<vitals.core.Event>) {
+    if !t.works || t.last == "say" { return t.end(mut out) }
+    t.works = false
+    out.push(vitals.core.Event { kind: "stopped", ts: t.at, text: "Not finished when it came here" })
 }
 
 /// Unix milliseconds of a time such as `2026-12-30T16:50:55.337Z`, 0 when it is none.
