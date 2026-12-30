@@ -1,6 +1,6 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import fcntl, json, os, pty, re, select, signal, socket, struct, subprocess, tempfile, termios, time, unittest, urllib.request, warnings
+import ctypes, fcntl, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings
 
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
@@ -19,12 +19,25 @@ def squeeze(text):
     return re.sub(r"\s", "", text)
 
 
+class Sigaction(ctypes.Structure):  # as on a Mac
+    _fields_ = [("handler", ctypes.c_void_p), ("mask", ctypes.c_uint32), ("flags", ctypes.c_int)]
+
+
+def as_if_caught(caught):
+    """Leaves SIGTERM the way a parent leaves it that caught it, or that never did. The next program keeps the flag."""
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None)
+        handler = ctypes.cast(libc.abs, ctypes.c_void_p).value  # never called: exec puts the default back
+        libc.sigaction(signal.SIGTERM, ctypes.byref(Sigaction(handler if caught else None, 0, 0x42 if caught else 0)), None)
+
+
 class App:
-    def __init__(self, home, width=80, height=24, env=None):
+    def __init__(self, home, width=80, height=24, env=None, caught=False):
         self.size, self.out = (height, width), ""
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
+            as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", "--port", str(PORT)],
                       {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
@@ -304,12 +317,13 @@ class Tui(unittest.TestCase):
     def test_every_way_out_restores_the_terminal(self):
         ways = {
             "q": lambda a: a.keys("q"), "Ctrl-C": lambda a: a.keys("\x03"),
-            "kill": lambda a: os.kill(a.pid, signal.SIGTERM), "closed window": lambda a: os.kill(a.pid, signal.SIGHUP),
+            "kill": lambda a: os.kill(a.pid, signal.SIGTERM), "kill, parent caught it": lambda a: os.kill(a.pid, signal.SIGTERM),
+            "closed window": lambda a: os.kill(a.pid, signal.SIGHUP),
             "crash": lambda a: os.kill(a.pid, signal.SIGSEGV), "trap": lambda a: os.kill(a.pid, signal.SIGABRT),
         }
         for name, leave in ways.items():
             with self.subTest(name):
-                app = self.open()
+                app = self.open(caught="parent" in name)
                 self.see(app, "Vitals")
                 leave(app)
                 app.end()

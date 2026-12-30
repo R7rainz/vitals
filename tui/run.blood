@@ -5,11 +5,14 @@ namespace vitals.tui
 /// Redraw at least this often, because the times on the screen move.
 const TICK_MS: u64 = 1000
 
+pub extern service Handlers { fn signal(signo: i32, handler: u64) -> u64 = "signal" }
+
 /// Runs the app until the person quits. Call only from `main`, which has to open the terminal services itself.
 /// Returns the exit status.
 pub fn run(port: u16) -> u8
-    needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys }
+    needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Handlers }
 {
+    forget_parents_signals()
     let here = std.sys.Fs.resolve(".") ?? "/"
     let user_home = std.sys.Env.var("HOME") ?? ""
     let at = vitals.tools.Caller { agent: "", home: vitals.core.home_dir(), port: port.to_u64() }
@@ -62,4 +65,14 @@ pub fn run(port: u16) -> u8
 priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>) {
     for c in a.calls { let _ = calls.try_send(c.clone()) }
     a.calls.clear()
+}
+
+/// A program that catches a signal passes a mark of that on to what it starts, on a Mac. The terminal package takes the
+/// mark for a handler of ours and adds none, so a kill would leave the terminal broken. Setting the default clears it.
+priv fn forget_parents_signals() needs { Handlers } {
+    for s in [std.os.SIGHUP, std.os.SIGINT, std.os.SIGQUIT, std.os.SIGTERM, std.os.SIGTSTP] {
+        let was = Handlers.signal(s, std.os.SIG_DFL)
+        // Such as `nohup`, which wants the signal ignored.
+        if was != std.os.SIG_DFL { let _ = Handlers.signal(s, was) }
+    }
 }
