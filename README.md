@@ -48,7 +48,8 @@ edit `~/.vitals/vitals.lua`.
 
 ## Read next
 
-- [docs/GUIDE.md](docs/GUIDE.md): **how to use Vitals**, from the first message to teams and automations
+- [docs/GUIDE.md](docs/GUIDE.md): **how to use Vitals**, from the first message to teams and automations, with every command, key and
+  setting. `python3 docs/site/build.py` makes a web page of it, `docs/site/index.html`
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it fits together, and why
 - [docs/PLAN.md](docs/PLAN.md): what is being built, by whom, and the fallbacks
 - [docs/DEVELOPER_LOOP.md](docs/DEVELOPER_LOOP.md): how good developers work with agents, and what Vitals does for each step
