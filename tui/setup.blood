@@ -2,15 +2,15 @@
 /// on one screen. In a chat that has no agent yet the choices wait for its first message.
 namespace vitals.tui
 
-pub const EFFORTS: [str; 5] = ["low", "medium", "high", "xhigh", "max"]
+pub const EFFORTS: Vec<str> = ["low", "medium", "high", "xhigh", "max"]
 /// The word for leaving it to the account.
 const USUAL: str = "default"
 
 /// Going through the efforts is one change, not one for each step.
 const CALM_MS: u64 = 700
 
-/// An effort picked in the box and not sent yet. It is shown at once.
-pub struct Wish { pub id: str, pub effort: str, pub at: u64 }
+/// An effort picked with a key. It is shown at once, sent when the person stops, and gone when the daemon has answered.
+pub struct Wish { pub id: str, pub effort: str, pub at: u64, pub sent: bool = false }
 
 /// What was chosen for a chat before it has an agent.
 pub struct Fresh { pub name: str = "", pub model: str = "", pub effort: str = "", pub own_copy: bool = false }
@@ -41,65 +41,122 @@ fn App.next_effort(mut a: App) {
 }
 
 /// Sends the picked effort once the person has stopped, or right away before something that needs it.
-fn App.settle_wish(mut a: App, at_once: bool) {
+fn App.settle_wish(mut a: App, other: bool) {
     let .Some(w) = a.wish else { return }
-    let (id, effort) = (w.id.clone(), w.effort.clone())
-    // Another step for the same agent takes its place.
-    if at_once && id == a.cursor || !at_once && since(w.at, a.now) < CALM_MS { return }
-    a.wish = .None
-    a.change(id, "effort", effort)
+    // Another step for the same agent takes the place of this one.
+    if other && w.id == a.cursor || !other && since(w.at, a.now) < CALM_MS { return }
+    a.send_wish()
 }
 
-/// Before a message goes out, so it is already answered with the new effort.
-fn App.flush_wish(mut a: App) {
+/// Also before a message goes out, so it is already answered with the new effort.
+fn App.send_wish(mut a: App) {
     let .Some(w) = a.wish else { return }
-    let (id, effort) = (w.id.clone(), w.effort.clone())
-    a.wish = .None
-    a.change(id, "effort", effort)
+    if w.sent { return }
+    let (id, effort, at) = (w.id.clone(), w.effort.clone(), w.at)
+    let same = a.find(id) is .Some(i) && a.agents[i].effort == effort
+    a.wish = if same { .None } else { .Some(Wish { id: id.clone(), effort: effort.clone(), at, sent: true }) }
+    if !same { a.calls.push(.SetUp { id, body: body_of([("effort", effort)]) }) }
 }
 
-/// Changes one thing about agent `id`. It shows at once, and the daemon's record of the agent follows.
-priv fn App.change(mut a: App, id: str, what: str, value: str) {
-    let i = a.find(id) ?? return
-    let was = if what == "effort" { a.agents[i].effort.clone() } else if what == "model" { a.agents[i].model.clone() } else { a.agents[i].name.clone() }
-    if was == value { return }
-    if what == "effort" { a.agents[i].effort = value.clone() } else if what == "model" { a.agents[i].model = value.clone() }
+priv fn body_of(parts: Vec<(str, str)>) -> str {
     let body: Map<str, str> = Map.new()
-    body.insert(what.clone(), value.clone())
-    a.calls.push(.SetUp { id: id.clone(), body: std.json.encode(body) })
+    for (what, value) in parts { body.insert(what.clone(), value.clone()) }
+    std.json.encode(body)
 }
 
-/// `what` is `model`, `effort` or `name`.
-fn App.choose(mut a: App, what: str, value: str) {
-    let v = if value == USUAL && what != "name" { "" } else { value.clone() }
-    if a.find(a.cursor) is .None {
-        match what { "model" => a.setup.model = v, "effort" => a.setup.effort = v, _ => a.setup.name = v }
-        return a.say("This chat starts with $what $value", false)
+/// `what` is `model`, `effort` or `name`, the command that was used. The words decide: an effort after `/model` is an
+/// effort. A word that is neither changes nothing.
+fn App.choose(mut a: App, what: str, words: str) {
+    if what == "name" { return a.set_up([("name", words.clone())]) }
+    let parts: Vec<(str, str)> = []
+    for word in words.split(" ") {
+        let w = std.text.ascii_lower_str(word)
+        if w.is_empty() { continue }
+        if w == USUAL { parts.push((what.clone(), "")) }
+        else if EFFORTS.contains(w) { parts.push(("effort", w)) }
+        else if a.model_called(w) is .Some(m) { parts.push(("model", m)) }
+        else {
+            a.open_picker(if what == "model" { .Models } else { .Efforts })
+            return a.say(a.unknown(what, word), true)
+        }
     }
-    if what == "effort" { a.wish = .None }
-    a.change(a.cursor.clone(), what, v)
+    a.set_up(parts)
+}
+
+/// A model the app knows by this name. A full Claude name is left to the daemon to judge, new ones come all the time.
+fn App.model_called(a: App, word: str) -> Option<str> {
+    let w = std.text.ascii_lower_str(word)
+    for m in a.model_names() { if std.text.ascii_lower_str(m) == w { return .Some(m.clone()) } }
+    if w.starts_with("claude-") && w.len() > 7 { .Some(w) } else { .None }
+}
+
+fn App.unknown(a: App, what: str, word: str) -> str {
+    let names = a.model_names()
+    for e in EFFORTS { names.push(e.clone()) }
+    "No $what called ${clean(word, false)}. ${if meant(word, names) is .Some(n) { "Did you mean $n?" } else { "Pick one of these" }}"
+}
+
+priv fn App.set_up(mut a: App, parts: Vec<(str, str)>) {
+    let .Some(i) = a.find(a.cursor) else {
+        let (model, effort) = (a.setup.model.clone(), a.setup.effort.clone())
+        for (what, value) in parts { match what { "model" => a.setup.model = value.clone(), "effort" => a.setup.effort = value.clone(), _ => a.setup.name = value.clone() } }
+        return a.say(changes(model != a.setup.model, effort != a.setup.effort, a.setup.model, a.setup.effort, "first"), false)
+    }
+    // An effort from the keys that was not sent yet comes first, so the newer choice wins.
+    a.send_wish()
+    a.wish = .None
+    a.calls.push(.SetUp { id: a.agents[i].id.clone(), body: body_of(parts) })
+}
+
+/// The daemon has answered. What it says counts, not what was asked for.
+fn App.set_up_done(mut a: App, call: Call, id: str, text: str) {
+    a.was_sent(call)
+    let was = if a.find(id) is .Some(i) { a.agents[i].clone() } else { return }
+    let by_key = a.wish is .Some(w) && w.sent && w.id == id
+    if by_key { a.wish = .None }
+    let now = std.json.decode<vitals.core.Agent>(text) ?? return
+    if a.update(text) { a.list_changed(a.row_at()) }
+    // With a key the line under the box has shown it already.
+    if by_key { return }
+    a.say(if was.name != now.name { "Name: ${clean(now.name, false)}" } else { changes(was.model != now.model, was.effort != now.effort, now.model, now.effort, "next") }, false)
+}
+
+/// One line for what is different now.
+priv fn changes(model: bool, effort: bool, m: str, e: str, turn: str) -> str {
+    let (m, e) = (if m.is_empty() { USUAL.clone() } else { clean(m, false) }, if e.is_empty() { USUAL.clone() } else { clean(e, false) })
+    if model && effort { "Model: $m, effort: $e, from your $turn message" }
+    else if model { "Model: $m, from your $turn message" }
+    else if effort { "Effort: $e, model stays $m" }
+    else { "Nothing to change: model $m, effort $e" }
+}
+
+/// Short names first, then every model that is in use or that an account names.
+fn App.model_names(a: App) -> Vec<str> {
+    let out: Vec<str> = ["opus", "sonnet", "haiku"]
+    let more = [a.settings.model.clone()].to_vec()
+    for m in a.account_models { more.push(m.clone()) }
+    for x in a.agents { more.append_move([x.model.clone(), x.ran_on.clone()]) }
+    for m in more { if !m.is_empty() && !out.contains(m) { out.push(m.clone()) } }
+    out
 }
 
 fn App.effort_choices(a: App) -> Vec<Choice> {
     let now = a.effort_now()
-    let about = ["quick answers, few tokens", "a balance for everyday work", "thinks longer about hard problems", "thinks much longer", "as long as it takes, uses the most tokens"]
+    let about = ["quick and cheap", "for everyday work", "thinks longer, for hard problems", "thinks much longer", "as long as it takes, costs the most"]
     let out: Vec<Choice> = [a.option(USUAL, "", "what the account usually does", now.is_empty())]
     for i in 0..EFFORTS.len() { out.push(a.option(EFFORTS[i], "", about[i], EFFORTS[i] == now)) }
     out
 }
 
-/// The short names, and every model that is in use somewhere. Any other can be typed.
 fn App.model_choices(a: App) -> Vec<Choice> {
     let now = a.model_now()
     let out: Vec<Choice> = [a.option(USUAL, "", "what the account usually uses", now.is_empty())]
-    let seen: Set<str> = []
-    for (name, about) in [("opus", "for hard work"), ("sonnet", "for everyday work"), ("haiku", "fast, for small things")] {
+    let short_one = false
+    for (name, about) in [("opus", "the strongest, for hard work"), ("sonnet", "strong and quick, for most work"), ("haiku", "the fastest, for small things")] {
+        if now.contains(name) { short_one = true }
         out.push(a.option(name, "", about, now.contains(name)))
-        seen.insert(name.clone())
     }
-    let used: Vec<str> = [a.settings.model.clone()]
-    for x in a.agents { used.append_move([x.model.clone(), x.ran_on.clone()]) }
-    for m in used { if !m.is_empty() && seen.insert(m.clone()) { out.push(a.option(m, model_name(m), "in use", m == now && !now.contains("opus") && !now.contains("sonnet") && !now.contains("haiku"))) } }
+    for m in a.model_names() { if !out.any({ c => c.key == m }) { out.push(a.option(m, model_name(m), "", m == now && !short_one)) } }
     out
 }
 
@@ -135,12 +192,20 @@ fn setup_body(f: Form) -> str { std.json.encode(vitals.core.Setup { name: f.valu
 
 priv fn effort_of(f: Form) -> str { if f.value("effort") == USUAL { "" } else { f.value("effort") } }
 
-fn App.save_setup(mut a: App, f: Form) {
+fn App.save_setup(mut a: App, move f: Form) {
     let .SetUp { id: of } = f.goal else { return }
     let id = of.clone()
     if !id.is_empty() && f.value("name").is_empty() {
         a.form = .Some(Form { problem: "An agent needs a name", ..f.clone() })
         return
+    }
+    let model = f.value("model")
+    if !model.is_empty() {
+        let .Some(m) = a.model_called(model) else {
+            a.form = .Some(Form { problem: a.unknown("model", model), ..f.clone() })
+            return
+        }
+        for x in mut f.fields { if x.key == "model" { x.input.set_text(m.clone()) } }
     }
     if f.value("also") != "this chat" {
         for (name, value) in [("model", f.value("model")), ("effort", effort_of(f))] { a.set_setting(name, value) }

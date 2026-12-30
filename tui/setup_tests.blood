@@ -24,15 +24,56 @@ test "model without a word opens a list with the current one marked, and any nam
     press(mut app, "sonn")
     enter(mut app)
     assert app.picker is .None && app.calls == [Call.SetUp { id: "a", body: "{\"model\":\"sonnet\"}" }]
-    app.calls.clear()
-    press(mut app, "/model")
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.core.Agent { model: "sonnet", ..some_agent("a", "working") }) })
+    assert app.note == "Model: sonnet, from your next message" && app.model_now() == "sonnet"
+}
+
+fn told(command: str) -> App {
+    let app = writing_to("a")
+    app.agents[0].model = "opus"
+    app.account_models = ["deep-one"]
+    press(mut app, command)
     enter(mut app)
-    press(mut app, "my-own-9")
-    enter(mut app)
-    assert app.calls == [Call.SetUp { id: "a", body: "{\"model\":\"my-own-9\"}" }]
-    // Refused: the daemon's own record comes back.
-    let _ = app.on_msg(.Refused { call: app.calls[0].clone(), why: "No" })
-    assert app.calls.contains(Call.State) && app.note == "No"
+    app
+}
+
+test "a word is taken for what it is, whichever command it follows, and an unknown one changes nothing" {
+    for (command, body) in [
+        ("/model xhigh", "{\"effort\":\"xhigh\"}"), ("/effort sonnet", "{\"model\":\"sonnet\"}"), ("/model Sonnet MAX", "{\"model\":\"sonnet\",\"effort\":\"max\"}")
+        ("/model deep-one", "{\"model\":\"deep-one\"}"), ("/model default", "{\"model\":\"\"}"), ("/model claude-new-9", "{\"model\":\"claude-new-9\"}")
+    ] {
+        let app = told(command)
+        assert app.calls == [Call.SetUp { id: "a", body: body.clone() }]
+        // Shown is what the daemon has, so nothing changes before its answer.
+        assert app.model_now() == "opus" && app.effort_now() == ""
+    }
+    let app = told("/model xhigh")
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.core.Agent { model: "opus", effort: "xhigh", ..some_agent("a", "working") }) })
+    assert app.note == "Effort: xhigh, model stays opus" && app.effort_now() == "xhigh"
+    for (command, why) in [("/model foo", "No model called foo. Pick one of these"), ("/model sonet", "No model called sonet. Did you mean sonnet?"), ("/effort hihg", "No effort called hihg. Did you mean high?"), ("/model opus foo", "No model called foo. Pick one of these")] {
+        let app = told(command)
+        assert app.calls.is_empty() && app.note == why && app.picker is .Some(_) && picture(mut app, 80, false).contains(why)
+    }
+    // The same check where the chat has no agent yet.
+    let new = writing_to("a")
+    press(mut new, "/new")
+    enter(mut new)
+    press(mut new, "/model foo")
+    enter(mut new)
+    assert new.setup.model.is_empty() && new.picker is .Some(_)
+    let _ = new.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut new, "/model opus xhigh")
+    enter(mut new)
+    assert new.setup.model == "opus" && new.setup.effort == "xhigh" && new.note == "Model: opus, effort: xhigh, from your first message"
+}
+
+test "what the daemon refuses is not shown as set" {
+    let app = writing_to("a")
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    app.fit(80, 24, 12_000)
+    assert app.effort_now() == "low"
+    let _ = app.on_msg(.Refused { call: app.calls[0].clone(), why: "Not with this model" })
+    assert app.effort_now() == "" && app.note == "Not with this model"
 }
 
 test "one screen holds name, model and effort, and makes them usual for new chats" {
