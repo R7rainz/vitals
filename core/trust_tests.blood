@@ -84,5 +84,13 @@ test "a copy belongs to its original only when the original knows it" {
         // A project inside a project is one of its own.
         put("$base/main/inner/.git/HEAD", "")?
         assert project_at("$base/main/inner").1 == "$base/main/inner"
+        put("$base/main/.git/HEAD", "")?
+        // Unless its `.git` is empty, or a link to nowhere. A `HEAD` that is such a link is good for Git.
+        std.sys.Fs.make_dir_all("$base/main/empty/.git")?
+        std.sys.Fs.make_dir_all("$base/main/nowhere")?
+        std.sys.Fs.symlink("$base/none", "$base/main/nowhere/.git")?
+        for name in ["empty", "nowhere"] { assert project_at("$base/main/$name").1 == "$base/main" }
+        std.sys.Fs.symlink("refs/heads/none", "$base/main/empty/.git/HEAD")?
+        assert project_at("$base/main/empty").1 == "$base/main/empty"
     }
 }
