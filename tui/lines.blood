@@ -275,26 +275,24 @@ pub fn wrap(pieces: Vec<Piece>, width: u64, indent: u64, hang: u64, mut out: Vec
     let at: u64 = 0
     let left = indent
     let glue: Option<str> = .None
+    // The piece the row before ended in, and where that piece begins in `text`. So a long line is walked through once.
+    let (piece, begins): (u64, u64) = (0, 0)
     while true {
         let room = std.num.max<u64>(std.u64.saturating_sub(width, left), 8)
         let b = ui.tokens.wrap_break(text, at, text.len(), room)
-        out.push(Line { indent: left, pieces: between(pieces, at, b.end), glue })
+        let row: Vec<Piece> = []
+        while piece < pieces.len() {
+            let p = pieces[piece]
+            let (from, to) = (std.num.max<u64>(at, begins), std.num.min<u64>(b.end, begins + p.text.len()))
+            if from < to { row.push(Piece { text: p.text[from - begins..to - begins].clone(), ink: p.ink }) }
+            if begins + p.text.len() > b.end { break }
+            begins += p.text.len()
+            piece += 1
+        }
+        out.push(Line { indent: left, pieces: row, glue })
         if b.next >= text.len() || b.next <= at { break }
         glue = .Some(text[b.end..b.next].clone())
         at = b.next
         left = hang
     }
-}
-
-/// The parts of `pieces` from byte `from` to byte `to` of their joined text.
-priv fn between(pieces: Vec<Piece>, from: u64, to: u64) -> Vec<Piece> {
-    let out: Vec<Piece> = []
-    let at: u64 = 0
-    for p in pieces {
-        let a = std.num.max<u64>(from, at)
-        let b = std.num.min<u64>(to, at + p.text.len())
-        if a < b { out.push(Piece { text: p.text[a - at..b - at].clone(), ink: p.ink }) }
-        at += p.text.len()
-    }
-    out
 }
