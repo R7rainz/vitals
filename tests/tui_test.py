@@ -240,10 +240,19 @@ class Tui(unittest.TestCase):
         app.keys(ENTER)
         self.see(app, "Test answer from one")
         self.see(other, "1 agent")
-        # The window holds the lock of the chat it shows, so no lead closes that.
+        # The window holds the lock of the chat it shows, so no lead closes that. It lets go when the person looks at the list.
         id = self.call("GET", "/api/state")["agents"][0]["id"]
-        with open(f"{self.home}/agents/{id}/.shown.lock") as f:
-            self.assertRaises(BlockingIOError, fcntl.flock, f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def held():
+            with open(f"{self.home}/data/agents/{id}/.shown.lock") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return False
+                except BlockingIOError:
+                    return True
+        self.until(held)
+        app.keys(ESC)
+        self.until(lambda: not held())
 
     def test_find_an_agent_and_search_every_history(self):
         app = self.open()

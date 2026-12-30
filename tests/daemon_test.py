@@ -2103,6 +2103,13 @@ exit 1
                 self.assertEqual((status, self.closed(id)), (409, ""), answer)
                 self.assertIn(why, answer["error"])
         self.assertEqual(self.call("POST", f"/api/agents/{seen}/close?by={lead}")[0], 200)
+        busy = self.helper(lead, "slow " * 30)
+        self.wait(busy, "working")
+        for why in ("is working", "was cut off"):
+            status, answer = self.call("POST", f"/api/agents/{busy}/close?by={lead}")
+            self.assertEqual((status, self.closed(busy)), (409, ""), answer)
+            self.assertIn(why, answer["error"])
+            self.proc.send_signal(signal.SIGKILL), self.proc.wait(), self.start()
 
     def test_the_person_closes_a_chat_with_its_helpers_and_opens_it_again(self):
         lead = self.wait(self.new("step"), "idle")["id"]
