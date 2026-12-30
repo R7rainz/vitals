@@ -8,6 +8,8 @@ pub struct CheckView {
     command: str
     /// A likely command, going by the project's files. Never run until the person picks it.
     suggestion: str = ""
+    /// The folder the check belongs to: the original project, also for an agent in its own copy.
+    project: str = ""
 }
 
 pub fn check_of(home: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } {
@@ -17,7 +19,13 @@ pub fn check_of(home: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process 
 }
 
 pub fn view_check(home: str, dir: str) -> CheckView needs { std.sys.Fs, std.sys.Process } {
-    CheckView { command: check_of(home, dir), suggestion: suggest_check(project_root(dir) ?? "") }
+    let root = project_root(dir) ?? ""
+    CheckView { command: check_of(home, dir), suggestion: suggest_check(root), project: main_folder(project_of(dir) ?? "", root) }
+}
+
+/// The original of all copies holds the shared `.git`. Without one, as in a submodule, `root` is as good as it gets.
+priv fn main_folder(shared: str, root: str) -> str {
+    if shared.ends_with("/.git") { shared[0..shared.len() - 5].clone() } else { root.clone() }
 }
 
 /// An empty command removes the check.
