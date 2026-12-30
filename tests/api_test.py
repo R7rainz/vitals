@@ -383,6 +383,7 @@ class Api(unittest.TestCase):
             computer.pretend(self.home, computer.BUSY)
 
     def test_switching_the_brake_off_lets_all_go_at_once(self):
+        computer.pretend(self.home, 3)  # of 4 cores: calm, but not so idle that two more may begin after a look
         self.accounts("first")
         long = ("run_command", {"command": f"echo x >> {self.dir}/began; while [ ! -e {self.dir}/go ]; do sleep 0.1; done", "description": "Long"})
         Model.script = {"first": [anthropic(long) for _ in range(4)] + [anthropic("Ready") for _ in range(4)]}
