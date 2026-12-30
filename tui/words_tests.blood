@@ -21,6 +21,21 @@ test "an agent that waits for its helpers is not finished" {
     assert sentence(a, (0, 0), 0) == ("Finished", "")
 }
 
+test "one that waits counts from when it began to, not from a turn that never was" {
+    let now: u64 = 1_798_600_000_000
+    let asked = vitals.core.Agent { id: "a", name: "A", dir: "/", state: "queued", doing: "Waiting for a free slot", created: now - 90_000, updated: now - 5000, turn_started: now - 8000 }
+    assert brief(asked, now) == "8s" && time_of(asked, now) == "8s" && sentence(asked, (0, 0), now) == ("Waiting", "for a free slot")
+    // For other helpers, new or after a turn of long ago, and for an account.
+    for began in [0u64, now - 7_200_000] {
+        let held = vitals.core.Agent { doing: "Waits for Page and Tests", after: ["b", "c"], turn_started: began, ..asked.clone() }
+        assert brief(held, now) == "5s" && time_of(held, now) == "5s" && sentence(held, (0, 0), now) == ("Waiting", "for Page and Tests")
+    }
+    let paused = vitals.core.Agent { doing: "Waits for work, free again at 15:40", paused: true, turn_started: 0, ..asked.clone() }
+    assert brief(paused, now) == "5s" && time_of(paused, now) == "5s" && sentence(paused, (0, 0), now) == ("Waiting", "for work, free again at 15:40")
+    // Its record can be older than its first event.
+    assert brief(vitals.core.Agent { updated: 0, turn_started: 0, ..asked.clone() }, now) == "1m"
+}
+
 test "a silent agent says how long it has been silent" {
     let a = vitals.core.Agent { id: "a", name: "A", dir: "/", state: "working", doing: "Runs tests", updated: 1 }
     assert sentence(a, (0, 0), 90_001) == ("Working", "Runs tests (no news for 1m 30s)")

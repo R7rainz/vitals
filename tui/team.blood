@@ -13,8 +13,7 @@ const LIGHT_MS: u64 = 4000
 const DONE_MS: u64 = 5000
 /// Rows over the live work: its name, and a blank one.
 const VIEW_HEAD: u64 = 2
-/// Longest name in the score, and the cells for a sign and for a time.
-const SCORE_NAME: u64 = 14
+/// Cells in the score for a sign and for a time.
 const SCORE_SIGN: u64 = 3
 const SCORE_TIME: u64 = 5
 
@@ -372,10 +371,11 @@ fn App.draw_score(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         if id != a.team.lead { start = std.num.min<u64>(start, a.agents[i].created) }
         names = std.num.max<u64>(names, clean(a.agents[i].name, false).str_width())
     }
-    names = std.num.min<u64>(names, SCORE_NAME)
     let margin = a.margin()
+    // A name gets what it needs, up to half the row. Above the message line the words need room too.
+    names = std.num.min<u64>(names, if a.team.beside { width / 2 - margin - SCORE_SIGN } else { width / 4 })
     let room = std.u64.saturating_sub(width, 2 * margin + SCORE_SIGN + names + 2 + SCORE_TIME)
-    let bars = if a.team.beside || room < 50 { room } else { room / 2 }
+    let bars = if a.team.beside || room < 44 { room } else { room / 2 }
     let axis = axis_from(start, a.now, bars)
     for n in 0..ids.len() {
         let x = a.agents[a.find(ids[n]) ?? continue]
