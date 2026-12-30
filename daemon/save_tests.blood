@@ -210,13 +210,17 @@ test "nothing that a project's own Git settings name is started by save points a
             for h in post-checkout post-index-change; do printf '#!/bin/sh\necho x >> %s/../ran\n' "$$PWD" > .git/hooks/$$h; chmod +x .git/hooks/$$h; done
             git config core.fsmonitor "echo x >> $$PWD/../ran; false"; git status > /dev/null; rm ../ran
             git init -q --bare looks; git -C looks config core.bare false; git -C looks config core.worktree "$$PWD/looks"
+            git -C looks config core.fsmonitor "echo x >> $$PWD/../ran; false"; git -C looks status > /dev/null; rm ../ran
             """)?
         let _ = said(try save_files(home, a, true))
         let _ = saves_sh(a.dir, "echo two > work")?
         let _ = said(try save_files(home, a, false))
         let (copy, _) = make_copy(home, a)?
         assert std.sys.Fs.read_text("$copy/work")? == "one\n" && drop_copy(home, a, false).is_empty()
-        assert !std.sys.Fs.exists("${tmp.path()}/ran")? && (try project_root("${a.dir}/looks")).is_err()
+        // A clone can bring a folder that only looks like a repository, and an agent can start in it.
+        let inside = vitals.core.Agent { id: "a0123456789ad", dir: "${a.dir}/looks", ..a.clone() }
+        assert (try save_files(home, inside, true)).is_err() && (try make_copy(home, inside)).is_err() && check_of(home, inside.dir).is_empty()
+        assert !std.sys.Fs.exists("${tmp.path()}/ran")? && (try project_root(inside.dir)).is_err()
         // It says that a piece is missing, and where to fetch it. Again the first line shows that the trap works.
         let _ = saves_sh(a.dir, """
             git config extensions.partialClone origin; git config core.repositoryformatversion 1; git config remote.origin.promisor true
