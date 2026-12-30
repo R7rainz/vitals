@@ -47,14 +47,17 @@ pub fn words_for(p: Place, beside: Vec<str>, dir: str, command: Vec<str>) -> Vec
         .Unknown => return []
         .Rex => ["rex", "split", "-b", next_to, "--split=${if below { "below" } else { "right" }}", "--ratio=$share", "--focus=false", "--shell=none", "-c", dir.clone(), "--"]
         // tmux would run what stands in #( ) in the name of a folder.
-        .Tmux => ["tmux", "split-window", "-d", if below { "-v" } else { "-h" }, "-l", "$share%", "-t", next_to, "-c", dir.replace("#", "##"), "--"]
+        .Tmux => ["tmux", "split-window", "-d", if below { "-v" } else { "-h" }, "-l", "$share%", "-t", next_to, "-c", for_tmux(dir.replace("#", "##")), "--"]
         .Wezterm => ["wezterm", "cli", "split-pane", "--pane-id", next_to, if below { "--bottom" } else { "--right" }, "--percent", share, "--cwd", dir.clone(), "--"]
         .Kitty => ["kitten", "@", "launch", "--self", "--type=window", "--next-to=id:$next_to", "--location=${if below { "hsplit" } else { "vsplit" }}", "--bias=$share", "--keep-focus", "--cwd=$dir"]
         .Zellij => ["zellij", "action", "new-pane", "--no-focus", "--close-on-exit", "--direction", if below { "down" } else { "right" }, "--cwd", dir.clone(), "--"]
     }
-    for c in command { out.push(c.clone()) }
+    for c in command { out.push(if p.terminal is .Tmux { for_tmux(c) } else { c.clone() }) }
     out
 }
+
+/// A word that ends in `;` ends the command for tmux, unless `\` stands before it.
+fn for_tmux(word: str) -> str { if word.ends_with(";") { "${word[..word.len() - 1]}\\;" } else { word.clone() } }
 
 /// What brings the focus back, for a terminal that always gives it to the new pane.
 /// shortcut: in WezTerm this also leaves another tab the person went to, ask `wezterm cli list-clients` when somebody minds.
