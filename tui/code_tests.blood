@@ -24,3 +24,11 @@ test "a comment and a long text go on over the lines" {
     let p = Code { tongue: tongue_of("py") }
     assert p.line("\"\"\"What")[0].ink == Ink.Live && p.line("if")[0].ink == Ink.Live && p.line("it does\"\"\"")[0].ink == Ink.Live && p.line("if")[0].ink == Ink.Word
 }
+
+test "a narrow window has nothing before a row of code" {
+    let app = watched(60, 30)
+    app.reader.story.items.push(Item { kind: .Say, text: "```py\nreturn 1\n```" })
+    app.reader.story.changed = 0
+    let rows = picture_of(mut app, 60, 30)
+    assert rows.contains("  return 1") && !rows.contains("…  return 1") && !rows.contains("… return 1")
+}
