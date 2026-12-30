@@ -1,6 +1,6 @@
 """Terminals, processes and memory for compare.py, the same way for every program. It only sees and ends what it started itself:
 each program gets a throwaway folder whose name is in its environment, and by that name all of its processes are found."""
-import ctypes, fcntl, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, threading, time
+import ctypes, fcntl, glob, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, threading, time
 
 # The rest of what a person has set stays out, above all the settings of an agent that runs this.
 KEPT = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR")
@@ -13,6 +13,10 @@ ANSWERS = (
     (rb"\x1b\[\?2026\$p", b"\x1b[?2026;2$y"),
 )
 CODES = re.compile(rb"\x1b(?:\[[0-9;:?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[P_^][^\x1b]*\x1b\\|[()][A-Z0-9]|.)", re.S)
+
+for ends in (signal.SIGTERM, signal.SIGHUP):  # ended from outside, or by a closed terminal, it still cleans up
+    if signal.getsignal(ends) != signal.SIG_IGN:  # `nohup` wants it to go on
+        signal.signal(ends, lambda *_: sys.exit(1))
 
 
 class Profile:
@@ -53,6 +57,10 @@ class Profile:
                     pass
             time.sleep(0.2)
         shutil.rmtree(self.dir, True)
+        # With the person's own login Claude Code keeps the conversations there, in a folder named after the project.
+        login = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        for talk in glob.glob(f"{glob.escape(login)}/projects/{re.sub('[^A-Za-z0-9]', '-', self.dir)}*"):
+            shutil.rmtree(talk, True)
 
 
 class Window:

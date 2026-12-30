@@ -309,11 +309,13 @@ def typing():
 
 def with_vitals(t, works, prompt):
     ids = [t.call("/api/agents", {"name": f"Agent {i}", "dir": work, "model": MODEL, "prompt": prompt})["id"] for i, work in enumerate(works)]
-    while True:
+    end = time.time() + 600  # as long as Claude Code gets. An agent whose login is used up would wait for hours
+    while time.time() < end:
         agents = [a for a in t.call("/api/state")["agents"] if a["id"] in ids]
         if not any(a["state"] in ("queued", "working") for a in agents):
             return [sum(a[k] for a in agents) for k in ("tokens_in", "tokens_out")] + [sum(a["cost_micros"] for a in agents) / 1e6]
         time.sleep(0.05)
+    raise AssertionError(f"not done within 10 minutes: {[(a['state'], a.get('doing')) for a in agents]}")
 
 
 def with_claude(t, works, prompt):
