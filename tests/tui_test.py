@@ -160,10 +160,7 @@ class Tui(unittest.TestCase):
         """Goes to the chat of an agent, with letters going into its message box."""
         app.keys("\x06", name, ENTER)  # Ctrl+F
         self.see(app, f"{name}")
-        # Only while letters go into the box. The tip after the first answer can stand in its place.
-        end = time.time() + 8
-        while not any(squeeze(t) in app.screen() for t in ("/ commands", "Ctrl+O shows every step")):
-            self.assertLess(time.time(), end, f"the message box of {name} did not open")
+        self.see(app, "/ commands")  # only while letters go into the box
 
     def until(self, what, seconds=8):
         end = time.time() + seconds
