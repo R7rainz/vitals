@@ -1,0 +1,123 @@
+namespace vitals.tui
+
+/// A chat with a long answer that has code, a table and a picture, a long change and a long message.
+fn heavy_chat() -> App {
+    let app = writing_to("a")
+    app.look = drawing()
+    app.reader.story = Story.new("a", 0)
+    let answer = std.text.join(["Point $k is **here** and [1] stays, in a sentence that is too long for one row of any window that this test opens.\n\n```py\nreturn $k\n```\n\n| a | b |\n|---|---|\n| $k | two |\n" for k in 0..400], "\n")
+    let old = std.text.join(["line $k" for k in 0..900], "\\n")
+    assert app.reader.story.fill([
+        ev(1, "user", std.text.repeat("Do all of it, please.\n", 600)), call_of(2, "Edit", "", "{\"file_path\":\"a.py\",\"old_string\":\"$old\",\"new_string\":\"${old.replace("line 5", "row 5")}\"}")
+        result_of(3, "Edit", true), ev(4, "say", "![Chart](/p/chart.png)\n\n$answer"), ev(5, "done", "Finished")
+    ])
+    app.fit(90, 30, 10_000)
+    app
+}
+
+/// Draws with the kept rows and with everything laid out anew, and says whether both are the same.
+fn is_right(mut app: App, width: u64, height: u64) -> bool {
+    app.fit(width, height, 10_000)
+    let (kept, anew) = (tui.TestApp.new<Msg>(width.to_u16(), height.to_u16()), tui.TestApp.new<Msg>(width.to_u16(), height.to_u16()))
+    kept.draw { mut v => app.draw(mut v) }
+    let rows = app.reader.kept.clone()
+    let others = [c.kept.clone() for c in app.columns]
+    app.reader.kept.clear()
+    for c in mut app.columns { c.kept.clear() }
+    anew.draw { mut v => app.draw(mut v) }
+    app.reader.kept = rows
+    for i in 0..others.len() { app.columns[i].kept = others[i].clone() }
+    kept.ansi_str() == anew.ansi_str()
+}
+
+test "kept rows show the same as rows laid out anew, whatever happens in between" {
+    let app = heavy_chat()
+    assert is_right(mut app, 90, 30) && app.reader.kept.len() == 1 && app.reader.kept[0].from > 0
+    for step in [3i64, 40, 700, 900, 1200, 2000, -900, 5, 3000] {
+        app.reader.scroll(-step)
+        assert is_right(mut app, 90, 30)
+    }
+    app.reader.story.show_work(true)
+    app.look.work_open = true
+    for i in 0..app.reader.story.items.len() { if app.reader.story.items[i].kind is .Asked | .Step { app.reader.story.toggle(i) } }
+    for step in [0i64, 800, 800, 800, 800, 5000] {
+        app.reader.scroll(-step)
+        assert is_right(mut app, 90, 30) && is_right(mut app, 60, 40)
+    }
+    // At the start of each item another width finds the rows of the old one.
+    let arrived = false
+    for i in 0..app.reader.story.items.len() {
+        for width in [90u64, 60, 90] {
+            app.fit(width, 30, 10_000)
+            app.reader.heights.scroll_to(app.reader.heights.top(i), app.reader.page)
+            assert is_right(mut app, width, 30)
+        }
+        if app.reader.story.items[i].pictures.is_empty() { continue }
+        for c in app.calls.clone() {
+            if !(c is .Look { .. }) { continue }
+            let _ = app.on_msg(.Answer { call: c.clone(), text: "{\"png\":\"/p/x.png\",\"wide\":400,\"high\":200,\"bytes\":9000}" })
+            arrived = true
+            assert is_right(mut app, 90, 30)
+        }
+    }
+    assert arrived
+}
+
+test "a long step that never got a result does not say that it still runs" {
+    let app = writing_to("a")
+    app.look.work_open = true
+    app.reader.story = Story.new("a", 0)
+    assert app.reader.story.fill([ev(1, "user", "Go"), call_of(2, "Bash", "", "{\"command\":\"echo ${std.text.repeat("a", 9000)}\"}")])
+    assert is_right(mut app, 90, 30) && app.reader.kept.len() == 1
+    let _ = app.reader.story.take(ev(3, "stopped", "Stopped"))
+    assert is_right(mut app, 90, 30)
+}
+
+test "rows are kept only around the screen, and only while they are in sight" {
+    let app = heavy_chat()
+    app.fit(90, 30, 10_000)
+    assert app.reader.kept[0].lines.len() <= 2 * AROUND + 30 && app.reader.heights.height(app.reader.kept[0].at) > (2 * AROUND + 30).to_i64()
+    app.reader.scroll(-100_000)
+    app.fit(90, 30, 10_000)
+    assert !app.reader.kept.any({ k => app.reader.story.items[k.at].kind is .Say && k.from > 0 })
+}
+
+test "a long answer grows on the screen while it is being written" {
+    let app = writing_to("a")
+    app.reader.story = Story.new("a", 0)
+    assert app.reader.story.fill([ev(1, "user", "Go")])
+    assert app.reader.story.take(ev(1, "delta", std.text.repeat("A line that is there.\n", 600))) is .Added
+    assert is_right(mut app, 90, 30) && app.reader.kept.len() == 1
+    // Letter by letter in the same row, then in a new one.
+    for piece in ["And", " no", "w", " this", ".\n", "N", "ew"] {
+        assert app.reader.story.take(ev(1, "delta", piece)) is .Added
+        assert is_right(mut app, 90, 30)
+    }
+    assert app.reader.story.take(ev(2, "say", std.text.repeat("Another text, all of it.\n", 600))) is .Added
+    assert is_right(mut app, 90, 30) && picture_of(mut app, 90, 30).contains("Another text, all of it.")
+}
+
+test "side by side every column keeps the rows of its own width" {
+    let app = side_by_side(120)
+    app.look = drawing()
+    let calls = app.calls.clone()
+    app.calls.clear()
+    for c in calls {
+        if !(c is .Load { .. }) { continue }
+        let id = if c is .Load { id, .. } { id.clone() } else { "" }
+        let long = std.text.join(["Point $k of $id is **here**, in a sentence that is too long for one row of a column.\n\n| a | b |\n|---|---|\n| $k | two |" for k in 0..400], "\n\n")
+        let _ = app.on_msg(.Answer { call: c.clone(), text: "[${said_by(id, 1, long)}]" })
+    }
+    assert is_right(mut app, 120, 24) && app.reader.kept.len() == 1 && app.columns[1].kept.len() == 1
+    for width in [121u64, 180, 131, 120] {
+        assert is_right(mut app, width, 24)
+        app.reader.scroll(-700)
+        assert is_right(mut app, width, 24)
+        // The other column gets the keys, and its rows go with it.
+        let _ = app.on_key(terminal.KEY_RIGHT, 0)
+        assert is_right(mut app, width, 24)
+        app.reader.scroll(-1500)
+        assert is_right(mut app, width, 24)
+    }
+    assert app.columns.any({ c => !c.kept.is_empty() })
+}
