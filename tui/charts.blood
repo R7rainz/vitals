@@ -1,0 +1,50 @@
+/// Graphics out of text cells: a bar for a share, and a column for each day. Pure.
+namespace vitals.tui
+
+/// `share` of a bar `wide` cells long, to half a cell, on a flat line. Half a row high, since whole rows below each other would
+/// grow together. What is not nothing shows.
+fn bar(share: f64, wide: u64, ink: Ink) -> Vec<Piece> {
+    let most = wide * 2
+    let n = if share > 0.0 { std.num.clamp<u64>((share * most.to_f64()).round().to_u64(), 1, most) } else { 0 }
+    [Piece { text: "${std.text.repeat("▄", n / 2)}${std.text.repeat("▖", n % 2)}", ink }, Piece { text: std.text.repeat(BARS[0], wide - (n + 1) / 2), ink: .Faint }]
+}
+
+/// One column of a chart: how high, what stands on it and what under it.
+struct Column { pub n: u64, pub says: str, pub name: str }
+
+/// Columns side by side, fine to an eighth of a row, each in `wide` cells and at most `tall` rows high. The last one is now, so it is the bright one.
+fn chart(all: Vec<Column>, wide: u64, tall: u64) -> Vec<Line> {
+    let top: u64 = 1
+    for c in all { top = std.num.max<u64>(top, c.n) }
+    // A gap between two of them, so each stands alone.
+    let thick = thick_of(wide)
+    let out: Vec<Line> = []
+    loop (row: u64 = tall + 1) {
+        if row == 0 { break }
+        let pieces: Vec<Piece> = []
+        for i in 0..all.len() {
+            let c = all[i]
+            let now = i + 1 == all.len()
+            // In eighths of a row. In parts of `top`, so that no number of tokens is too large for it.
+            let high = if c.n == 0 { 0 } else { std.num.max<u64>((c.n.to_f64() / top.to_f64() * (tall * 8).to_f64()).round().to_u64(), 1) }
+            let under = (row - 1) * 8
+            if high > under { pieces.push(Piece { text: fill(std.text.repeat(BARS[std.num.min<u64>(high - under, 8) - 1], thick), wide), ink: if now { .Live } else { .Past } }) }
+            else if c.n == 0 && row == 1 { pieces.push(Piece { text: fill(std.text.repeat(BARS[0], thick), wide), ink: .Faint }) }
+            else if c.n > 0 && under < high + 8 { pieces.push(Piece { text: fill(middle(c.says, thick), wide), ink: if now { .Strong } else { .Soft } }) }
+            else { pieces.push(Piece { text: std.text.repeat(" ", wide) }) }
+        }
+        out.push(Line { pieces })
+        continue(row - 1)
+    }
+    out.push(Line { pieces: [Piece { text: fill(middle(all[i].name, thick), wide), ink: if i + 1 == all.len() { .Text } else { .Soft } } for i in 0..all.len()] })
+    out
+}
+
+/// How much of a day's cells its column takes.
+fn thick_of(wide: u64) -> u64 { wide - if wide > 4 { 2 } else { 1 } }
+
+/// `text` in the middle of `wide` cells. Nothing when it does not fit, since half a number is a wrong one.
+priv fn middle(text: str, wide: u64) -> str {
+    let n = text.str_width()
+    if n > wide { "" } else { "${std.text.repeat(" ", (wide - n) / 2)}$text" }
+}

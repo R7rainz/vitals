@@ -106,9 +106,14 @@ priv fn close_job(job: Job) needs { Queue, vitals.core.Hub, Notices, http.SseHub
     report_to_lead(a.id)
 }
 
-/// For a turn that never began. The API may have said so already, as soon as the person pressed Stop.
+/// For a turn that never began. The API may have said so already, as soon as the person pressed Stop. What the person wrote
+/// while it waited for an account has no turn of its own, unlike what waits behind a turn that runs.
 pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    if vitals.core.Hub.find(id) is .Some(a) && a.state != "stopped" { tell(id, "stopped", if a.paused { "Stopped" } else { "Stopped before it started" }) }
+    let .Some(a) = vitals.core.Hub.find(id) else { return }
+    if a.state == "stopped" { return }
+    if !a.paused { return tell(id, "stopped", "Stopped before it started") }
+    let kept = has_unread_words(vitals.core.read_events(vitals.core.Hub.home(), id, 0, 0, std.u64.MAX) ?? [])
+    tell(id, "stopped", if kept { "Stopped. What you wrote meanwhile goes along with your next message" } else { "Stopped" })
 }
 
 priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
@@ -132,6 +137,7 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
     if !blocked.is_empty() { return tell(agent.id, "error", blocked) }
     if job.undo > 0 { return undo_change(agent, job.undo, root) }
     let unsure = ""
+    let began = vitals.core.now_ms()
     let before = save_files(home, agent, true) catch {
         CopyError { message } => {
             if !root.is_empty() { unsure = message } else if agent.turns == 1 { tell(agent.id, "note", "Work here cannot be undone or checked: $message") }
@@ -145,7 +151,7 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
     let verdict: Option<vitals.core.Event> = .None
     let recent = vitals.core.read_events(home, agent.id, 0, 0, 500) ?? []
     // The messages left behind may be further back, before a long turn.
-    if recent.any({ e => e.why == CUT_OFF || e.kind == "need" }) { recent = vitals.core.read_events(home, agent.id, 0, 0, std.u64.MAX) ?? recent.clone() }
+    if recent.any({ e => e.why == CUT_OFF || e.kind == "need" || e.kind == "paused" }) { recent = vitals.core.read_events(home, agent.id, 0, 0, std.u64.MAX) ?? recent.clone() }
     // A cloned project can bring a command with any name. The person sees whose words the agent gets.
     if vitals.skills.named_skill(job.prompt, home, user, agent.dir) is .Some(s) && s.from == "project" { tell(agent.id, "note", "/${s.name}, from this project") }
     let prompt = with_undo_note(with_unread(vitals.skills.with_skill(job.prompt, home, user, agent.dir), recent), recent)
@@ -193,7 +199,7 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
         // The person may have picked another model since. That is for the next turn.
         agent = vitals.core.Agent { model: agent.model.clone(), effort: agent.effort.clone(), ..vitals.core.Hub.find(agent.id) ?? return }
     }
-    if !unsure.is_empty() { publish_unsure(agent.id, unsure) } else if after != before { publish_change(agent, before, after, "") }
+    if !unsure.is_empty() { publish_unsure(agent.id, unsure) } else if after != before { publish_own_change(agent, before, after, began, "") }
     note_turn(home, agent, "")
     if verdict is .Some(v) { publish(vitals.core.Event { agent: agent.id.clone(), ..v.clone() }) }
     // Closing Vitals stops the turn, but nobody asked for this work to end.
@@ -246,7 +252,7 @@ pub fn publish_unsure(id: str, why: str) needs { vitals.core.Hub, Notices, http.
 }
 
 /// Says which files changed. The event's number is what an undo asks for, so an undo can be undone too.
-/// `why` is `CUT_OFF` when others may have made some of these changes.
+/// `why` is `CUT_OFF` or `SHARED` when others may have made some of these changes.
 pub fn publish_change(agent: vitals.core.Agent, before: str, after: str, why: str)
     needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
 {
@@ -262,10 +268,12 @@ pub fn publish_change(agent: vitals.core.Agent, before: str, after: str, why: st
 /// What an agent is doing while an undo is lined up or running.
 pub const UNDOING: str = "Putting the files back"
 
-/// The files of a change that may hold the person's own edits, so an undo has to ask first. Empty for any other.
+/// What an undo of this change has to ask first, because it may take back somebody else's work too. Empty for any other.
 pub fn mixed_change(id: str, seq: u64) -> str needs { vitals.core.Hub, std.sys.Fs } {
     for e in vitals.core.read_events(vitals.core.Hub.home(), id, seq - 1, seq + 1, 1) ?? [] {
-        if e.kind == "changed" && e.why == CUT_OFF { return e.detail.clone() }
+        if e.kind != "changed" { continue }
+        if e.why == CUT_OFF { return "This also takes back edits you made yourself after Vitals stopped, if they are among these files:\n${e.detail}" }
+        if e.why == SHARED { return "Other agents worked in this folder at the same time. This also takes back what they did, if it is among these files:\n${e.detail}" }
     }
     ""
 }

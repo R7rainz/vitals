@@ -24,8 +24,8 @@ priv fn App.title(a: App) -> (str, str) {
     let none = if a.agents.is_empty() && !(a.link is .Connecting | .Starting) { "No agents yet" } else { "" }
     if a.overview { return ("Your agents", "") }
     if !a.shows_chat() { return ("Vitals", none) }
-    let i = a.find(a.reader.story.id) ?? return (if a.fresh { "New chat" } else { "Vitals" }, none)
-    (a.name_of(a.agents[i].id), std.text.join([x.clone() for x in [a.news_of(a.agents[i]), a.reader.place_words()] if !x.is_empty()], "   "))
+    let i = a.find(a.chat_id()) ?? return (if a.fresh { "New chat" } else { "Vitals" }, none)
+    (a.name_of(a.agents[i].id), std.text.join([x.clone() for x in [a.news_of(a.agents[i]), (if a.is_lit() { a.columns[0].place_words() } else { a.reader.place_words() })] if !x.is_empty()], "   "))
 }
 
 /// What the conversation does not say: that it waits for others, was cut off or has gone quiet.
@@ -68,7 +68,7 @@ priv fn App.two_rows(a: App) -> Vec<Vec<Piece>> {
     let (title, more) = a.title()
     // A name longer than that is cut before the pulse gives way.
     let from = std.num.clamp<u64>(std.num.max<u64>(title.str_width(), more.str_width()) + APART, PULSE_FROM - a.margin(), std.num.max<u64>(rest / 3, PULSE_FROM - a.margin()))
-    let chat: Option<u64> = if a.shows_chat() { a.find(a.reader.story.id) } else { .None }
+    let chat: Option<u64> = if a.shows_chat() { a.find(a.chat_id()) } else { .None }
     let wide = if chat is .Some(_) && from + PULSE_LEAST <= rest { rest - from } else { 0 }
     if wide == 0 { from = rest }
     let words = std.u64.saturating_sub(from, if wide > 0 { APART } else { 0 })

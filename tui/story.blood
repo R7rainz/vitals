@@ -1,5 +1,6 @@
 /// One agent's conversation: turns its events into items in order, without losing or doubling any. Messages it has not read
-/// yet wait apart. What a tool call shows is in work.blood, what is folded away in fold.blood, how an item looks in lines.blood.
+/// yet wait apart. Its open question is in question.blood, what a tool call shows in work.blood, what is folded away in
+/// fold.blood, how an item looks in lines.blood.
 namespace vitals.tui
 
 /// What the daemon puts before a message that its agent reads after the turn.
@@ -50,6 +51,8 @@ pub struct Item {
     /// The steps of the turn, only in a `.Pulse`. Its `text` is what happens now.
     pub beats: Vec<Beat> = []
     pub tally: Tally = Tally {}
+    /// When its agent began, after it waited for a free slot or for others. 0 until then. Only in a `.Pulse`.
+    pub began: u64 = 0
     /// A step whose result shows by itself, such as a question. It only shows when it failed.
     pub quiet: bool = false
     /// The file a step reads.
@@ -82,6 +85,8 @@ pub struct Story {
     pub is_past: bool = false
     pub items: Vec<Item> = []
     pub waiting: Vec<Waiting> = []
+    /// No turn is lined up for what waits: the agent was cut off or found no account. It comes with whatever it is told next.
+    pub waits_long: bool = false
     /// Places in `items` of what the person said.
     pub asks: Vec<u64> = []
     /// First item changed since the screen last measured, so only those are measured again.
@@ -138,6 +143,8 @@ pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
 }
 
 priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
+    // These can come while it still waits. The first of any other kind says that it runs.
+    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused") { s.items[p].began = e.ts }
     match e.kind {
         "limit" | "session" => {}
         "tool" => s.add_step(e)
@@ -167,11 +174,13 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         let answers = s.question() is .Some(_)
         // One that waited was written before this question, or was heard when it came.
         if !s.waiting.any({ w => w.from == "you" && w.text == text }) { s.hear(text, e.why) }
-        s.waiting = [w.clone() for w in s.waiting if !text.contains(w.text) && (w.from == "you" || !answers)]
+        s.waiting = [w.clone() for w in s.waiting if !s.waits_long && !text.contains(w.text) && (w.from == "you" || !answers)]
+        s.waits_long = false
     }
+    if e.kind == "paused" || (e.kind == "need" && e.why == vitals.core.NO_ACCOUNT) || (e.kind == "stopped" && e.why == "cut_off") { s.waits_long = true }
     if e.kind == "stopped" && e.why != "cut_off" { s.end_question() }
-    // A stop drops what other agents sent. The person's own message starts the next turn.
-    if e.kind == "stopped" { s.waiting = [w.clone() for w in s.waiting if w.from == "you"] }
+    // A stop somebody asked for drops what other agents sent. The person's own message starts the next turn.
+    if e.kind == "stopped" && e.why != "cut_off" { s.waiting = [w.clone() for w in s.waiting if w.from == "you"] }
     s.end_live()
     if e.kind == "say" {
         if text.trim().is_empty() { return }
@@ -238,32 +247,6 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
     s.asked = 0
     std.text.join(facts, "   ")
-}
-
-/// The question the person has not answered yet.
-pub fn Story.question(s: Story) -> Option<u64> {
-    loop (i: u64 = s.items.len()) {
-        if i == 0 || s.items[i - 1].kind is .Asked { break .None }
-        if s.items[i - 1].kind is .Question { break if s.items[i - 1].state is .Running { .Some(i - 1) } else { .None } }
-        continue(i - 1)
-    }
-}
-
-/// Notes a yes of the person in the open question. Only that one can still be answered.
-priv fn Story.hear(mut s: Story, text: str, from: str) {
-    if from is "" | "you" && is_yes(text) && s.question() is .Some(i) { s.items[i].why = "yes" }
-}
-
-/// A question is open until somebody writes to the agent. What waited for a yes and got none has failed: nothing was done.
-priv fn Story.end_question(mut s: Story) {
-    loop (i: u64 = s.items.len()) {
-        if i == 0 || s.items[i - 1].kind is .Asked { return }
-        if s.items[i - 1].kind is .Question && s.items[i - 1].state is .Running {
-            s.items[i - 1].state = if s.items[i - 1].wants_yes && s.items[i - 1].why != "yes" { .Failed } else { .Ok }
-            s.touch(i - 1)
-        }
-        continue(i - 1)
-    }
 }
 
 /// Where the current turn starts.

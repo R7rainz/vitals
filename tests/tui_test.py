@@ -1,6 +1,6 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings
+import base64, ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
 
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
@@ -107,6 +107,8 @@ class Tui(unittest.TestCase):
             json.dump([{"id": "one", "kind": "test"}], f)
         with open(f"{self.home}/data/vitals.lua", "w") as f:
             f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
+        with open(f"{self.home}/data/view.json", "w") as f:
+            json.dump({"told": ["welcome", "steps", "agents"]}, f)  # a tip would hide the keys in the last row until the next key
         self.apps = []
 
     def tearDown(self):
@@ -158,10 +160,7 @@ class Tui(unittest.TestCase):
         """Goes to the chat of an agent, with letters going into its message box."""
         app.keys("\x06", name, ENTER)  # Ctrl+F
         self.see(app, f"{name}")
-        # Only while letters go into the box. The tip after the first answer can stand in its place.
-        end = time.time() + 8
-        while not any(squeeze(t) in app.screen() for t in ("/ commands", "Ctrl+O shows every step")):
-            self.assertLess(time.time(), end, f"the message box of {name} did not open")
+        self.see(app, "/ commands")  # only while letters go into the box
 
     def until(self, what, seconds=8):
         end = time.time() + seconds
@@ -567,6 +566,30 @@ esac
         self.see(app, "Test answer")
         self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:3[0-8]|4[0-8]|9[0-7])[;m]", app.out), "colour was used")
 
+    def test_a_picture_is_drawn_and_a_click_opens_it(self):
+        self.fake("xdg-open")
+        picture = f"{self.home}/shop.png"
+        with open(picture, "wb") as f:  # 64 x 64, all black
+            part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+            f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 0, 0, 0, 0)) + part(b"IDAT", zlib.compress(b"\0" * 65 * 64)) + part(b"IEND", b""))
+        app = self.open(env={"COLORTERM": "truecolor", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
+        self.see(app, "No agents yet", 15)
+        question = re.search(r"\x1b_G[^;\x1b]*a=q[^;\x1b]*i=(\d+)", app.out)
+        self.assertIsNotNone(question, "the app did not ask whether the terminal draws pictures")
+        os.write(app.fd, f"\x1b_Gi={question[1]};OK\x1b\\".encode())
+        app.keys("\x1b[200~" + picture + " \x1b[201~", "step say", ENTER)
+        self.see(app, "Test answer from one")
+        drawn = r"\x1b_G[^;\x1b]*a=T[^;\x1b]*;" + re.escape(base64.b64encode(picture.encode()).decode())
+        self.until(lambda: app.read(0.1) is not None and re.search(drawn, app.out))
+        self.assertIn("\U0010eeee", app.out)
+        if sys.platform == "darwin":
+            return  # there it opens with a program of the system that no test can stand in for
+        for row in range(4, 20):
+            app.keys(f"\x1b[<0;15;{row}M", f"\x1b[<0;15;{row}m")
+        self.until(lambda: os.path.exists(f"{self.home}/ran"))
+        with open(f"{self.home}/ran") as f:
+            self.assertEqual(json.loads(f.readline()), ["xdg-open", os.path.realpath(picture)])
+
     def fake(self, name, then=""):
         """A program of that name that only writes down its words, and then does `then`. Nothing real is opened or installed."""
         os.makedirs(f"{self.home}/bin", exist_ok=True)
@@ -616,8 +639,48 @@ if os.fork() == 0:
         with open(f"{self.home}/{name}", "w"):
             pass
 
+    def test_the_helpers_of_a_chat_show_inside_it(self):
+        with open(f"{self.home}/data/view.json", "w") as f:
+            json.dump({"told": ["steps", "agents"]}, f)  # a tip would stand where the keys do, until the next key
+        app = self.open(width=142, height=43)
+        self.see(app, "No agents yet")
+        lead = self.new("Lead", "step")
+        self.see(app, "AGENTS 1")  # in a tall window the label stands over the number
+        self.chat(app, "Lead")
+        ids = {name: self.helper(lead, name) for name in ("Baker", "Miller")}
+        self.see(app, "Tab helpers")
+        # The one that asks comes into the light, and the keys stay with the chat.
+        self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
+        shown = self.see(app, "Which bread?")
+        self.assertIn(squeeze("Baker  Asks you"), shown)
+        self.assertIn("Testanswer", shown)  # the chat is still there
+        app.keys("\t")
+        self.see(app, "Baker  Your answer")
+        app.keys("Rye", ENTER)
+        # The arrow goes to the next one, and what is typed there is for that one.
+        app.keys(DOWN)
+        self.see(app, "› ● Miller")
+        app.keys("More flour", ENTER)
+        app.keys("\t")
+        self.see(app, "Tab helpers")
+        app.size = (24, 80)  # no room beside the chat, so the rows stand above the message line
+        shown = self.see(app, "● Miller")
+        self.assertIn("Testanswer", shown)
+        app.size = (43, 142)
+        self.finish("Baker")
+        self.finish("Miller")
+        self.until(lambda: self.said(ids["Baker"])[-1] == "Rye" and self.said(ids["Miller"])[-1] == "More flour", 20)
+        # The lead only hears from its helpers that they are done.
+        self.assertFalse({"Rye", "More flour"} & set(self.said(lead)))
+        # All are done: the team goes by itself, and one row with what they came to stays.
+        self.see(app, "✓ Baker", 20)
+        app.keys("\t")
+        self.see(app, "Enter open")
+
     def test_helpers_get_panes_beside_their_lead(self):
         self.fake_panes("rex", "REX_BLOCK")
+        with open(f"{self.home}/data/vitals.lua", "a") as f:
+            f.write('\nvitals.panes = "auto"\n')
         app = self.open(env={"REX_BLOCK": "block:me", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
         self.see(app, "No agents yet")
         lead = self.new("Lead", "step")

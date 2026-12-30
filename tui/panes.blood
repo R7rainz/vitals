@@ -46,10 +46,7 @@ fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             Piece { text: a.sign_of(x), ink: if x.state is "needs_you" { .Ask } else { ink_of(state_of(x)) } }
             Piece { text: " $deep${pad(clean(x.name, false), std.u64.saturating_sub(names, deep.len()))}", ink: if here { .Strong } else if !x.parent.is_empty() { a.voice_of(x) } else if busy { .Text } else { .Soft } }
         ]
-        if names < room {
-            let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-            parts.push(Piece { text: "  ${pad(if doing.is_empty() { word } else if x.state is "idle" { "$word $doing" } else { doing }, room - names - 2)}", ink: if x.state is "failed" { .Bad } else if busy { .Text } else { .Soft } })
-        }
+        if names < room { parts.push(Piece { text: "  ${pad(row_words(x, a.helpers_of(x.id), a.now), room - names - 2)}", ink: if x.state is "failed" { .Bad } else if busy { .Text } else { .Soft } }) }
         parts.push(Piece { text: " ${pad_left(brief(x, a.now), TIME)}", ink: .Soft })
         a.line(mut v, t, width, here && a.pane is .List, parts)
         v.on_click(Msg.Click { on: .Agent { row: r } })
@@ -60,7 +57,7 @@ fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64) {
     let i = a.find(r.story.id) ?? return
     let here = a.pane is .Story && column == a.focus
-    let box = a.has_box() && column == a.focus
+    let box = a.has_box() && column == if a.has_team() { 0 } else { a.focus }
     if a.is_split() {
         let x = a.agents[i]
         let (word, _) = sentence(x, a.helpers_of(x.id), a.now)
@@ -81,19 +78,19 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
 }
 
 /// The rows of the conversation that are in sight, with their times before them.
-priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64, here: bool) {
+fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64, here: bool) {
     let range = r.heights.visible_range(r.page, 0)
     let skip = range.offset_y - range.first_y
     let left = r.page
-    let (before_text, margin) = (a.before(), a.margin())
+    let (before_text, margin) = (a.before_in(column), a.margin())
     let selection: Option<Selection> = if column == a.focus { a.selection() } else { .None }
     for i in range.first..range.end {
         let item = r.story.items[i]
         let picked = here && r.picked is .Some(p) && p == i
         let glows = a.glow is .Some((seq, until)) && seq == item.seq && a.now < until && item.kind is .Asked
-        let lines = a.lines_in(r, i, width)
+        let lines = a.lines_in(r, i, width - before_text - margin)
         // It stands before the first line that says something.
-        let time = if lines.is_empty() { "" } else { a.time_before(r, i) }
+        let time = if lines.is_empty() || before_text < TEXT_FROM { "" } else { a.time_before(r, i) }
         for n in 0..lines.len() {
             let l = lines[n]
             let blank = l.pieces.is_empty()
@@ -116,7 +113,7 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
                 // Only as wide as what it belongs to.
                 let from = before_text + l.indent
                 v.row(width: wide(width), height: .fixed(1)) { mut v =>
-                    a.line_on(mut v, t, from - 1, .None, [Piece { text: "  $said", ink: .Soft }])
+                    a.line_on(mut v, t, from - 1, .None, [Piece { text: if said.is_empty() { "" } else { "  $said" }, ink: .Soft }])
                     pieces.insert(0, Piece { text: " " }) ?? ()
                     let room = std.u64.saturating_sub(width, from - 1 + margin)
                     // A row of a table ends with the table, code and changes at the edge.

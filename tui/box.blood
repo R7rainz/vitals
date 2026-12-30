@@ -13,7 +13,9 @@ const NAMES: u64 = 20
 /// Messages the agent has not read yet: those on their way, then those that wait for the turn to end.
 priv fn App.unread(a: App) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    for w in a.reader.story.waiting { out.push((if w.from == "you" { "next" } else { "next, from ${a.who(w.from).text}" }, w.text.clone())) }
+    let goes_on = if a.find(a.cursor) is .Some(i) { a.agents[i].paused || a.agents[i].cut_off } else { false }
+    let when = if !a.reader.story.waits_long { "next" } else if goes_on { "when it goes on" } else { "with your next message" }
+    for w in a.reader.story.waiting { out.push((if w.from == "you" { when.clone() } else { "$when, from ${a.who(w.from).text}" }, w.text.clone())) }
     for o in a.outbox { if o.id == a.cursor { out.push((if a.link is .Online { "sending" } else { "waits for Vitals" }, o.text.clone())) } }
     out
 }
@@ -79,7 +81,7 @@ fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let top = std.num.min<u64>(std.u64.saturating_sub(at + 1, few), all.len() - few)
     let longest: u64 = 0
     for o in all { longest = std.num.max<u64>(longest, o.text.str_width()) }
-    let width = a.story_width()
+    let width = a.box_width()
     let margin = a.margin()
     let is_names = !all.is_empty() && all[0].text.starts_with("/")
     let names = std.num.min<u64>(longest, if is_names { NAMES } else { width / 2 })
@@ -106,7 +108,7 @@ fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if all.is_empty() { lines.push(([Piece { text: "${edge}Nothing here is called $typed", ink: .Soft }], .None)) }
     if top + few < all.len() { lines.push(([Piece { text: "$edge+${all.len() - top - few} more", ink: .Soft }], .None)) }
     let rows = lines.len()
-    v.overlay("offer", anchor: .Absolute, offset_x: a.story_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, 1 + a.air() / 2 + a.text_rows() + rows + air).to_i16(), width: wide(width), height: wide(rows + air), background: t.overlay, backdrop: false) { mut v =>
+    v.overlay("offer", anchor: .Absolute, offset_x: a.box_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, 1 + a.air() / 2 + a.text_rows() + rows + air).to_i16(), width: wide(width), height: wide(rows + air), background: t.overlay, backdrop: false) { mut v =>
         if air > 0 { a.line(mut v, t, width, false, []) }
         for (parts, target) in lines {
             a.line(mut v, t, width, target == .Some(at), parts)

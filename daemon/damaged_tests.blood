@@ -1,0 +1,25 @@
+namespace vitals.daemon
+
+test "damaged lists are put aside whole, and good or missing ones stay" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert put_aside(home, 7).is_empty()
+        assert !std.sys.Fs.exists("$home/damaged")?
+        std.sys.write_text("$home/automations.json", "[{\"id\":")?
+        std.sys.write_text("$home/checks.json", "{\"/shop\":\"make test\"}")?
+        std.sys.write_text("$home/spend.json", "")?
+        assert put_aside(home, 7) == ["automations", "usage of the last days"]
+        assert std.sys.Fs.read_text("$home/damaged/7-automations.json")? == "[{\"id\":"
+        assert !std.sys.Fs.exists("$home/automations.json")?
+        assert std.sys.Fs.exists("$home/checks.json")?
+        assert put_aside(home, 8).is_empty()
+    }
+}
+
+test "what was damaged is said in one line" {
+    assert damage_text("/h", [], 0) == ""
+    assert damage_text("/h", ["automations", "project checks"], 0) == "automations, project checks start empty, the old files are in /h/damaged"
+    assert damage_text("/h", ["automations"], 1) == "1 chat cannot be read and is not shown. automations start empty, the old files are in /h/damaged"
+}

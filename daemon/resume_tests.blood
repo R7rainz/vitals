@@ -134,3 +134,26 @@ test "work that waited for an account goes on with what came in, and with a chec
     events.push(vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "Log in") })
     assert unread(events) == ["Milk", "Eggs"] && resume_prompt(events).contains("Paint")
 }
+
+test "a stop while it waits for an account leaves the person's words for the next prompt, once" {
+    let rest: vitals.core.Event = past("paused", "Waits for main")
+    let login = vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "Log in") }
+    let gave_up = vitals.core.Event { kind: "error", text: "No account answers" }
+    for (waiting, end) in [(rest.clone(), ended("")), (login, ended("")), (rest.clone(), gave_up)] {
+        // `Milk` came before it waited, `Eggs` after.
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), waiting.clone(), waits("Eggs", "you"), end.clone()]
+        assert has_unread_words(events)
+        events.push(past("user", "Next"))
+        assert with_unread("Next", events) == "You have not read these earlier messages yet:\n\nMilk\n\nEggs\n\nThe newest message:\nNext"
+        events.push(past("say", "Done"))
+        events.push(past("done", "Finished"))
+        events.push(past("user", "And then"))
+        assert with_unread("And then", events) == "And then" && !has_unread_words(events)
+    }
+    // What other agents sent is gone after a stop somebody asked for, also what came before it waited.
+    let theirs: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Early", "b1"), rest.clone(), waits("Late", "helpers"), ended("")]
+    assert unread(theirs).is_empty() && !has_unread_words(theirs)
+    // Sent again by hand, it is not told twice.
+    let again: Vec<vitals.core.Event> = [past("user", "Paint"), rest.clone(), waits("Milk", "you"), ended(""), past("user", "Milk")]
+    assert with_unread("Milk", again) == "Milk"
+}
