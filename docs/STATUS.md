@@ -60,6 +60,8 @@ an hour of work.
 Known limits for now:
 
 - A command that detaches itself completely survives Stop (finding 17).
+- A command that an agent starts in the very moment you stop it can go on running. The same goes for commands of a Vitals that is killed
+  during a stop. In 80 stops with the real Claude Code nothing was left over.
 - A trusted project whose Claude settings have an `apiKeyHelper` pays with that key, while the app still names the login.
 - A `.claude.json` that is a link is not read. A login in another terminal is then seen only in `/account`, and one made while Vitals was closed or
   during a turn can still get the limit of the one before.
