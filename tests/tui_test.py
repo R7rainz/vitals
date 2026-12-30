@@ -107,6 +107,8 @@ class Tui(unittest.TestCase):
             json.dump([{"id": "one", "kind": "test"}], f)
         with open(f"{self.home}/data/vitals.lua", "w") as f:
             f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
+        with open(f"{self.home}/data/view.json", "w") as f:
+            json.dump({"told": ["steps", "agents"]}, f)  # a tip would stand where the keys do, until the next key
         self.apps = []
 
     def tearDown(self):
@@ -605,7 +607,7 @@ if os.fork() == 0:
         app = self.open(width=142, height=43)
         self.see(app, "No agents yet")
         lead = self.new("Lead", "step")
-        self.see(app, "1 agent")
+        self.see(app, "AGENTS 1")  # in a tall window the label stands over the number
         self.chat(app, "Lead")
         ids = {name: self.helper(lead, name) for name in ("Baker", "Miller")}
         self.see(app, "Tab helpers")
@@ -638,8 +640,8 @@ if os.fork() == 0:
 
     def test_helpers_get_panes_beside_their_lead(self):
         self.fake_panes("rex", "REX_BLOCK")
-        with open(f"{self.home}/data/vitals.lua", "w") as f:
-            f.write('vitals.panes = "auto"\n')
+        with open(f"{self.home}/data/vitals.lua", "a") as f:
+            f.write('\nvitals.panes = "auto"\n')
         app = self.open(env={"REX_BLOCK": "block:me", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
         self.see(app, "No agents yet")
         lead = self.new("Lead", "step")
