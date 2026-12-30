@@ -33,9 +33,20 @@ def as_if_caught(caught):
             libc.sigaction(s, ctypes.byref(Sigaction(handler if caught else None, 0, 0x42 if caught else 0)), None)
 
 
+def fresh_terminal():
+    """How a terminal is set before any program changed it. The app's own may be changed before one can look."""
+    ends = pty.openpty()
+    try:
+        return termios.tcgetattr(ends[1])
+    finally:
+        for end in ends:
+            os.close(end)
+
+
 class App:
     def __init__(self, home, width=80, height=24, env=None, caught=False):
         self.size, self.out = (height, width), ""
+        self.before = fresh_terminal()
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
@@ -43,7 +54,6 @@ class App:
             os.execve(f"{ROOT}/vitals", ["vitals", "--port", str(PORT)],
                       {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
-        self.before = termios.tcgetattr(self.fd)
 
     def resize(self, height):
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, self.size[1], 0, 0))
@@ -274,7 +284,7 @@ class Tui(unittest.TestCase):
         self.see(app, "is checked from now on")
         self.assertEqual(self.call("GET", f"/api/agents/{id}/check")["command"], "grep -q line work.txt")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
-        self.see(app, "Its check passed")
+        self.see(app, "Proved:")
         app.keys("R", "y")
         self.see(app, "Review of")
 
@@ -352,7 +362,7 @@ class Tui(unittest.TestCase):
         for (name, leave), caught in itertools.product(ways.items(), (False, True)):
             with self.subTest(name, parent_caught_signals=caught):
                 app = self.open(caught=caught)
-                self.see(app, "Vitals")
+                self.see(app, "No agents yet")
                 leave(app)
                 app.end()
                 self.assertEqual(termios.tcgetattr(app.fd)[3], app.before[3], "typing stays broken")

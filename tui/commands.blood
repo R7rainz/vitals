@@ -185,6 +185,38 @@ fn App.ask_skills(mut a: App) {
     a.skills = []
     a.skills_here = false
     a.calls.push(.Skills { dir })
+    // For the models they name.
+    a.calls.push(.Accounts)
+}
+
+/// The name that was most likely meant, when `word` is only mistyped.
+fn meant(word: str, names: Vec<str>) -> Option<str> {
+    let best: Option<str> = .None
+    let least = (word.len() + 1) / 3 + 1
+    for n in names {
+        let d = typing_distance(std.text.ascii_lower_str(word), std.text.ascii_lower_str(n))
+        if d < least {
+            least = d
+            best = .Some(n.clone())
+        }
+    }
+    best
+}
+
+/// Letters missing, too many, wrong, or two in the wrong order, each counted once.
+fn typing_distance(x: str, y: str) -> u64 {
+    let (before, last): (Vec<u64>, Vec<u64>) = ([], [i for i in 0..y.len() + 1])
+    for i in 1..x.len() + 1 {
+        let row: Vec<u64> = [i]
+        for j in 1..y.len() + 1 {
+            let d = std.num.min<u64>(std.num.min<u64>(last[j], row[j - 1]) + 1, last[j - 1] + if x.byte(i - 1) == y.byte(j - 1) { 0 } else { 1 })
+            if i > 1 && j > 1 && x.byte(i - 1) == y.byte(j - 2) && x.byte(i - 2) == y.byte(j - 1) { d = std.num.min<u64>(d, before[j - 2] + 1) }
+            row.push(d)
+        }
+        before = last.clone()
+        last = row
+    }
+    last[y.len()]
 }
 
 // Settings

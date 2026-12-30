@@ -47,7 +47,8 @@ Your messages have a ground of their own, so you can tell them from the agent's 
 right edge, one for each of your messages. Point at one to read the message and the start of its answer, click it to go there.
 Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them.
 
-When the agent needs you, it asks in the chat, and a Mac notification tells you. Click the notification to open that chat.
+When the agent needs you, it asks in the chat, and a Mac notification tells you. Where a yes does something at once, such as
+saving an automation, the question shows all of it. Answer `yes`, or press Esc and then `y`. Click the notification to open that chat.
 
 ## Commands
 
@@ -56,9 +57,11 @@ Type `/` in an empty box. The list shrinks while you type, Tab completes, Enter 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat. With text, it starts right away |
-| `/agents` | Find another chat |
-| `/model sonnet` | The model for this chat, from the next message |
-| `/effort high` | How hard it thinks: `low`, `medium`, `high`, `xhigh` or `max` |
+| `/chats` | Find another chat |
+| `/model sonnet` | The model for this chat, from the next message. Alone it shows a list. `/model opus xhigh` sets both |
+| `/effort high` | How hard it thinks: `low`, `medium`, `high`, `xhigh` or `max`. Shift+Tab goes through them |
+| `/agent` | Name, model and effort of this chat on one screen, also for all new chats |
+| `/helpers` | The helpers of this chat |
 | `/name Invoice bug` | Another name for this chat |
 | `/timeline` | Your messages, to read again or go back to |
 | `/team`, `/plan`, `/automate`, `/remind` | See below |

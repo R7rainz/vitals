@@ -75,6 +75,8 @@ pub struct App {
     /// Model and effort for that agent.
     pub setup: Fresh = Fresh {}
     pub wish: Option<Wish> = .None
+    /// Models the accounts name.
+    pub account_models: Vec<str> = []
     /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
     pub offer_at: u64 = 0
     pub offer_off: bool = false
@@ -109,6 +111,8 @@ pub struct App {
     pub cut_seen: bool = false
     /// Messages that were typed and not sent, by agent. The one for a new agent has an empty name.
     pub drafts: Map<str, str> = Map.new()
+    /// Whether a key led to the drawing that comes next.
+    pub by_key: bool = false
     /// Whose drafts changed since they were last written to the disk, and when that was.
     pub unsaved: Set<str> = []
     pub saved_at: u64 = 0
@@ -281,7 +285,7 @@ priv fn App.lose(mut a: App, foreign: bool) -> bool {
 }
 
 /// Takes the newest record of one agent. Older ones than we have are skipped.
-priv fn App.update(mut a: App, data: str) -> bool {
+fn App.update(mut a: App, data: str) -> bool {
     let new = std.json.decode<vitals.core.Agent>(data) ?? return false
     a.put(new)
 }
@@ -387,26 +391,18 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             }
             a.dress(text)
         }
-        .State => {
-            let now = std.json.decode<Overview>(text) ?? return
-            let before = a.row_at()
-            for x in now.agents { let _ = a.put(x) }
-            a.list_changed(before)
-        }
         .Skills { .. } => {
             a.skills = std.json.decode<Vec<Command>>(text) ?? []
             a.skills_here = true
         }
         // What changed is an event of the agent.
         .Copy { .. } => a.say("Copied", false)
-        .SetUp { .. } => {
-            a.was_sent(call)
-            if a.update(text) { a.list_changed(a.row_at()) }
-        }
+        .SetUp { id, .. } => a.set_up_done(call, id, text)
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
             if call is .SaveAccount { .. } { a.was_sent(call) }
             a.account_at = std.num.min<u64>(a.account_at, std.u64.saturating_sub(list.len(), 1))
+            a.account_models = [x.model.clone() for x in list if !x.model.is_empty()]
             if a.accounts is .Some(_) { a.accounts = .Some(list) }
         }
     }
@@ -433,8 +429,8 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    // What was shown at once was not taken. The daemon has the truth.
-    if call is .SetUp { .. } { a.calls.push(.State) }
+    // What was shown at once was not taken.
+    if call is .SetUp { .. } { a.wish = .None }
     if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
         return
