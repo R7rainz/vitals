@@ -65,6 +65,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   safety check of auto mode is missing there.
 - **Usage reports and update checks held every turn open for 0.9 s after its answer.**
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` ends that. It also drops five tools we do not use (plugins, push messages).
+- **Claude Code 2.1.358 has no `TodoWrite` any more.** Its `TaskCreate` and `TaskUpdate` add 6,450 characters to every request and need one call for
+  each task, and in one long try each Haiku and Sonnet used neither. `show_progress` of our own takes the whole list at once, for 173 tokens, also from API agents.
 - **`"alwaysLoad": true` on our MCP server saves a round trip per turn** for 500 tokens. `ENABLE_TOOL_SEARCH=false` does the
   same for everything and costs 19,000 tokens, so it is not worth it.
 - **Built-in tools are most of the start.** `--tools Bash,Read,Edit,Write,WebSearch` took the first request from 23,360 to
