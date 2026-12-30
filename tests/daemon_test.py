@@ -1373,6 +1373,17 @@ wait
         self.start()
         self.assertFalse(os.path.exists(f"{repo}/late"))
 
+    def test_a_chat_whose_folder_is_gone_says_so_and_goes_on_when_it_is_back(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step")
+        self.wait(id, "idle")
+        os.rename(repo, f"{repo}-moved")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertIn("folder of this chat is gone", self.wait(id, "failed")["doing"])
+        os.rename(f"{repo}-moved", repo)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.wait(id, "idle")
+
     def test_an_engine_that_breaks_says_why(self):
         """More errors than a pipe holds must not stop it, and the end of them is what the person reads."""
         fake = f"{self.home}/fake-claude"
