@@ -1159,12 +1159,17 @@ wait
         with open(f"{repo}/.claude/skills/twice/SKILL.md", "w") as f:
             f.write("---\ndescription: Does it twice.\n---\nplease step now\n")
         listed = self.call("GET", "/api/skills?dir=" + urllib.parse.quote(repo))[1]
-        self.assertIn({"name": "twice", "about": "Does it twice."}, listed)
+        self.assertIn({"name": "twice", "about": "Does it twice.", "from": "project"}, listed)
+        self.assertIn(("team", "vitals"), [(s["name"], s["from"]) for s in listed])
         self.assertNotIn("twice", [s["name"] for s in self.call("GET", "/api/skills")[1]])
         self.assertEqual(self.call("GET", "/api/skills?dir=/nowhere")[0], 422)
         id = self.in_project(repo, "/twice and step")
         self.assertEqual(self.wait(id, "idle")["steps"], 2)  # one from the skill, one from what was typed after it
         self.assertEqual(self.events(id, "user")[0]["text"], "/twice and step")  # as typed
+        self.assertIn("/twice, from this project", [e["text"] for e in self.events(id, "note")])
+        own = self.in_project(repo, "/remind me")
+        self.wait(own, "idle")
+        self.assertNotIn("from this project", str(self.events(own, "note")))
         self.assertEqual(self.wait(self.in_project(repo, "/unknown step"), "idle")["steps"], 1)
 
     def plan(self, **wish):
