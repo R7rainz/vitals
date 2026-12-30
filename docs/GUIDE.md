@@ -27,16 +27,20 @@ Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITE
 
 ## Start
 
-You need a Mac with Apple silicon, `git`, and one of these: Claude Code, installed and logged in, or an API key. It is built for
-Linux too, but nobody has used it there for long.
+You need a Mac with Apple silicon, or Linux with Clang 16 or newer, `git`, and one of these: Claude Code, installed and logged in, or an
+API key. Nobody has used it on Linux for long.
+
+There is no finished download yet, so for now you build it:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+git clone https://github.com/R7rainz/vitals && cd vitals
+./build.sh
+mkdir -p ~/.local/bin && ln -s "$PWD/vitals" ~/.local/bin/vitals
 ```
 
-It writes two programs into `~/.local/bin`, without root. When your terminal does not look for programs there, the installer prints
-the line to add. When it says that a file could not be downloaded, there is no release for your computer yet, and you can
-[build it yourself](../README.md#start).
+The first line installs Blood, the language it is written in. The last one lets you start `vitals` from any folder, if your terminal looks
+for programs in `~/.local/bin`. Once the first release is out, one line will do all of this.
 
 ### Your first chat
 
@@ -79,6 +83,8 @@ The agent works in the folder you start in. Type what you want done and press En
 Start `vitals`, type `/account` and press Enter twice, then press `n` and choose API key. More in [Add an API key](#add-an-api-key).
 
 ### Update
+
+Until the first release: `git pull && ./build.sh` in the folder of Vitals, then `vitals restart`. After it:
 
 ```sh
 vitals update
