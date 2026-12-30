@@ -4,7 +4,8 @@ A limit for memory is about 1.5 times what was measured. One for time is far abo
 it finds what got many times slower, not what got a little slower. Raise a limit only when the reason is worth it to a person."""
 import ctypes, json, os, re, select, statistics, subprocess, sys, time, unittest
 
-from tui_test import Tui, squeeze
+import tui_test
+from tui_test import squeeze
 
 MAC = sys.platform == "darwin"
 # (Mac, Linux). A Mac counts what belongs to the process alone, Linux also the parts of the program itself that are in use.
@@ -13,12 +14,12 @@ LIMITS = {
     "background at rest, MB": (5, 7),
     "app with 12 idle agents, MB": (5.5, 7.5),
     "background with 12 idle agents, MB": (7.5, 8.5),
-    "app with a chat of 6 MB, MB": (0, 0),
-    "background with a chat of 6 MB, MB": (0, 0),
-    "background at the end of a turn beside 45 MB, at most, MB": (0, 0),
-    "background 15 s after it, MB": (0, 0),
+    "app with a chat of 6 MB, MB": (19, 63),
+    "background with a chat of 6 MB, MB": (12.5, 12.5),
+    "background at the end of a turn beside 45 MB, at most, MB": (10, 19),
+    "background 15 s after it, MB": (10.5, 11),
     "first text, ms": (100, 100),
-    "letter under an answer of 1 MB, ms": (0, 0),
+    "letter under an answer of 1 MB, ms": (20, 20),
     "app at rest, % of a processor": (1, 1),
     "background at rest, % of a processor": (1, 1),
 }
@@ -94,7 +95,11 @@ def history(home, id, size, answer="It is right now."):
         json.dump({"id": id, "name": f"The {id} talk", "dir": f"{home}/work", "state": "idle", "turns": 1, "last_seq": len(events), "created": 1, "updated": 1_700_000_000_000 + len(events) * 1000}, f)
 
 
-class Budget(Tui):
+class Measure(tui_test.Tui):
+    """What tests that measure share. The tests of the app itself run from their own file."""
+    vars().update({name: None for name in dir(tui_test.Tui) if name.startswith("test_")})
+    typed = 0
+
     def setUp(self):
         super().setUp()
         with open(f"{self.home}/data/vitals.lua", "a") as f:
@@ -114,6 +119,24 @@ class Budget(Tui):
     def idle(self, *ids):
         self.until(lambda: all(a["state"] == "idle" for a in self.call("GET", "/api/state")["agents"] if not ids or a["id"] in ids), 120)
 
+    def letters(self, app, count, pause):
+        """Milliseconds until each typed letter shows, with `pause` seconds before each, so nothing drawn before is taken for it."""
+        took = []
+        for _ in range(count):
+            app.read(pause)
+            letter = chr(0x4E00 + self.typed)  # each only once, for the same reason
+            self.typed += 1
+            began, got = time.perf_counter(), ""
+            os.write(app.fd, letter.encode())
+            while letter not in squeeze(got):
+                self.assertLess(time.perf_counter() - began, 60, f"{letter} never showed")
+                if select.select([app.fd], [], [], 1)[0]:
+                    got += os.read(app.fd, 65536).decode("utf-8", "replace")
+            took.append((time.perf_counter() - began) * 1000)
+        return took
+
+
+class Budget(Measure):
     def sizes(self, app, what):
         """Of the app and the background part, once both have settled."""
         app.read(5)
@@ -162,18 +185,7 @@ class Budget(Tui):
         self.chat(app, "The long talk")
         self.see(app, "Here ends the long answer.", 30)
         measured = self.sizes(app, "with a chat of 6 MB")
-        took = []
-        for i in range(60):
-            app.read(0.03)  # so nothing drawn before can be taken for the answer
-            letter = chr(0x4E00 + i)  # each only once, for the same reason
-            began, got = time.perf_counter(), ""
-            os.write(app.fd, letter.encode())
-            while letter not in squeeze(got):
-                self.assertLess(time.perf_counter() - began, 30, f"{letter} never showed")
-                if select.select([app.fd], [], [], 1)[0]:
-                    got += os.read(app.fd, 65536).decode("utf-8", "replace")
-            took.append((time.perf_counter() - began) * 1000)
-        self.holds(**measured, **{"letter under an answer of 1 MB, ms": statistics.median(took)})
+        self.holds(**measured, **{"letter under an answer of 1 MB, ms": statistics.median(self.letters(app, 60, 0.03))})
 
     def test_a_turn_beside_a_long_history(self):
         """Both work in one project, so the end of the turn has to find out whose changes are whose."""
@@ -197,11 +209,6 @@ class Budget(Tui):
         time.sleep(15)
         self.holds(**{"background at the end of a turn beside 45 MB, at most, MB": statistics.median(most), "background 15 s after it, MB": memory(background)})
 
-
-for name in dir(Tui):  # the tests of the app itself run from their own file
-    if name.startswith("test_"):
-        setattr(Budget, name, None)
-del Tui
 
 if __name__ == "__main__":
     unittest.main(warnings="ignore")
