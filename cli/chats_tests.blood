@@ -1,0 +1,42 @@
+namespace vitals
+
+priv fn heard(kind: str, text: str) -> vitals.core.Event { vitals.core.Event { seq: 1, ..vitals.core.Event.of(kind, text) } }
+
+test "run ends with the last answer, and says by its status how it went" {
+    let t = Told {}
+    for e in [heard("user", "go"), heard("say", "I look."), heard("say", "It is 4.")] { assert t.take(e).is_empty() }
+    assert t.status is .None
+    let _ = t.take(heard("done", "Finished"))
+    assert t.status == .Some(0u8) && t.answer == "It is 4."
+    // A helper reported, so another turn began.
+    let _ = t.take(heard("user", "report"))
+    assert t.status is .None
+    let _ = t.take(heard("need", "Which colour?"))
+    let _ = t.take(heard("say", "I wait."))
+    let _ = t.take(heard("done", "Finished"))
+    assert t.status == .Some(HAS_QUESTION) && t.answer == "Which colour?"
+    let waits = Told {}
+    assert waits.take(heard("paused", "Waits for main")) == "Waits for main" && waits.status is .None
+    let failed = Told {}
+    assert failed.take(heard("error", "No account")) == "No account" && failed.status == .Some(DID_FAIL)
+}
+
+test "the list shows helpers under their lead, and a name that fits several says so" {
+    let lead = vitals.core.Agent { id: "a1", name: "Shop", dir: "/u/shop", state: "working", doing: "Runs the tests", created: 1, turn_started: 1000 }
+    let all: Vec<vitals.core.Agent> = [vitals.core.Agent { id: "a2", name: "Shop tests", dir: "/u/shop", parent: "a1", created: 2, updated: 1000 }, lead]
+    let lines = list_lines(all, 9000, "/u")
+    assert lines.len() == 2 && lines[0].starts_with("Shop  ") && lines[0].contains("~/shop") && lines[0].ends_with("Runs the tests")
+    assert lines[1].starts_with("  Shop tests  ")
+    assert which(all, [0, 1], "shop") == "2 chats fit \"shop\". Use the id of the one you mean:\n  a2  Shop tests\n  a1  Shop"
+    assert which(all, [], "x").contains("no chat called")
+}
+
+test "words on the command line mean one command, whatever the port" {
+    assert take_port(["resume", "Login", "--port", "80"]) == .Some((["resume", "Login"], 80u16))
+    assert take_port([]) == .Some((Vec.new<str>(), DEFAULT_PORT))
+    assert take_port(["--port", "x"]) is .None && take_port(["--port"]) is .None && take_port(["--port", "70000"]) is .None
+    assert start_of([]) == .Some(.Last) && start_of(["-c"]) == .Some(.Newest) && start_of(["resume"]) == .Some(.Choose)
+    assert start_of(["resume", "Login", "page"]) == .Some(.Named { word: "Login page" }) && start_of(["fix the login"]) == .Some(.New { text: "fix the login" })
+    assert start_of(["list"]) is .None && start_of(["stauts"]) is .None
+    assert unknown("resum").contains("vitals resume") && !unknown("qqqqqqqq").contains("mean")
+}

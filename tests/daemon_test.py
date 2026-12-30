@@ -126,6 +126,28 @@ esac
         p = subprocess.run([f"{ROOT}/vitals", *words], env={**os.environ, "VITALS_HOME": self.home, "VITALS_CLAUDE": fake}, input=typed, capture_output=True, text=True, timeout=60)
         return p.returncode, p.stdout + p.stderr
 
+    def test_chats_run_from_the_command_line(self):
+        port = ("--port", str(PORT))
+        run = lambda *words: subprocess.run([f"{ROOT}/vitals", *words, *port], env={**os.environ, "VITALS_HOME": self.home}, cwd="/tmp", capture_output=True, text=True, timeout=60)
+        done = run("run", "step say")
+        self.assertEqual((done.returncode, done.stdout), (0, "Test answer from one\n"), done.stderr)
+        asks = run("-p", "ask")
+        self.assertEqual((asks.returncode, asks.stdout), (3, "Which colour do you want?\n"), asks.stderr)
+        self.assertEqual(run("run", "step crash").returncode, 1)
+        listed = run("list").stdout
+        self.assertEqual(len(listed.splitlines()), 3, listed)
+        self.assertRegex(listed.splitlines()[0], r"^ask .*Which colour do you want\?$")  # who asks is on top
+
+        slow = self.new("slow slow slow step")
+        self.wait(slow, "working")
+        self.assertIn("no chat called", run("stop", "nothing").stderr)
+        self.assertIn("is not working", run("stop", "ask").stderr)
+        self.assertEqual(run("stop", slow).returncode, 0)
+        self.wait(slow, "stopped")
+        slip = run("lst")
+        self.assertEqual((slip.returncode, "Did you mean vitals list?" in slip.stderr), (2, True), slip.stderr)
+        self.assertIn("vitals continue", run("help").stdout)
+
     def test_logins_are_added_repaired_and_never_doubled(self):
         fake = self.logins()
         ids = lambda: [a["id"] for a in self.call("GET", "/api/accounts")[1]]

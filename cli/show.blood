@@ -2,9 +2,8 @@
 namespace vitals
 
 /// Tells every open app to go there. When none is open, opens one in the Mac's terminal for scripts.
-priv fn show(args: Vec<str>) -> u8 needs { std.sys.Host } {
+priv fn show(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
     let agent = args.get_cloned(1) ?? ""
-    let port = port_from(args, 2) ?? return bad_port()
     // It goes into a web address and into a script.
     if !is_id(agent) {
         std.sys.Stdio.eprintln("vitals: show needs the id of an agent")
@@ -18,7 +17,7 @@ priv fn show(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let program = std.sys.Process.self_path() ?? return 1
     let script = "$home/open.command"
     try {
-        std.sys.Fs.write_atomic(script, "#!/bin/sh\nVITALS_HOME=${shell_word(home)} exec ${shell_word(program)} --port $port --agent $agent\n")?
+        std.sys.Fs.write_atomic(script, "#!/bin/sh\nVITALS_HOME=${shell_word(home)} exec ${shell_word(program)} resume $agent --port $port\n")?
         let _ = std.sys.Process.run(command_of(["/bin/chmod", "700", script.clone()]))?
         let _ = std.sys.Process.run(command_of(["/usr/bin/open", script.clone()]))?
         0

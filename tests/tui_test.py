@@ -44,14 +44,14 @@ def fresh_terminal():
 
 
 class App:
-    def __init__(self, home, width=80, height=24, env=None, caught=False):
+    def __init__(self, home, width=80, height=24, env=None, caught=False, words=()):
         self.size, self.out = (height, width), ""
         self.before = fresh_terminal()
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
             as_if_caught(caught)
-            os.execve(f"{ROOT}/vitals", ["vitals", "--port", str(PORT)],
+            os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
                       {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
 
@@ -400,6 +400,23 @@ class Tui(unittest.TestCase):
         self.assertNotIn(other.lower(), shown)
         app.size = (24, 120)
         self.see(app, f"step {other.lower()}")
+
+    def test_the_command_line_says_what_the_app_opens_with(self):
+        app = self.open(words=["step from outside"])
+        self.see(app, "Test answer from one", 15)
+        self.new("Painter", "step mauve")
+        self.new("Paint shop", "step teal")
+        self.see(self.open(words=["-c"]), "step teal")
+        self.see(self.open(words=["resume", "painter"]), "step mauve")
+        app = self.open(words=["resume", "paint"])
+        self.see(app, "2 of 3")
+        app.keys(ESC)
+        app = self.open(words=["resume"])
+        self.see(app, "Find an agent")
+        app.keys(ENTER, "/resume painter", ENTER)  # the name it has in other apps
+        self.see(app, "step mauve")
+        app.keys("/exit", ENTER)
+        self.assertEqual(app.end(), 0)
 
     def test_commands_and_settings(self):
         app = self.open()
