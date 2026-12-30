@@ -224,8 +224,8 @@ of the API, so a finished login is always announced to the person, whoever did i
 while something on the screen needs it.
 
 - `limits`: `[{id,label,kind,state,resets,windows:[Window]}]`, every account in its order.
-- `spend`: `{since,today:Sum,week:Sum,accounts:[Part],models:[Part],chats:[Part]}`. `Part` is `{id,name,today:Sum,week:Sum}`, most used first,
-  20 chats at most. `Sum` is `{tokens_in,tokens_out,tokens_cached,worth?,paid?}` with money in millionths of a dollar. `paid` is charged to
+- `spend`: `{since,today:Sum,week:Sum,days:[{day,sum:Sum}],accounts:[Part],models:[Part],chats:[Part]}`. `days` has every day of the week, the
+  oldest first, `day` such as `2026-12-30`. `Part` is `{id,name,today:Sum,week:Sum}`, most used first, 20 chats at most. `Sum` is `{tokens_in,tokens_out,tokens_cached,worth?,paid?}` with money in millionths of a dollar. `paid` is charged to
   an API key. `worth` is what a subscription would have cost as API use, and nobody is charged for it. Without either the engine
   told no price. `week` is today and the 6 days before, `since` the first day that was counted. It is counted as each `usage` event is
   saved, in `<home>/spend.json`. A turn that is stopped tells no use, so it is missing here.

@@ -53,12 +53,12 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         .Pulse => out.push(Line { mute: true })
         .Fold => if !item.text.is_empty() { out.push(headline(item, "", width)) }
         .Step => {
-            step_lines(item, width, mut out)
+            step_lines(item, look, width, mut out)
             item.picture_lines(look, width, item.picture_indent(width), mut out)
         }
         .Think => if item.open {
             out.push(Line { pieces: tagged("thought", .Tag { of: .Quiet }) })
-            out.append_move(formatted(item.text, width, if width < SLIM { 2 } else { TOOL }))
+            out.append_move(formatted(item.text, width, if width < SLIM { 2 } else { TOOL }, [], look.counting))
         } else {
             let pieces = tagged("thought", .Tag { of: .Quiet })
             pieces.push(Piece { text: first_words(item.text, width - TOOL), ink: .Soft })
@@ -77,11 +77,11 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
             for l in body { out.push(Line { ground, ..l.clone() }) }
             item.picture_lines(look, width, 0, mut out)
         }
-        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures]))
+        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures], look.counting))
         .Question => {
             let body: Vec<Line> = []
             // What a yes does is shown to the letter, so no text in it can hide or dress up as another part.
-            if item.wants_yes { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2) }
+            if item.wants_yes { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2, [], look.counting) }
             if !body.is_empty() {
                 body[0].indent = std.u64.saturating_sub(body[0].indent, 2)
                 body[0].pieces.insert(0, Piece { text: "${look.needs_you} ", ink: if item.state is .Running { .Ask } else { .Soft } }) ?? ()
@@ -187,7 +187,7 @@ priv fn headline(item: Item, right: str, width: u64) -> Line {
 }
 
 /// The call, then what it changed or printed. Unfolded, all of it and all it was given.
-priv fn step_lines(item: Item, width: u64, mut out: Vec<Line>) {
+priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
     let bad = item.state is .Failed
     let under = if width < SLIM { 2 } else { TOOL }
     let took = if item.took >= 1000 { span(item.took) } else { "" }
@@ -200,12 +200,7 @@ priv fn step_lines(item: Item, width: u64, mut out: Vec<Line>) {
     }
     if !item.diff.is_empty() {
         let lines: Vec<Line> = []
-        for l in item.diff.lines() {
-            let (ink, ground): (Ink, Ground) = if l.starts_with("+") { (.Live, .Plus) } else if l.starts_with("-") { (.Bad, .Minus) } else { (.Soft, .None) }
-            let from = lines.len()
-            wrap([Piece { text: l.clone(), ink }], width, under, under + 1, mut lines)
-            for i in from..lines.len() { lines[i].ground = ground }
-        }
+        changed_lines(item.diff, tongue_of(item.text), width, under, if look.counting { 0 } else if item.open { item.diff.len() } else { DIFF + 1 }, mut lines)
         folded(move lines, DIFF, item.open, under, mut out)
     }
     // What a tool only read is its own business. What a command printed is what happened.

@@ -1,0 +1,132 @@
+/// Changed lines: code in its colours on a faint green or red ground, and the words that differ lit. Pure.
+namespace vitals.tui
+
+/// How far below the last pair a new line may stand and still be what an old line became.
+const NEAR: u64 = 8
+/// Longer lines, by the words of both, are not compared. It would take too long.
+const MOST_PAIRS: u64 = 40_000
+
+/// `diff` has a sign before each line. Only the first `most` lines get colours, the others are only counted.
+fn changed_lines(diff: str, language: u64, width: u64, indent: u64, most: u64, mut out: Vec<Line>) {
+    let lines = diff.lines()
+    let first = out.len()
+    let i: u64 = 0
+    while i < lines.len() {
+        // Old lines and the new ones right after them belong together.
+        let old = i
+        while i < lines.len() && lines[i].starts_with("-") { i += 1 }
+        let new = i
+        while i < lines.len() && lines[i].starts_with("+") { i += 1 }
+        if i == old {
+            i += 1
+            changed_line(lines[old], [], language, width, indent, mut out)
+            continue
+        }
+        let lit: Vec<Vec<bool>> = [[] for _ in old..i]
+        let next = new
+        for k in old..std.num.min<u64>(new, old + most) {
+            for j in next..std.num.min<u64>(i, next + NEAR) {
+                let (gone, added) = differs(lines[k], lines[j]) ?? continue
+                lit[k - old] = gone
+                lit[j - old] = added
+                next = j + 1
+                break
+            }
+        }
+        for k in old..i { if out.len() - first >= most { wrap([Piece { text: lines[k].clone() }], width, indent, indent + 1, mut out) } else { changed_line(lines[k], lit[k - old], language, width, indent, mut out) } }
+    }
+}
+
+/// One of them. `lit` says for each byte whether it is lit, or is empty.
+fn changed_line(line: str, lit: Vec<bool>, language: u64, width: u64, indent: u64, mut out: Vec<Line>) {
+    let (ink, ground): (Ink, Ground) = if line.starts_with("+") { (.Live, .Plus) } else if line.starts_with("-") { (.Bad, .Minus) } else { (.Soft, .None) }
+    let pieces: Vec<Piece> = []
+    if ground is .None { pieces.push(Piece { text: line.clone(), ink }) } else {
+        pieces.push(Piece { text: line[0..1].clone(), ink })
+        let at: u64 = 1
+        let code = Code { tongue: language }
+        for p in code.line(line[1..].clone()) {
+            let from: u64 = 0
+            while from < p.text.len() {
+                let on = is_lit(lit, at + from)
+                let to = from + 1
+                while to < p.text.len() && is_lit(lit, at + to) == on { to += 1 }
+                pieces.push(Piece { text: p.text[from..to].clone(), ink: if !on { p.ink } else if ground is .Plus { .New } else { .Gone } })
+                from = to
+            }
+            at += p.text.len()
+        }
+    }
+    let start = out.len()
+    wrap(pieces, width, indent, indent + 1, mut out)
+    for i in start..out.len() { out[i].ground = ground }
+}
+
+priv fn is_lit(lit: Vec<bool>, i: u64) -> bool { i < lit.len() && lit[i] }
+
+/// What of `a` is gone in `b`, and what of `b` is new, for each byte, in whole words. `.None` when they have too little in common to be
+/// the same line.
+priv fn differs(a: str, b: str) -> Option<(Vec<bool>, Vec<bool>)> {
+    let (x, y) = (words_in(a), words_in(b))
+    // Mostly one place differs. Only what is between the same start and the same end needs a closer look.
+    let least = std.num.min<u64>(x.len(), y.len())
+    let head: u64 = 0
+    while head < least && x[head] == y[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < least - head && x[x.len() - 1 - tail] == y[y.len() - 1 - tail] { tail += 1 }
+    // Brackets next to the change may belong to it: `, 2)` is new and not `), 2`.
+    while tail > 0 && kind_at(x[x.len() - tail], 0) == 0 { tail -= 1 }
+    let (n, m) = (x.len() - tail, y.len() - tail)
+    if (n - head) * (m - head) > MOST_PAIRS { return .None }
+    let same = common([x[i].clone() for i in head..n], [y[j].clone() for j in head..m])
+    let wide = m - head + 1
+    // The sign before the line is never lit.
+    let (gone, added): (Vec<bool>, Vec<bool>) = ([false], [false])
+    let kept: u64 = 0
+    let (i, j): (u64, u64) = (0, 0)
+    while i < x.len() || j < y.len() {
+        let both = i < head || i >= n && j >= m || i < n && j < m && x[i] == y[j]
+        if both {
+            for _ in 0..x[i].len() {
+                gone.push(false)
+                added.push(false)
+            }
+            if kind_at(x[i], 0) > 0 { kept += x[i].len() }
+            i += 1
+            j += 1
+        } else if i < n && (j >= m || same[(i + 1 - head) * wide + j - head] >= same[(i - head) * wide + j + 1 - head]) {
+            for _ in 0..x[i].len() { gone.push(true) }
+            i += 1
+        } else {
+            for _ in 0..y[j].len() { added.push(true) }
+            j += 1
+        }
+    }
+    if 3 * kept < std.num.max<u64>(letters(x), letters(y)) || kept == 0 { .None } else { .Some((gone, added)) }
+}
+
+/// The words, signs and other letters of a line, without the sign before it.
+priv fn words_in(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 1
+    while at < line.len() {
+        let (kind, end) = (kind_at(line, at), at + 1)
+        while kind > 0 && end < line.len() && kind_at(line, end) == kind { end += 1 }
+        out.push(line[at..end].clone())
+        at = end
+    }
+    out
+}
+
+/// Letters in words and signs.
+priv fn letters(words: Vec<str>) -> u64 {
+    let n: u64 = 0
+    for w in words { if kind_at(w, 0) > 0 { n += w.len() } }
+    n
+}
+
+/// 1 in a word, 2 in a sign such as `>=`, else 0. A letter of several bytes is always whole.
+priv fn kind_at(line: str, i: u64) -> u64 {
+    let b = line.byte(i)
+    if std.text.is_ascii_alnum(b) || b == '_' || b >= 128 { 1 } else if b is '<' | '>' | '=' | '!' | '&' | '|' | '+' | '-' | '*' | '/' { 2 } else { 0 }
+}
