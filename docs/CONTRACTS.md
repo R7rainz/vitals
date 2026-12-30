@@ -71,7 +71,8 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
 - `pub fn run_<group>(name: str, input: str, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
   when the name is not in this group
 
-Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
+Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D, helpers get neither `start_helper` nor
+`stop_helper`, and no word of them in their instructions), `settings` (lane E:
 `change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
 `automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone), `progress` (`show_progress`, only for helpers,
 see [How far a helper is](#how-far-a-helper-is)). They are joined in

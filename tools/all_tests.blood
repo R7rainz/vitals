@@ -34,6 +34,13 @@ test "a chat that only plans gets no tool that changes anything, and calling one
     }
 }
 
+test "a helper gets no tools for helpers of its own, and all others" {
+    for mode in ["auto", "ask"] {
+        let (mine, its) = ([t.name.clone() for t in shared_tools([], [], mode)], [t.name.clone() for t in shared_tools([], [], mode, true)])
+        assert [n.clone() for n in mine if !its.contains(n)] == ["start_helper", "stop_helper"] && its.contains("message_agent")
+    }
+}
+
 test "a helper can say how far it is in every mode, and a wrong list is sent back" {
     for mode in ["auto", "plan", "ask"] {
         assert all_tools([], [], mode, true).any({ t => t.name == vitals.core.SHOW_PROGRESS })
