@@ -254,7 +254,7 @@ class Tui(unittest.TestCase):
         app.keys(ESC, "S")
         self.see(app, "1 agent was cut off", 12)
         self.chat(app, "Painter")
-        self.see(app, "1 file changed")
+        self.see(app, "CHANGED work.txt")
         app.keys(ESC, "u", "y")
         shown = self.see(app, "undo anyway")
         self.assertIn(squeeze("edits you made yourself"), shown)
@@ -273,7 +273,7 @@ class Tui(unittest.TestCase):
         id = self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})["id"]
         self.see(app, "1 agent")
         self.chat(app, "Painter")
-        self.see(app, "1 file changed")
+        self.see(app, "CHANGED work.txt")
         app.keys(ESC, "p")
         self.see(app, "Command that proves the work")
         app.keys("grep -q line work.txt", ENTER)
@@ -284,7 +284,7 @@ class Tui(unittest.TestCase):
         self.see(app, "is checked from now on")
         self.assertEqual(self.call("GET", f"/api/agents/{id}/check")["command"], "grep -q line work.txt")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
-        self.see(app, "Proved:")
+        self.see(app, "PROVED")
         app.keys("R", "y")
         self.see(app, "Review of")
 
@@ -295,7 +295,7 @@ class Tui(unittest.TestCase):
         self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})
         self.see(app, "1 agent")
         self.chat(app, "Painter")
-        self.see(app, "1 file changed")
+        self.see(app, "CHANGED work.txt")
         app.keys(ESC, "u", "n")
         with open(f"{repo}/work.txt") as f:
             self.assertNotEqual(f.read(), "mine\n")

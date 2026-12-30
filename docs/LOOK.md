@@ -17,7 +17,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 6. **Colour means a kind, never decoration.** Blue: looked at. Green: changed, alive, proved. Violet: ran, and the model. Cyan: other
    agents, code in a text. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
 7. **Tags.** One word in capitals on a dim ground of its colour, seven letters wide, says what a step was: `READ`, `CHANGED`, `RAN`,
-   `RUNS`, `FOUND`, `THOUGHT`, `FAILED`. A tag on the full colour is a result: `PROVED` green, `NOT PROVED` red, `ASKS YOU` pink.
+   `RUNS`, `FOUND`, `THOUGHT`, `FAILED`. A tag on the full colour is a result: `PROVED` green, `FAILED` red, `ASKS YOU` pink.
 8. **Numbers** stand under a tiny label: the label soft and in capitals, the number bright and bold, its unit soft.
 9. **Plain words.** What a command is for comes before the command.
 
