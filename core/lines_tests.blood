@@ -10,3 +10,11 @@ test "lines split across reads come out whole, and an endless line is dropped" {
     assert take_lines(mut b, 5).is_empty()
     assert b.is_empty()
 }
+
+test "a broken byte costs itself, not its line" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"text\":\"a")
+    b.push_byte(0xff)
+    b.push_str("b\"}\nnext\n")
+    assert take_lines(mut b, 100) == ["{\"text\":\"a\u{fffd}b\"}", "next"]
+}

@@ -2,14 +2,15 @@
 namespace vitals.core
 
 /// Removes and returns every complete line in `pending`, leaving a partial last line for next time.
-/// A partial line longer than `max` is thrown away.
+/// A partial line longer than `max` is thrown away. A byte that is no text becomes a sign for that, so one of them never
+/// takes a whole answer with it.
 pub fn take_lines(mut pending: std.bytes.Bytes, max: u64) -> Vec<str> {
     let out: Vec<str> = []
     let data = pending.view_of()
     let from: u64 = 0
     for i in 0..data.len() {
         if data[i] == '\n' {
-            if i > from { out.push(std.bytes.to_str(data[from..i]) ?? "") }
+            if i > from { out.push(std.bytes.to_str(data[from..i]) ?? mended(data[from..i])) }
             from = i + 1
         }
     }
@@ -17,4 +18,10 @@ pub fn take_lines(mut pending: std.bytes.Bytes, max: u64) -> Vec<str> {
     if data.len() - from <= max { rest.push_bytes(data[from..data.len()]) }
     pending = move rest
     out
+}
+
+priv fn mended(line: [u8]) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(line)
+    std.bytes.Bytes.into_str_lossy(move b)
 }
