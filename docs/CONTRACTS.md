@@ -398,11 +398,15 @@ in two of them with more in one. `conversation_of` gives the id itself.
 
 Who wrote what is decided in `elsewhere/voices.blood` by the rules of the program that wrote the file. What fits none of them is `unsure`: never a wish of
 the person, and never left out in silence. The agent gets only the number of such a text. `elsewhere/way.blood` finds what the person took back in
-Claude Code: two of their messages behind the same line, of which one leads to the end. That does not come along, and the note says how many.
+Claude Code or wrote in a second window: two of their messages behind the same line, of which one leads to the end. The other does not come along, and the
+note says how many. `logicalParentUuid` of a `compact_boundary` leads on, but not with `messagesSummarized`: then it names the line before a part.
+
+**Such a chat starts in `ask`**, whatever the usual mode is, because no rule in words keeps every model from what an old text asks for. A second `note` says
+so. Only the person changes that. `hold_unused` does the same at the start for one that an earlier Vitals took over and nobody has used.
 
 `before.md` beside it is what the agent is told: the newest 160,000 bytes, and the summary of the other program. Whatever others wrote goes through
-`quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up, nor the reason that was once given for a step. It ends with a word made for this one copy, so no text knows it, and
-the rules stand once more behind that, where a model reads them last. `history` in `engines/runner.blood` hands it over like the
+`quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up, nor the reason that was once given for a step. A word made for this one copy stands in every heading and at the end, so no text knows it (`look_back` uses
+the same one), `foreign` marks lines that copy a heading, and the rules stand once more behind that, where a model reads them last. `history` in `engines/runner.blood` hands it over like the
 summary for another account, so there is no second way for that. It grows in `<home>/coming` and moves in one step. `Agent.origin` is `<source>:<id>`, and
 the same chat is never taken over twice, also not when it is closed.
 

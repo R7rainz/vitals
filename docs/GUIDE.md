@@ -425,7 +425,8 @@ their name. Press Enter on one: Vitals makes a copy with all of its history and 
 - **Not every text in an old chat is yours.** Some came from another agent or a program, and the files do not always say so. Above such a message
   stands "Another agent", "Through another program" or "Not certain who". The agent does not take it for your wish, and asks you first when it came
   through another program. When an agent does not go on with something you did want, write it once more.
-- What you took back in Claude Code, with Esc Esc, does not come along. The chat says how many messages that were.
+- What you took back in Claude Code, with Esc Esc, does not come along, and neither does what you wrote in a second window on the same chat. The chat
+  says how many messages that were. Claude Code keeps no trace of it when you went back and wrote nothing after that, so then the message comes along.
 - **A chat that jcode had taken over from Claude Code** has only the newest part of it, because jcode leaves the older messages out. The list then says
   "(newest part)", and how many are missing. The whole one stands in the list too, with `Claude` behind its name. Take that one if it is still there.
 - Of what a step brought, such as a long file, the copy keeps the first 4,000 bytes. The rest is only in the original. When a message is too large
@@ -435,7 +436,8 @@ their name. Press Enter on one: Vitals makes a copy with all of its history and 
   the same folder though, so do not let them change the same files at once.
 - Chats of helpers in jcode show in grey when you search for them, also by the name jcode gave them, such as `owl`. Two chats with the same title also show what you wrote last. The list leaves out runs that a
   program started, side agents of Claude Code, and empty chats. A chat you took over is there once, as the one in Vitals. When the original changed since, Vitals says so as you open it.
-- The copy starts with your usual mode and model. Pictures do not show in it, and `/undo` does not reach what was done in the other program.
+- **The copy starts in `ask`**, whatever your usual mode is: it asks you before it changes a file or runs a command, because text in an old chat could
+  give orders. The chat says so. Press Shift+Tab when you trust it. It has your usual model. Pictures do not show in it, and `/undo` does not reach what was done in the other program.
 - jcode keeps its files in `~/.jcode`, and Claude Code in `~/.claude`. For another place start Vitals with `JCODE_HOME` or `CLAUDE_CONFIG_DIR`
   set. The folders of your Claude accounts in Vitals count too.
 

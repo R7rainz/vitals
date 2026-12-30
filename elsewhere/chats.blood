@@ -50,9 +50,15 @@ pub struct Told {
     pub left_out: u64 = 0
     /// How many jcode had left out when it took the chat over from Claude Code.
     pub omitted: u64 = 0
-    /// What the person took back in Claude Code, for reading it once more without that. Then `taken_back` is how many of their messages it was.
+    /// What does not lead to the end of a chat in Claude Code, for reading it once more without that. Then `taken_back` is how many messages of the
+    /// person it was, and `windows` how many more they certainly wrote in a second window.
     gone: Set<u64> = Set.new()
     pub taken_back: u64 = 0
+    pub windows: u64 = 0
+    /// Whether some that came along may have been taken back too.
+    pub unclear: bool = false
+    /// Whether the file begins after Claude Code made room, so that only a summary tells what was before.
+    pub begins_late: bool = false
     /// Claude Code's id of the last line that came along.
     pub last: str = ""
 }
@@ -111,7 +117,8 @@ pub fn read_chat(f: Found, take: (bool, Vec<vitals.core.Event>) -> bool) -> Told
     let told = read_claude(f, { all => take(false, all) }, Set.new())?
     if told.gone.is_empty() { return told }
     let _ = take(true, [])
-    read_claude(f, { all => take(false, all) }, told.gone)?
+    let rest = read_claude(f, { all => take(false, all) }, told.gone)?
+    Told { taken_back: told.taken_back, windows: told.windows, unclear: told.unclear, ..rest }
 }
 
 // For every reader. `glance` is for whoever shows a beginning too.

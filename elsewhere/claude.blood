@@ -122,8 +122,14 @@ priv fn is_set(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(b
 priv fn voice_in(v: std.json.Value) -> u8 {
     if vitals.engines.text_at(v, "type") == "assistant" || is_by_another(v) { return OTHERS }
     let m = said_in(v) ?? return 0
-    if has_kind(m, "tool_result") { OTHERS } else if heard_in(m).person.is_empty() { 0 } else { PERSON }
+    if has_kind(m, "tool_result") { return OTHERS }
+    if !heard_in(m).person.is_empty() { return PERSON }
+    let raw = raw_texts_in(m).get_cloned(0) ?? return 0
+    if raw.starts_with("<bash-input>") || raw.starts_with("<command-name>") { TYPED } else { 0 }
 }
+
+/// "Summarize from here" and "Summarize up to here".
+priv fn is_partial(v: std.json.Value) -> bool { v.get_view("compactMetadata") is .Some(m) && m.get_view("messagesSummarized") is .Some(_) }
 
 /// What the person wrote with their no to a step. Only Claude Code sets the mark beside it, and a step could bring the same words.
 priv fn said_with_no(v: std.json.Value) -> str {
@@ -141,10 +147,7 @@ fn read_claude(f: Found, take: Vec<vitals.core.Event> -> bool, gone: Set<u64>) -
         for v in all {
             let id = vitals.engines.text_at(v, "uuid")
             let counts = !id.is_empty() && !is_set(v, "isSidechain")
-            if counts && gone.contains(number_of(id)) {
-                if voice_in(v) == PERSON { told.taken_back += 1 }
-                continue
-            }
+            if counts && gone.contains(number_of(id)) { continue }
             // It goes on in the same file after it made room, so nothing is missing before this.
             if is_set(v, "isCompactSummary") && v.get_view("message") is .Some(m) { told.summary = std.text.join(texts_in(m), "\n\n") }
             let when = moment(vitals.engines.text_at(v, "timestamp"))
@@ -154,10 +157,13 @@ fn read_claude(f: Found, take: Vec<vitals.core.Event> -> bool, gone: Set<u64>) -
             let no = said_with_no(v)
             if !no.is_empty() { r.turns.prompt(no, "you", when, mut out) }
             if !counts { continue }
-            let before = vitals.engines.text_at(v, "parentUuid")
-            // Only `null` says that it is the first one.
-            let known = v.get_view("parentUuid") is .Some(_) && vitals.engines.text_at(v, "subtype") != "compact_boundary"
-            way.add(id, if before.is_empty() && !known { "nobody knows" } else { before }, voice_in(v))
+            let room = vitals.engines.text_at(v, "subtype") == "compact_boundary"
+            if room && way.ids.is_empty() { told.begins_late = true }
+            let before = vitals.engines.text_at(v, if room { "logicalParentUuid" } else { "parentUuid" })
+            // Only `null` says that it is the first one. When the person has a part summed up, the line before that part is named, and nothing was taken back.
+            let known = if room { !before.is_empty() && !is_partial(v) } else { v.get_view("parentUuid") is .Some(_) }
+            if room { let _ = way.rooms.insert(way.ids.len()) }
+            way.add(id, if known { before } else { "nobody knows" }, voice_in(v))
             if vitals.engines.text_at(v, "type") is "user" | "assistant" | "attachment" { told.last = id }
         }
         out.is_empty() || take(out)
@@ -166,7 +172,13 @@ fn read_claude(f: Found, take: Vec<vitals.core.Event> -> bool, gone: Set<u64>) -
     r.turns.close(mut out)
     if whole && !out.is_empty() { let _ = take(out) }
     told.left_out = left_out
-    if whole { told.gone = way.taken_back() }
+    if whole {
+        let beside = way.beside()
+        told.gone = beside.lines.clone()
+        told.taken_back = beside.back
+        told.windows = beside.windows
+        told.unclear = beside.unclear
+    }
     if told.summary.is_empty() { told.summary = r.summary.clone() }
     told
 }

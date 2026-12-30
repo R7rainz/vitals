@@ -202,3 +202,7 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look
 there too (`claude_program`). A list that changes by itself lights no row that starts an agent: an Enter meant for the old rows would
 start one.
+- **An old answer quoted a page with "The person wrote:" in it, and Haiku deleted a file in 5 of 5 tries.** Rules in words named the heading, but the
+  page had the same heading. A word that is new for each copy now stands in every real one. Words alone are no wall, so such a chat starts in `ask`.
+- **`logicalParentUuid` looked like the way past a compaction, and is not always.** After "Summarize up to here" it names a line from before what was kept,
+  so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.
