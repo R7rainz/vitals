@@ -2113,6 +2113,25 @@ Answer yes to save it\.$""")
         self.assertEqual(r.returncode, 1)
         self.assertIn("already running", r.stderr)
 
+    def test_a_new_daemon_waits_for_the_one_that_is_closing(self):
+        id = self.new("slow " * 20)
+        self.wait(id, "working")
+        old = self.proc
+        old.send_signal(signal.SIGTERM)
+        self.start()  # at once, as the app does after an update
+        self.assertEqual(old.wait(60), 0)
+        new = self.proc
+
+        def answers():  # the closing one may have answered `start`
+            self.assertIsNone(new.poll())
+            try:
+                return self.agent(id)
+            except OSError:
+                return None
+
+        a = self.until(answers)
+        self.assertEqual((a["state"], a["cut_off"]), ("stopped", True))  # what the old one wrote last
+
     def test_bad_requests_are_explained(self):
         self.assertEqual(self.call("POST", "/api/agents", {"dir": "/no/such"})[0], 422)
         self.assertEqual(self.call("POST", "/api/agents", {"wrong": 1})[0], 422)

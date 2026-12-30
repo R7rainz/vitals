@@ -58,6 +58,7 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
             .Redraw
         }
         .Resize { .. } | .Background { .. } | .Focus { .. } => .Redraw
+        .Unknown { span } => if a.heard_terminal(raw[span.off..span.off + span.len]) { .Redraw } else { .None }
         _ => .None
     }
 }
@@ -294,7 +295,7 @@ fn App.story_key(mut a: App, code: u32) {
         .Home => if a.reader.at_start() { a.earlier() } else { a.reader.to_start() }
         .End => a.to_newest()
         .Right => a.reader.toggle()
-        .Enter => if a.reader.picked is .Some(_) { a.reader.toggle() } else { a.write() }
+        .Enter => if a.reader.picked is .Some(i) { if !a.open_picture(i) { a.reader.toggle() } } else { a.write() }
         .Other => {}
     }
 }
@@ -374,6 +375,7 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Box => a.write_here()
         .Model => a.ask_list("/model ")
         .Effort => a.ask_list("/effort ")
+        .First { at } => a.do_first(at)
         .Offer { at } => {
             let rows = a.offered()
             if at < rows.len() { a.take_offer(rows[at], a.asked.is_empty()) }

@@ -56,6 +56,7 @@ pub struct Item {
     pub quiet: bool = false
     /// The file a step reads.
     pub file: str = ""
+    pub pictures: Vec<Picture> = []
     /// A blank line goes before it.
     pub gap: bool = false
     /// The first thing the agent says after a message.
@@ -221,7 +222,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         text = "Own copy of the project, on branch $text"
         s.dir = e.detail.clone()
     }
-    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
+    let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
+    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
 }
 
@@ -315,6 +317,7 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
             s.items[i].state = if e.ok { .Ok } else { .Failed }
             s.items[i].output = clean(e.detail, true)
             s.items[i].took = since(s.items[i].ts, e.ts)
+            s.items[i].pictures = pictures_of_step(s.items[i], s.dir)
             s.end_beat(i, e.ok)
             s.touch(i)
             if s.items[i].quiet { s.hide(i, e.ok) }

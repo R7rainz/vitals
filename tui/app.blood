@@ -98,6 +98,9 @@ pub struct App {
     pub models: Vec<vitals.accounts.ModelView> = []
     pub known_accounts: Vec<vitals.accounts.AccountView> = []
     pub automations: Vec<vitals.automations.Automation> = []
+    /// The first minute, and the tips that were given. See welcome.blood.
+    pub welcome: Welcome = Welcome {}
+    pub told: Vec<str> = []
     /// The card of a login that goes on. See login.blood.
     pub login: Option<Login> = .None
     pub tips: Vec<vitals.insight.Suggestion> = []
@@ -154,6 +157,7 @@ pub struct App {
     pub note_is_bad: bool = false
     /// The line about agents that were cut off was put away.
     pub cut_seen: bool = false
+    pub gallery: Gallery = Gallery {}
     /// The files that the text being pasted right now names.
     pub dropped: Vec<Attached> = []
     /// Messages that were typed and not sent, by agent. The one for a new agent has an empty name.
@@ -293,7 +297,10 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
             _ => {}
         }
     }
-    if listed { a.list_changed(a.row_at()) }
+    if listed {
+        a.list_changed(a.row_at())
+        a.give_tip()
+    }
     changed || listed
 }
 
@@ -331,6 +338,7 @@ priv fn App.start_from(mut a: App, state: str) {
     a.opening = false
     a.send_waiting()
     a.calls.push(.Settings)
+    a.look_at_start()
     a.searching = ""
     a.in_each { mut a =>
         a.reader.waiting = .None
@@ -488,7 +496,9 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.calls.push(.Automations)
         }
         // What changed is an event of the agent.
+        .OpenFile { .. } => {}
         .Picture { of } => a.picture_came(of, text)
+        .Look { key, .. } => a.looked_at(key, .Some(std.json.decode<Shot>(text) ?? return), "")
         .Copy { text: what } => {
             let by_terminal = !text.is_empty()
             if by_terminal { a.to_terminal = .Some(what.clone()) }
@@ -497,11 +507,13 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .SetUp { id, .. } => a.set_up_done(call, id, text)
         .Login { .. } | .LoginView { .. } | .LoginCode { .. } => a.login_came(text)
         .EndLogin { .. } => {}
+        .ClaudeState { .. } => a.welcome_came(text)
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
             if call is .SaveAccount { .. } { a.was_sent(call) }
             a.account_at = std.num.min<u64>(a.account_at, std.u64.saturating_sub(list.len(), 1))
             a.known_accounts = [x.clone() for x in list]
+            a.welcome_accounts()
             if a.accounts is .Some(_) { a.accounts = .Some(list) }
         }
     }
@@ -528,9 +540,10 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations | .Tips | .Widgets | .EndLogin { .. } { return }
+    if call is .Models | .Automations | .Tips | .Widgets | .EndLogin { .. } | .ClaudeState { .. } { return }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
     if call is .OpenPane { .. } { a.pane_refused() }
+    if call is .Look { key, .. } { return a.looked_at(key, .None, why) }
     // What was typed for it comes back.
     if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
     // What was shown at once was not taken.

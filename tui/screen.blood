@@ -43,11 +43,14 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
     a.tend_team()
     a.tend_panes()
     a.load_box()
+    fill_pictures(mut a.reader, a.gallery)
+    for r in mut a.columns { fill_pictures(mut r, a.gallery) }
     for i in 0..a.columns.len() { if i != a.focus && a.columns[i].is_open() && a.page_in(i) > 0 { a.columns[i].measure(a.look, a.room_in(i), a.page_in(i)) } }
     if a.reader.is_open() {
         a.reader.measure(a.look, a.room_in(a.focus), a.page_in(a.focus))
         if a.show_question() { a.reader.measure(a.look, a.room_in(a.focus), a.page_in(a.focus)) }
     }
+    a.look_ahead()
     let page = a.list_rows()
     if !a.free_top {
         let at = a.row_at()
@@ -241,7 +244,7 @@ pub fn App.trouble(a: App) -> str {
         .Connecting => "Connecting..."
         .Starting => if long { "Vitals does not start. $key to try again, or run \"vitals serve\" to see why" } else { "Starting Vitals..." }
         .Lost => if long { "Vitals is not running, so this is old news. $key to start it" } else { "Connection lost. Connecting again..." }
-        .Foreign => "Port ${a.port} belongs to a Vitals with another data folder. Use --port to choose another"
+        .Foreign => "Port ${a.port} belongs to another program, or to a Vitals with other data. Use --port to choose another"
     }
 }
 
