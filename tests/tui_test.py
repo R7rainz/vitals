@@ -226,6 +226,34 @@ class Tui(unittest.TestCase):
         app.keys("step again", ENTER)
         self.until(lambda: self.said(self.call("GET", "/api/state")["agents"][0]["id"]) == ["step mauve", "step again"])
 
+    def test_a_closed_chat_leaves_every_window_and_opens_again(self):
+        app = self.open()
+        app.keys("step mauve", ENTER)
+        self.see(app, "Test answer from one", 15)
+        other = self.open()
+        self.see(other, "1 agent")
+        app.keys("/close", ENTER)
+        self.see(app, "step mauve is closed. /closed shows it")
+        self.gone(other, "1 agent")
+        app.keys("/closed", ENTER)
+        self.see(app, "Closed chats")
+        app.keys(ENTER)
+        self.see(app, "Test answer from one")
+        self.see(other, "1 agent")
+        # The window holds the lock of the chat it shows, so no lead closes that. It lets go when a list covers the chat.
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+
+        def held():
+            with open(f"{self.home}/data/agents/{id}/.shown.lock") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return False
+                except BlockingIOError:
+                    return True
+        self.until(held)
+        app.keys("\x07")  # Ctrl+G
+        self.until(lambda: not held())
+
     def test_find_an_agent_and_search_every_history(self):
         app = self.open()
         self.see(app, "No agents yet")

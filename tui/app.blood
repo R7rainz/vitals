@@ -12,9 +12,11 @@ pub enum Pane { List, Story }
 @derive(std.Eq, std.Show)
 pub enum Confirm {
     Stop { id: str }
-    Delete { id: str }
+    Delete { id: str, name: str }
     /// A deleted chat, for good.
     Erase { id: str, name: str }
+    /// A chat and its `count` helpers, or with `only` just those of them that have finished.
+    Close { id: str, count: u64, only: bool }
     DeleteAccount { id: str }
     DeleteAutomation { id: str, name: str }
     /// `install` are the words that would run, empty when tmux is there.
@@ -43,6 +45,10 @@ pub struct App {
     pub link_since: u64 = 0
     pub slots: u64 = 0
     pub agents: Vec<vitals.core.Agent> = []
+    /// Those that were closed. They are in no list, see closed.blood.
+    pub closed: Vec<vitals.core.Agent> = []
+    /// What the daemon can see of `shown`.
+    pub shown_told: str = ""
     pub rows: Vec<Row> = []
     /// Id of the agent the cursor is on.
     pub cursor: str = ""
@@ -235,7 +241,8 @@ pub fn App.row_at(a: App) -> u64 {
 
 pub fn App.name_of(a: App, id: str) -> str {
     if id == "you" || id == "helpers" { return id.clone() }
-    if a.find(id) is .Some(i) { clean(a.agents[i].name, false) } else { "A deleted agent" }
+    if a.find(id) is .Some(i) { return clean(a.agents[i].name, false) }
+    if a.closed_at(id) is .Some(i) { clean(a.closed[i].name, false) } else { "A deleted agent" }
 }
 
 /// `(busy, all)` helpers that `id` started.
@@ -318,7 +325,8 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 changed = true
             }
             // The person clicked a notification about this agent.
-            .Frame { name: "show", data } => if a.find(data) is .Some(_) {
+            .Frame { name: "show", data } => if a.find(data) is .Some(_) || a.closed_at(data) is .Some(_) {
+                a.open_again(data)
                 a.go(data)
                 a.write()
                 changed = true
@@ -357,7 +365,8 @@ priv fn App.start_from(mut a: App, state: str) {
     let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
     let before = a.row_at()
     a.set_link(.Online)
-    a.agents = now.agents.clone()
+    a.agents = [x.clone() for x in now.agents if x.closed.is_empty()]
+    a.closed = [x.clone() for x in now.agents if !x.closed.is_empty()]
     a.slots = now.slots
     a.cut_seen = false
     a.list_changed(before)
@@ -405,6 +414,8 @@ fn App.update(mut a: App, data: str) -> bool {
 }
 
 fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
+    if !new.closed.is_empty() { return a.put_closed(new) }
+    if a.closed_at(new.id) is .Some(i) { let _ = try a.closed.swap_remove(i) }
     if a.find(new.id) is .Some(i) {
         if new.last_seq < a.agents[i].last_seq { return false }
         a.agents[i] = new.clone()
@@ -437,9 +448,9 @@ pub fn App.list_changed(mut a: App, before: u64) {
     }
     a.show_beside()
     a.look_at_accounts()
-    if a.picker is .Some(p) && p.seek is .Agents {
+    if a.picker is .Some(p) && p.seek is .Agents | .Closed {
         let next = p.clone()
-        next.renew(a.agent_choices())
+        next.renew(if p.seek is .Closed { a.closed_choices() } else { a.agent_choices() })
         a.picker = .Some(next)
     }
 }
@@ -478,12 +489,14 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             let asks = a.find(id) is .Some(i) && a.agents[i].state == "needs_you"
             a.say(if asks { "${a.name_of(id)} stops, if it still works" } else { "${a.name_of(id)} is being stopped" }, false)
         }
-        .Delete { id } => {
+        .Delete { id, name } => {
             let kept = (std.json.decode<Deleted>(text) ?? Deleted {}).kept
             // The path comes first, so a small window does not cut it off.
-            a.say(if kept.is_empty() { "${a.name_of(id)} is deleted. /deleted brings it back" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
+            a.say(if kept.is_empty() { "$name is deleted. /deleted brings it back" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
             a.forget(id)
         }
+        .Close { id, only } => a.has_closed(id, only, text)
+        .OpenAgain { .. } => if a.update(text) { a.list_changed(a.row_at()) }
         .Deleted => a.deleted_came(text)
         .BringBack { .. } => a.is_back(text)
         .Erase { id, name } => a.is_erased(id, name, text)

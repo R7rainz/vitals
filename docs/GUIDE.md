@@ -388,6 +388,16 @@ it. The third shows all of them.
 They could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It then works on a Git branch of its
 own, `vitals/` and its id. The branch stays when you delete the chat. This needs a Git project.
 
+### Close a chat
+
+Press Esc, then `w`, or write `/close`. The chat leaves the list with its helpers, and nothing of it is lost: `/closed`, `vitals resume` and the
+search still find it. Open it, or write to it, and it is back.
+
+- `/close helpers` closes only the helpers of this chat that have finished.
+- An agent can close its own helpers once they have finished, and its chat then says how many. It cannot close one that failed or whose check
+  fails, that asks you something, that you have open, or that you ever used yourself: wrote to it, opened it, named it or undid its work.
+- A closed chat opens by itself when one of its helpers brings a result.
+
 ### Delete a chat, and bring it back
 
 Press Esc, then `x`. Vitals asks first. **`/deleted` brings it back**, with every message, its changes to undo and what you had typed. It goes on
@@ -643,6 +653,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
 | `/trust` | Lets the project's own Claude settings and Git filters run. `/trust off` takes it back |
+| `/close` | [Takes this chat off the list](#close-a-chat). `/close helpers` only its finished helpers |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
 
@@ -651,6 +662,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/closed` | [Find a chat you closed](#close-a-chat) |
 | `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
@@ -750,6 +762,7 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | `m` | Name, model and effort | `agent` |
 | `y` | Copy the last answer, or what you picked | `copy` |
 | `Y` | Copy only the code in it | `copy_code` |
+| `w` | Close the chat. `/closed` shows it | `close` |
 | `x` | Delete the agent. `/deleted` brings it back | `delete` |
 | `c` | Open the accounts | `accounts` |
 | `S` | Start Vitals again when it is gone | `start_again` |

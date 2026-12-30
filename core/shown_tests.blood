@@ -1,0 +1,38 @@
+namespace vitals.core
+
+/// Waits a moment for the window's thread.
+priv fn comes(home: str, id: str, shown: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..200 {
+        if is_shown(home, id) == shown { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "a chat counts as shown while a window shows it, and a look leaves nothing behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        for id in ["a1", "a2"] { std.sys.Fs.make_dir_all(agent_dir(home, id))? }
+        assert !is_shown(home, "a1") && std.sys.Fs.list(agent_dir(home, "a1"))?.is_empty()
+        assert !is_shown(home, "../a1") && !is_shown(home, "gone")
+        let ids = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move ids)
+        scope {
+            let window = fork { hold_shown(home, ids) }
+            let _ = ids.try_send("a1")
+            assert comes(home, "a1", true)
+            let _ = ids.try_send("a2")
+            assert comes(home, "a2", true) && comes(home, "a1", false)
+            // The person looks at the overview.
+            let _ = ids.try_send("")
+            assert comes(home, "a2", false)
+            let _ = ids.try_send("a1")
+            assert comes(home, "a1", true)
+            std.sync.Channel.close(ids)
+            window.join_ok()
+        }
+        assert !is_shown(home, "a1")
+    }
+}

@@ -142,7 +142,7 @@ pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, 
     if now.effort != agent.effort { said.push("From its next turn on its effort is ${if now.effort.is_empty() { "the default" } else { now.effort.clone() }}") }
     if now.mode != agent.mode { said.push("From its next turn on it ${vitals.core.mode_about(now.mode)}") }
     if said.is_empty() { return }
-    must_save(vitals.core.Event { kind: "setup", agent: agent.id.clone(), text: std.text.join(said, ". "), detail: std.json.encode(now) })?
+    must_save(vitals.core.Event { kind: "setup", agent: agent.id.clone(), why: "you", text: std.text.join(said, ". "), detail: std.json.encode(now) })?
     if now.mode == agent.mode { return }
     // Its helpers go along, or they would still change files for a chat that only plans.
     for h in below(agent.id) { change_mode(h, now.mode)? }
@@ -169,6 +169,7 @@ pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "") need
         // The results of its helpers come only once, so they wait for the answer instead.
         if who != "helpers" { fail No { status: 409, message: "${a.name} is waiting for the person and takes no more messages from agents" } }
     }
+    if vitals.core.Hub.find(id) is .Some(a) { let _ = opened(a, who)? }
     let (busy, holds, asks, answers) = if vitals.core.Hub.find(id) is .Some(a) {
         if !a.after.is_empty() { fail No { status: 409, message: "${a.name} has not started yet. ${a.doing}" } }
         let asks = must_wait(a, who)
@@ -217,13 +218,13 @@ pub fn occupied(a: vitals.core.Agent) -> bool needs { Queue } { a.is_busy() || Q
 /// Gives the thread of a turn that just ended a moment to let go. Its agent already shows as at rest.
 pub fn settle(a: vitals.core.Agent) needs { Queue, std.sys.Clock } {
     for _ in 0..50 {
-        if a.is_busy() || !Queue.is_busy(a.id) { return }
+        if a.is_running() || !Queue.is_busy(a.id) { return }
         std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
     }
 }
 
 /// Its helpers, their helpers, and so on.
-priv fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
+fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
     let all = vitals.core.Hub.all()
     let family: Vec<str> = [id.clone()]
     let out: Vec<vitals.core.Agent> = []
