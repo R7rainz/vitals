@@ -17,7 +17,7 @@ class Site(unittest.TestCase):
     def test_the_guide_as_it_is(self):
         page, wrong = build.build(GUIDE)
         self.assertEqual(wrong, [])
-        self.assertIn("SAY", page)
+        self.assertTrue('<blockquote class="copies" id="start-' in page, "what one says to an agent is not marked")
 
     def test_a_link_to_nowhere(self):
         self.assertIn("#nowhere", self.wrong("(#add-an-api-key)", "(#nowhere)"))
@@ -42,6 +42,26 @@ class Site(unittest.TestCase):
         for name in ("README.md", "CONTRIBUTING.md", "docs/GUIDE.md"):  # the terminal of a Mac takes the words after # for arguments
             for block in re.findall(r"^ *```sh\n(.*?)^ *```", build.read(name), re.M | re.S):
                 self.assertNotRegex(block, r"(?m)(^|\s)#", name)
+
+    def test_the_colours_can_be_read(self):
+        def light(colour):
+            parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = [p / 12.92 if p <= .04045 else ((p + .055) / 1.055) ** 2.4 for p in parts]
+            return .2126 * r + .7152 * g + .0722 * b + .05
+        settings = re.findall(r":root \{\s*(--ground:.*)", build.read("docs/site/page.css"))
+        self.assertEqual(len(settings), 2, "dark and light")
+        for setting in settings:
+            colours = dict(re.findall(r"--(\w+): (#[0-9A-F]{6});", setting))
+            self.assertEqual(len(colours), 8)
+            ground = light(colours.pop("ground"))
+            for name, colour in colours.items():
+                low, high = sorted((ground, light(colour)))
+                self.assertGreaterEqual(high / low, 4.5, f"{name} {colour}")
+
+    def test_an_example_without_colours(self):
+        drawn = build.scene(["scene"], " \u25cf  Page   \u28c0\u28c4\u28c0   shop   3m\n    Builds the form")
+        self.assertEqual(drawn.count('<i class="live">'), 3)
+        self.assertIn("Builds the form", drawn)
 
     def test_text_is_never_markup(self):
         page, _ = build.build(GUIDE.replace("Talk to coding agents", "Talk <b>to</b> `<i>` agents"))

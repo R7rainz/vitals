@@ -1,24 +1,22 @@
 """Turns docs/GUIDE.md into one web page, docs/site/index.html, that needs nothing from anywhere else.
 Usage: python3 docs/site/build.py
 
-The guide is the only place for words about Vitals. This file knows how they are drawn, page.css how they look, and page.js
-adds search and copy. A page is only written when `check` finds nothing: every link leads somewhere, every heading is there,
+The guide is the only place for words about Vitals, except for the first screen, which is in page.html, and what is new, which is
+in CHANGELOG.md. This file knows how they are drawn, page.css how they look, and page.js adds search and copy. A page is only written when `check` finds nothing: every link leads somewhere, every heading is there,
 and every command, key and setting of the program is in the guide."""
-import html, math, os, re, sys
+import html, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SOURCE = "https://github.com/R7rainz/vitals"
 
-# The tags of the app and the kind of step each stands for. A result stands on the full colour.
-TAGS = {"READ": "look", "FOUND": "look", "OPENED": "look", "CHANGED": "change", "WROTE": "change", "RAN": "run", "USED": "team",
-        "FAILED": "bad", "PROVED": "change full"}
-BARS = "▁▂▃▄▅▆▇█"
-SIGNS = {"?": "ask", "●": "change", "✓": "soft", "○": "soft", "✕": "bad", "■": "soft"}
+INSTALL = "curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh"
+
+# How the rows of the app begin, in the examples of the guide.
+STEPS = {"READ", "FOUND", "OPENED", "CHANGED", "WROTE", "RAN", "USED", "FAILED", "PROVED"}
+SIGNS = {"?": "ask", "●": "live", "✓": "soft", "○": "soft", "✕": "bad", "■": "soft"}
+BEATS = re.compile("[▁-█\u2801-\u28ff]")  # bars, or dots of braille
 COMMAND = re.compile(r'name: "([^"]+)".*?(?:also: \[([^\]]*)\])? \}\n')
-PULSE = {"b": "look", "g": "change", "v": "run", "c": "team", "r": "bad"}
-# What stands in the margin beside a block, and the colour of its bar.
-SIDE = {"sh": ("RUN", "run"), "lua": ("WRITE", "change"), "quote": ("SAY", "look"), "scene": ("EXAMPLE", "team"), "text": ("EXAMPLE", "team")}
 
 
 def read(path):
@@ -98,8 +96,6 @@ def link(m):
 
 
 def code(text):
-    if text in TAGS:
-        return f'<b class="tag {TAGS[text]}">{text}</b>'
     dot = f'<i class="dot" style="background:{text}"></i>' if re.fullmatch(r"#[0-9A-F]{6}", text) else ""
     return f"{dot}<code>{esc(text)}</code>"
 
@@ -125,21 +121,26 @@ def plain(text):
 # Drawing
 
 
-def bars(text, colours):
-    """Each bar in the colour of its letter in `PULSE`. A blank letter is the flat line, or a gap."""
-    return "".join(f'<i class="{PULSE.get(c, "soft")}" style="--n:{k}">{b}</i>' for k, (b, c) in enumerate(zip(text, colours)))
+def beats(text, colours):
+    """One beat for each step. The letter `r` is one that went wrong, and a blank is the flat line before the first step."""
+    looks = ["bad" if c == "r" else "live" if c.strip() else "flat" for c in colours]
+    return "".join(f'<i class="{look}">{b}</i>' for look, b in zip(looks, text))
 
 
 def scene(info, body):
     """A piece of the app, drawn as text in the guide. What a line is follows from how it begins, as it does in the app."""
-    pulses, lines = " ".join(info).partition("pulse=")[2].split(","), body.split("\n")
+    pulses, lines = [x for x in " ".join(info).partition("pulse=")[2].split(",") if x], body.split("\n")
     out, asks, agent, columns, before = [], False, False, {}, ""
 
     def colours_for(places):
-        letters = pulses.pop(0)
+        letters = pulses.pop(0) if pulses else "g" * len(places)
         if len(letters) != len(places):
             sys.exit(f"An example has {len(places)} bars and {len(letters)} colours")
         return dict(zip(places, letters))
+
+    def under(i):
+        """The places of the bars that stand on the row below."""
+        return [k for k, c in enumerate(lines[i + 1]) if BEATS.match(c) and c != "▁"] if i + 1 < len(lines) else []
 
     for i, line in enumerate(lines):
         cells = [(m.start(2), m.group(1), m.group(2)) for m in re.finditer(r"( *)(\S+(?: \S+)*)", line)]
@@ -151,30 +152,33 @@ def scene(info, body):
         first, last, looks, kind = words[0], len(words) - 1, [""] * len(words), ""
         changed = re.match(r"( +)([+-])( {2}.*)", line)
         if changed:
-            kind = "plus" if changed.group(2) == "+" else "minus"
+            kind = "live" if changed.group(2) == "+" else "bad"
             out.append(f'<span class="l out {kind}"><s>{changed.group(1)}</s><span>{esc(changed.group(2) + changed.group(3))}</span></span>')
             continue
-        if first in SIGNS and cells[0][0] == 1:
+        if first in SIGNS and cells[0][0] == 1 and last > 1:
             kind, agent, asks = "agent", True, "ASKS YOU" in words
-            looks[0], looks[1], looks[last - 1], looks[last] = "sign " + SIGNS[first], "strong", "place soft", "right " + SIGNS[first]
+            looks[0], looks[1], looks[last - 1], looks[last] = SIGNS[first], "strong", "place soft", "right " + ("ask" if asks else "soft")
             # Its bars stand over two rows, the lower ones on a flat line.
-            columns = colours_for([k for k, c in enumerate(lines[i + 1]) if c in BARS[1:]])
-        elif cells[0][0] == 1 and first != "›" and i + 1 < len(lines) and any(c in BARS[1:] for c in lines[i + 1]) and not first[0].isdigit():
+            columns = colours_for(under(i))
+        elif cells[0][0] == 1 and first != "›" and under(i) and not first[0].isdigit():
             # The two rows at the top: the name, the pulse of the whole chat, and numbers under their labels.
             kind, looks = "top", ["strong"] + ["soft"] * last
-            columns = colours_for([k for k, c in enumerate(lines[i + 1]) if c in BARS[1:]])
-        elif before == "top" and first[0] in BARS:
-            kind, looks = "top", ["change" if w.endswith("%") else "strong" for w in words]
+            columns = colours_for(under(i))
+        elif before == "top" and BEATS.match(first):
+            kind, looks = "top", ["strong"] * len(words)
         elif first == "›":
-            kind, looks = "typing", ["change"] + ["soft"] * last
+            kind, looks = "typing", ["live"] + ["soft"] * last
         elif before == "typing":
-            kind, looks = "last", ["tag run", "tag run"] + ["soft" if k < 4 else "hint soft" for k in range(2, last + 1)]
+            kind, looks = "last", ["soft" if k < 4 else "hint soft" for k in range(last + 1)]
         elif re.fullmatch(r"\d\d:\d\d", first):
-            kind, looks[0] = ("work" if words[1][0] in BARS else "you"), "time"
-            if kind == "work":
-                columns, looks[last] = colours_for(range(cells[1][0], cells[1][0] + len(words[1]))), "right soft"
-        elif first in TAGS:
-            kind = "step"
+            looks[0] = "time soft"
+            if last and BEATS.match(words[1]):
+                kind, looks[last] = "work", "right soft"
+                columns = colours_for(range(cells[1][0], cells[1][0] + len(words[1])))
+            else:
+                looks[1:] = ["said"] * last
+        elif first in STEPS:
+            kind, looks[0] = "step", "bad" if first == "FAILED" else "soft"
             looks[last] = "right soft" if last > 1 and re.fullmatch(r"\d+s", words[last]) else "right" if re.fullmatch(r"\+\d+ -\d+", words[last]) else ""
         elif agent:
             kind, looks[0] = "agent", "doing " + ("ask" if asks else "soft")
@@ -182,26 +186,26 @@ def scene(info, body):
             kind = "out soft"
         parts = []
         for k, (at, gap, word) in enumerate(cells):
-            if word[0] in BARS:
-                drawn, looks[k] = bars(word, [columns.get(at + n, "") for n in range(len(word))]), "pulse"
-            elif k == 0 and word in TAGS:
-                drawn = f'<b class="tag {TAGS[word]}" style="--w:{len(word)}">{word}</b>'
+            if BEATS.match(word):
+                drawn, looks[k] = beats(word, [columns.get(at + n, " " if c == "▁" else "g") for n, c in enumerate(word)]), "beats"
             elif re.fullmatch(r"\+\d+ -\d+", word):
                 more, less = word.split()
-                drawn = f'<i class="change">{more}</i> <i class="bad">{less}</i>'
+                drawn = f'<i class="live">{more}</i> <i class="bad">{less}</i>'
             else:
                 drawn = re.sub(r"^(\S+)", r"<kbd>\1</kbd>", esc(word)) if looks[k].startswith("hint") else esc(word)
                 if kind == "work" and 0 < k < last:
-                    looks[k] = "bad" if "failed" in word else {"changed": "change", "ran": "run", "started": "team"}.get(word.split()[0], "soft")
+                    looks[k] = "bad" if "failed" in word else "soft"
             parts.append(f'<s>{gap}</s><span class="{looks[k]}">{drawn}</span>')
-        out.append(f'<span class="l {kind}{" asks" if asks else ""}">{"".join(parts)}</span>')
+        out.append(f'<span class="l {kind}">{"".join(parts)}</span>')
         before = kind
     return "".join(out)
 
 
-def height(words):
-    """How high the bar of a part with so many words is, from 1 to 16, as in the two rows of the app."""
-    return max(1, min(16, round(math.sqrt(words))))
+def trace():
+    """The heartbeat of the first screen: ten beats, of which a narrow window shows the last ones. It stands for nothing."""
+    ups, downs = [90, 120, 100, 130, 110], [115, 145, 125, 155, 135]
+    beat = lambda x, i: f"H{x + 50}q14-20 28 0H{x + 100}l8 10 14-{ups[i]} 14 {downs[i]} 10-35H{x + 170}q20-30 40 0"
+    return "M-1160 120" + "".join(beat(232 * i, i % 5) for i in range(-5, 5)) + "H1160"
 
 
 class Page:
@@ -212,7 +216,7 @@ class Page:
             if kind == "h1":
                 self.title = content
             elif kind == "h2":
-                self.sections.append({"name": content, "id": self.new_id(slug(content)), "subs": [], "bars": [], "html": []})
+                self.sections.append({"name": content, "id": self.new_id(slug(content)), "subs": [], "count": 0, "html": []})
             elif not self.sections:
                 # The table of contents: a bold line, then the links.
                 if kind == "ul":
@@ -223,6 +227,15 @@ class Page:
                     self.intro.append(content)
             else:
                 self.add(self.sections[-1], kind, content)
+        self.news()
+
+    def news(self):
+        """The newest version that is out. The rest is a link away."""
+        version, body = re.search(r"^## (\d\S*)[^\n]*\n(.*?)(?=^## |\Z)", read("CHANGELOG.md"), re.M | re.S).groups()
+        self.sections.append({"name": f"What is new in {version}", "id": self.new_id("what-is-new"), "subs": [], "count": 0, "html": []})
+        for kind, content in blocks(body + "\n\n[Every version](../CHANGELOG.md)"):
+            self.add(self.sections[-1], kind, content)
+        self.groups[-1][1].append("what-is-new")
 
     def new_id(self, name):
         out, n = name, 1
@@ -237,32 +250,29 @@ class Page:
             s["subs"].append((at, content))
             s["html"].append(f'<h3 id="{at}"><a href="#{at}">{esc(content)}</a></h3>')
             return
-        about = f'{s["name"]}: {s["subs"][-1][1]}' if s["subs"] else s["name"]
-        at, colour, words = self.new_id(f'{s["id"]}-{len(s["bars"]) + 1}'), "soft", plain(str(content))
+        s["count"] += 1
+        at = self.new_id(f'{s["id"]}-{s["count"]}')
         if kind == "p":
             drawn = f'<p id="{at}">{inline(content)}</p>'
         elif kind in ("ul", "ol"):
-            colour = "change" if kind == "ol" else "soft"
             drawn = f'<{kind} id="{at}">{"".join(f"<li>{inline(x)}</li>" for x in content)}</{kind}>'
         elif kind == "table":
-            colour, drawn = "look", self.table(s, at, *content)
+            drawn = self.table(s, at, *content)
+        elif kind == "quote":
+            drawn = f'<blockquote class="copies" id="{at}"><p>{esc(content)}</p></blockquote>'
         else:
-            if kind == "quote":
-                name, drawn = "quote", f"<p>{esc(content)}</p>"
+            info, body = content
+            if "scene" in info:
+                drawn = f'<div class="scene" id="{at}"><pre>{scene(info, body)}</pre></div>'
+            elif info == ["text"]:
+                drawn = f'<div class="text" id="{at}"><pre tabindex="0">{esc(body)}</pre></div>'
             else:
-                info, body = content
-                name = "scene" if "scene" in info else info[0]
-                drawn = scene(info, body) if name == "scene" else esc(body)
-                drawn = f'<pre{" tabindex=0" if name != "scene" else ""}>{drawn}</pre>'
-                words = body
-            tag, colour = SIDE[name]
-            drawn = f'<div class="band {name}" id="{at}"><b class="tag side {colour}">{tag}</b>{drawn}</div>'
+                drawn = f'<div class="copies" id="{at}"><pre>{esc(body)}</pre></div>'
         s["html"].append(drawn)
-        s["bars"].append((at, about, colour, height(len(words.split()))))
 
     def table(self, s, at, head, rows):
         if len(rows) == 1:
-            facts = "".join(f"<div><dt>{inline(h)}</dt><dd>{self.number(c)}</dd></div>" for h, c in zip(head, rows[0]))
+            facts = "".join(f"<div><dt>{inline(h)}</dt><dd>{inline(c)}</dd></div>" for h, c in zip(head, rows[0]))
             return f'<dl class="facts" id="{at}">{facts}</dl>'
         out = []
         for row in rows:
@@ -274,34 +284,23 @@ class Page:
         heads = "".join(f'<th scope="col">{inline(h)}</th>' for h in head)
         return f'<table id="{at}" class="c{len(head)} of-{slug(head[0])}"><thead><tr>{heads}</tr></thead><tbody>{"".join(out)}</tbody></table>'
 
-    def number(self, text):
-        n, _, unit = text.partition(" ")
-        return f'{esc(n)}<small>{" " + esc(unit) if unit else ""}</small>'
-
     def nav(self):
         by_id, out = {s["id"]: s for s in self.sections}, []
         for name, ids in self.groups:
             rows = []
             for i in ids:
                 s = by_id[i]
-                small = "".join(f'<i class="{c}" style="--h:{h}"></i>' for _, _, c, h in s["bars"])
                 subs = "".join(f'<li><a href="#{a}">{esc(t)}</a></li>' for a, t in s["subs"])
-                rows.append(f'<li><a class="to" href="#{i}">{esc(s["name"])}<span class="bars" aria-hidden="true">{small}</span></a>{f"<ul>{subs}</ul>" if subs else ""}</li>')
+                rows.append(f'<li><a class="to" href="#{i}">{esc(s["name"])}</a>{f"<ul>{subs}</ul>" if subs else ""}</li>')
             out.append(f'<p>{esc(name)}</p><ul>{"".join(rows)}</ul>')
         return "".join(out)
 
     def draw(self):
-        count = lambda *ids: str(sum(len(re.findall(r"<tr id=", "".join(s["html"]))) for s in self.sections if s["id"] in ids))
-        words = len(re.sub(r"<[^>]+>", " ", "".join("".join(s["html"]) for s in self.sections)).split())
-        facts = [("Commands", count("commands-in-a-chat", "commands-in-the-terminal"), "", "#commands-in-a-chat", "run"),
-                 ("Keys", count("keys"), "", "#keys", "look"), ("Settings", count("settings"), "", "#settings", "look"),
-                 ("To read", str(round(words / 230)), " min", "#start", "soft")]
-        big = "".join(f'<a href="#{a}" tabindex="-1" data-t="{esc(t)}" class="{c}{" first" if a == s["bars"][0][0] and s is not self.sections[0] else ""}" style="--h:{h}"></a>' for s in self.sections for a, t, c, h in s["bars"])
         fill = {
             "css": read("docs/site/page.css"), "js": read("docs/site/page.js"),
             "title": esc(self.title), "lead": inline(self.intro[0]), "about": esc(plain(self.intro[0])), "note": "".join(f"<p>{inline(p)}</p>" for p in self.intro[1:]),
-            "numbers": "".join(f'<a href="{to}"><dt>{n}</dt><dd class="{c}">{v}<small>{u}</small></dd></a>' for n, v, u, to, c in facts),
-            "pulse": big, "nav": self.nav(), "source": SOURCE, "version": re.search(r'VERSION: str = "([^"]+)"', read("cli/main.blood")).group(1),
+            "install": re.sub(r"(?<=\w)/", "/<wbr>", INSTALL), "trace": trace(), "nav": self.nav(),
+            "source": SOURCE, "version": re.search(r'VERSION: str = "([^"]+)"', read("cli/main.blood")).group(1),
             "parts": "".join(f'<section id="{s["id"]}"><h2><a href="#{s["id"]}">{esc(s["name"])}</a></h2>{"".join(s["html"])}</section>' for s in self.sections),
         }
         return re.sub(r"\{\{(\w+)\}\}", lambda m: fill[m.group(1)], read("docs/site/page.html"))
