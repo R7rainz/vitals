@@ -54,15 +54,16 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
         defer std.sync.Channel.release(move beats)
         let mux = terminal.caps_from_env().mux
         let clipboard = Clipboard.here()
+        let vars = std.sys.Env.vars()
         let waker = wake.waker()
         let view = load_view(at.home)
-        let app = App { start, port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
+        let app = App { start, port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
-            let caller = fork { make_calls(at, clipboard, calls, inbox.sink(), waker) }
+            let caller = fork { make_calls(at, clipboard, vars, calls, inbox.sink(), waker) }
             // Pictures have a queue of their own, so none of them holds up a message.
-            let filer = fork { make_calls(at, clipboard, files, inbox.sink(), waker) }
+            let filer = fork { make_calls(at, clipboard, vars, files, inbox.sink(), waker) }
             let pane_opener = fork { keep_panes(opener, panes, inbox.sink(), waker) }
             let clock = fork { keep_time(beats, inbox.sink(), waker) }
             let status = tui.run(

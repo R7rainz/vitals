@@ -1,0 +1,168 @@
+/// The first minute: what stands in the chat while there is no agent at all. It says whether an agent could start now, lets the
+/// person fix that right here, and offers three first things to do. Later one tip at a time, when it is of use.
+namespace vitals.tui
+
+pub struct Welcome {
+    /// Empty while nobody knows, then `ready`, `login` when nobody is logged in, or `missing` without Claude Code.
+    pub state: str = ""
+    /// The row that is lit.
+    pub at: u64 = 0
+}
+
+const GET_CLAUDE: str = "curl -fsSL https://claude.ai/install.sh | bash"
+const EXPLAIN: str = "Read this project and tell me in ten lines what it does, how to start it, how to test it, and what I should know before I change anything. Change nothing."
+const FIND: str = "Look through this project and tell me the three problems most worth fixing, the worst first, each with its file, line and proof. Change nothing. Then ask me which one to fix."
+
+/// One heartbeat, drawn in dots. The line goes on flat to the edge of the window.
+const BEAT: [str; 3] = ["⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⢣", "⠀⠀⣀⣀⠀⠀⠀⠀⢠⠇⠈⣇⠀⠀⠀⠀⠀⣀⡠⠤⣀⡀", "⠉⠉⠁⠀⠉⠉⠉⠙⠋⠀⠀⠸⡤⠏⠉⠉⠉⠁⠀⠀⠀⠉"]
+
+enum Does { Say(str), LogIn, Key, Install, Again }
+
+struct First { text: str, about: str, does: Does }
+
+/// Whether it is on the screen.
+fn App.is_welcome(a: App) -> bool { a.fresh && a.agents.is_empty() && a.link is .Online && a.outbox.is_empty() && a.beside.mark.is_empty() && !a.is_overview() }
+
+fn App.firsts(a: App) -> Vec<First> {
+    let key = First { text: "Use an API key", about: "of Anthropic, or of a service that speaks the OpenAI format", does: .Key }
+    match a.welcome.state {
+        "login" => [First { text: "Log in to Claude Code", about: "opens your browser", does: .LogIn }, key]
+        "missing" => [First { text: "Get Claude Code", about: "copies the line that installs it, for another terminal", does: .Install }, First { text: "Look again", about: "once it is installed", does: .Again }, key]
+        _ => {
+            let yours = First { text: "Make Vitals yours", about: "an agent sees how you work, offers three changes", does: .Say("/setup") }
+            // There the first two would read everything the person has.
+            if a.here == a.user_home { return [yours] }
+            [
+                First { text: "Explain this project", about: "what it does, how to start it, how to test it", does: .Say(EXPLAIN) }
+                First { text: "Find something to fix", about: "the three worst problems, with proof. Changes nothing", does: .Say(FIND) }
+                yours
+            ]
+        }
+    }
+}
+
+/// Asks for the accounts when it matters whether one works.
+fn App.look_at_start(mut a: App) {
+    if !a.is_welcome() { return }
+    if !a.told.contains("welcome") { a.told.push("welcome") }
+    if a.welcome.state != "ready" && !a.calls.contains(Call.Accounts) { a.calls.push(.Accounts) }
+}
+
+/// A key or a server needs no login. Otherwise Claude Code is asked, which takes a second or two.
+fn App.welcome_accounts(mut a: App) {
+    if !a.is_welcome() || a.welcome.state == "ready" { return }
+    if a.known_accounts.any({ x => x.enabled && x.kind != "claude" && x.state == "ready" }) { return a.welcome_came("ready") }
+    if a.known_accounts.find({ x => x.enabled && x.kind == "claude" }) is .Some(x) { a.calls.push(.ClaudeState { dir: x.config_dir.clone() }) } else { a.welcome_came("login") }
+}
+
+fn App.welcome_came(mut a: App, state: str) {
+    if a.welcome.state != state { a.welcome = Welcome { state: state.clone() } }
+}
+
+/// Whether the key was for the rows. Only while the box is empty, so typing always wins.
+fn App.welcome_key(mut a: App, code: u32, mods: u8) -> bool {
+    if !a.is_welcome() || !a.box.input.is_empty() || mods != 0 { return false }
+    let last = a.firsts().len() - 1
+    if code == terminal.KEY_DOWN { a.welcome.at = std.num.min<u64>(a.welcome.at + 1, last) }
+    else if code == terminal.KEY_UP { a.welcome.at = std.u64.saturating_sub(a.welcome.at, 1) }
+    else if code == terminal.KEY_ENTER { a.do_first(a.welcome.at) }
+    else { return false }
+    true
+}
+
+fn App.do_first(mut a: App, at: u64) {
+    let all = a.firsts()
+    if at >= all.len() { return }
+    match all[at].does {
+        .Say(text) => {
+            a.send_wish()
+            a.outbox.push(Outgoing { id: "", text: text.clone(), question: 0 })
+            a.send_waiting()
+        }
+        .LogIn => if a.known_accounts.find({ x => x.kind == "claude" }) is .Some(x) { a.start_login(x.id.clone()) } else { a.start_login("") }
+        .Key => a.write_line("/account ", true)
+        .Install => a.to_clipboard(GET_CLAUDE)
+        .Again => {
+            a.welcome = Welcome {}
+            a.look_at_start()
+        }
+    }
+}
+
+fn App.welcome_lines(a: App) -> Vec<Line> {
+    let home = a.here == a.user_home
+    let out: Vec<Line> = [
+        Line { pieces: [Piece { text: "Welcome to Vitals", ink: .Strong }] }
+        Line { pieces: [Piece { text: if home { "This is your home folder. Better start vitals in a project" } else { "You talk to agents here. They work in ${short_dir(a.here, a.user_home)}" }, ink: .Soft }] }
+        Line {}
+    ]
+    out.push(Line { pieces: match a.welcome.state {
+        "ready" => [Piece { text: "${a.look.sign("idle")} ", ink: .Live }, Piece { text: "Ready to work", ink: .Text }]
+        "login" => [Piece { text: "${a.look.sign("needs_you")} ", ink: .Ask }, Piece { text: "You are not logged in to Claude Code yet", ink: .Ask }]
+        "missing" => [Piece { text: "${a.look.sign("needs_you")} ", ink: .Ask }, Piece { text: "Claude Code is not on this computer yet", ink: .Ask }]
+        _ => [Piece { text: "Looking for your Claude Code login", ink: .Soft }]
+    } })
+    out.push(Line {})
+    out
+}
+
+/// A flat line until an agent can work, then a heartbeat.
+fn App.pulse(a: App, width: u64) -> Vec<Line> {
+    let room = std.u64.saturating_sub(width, a.before() + a.margin())
+    let edge = Piece { text: std.text.repeat(" ", a.before()) }
+    let beats = a.welcome.state == "ready"
+    let out: Vec<Line> = []
+    for i in 0..3 {
+        let drawn = if beats { BEAT[i].clone() } else { "" }
+        let rest = if i == 2 { std.text.repeat("⠉", std.u64.saturating_sub(room, drawn.char_count())) } else { "" }
+        out.push(Line { pieces: [edge.clone(), Piece { text: drawn, ink: .Live }, Piece { text: rest, ink: if beats { .Live } else { .Faint } }] })
+    }
+    out.push(Line {})
+    out
+}
+
+fn App.draw_welcome(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    let rows = a.talk_rows()
+    let (head, firsts) = (a.welcome_lines(), a.firsts())
+    let edge = std.text.repeat(" ", a.before())
+    let foot = "Or type what you want done. / shows every command"
+    let all = head.len() + firsts.len() + 2
+    let pulse = if rows > all + 6 { a.pulse(width) } else { [] }
+    v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
+        // Without room the choices are what counts.
+        let skip = std.num.min<u64>(std.u64.saturating_sub(all, rows), head.len())
+        for _ in 0..std.u64.saturating_sub(rows, all + pulse.len()) / 2 { a.line(mut v, t, width, false, []) }
+        for l in pulse { a.line(mut v, t, width, false, l.pieces) }
+        for l in head[skip..] {
+            let parts: Vec<Piece> = [Piece { text: edge.clone() }]
+            for p in l.pieces { parts.push(p.clone()) }
+            a.line(mut v, t, width, false, parts)
+        }
+        for i in 0..firsts.len() {
+            let lit = i == a.welcome.at && a.is_writing() && a.box.input.is_empty()
+            let room = std.u64.saturating_sub(width, a.before() + a.margin() + 25)
+            a.line(mut v, t, width, lit, [
+                Piece { text: pad_left("${if lit { a.look.cursor.clone() } else { " " }} ", a.before()), ink: .Mark }
+                Piece { text: fill(firsts[i].text, 25), ink: if lit { .Strong } else { .Text } }
+                Piece { text: ui.tokens.fit(firsts[i].about, room, .Right), ink: .Soft }
+            ])
+            v.on_click(Msg.Click { on: .First { at: i } })
+        }
+        a.line(mut v, t, width, false, [])
+        a.line(mut v, t, width, false, [Piece { text: "$edge$foot", ink: .Soft }])
+    }
+}
+
+/// One thing worth knowing at the moment it is of use, each only once. Only for somebody who saw the welcome.
+fn App.give_tip(mut a: App) {
+    if !a.note.is_empty() || !a.told.contains("welcome") { return }
+    let chats = [x.clone() for x in a.agents if x.parent.is_empty()]
+    if chats.len() > 1 { return a.tell_once("agents", "Ctrl+G shows all your agents at once, and you can write to each from there") }
+    if chats.len() == 1 && chats[0].turns > 0 && chats[0].state == "idle" { a.tell_once("steps", "Ctrl+O shows every step it took. /undo takes back the files it changed") }
+}
+
+priv fn App.tell_once(mut a: App, name: str, text: str) {
+    if a.told.contains(name) { return }
+    a.told.push(name.clone())
+    a.say(text, false)
+}
