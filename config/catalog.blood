@@ -88,6 +88,7 @@ pub fn key_code(text: str) -> u32 {
 
 /// Every setting, in the order they are shown.
 pub fn knobs() -> Vec<Knob> {
+    let usual = theme_called("")
     let out: Vec<Knob> = [
         knob("slots", "how many agents work at once, 1 to 64. Applies after `vitals restart`", "8")
         knob("model", "model for new agents, \"\" for the account's default", "\"\"")
@@ -97,8 +98,8 @@ pub fn knobs() -> Vec<Knob> {
         knob("calm", "agents give way to your own programs, and take turns while the computer is busy, true or false", "true")
         knob("hints", "show the line of keys at the bottom of the app, true or false", "true")
         knob("work", "what an agent did for each message: closed behind one row, or open with every step", "closed")
-        knob("widgets", "the numbers at the top of the app, in this order: ${std.text.join([name.clone() for (name, _) in widgets()], " ")}. Or none", USUAL_WIDGETS)
-        knob("team", "the helpers of the open chat: beside it, or as rows above the line you type in", "beside")
+        knob("widgets", "the numbers under the list of agents, in this order: ${std.text.join([name.clone() for (name, _) in widgets()], " ")}. Or none", USUAL_WIDGETS)
+        knob("team", "where the helpers of the open chat stand while they work: at the top, as rows above the line you type in, or beside it", "top")
         knob("panes", "helpers in panes of the terminal beside their lead: auto opens them, ask only tells you, off does neither", "off")
         knob("panes_most", "how many such panes at once, 1 to 6", "2")
         knob("updates", "new versions of Vitals: tell asks GitHub once a day and says so in the app, off asks nobody", "tell")
@@ -106,20 +107,16 @@ pub fn knobs() -> Vec<Knob> {
         knob("notify.failed", "Mac notification when an agent fails, true or false", "true")
         knob("notify.done", "Mac notification when an agent finishes, true or false", "true")
         knob("notify.helpers", "Mac notifications from helpers too, not only from the agent that leads them, true or false", "false")
-        knob("theme.accent", "marks and headings", "#4C9DFF")
-        knob("theme.background", "the ground of the app", "#000000")
-        knob("theme.panel", "the ground of boxes, such as code and lists", "#0C1110")
-        knob("theme.you", "the ground of your own messages", "#0D1D33")
-        knob("theme.selected", "the ground of text you select with the mouse", "#1F4068")
-        knob("theme.text", "ordinary text", "#D9DEDC")
-        knob("theme.strong", "names and other bold text", "#FFFFFF")
-        knob("theme.soft", "quiet text such as times and hints", "#7F8A87")
-        knob("theme.line", "the ground of the line the cursor is on, and of fields to type in", "#1B2422")
-        knob("theme.live", "agents at work, and what they changed", "#2EE6A6")
-        knob("theme.bad", "failures", "#FF5D6C")
-        knob("theme.need", "everything that waits for you", "#FF6FB5")
-        knob("theme.hit", "search results, and code inside a text", "#5CE1F2")
-        knob("theme.ran", "commands that ran", "#B79BFF")
+        knob("theme.name", "ready colours: ${std.text.join([t.name.clone() for t in themes()], ", ")}. Your own colours below win over them", usual.name)
+        knob("theme.accent", "your own words, marks, and what is alive or changed", usual.accent)
+        knob("theme.need", "what waits for you", usual.need)
+        knob("theme.bad", "failures", usual.bad)
+        knob("theme.background", "the ground of the app", usual.background)
+        knob("theme.text", "ordinary text", usual.text)
+        knob("theme.strong", "names and other bold text", usual.strong)
+        knob("theme.soft", "quiet text such as times and what was done", usual.soft)
+        knob("theme.live", "agents at work and what they changed, when that should not be the accent", "as the accent")
+        knob("theme.selected", "the ground of text you select with the mouse", "a dark accent")
     ]
     for a in actions() { out.push(Knob { name: "keys.${a.name}", about: a.about.clone(), default: a.default.clone() }) }
     out
@@ -145,7 +142,7 @@ pub fn widgets() -> Vec<(str, str)> {
     list
 }
 
-pub const USUAL_WIDGETS: str = "asks working failed queued limits account spend tokens computer"
+pub const USUAL_WIDGETS: str = "account limits"
 
 /// `close` came when people had picked their keys already. An update must not refuse those, so it has no key where they took `w`.
 priv fn gives_way(set: Map<str, str>, a: Action, b: Action) -> bool { a.name == "close" && set.lookup(a.name) is .None && set.lookup(b.name) is .Some(_) }
@@ -192,20 +189,16 @@ pub fn value_of(s: Settings, name: str) -> str {
         "notify.failed" => "${s.notify.failed}"
         "notify.done" => "${s.notify.done}"
         "notify.helpers" => "${s.notify.helpers}"
+        "theme.name" => s.theme.name.clone()
         "theme.accent" => s.theme.accent.clone()
         "theme.background" => s.theme.background.clone()
-        "theme.panel" => s.theme.panel.clone()
-        "theme.you" => s.theme.you.clone()
         "theme.selected" => s.theme.selected.clone()
         "theme.text" => s.theme.text.clone()
         "theme.strong" => s.theme.strong.clone()
         "theme.soft" => s.theme.soft.clone()
-        "theme.line" => s.theme.line.clone()
         "theme.live" => s.theme.live.clone()
         "theme.bad" => s.theme.bad.clone()
         "theme.need" => s.theme.need.clone()
-        "theme.hit" => s.theme.hit.clone()
-        "theme.ran" => s.theme.ran.clone()
         _ => if name.starts_with("agents.") { kind_value(s.agents, name) } else if name.starts_with("keys.") { s.keys.lookup(name[5..name.len()].clone()) ?? "" } else { "" }
     }
 }

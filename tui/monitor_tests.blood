@@ -10,24 +10,28 @@ fn watched(width: u64, height: u64) -> App {
     app
 }
 
-test "a high window has the name, the pulse of the chat and the numbers in two rows" {
+test "the top says which chat it is, and who asks as long as no list says so" {
+    for (width, height, row) in [(142u16, 43u16, 2u64), (80, 24, 1)] {
+        let app = watched(width.to_u64(), height.to_u64())
+        let rows = picture_of(mut app, width, height).lines()
+        assert rows[row].trim_start().starts_with("Agent a  ") && rows[row].trim_end().ends_with("1 asks you") && !rows[row].contains("tokens")
+        assert app.body_top() == app.top_rows()
+    }
     let app = watched(142, 43)
-    let rows = picture_of(mut app, 142, 43).lines()
-    assert rows[1].starts_with("  Agent a  ") && rows[1].trim_end().ends_with("ASKS YOU    WORKING    TOKENS")
-    assert rows[2].trim_end().ends_with("▁▄██▆    1           1          38.6k")
-    assert rows[2].contains("▁▁▁▁▁▁▁▁") && rows[1].contains("█")
-    // The body starts where the frame says it does.
-    assert app.top_rows() == 4 && app.body_top() == 5
+    app.list_open = true
+    let text = picture_of(mut app, 142, 43)
+    assert !text.contains("1 asks you") && text.contains("asks you")
 }
 
-test "a low window has one row with the same in words" {
-    let app = watched(100, 24)
-    let rows = picture_of(mut app, 100, 24).lines()
-    assert rows[1].starts_with("  Agent a  ") && rows[1].contains("1 asks you    1 working    38.6k tokens")
-    assert !rows[2].contains("▁") && app.top_rows() == 3
+test "a helper has its lead before its name" {
+    let app = watched(142, 43)
+    app.agents[2].parent = "a"
+    app.agents[2].created = app.agents[0].created + 1
+    app.go("c")
+    assert picture_of(mut app, 142, 43).contains("Agent a  Agent c ")
 }
 
-test "where it is narrow, a number that does not fit is left out, and the name always stays" {
+test "the name of the chat and who asks fit in every window" {
     for height in [12u64, 24, 43] {
         for width in 40u64..160 {
             let app = watched(width, height)
@@ -35,14 +39,27 @@ test "where it is narrow, a number that does not fit is left out, and the name a
             let t = tui.TestApp.new<Msg>(width.to_u16(), height.to_u16())
             t.draw { mut v => app.draw(mut v) }
             let text = t.text()
-            assert text.contains("Shipping sh") && (text.contains("asks you") || text.contains("ASKS YOU"))
+            assert text.contains("Shipping sh") && text.contains("1 asks you")
         }
     }
-    let app = watched(142, 43)
-    assert [w.name.clone() for w in app.top_widgets(18, 4, true)] == ["asks", "tokens"] && [w.name.clone() for w in app.top_widgets(19, 4, true)] == ["asks", "working"]
 }
 
-test "without agents it says so" {
+test "that it waits stands in the chat, and at the top only while that is out of sight" {
+    let app = long_chat(12, 100)
+    let i = app.find("a") ?? 0
+    app.agents[i].state = "working"
+    app.agents[i].held = true
+    assert !picture_of(mut app, 100, 30).lines()[2].contains("Waiting")
+    let _ = app.on_key(terminal.KEY_PAGE_UP, 0)
+    assert picture_of(mut app, 100, 30).lines()[2].contains("Waiting")
+}
+
+test "a new chat says how many agents there are, or that there are none" {
+    let busy = watched(80, 24)
+    busy.new_chat()
+    assert picture_of(mut busy, 80, 24).contains("New chat   1 working") && picture_of(mut busy, 80, 24).contains("1 asks you")
+    busy.agents[0].state = "idle"
+    assert picture_of(mut busy, 80, 24).contains("New chat   3 agents")
     let app = App { fresh: true, writing: true, pane: .Story }
     let _ = app.on_msg(online([]))
     assert picture_of(mut app, 80, 24).contains("New chat   No agents yet") && picture_of(mut app, 120, 40).contains("No agents yet")

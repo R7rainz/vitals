@@ -1,9 +1,10 @@
 /// The order of the agent list: leads with their helpers under them, teams that ask or work on top. Pure.
 namespace vitals.tui
 
-/// One line of the list: which agent, and how deep under its lead.
+/// One line of the list: which agent, and how deep under its lead. `folded` counts the helpers a lead hides, and `asks` says that one of
+/// those needs the person.
 @derive(Copy, std.Eq, std.Show)
-pub struct Row { pub at: u64, pub depth: u64 }
+pub struct Row { pub at: u64, pub depth: u64, pub folded: u64 = 0, pub asks: bool = false }
 
 /// `rank` is 0 when somebody in it asks the person, 1 when somebody works, 2 when they only wait for a slot, 3 at rest.
 @derive(Copy)
@@ -12,10 +13,27 @@ priv struct Team { priv at: u64, priv rank: u64, priv updated: u64 }
 /// Deeper than this, helpers are still listed but no longer indented.
 const MAX_DEPTH: u64 = 6
 
+/// `rows` without everybody under an agent in `folded`.
+pub fn fold(agents: Vec<vitals.core.Agent>, rows: Vec<Row>, folded: Set<str>) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let under: Option<u64> = .None
+    for r in rows {
+        if under is .Some(depth) && r.depth > depth {
+            let lead = out.len() - 1
+            out[lead].folded += 1
+            if agents[r.at].state == "needs_you" { out[lead].asks = true }
+            continue
+        }
+        under = if folded.contains(agents[r.at].id) { .Some(r.depth) } else { .None }
+        out.push(r)
+    }
+    out
+}
+
 /// Every agent once. What needs the person comes first, then what works, then what waits for a slot, or a long queue
 /// would push the others off the screen. The newest is on top there, so rows stay put while they work. The rest follow by
-/// when they last did something.
-pub fn arrange(agents: Vec<vitals.core.Agent>) -> Vec<Row> {
+/// when they last did something. Agents with a place in `held` keep their order, for somebody is on the way through them with the keys.
+pub fn arrange(agents: Vec<vitals.core.Agent>, held: Map<str, u64> = Map.new()) -> Vec<Row> {
     let place: Map<str, u64> = Map.new()
     for i in 0..agents.len() { place.insert(agents[i].id.clone(), i) }
     let helpers: Map<u64, Vec<u64>> = Map.new()
@@ -36,7 +54,7 @@ pub fn arrange(agents: Vec<vitals.core.Agent>) -> Vec<Row> {
     let members: Vec<Vec<Row>> = []
     for t in mut teams {
         let rows: Vec<Row> = []
-        collect(agents, helpers, t.at, 0, mut rows)
+        collect(agents, helpers, held, t.at, 0, mut rows)
         for r in rows {
             let a = agents[r.at]
             let rank: u64 = match a.state { "needs_you" => 0, "working" => 1, "queued" => 2, _ => 3 }
@@ -46,7 +64,7 @@ pub fn arrange(agents: Vec<vitals.core.Agent>) -> Vec<Row> {
         members.push(move rows)
     }
     let order = [i for i in 0..teams.len()]
-    order.sort_by({ (x: u64, y: u64) -> std.Ordering => compare(agents, teams[x], teams[y]) })
+    order.sort_by({ (x: u64, y: u64) -> std.Ordering => by_place(agents, held, teams[x].at, teams[y].at) ?? compare(agents, teams[x], teams[y]) })
     for i in order { for r in members[i] { out.push(r) } }
     out
 }
@@ -57,12 +75,25 @@ priv fn compare(agents: Vec<vitals.core.Agent>, x: Team, y: Team) -> std.Orderin
     y.updated.cmp(x.updated)
 }
 
-/// Adds `at` and everyone under it. Helpers are listed in the order they were started.
-priv fn collect(agents: Vec<vitals.core.Agent>, helpers: Map<u64, Vec<u64>>, at: u64, depth: u64, mut out: Vec<Row>) {
-    out.push(Row { at, depth: std.num.min<u64>(depth, MAX_DEPTH) })
+/// The order of two agents that have a place already. A new one goes before them.
+priv fn by_place(agents: Vec<vitals.core.Agent>, held: Map<str, u64>, x: u64, y: u64) -> Option<std.Ordering> {
+    if held.is_empty() { return .None }
+    let (p, q) = (held.get_cloned(agents[x].id), held.get_cloned(agents[y].id))
+    if p is .None && q is .None { .None } else { .Some((if p is .Some(n) { n + 1 } else { 0 }).cmp(if q is .Some(n) { n + 1 } else { 0 })) }
+}
+
+/// How much it matters to see a helper: who asks, who failed, who works, who waits for its turn, who is done.
+fn rank(x: vitals.core.Agent) -> u64 { match x.state { "needs_you" => 0, "failed" => 1, "working" => 2, "queued" => 3, _ => 4 } }
+
+/// Of two helpers of one lead: what matters more, then who was started first. The same in the rows at the top of the chat.
+fn ahead(x: vitals.core.Agent, y: vitals.core.Agent) -> std.Ordering { if rank(x) != rank(y) { rank(x).cmp(rank(y)) } else { x.created.cmp(y.created) } }
+
+/// Adds `at` and everyone under it.
+priv fn collect(agents: Vec<vitals.core.Agent>, helpers: Map<u64, Vec<u64>>, held: Map<str, u64>, at: u64, depth: u64, mut out: Vec<Row>) {
+    out.push(Row { at, depth })
     if helpers.get_view(at) is .Some(under) {
         let mine = under.to_owned()
-        mine.sort_by({ (x: u64, y: u64) -> std.Ordering => agents[x].created.cmp(agents[y].created) })
-        for h in mine { collect(agents, helpers, h, depth + 1, mut out) }
+        mine.sort_by({ (x: u64, y: u64) -> std.Ordering => by_place(agents, held, x, y) ?? ahead(agents[x], agents[y]) })
+        for h in mine { collect(agents, helpers, held, h, depth + 1, mut out) }
     }
 }

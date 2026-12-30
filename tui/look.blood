@@ -5,17 +5,18 @@ namespace vitals.tui
 /// What a piece of text means. Never a colour directly.
 @derive(Copy, std.Eq, std.Show)
 pub enum Ink {
-    Text, Soft, Strong, Live, Bad, Need, Mark, Hit
-    /// The flat line of a pulse.
-    Faint
-    /// The person's own words, a question of an agent, and code and links in a text.
-    You, Ask, Code, Link
+    /// `Text` is what agents say. `Quiet` says what goes with it, `Soft` what only few look for, such as times and what is over.
+    Text, Quiet, Soft, Strong, Live, Bad
+    /// What waits for the person, and the question itself.
+    Need, Ask
+    /// Marks, and what the person said.
+    Mark, You, Hit
+    /// Code and links in a text.
+    Code, Link
+    /// A line that rests, and one that beats: the more of 255, the newer.
+    Faint, Beat { n: u8 }
     /// Tools by what they do: read, change, run, look something up, and work with other agents.
     Read, Change, Run, Search, Team
-    /// The name of an agent: 0 for one the person started, the others for helpers.
-    Voice { n: u64 }
-    /// One word on a faint ground of its colour says what a step was. On the full colour it is a result.
-    Tag { of: Hue }, Proved, Wrong
     /// The cells of a picture. Its number is their colour, which the terminal reads.
     Shown { id: u32 }
     /// What is over, in a chart.
@@ -26,39 +27,26 @@ pub enum Ink {
     Word, Called
 }
 
-/// The colour of a tag, by the kind of step.
-@derive(Copy, std.Eq, std.Show)
-pub enum Hue { Looked, Changed, Ran, Others, Quiet, Bad }
-
-/// What is behind a row. Areas are told apart by this and by space, never by lines.
-@derive(Copy, std.Eq, std.Show)
-pub enum Ground { None, Lit, Panel, You, Ask, Code, Plus, Minus }
-
 /// The bars of a pulse, from the lowest.
 const BARS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
 
-/// The colours of a monitor on black, the same in every terminal, each readable on every ground here. docs/LOOK.md says what they mean.
-/// Every other colour is made from these, so it still fits when the person sets a light ground.
+/// The usual colours, those of the first theme in config/themes.blood. docs/LOOK.md says what they mean. Every other colour is made from
+/// these, so it still fits when the person sets a light ground.
 pub struct Look {
     pub ground: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x000000)
-    pub text: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xD9DEDC)
+    pub text: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xE3E5E7)
     pub strong: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFFFFFF)
-    pub soft: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x7F8A87)
-    /// Ground of boxes, such as the one for messages, and of what the person said.
-    pub panel: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0C1110)
-    pub you: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0D1D33)
-    /// Ground of text selected with the mouse.
-    pub selected: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1F4068)
-    /// Ground of the line the cursor is on, and of fields.
-    pub line: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1B2422)
-    pub live: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x2EE6A6)
-    pub bad: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFF5D6C)
-    /// Ground of everything that needs the person: the one loud colour.
-    pub need: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFF6FB5)
-    pub mark: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x4C9DFF)
-    pub hit: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x5CE1F2)
-    /// Commands that ran.
-    pub ran: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xB79BFF)
+    pub soft: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x7B7D82)
+    /// The person's own words and marks, and what is alive or changed. The same colour, unless they set another one for `live`.
+    pub mark: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x83E8C3)
+    pub live: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x83E8C3)
+    /// Everything that needs the person.
+    pub need: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFF8BAA)
+    pub bad: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xF45249)
+    /// Ground of text selected with the mouse. Made from the accent, unless the person set one.
+    pub selected: Option<ui.tokens.PackedColor> = .None
+    /// The terminal has dots for the heartbeat. Else it is drawn with lines.
+    pub dots: bool = true
     /// Signs for each state. A state never shows by colour alone.
     pub working: str = "●"
     pub queued: str = "○"
@@ -76,7 +64,7 @@ pub struct Look {
     pub pictures: bool = false
     pub cell_wide: u64 = 8
     pub cell_high: u64 = 16
-    /// A small window: no air.
+    /// No room for a second blank row around what the person said.
     pub tight: bool = false
     pub keys: Keys = Keys {}
 }
@@ -170,129 +158,66 @@ pub fn ink_of(state: str) -> Ink {
         "working" => .Live
         "failed" => .Bad
         "needs_you" => .Need
-        "cut_off" => .Mark
+        "cut_off" => .Strong
         _ => .Soft
     }
 }
 
-/// The colours of surfaces. Without colour the terminal keeps its own ground.
+/// All surfaces have the one ground: things are told apart by space, never by a panel. Without colour the terminal keeps its own.
 pub fn Look.theme(l: Look, depth: std.sys.ColorDepth) -> tui.Theme {
     if depth is .Mono { return tui.Theme.dark(depth) }
-    tui.Theme { base: l.ground, sunken: l.line, overlay: l.panel, selected: l.line, border: l.line, text: tui.InkPen { foreground: l.text }, depth, ..tui.Theme.dark(depth) }
+    tui.Theme { base: l.ground, sunken: l.ground, overlay: l.ground, selected: l.ground, border: l.ground, text: tui.InkPen { foreground: l.text }, depth, ..tui.Theme.dark(depth) }
 }
 
-/// The style for a role. Without colour bold, dim, underline and reverse take over.
+/// How much of the second colour is in what is made of two, of 255.
+const QUIET: u8 = 85
+const FAINT: u8 = 85
+const PAST: u8 = 130
+const CALM: u8 = 128
+const CHOSEN: u8 = 70
+
+/// The style for a role. Without colour bold, dim and underline take over.
 pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     if t.depth is .Mono {
         return match ink {
-            .Text | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } | .Past | .Word | .Called => tui.Style {}
+            .Text | .Quiet | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } | .Past | .Word | .Called | .Beat { .. } => tui.Style {}
             .Soft | .Faint => tui.Style { dim: true }
-            .Strong | .Bad | .Mark | .You | .Ask | .Code | .Voice { .. } => tui.Style { bold: true }
+            .Strong | .Bad | .Need | .Ask | .Mark | .You | .Code => tui.Style { bold: true }
             .Link | .New | .Gone => tui.Style { underline: true }
-            .Need | .Proved | .Wrong => tui.Style { reverse: true, bold: true }
-            .Tag { .. } => tui.Style { bold: true }
             .Hit => tui.Style { underline: true, bold: true }
         }
     }
     match ink {
         .Text => tui.Style { foreground: l.text }
-        .Shown { id } => tui.Style { foreground: ui.tokens.PackedColor.hex(id) }
+        .Quiet => tui.Style { foreground: ui.tokens.PackedColor.tint(l.soft, l.text, QUIET) }
         .Soft => tui.Style { foreground: l.soft }
-        .Faint => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.soft, 80) }
         .Strong => tui.Style { foreground: l.strong, bold: true }
-        .Live => tui.Style { foreground: l.live }
-        .Bad => tui.Style { foreground: l.bad }
-        .Mark => tui.Style { foreground: l.mark, bold: true }
-        .Hit => tui.Style { foreground: l.hit, bold: true }
-        .You => tui.Style { foreground: l.strong, bold: true }
-        .Read | .Search | .Called => tui.Style { foreground: l.mark }
+        .Live | .Change => tui.Style { foreground: l.live }
+        .Bad | .Gone => tui.Style { foreground: l.bad, bold: ink is .Gone }
+        .Need => tui.Style { foreground: l.need }
         .Ask => tui.Style { foreground: l.need, bold: true }
-        .Code | .Team => tui.Style { foreground: l.hit }
-        .Link => tui.Style { foreground: l.mark, underline: true }
-        .Change => tui.Style { foreground: l.live }
-        .Run | .Word => tui.Style { foreground: l.ran }
-        .Past => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, 120) }
-        .New => tui.Style { foreground: l.strong, background: ui.tokens.PackedColor.tint(l.ground, l.live, WORDS) }
-        .Gone => tui.Style { foreground: l.strong, background: ui.tokens.PackedColor.tint(l.ground, l.bad, WORDS) }
-        .Voice { n } => tui.Style { foreground: l.voice(n), bold: true }
-        .Need => tui.Style { foreground: l.ground, background: l.need, bold: true }
-        .Proved => tui.Style { foreground: l.ground, background: l.live, bold: true }
-        .Wrong => tui.Style { foreground: l.ground, background: l.bad, bold: true }
-        .Tag { of } => {
-            let c = match of { .Looked => l.mark, .Changed => l.live, .Ran => l.ran, .Others => l.hit, .Quiet => l.soft, .Bad => l.bad }
-            tui.Style { foreground: c, background: ui.tokens.PackedColor.tint(l.ground, c, FAINT), bold: true }
-        }
+        .Mark | .You => tui.Style { foreground: l.mark, bold: true }
+        .Hit => tui.Style { foreground: l.strong, bold: true, underline: true }
+        .Link => tui.Style { foreground: l.text, underline: true }
+        .Faint => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, FAINT) }
+        .Beat { n } => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, n) }
+        .Read | .Run | .Search | .Team | .Past => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, PAST) }
+        .New => tui.Style { foreground: l.live, bold: true }
+        .Shown { id } => tui.Style { foreground: ui.tokens.PackedColor.hex(id) }
+        .Code => tui.Style { foreground: ui.tokens.PackedColor.tint(l.text, l.mark, CALM) }
+        .Word => tui.Style { foreground: ui.tokens.PackedColor.tint(l.soft, l.mark, CALM) }
+        .Called => tui.Style { foreground: l.strong }
     }
 }
-
-/// Names of agents. Red would look like a failure, and pink like something that waits for the person.
-priv fn Look.voice(l: Look, n: u64) -> ui.tokens.PackedColor {
-    match if n == 0 { 0 } else { (n - 1) % 5 + 1 } {
-        0 => l.hit
-        1 => l.live
-        2 => l.ran
-        3 => l.mark
-        4 => ui.tokens.PackedColor.tint(l.live, l.text, PALE)
-        _ => ui.tokens.PackedColor.tint(l.mark, l.text, PALE)
-    }
-}
-
-/// How much of its colour the ground of a tag has, of 255.
-const FAINT: u8 = 44
-/// The same for new and old lines, whose quiet text must stay readable, and for the words that changed in them.
-const LINES: u8 = 36
-const WORDS: u8 = 105
-/// How much of the text's colour the last names have.
-const PALE: u8 = 145
 
 /// `style` for text that is selected.
-pub fn Look.chosen(l: Look, move style: tui.Style, t: tui.Theme) -> tui.Style { if t.depth is .Mono { tui.Style { reverse: true, ..style } } else { tui.Style { background: l.selected, ..style } } }
+pub fn Look.chosen(l: Look, move style: tui.Style, t: tui.Theme) -> tui.Style { if t.depth is .Mono { tui.Style { reverse: true, ..style } } else { tui.Style { foreground: l.strong, background: l.selected ?? ui.tokens.PackedColor.tint(l.ground, l.mark, CHOSEN), ..style } } }
 
-/// The colour behind a row.
-pub fn Look.ground_of(l: Look, g: Ground, t: tui.Theme) -> ui.tokens.PackedColor {
-    if t.depth is .Mono { return if g is .Lit { t.selected } else { ui.tokens.PackedColor.default() } }
-    match g {
-        .None => ui.tokens.PackedColor.default()
-        .Lit => t.selected
-        .Panel | .Code => l.panel
-        .You => l.you
-        .Ask => ui.tokens.PackedColor.tint(l.ground, l.need, FAINT)
-        .Plus => ui.tokens.PackedColor.tint(l.ground, l.live, LINES)
-        .Minus => ui.tokens.PackedColor.tint(l.ground, l.bad, LINES)
-    }
-}
-
-/// The colours and keys the person set, and the usual ones for the rest. Also names the first colour that cannot be read.
+/// The colours and keys the person set, and those of the theme they picked for the rest. Also names the first colour that cannot be read.
 pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
     let l = Look { work_open: s.work == "open" }
-    let wrong = ""
-    let t = s.theme
-    for (name, value) in [
-        ("accent", t.accent.clone()), ("background", t.background.clone()), ("text", t.text.clone()), ("strong", t.strong.clone()), ("soft", t.soft.clone())
-        ("panel", t.panel.clone()), ("you", t.you.clone()), ("selected", t.selected.clone()), ("line", t.line.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone()), ("hit", t.hit.clone()), ("ran", t.ran.clone())
-    ] {
-        if value.is_empty() { continue }
-        let c = colour_of(value) ?? {
-            if wrong.is_empty() { wrong = "vitals.theme.$name" }
-            continue
-        }
-        match name {
-            "accent" => l.mark = c
-            "background" => l.ground = c
-            "text" => l.text = c
-            "strong" => l.strong = c
-            "soft" => l.soft = c
-            "line" => l.line = c
-            "panel" => l.panel = c
-            "you" => l.you = c
-            "selected" => l.selected = c
-            "live" => l.live = c
-            "bad" => l.bad = c
-            "need" => l.need = c
-            "hit" => l.hit = c
-            _ => l.ran = c
-        }
-    }
+    let _ = l.wear(vitals.config.theme_called(s.theme.name))
+    let wrong = l.wear(s.theme)
     for (name, text) in s.keys.entries() {
         let code = vitals.config.key_code(text)
         if code == 0 { continue }
@@ -301,6 +226,36 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
         l.keys.set(name, code)
     }
     (l, wrong)
+}
+
+/// Takes over the colours that `t` names. The accent is for `live` too, which can have one of its own.
+priv fn Look.wear(mut l: Look, t: vitals.config.Theme) -> str {
+    let wrong = ""
+    for (name, value) in [
+        ("accent", t.accent.clone()), ("background", t.background.clone()), ("text", t.text.clone()), ("strong", t.strong.clone()), ("soft", t.soft.clone())
+        ("selected", t.selected.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone())
+    ] {
+        if value.is_empty() { continue }
+        let c = colour_of(value) ?? {
+            if wrong.is_empty() { wrong = "vitals.theme.$name" }
+            continue
+        }
+        match name {
+            "accent" => {
+                l.mark = c
+                l.live = c
+            }
+            "background" => l.ground = c
+            "text" => l.text = c
+            "strong" => l.strong = c
+            "soft" => l.soft = c
+            "selected" => l.selected = .Some(c)
+            "live" => l.live = c
+            "bad" => l.bad = c
+            _ => l.need = c
+        }
+    }
+    wrong
 }
 
 fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.write, k.reply, k.stop, k.delete, k.close, k.go_on, k.go_on_all, k.undo, k.review, k.check, k.split, k.list, k.pane, k.accounts, k.quit, k.menu, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again, k.previous_ask, k.next_ask, k.timeline, k.agent, k.copy, k.copy_code] }

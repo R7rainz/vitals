@@ -15,9 +15,6 @@ const GET_CLAUDE: str = "curl -fsSL https://claude.ai/install.sh | bash"
 const EXPLAIN: str = "Read this project and tell me in ten lines what it does, how to start it, how to test it, and what I should know before I change anything. Change nothing."
 const FIND: str = "Look through this project and tell me the three problems most worth fixing, the worst first, each with its file, line and proof. Change nothing. Then ask me which one to fix."
 
-/// One heartbeat, drawn in dots. The line goes on flat to the edge of the window.
-const BEAT: [str; 3] = ["⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⢣", "⠀⠀⣀⣀⠀⠀⠀⠀⢠⠇⠈⣇⠀⠀⠀⠀⠀⣀⡠⠤⣀⡀", "⠉⠉⠁⠀⠉⠉⠉⠙⠋⠀⠀⠸⡤⠏⠉⠉⠉⠁⠀⠀⠀⠉"]
-
 enum Does { Say(str), LogIn, Key, Install, Again, Resume }
 
 struct First { text: str, about: str, does: Does }
@@ -117,33 +114,16 @@ fn App.welcome_lines(a: App) -> Vec<Line> {
     out
 }
 
-/// A flat line until an agent can work, then a heartbeat.
-fn App.pulse(a: App, width: u64) -> Vec<Line> {
-    let room = std.u64.saturating_sub(width, a.before() + a.margin())
-    let edge = Piece { text: std.text.repeat(" ", a.before()) }
-    let beats = a.welcome.state == "ready"
-    let out: Vec<Line> = []
-    for i in 0..3 {
-        let drawn = if beats { BEAT[i].clone() } else { "" }
-        let rest = if i == 2 { std.text.repeat("⠉", std.u64.saturating_sub(room, drawn.char_count())) } else { "" }
-        out.push(Line { pieces: [edge.clone(), Piece { text: drawn, ink: .Live }, Piece { text: rest, ink: if beats { .Live } else { .Faint } }] })
-    }
-    out.push(Line {})
-    out
-}
-
 fn App.draw_welcome(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let rows = a.talk_rows()
     let (head, firsts) = (a.welcome_lines(), a.firsts())
-    let edge = std.text.repeat(" ", a.before())
+    let edge = std.text.repeat(" ", a.margin())
     let foot = "${if a.welcome.lit { "Or type" } else { "The arrows choose, or type" }} what you want done. / shows every command"
     let all = head.len() + firsts.len() + 2
-    let pulse = if rows > all + 6 { a.pulse(width) } else { [] }
     v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
         // Without room the choices are what counts.
         let skip = std.num.min<u64>(std.u64.saturating_sub(all, rows), head.len())
-        for _ in 0..std.u64.saturating_sub(rows, all + pulse.len()) / 2 { a.line(mut v, t, width, false, []) }
-        for l in pulse { a.line(mut v, t, width, false, l.pieces) }
+        for _ in 0..std.u64.saturating_sub(rows, all) / 2 { a.line(mut v, t, width, false, []) }
         for l in head[skip..] {
             let parts: Vec<Piece> = [Piece { text: edge.clone() }]
             for p in l.pieces { parts.push(p.clone()) }
@@ -151,9 +131,9 @@ fn App.draw_welcome(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         }
         for i in 0..firsts.len() {
             let lit = i == a.welcome.at && a.welcome.lit && !a.welcome.state.is_empty() && a.is_writing() && a.box.input.is_empty()
-            let room = std.u64.saturating_sub(width, a.before() + a.margin() + 25)
+            let room = std.u64.saturating_sub(width, 2 * a.margin() + 25)
             a.line(mut v, t, width, lit, [
-                Piece { text: pad_left("${if lit { a.look.cursor.clone() } else { " " }} ", a.before()), ink: .Mark }
+                Piece { text: pad_left("${if lit { a.look.cursor.clone() } else { " " }} ", a.margin()), ink: .Mark }
                 Piece { text: fill(firsts[i].text, 25), ink: if lit { .Strong } else { .Text } }
                 Piece { text: ui.tokens.fit(firsts[i].about, room, .Right), ink: .Soft }
             ])
@@ -170,7 +150,7 @@ fn App.give_tip(mut a: App) {
     // It would stand over the mode while somebody decides about a question.
     if !a.note.is_empty() || !a.told.contains("welcome") || a.agents.any({ x => x.state == "needs_you" }) { return }
     let chats = [x.clone() for x in a.agents if x.parent.is_empty()]
-    if chats.len() > 1 { return a.tell_once("agents", "Ctrl+G shows all your agents at once, and you can write to each from there") }
+    if chats.len() > 1 { return a.tell_once("agents", "Ctrl+L opens the list of your agents, also while you type") }
     if chats.len() == 1 && chats[0].turns > 0 && chats[0].state == "idle" { a.tell_once("steps", "Ctrl+O shows every step it took") }
 }
 

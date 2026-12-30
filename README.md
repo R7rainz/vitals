@@ -74,9 +74,9 @@ Read this project and tell me in ten lines what it does. Change nothing.
 /remind 20m check whether the build passed
 ```
 
-`/` lists every command, and `Ctrl+O` shows every step an agent took. `Ctrl+G` shows all your agents, and there
-`@Checkout page use the blue from the header` writes to the one of that name. Colours, keys, the numbers at the top: change them with
-`/settings`, in a Lua file, or just tell an agent what you want. The **[guide](https://r7rainz.github.io/vitals/)** has the rest.
+`/` lists every command, and `Ctrl+O` shows every step an agent took. `Ctrl+L` opens the list of your agents. `Ctrl+G` shows what
+each one does, and there `@Checkout page use the blue from the header` writes to the one of that name. Themes, keys, numbers: change
+them with `/settings`, in a Lua file, or just tell an agent what you want. The **[guide](https://r7rainz.github.io/vitals/)** has the rest.
 
 ## How it works
 

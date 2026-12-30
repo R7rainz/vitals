@@ -23,7 +23,8 @@ test "the first start says what is missing and lets the person fix it there" {
     assert app.calls == [Call.ClaudeState { dir: "/logins/one" }]
     let _ = app.on_msg(.Answer { call: .ClaudeState { dir: "/logins/one" }, text: "login" })
     let shown = picture(mut app, 100, false)
-    assert shown.contains("⠉⠉⠉") && !shown.contains("⠋")
+    // The line rests, for nobody works.
+    assert shown.contains("⠤⠤⠤") && !shown.contains("⣧")
     assert shown.contains("You are not logged in") && shown.contains("Use an API key") && !shown.contains("Explain this project")
     app.calls.clear()
     press_key(mut app, terminal.KEY_ENTER)
@@ -39,7 +40,7 @@ test "the first start says what is missing and lets the person fix it there" {
     assert app.calls.is_empty() && app.is_welcome()
     press_key(mut app, terminal.KEY_DOWN)
     assert app.welcome.lit && app.welcome.at == 0
-    assert ready.contains("Explain this project") && ready.contains("⠙⠋")
+    assert ready.contains("Explain this project")
 
     let bare = first_time("/Users/me/work")
     let _ = bare.on_msg(.Answer { call: .ClaudeState { dir: "" }, text: "missing" })
@@ -97,7 +98,7 @@ test "a tip comes once, at its moment, and only after a welcome" {
     let _ = app.on_msg(frame("agent", std.json.encode(some_agent("b", "needs_you"))))
     assert app.note.is_empty() && !app.told.contains("agents")
     let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 2, ..some_agent("b", "working") })))
-    assert app.note.contains("Ctrl+G") && app.told == ["welcome", "steps", "agents"]
+    assert app.note.contains("Ctrl+L") && app.told == ["welcome", "steps", "agents"]
     let old = ready(100)
     let _ = old.on_msg(frame("agent", std.json.encode(some_agent("new", "working"))))
     assert old.note.is_empty() && old.told.is_empty()

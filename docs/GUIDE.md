@@ -58,25 +58,27 @@ The agent works in the folder you start in. Type what you want done and press En
 
 > The total on the invoice page is wrong with a discount. Fix it and show me that it works.
 
-```text scene pulse=bvgbvrgvbgvbbvgvv,bbvgvv
- Invoice total                  ▂  ▆    █  ▂ ▆   5H LIMIT   WEEK   TODAY, WORTH   TOKENS   COMPUTER
-                       ▁▁▁▁▁▁▁▄██▄▆██▂▄▆█▄▂█▄██  64%        45%    ~$4.20         38.6k    62%
+```text
+  Invoice total
 
- 12:03   The total on the invoice page is wrong with a discount. Fix it and show me that it works.
+  The total on the invoice page is wrong with a discount. Fix it and show me that it works.    12:03
 
- 12:03   ▂▁▅▂▇▄   looked at 2 files   changed 1   ran 3 commands                                38s
 
-         The discount was taken off twice, in the list and again in the total. Now it counts once.
+  The discount was taken off twice, in the list and again in the total. Now it counts once.
 
-          CHANGED   invoice.py
-          PROVED    npm test passed
+  Read 2 files, changed 1, ran 3 commands                                                        38s
 
- ›       What next?
+  invoice.py                                                                                   +1 -1
+  proved    npm test passed
 
-          opus 5.6   high   shop  main                     / commands    Ctrl+G agents    Ctrl+O work
+
+  What next?
+  ⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤
+
+  auto   opus 5.6   shop   main                        / commands    Ctrl+L agents    Ctrl+O work
 ```
 
-1. **Watch it.** Each bar is one step of the agent. Ctrl+O opens them: every command, every changed line.
+1. **Watch it.** The line under your text beats once for each step of the agent. Ctrl+O shows the steps: every command, every changed line.
 2. **Say more.** Type while it works. Your message waits and starts right after.
 3. **Take it back.** `/undo` puts the changed files back as they were.
 
@@ -171,10 +173,12 @@ missing before you send it.
 
 | Place | What you see |
 |---|---|
-| The top | The name of the chat, a bar for each step of its work with the newest at the right, and numbers: who asks you, whose login this chat uses and how much of its limits, what today cost, the tokens of this chat, how busy the computer is. `/widgets` chooses which |
-| The middle | What was said. Your messages stand on blue, with their time |
-| The line with `›` | Where you type |
-| The last row | The model, how hard it thinks, the folder and the branch, and the keys that matter now |
+| The first row | The name of the chat, and at the right how many agents ask you something |
+| Under it | [The helpers of this chat](#watch-the-helpers-and-talk-to-them), while they work |
+| The middle | What was said. Your messages are bold and in colour, with their time at the right |
+| The text field | Where you type. The line under it beats while the agent works, and is flat when it rests |
+| The last row | The mode, the model, how hard it thinks, the folder and the branch, and the keys that matter now. Once you know the commands, the login this chat uses and its limit stand there instead of the keys |
+| The left side | [Your agents](#see-all-of-them), when you open the list with Ctrl+L |
 
 ### Send, wait, stop
 
@@ -184,7 +188,7 @@ missing before you send it.
 | Start a new line | Alt+Enter, or `\` at the end of the line and then Enter |
 | Say more while it works | Type and send. Your message waits and starts right after the turn |
 | Stop it | Ctrl+C. What it did so far stays |
-| See what it did | Ctrl+O, or click the row of bars. The same closes it |
+| See what it did | Ctrl+O, or click the row that sums it up. The same closes it |
 | Go on with work that stopped halfway | `/continue` |
 | Close Vitals | Ctrl+C twice, or `/quit`. Agents keep working, and the chat is there when you come back |
 | Use single keys instead of typing | Esc. Then Space shows every key that works right now |
@@ -192,29 +196,33 @@ missing before you send it.
 
 ### Read what it did
 
-Everything an agent does for one message is one row of bars, its pulse: a bar for each step, higher when it took longer. Beside it
-stands what happens now, and afterwards what it came to. Ctrl+O opens the steps. Each has a tag that says what it was, and the colour is
-that of its bar:
+What an agent did for one message is one quiet row, such as "Read 2 files, changed 1, ran 3 commands", with the time it took. While it works, the
+row says what happens now. Ctrl+O opens the steps, each with a word that says what it was:
 
-| Colour | The step | Tags |
-|---|---|---|
-| Blue | looked at something | `READ` `FOUND` `OPENED` |
-| Green | changed a file | `CHANGED` `WROTE` |
-| Violet | ran a command | `RAN` |
-| Cyan | worked with other agents, or used another tool | `USED` |
-| Red | went wrong | `FAILED` |
+| The step | Words |
+|---|---|
+| looked at something | `read` `found` `opened` |
+| changed a file | `changed` `wrote` |
+| ran a command | `ran` |
+| worked with other agents, or used another tool | `used` |
+| went wrong | `failed`, in red |
 
-```text scene pulse=bbgv
- 12:20   ▂▁▂▇   looked at 1 file   searched once   changed 1   ran 1 command                     9s
+```text
+  Fix the discount.                                                                            12:20
 
-          FOUND     discount   in src                                                            1s
-          READ      invoice.py
-          CHANGED   invoice.py                                                                +1 -1
-                    -    return total - discount - discount
-                    +    return total - discount
-          RAN       Run the tests   npm test                                                     4s
-                    12 passed
+  found     discount   in src                                                                     1s
+  read      invoice.py
+  changed   invoice.py                                                                         +1 -1
+            -    return total - discount - discount
+            +    return total - discount
+  ran       Run the tests   npm test                                                              4s
+            12 passed
 ```
+
+Under the answer stand the files that changed, each with its new and gone lines, and what the [check](#check) of your project said.
+
+The line under the text field is the agent's heartbeat: a beat for each step, the newest at the right, and higher when the step took longer. It moves
+only when something happened. While an agent waits for its helpers, you see theirs.
 
 Questions and failures always stand open. If you would rather see every step all the time: `/settings work open`.
 
@@ -230,7 +238,7 @@ goes to the agent, and under the question stands "Nothing was changed".
 In the first 0.7 seconds after such a question came up a yes does not count, because it was meant for something else. A key that you hold down
 says yes once, and not to the next question too.
 
-Afterwards such a question is one row, as in `▸ You said yes: npm test`. Click it to see all of it again, or press Esc, go there with the arrow
+Afterwards such a question is one row, as in `You said yes: npm test`. Click it to see all of it again, or press Esc, go there with the arrow
 keys and press Enter.
 
 ### Say it better
@@ -240,7 +248,7 @@ press Enter.
 
 ### Auto, plan or ask
 
-A chat is in one of three modes. The first tag under the box says which, and Shift+Tab changes it. `/mode plan` does the same.
+A chat is in one of three modes. The first word in the last row says which, and Shift+Tab changes it. `/mode plan` does the same.
 
 | Mode | What the agent does |
 |---|---|
@@ -319,8 +327,8 @@ your next message, for this chat only. For all new chats, use `/agent`.
 
 ### Find your way in a long chat
 
-Your messages stand on blue, with the time before them, or the day when it was not today. Point at the time to read when that was, the start of
-the answer and what it took. Click it to bring that message to the top. A window under 72 columns has no times.
+Your messages are bold and in colour, with the time at the right, or the day when it was not today. Point at the time to read when that was, the start of
+the answer and what it took. Click it to bring that message to the top. A window under 64 columns has no times.
 
 Without a mouse, `/timeline` lists all of your messages and searches them. After Esc, `{` and `}` go to the message before and after, `/`
 searches this chat, and `g` searches every chat.
@@ -360,25 +368,31 @@ starts at once although 8 agents work.
 
 ### See all of them
 
-Ctrl+G or `/agents` shows every agent on one screen: its newest steps as bars, what it does now, and what it needs. Whoever asks you
-something is always on top.
+**Ctrl+L** opens the list at the left, and closes it again. Helpers stand under the agent that started them. Whoever works has a small heartbeat, and
+whoever asks you something is on top and says so.
 
-You can work from here without opening a chat. The arrows choose an agent, then type and press Enter: the message or the answer goes to that
-one. Enter without a text opens its chat.
+```text
+  Agents                     Ctrl+L
 
-```text scene pulse=bbgbgvg,bbvgvbrvgvgvv,bbbbvb,bvbbgvbvgv
- ?  Page and styles                                                    ▂     shop          ASKS YOU
-    Which colour for the button, green or blue?   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▆▄█▄█▆▄
+  Logo and colours         asks you
 
- ●  Card payment                                                 ▆▂ ▄ ▆  █   shop            4m 12s
-    Runs the card tests                           ▁▁▁▁▁▁▁▁▁▁▁▄▂▆▄██▄█▆██▆█
+  Card payment           waiting 4m
+    Page               ⠤⠴⣦⠤⠼⣦    3m
+    Tests  own branch  ⠤⠤⠼⣧⠤⠴    1m
+    Translations                 2m
 
- ●  Invoice export                                                           books              38s
-    Reads the date format                         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▄█
+  Readme check                  10m
 
- ✓  Free shipping from 5                                              ▄  ▆   shop            1h ago
-    Finished                                      ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▆▄█▄▆█
+
+  you@example.com
+  5h limit  64%
 ```
+
+While you are in the list, the arrows go up and down, Enter opens a chat, and Left and Right fold and unfold the helpers. In a narrow window it closes
+by itself when you go back to the chat.
+
+**Ctrl+G** or `/agents` shows them on the whole window, with what each one does now. You can work from here without opening a chat. The arrows choose
+an agent, then type and press Enter: the message or the answer goes to that one. Enter without a text opens its chat.
 
 - `@name` and a message write to another one. Type only `@` to see the names.
 - Go up past the first agent and type to start a new one.
@@ -389,7 +403,7 @@ one. Enter without a text opens its chat.
 - `/new` starts another chat, and `/new fix the login page` one that starts right away. `/new` and a blank lists folders to start in.
 - Ctrl+F finds a chat by name, folder or what it is doing. `/chats` lists them too.
 - Ctrl+1 to Ctrl+9 go to the agent with that number, from almost every screen. In a terminal that does not send these, use Alt.
-- After Esc, `Tab` goes to the next one that asks or failed, and `e` opens and closes the list of chats.
+- After Esc, `Tab` goes to the next one that asks or failed, and `e` opens and closes the list like Ctrl+L.
 - After Esc, `v` shows several side by side in a wide window.
 
 ### Come back to one
@@ -476,15 +490,11 @@ ask in your own words:
 
 > Use two helpers, one for the page and one for the tests.
 
-```text scene pulse=bbcc,bgvgbvgg,bbvgbvgvv
- ○  Export page                                                              shop            6m ago
-    Waiting for 2 of 2 helpers                    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄█▆▆
+```text
+  Export page   Waiting for 2 helpers
 
- ●    Page                                                          ▂  ▆     shop            4m 12s
-      Changes export.html                         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄██▆▄█▆▄
-
- ●    Tests                                                          ▂ ▆ █   shop            3m 50s
-      Runs the export tests                       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▄▆▄█▆███
+  Page        ⠤⠤⠤⠤⠤⠤⠤⠤ 3 of 4   Changes export.html                                              4m
+  Tests       ⠤⠤⠤⠤⠤⠤⠤⠤ 1 of 3   Runs the export tests                                            3m
 ```
 
 - Every helper is a chat of its own, and you see them all [inside the chat of their lead](#watch-the-helpers-and-talk-to-them).
@@ -508,33 +518,18 @@ own.
 
 ### Watch the helpers and talk to them
 
-While helpers work, they stand at the right of the chat that started them. Each has one row, on the same time from left to right, so you see
-who works at the same moment, who waits and who is stuck. Under the rows is the live work of one of them.
+While helpers work, they stand under the name of the chat that started them, and stay there while you scroll. Each row has the name, how far it is, what
+it does now, and for how long. How far comes from the helper's own list of tasks. One without a list shows its heartbeat instead.
 
-```text
- ●  Export page     ·▁▃▁▅▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁   4m
- ●  Page               ·▁▃▃▁▅▅▁▂▁▆▆▆▁▃▁▅▅▅▅   3m
- ?  Tests              ·▁▃▁▁▅▅▅▅▁?▁▁▁▁▁▁▁▁   1m
-
- Tests   Asks you
-
-  RAN       npm test export                 12s
-
- Two tests expect the old file name. Shall I change them?
-```
-
-- A bar is a step in the colour of its kind, as long as it ran. Red went wrong, and pink waits for you.
-- **Tab** goes to the helper you see, and back to the chat. The arrows go to the next one. What you type goes to that helper, and its name
-  stands before your text.
-- **Enter** in the empty line gives it the whole column, and Esc makes it small again. A click on a row picks that helper, a second click
-  makes it large.
+- **Tab** goes to them, and back to the chat. The arrows go to the next one. What you type goes to that helper, and its name stands in the text field.
+- **Enter** in the empty line, or a click on a row, opens its chat.
 - After Esc, `s` stops the helper and `a` answers it, as in every chat.
-- By itself the live work changes to whoever asks you something, then to one that failed, then to one that works. It never leaves a helper
-  that you picked.
+- Who asks you something is on top. More than five are counted in one row, and the list shows them all.
 - When all are done, the rows go away after a few seconds and one line with what each came to stays. Tab or `/helpers` brings them back.
 
-In a window with less than 120 columns the rows stand above the line you type in, and Enter opens the helper's chat. `/settings team rows`
-puts them there in every window.
+**Would you rather watch one of them work?** `/settings team beside` puts them at the right of the chat, with the live work of one under the rows. It
+changes by itself to whoever asks you, then to one that failed, then to one that works, and never leaves a helper you picked. That needs a window
+of 120 columns. `/settings team rows` puts the rows above the text field.
 
 ### See them work in panes of the terminal
 
@@ -589,13 +584,14 @@ times in a row switches itself off and tells you.
 `/check` sets the command that proves work in this project, such as `npm test`. Only you can set it. After each turn with changes Vitals
 runs it. When it fails, the agent gets the output and tries again, up to 3 times. It needs a Git project, and an empty command takes it away.
 
-```text scene pulse=bgvrgv
- 12:41   ▂▅▃▇▃▆   looked at 1 file   changed 2   ran 3 commands   1 failed                   1m 24s
+```text
+  Export now writes the date the way the invoices do.
 
-         Export now writes the date the way the invoices do.
+  Read 1 file, changed 2, ran 3 commands, 1 failed                                            1m 24s
 
-          CHANGED   export.py   test_export.py
-          PROVED    npm test passed
+  export.py                                                                                    +6 -2
+  test_export.py                                                                              +11 -0
+  proved    npm test passed
 ```
 
 ### Review
@@ -628,7 +624,7 @@ out to be one you have already is not added, because both would share one limit:
 
 ### See which login is used
 
-The top of a chat shows the mail address of the login it works with, next to its limits. A new chat shows the login it would use, and an API key
+The foot of the list shows the mail address of the login the open chat works with, over its limits. A new chat shows the login it would use, and an API key
 its name. `/account` and `/usage` show the address of each login. When two logins have the same address, the name of the organisation stands behind it.
 
 When you log in to another account in a terminal, the app shows the new address within a minute, and at once when you open `/account`.
@@ -735,7 +731,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
 | `/usage` | Limits, tokens, money, and this computer. `/cost` and `/stats` are the same |
-| `/widgets` | Which numbers stand at the top. Enter switches one on or off |
+| `/widgets` | Which numbers stand under the list. Enter switches one on or off |
 | `/suggestions` | What Vitals would change, from how you use it. `/tips` is the same |
 | `/account` | Your logins and keys |
 | `/login work` | Logs that account in again, or adds a new one with this name. Alone it shows the logins you have |
@@ -800,7 +796,8 @@ names.
 | `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
 | `Ctrl+C` | Stops the agent. When it does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
-| `Ctrl+G` | All agents on one screen |
+| `Ctrl+L` | Opens and closes the list of agents |
+| `Ctrl+G` | All agents on one screen, with what each one does |
 | `Ctrl+F` | Finds a chat |
 | `Ctrl+1` to `Ctrl+9` | The agent with that number. `Alt` and the number does the same |
 | `Ctrl+V` | Puts in a picture you copied, on a Mac |
@@ -845,7 +842,7 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | `]` | The next agent | `next` |
 | `[` | The agent before it | `previous` |
 | `` ` `` | Where you were before | `last` |
-| `e` | Open or close the list of agents | `list` |
+| `e` | Open or close the list of agents, the same as Ctrl+L | `list` |
 | `v` | Several agents side by side | `split` |
 | `P` | Open the agent in a pane of the terminal | `pane` |
 | `{` | Your message before this one | `previous_ask` |
@@ -873,13 +870,13 @@ These cannot be moved.
 
 ## Settings
 
-Three ways, all the same. Type `/settings` and pick one, tell an agent ("make the accent pink"), or write into the file `~/.vitals/vitals.lua` and
+Three ways, all the same. Type `/settings` and pick one, tell an agent ("take the rose theme"), or write into the file `~/.vitals/vitals.lua` and
 open the app again:
 
 ```lua
 vitals.model = "sonnet"
 vitals.notify.done = false
-vitals.theme.accent = "#7aa2f7"
+vitals.theme.name = "blue"
 vitals.keys.next = "l"
 ```
 
@@ -904,20 +901,21 @@ fixed.
 |---|---|---|
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `hints` | The line of keys at the bottom | true |
-| `widgets` | The numbers at the top, in your order. `none` is none | asks working failed queued limits account spend tokens computer |
+| `widgets` | The numbers under the list of agents, in your order. `none` is none | account limits |
 
 ### Helpers
 
 | Setting | What it does | Default |
 |---|---|---|
-| `team` | The helpers of the open chat: `beside` it, or as `rows` above the line you type in | beside |
+| `team` | The helpers of the open chat: at the `top`, as `rows` above the line you type in, or `beside` the chat | top |
 | `panes` | Helpers in panes of the terminal: `auto` opens them, `ask` only tells you, `off` does neither | off |
 | `panes_most` | How many such panes at once, 1 to 6 | 2 |
 
-### Numbers at the top
+### Numbers
 
-`/widgets` switches them on and off. In the file, name them in the order you want: `vitals.widgets = "asks limits tokens"`. Where the window is
-narrow, those that do not fit are left out, the last ones first.
+They stand under the list of agents, and in the last row while the list is closed. `/widgets` switches them on and off. In the file, name them in the
+order you want: `vitals.widgets = "account limits tokens"`. In a narrow window the last row keeps those that fit, the last
+ones the longest. `/usage` has all of them at any time.
 
 | Name | What it shows |
 |---|---|
@@ -946,45 +944,32 @@ narrow, those that do not fit are left out, the last ones first.
 
 ### Colours
 
-Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
+`/settings theme.name` has five ready looks. Go through them with the arrows, and the whole app shows the one you are on. Enter keeps it.
 
-| Setting | What it colours | Default |
+| Theme | What it is |
+|---|---|
+| `mint` | White on black, with a soft green. The usual one |
+| `blue` | The same with a light blue |
+| `orange` | The same with a warm orange |
+| `rose` | The same with a pale rose, and orange for what waits for you |
+| `light` | Black on white, with a dark green |
+
+You can also set single colours. They win over the theme. Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
+
+| Setting | What it colours | In `mint` |
 |---|---|---|
-| `theme.accent` | Marks and headings | `#4C9DFF` |
-| `theme.live` | Agents at work, and what they changed | `#2EE6A6` |
-| `theme.ran` | Commands that ran | `#B79BFF` |
-| `theme.hit` | Search results, and code inside a text | `#5CE1F2` |
-| `theme.need` | Everything that waits for you | `#FF6FB5` |
-| `theme.bad` | Failures | `#FF5D6C` |
-| `theme.text` | Ordinary text | `#D9DEDC` |
-| `theme.strong` | Names and other bold text | `#FFFFFF` |
-| `theme.soft` | Quiet text such as times and hints | `#7F8A87` |
+| `theme.accent` | Your own words, marks, and what is alive or changed | `#83E8C3` |
+| `theme.need` | Everything that waits for you | `#FF8BAA` |
+| `theme.bad` | Failures | `#F45249` |
 | `theme.background` | The ground of the app | `#000000` |
-| `theme.panel` | The ground of code and lists | `#0C1110` |
-| `theme.line` | The ground of the line you are on, and of fields | `#1B2422` |
-| `theme.you` | The ground of your own messages | `#0D1D33` |
-| `theme.selected` | The ground of text you select | `#1F4068` |
+| `theme.text` | Ordinary text | `#E3E5E7` |
+| `theme.strong` | Names and other bold text | `#FFFFFF` |
+| `theme.soft` | Quiet text such as times, and what was done | `#7B7D82` |
+| `theme.live` | Agents at work and what they changed, when that should not be the accent | as the accent |
+| `theme.selected` | The ground of text you select | a dark accent |
 
-The grounds of changed lines and tags, and the names of agents, are made from these.
-
-Vitals is black until you change that. For a light look, put this into `~/.vitals/vitals.lua` and open the app again:
-
-```lua
-vitals.theme.background = "#FFFFFF"
-vitals.theme.panel = "#F1F3F2"
-vitals.theme.line = "#E3E8E6"
-vitals.theme.you = "#DCE9FB"
-vitals.theme.selected = "#B9D4F7"
-vitals.theme.text = "#1E2423"
-vitals.theme.strong = "#000000"
-vitals.theme.soft = "#56615E"
-vitals.theme.accent = "#0A56C8"
-vitals.theme.live = "#006B4B"
-vitals.theme.ran = "#633AC6"
-vitals.theme.hit = "#00667E"
-vitals.theme.need = "#B0186A"
-vitals.theme.bad = "#B81427"
-```
+All other shades are made from these. `theme.panel`, `line`, `you`, `ran` and `hit` from older versions do nothing any more. A file that still has them
+stays good.
 
 ### Keys you can move
 

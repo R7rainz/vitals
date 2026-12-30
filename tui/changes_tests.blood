@@ -2,7 +2,7 @@ namespace vitals.tui
 
 priv fn lit_words(diff: str) -> Vec<str> {
     let out: Vec<Line> = []
-    changed_lines(diff, tongue_of("a.py"), 80, 0, 99, mut out)
+    changed_lines(diff, 80, 0, 99, mut out)
     assert std.text.join([join_text(l.pieces) for l in out], "\n") == diff
     let lit: Vec<str> = []
     for l in out {
@@ -26,11 +26,11 @@ test "only the words that differ are lit, whole, and not in lines that have litt
     assert lit_words("-say(\"schön\", 1)\n+say(\"schöne\", 1)") == ["schön", "schöne"] && lit_words("-say(\"ä\", 1)\n+say(\"ö\", 1)") == ["ä", "ö"]
 }
 
-test "changed lines keep their sign and ground, and those that start folded cost no colours" {
+test "new lines are in the colour of what is alive, old ones step back behind a red sign, and nothing has a ground" {
     let out: Vec<Line> = []
-    changed_lines("-return 1\n+return 2\n+if x\n+if y", tongue_of("py"), 80, 2, 2, mut out)
-    assert out.len() == 4 && out[0].ground == Ground.Minus && out[1].ground == Ground.Plus && out[0].pieces[0].ink == Ink.Bad && out[1].pieces[0].ink == Ink.Live
-    assert out[0].pieces[1].ink == Ink.Word && out[3].pieces.len() == 1
+    changed_lines("-return 1\n+return 2\n+if x\n+if y", 80, 2, 2, mut out)
+    assert out.len() == 4 && out[0].pieces[0].ink == Ink.Bad && out[1].pieces[0].ink == Ink.Live
+    assert out[0].pieces[1].ink == Ink.Soft && out[1].pieces[1].ink == Ink.Live && out[3].pieces.len() == 1
 }
 
 test "counting lines gives the same number as drawing them" {
@@ -38,7 +38,7 @@ test "counting lines gives the same number as drawing them" {
     let step = Item { kind: .Step, name: "Edit", text: "a.py", diff: " def a():\n-    return one_long_name(1)\n+    return another_long_name(1, 2)\n+    x = 1", open: true }
     for width in [16u64, 30, 80] {
         for one in [item.clone(), step.clone()] {
-            let (all, counted) = (lines_of(one, Name {}, Look {}, width), lines_of(one, Name {}, Look { counting: true }, width))
+            let (all, counted) = (lines_of(one, "", Look {}, width), lines_of(one, "", Look { counting: true }, width))
             assert all.len() == counted.len() && counted.len() > 3
             assert std.text.join([join_text(l.pieces) for l in all], "\n") == std.text.join([join_text(l.pieces) for l in counted], "\n")
         }

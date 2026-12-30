@@ -4,8 +4,13 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-- Go on with a chat from jcode or Claude Code. `vitals resume` and `/resume` show those chats beside your own, with branch, messages and size. Enter brings a copy here, with all of its history, and the original stays as it is. One from Claude Code goes on as the same conversation when its login is an account here.
-- The top of a chat shows the mail address of the login it works with, next to its limits. `/account` and `/usage` show it for each login. It is saved nowhere, and `/widgets account` hides it. If you chose your own numbers with `/widgets` before, switch `account` on there.
+- A new look: black, quiet, and one line that beats while an agent works. What an agent says stands out, and what it did is one row that `Ctrl+O` opens.
+- When an agent leads helpers, they stand under the name of the chat: who they are, how far they are and what they do now. `/settings team beside` puts them back at the side.
+- `Ctrl+L` opens and closes the list of your agents, also while you type.
+- Five themes, `mint`, `blue`, `orange`, `rose` and `light`: `/settings theme.name` shows each on the whole app while you choose. Your own colours still win.
+- The numbers moved from the top to the foot of the list, and show only your login and its limits until you choose more with `/widgets`.
+- The foot of the list shows the mail address of the login the open chat works with, over its limits. With the list closed it stands at the bottom right. `/account` and `/usage` show it for each login. It is saved nowhere, and `/widgets account` hides it. If you chose your own numbers with `/widgets` before, switch `account` on there.
+- Go on with a chat from jcode or Claude Code. `vitals resume` and `/resume` show those chats beside your own, with branch, messages and size. Enter brings a copy here, and the original stays as it is. The chat says when a part of it is missing, and which messages may not be yours. One from Claude Code goes on as the same conversation when its login is an account here.
 - Log in to another Claude account when yours is used up, and your chats go on with it, also when you did that in a terminal or while Vitals was closed. Before, the new login could be taken for used up as well, and everything waited for days.
 - When work moves on to another account, the chat says that it is a login: "Goes on with the login work, because the login main is used up until 15:40".
 
