@@ -50,12 +50,13 @@ pub fn summary_of(events: Vec<vitals.core.Event>) -> str {
             "user" => {
                 // The words of Vitals itself when it lets work go on.
                 if vitals.core.is_go_on(e) { continue }
-                let said = written(e.why, e.text)
+                let text = vitals.core.told(e.text, e.detail)
+                let said = written(e.why, text)
                 // It waited as a message first.
                 if (try words.index_of(said)) is .Ok(i) { let _ = try words.remove(i) }
-                if first.is_empty() { first = clip(e.text, MAX_REQUEST) } else { words.push(said) }
+                if first.is_empty() { first = clip(text, MAX_REQUEST) } else { words.push(said) }
             }
-            "message" => if e.mail() is .Some(text) { words.push(written(e.why, text)) }
+            "message" => if e.mail() is .Some(text) { words.push(written(e.why, vitals.core.told(text, e.detail))) }
             "say" => {
                 answer = clip(e.text, MAX_WORDS)
                 steps.push("Said: ${clip(e.text, 600)}")

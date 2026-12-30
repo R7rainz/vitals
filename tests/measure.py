@@ -1,13 +1,17 @@
 """Measures memory and processor use of the app and of Vitals itself, with the built-in test engine. No AI account needed.
-Usage: ./build.sh && python3 tests/measure.py [--seconds 20] [--flood STEPS] [--keys TURNS]
-Prints one table row per situation. `--flood` instead has one open agent take that many steps, and prints memory as they pass.
+Usage: ./build.sh && python3 tests/measure.py [--runs 3] [--seconds 20] [--start] [--flood STEPS] [--keys TURNS]
+Prints one table row per situation, the median of all runs, with the load of the computer beside it (`uptime`, one minute).
+`--start` measures how long the app takes until it shows a letter that was typed, with and without a running Vitals.
+`--flood` has one open agent take that many steps, and prints memory as they pass.
 `--keys` measures how long a letter typed into the message box takes to show, after a conversation of that many turns."""
 import argparse, json, os, select, signal, statistics, subprocess, tempfile, time, urllib.request
 
-from tui_test import PORT, App, squeeze
+from tui_test import PORT, ROOT, App, squeeze
 
 ask = argparse.ArgumentParser()
+ask.add_argument("--runs", type=int, default=3)
 ask.add_argument("--seconds", type=float, default=20)
+ask.add_argument("--start", action="store_true")
 ask.add_argument("--flood", type=int, default=0)
 ask.add_argument("--keys", type=int, default=0)
 want = ask.parse_args()
@@ -74,8 +78,10 @@ def new(home, name, prompt):
 
 
 def wait(home, app, state, count):
+    until = time.time() + 60
     while sum(a["state"] == state for a in call(home, "GET", "/api/state")["agents"]) < count:
         app.read(0.2)
+        assert time.time() < until, f"not {count} agents {state}"
 
 
 def end(app):
@@ -85,7 +91,18 @@ def end(app):
     time.sleep(0.5)
 
 
+def load():
+    return f"{os.getloadavg()[0]:.0f}"
+
+
 def row(size, agents, working):
+    runs = [use_of(size, agents, working) for _ in range(want.runs)]
+    app, app_cpu, server, server_cpu, sent = (statistics.median(r[i] for r in runs) for i in range(5))
+    print(f"| {size[0]}x{size[1]} | {agents} | {working} | {app:.1f} MB | {app_cpu:.2f}% | {server:.1f} MB | {server_cpu:.2f}% | {sent:.1f} KB/s | {load()} |", flush=True)
+
+
+def use_of(size, agents, working):
+    """Memory in MB and processor in percent of one core for the app, the same for Vitals, and KB sent to the terminal each second."""
     home, app = start(size)
     for i in range(agents - working):
         new(home, f"Page {i} of the shop", "step " * 20)
@@ -99,10 +116,37 @@ def row(size, agents, working):
     began = time.time()
     app.read(want.seconds)
     after, took = (use(app.pid), use(server)), time.time() - began
-    cells = [f"{size[0]}x{size[1]}", str(agents), str(working)]
+    if took > want.seconds + 5:  # the computer slept or held this up, so the numbers mean nothing
+        end(app)
+        return use_of(size, agents, working)
+    cells = []
     for (_, was), (memory, now) in zip(before, after):
-        cells += [f"{memory:.0f} MB", f"{(now - was) / took * 100:.1f}%"]
-    print("| " + " | ".join(cells + [f"{(len(app.out) - sent) / took / 1024:.1f} KB/s"]) + " |", flush=True)
+        cells += [memory, (now - was) / took * 100]
+    cells.append((len(app.out) - sent) / took / 1024)
+    end(app)
+    return cells
+
+
+def starts():
+    """From the start of the program until it shows a letter typed into the message box."""
+    print(f"Size of the program: {os.path.getsize(f'{ROOT}/vitals') / 1e6:.1f} MB\n")
+    print("| Start of the app | Usual | Slowest | Load |\n|---|---|---|---|")
+    home, app = start((80, 24), 50)
+    for name, fresh in (("Vitals runs already", False), ("Vitals has to start too", True)):
+        took = []
+        for i in range(max(want.runs, 10)):
+            app.close()
+            if fresh:
+                os.kill(daemon(), signal.SIGKILL)
+                time.sleep(0.3)
+            began = time.perf_counter()
+            app = App(home, width=80, height=24, words=["-c"])
+            while "astheyoftendo" not in squeeze(app.out):  # the end of its newest answer, so the conversation is there
+                app.read(0.005)
+                assert time.perf_counter() < began + 30, app.screen()
+            shows_after(app, chr(0x4E00 + i))
+            took.append((time.perf_counter() - began) * 1000)
+        print(f"| {name} | {statistics.median(took):.0f} ms | {max(took):.0f} ms | {load()} |", flush=True)
     end(app)
 
 
@@ -134,7 +178,7 @@ def shows_after(app, letter):
 
 
 def keys(turns):
-    print("| Window | Agents | Working | Turns | Usual | 19 of 20 within | Slowest |\n|---|---|---|---|---|---|---|")
+    print("| Window | Agents | Working | Turns | Usual | 19 of 20 within | Slowest | Load |\n|---|---|---|---|---|---|---|---|")
     for size in ((80, 24), (200, 60)):
         for agents, working in ((0, 0), (50, 8)):
             home, app = start(size, turns)
@@ -150,16 +194,18 @@ def keys(turns):
                 app.read(0.03)  # so nothing drawn before can be taken for the answer
                 took.append(shows_after(app, chr(0x4E00 + i)))  # each one only once, so an old one cannot be taken for it
             took.sort()
-            print(f"| {size[0]}x{size[1]} | {agents + 1} | {working} | {turns} | {statistics.median(took):.1f} ms | {took[189]:.1f} ms | {took[-1]:.1f} ms |", flush=True)
+            print(f"| {size[0]}x{size[1]} | {agents + 1} | {working} | {turns} | {statistics.median(took):.1f} ms | {took[189]:.1f} ms | {took[-1]:.1f} ms | {load()} |", flush=True)
             end(app)
 
 
-if want.keys:
+if want.start:
+    starts()
+elif want.keys:
     keys(want.keys)
 elif want.flood:
     flood(want.flood)
 else:
-    print("| Window | Agents | Working | App memory | App processor | Vitals memory | Vitals processor | Sent to the terminal |\n|---|---|---|---|---|---|---|---|")
+    print("| Window | Agents | Working | App memory | App processor | Vitals memory | Vitals processor | Sent to the terminal | Load |\n|---|---|---|---|---|---|---|---|---|")
     for size in ((80, 24), (200, 60)):
         for agents, working in ((0, 0), (12, 0), (12, 8), (50, 0), (50, 8)):
             row(size, agents, working)

@@ -212,3 +212,21 @@ test "what is kept of a history says the same as all of it" {
         }
     }
 }
+
+test "what a yes did reaches the agent with it, once, also after a cut or on another account" {
+    let both = "yes\n\nx is changed"
+    let written = vitals.core.Event { detail: "x is changed", ..waits("yes", "you") }
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("need", "Change x?"), written]
+    assert unread(events) == [both.clone()]
+    let cut = events.clone()
+    cut.push(ended(CUT_OFF))
+    assert resume_prompt(cut).contains(both)
+    // Its turn began.
+    events.push(past("done", ""))
+    events.push(vitals.core.Event { detail: "x is changed", ..past("user", "yes") })
+    assert unread(events).is_empty() && with_unread(both, events) == both
+    let summary = vitals.engines.summary_of(events)
+    assert summary.contains(both) && summary.replace(both, "").len() == summary.len() - both.len()
+    events.push(ended(CUT_OFF))
+    assert resume_prompt(events).contains(both)
+}

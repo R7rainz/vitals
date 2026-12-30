@@ -35,10 +35,17 @@ fn App.open_page(mut a: App, sheet: Sheet) {
     a.writing = false
 }
 
-/// Asks for new numbers when those on the screen are old. Runs before every frame.
+/// Asks for new numbers when those on the screen are old. All windows ask in the same moment, by the clock: then one look at the
+/// computer serves them all. Runs before every frame.
 fn App.renew_numbers(mut a: App) {
     if !(a.link is .Online) || !(a.shows_usage() || a.widgets_need_numbers()) { return }
-    if since(a.numbers_at, a.now) < (if a.shows_usage() { NUMBERS_MS } else { CALM_NUMBERS_MS }) { return }
+    let busy = a.agents.filter({ x => x.is_busy() }).len()
+    // The end of a turn changes what it cost and how full a limit is.
+    if busy < a.busy_before { a.numbers_at = 0 }
+    a.busy_before = busy
+    let quiet = since(a.typed_at, a.now) >= QUIET_NUMBERS_MS && busy == 0
+    let every = if a.shows_usage() { NUMBERS_MS } else if quiet { QUIET_NUMBERS_MS } else { CALM_NUMBERS_MS }
+    if a.now / every == a.numbers_at / every { return }
     a.numbers_at = a.now
     a.calls.push(.Widgets)
 }

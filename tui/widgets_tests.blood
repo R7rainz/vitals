@@ -64,9 +64,38 @@ priv fn asks(mut a: App, now: u64) -> bool {
     a.calls.contains(Call.Widgets)
 }
 
-test "the daemon is asked for numbers only while a widget needs them, and not for every frame" {
-    let app = numbered(.None)
-    assert asks(mut app, 1_000_000) && !asks(mut app, 1_000_100) && !asks(mut app, 1_014_000) && asks(mut app, 1_015_000)
+test "the daemon is asked for numbers only while a widget needs them, by all windows in the same moment" {
+    let (app, later) = (numbered(.None), numbered(.None))
+    assert app.agents.any({ x => x.is_busy() }) && later.agents.any({ x => x.is_busy() })
+    // The first time at once, then when a quarter of a minute begins, whenever the window was opened.
+    assert asks(mut app, 1_201_000) && asks(mut later, 1_209_000)
+    for now in [1_214_999u64, 1_215_000, 1_215_900, 1_230_100] { assert asks(mut app, now) == asks(mut later, now) }
+    assert app.numbers_at == 1_230_100
     app.settings.widgets = "asks tokens"
     assert !asks(mut app, 2_000_000)
+}
+
+test "the numbers are asked for once a minute while no agent works and nobody types" {
+    let app = numbered(.None)
+    for i in 0..app.agents.len() { app.agents[i].state = "idle" }
+    assert asks(mut app, 1_201_000) && !asks(mut app, 1_216_000) && !asks(mut app, 1_259_000) && asks(mut app, 1_260_000)
+    // Whoever comes back sees them as they are now.
+    let _ = app.on_event(.Key { code: 'a', mods: 0, kind: terminal.KEY_PRESS }, [])
+    assert asks(mut app, 1_275_000) && asks(mut app, 1_290_000)
+    assert asks(mut app, 1_320_500) && !asks(mut app, 1_350_000)
+    app.agents[0].state = "working"
+    assert asks(mut app, 1_350_100)
+}
+
+test "what a turn cost is asked for once as soon as it ends, also when nobody types" {
+    let app = numbered(.None)
+    for i in 0..app.agents.len() { app.agents[i].state = if i < 2 { "working" } else { "idle" } }
+    assert asks(mut app, 1_201_000) && !asks(mut app, 1_202_000)
+    for i in 0..2 {
+        let at = 1_203_000 + i * 2000
+        app.agents[i].state = "idle"
+        assert asks(mut app, at) && !asks(mut app, at + 1000)
+    }
+    // Then it rests again.
+    assert !asks(mut app, 1_259_000) && asks(mut app, 1_260_000)
 }
