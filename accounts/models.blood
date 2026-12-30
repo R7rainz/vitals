@@ -1,0 +1,70 @@
+/// Which words are a model or an effort. The one place that decides, for every way in. A model that exists but that an account
+/// may not use only shows when it is asked for: the engines deal with that.
+namespace vitals.accounts
+
+pub const EFFORTS: Vec<str> = ["low", "medium", "high", "xhigh", "max"]
+
+/// The names Claude Code documents for the newest model of a kind. The first ones are worth offering.
+const SHORT_NAMES: Vec<str> = ["opus", "sonnet", "haiku", "fable", "best", "opusplan", "opus[1m]", "sonnet[1m]"]
+const OFFERED: u64 = 4
+const MAX_USED: u64 = 20
+
+/// One line of `GET /api/models`.
+@derive(std.Json)
+pub struct ModelView {
+    pub name: str
+    /// `claude`, `account` or `used`.
+    pub from: str
+    pub account: str = ""
+}
+
+/// `text` as it is kept: without spaces around it, short names in small letters, and empty for the usual model.
+pub fn model_word(text: str) -> str {
+    let word = text.trim()
+    let small = std.text.ascii_lower_str(word)
+    if small == "default" { "" } else if SHORT_NAMES.contains(small) { small } else { word }
+}
+
+/// Why no account at all could use this as a model, or empty.
+pub fn model_problem(word: str) -> str {
+    if EFFORTS.contains(std.text.ascii_lower_str(word)) { return "$word is an effort, not a model" }
+    if is_model_name(word) { "" } else { "a model is one name without spaces, such as opus or claude-opus-5-6" }
+}
+
+/// It becomes a program argument, so only the characters a name can really need are let through. Empty means no choice.
+pub fn is_model_name(s: str) -> bool {
+    if s.len() > 100 || s.starts_with("-") { return false }
+    for c in s.chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c < 128 && "-._:/@[]".contains("${std.text.from_scalar(c)}"))) { return false } }
+    true
+}
+
+/// The same for the accounts there are.
+pub fn model_problem_for(word: str, all: Vec<Account>) -> str {
+    let why = model_problem(word)
+    if !why.is_empty() || word.is_empty() || all.is_empty() || all.any({ a => a.kind != "claude" }) { return why }
+    if SHORT_NAMES.contains(word) || word.contains("claude-") { return "" }
+    "$word is not a model of Claude Code. Use opus, sonnet, haiku or a full name such as claude-opus-5-6"
+}
+
+pub fn effort_problem(word: str) -> str {
+    if word.is_empty() || EFFORTS.contains(word) { "" } else { "${vitals.core.headline(word)} is not an effort. There are ${std.text.join(EFFORTS, ", ")}" }
+}
+
+/// What to offer. `used` are the models agents ran on, newest first.
+pub fn models_to_offer(all: Vec<Account>, used: Vec<str>) -> Vec<ModelView> {
+    let out: Vec<ModelView> = []
+    if all.any({ a => a.kind == "claude" }) { for name in SHORT_NAMES[0..OFFERED] { out.push(ModelView { name: name.clone(), from: "claude" }) } }
+    for a in all {
+        if a.kind == "api" && !a.model.is_empty() && !out.any({ m => m.name == a.model }) {
+            out.push(ModelView { name: a.model.clone(), from: "account", account: if a.label.is_empty() { a.id.clone() } else { a.label.clone() } })
+        }
+    }
+    let count: u64 = 0
+    for name in used {
+        // Older versions took any word.
+        if count == MAX_USED || name.is_empty() || !model_problem(name).is_empty() || out.any({ m => m.name == name }) { continue }
+        out.push(ModelView { name: name.clone(), from: "used" })
+        count += 1
+    }
+    out
+}

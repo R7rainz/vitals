@@ -1173,8 +1173,33 @@ wait
         self.proc.kill(), self.proc.wait(), self.start()
         a = self.agent(id)
         self.assertEqual((a["name"], a["model"], a["effort"]), ("Plan", "", "high"))
-        for bad in ({"name": "  "}, {"model": "two\nlines"}, {"effort": "x" * 101}, {"name": 5}):
-            self.assertEqual(self.call("POST", f"/api/agents/{id}", bad)[0], 422, bad)
+        for bad, status in (({"name": "  "}, 422), ({"name": 5}, 422), ({"model": "two\nlines"}, 400), ({"effort": "x" * 101}, 400), ({"name": "New", "model": "xhigh"}, 400)):
+            self.assertEqual(self.call("POST", f"/api/agents/{id}", bad)[0], status, bad)
+        self.assertEqual(self.agent(id)["name"], "Plan")
+
+    def test_an_effort_is_no_model_wherever_it_comes_in(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        why = "xhigh is an effort, not a model"
+        for path, body in ((f"/api/agents/{id}", {"model": "xhigh"}), ("/api/agents", {"dir": "/tmp", "model": "xhigh"}),
+                           ("/api/automations", {"dir": "/tmp", "when": "daily 09:00", "prompt": "x", "model": "xhigh"})):
+            self.assertEqual(self.call("POST", path, body), (400, {"error": why}), path)
+        self.assertIn(why, self.call("POST", "/api/config", {"line": 'vitals.model = "xhigh"'})[1]["error"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"effort": "opus"})[0], 400)
+        self.assertIn(why, self.tool(id, "start_helper", {"name": "h", "task": "step", "model": "xhigh"})[1])
+        self.assertEqual((len(self.call("GET", "/api/state")[1]["agents"]), self.agent(id)["model"], self.call("GET", "/api/automations")[1]), (1, "", []))
+        a = self.call("POST", f"/api/agents/{id}", {"model": " Opus ", "effort": "xhigh"})[1]
+        self.assertEqual((a["model"], a["effort"]), ("opus", "xhigh"))
+        # With nothing but Claude Code, a name has to be one of its own.
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "c", "kind": "claude", "enabled": False}], f)
+        self.assertIn("not a model of Claude Code", self.call("POST", f"/api/agents/{id}", {"model": "gpt-5"})[1]["error"])
+        self.assertIn("not a model of Claude Code", self.call("POST", "/api/config", {"line": 'vitals.model = "gpt-5"'})[1]["error"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"model": "claude-opus-5-6"})[1]["model"], "claude-opus-5-6")
+        self.call("POST", "/api/accounts", {"id": "key1", "kind": "api", "label": "Mine", "model": "gpt-5", "secret": "x"})
+        offer = self.call("GET", "/api/models")[1]
+        self.assertEqual(offer["efforts"], ["low", "medium", "high", "xhigh", "max"])
+        self.assertEqual([m["name"] for m in offer["models"]], ["opus", "sonnet", "haiku", "fable", "gpt-5"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"model": "gpt-5"})[1]["model"], "gpt-5")
 
     def test_a_skill_is_listed_and_runs_by_its_name(self):
         repo = tempfile.mkdtemp(prefix="vitals-skills-")
@@ -1332,7 +1357,7 @@ wait
 
     def test_wrong_automations_are_explained(self):
         for wish, why in (({"when": "sometimes"}, "Write it as one of"), ({"prompt": ""}, "needs a prompt"), ({"dir": "/nowhere"}, "does not exist"),
-                          ({"agent": "a1"}, "does not exist"), ({"model": "a\nb"}, "one short line")):
+                          ({"agent": "a1"}, "does not exist"), ({"name": "a\nb"}, "one short line")):
             status, answer = self.call("POST", "/api/automations", {"dir": "/tmp", "when": "every 1h", "prompt": "step", **wish})
             self.assertEqual(status, 422, wish)
             self.assertIn(why, answer["error"])
