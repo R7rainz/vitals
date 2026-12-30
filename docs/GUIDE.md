@@ -748,6 +748,7 @@ fixed.
 | `model` | The model for new agents | the account's own |
 | `effort` | The effort for new agents | the account's own |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
+| `calm` | Your own programs go before the agents, and while the computer is busy the agents take turns. No command waits longer than 4 minutes | true |
 
 ### Screen
 
