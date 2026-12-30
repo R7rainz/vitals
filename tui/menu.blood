@@ -1,0 +1,152 @@
+/// The menu of keys along the bottom: every key that does something right now, in groups. The next key does its action.
+/// Knows when a key is of use. What it does is in keys.blood, and the few keys always in sight are in screen.blood.
+namespace vitals.tui
+
+/// Room for one group: a key and what it does.
+const CELL: u64 = 26
+
+pub struct Group { pub title: str, pub keys: Vec<Hint> }
+
+/// One place in a column of the menu.
+priv enum Cell { Title { text: str }, Key { hint: Hint }, Gap }
+
+pub fn App.groups(a: App) -> Vec<Group> {
+    let k = a.look.keys
+    let last = [letter(k.quit, "close the app"), hint("Esc", terminal.KEY_ESCAPE, "close this menu")].to_vec()
+    if !(a.link is .Online) { last.insert(0, letter(k.start_again, "start Vitals")) ?? () }
+    if a.accounts is .Some(list) {
+        let mine: Vec<Hint> = [letter(k.new, "add an account")]
+        if !list.is_empty() {
+            mine.append_move([letter(k.change, "change it"), letter(k.switch, "on or off"), letter(k.fixed, "it is fixed")
+                letter(k.earlier, "use it earlier"), letter(k.later, "use it later"), letter(k.delete, "remove it")])
+        }
+        if a.asking() is .Some(_) { mine.push(letter(k.answer, "answer a question")) }
+        return [Group { title: "Accounts", keys: mine }, Group { title: "Vitals", keys: last }]
+    }
+    last.insert(0, letter(k.accounts, "accounts")) ?? ()
+
+    let reading = a.pane is .Story
+    let searching = reading && !a.reader.search.is_empty()
+    let many = a.rows.len() > 1
+    let go: Vec<Hint> = []
+    if !a.rows.is_empty() {
+        go.push(hint("↑ ↓", 0, if reading { "step by step" } else { "choose an agent" }))
+        if !reading { go.push(hint("Enter", terminal.KEY_ENTER, "open the agent")) } else if a.reader.picked is .Some(_) { go.push(hint("Enter", terminal.KEY_ENTER, "unfold or fold")) }
+    }
+    if reading && a.is_split() { go.push(hint("← →", 0, "agent beside it")) }
+    if many { go.append_move([letter(k.next, "next agent"), letter(k.previous, "agent before it")]) }
+    if a.find(a.before) is .Some(_) { go.push(letter(k.last, "where you were")) }
+    if a.agents.any({ x => x.state is "needs_you" | "failed" }) { go.push(letter(k.waiting, "one that waits")) }
+    if many { go.push(hint("1 - 9", 0, "by place in list")) }
+
+    let mine: Vec<Hint> = []
+    let work: Vec<Hint> = []
+    if a.asking() is .Some(_) { mine.push(letter(k.answer, "answer a question")) }
+    if a.find(a.cursor) is .Some(i) {
+        let x = a.agents[i]
+        mine.push(letter(k.reply, "write to it"))
+        if x.cut_off { mine.push(letter(k.go_on, "let it go on")) }
+        if a.can_stop(x.id) { mine.push(letter(k.stop, "stop it")) }
+        if !x.is_busy() {
+            mine.push(letter(k.delete, "delete it"))
+            if x.turns > 0 { work.push(letter(k.review, "review by another")) }
+        }
+        if a.reader.story.id == x.id && a.reader.change() is .Some(_) { work.push(letter(k.undo, "undo its files")) }
+        work.push(letter(k.check, "the project's check"))
+    }
+    if a.cut_count() > 0 { work.push(letter(k.go_on_all, "all go on")) }
+    // While a search is on, its keys come first.
+    if !searching || k.new != k.next_hit { work.insert(0, letter(k.new, "new agent")) ?? () }
+
+    let find: Vec<Hint> = []
+    if searching { find.append_move([letter(k.previous_hit, "hit before"), letter(k.next_hit, "next hit")]) }
+    if !a.rows.is_empty() {
+        find.append_move([letter(k.find, "find an agent"), letter(k.search, "in this timeline"), letter(k.search_all, "in every history")])
+    }
+
+    let view: Vec<Hint> = []
+    if !a.rows.is_empty() { view.push(letter(k.list, if a.shows_list() { "close the list" } else { "list of agents" })) }
+    if many && a.is_wide() { view.push(letter(k.split, if a.split { "one agent" } else { "side by side" })) }
+    if reading { view.append_move([hint("PgUp PgDn", 0, "a page"), hint("Home End", 0, "oldest or newest")]) }
+
+    let all = [Group { title: "Go to", keys: go }, Group { title: "This agent", keys: mine }, Group { title: "Work", keys: work }
+        Group { title: "Search", keys: find }, Group { title: "View", keys: view }, Group { title: "Vitals", keys: last }]
+    [g.clone() for g in all if !g.keys.is_empty()]
+}
+
+/// The groups in as few rows as fit into `most` columns. A group is never torn apart.
+priv fn packed(groups: Vec<Group>, most: u64) -> Vec<Vec<Cell>> {
+    loop (rows: u64 = 2) {
+        let out: Vec<Vec<Cell>> = []
+        let fits = true
+        for g in groups {
+            let cells: Vec<Cell> = [.Title { text: g.title.clone() }]
+            for h in g.keys { cells.push(.Key { hint: h.clone() }) }
+            let n = out.len()
+            if n > 0 && out[n - 1].len() + 1 + cells.len() <= rows {
+                out[n - 1].push(.Gap)
+                out[n - 1].append_move(move cells)
+            } else {
+                if cells.len() > rows { fits = false }
+                out.push(move cells)
+            }
+        }
+        if fits && out.len() <= most { break out }
+        continue(rows + 1)
+    }
+}
+
+priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>(a.width / CELL, 1)) }
+
+/// `(rows on the screen, rows in all)`
+fn App.menu_size(a: App) -> (u64, u64) {
+    let rows: u64 = 0
+    for c in a.menu_columns() { rows = std.num.max<u64>(rows, c.len()) }
+    (std.num.min<u64>(rows, a.height - 4), rows)
+}
+
+/// A key while the menu is open. Returns whether it still has to do its action.
+fn App.menu_key(mut a: App, code: u32) -> bool {
+    let (seen, rows) = a.menu_size()
+    let way = way_of(code)
+    if rows > seen && way is .PageDown | .PageUp {
+        let to = if way is .PageDown { a.menu_top + seen } else { std.u64.saturating_sub(a.menu_top, seen) }
+        a.menu_top = std.num.min<u64>(to, rows - seen)
+        return false
+    }
+    a.menu = false
+    let k = a.look.keys
+    !(code == terminal.KEY_ESCAPE || code == k.menu || code == k.help)
+}
+
+fn App.draw_menu(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let columns = a.menu_columns()
+    let (seen, rows) = a.menu_size()
+    let top = std.num.min<u64>(a.menu_top, rows - seen)
+    let width = std.num.min<u64>(a.width / columns.len(), 40)
+    // Above the bottom line.
+    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 2).to_i16(), width: wide(a.width), height: wide(seen + 1), background: t.overlay, backdrop: false) { mut v =>
+        a.line(mut v, t, a.width, false, [Piece { text: std.text.repeat("─", a.width), ink: .Soft }])
+        for r in top..top + seen {
+            v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                for c in columns {
+                    let parts: Vec<Piece> = []
+                    let code: u32 = 0
+                    if c.get_view(r) is .Some(cell) {
+                        match cell {
+                            .Title { text } => parts.push(Piece { text: " $text", ink: .Strong })
+                            .Key { hint } => {
+                                parts.push(Piece { text: " ${fill(hint.key, 5)} ", ink: .Mark })
+                                parts.push(Piece { text: hint.label.clone(), ink: .Text })
+                                code = hint.code
+                            }
+                            .Gap => {}
+                        }
+                    }
+                    a.line(mut v, t, width, false, parts)
+                    if code != 0 { v.on_click(Msg.Click { on: .Key { code } }) }
+                }
+            }
+        }
+    }
+}

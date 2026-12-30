@@ -59,10 +59,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         }
         return .Redraw
     }
-    if a.help {
-        a.help_key(code)
-        return .Redraw
-    }
+    if a.menu && !a.menu_key(code) { return .Redraw }
     if a.picker is .Some(p) {
         a.picker_key(p.clone(), code, mods)
         return .Redraw
@@ -91,9 +88,9 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     if mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0 { return .None }
     let k = a.look.keys
     if code == k.quit { return .Quit }
-    if code == k.help {
-        a.help = true
-        a.help_top = 0
+    if code == k.menu || code == k.help {
+        a.menu = true
+        a.menu_top = 0
         return .Redraw
     }
     if a.accounts is .Some(list) && code != k.answer {
@@ -144,17 +141,6 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         _ => if a.pane is .Story { a.story_key(code) } else { a.list_key(code) }
     }
     .Redraw
-}
-
-/// Any key closes the page with all keys, except those that read on when it is longer than the window.
-priv fn App.help_key(mut a: App, code: u32) {
-    let (_, seen, rows) = a.help_size()
-    let by: i64 = match way_of(code) { .Up => -1, .Down => 1, .PageUp => -seen.to_i64(), .PageDown => seen.to_i64(), _ => 0 }
-    if by == 0 || rows <= seen {
-        a.help = false
-        return
-    }
-    a.help_top = std.num.clamp<i64>(a.help_top.to_i64() + by, 0, (rows - seen).to_i64()).to_u64()
 }
 
 priv fn call_for(c: Confirm) -> Call {
@@ -274,7 +260,7 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
         a.picker = .Some(next)
         return .Redraw
     }
-    if a.form is .Some(_) || a.accounts is .Some(_) || a.help { return .None }
+    if a.form is .Some(_) || a.accounts is .Some(_) || a.menu { return .None }
     if a.reader.is_open() && col >= a.list_width() {
         // The column under the mouse moves, whichever is in focus.
         let back = a.focus

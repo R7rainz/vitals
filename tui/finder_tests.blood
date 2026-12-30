@@ -170,36 +170,6 @@ test "one search in all histories at a time, and its hits open at the event" {
     assert app.cursor == "a" && app.reader.hit == .Some(3) && app.reader.search == "login"
 }
 
-test "the page with all keys shows them, and any key closes it" {
-    let app = ready(80)
-    press(mut app, "?")
-    let text = picture(mut app, 80, false)
-    for (name, does) in all_keys(Keys {}) { assert text.contains(does[0..std.num.min<u64>(does.len(), 20)]) && text.contains(name) }
-    press(mut app, "x")
-    assert !app.help && app.confirm is .None
-}
-
-fn small_picture(mut a: App) -> str {
-    let t = tui.TestApp.new<Msg>(60, 15)
-    a.fit(60, 15, 10_000)
-    t.draw { mut v => a.draw(mut v) }
-    t.text()
-}
-
-test "in a small window the page with all keys reads on, and its key is always at the bottom" {
-    let app = ready(60)
-    assert small_picture(mut app).contains("? all keys")
-    press(mut app, "?")
-    let seen = small_picture(mut app)
-    for i in 0..5 {
-        let _ = app.on_key(terminal.KEY_PAGE_DOWN, 0)
-        seen.push(small_picture(mut app))
-    }
-    for (_, does) in all_keys(Keys {}) { assert seen.contains(does) }
-    press(mut app, "q")
-    assert !app.help
-}
-
 test "undo asks first, and is sure only after the daemon's warning was read" {
     let app = ready(80)
     app.cursor = "a"
