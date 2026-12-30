@@ -23,11 +23,11 @@ pub struct Box {
 
 /// Whether letters go into the box.
 pub fn App.is_writing(a: App) -> bool {
-    a.writing && a.has_box() && a.form is .None && a.picker is .None && a.typing is .None && a.confirm is .None && !a.menu
+    a.writing && a.has_box() && a.form is .None && a.picker is .None && a.typing is .None && a.confirm is .None && !a.has_layer()
 }
 
 /// Whether the box is on the screen.
-pub fn App.has_box(a: App) -> bool { a.accounts is .None && (a.fresh || a.reader.is_open()) && (a.pane is .Story || a.has_both()) }
+pub fn App.has_box(a: App) -> bool { a.accounts is .None && a.usage is .None && (a.fresh || a.reader.is_open()) && (a.pane is .Story || a.has_both()) }
 
 /// Puts the message for the open agent into the box, when another one was open before.
 pub fn App.load_box(mut a: App) {
@@ -133,7 +133,10 @@ fn App.send(mut a: App) {
     let text = a.box.text()
     if a.obey(text) { return }
     text = text.trim()
-    if text.is_empty() { return }
+    if text.is_empty() {
+        if a.needs_login() { a.login_again() }
+        return
+    }
     // The first message makes the agent. A second one before that would make another.
     if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
     if a.asks_yes() && std.text.ascii_lower_str(text) is "yes" | "yes." | "y" | "ok" && !a.has_read_question() { return }
@@ -236,7 +239,7 @@ fn App.message_done(mut a: App, call: Call, taken: bool) -> bool {
 
 /// Ctrl+C stops the turn. Without one it empties the box, and closes the app only when pressed twice.
 fn App.interrupt(mut a: App) -> tui.Action {
-    if a.confirm is .Some(_) || a.menu || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_) { return a.on_key(terminal.KEY_ESCAPE, 0) }
+    if a.confirm is .Some(_) || a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_) { return a.on_key(terminal.KEY_ESCAPE, 0) }
     if a.pressed_at > 0 && since(a.pressed_at, a.now) < AGAIN_MS { return .Quit }
     let works = a.has_box() && (if a.find(a.cursor) is .Some(i) { a.agents[i].is_busy() || a.helpers_of(a.cursor).0 > 0 } else { false })
     if works {

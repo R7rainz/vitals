@@ -44,6 +44,11 @@ pub enum Call {
     Automations
     SetAutomation { body: str }
     RunAutomation { id: str }
+    /// Limits, what was used, and how busy the computer is.
+    Widgets
+    /// What Vitals would change, learned from how it is used.
+    Tips
+    TakeTip { id: str, accept: bool }
     DeleteAutomation { id: str }
     /// Into the clipboard of the Mac.
     Copy { text: str }
@@ -51,6 +56,11 @@ pub enum Call {
     SaveAccount { body: str }
     OrderAccounts { body: str }
     DeleteAccount { id: str }
+    /// Starts one. An empty `id` is a new login under the next free name.
+    Login { id: str }
+    LoginView { id: str }
+    LoginCode { id: str, code: str }
+    EndLogin { id: str }
 }
 
 /// News from the live stream, in order.
@@ -78,7 +88,7 @@ pub enum Msg {
 
 /// What can be clicked.
 @derive(Copy, std.Eq, std.Show)
-pub enum Target { Agent { row: u64 }, Item { column: u64, at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Model, Effort, Dot { at: u64 }, Offer { at: u64 }, Key { code: u32 } }
+pub enum Target { Agent { row: u64 }, Item { column: u64, at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Model, Effort, Offer { at: u64 }, Key { code: u32 } }
 
 @derive(std.Json)
 struct Ask {
@@ -92,6 +102,9 @@ struct NewCheck { command: str }
 
 @derive(std.Json)
 struct NewLine { line: str }
+
+@derive(std.Json)
+struct TypedCode { code: str }
 
 /// Follows the live stream and connects again whenever it ends. Returns when the app closes.
 pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
@@ -195,6 +208,9 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { 
         .Automations => vitals.tools.get(at, "/api/automations")?
         .SetAutomation { body } => vitals.tools.post(at, "/api/automations", body)?
         .RunAutomation { id } => vitals.tools.post(at, "/api/automations/$id/run", "{}")?
+        .Widgets => vitals.tools.get(at, "/api/widgets")?
+        .Tips => vitals.tools.get(at, "/api/insights")?
+        .TakeTip { id, accept } => vitals.tools.post(at, "/api/insights/$id", "{\"accept\":$accept}")?
         .DeleteAutomation { id } => vitals.tools.delete(at, "/api/automations/$id")?
         .SetConfig { line } => vitals.tools.post(at, "/api/config", std.json.encode(NewLine { line: line.clone() }))?
         .SetUp { id, body } => vitals.tools.post(at, "/api/agents/$id", body)?
@@ -207,6 +223,10 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { 
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?
         .OrderAccounts { body } => vitals.tools.post(at, "/api/accounts/order", body)?
         .DeleteAccount { id } => vitals.tools.delete(at, "/api/accounts/$id")?
+        .Login { id } => vitals.tools.post(at, if id.is_empty() { "/api/accounts/login" } else { "/api/accounts/$id/login" }, "{}")?
+        .LoginView { id } => vitals.tools.get(at, "/api/accounts/$id/login")?
+        .LoginCode { id, code } => vitals.tools.post(at, "/api/accounts/$id/login/code", std.json.encode(TypedCode { code: code.clone() }))?
+        .EndLogin { id } => vitals.tools.delete(at, "/api/accounts/$id/login")?
     }
 }
 
@@ -253,7 +273,7 @@ priv fn feed(args: Vec<str>, text: str) -> bool needs { std.sys.Process } {
 /// Starts a daemon in a session of its own, so it and its agents keep running when the app or the terminal closes.
 pub fn start_daemon(at: vitals.tools.Caller) -> str needs { std.sys.Process } fails { vitals.tools.DaemonError } {
     try {
-        let cmd = std.sys.command(std.sys.Process.self_path()?)
+        let cmd = std.sys.command(vitals.core.own_program()?)
         cmd.args = ["serve", "--port", "${at.port}"]
         let options = std.sys.SpawnOptions.piped()
         options.stdin = .Null

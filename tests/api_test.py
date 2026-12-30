@@ -171,7 +171,10 @@ class Api(unittest.TestCase):
         curl = daemon_test.running("^curl -q --config -", self.proc.pid)  # the third reply takes a moment, so it is running now
         self.assertEqual(len(curl), 1)
         # Arguments and environment. Never print this: the environment belongs to the person running the test.
-        shown = subprocess.check_output(["ps", "-ww", "-E", "-o", "command=", "-p", curl[0]], text=True, errors="replace")
+        if os.path.exists("/proc/self/environ"):
+            shown = " ".join(open(f"/proc/{curl[0]}/{part}", errors="replace").read().replace("\0", " ") for part in ("cmdline", "environ"))
+        else:
+            shown = subprocess.check_output(["ps", "-ww", "-E", "-o", "command=", "-p", curl[0]], text=True, errors="replace")
         self.assertTrue(shown.startswith("curl -q --config -"))
         self.assertFalse("sk-secret" in shown, "a key is visible in the arguments or environment of curl")
 

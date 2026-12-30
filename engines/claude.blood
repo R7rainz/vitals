@@ -25,6 +25,8 @@ pub struct ClaudeRead {
     pub model: str = ""
     /// Whether an API key is charged for what it does.
     pub pays: bool = false
+    /// Claude Code's own word for what is wrong with its newest message, such as `rate_limit`.
+    pub fault: str = ""
     pub ending: Option<Ending> = .None
     /// Tool names by call id, because results only carry the id.
     pub tools: Map<str, str> = Map.new()
@@ -74,7 +76,10 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                 if !piece.is_empty() { out.push(vitals.core.Event.of("delta", piece)) }
             }
         }
-        "assistant" => read_blocks(mut read, v, mut out)
+        "assistant" => {
+            read.fault = text_at(v, "error")
+            read_blocks(mut read, v, mut out)
+        }
         "user" => read_blocks(mut read, v, mut out)
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
@@ -194,21 +199,33 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     let why = text_at(v, "result")
     // Some failures come without a result, only as a list.
     if why.is_empty() && v.get_view("errors") is .Some(all) && all.at_view(0) is .Some(e) { why = e.as_str() ?? "" }
-    read.ending = .Some(if bad { classify(why) } else { Ending.Done })
+    read.ending = .Some(if bad { classify(read.fault, number_at(v, "api_error_status"), why) } else { Ending.Done })
 }
 
 /// How Claude Code says that the conversation is not in its folder.
 const NO_CONVERSATION: str = "No conversation found"
 
-/// Decides from an error sentence whether another account could help.
-pub fn classify(message: str) -> Ending {
+/// How its messages about the login and about limits begin, where it gives no code. From code.claude.com/docs/en/errors.
+/// Only the beginning counts: further on, a message can quote anything, such as the name of a file.
+const LOGIN_WORDS: Vec<str> = [
+    "not logged in", "please run /login", "login expired", "login reached its time limit", "failed to authenticate", "oauth token",
+    "invalid api key", "invalid auth token", "your organization has disabled", "api error: 401",
+]
+const LIMIT_WORDS: Vec<str> = [
+    "you've hit your", "you're out of", "claude ai usage limit reached", "credit balance", "api error: request rejected (429)", "api error: 429",
+]
+
+/// Decides whether another account could help: by Claude Code's code for the failure, then by the HTTP status, then by how
+/// the sentence begins.
+pub fn classify(fault: str, status: u64, message: str) -> Ending {
     let m = std.text.ascii_lower_str(message)
-    for sign in ["not logged in", "/login", "oauth", "authentication", "invalid api key", "api error: 401"] {
-        if m.contains(sign) { return Ending.AccountDown { reason: "login", until: 0 } }
+    let reason = match fault {
+        "authentication_failed" | "oauth_org_not_allowed" | "account_on_hold" => "login"
+        "rate_limit" | "billing_error" => "limit"
+        "" | "unknown" => if status == 401 || LOGIN_WORDS.any({ w => m.starts_with(w) }) { "login" } else if status == 429 || LIMIT_WORDS.any({ w => m.starts_with(w) }) { "limit" } else { "" }
+        _ => ""
     }
-    for sign in ["usage limit", "rate limit", "limit reached", "hit your limit", "out of credits", "api error: 429"] {
-        if m.contains(sign) { return Ending.AccountDown { reason: "limit", until: 0 } }
-    }
+    if !reason.is_empty() { return Ending.AccountDown { reason, until: 0 } }
     Ending.Failed(if message.is_empty() { "Claude Code stopped without saying why" } else { message.clone() })
 }
 

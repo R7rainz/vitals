@@ -22,6 +22,8 @@ pub fn model_of(a: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys.Fs
 /// Lets an agent wait whose turn found no account, or brings up to date what it waits for.
 pub fn pause(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let .Some(a) = vitals.core.Hub.find(id) else { return }
+    // Stopped a moment ago.
+    if !a.is_busy() && a.state != "needs_you" { return }
     // It asked the person something in this turn. The answer starts the next one.
     if a.state == "needs_you" && !a.paused { return tell(id, "done", "Finished") }
     let now = vitals.core.now_ms()
@@ -55,12 +57,13 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
             let soonest = (s.went.get_cloned(a.id) ?? 0) + MIN_GAP_MS
             if soonest <= now {
                 let text = vitals.accounts.goes_on_text(home, a.session_account, to, model_of(a), now)
-                // Refused only when it cannot be saved, such as on a full disk.
                 if (try let_go_on(a, user, text, .Some(to.clone()))) is .Ok(_) {
                     s.went.insert(a.id.clone(), now)
                     went = vitals.core.Hub.find(a.id)
                     continue
                 }
+                // It was stopped a moment ago. Otherwise it could not be saved, such as on a full disk.
+                if !(vitals.core.Hub.find(a.id) is .Some(b) && b.paused) { continue }
                 soonest = now + TRY_AGAIN_MS
             }
             still = .Some(a.clone())

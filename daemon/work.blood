@@ -12,36 +12,40 @@ const LAST_LOOK_MS: u64 = 60_000
 
 /// Saves `e` and sends it, with the updated agent, to every open page.
 pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    save_and_show(e) catch {
+    let _ = save_and_show(e) catch {
         err => {
             std.sys.Stdio.eprintln("vitals: an event could not be saved: $err")
             // It may have ended a turn, and that shows also without the disk.
             publish_agent(e.agent)
+            false
         }
     }
 }
 
 /// `publish` for what may not happen unless it is on record, such as a prompt: nobody could see later what was asked for.
 pub fn must_save(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
-    save_and_show(e) catch {
+    let saved = save_and_show(e) catch {
         std.sys.IoError { kind, .. } => {
             let why = if kind is .Other { code } && code == ENOSPC { "the disk is full. Make room, then try again" } else { "$kind" }
             fail No { status: 507, message: "Nothing was done, because this could not be saved: $why" }
         }
     }
+    if !saved { fail No { status: 409, message: "Nothing was done, because this chat was stopped or deleted a moment ago" } }
 }
 
 /// "No space left on device", on a Mac and on Linux.
 const ENOSPC: i32 = 28
 
-priv fn save_and_show(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let .Some(saved) = vitals.core.Hub.record(e)? else { return }
+/// `false` when it was not taken, see `Hub.record`.
+priv fn save_and_show(e: vitals.core.Event) -> bool needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(saved) = vitals.core.Hub.record(e)? else { return false }
     vitals.accounts.note(vitals.core.Hub.home(), saved, saved.ts / 1000) catch {
         err => std.sys.Stdio.eprintln("vitals: the health of an account could not be saved: $err")
     }
     let _ = http.SseHub.publish("all", http.SseFrame { event: "event", data: saved.to_line() })
     if saved.is_saved() { publish_agent(saved.agent) }
     notice_of(saved)
+    true
 }
 
 pub fn publish_agent(id: str) needs { vitals.core.Hub, Notices, http.SseHub } {
@@ -311,7 +315,7 @@ priv enum RunnerEnd { Clean(vitals.core.Event), Stopped, Crashed(str) }
 priv fn run_runner(turn: vitals.engines.Turn) -> (RunnerEnd, str)
     needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
-    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    let cmd = std.sys.command(vitals.core.own_program()?)
     cmd.args = ["runner"]
     let options = std.sys.SpawnOptions.piped()
     options.stderr = std.sys.Stream.Inherit

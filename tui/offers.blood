@@ -16,6 +16,9 @@ pub enum Run {
     Account { at: u64 }
     /// `run`, `on`, `off` or `delete`.
     Automation { id: str, what: str }
+    Tip { id: str, accept: bool }
+    Login { id: str }
+    Widget { name: str }
 }
 
 pub struct Offer {
@@ -144,6 +147,9 @@ fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
             ranked(rows, typed, 0)
         }
         .Automation => a.offer_automations(line, typed)
+        .Tip => a.offer_tips(line, typed)
+        .Login => a.offer_logins(line, typed)
+        .Widget => a.offer_widgets(line, typed)
     }
 }
 
@@ -261,6 +267,22 @@ priv fn App.offer_automations(a: App, line: str, typed: str) -> Vec<Offer> {
     ranked(rows, typed, 0)
 }
 
+priv fn App.offer_tips(a: App, line: str, typed: str) -> Vec<Offer> {
+    let rows: Vec<Offer> = []
+    for x in a.tips {
+        let name = first_words(clean(x.text, false), 60)
+        if typed.starts_with("$name ") {
+            for (text, about, accept) in [("yes", "adds ${clean(x.change, false)}", true), ("never", "not suggested again", false)] {
+                rows.push(Offer { group: name.clone(), text: text.clone(), about: about.clone(), run: .Tip { id: x.id.clone(), accept }, fill: "$line$name $text" })
+            }
+            return ranked(rows, typed[name.len() + 1..].clone(), 0)
+        }
+        rows.push(Offer { group: "Vitals suggests", text: name.clone(), about: clean(x.evidence, false), run: .Write { text: "$line$name " }, fill: "$line$name " })
+    }
+    if rows.is_empty() { rows.push(Offer { group: "Vitals suggests", text: "nothing yet", about: "it learns from the model, effort and settings you pick", run: .Write { text: line.clone() }, fill: line.clone() }) }
+    ranked(rows, typed, 0)
+}
+
 // Keys
 
 /// Opens the list for a command over the box, by a click.
@@ -329,6 +351,8 @@ priv fn App.asked_key(mut a: App, code: u32, mods: u8) -> bool {
 fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
     match o.run {
         .Write { text } => return a.write_line(text, in_box)
+        // The list stays, for the next one.
+        .Widget { name } => return a.switch_widget(name)
         .Line { text } => {
             if in_box {
                 a.put_in_box(text)
@@ -358,6 +382,8 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
             a.account_at = at
             a.calls.push(.Accounts)
         }
+        .Tip { id, accept } => a.calls.push(.TakeTip { id: id.clone(), accept })
+        .Login { id } => a.start_login(id)
         .Automation { id, what } => {
             if what == "delete" {
                 let name = [first_words(clean(x.name, false), 30) for x in a.automations if x.id == id].get_cloned(0) ?? ""
@@ -369,7 +395,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
                 _ => Call.SetAutomation { body: std.json.encode(Switch { id: id.clone(), enabled: what == "on" }) }
             })
         }
-        .Write { .. } | .Line { .. } => {}
+        .Write { .. } | .Line { .. } | .Widget { .. } => {}
     }
 }
 

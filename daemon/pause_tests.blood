@@ -113,3 +113,41 @@ test "the planner wakes for the time an account is free, and sleeps when nobody 
     }
     assert sooner(0, 5) == 5 && sooner(5, 0) == 5 && sooner(7, 5) == 5 && sooner(0, 0) == 0
 }
+
+test "whoever is stopped neither waits again nor goes on, also when that was decided just before" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                vitals.core.Hub.add(chat("a1"))?
+                send("a1", "Paint", "you")?
+                let _ = Queue.take()
+                pause("a1")
+                Queue.finish_paused("a1")
+                // What the planner has in hand when the person presses Stop.
+                let seen = vitals.core.Hub.find("a1") ?? chat("")
+                assert seen.paused
+                stop_agent(seen, "")
+                pause("a1")
+                publish(vitals.core.Event { kind: "paused", agent: "a1", detail: "1" })
+                publish(vitals.core.Event { kind: "need", agent: "a1", text: "Log in", why: vitals.core.NO_ACCOUNT })
+                assert (try let_go_on(seen, "", "Goes on with main", .Some(vitals.accounts.Account { id: "main", kind: "claude" }))).is_err()
+                assert state_of("a1") == ("stopped", false, 0) && !Queue.is_busy("a1")
+                let events = vitals.core.read_events(home, "a1", 0, 0, 100)?
+                assert events[events.len() - 1].kind == "stopped"
+                // The other way round: it had just gone on. Then its new turn ends before it begins.
+                send("a1", "Paint again", "you")?
+                let _ = Queue.take()
+                pause("a1")
+                Queue.finish_paused("a1")
+                let again = vitals.core.Hub.find("a1") ?? chat("")
+                let_go_on(again, "", "Goes on with main", .Some(vitals.accounts.Account { id: "main", kind: "claude" }))?
+                stop_agent(again, "")
+                assert state_of("a1") == ("stopped", false, 0) && vitals.core.Hub.take_stop("a1")
+            }
+        }
+    }
+}

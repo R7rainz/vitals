@@ -1,0 +1,42 @@
+/// `vitals update` and `vitals restart`: the newest release over this copy, and the running Vitals ended and started again.
+namespace vitals
+
+const INSTALLER: str = "https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh"
+/// The whole file first. Half a download must run nothing, and none at all must not look like success.
+const UPDATE: str = "text=$$(curl -fsSL \"$$1\") || { echo 'vitals: the installer could not be downloaded. Nothing was changed.' >&2; exit 1; }; sh -c \"$$text\""
+
+/// The same install.sh as the first time, for the folder this copy is in. It restarts Vitals itself.
+priv fn update() -> u8 needs { std.sys.Host } {
+    try {
+        let cmd = std.sys.command("/usr/bin/env")
+        cmd.args = ["VITALS_BIN_DIR=${std.path.parent(vitals.core.own_program()?) ?? "/"}", "/bin/sh", "-c", UPDATE.clone(), "sh", INSTALLER.clone()]
+        if with_terminal(cmd)? is .Code { code } && code == 0 { 0 } else { 1 }
+    } catch { std.sys.IoError { kind, .. } => no("the update could not be started ($kind)") }
+}
+
+priv fn is_free(home: str) -> bool needs { std.sys.Fs } {
+    let .Some(lock) = std.sys.Fs.try_lock_path("$home/lock") ?? .None else { return false }
+    std.sys.Fs.Lock.release(move lock)
+    true
+}
+
+/// Starts nothing when nothing runs, and ends nothing while an agent works.
+priv fn restart(at: vitals.tools.Caller) -> u8 needs { http.Client, std.sys.Host, std.tasks.Tasks } {
+    try {
+        if (try vitals.tools.key_for(at)) is .Err(e) {
+            if e.status > 0 { fail e }
+            say("Vitals is not running.")
+            return 0
+        }
+        let _ = vitals.tools.post(at, "/api/close", "{}")?
+        let end = vitals.core.now_ms() + START_MS
+        // It answers no more before it has let go of its data, and a new one started in between would give up.
+        while !is_free(at.home) {
+            if vitals.core.now_ms() > end { return no("Vitals is still closing. Try again in a moment") }
+            let _ = try std.tasks.sleep(LOOK)
+        }
+        reach(at)?
+        say("Vitals has restarted.")
+        0
+    } catch { vitals.tools.DaemonError { message, .. } => no(message) }
+}

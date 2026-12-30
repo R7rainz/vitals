@@ -41,10 +41,10 @@ pub struct Settings {
     pub awake: bool = true
     /// Whether the app shows its line of keys.
     pub hints: bool = true
-    /// Whether the app shows the dots beside the chat, one for each message of the person.
-    pub rail: bool = true
     /// Whether the app shows the steps of a turn `open` or `closed` behind its pulse.
     pub work: str = "closed"
+    /// Which numbers stand at the top of the app, as names with blanks between. Empty is the usual choice, `none` is none.
+    pub widgets: str = ""
     /// Ways to work that an agent can be started as.
     pub agents: Vec<Kind> = built_in_kinds()
     pub notify: Notify = Notify {}
@@ -70,8 +70,10 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "effort" => out.effort = effort_name(e.value, "vitals.effort")?
             "awake" => out.awake = yes_no(e.value, "vitals.awake")?
             "hints" => out.hints = yes_no(e.value, "vitals.hints")?
-            "rail" => out.rail = yes_no(e.value, "vitals.rail")?
+            // The dots beside the chat are gone. A file that still names them stays good.
+            "rail" => { let _ = yes_no(e.value, "vitals.rail")? }
             "work" => out.work = work_name(e.value)?
+            "widgets" => out.widgets = widget_words(e.value)?
             "agents" => out.agents = kinds_of(e.value)?
             "notify" => out.notify = notify_of(e.value)?
             "theme" => out.theme = theme_of(e.value)?
@@ -195,6 +197,19 @@ priv fn work_name(value: lua.Value) -> str fails { Wrong } {
         "closed" | "" => "closed"
         _ => fail Wrong { why: "vitals.work must be \"open\" or \"closed\"" }
     }
+}
+
+priv fn widget_words(value: lua.Value) -> str fails { Wrong } {
+    let text = text_of(value) ?? fail Wrong { why: "vitals.widgets must be names in quotes, such as \"limits tokens\"" }
+    let known = [name.clone() for (name, _) in widgets()]
+    let out: Vec<str> = []
+    for w in std.text.split_whitespace(std.text.ascii_lower_str(text)) {
+        if w != "none" && !known.contains(w) { fail Wrong { why: "vitals.widgets has no \"${clip(w, 40)}\". There are ${std.text.join(known, ", ")}, or none" } }
+        if !out.contains(w) { out.push(w.clone()) }
+    }
+    // Beside others `none` means nothing.
+    if out.len() > 1 { out = [w.clone() for w in out if w != "none"] }
+    std.text.join(out, " ")
 }
 
 /// Only what the terminal app can read: `#rgb`, `#rrggbb`, `rgb(r, g, b)` or empty.

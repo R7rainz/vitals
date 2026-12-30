@@ -28,50 +28,52 @@ fn at_top(mut a: App) -> str {
     a.reader.story.items[range.first].text.clone()
 }
 
-test "every message belongs to exactly one dot, and dots never share a row" {
-    for (n, rows) in [(1u64, 20u64), (3, 20), (20, 20), (21, 20), (500, 20), (7, 1)] {
-        let all = dots(n, rows)
-        let next: u64 = 0
-        for i in 0..all.len() {
-            assert all[i].first == next && all[i].last >= all[i].first && all[i].row < rows
-            if i > 0 { assert all[i].row > all[i - 1].row }
-            next = all[i].last + 1
-        }
-        assert next == n
-    }
-    assert dots(3, 20)[2].row == 19 && dots(0, 5).is_empty() && dots(5, 0).is_empty()
+test "a time is short: the minute today, the day before that, in the person's own zone" {
+    // 2026-12-30 07:52 UTC.
+    let now = 1_798_617_120_000u64
+    assert when(now, now, 0) == "07:52" && when(now, now, 330) == "13:22" && time_of_day(now, -480) == "23:52"
+    assert when(now - 86_400_000, now, 330) == "29 Dec" && time_of_day(now - 86_400_000, 330) == "13:22"
+    // Shortly after midnight here it is still yesterday in UTC.
+    assert when(now + 11 * 3_600_000, now + 12 * 3_600_000, 330) == "00:22"
 }
 
-test "the dots show from three messages on, in a window that has room" {
-    let app = long_chat(12, 100)
-    assert app.has_rail() && picture_of(mut app, 100, 30).contains("•")
-    let small = long_chat(12, 58)
-    assert !small.has_rail()
-    let few = long_chat(2, 100)
-    assert !few.has_rail() && !picture_of(mut few, 100, 30).contains("•")
-    app.settings.rail = false
-    assert !picture_of(mut app, 100, 30).contains("•")
-    assert few.reader.story.fate(0, 0) is .Fine && few.reader.story.fate(1, 1) is .Failed && few.reader.story.fate(0, 1) is .Failed
+test "times stand before what was said, in a window that has room, and side by side they do not" {
+    let app = long_chat(4, 100)
+    app.zone = 330
+    let text = picture_of(mut app, 100, 40)
+    assert text.contains("  05:30   Question number 3") && text.contains("  05:30   Answer 3 about apples")
+    let small = long_chat(4, 70)
+    small.zone = 330
+    assert !small.has_times() && !picture_of(mut small, 70, 30).contains("05:30")
+    // The minute of a pulse is when the work was done.
+    let s = Story.new("a", 0)
+    let _ = s.fill(worked())
+    app.reader.story = move s
+    assert app.time_before(app.reader, 1) == "05:30"
+    app.reader.story.items[1].took = 3_600_000
+    assert app.time_before(app.reader, 1) == "06:30"
 }
 
-test "the mouse on a dot shows what was said there, and leaving takes it away" {
+test "the mouse on a time shows what came of the message, a click brings it to the top" {
     let app = long_chat(12, 100)
-    let (col, top) = (app.story_left() + app.story_width() - 1, app.body_top())
-    let d = dots(12, app.talk_rows())[3]
-    assert moved(mut app, 5, top + d.row) is .None
-    assert moved(mut app, col, top + d.row) is .Redraw
     let text = picture_of(mut app, 100, 30)
-    assert text.contains("Question number 4") && text.contains("Answer 4 about cherries")
-    // The same dot again costs nothing.
-    assert moved(mut app, col - 1, top + d.row) is .None
-    assert moved(mut app, col - 6, top + d.row) is .Redraw && app.card is .None
-    let _ = moved(mut app, col, top + d.row)
-    let t = tui.TestApp.new<Msg>(100, 30)
-    t.draw { mut v => app.draw(mut v) }
-    assert t.click(col.to_u16(), (top + d.row).to_u16()) is .Some(_)
-    let _ = app.on_msg(.Click { on: .Dot { at: d.last } })
-    assert app.card is .None && at_top(mut app) == "Question number 4"
-    assert app.reader.message() == .Some(3)
+    let row: u64 = 0
+    for l in text.lines() {
+        if l.contains("Question number 11") { break }
+        row += 1
+    }
+    assert moved(mut app, 20, row) is .None
+    assert moved(mut app, 3, row) is .Redraw && app.card == .Some(10)
+    let card = picture_of(mut app, 100, 30)
+    assert card.contains("Question number 11") && card.contains("00:00   just now") || card.contains("00:00   now")
+    // The same time again costs nothing.
+    assert moved(mut app, 4, row) is .None
+    assert moved(mut app, 20, row) is .Redraw && app.card is .None
+    let _ = app.on_event(.Mouse { kind: terminal.MOUSE_PRESS, button: 0, col: 3, row: row.to_u32(), mods: 0 }, [])
+    let _ = app.on_event(.Mouse { kind: terminal.MOUSE_RELEASE, button: 0, col: 3, row: row.to_u32(), mods: 0 }, [])
+    assert app.reader.message() == .Some(10)
+    let few = long_chat(2, 100)
+    assert few.reader.story.fate(0, 0) is .Fine && few.reader.story.fate(1, 1) is .Failed && few.reader.story.fate(0, 1) is .Failed
 }
 
 test "keys go from message to message, and behind the last one to the end" {

@@ -11,7 +11,7 @@ GUIDE = build.read("docs/GUIDE.md")
 
 class Site(unittest.TestCase):
     def wrong(self, old, new):
-        self.assertIn(old, GUIDE)
+        self.assertTrue(old in GUIDE, f"the guide has no {old}")
         return " ".join(build.build(GUIDE.replace(old, new))[1])
 
     def test_the_guide_as_it_is(self):
@@ -29,10 +29,13 @@ class Site(unittest.TestCase):
 
     def test_what_the_program_has_and_the_guide_forgot(self):
         self.assertIn("command /undo", self.wrong("`/undo`", "`/redo`"))
+        self.assertIn("command /redo that is gone", self.wrong("| `/undo` |", "| `/redo` |"))
         self.assertIn("command /clear", self.wrong("`/clear`", "nothing"))
         self.assertIn("vitals list", self.wrong("`vitals list`", "`vitals lost`"))
-        self.assertIn("setting rail", self.wrong("| `rail` |", "| `roll` |"))
-        self.assertIn("setting slots is 8", self.wrong("After a restart of Vitals | 8 |", "After a restart of Vitals | 9 |"))
+        gone = self.wrong("| `hints` |", "| `hunts` |")
+        self.assertIn("setting hints is not", gone)
+        self.assertIn("setting hunts that is gone", gone)
+        self.assertIn("setting slots is 8", self.wrong("After `vitals restart` | 8 |", "After `vitals restart` | 9 |"))
         self.assertIn("key u for undo", self.wrong("| `u` |", "| `U` |"))
 
     def test_text_is_never_markup(self):

@@ -199,6 +199,25 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 - **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
 - One notification says that work stands still, as soon as nobody works any more, and one that it goes on, however many agents wait.
 
+### Logging in from the app
+
+`POST /api/accounts/{id}/login` logs a Claude Code account in again, or adds a new one under that name. `POST /api/accounts/login` takes the
+next free name. Vitals runs Claude Code's own login in the folder of that account and passes on the link it prints. One runs at a time, and a new
+one takes the place of the old. The answer is a `LoginView`, `{id,is_new,state,link,text,until}`, and `GET` of the same address shows it later:
+
+| `state` | Meaning |
+|---|---|
+| `starting` | no link yet |
+| `waiting` | `link` is there. Claude Code has opened the browser itself, which mostly finishes the login alone. When the browser shows a code, `POST /api/accounts/{id}/login/code` with `{code}`. Claude Code does not say which of the two will happen |
+| `checking` | the code is being checked |
+| `works` | the account is added or works again, and agents that waited go on |
+| `failed` | `text` says why, also when it is the same login as another account. Nothing was changed |
+| `ended` | given up with `DELETE`, or after 10 minutes |
+
+The stream says `event: login` with `{id,state}`. The link and the code are only in these answers and in the memory of the daemon, never in
+events, histories, logs or files. No tool of an agent leads here. But an agent with a shell runs as the same user and can read the key
+of the API, so a finished login is always announced to the person, whoever did it.
+
 ## Widgets and usage
 
 `GET /api/widgets` answers at once with what is known. A field that nobody knows is left out, never 0. Ask at most every 5 s, and only
@@ -271,6 +290,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
+| `POST /api/close` | | `{}`, and Vitals ends as in a normal shutdown. 409 with a sentence while an agent works. `vitals restart` calls it and then starts Vitals again |
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
@@ -284,7 +304,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | `{slots,model,effort,awake,hints,rail,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `GET /api/config` | | `{slots,model,effort,awake,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
@@ -303,7 +323,7 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.hints`, `vitals.rail`, `vitals.work`, `vitals.notify.{need,failed,done,helpers}`.
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.hints`, `vitals.work`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
   `rgb(r, g, b)`. Empty is the app's own colour.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the

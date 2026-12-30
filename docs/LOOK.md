@@ -37,7 +37,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
  ›       What next?                                                                   (on a dark band)
 
-          opus 5.6   xhigh   shop  main                     / commands    Ctrl+F chats    Ctrl+O work
+          opus 5.6   xhigh   shop  main                     / commands    Ctrl+G agents   Ctrl+O work
 ```
 
 - **The monitor** is the first two rows: the name, the pulse of the whole chat two rows high, and the numbers. In a window under 30
@@ -47,7 +47,8 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 - **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
 - **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
 - **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
-- **A helper** has one row in the chat of its lead: sign, name, pulse, what it does now, how long. Enter opens its chat.
+- **A helper** has one row in the chat of its lead, right above the message line so it never scrolls away: sign, name, pulse, what it
+  does now, how long. It stays until the lead's turn is over. A click or `/helpers` opens its chat. Five rows at most.
 
 ## Your agents
 
@@ -72,29 +73,24 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from. 
 
 ## Widgets
 
-What stands on the first and the last row is made of widgets. The person chooses which, and in what order: with `/widgets` (a list with
-a live preview, Enter switches one on or off, Shift+Up and Shift+Down move it), by asking an agent, or in `vitals.lua`:
+The numbers at the top are widgets. The person chooses which: with `/widgets` (Enter switches one on or off, the top row shows it at
+once), by asking an agent, or in `vitals.lua`, where the order is theirs too:
 
 ```lua
-vitals.widgets.top = { "limits", "spend", "tokens", "computer" }
-vitals.widgets.bottom = { "model", "effort", "place" }
+vitals.widgets = "asks working failed queued limits spend tokens computer"
 ```
 
 | Name | Shows |
 |---|---|
-| `model`, `effort`, `place` | what works here, and in which folder and branch |
-| `working`, `asks`, `agents` | how many agents are in which state |
-| `limits` | how much of each window of the account is used, and when it is free again from 80% on: `5H LIMIT` over `91%`, and `until 15:30` in place of the label |
+| `asks`, `working`, `failed`, `cut_off`, `queued`, `agents` | how many agents are in which state, and how many there are |
+| `limits` | how much of each limit is used, of the account this chat works with: `5H LIMIT` over `64%`, and `UNTIL 15:30` as the label from 80% on |
 | `spend` | today's cost over all agents. With a subscription nothing is charged for it, so the label is `TODAY, WORTH`, and `TODAY` with an API key |
 | `tokens` | what this chat has used |
-| `computer`, `vitals`, `load` | the whole computer, Vitals itself, and the agents with all they started |
-| `next` | the next automation or reminder: `tests in 12m` |
-| `account`, `clock`, `awake` | which login works, the time, and whether the computer is kept from sleeping |
+| `computer`, `vitals`, `load` | the processor of the whole computer, the memory of Vitals itself, and that of the agents with all they started |
 
 - A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown.
 - Where the row is too narrow, the last ones in the list go first. The list is the order of importance.
-- Each has one short form and one long form, at most, and a click opens the screen behind it: `limits` and `account` open the accounts,
-  `spend`, `tokens`, `computer`, `vitals` and `load` open `/stats`.
+- Each has two forms: a label over a number, and a few words for a low window. `/usage` has all the numbers.
 - A number is red from 90% on, limits from 80%.
-- What a widget needs is asked for only while it is on and an app is open.
-- An unknown name in the list is named in the app and skipped. The rest still shows.
+- What a widget needs is asked for only while it is on, at most every 15 s, and only when something is drawn anyway. There is no timer.
+- The names and what they show are in `config/catalog.blood`. An unknown one is refused with the list of those there are.

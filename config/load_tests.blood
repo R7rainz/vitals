@@ -61,7 +61,7 @@ vitals.keys.help = ""
 "##)
         assert got.error == ""
         assert got.slots == 3 && got.model == "claude-opus-4-1[1m]" && got.effort == "high"
-        assert got.notify.need && !got.notify.done && !got.hints && !got.rail
+        assert got.notify.need && !got.notify.done && !got.hints
         assert got.theme.accent == "#0a7" && got.theme.background == "rgb(10, 20, 30)" && got.theme.text == "#FFF"
         for name in ["panel", "you", "strong", "soft", "line", "live", "bad", "need", "hit", "ran"] { assert !value_of(got, "theme.$name").is_empty() }
         assert got.keys.len() == 3 && value_of(got, "keys.next") == "l" && value_of(got, "keys.help") == ""
@@ -198,5 +198,15 @@ test "a file that is a shortcut stays a shortcut" {
         assert refusal(home, "vitals.slots = 3") == ""
         assert std.sys.Fs.read_text("$home/dotfiles.lua")?.contains("vitals.slots = 3")
         assert load(home).slots == 3
+    }
+}
+
+test "widgets are names in the person's order, and a wrong one is named with those there are" {
+    provide { std.sys.Host } {
+        assert loaded("vitals.widgets = \" Tokens  limits tokens none\"").widgets == "tokens limits" && loaded("vitals.widgets = \"none\"").widgets == "none"
+        assert loaded("vitals.widgets = \"\"").widgets == ""
+        let why = error_of("vitals.widgets = \"tokens clock\"")
+        assert why.contains("no \"clock\"") && why.contains("asks, working") && error_of("vitals.widgets = {}").contains("names in quotes")
+        for w in USUAL_WIDGETS.split(" ") { assert loaded("vitals.widgets = \"$w\"").widgets == w }
     }
 }

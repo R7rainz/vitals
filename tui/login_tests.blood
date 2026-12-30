@@ -1,0 +1,94 @@
+namespace vitals.tui
+
+const LINK: str = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile&code_challenge=x&state=y"
+
+fn login_view(state: str, link: str, text: str) -> str { std.json.encode(vitals.daemon.LoginView { id: "main", is_new: false, state: state.clone(), link: link.clone(), text: text.clone(), until: 1 }) }
+
+/// The chat `b` waits because the account `main` needs a login.
+fn stuck() -> App {
+    let app = App { user_home: "/Users/me", here: "/work" }
+    app.fit(100, 24, 10_000)
+    let _ = app.on_msg(online([vitals.core.Agent { paused: true, ..some_agent("b", "needs_you") }]))
+    assert app.calls.contains(Call.Accounts)
+    let _ = app.on_msg(.Answer { call: .Accounts, text: std.json.encode([vitals.accounts.AccountView { id: "main", label: "", ..account("claude", "login") }, account("api", "ready")].to_vec()) })
+    app.go("b")
+    app.write()
+    app.fit(100, 24, 10_000)
+    app.calls.clear()
+    app
+}
+
+test "Enter in a chat that waits for a login starts it, shows the link and sends the code" {
+    let app = stuck()
+    assert picture(mut app, 100, false).contains("Press Enter to log in")
+    enter(mut app)
+    assert app.calls == [Call.Login { id: "main" }] && picture(mut app, 100, false).contains("Log in to main again")
+    let _ = app.on_msg(.Answer { call: .Login { id: "main" }, text: login_view("starting", "", "Claude Code is starting") })
+    app.calls.clear()
+    // The stream only says that something changed.
+    let _ = app.on_msg(frame("login", "{\"id\":\"main\",\"state\":\"waiting\"}"))
+    assert app.calls == [Call.LoginView { id: "main" }]
+    let _ = app.on_msg(.Answer { call: .LoginView { id: "main" }, text: login_view("waiting", LINK, "Finish the login in the browser.") })
+    let shown = picture(mut app, 100, false)
+    assert shown.contains("Finish the login in the browser.") && shown.contains("https://claude.ai/oauth") && shown.contains("state=y") && shown.contains("c copy the link")
+    app.calls.clear()
+    press(mut app, "c")
+    assert app.calls == [Call.Copy { text: LINK.clone() }]
+    // A pasted code is one word, however it was broken.
+    app.login_paste("abc\n def#1 ")
+    assert picture(mut app, 100, false).contains("abcdef#1") && picture(mut app, 100, false).contains("Enter send the code")
+    app.calls.clear()
+    enter(mut app)
+    enter(mut app)
+    assert app.calls == [Call.LoginCode { id: "main", code: "abcdef#1" }] && !picture(mut app, 100, false).contains("abcdef#1")
+    // It is in no message, no draft and no earlier command.
+    assert app.box.input.is_empty() && app.drafts.is_empty() && app.ran.is_empty()
+    let _ = app.on_msg(.Refused { call: app.calls[0].clone(), why: "This is not a code" })
+    assert picture(mut app, 100, false).contains("This is not a code")
+    app.calls.clear()
+    let _ = app.on_msg(.Answer { call: .LoginView { id: "main" }, text: login_view("works", "", "main works again") })
+    assert app.login is .None && app.note == "main works again" && app.calls == [Call.Accounts]
+}
+
+test "Esc gives a login up, and one that failed can start again" {
+    let app = stuck()
+    enter(mut app)
+    app.calls.clear()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert app.login is .None && app.calls == [Call.EndLogin { id: "main" }]
+    enter(mut app)
+    let _ = app.on_msg(.Answer { call: .Login { id: "main" }, text: login_view("failed", "", "This is the same login as work") })
+    assert picture(mut app, 100, false).contains("same login as work") && picture(mut app, 100, false).contains("Enter try again")
+    app.calls.clear()
+    enter(mut app)
+    assert app.calls == [Call.Login { id: "main" }]
+    app.calls.clear()
+    // Ctrl+C never closes the app from here.
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw && app.login is .None
+}
+
+test "/login lists the logins, takes a new name, and never one that works with a key" {
+    let app = stuck()
+    press(mut app, "/login ")
+    let rows = app.offered()
+    assert [o.text.clone() for o in rows] == ["main", "another"] && rows[0].about == "Needs a new login"
+    for (typed, id) in [("main", "main"), ("Another", ""), ("My second", "my-second")] {
+        app.login = .None
+        app.put_in_box("")
+        app.calls.clear()
+        assert app.obey("/login $typed") && app.calls == [Call.Login { id: id.clone() }]
+    }
+    app.login = .None
+    app.calls.clear()
+    assert app.obey("/login work") && app.login is .None && app.calls.is_empty() && app.note_is_bad
+}
+
+test "the card fits every window, and says when the link is cut" {
+    for (w, h) in [(40u16, 10u16), (60u16, 15u16), (80u16, 24u16), (200u16, 60u16)] {
+        let app = stuck()
+        app.start_login("main")
+        app.login_came(login_view("waiting", LINK, "Finish the login in the browser. Choose the account that main is to be."))
+        let text = picture_of(mut app, w, h)
+        assert text.contains("https://claude.ai") && text.contains("Code, if the page shows one") && (text.contains("state=y") || text.contains("c copies all of it"))
+    }
+}

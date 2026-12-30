@@ -15,6 +15,7 @@ TAGS = {"READ": "look", "FOUND": "look", "OPENED": "look", "CHANGED": "change", 
         "FAILED": "bad", "PROVED": "change full"}
 BARS = "▁▂▃▄▅▆▇█"
 SIGNS = {"?": "ask", "●": "change", "✓": "soft", "○": "soft", "✕": "bad", "■": "soft"}
+COMMAND = re.compile(r'name: "([^"]+)".*?(?:also: \[([^\]]*)\])? \}\n')
 PULSE = {"b": "look", "g": "change", "v": "run", "c": "team", "r": "bad"}
 # What stands in the margin beside a block, and the colour of its bar.
 SIDE = {"sh": ("RUN", "run"), "lua": ("WRITE", "change"), "quote": ("SAY", "look"), "scene": ("EXAMPLE", "team")}
@@ -132,7 +133,7 @@ def bars(text, colours):
 def scene(info, body):
     """A piece of the app, drawn as text in the guide. What a line is follows from how it begins, as it does in the app."""
     pulses, lines = " ".join(info).partition("pulse=")[2].split(","), body.split("\n")
-    out, asks, agent, columns = [], False, False, {}
+    out, asks, agent, columns, before = [], False, False, {}, ""
 
     def colours_for(places):
         letters = pulses.pop(0)
@@ -158,6 +159,16 @@ def scene(info, body):
             looks[0], looks[1], looks[last - 1], looks[last] = "sign " + SIGNS[first], "strong", "place soft", "right " + SIGNS[first]
             # Its bars stand over two rows, the lower ones on a flat line.
             columns = colours_for([k for k, c in enumerate(lines[i + 1]) if c in BARS[1:]])
+        elif cells[0][0] == 1 and first != "›" and i + 1 < len(lines) and any(c in BARS[1:] for c in lines[i + 1]) and not first[0].isdigit():
+            # The two rows at the top: the name, the pulse of the whole chat, and numbers under their labels.
+            kind, looks = "top", ["strong"] + ["soft"] * last
+            columns = colours_for([k for k, c in enumerate(lines[i + 1]) if c in BARS[1:]])
+        elif before == "top" and first[0] in BARS:
+            kind, looks = "top", ["change" if w.endswith("%") else "strong" for w in words]
+        elif first == "›":
+            kind, looks = "typing", ["change"] + ["soft"] * last
+        elif before == "typing":
+            kind, looks = "last", ["tag run", "tag run"] + ["soft" if k < 4 else "hint soft" for k in range(2, last + 1)]
         elif re.fullmatch(r"\d\d:\d\d", first):
             kind, looks[0] = ("work" if words[1][0] in BARS else "you"), "time"
             if kind == "work":
@@ -174,16 +185,17 @@ def scene(info, body):
             if word[0] in BARS:
                 drawn, looks[k] = bars(word, [columns.get(at + n, "") for n in range(len(word))]), "pulse"
             elif k == 0 and word in TAGS:
-                drawn = f'<b class="tag {TAGS[word]}">{word}</b>'
+                drawn = f'<b class="tag {TAGS[word]}" style="--w:{len(word)}">{word}</b>'
             elif re.fullmatch(r"\+\d+ -\d+", word):
                 more, less = word.split()
                 drawn = f'<i class="change">{more}</i> <i class="bad">{less}</i>'
             else:
-                drawn = esc(word)
+                drawn = re.sub(r"^(\S+)", r"<kbd>\1</kbd>", esc(word)) if looks[k].startswith("hint") else esc(word)
                 if kind == "work" and 0 < k < last:
                     looks[k] = "bad" if "failed" in word else {"changed": "change", "ran": "run", "started": "team"}.get(word.split()[0], "soft")
             parts.append(f'<s>{gap}</s><span class="{looks[k]}">{drawn}</span>')
         out.append(f'<span class="l {kind}{" asks" if asks else ""}">{"".join(parts)}</span>')
+        before = kind
     return "".join(out)
 
 
@@ -316,7 +328,7 @@ def check(guide, page):
     codes = {a or b for a, b in codes}
     first = {c.split()[0] for c in codes if c.split()}
     table = read("tui/commands.blood").partition("pub fn our_commands()")[2].partition("\n}")[0]
-    for name, more in re.findall(r'name: "([^"]+)".*?(?:also: \[([^\]]*)\])? \}\n', table):
+    for name, more in COMMAND.findall(table):
         wrong += [f"the command /{c} is not in the guide" for c in [name] + re.findall(r'"([^"]+)"', more) if f"/{c}" not in first]
     names = re.search(r"const NAMES[^=]*= \[([^\]]*)\]", read("cli/main.blood")).group(1)
     wrong += [f"vitals {c} is not in the guide" for c in re.findall(r'"([^"]+)"', names) if not any(x == f"vitals {c}" or x.startswith(f"vitals {c} ") for x in codes)]
@@ -330,6 +342,10 @@ def check(guide, page):
     for name, key in re.findall(r'^ +\("(\w+)", "(.)[^"]*", [A-Z]', catalog, re.M):
         if not re.search(rf"^\| `+ ?{re.escape(key)}[^|]*\|.*\| `{name}` \|$", prose, re.M):
             wrong.append(f"the key {key} for {name} is not in the guide")
+    here = {name for name, _ in re.findall(r'^ +knob\("([^"]+)"(, )', catalog, re.M)}
+    wrong += [f"the guide has a setting {s} that is gone" for s in re.findall(r"^\| `((?:notify|theme)\.\w+|\w+)` \|.*\|.*\|$", prose.partition("\n## Settings\n")[2].partition("\n## ")[0], re.M) if s not in here]
+    there = {f"/{c}" for name, more in COMMAND.findall(table) for c in [name] + re.findall(r'"([^"]+)"', more)}
+    wrong += [f"the guide has a command {c} that is gone" for c in re.findall(r"^\| `(/\w+)", prose, re.M) if c not in there]
     return wrong
 
 

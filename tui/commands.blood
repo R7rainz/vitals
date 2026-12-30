@@ -5,7 +5,7 @@ namespace vitals.tui
 
 /// What follows a name. `Words` have to, `Maybe` can.
 @derive(Copy, std.Eq, std.Show)
-pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Message, Change, Folder, Automation, Part }
+pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Message, Change, Folder, Automation, Part, Tip, Login, Widget }
 
 pub struct Command {
     pub name: str
@@ -46,6 +46,7 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: LATER.clone(), name: "automate", about: "something that runs by itself, again and again", takes: .Words, example: "every weekday 09:00 look at new issues", skill: true }
         Command { group: LATER.clone(), name: "remind", about: "comes back to something later in this chat", takes: .Words, example: "20m check the build", skill: true }
         Command { group: LATER.clone(), name: "automations", about: "what runs by itself: start, switch off, delete", takes: .Automation }
+        Command { group: CHAT.clone(), name: "improve", about: "checks a prompt and sets it out better", takes: .Words, example: "make the page faster" }
         Command { group: CHAT.clone(), name: "model", about: "which model answers here", takes: .Model }
         Command { group: CHAT.clone(), name: "effort", about: "how long it thinks. Shift+Tab does it too", takes: .Effort }
         Command { group: CHAT.clone(), name: "agent", about: "name, model and effort on one screen" }
@@ -57,7 +58,11 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: CHAT.clone(), name: "name", about: "another name for this chat", takes: .Words, example: "Invoice bug", also: ["rename"] }
         Command { group: APP.clone(), name: "new", about: "an empty chat, or one that starts with your words", takes: .Folder, also: ["clear"] }
         Command { group: APP.clone(), name: "settings", about: "how Vitals looks and works", takes: .Setting, also: ["config"] }
-        Command { group: APP.clone(), name: "account", about: "your logins and keys", takes: .Account, also: ["login"] }
+        Command { group: APP.clone(), name: "usage", about: "limits, tokens, money, and this computer", also: ["cost", "stats"] }
+        Command { group: APP.clone(), name: "widgets", about: "which numbers stand at the top", takes: .Widget }
+        Command { group: APP.clone(), name: "suggestions", about: "what Vitals would change, from how you use it", takes: .Tip, also: ["tips"] }
+        Command { group: APP.clone(), name: "account", about: "your logins and keys", takes: .Account }
+        Command { group: APP.clone(), name: "login", about: "log in to Claude Code, again or once more", takes: .Login }
         Command { group: APP.clone(), name: "help", about: "every key that works right now" }
         Command { group: APP.clone(), name: "quit", about: "close the app. Agents go on working", also: ["exit"] }
     ]
@@ -180,8 +185,11 @@ fn App.obey(mut a: App, text: str) -> bool {
         "model" | "effort" => if !a.choose(name, rest) { a.write_line("/$name ", in_box) }
         "name" => { let _ = a.choose(name, rest) }
         "settings" => if !a.set_by_line(rest) { a.write_line(text, in_box) }
+        "login" => if std.text.ascii_lower_str(rest) == "another" { a.start_login("") } else { a.login_named(rest) }
         "agent" => a.form = .Some(a.setup_form())
         "copy" => a.copy_command(rest)
+        "improve" => a.improve(rest)
+        "usage" => a.open_usage()
         "review" => a.review()
         "continue" => a.carry_on()
         "quit" => a.leaving = true
@@ -203,6 +211,15 @@ fn App.obey(mut a: App, text: str) -> bool {
         }
     }
     true
+}
+
+/// Puts the text back into the box, set out better, and says what was missing. Nothing is sent.
+priv fn App.improve(mut a: App, text: str) {
+    let check = vitals.insight.check_prompt(text)
+    a.load_box()
+    a.put_in_box(check.better)
+    if check.findings.is_empty() { return a.say("Nothing is missing. Enter sends it", false) }
+    a.say("${check.score} of 100. ${std.text.join([f.issue.clone() for f in check.findings], " ")} Fill in the brackets, then Enter sends it", false)
 }
 
 /// Lets the open chat go on, whatever ended its last turn.
@@ -228,7 +245,7 @@ fn App.ask_skills(mut a: App) {
     a.skills_of = dir.clone()
     a.skills = []
     a.skills_here = false
-    a.calls.append_move([.Skills { dir }, .Models, .Accounts, .Automations])
+    a.calls.append_move([.Skills { dir }, .Models, .Accounts, .Automations, .Tips])
 }
 
 /// The folder of the open chat, or the one a new chat will work in.

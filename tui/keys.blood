@@ -15,8 +15,8 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
         // A key held down is never an answer to a question.
         .Key { code, mods, kind, .. } => if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { .None } else { a.on_key(code, mods) }
         .Mouse { kind: terminal.MOUSE_MOVE, col, row, .. } => {
-            let dots = a.hover(col.to_u64(), row.to_u64())
-            if a.over_code(col.to_u64(), row.to_u64()) || dots { .Redraw } else { .None }
+            let card = a.hover(col.to_u64(), row.to_u64())
+            if a.over_code(col.to_u64(), row.to_u64()) || card { .Redraw } else { .None }
         }
         .Mouse { kind: terminal.MOUSE_PRESS, button: 0, col, row, .. } => if a.mouse_down(col.to_u64(), row.to_u64()) { .Redraw } else { .None }
         .Mouse { kind: terminal.MOUSE_DRAG, button: 0, col, row, .. } => if a.mouse_drag(col.to_u64(), row.to_u64()) { .Redraw } else { .None }
@@ -27,7 +27,7 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
         }
         .Paste { span } => {
             let text = std.bytes.to_str(raw[span.off..span.off + span.len]) ?? return .None
-            if a.picker is .Some(p) {
+            if a.login is .Some(_) { a.login_paste(text) } else if a.picker is .Some(p) {
                 let next = p.clone()
                 if next.input.paste(text) { next.typed() }
                 a.picker = .Some(next)
@@ -76,6 +76,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         return .Redraw
     }
     if a.menu && !a.menu_key(code) { return .Redraw }
+    if a.login is .Some(_) {
+        a.login_key(code, mods)
+        return .Redraw
+    }
     if a.picker is .Some(p) {
         a.picker_key(p.clone(), code, mods)
         return .Redraw
@@ -129,6 +133,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     if code == k.menu || code == k.help {
         a.menu = true
         a.menu_top = 0
+        return .Redraw
+    }
+    if a.usage is .Some(top) {
+        a.usage_key(code, top)
         return .Redraw
     }
     if a.accounts is .Some(list) && code != k.answer {
@@ -312,7 +320,7 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
         a.picker = .Some(next)
         return .Redraw
     }
-    if a.form is .Some(_) || a.accounts is .Some(_) || a.menu { return .None }
+    if a.form is .Some(_) || a.accounts is .Some(_) || a.has_layer() { return .None }
     if a.reader.is_open() && col >= a.list_width() {
         // The column under the mouse moves, whichever is in focus.
         let back = a.focus
@@ -354,10 +362,6 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Box => a.write()
         .Model => a.ask_list("/model ")
         .Effort => a.ask_list("/effort ")
-        .Dot { at } => {
-            a.card = .None
-            a.to_message(at)
-        }
         .Offer { at } => {
             let rows = a.offered()
             if at < rows.len() { a.take_offer(rows[at], a.asked.is_empty()) }

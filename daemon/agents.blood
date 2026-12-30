@@ -110,12 +110,6 @@ pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, 
 /// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
 const MAX_UNATTENDED: u64 = 25
 
-/// Starts the text of a message its agent has not read yet.
-const WAITS: str = "Will read this after the current turn: "
-
-/// The same while its agent asks the person something.
-const WAITS_FOR_ANSWER: str = "Will read this after your answer: "
-
 /// What the person sees when a turn starts for messages that waited for an answer.
 const READ_ON: str = "Read what came in while the question was open"
 
@@ -141,7 +135,7 @@ pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, Notic
     } else { (false, false, false) }
     must_save(vitals.core.Event {
         kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
-        text: if asks { "$WAITS_FOR_ANSWER$text" } else if busy { "$WAITS$text" } else { text.clone() },
+        text: if asks { "${vitals.core.WAITS_FOR_ANSWER}$text" } else if busy { "${vitals.core.WAITS}$text" } else { text.clone() },
     })?
     if holds {
         // The answer may have come in the same moment and gone on without it.
@@ -202,6 +196,8 @@ pub fn stop_agent(agent: vitals.core.Agent, by: str) needs { Schedule, vitals.co
     let family: Vec<vitals.core.Agent> = [agent.clone()]
     family.append_cloned(helpers)
     for a in family { if a.after.is_empty() && (a.state == "queued" || a.paused) { say_stopped(a.id) } }
+    // The planner may have let one go on just before that, and its new turn forgot the first stop.
+    for a in family { if a.paused { vitals.core.Hub.ask_stop(a.id) } }
     call_off_waiting(family, "Stopped before it started")
     // Whoever stops a helper need not be woken to hear that it stopped.
     if !by.is_empty() && by == agent.parent { vitals.core.Hub.heard(agent.id) }

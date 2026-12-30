@@ -9,6 +9,11 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Claude Code login as an account | works, one account tried | `tests/real_claude.py`, 2026-12-29 |
 | Moving to the next account | works with test accounts | `tests/daemon_test.py`. Not yet seen with a real expired login |
 | Account list, order and health | works | unit tests, `tests/daemon_test.py` |
+| Several Claude Code logins | adding, switching with the whole conversation, waiting until one is free, going on by itself. Not yet seen with two real logins | `accounts/*_tests.blood`, `tests/daemon_test.py` with stand-in logins |
+| Login from inside the app | the link and the code line show in the chat, and waiting work goes on. No real login was made with it yet | unit tests, `tests/daemon_test.py` |
+| Usage page and numbers at the top | limits, tokens, money and the computer, `/usage`, `vitals usage`, `/widgets`. API keys show tokens without a price | unit tests, `tests/daemon_test.py` |
+| Commands without the app | `continue`, `resume`, `run`, `list`, `stop`, `usage`, `update`, `restart` | unit tests, `tests/daemon_test.py`, tried by hand |
+| All agents on one screen | works | `tui/agents_tests.blood`, `tests/tui_test.py` |
 | Lean start | an agent's first request is 8,831 tokens on Opus 5.6, tools included. A plain Claude Code with many connectors: 42,472 on Haiku 5.5 | measured by hand, one run each, 2026-12-30 |
 | Stop ends everything the turn started | works | `tests/daemon_test.py`, and a real Claude Code command |
 | API key accounts | work against a fake server, both API styles, with file, shell and team tools | `tests/api_test.py`. Never tried with a real key or a real provider |
@@ -30,13 +35,12 @@ What works, how it was checked, and what does not work yet. Update it with the c
 
 ## Next, in this order
 
-Numbers like R5 are from `tests/review/REPORT.md` on the review branch.
-
-1. **Finish pull request #1:** the key menu and the quieter screen in the app, then all tests green on GitHub. After that the
-   tests become required for `main`.
-2. **A last independent attack** on the merged version, then the whole product by hand on a quiet computer.
-3. **A licence, then the first release.**
-4. **Stop and closing are slow** when Git hangs: up to a minute (R16).
-5. **Memory and CPU** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
+1. **Faults in account switching** from the last review (R1 to R4 in `tests/review/REPORT.md` on the review branch): Stop has to
+   win against going on, and no message may get lost.
+2. **Panes** in the terminal the person uses, the documentation page, and writing to agents from the overview.
+3. **Real runs:** two real logins, `/team` with a real lead, an API key with a real provider, a night of automations.
+4. **A last independent attack** on the merged version, then the whole product by hand on a quiet computer.
+5. **A licence, then the first release.** `release.yml` builds and tests the downloads and only drafts it.
+6. **Memory and processor use** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
 
 Known limit for now: a command that detaches itself completely survives Stop (finding 17).

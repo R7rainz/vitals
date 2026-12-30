@@ -1,5 +1,5 @@
-/// How the message box looks: one quiet ground with what waits, the text with its caret, and a line about the agent. The
-/// list of commands opens on top of it. Only draws.
+/// How the message line looks: a band as wide as the window with the text and its caret, and over it what waits. The list of
+/// commands opens on top of it. Only draws.
 namespace vitals.tui
 
 /// Most lines of the text in sight, of messages that wait, and of commands.
@@ -18,57 +18,51 @@ priv fn App.unread(a: App) -> Vec<(str, str)> {
     out
 }
 
-/// Rows of the ground: what waits, the text and the line about the agent, with air between where there is room.
-priv fn App.ground_rows(a: App) -> u64 {
-    let (lines, _, _) = laid_out(a.box.shown().0, 0, a.text_width())
-    let waits = std.num.min<u64>(a.unread().len(), WAITING_ROWS)
-    let air: u64 = if !a.is_roomy() { 0 } else if waits > 0 { 4 } else { 3 }
-    1 + air + waits + std.num.min<u64>(lines.len(), a.most_rows())
-}
+/// Rows of the text.
+priv fn App.text_rows(a: App) -> u64 { std.num.min<u64>(laid_out(a.box.shown().0, 0, a.text_width()).0.len(), a.most_rows()) }
 
-/// The whole box with the blank row above it.
-pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.ground_rows() + if a.is_roomy() { 1 } else { 0 } } }
+priv fn App.unread_rows(a: App) -> u64 { std.num.min<u64>(a.unread().len(), WAITING_ROWS) }
+
+/// The whole box: the helpers, what waits, the text, and a blank row above and below.
+pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.unread_rows() + a.text_rows() + a.air() } }
+
+priv fn App.air(a: App) -> u64 { if a.is_roomy() { 2 } else { 0 } }
 
 /// A small window keeps some of the conversation in sight.
 priv fn App.most_rows(a: App) -> u64 { std.num.clamp<u64>(a.height / 5, 1, BOX_ROWS) }
 
 fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let on = a.is_writing()
-    let margin = a.margin()
-    let edge = std.text.repeat(" ", a.before())
-    let inner = width - a.before() - margin
+    let inner = width - a.before() - a.margin()
     if a.is_roomy() { a.line(mut v, t, width, false, []) }
-    v.col(width: wide(width), height: wide(a.ground_rows()), background: a.look.ground_of(.Panel, t)) { mut v =>
-        if a.is_roomy() { a.line(mut v, t, width, false, []) }
-        let unread = a.unread()
-        for i in 0..std.num.min<u64>(unread.len(), WAITING_ROWS) {
-            let (state, text) = unread[i].clone()
-            let more = if i + 1 == WAITING_ROWS && unread.len() > WAITING_ROWS { "  and ${unread.len() - WAITING_ROWS} more" } else { "" }
-            a.line(mut v, t, width, false, [Piece { text: "$edge$state: ", ink: .Soft }, Piece { text: first_words(text, std.u64.saturating_sub(inner, state.str_width() + more.str_width() + 2)), ink: .You }, Piece { text: more, ink: .Soft }])
-        }
-        if a.is_roomy() && !unread.is_empty() { a.line(mut v, t, width, false, []) }
-        let (text, caret) = a.box.shown()
-        let (lines, row, col) = laid_out(text, caret, inner)
-        let rows = std.num.min<u64>(lines.len(), a.most_rows())
-        let from = std.num.min<u64>(std.u64.saturating_sub(row + 1, rows), lines.len() - rows)
-        let ink = a.look.pen(if text.is_empty() || !on { .Soft } else { .Text }, t)
-        let shown = if text.is_empty() { a.invitation(inner) } else { std.text.join(lines[from..from + rows].to_vec(), "\n") }
-        v.row(width: wide(width), height: wide(rows)) { mut v =>
-            // Without colour a sign says that this is where letters go.
-            v.text(if on && t.depth is .Mono { ">" } else { "" }, width: wide(a.before()), height: wide(rows))
-            if on {
-                // What to write stands behind the caret until there is something.
-                let ghost = if rows == 1 { a.ghost() } else { "" }
-                let taken = if ghost.is_empty() { inner } else { std.num.min<u64>(shown.str_width() + 1, inner) }
-                v.input_box("box", shown, foreground: ink.foreground, background: a.look.ground_of(.Panel, t), width: wide(taken), height: wide(rows),
-                    cursor_col: col.to_u32(), cursor_row: (row - from).to_u32(), scroll_y: 0, multiline: rows > 1)
-                if taken < inner { a.line_on(mut v, t, inner - taken, .Panel, [Piece { text: ui.tokens.fit(ghost, inner - taken, .Right), ink: .Soft }]) }
-            } else { v.text(shown, foreground: ink.foreground, width: wide(inner), height: wide(rows)) }
-        }
-        if a.is_roomy() { a.line(mut v, t, width, false, []) }
-        a.draw_facts(mut v, t, width)
+    a.draw_helpers(mut v, t, width)
+    let unread = a.unread()
+    for i in 0..a.unread_rows() {
+        let (state, text) = unread[i].clone()
+        let more = if i + 1 == WAITING_ROWS && unread.len() > WAITING_ROWS { "  and ${unread.len() - WAITING_ROWS} more" } else { "" }
+        a.line(mut v, t, width, false, [Piece { text: "${a.edge()}$state: ", ink: .Soft }, Piece { text: first_words(text, std.u64.saturating_sub(inner, state.str_width() + more.str_width() + 2)), ink: .You }, Piece { text: more, ink: .Soft }])
+    }
+    let (text, caret) = a.box.shown()
+    let (lines, row, col) = laid_out(text, caret, inner)
+    let rows = std.num.min<u64>(lines.len(), a.most_rows())
+    let from = std.num.min<u64>(std.u64.saturating_sub(row + 1, rows), lines.len() - rows)
+    let ink = a.look.pen(if text.is_empty() || !on { .Soft } else { .Text }, t)
+    let shown = if text.is_empty() { a.invitation(inner) } else { std.text.join(lines[from..from + rows].to_vec(), "\n") }
+    v.row(width: wide(width), height: wide(rows), background: a.look.ground_of(.Panel, t)) { mut v =>
+        // The sign says that this is where letters go.
+        let sign = a.look.pen(.Live, t)
+        v.text(if on { "${std.text.repeat(" ", if a.has_times() { a.margin() } else { 0 })}${a.look.cursor}" } else { "" }, foreground: sign.foreground, width: wide(a.before()), height: wide(rows))
+        if on {
+            // What to write stands behind the caret until there is something.
+            let ghost = if rows == 1 { a.ghost() } else { "" }
+            let taken = if ghost.is_empty() { inner } else { std.num.min<u64>(shown.str_width() + 1, inner) }
+            v.input_box("box", shown, foreground: ink.foreground, background: a.look.ground_of(.Panel, t), width: wide(taken), height: wide(rows),
+                cursor_col: col.to_u32(), cursor_row: (row - from).to_u32(), scroll_y: 0, multiline: rows > 1)
+            if taken < inner { a.line_on(mut v, t, inner - taken, .Panel, [Piece { text: ui.tokens.fit(ghost, inner - taken, .Right), ink: .Soft }]) }
+        } else { v.text(shown, foreground: ink.foreground, width: wide(inner), height: wide(rows)) }
     }
     v.on_click(Msg.Click { on: .Box })
+    if a.is_roomy() { a.line(mut v, t, width, false, []) }
 }
 
 /// The list above the box, on its ground, over the conversation. A few rows are enough, because letters narrow it down.
@@ -110,7 +104,7 @@ fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if all.is_empty() { lines.push(([Piece { text: "${edge}Nothing here is called $typed", ink: .Soft }], .None)) }
     if top + few < all.len() { lines.push(([Piece { text: "$edge+${all.len() - top - few} more", ink: .Soft }], .None)) }
     let rows = lines.len()
-    v.overlay("offer", anchor: .Absolute, offset_x: a.story_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, 1 + a.ground_rows() + rows + air).to_i16(), width: wide(width), height: wide(rows + air), background: t.overlay, backdrop: false) { mut v =>
+    v.overlay("offer", anchor: .Absolute, offset_x: a.story_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, 1 + a.air() / 2 + a.text_rows() + rows + air).to_i16(), width: wide(width), height: wide(rows + air), background: t.overlay, backdrop: false) { mut v =>
         if air > 0 { a.line(mut v, t, width, false, []) }
         for (parts, target) in lines {
             a.line(mut v, t, width, target == .Some(at), parts)
@@ -132,49 +126,6 @@ priv fn at_a_word(text: str, width: u64) -> str {
 /// What stands in an empty box.
 priv fn App.invitation(a: App, width: u64) -> str {
     let asks = if a.find(a.cursor) is .Some(i) { a.agents[i].state == "needs_you" } else { false }
-    let text = if !a.is_writing() { "Press ${key_name(a.look.keys.write)} or Enter to write" } else if asks { "Your answer" } else if a.fresh { "What should be done in ${short_dir(a.dir_now(), a.user_home)}?" } else { "Message" }
+    let text = if !a.is_writing() { "Press ${key_name(a.look.keys.write)} or Enter to write" } else if a.needs_login() { "Press Enter to log in" } else if asks { "Your answer" } else if a.fresh { "What should be done in ${short_dir(a.dir_now(), a.user_home)}?" } else { "What next?" }
     ui.tokens.fit(text, width - 1, .Right)
-}
-
-/// Model and effort, how long it has worked, and at the right where and how much.
-priv fn App.draw_facts(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
-    let on = a.is_writing()
-    let ink: Ink = if on { .Text } else { .Soft }
-    // Which of the two modes this is, by word and by light.
-    let mode = if on { "" } else { "keys   " }
-    let (model, effort) = (model_name(a.model_now()), clean(a.effort_now(), false))
-    let parts: Vec<(Piece, Option<Target>)> = [
-        (Piece { text: "${std.text.repeat(" ", a.before())}$mode", ink: .Strong }, .None)
-        (Piece { text: "${if model.is_empty() { "default model" } else { model }}   ", ink }, .Some(Target.Model))
-        (Piece { text: "${if effort.is_empty() { "default effort" } else { effort }}   ", ink }, .Some(Target.Effort))
-    ]
-    let dir = a.dir_now()
-    let (used, branch) = ("", "")
-    if a.find(a.cursor) is .Some(i) {
-        let x = a.agents[i]
-        dir = x.dir.clone()
-        branch = x.branch.clone()
-        let tokens = x.tokens_in + x.tokens_out
-        if tokens > 0 { used = "   ${short(tokens)}" }
-        if x.state is "working" { parts.push((Piece { text: "${span(since(x.turn_started, a.now))}   ", ink: .Live }, .None)) }
-    }
-    if branch.is_empty() { branch = a.branches.get_cloned(dir) ?? "" }
-    let git = if branch.is_empty() { "" } else { " (${clean(branch, false)})" }
-    let taken: u64 = a.margin() + used.str_width()
-    for (p, _) in parts { taken += p.text.str_width() }
-    // Vitals keeps the Mac from sleeping while anyone works. The first to go where it is narrow.
-    if taken + git.str_width() + 8 <= width && a.settings.awake && a.agents.any({ x => x.state == "working" }) {
-        parts.push((Piece { text: "awake   ", ink: .Soft }, .None))
-        taken += 8
-    }
-    let room = std.u64.saturating_sub(width, taken)
-    // The end of a path says more than its start.
-    let place = if room < git.str_width() { "" } else if room < git.str_width() + 8 { git.trim() } else { "${ui.tokens.fit(short_dir(dir, a.user_home), room - git.str_width(), .Left)}$git" }
-    parts.push((Piece { text: "${pad_left(place, room)}$used", ink: .Soft }, .None))
-    v.row(width: wide(width), height: .fixed(1), clip: true) { mut v =>
-        for (p, target) in parts {
-            a.line(mut v, t, p.text.str_width(), false, [p.clone()])
-            if target is .Some(on) { v.on_click(Msg.Click { on: on.clone() }) }
-        }
-    }
 }
