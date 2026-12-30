@@ -29,6 +29,15 @@ pub fn install(dir: str, port: u64, other: str) -> str needs { std.sys.Process }
     ""
 }
 
+/// Which version lies in `dir` now, or nothing. An installer that arrived empty ends well too, so only this tells whether one came.
+pub fn version_in(dir: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("$dir/vitals")
+    std.sys.arg(mut cmd, "version")
+    cmd.timeout_ns = 10_000_000_000
+    let out = std.sys.Process.run(cmd) catch { _ => return "" }
+    (std.text.strip_prefix(out.stdout.trim(), "vitals ") ?? "").clone()
+}
+
 /// What install.sh said last, without its name before it and what it adds to each reason.
 fn last_line(text: str) -> str {
     let out = "The installer failed"

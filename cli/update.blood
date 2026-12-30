@@ -12,7 +12,15 @@ priv fn update(rest: str, port: u16) -> u8 needs { std.sys.Host } {
         let program = vitals.core.own_program()?
         let source = vitals.updates.source_of(program)
         if !source.is_empty() { return no("this one was built from source. Update it there: ${vitals.updates.from_source(source)}") }
-        if with_terminal(command_of(vitals.updates.words_to_install(std.path.parent(program) ?? "/", port.to_u64(), other)))? is .Code { code } && code == 0 { 0 } else { 1 }
+        let text = vitals.updates.newest_changelog(other)
+        if !vitals.updates.releases(text).is_empty() && vitals.updates.newer_than(VERSION, text).is_empty() {
+            say("Vitals $VERSION is the newest version.")
+            return 0
+        }
+        let dir = std.path.parent(program) ?? "/"
+        if !(with_terminal(command_of(vitals.updates.words_to_install(dir, port.to_u64(), other)))? is .Code { code: 0 }) { return 1 }
+        if vitals.updates.version_in(dir) == VERSION { return no("nothing new was installed. This is still Vitals $VERSION") }
+        0
     } catch { std.sys.IoError { kind, .. } => no("the update could not be started ($kind)") }
 }
 

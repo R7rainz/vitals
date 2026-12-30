@@ -93,9 +93,10 @@ Start `vitals`, type `/account` and press Enter twice, then press `n` and choose
 
 Vitals looks for a new version once a day while the app is open, and says so once: `Vitals 0.2.0 is out  /update`.
 
-`/update` shows what is new since your version. Enter and then `y` installs it. Only you can say yes, an agent cannot. While an agent
-works, Vitals waits until it is done, as long as the app stays open. Then the app opens again in the same chat, with what you had typed.
-If the download fails, your version goes on and Vitals says why. `/changelog` shows what changed in your version and before.
+`/update` shows what is new since your version. Enter and then `y` installs it. Vitals takes no yes from an agent. But an agent works with
+your rights, so this prevents an accident, not an agent that wants to get around it. While an agent works, Vitals waits until it is done,
+as long as the app stays open. Then the app opens again in the same chat, with what you had typed. If the download fails, your version
+goes on and Vitals says why. `/changelog` shows what changed in your version and before.
 
 In a terminal, `vitals update` does the same and `vitals update --check` only looks. There, Vitals is not restarted while an agent works:
 run `vitals restart` when it is done, then close the app and open it again.

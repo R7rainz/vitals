@@ -276,14 +276,36 @@ class Install(unittest.TestCase):
         self.see(self.app, "is out  /update", 15)
         self.ask_for_it()
         self.app.keys("y")
-        self.see(self.app, "was not installed: the download is damaged", 20)
+        self.see(self.app, f"was not installed: the download is damaged (its checksum does not match). {self.old} goes on.", 20)
         self.assertEqual(self.version(), self.old.encode())
         self.assertEqual(self.call("GET", "/api/updates")["now"], self.old)
 
+    def vitals(self, *words, **more):
+        r = subprocess.run([f"{self.bin}/vitals", *words, "--port", str(tui_test.PORT)], env={**os.environ, "HOME": self.home, "VITALS_HOME": f"{self.home}/data", **self.env, **more}, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_an_installer_that_arrives_empty_is_no_success(self):
+        with open(f"{self.home}/release/install.sh", "w"):
+            pass
+        code, said = self.vitals("update")
+        self.assertEqual(code, 1, said)
+        self.assertIn(f"nothing new was installed. This is still Vitals {self.old}", said)
+        self.app = tui_test.App(self.home, width=100, env=self.env)
+        self.see(self.app, "is out  /update", 15)
+        self.ask_for_it()
+        self.app.keys("y")
+        self.see(self.app, f"was not installed: nothing new arrived. {self.old} goes on.", 20)
+
+    def test_an_app_that_an_agent_started_installs_nothing(self):
+        self.app = tui_test.App(self.home, width=100, env={**self.env, "VITALS_AGENT": "1"})
+        self.see(self.app, "is out  /update", 15)
+        self.ask_for_it()
+        self.app.keys("y")
+        self.see(self.app, "was not installed: an agent started this app", 20)
+        self.assertEqual(self.version(), self.old.encode())
+
     def test_in_a_terminal(self):
-        def vitals(*words, **more):
-            r = subprocess.run([f"{self.bin}/vitals", *words, "--port", str(tui_test.PORT)], env={**os.environ, "HOME": self.home, "VITALS_HOME": f"{self.home}/data", **self.env, **more}, capture_output=True, text=True, timeout=60)
-            return r.returncode, r.stdout + r.stderr
+        vitals = self.vitals
         code, said = vitals("update", "--check")
         self.assertEqual(code, 3, said)
         self.assertIn("Thing between", said)
@@ -297,6 +319,8 @@ class Install(unittest.TestCase):
         self.assertEqual((code, self.version()), (0, NEW), said)
         code, said = vitals("update", "--check")
         self.assertEqual(code, 0, said)
+        code, said = vitals("update")
+        self.assertEqual((code, said), (0, f"Vitals {NEW.decode()} is the newest version.\n"))
         code, said = vitals("changelog")
         self.assertEqual(code, 0)
         self.assertIn("The first version", said)

@@ -69,7 +69,10 @@ test "only a yes installs, and it opens again afterwards" {
     let _ = app.on_key(terminal.KEY_ENTER, 0)
     let _ = app.on_key('y', 0)
     assert !picture_of(mut app, 100, 40).contains("was not installed")
-    let _ = app.on_msg(Msg.Answer { call: .Install, text: "" })
+    // An installer that arrived empty ends well too.
+    let _ = app.on_msg(Msg.Answer { call: .Install, text: "0.1.0" })
+    assert !app.leaving && picture_of(mut app, 100, 40).contains("Vitals 0.3.0 was not installed: nothing new arrived. 0.1.0 goes on.")
+    let _ = app.on_msg(Msg.Answer { call: .Install, text: "0.3.0" })
     assert app.leaving && app.reopen
 }
 

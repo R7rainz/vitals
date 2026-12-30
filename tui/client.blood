@@ -257,13 +257,16 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
     }
 }
 
-/// Puts the newest Vitals where this one is. The background part is started again by install.sh, when no agent works.
+/// Puts the newest Vitals where this one is, and answers which version lies there now. The background part is started again by install.sh,
+/// when no agent works.
 priv fn install_update(port: u64, vars: Vec<(str, str)>) -> str needs { std.sys.Process } fails { vitals.tools.DaemonError } {
+    if vars.any({ v => v.0 == vitals.updates.AGENT_MARK }) { fail vitals.tools.DaemonError { message: "an agent started this app. Open Vitals yourself to update it", status: 0 } }
     let program = vitals.core.own_program() catch { _ => fail vitals.tools.DaemonError { message: "it is not clear where this program lies", status: 0 } }
     let other = if vars.find({ v => v.0 == "VITALS_RELEASE_URL" }) is .Some(v) { v.1.clone() } else { "" }
-    let why = vitals.updates.install(std.path.parent(program) ?? "/", port, other)
+    let dir = std.path.parent(program) ?? "/"
+    let why = vitals.updates.install(dir, port, other)
     if !why.is_empty() { fail vitals.tools.DaemonError { message: why, status: 0 } }
-    ""
+    vitals.updates.version_in(dir)
 }
 
 /// What this computer has for a clipboard. Read once at the start, because the task that makes the calls cannot.

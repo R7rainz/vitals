@@ -1619,7 +1619,7 @@ exit 1
         done = update()
         self.assertEqual(done.returncode, 0, done.stderr)
         with open(f"{self.home}/asked") as f:
-            self.assertEqual(f.read().split("\n"), ["version", "restart --port 7717", ""])
+            self.assertEqual(f.read().split("\n"), ["version", "restart --port 7717", "version", ""])
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
     @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
