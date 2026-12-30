@@ -42,3 +42,32 @@ test "an update during the turn shows as what the agent is doing" {
     a.apply(Event { kind: "say", text: "\n  First I read the notes.\nThen more." })
     assert a.doing == "First I read the notes."
 }
+
+test "only a turn the person started is theirs, whatever came before it" {
+    // `waits` is what the chat waits for when the next turn begins.
+    for waits in ["need", "done", "stopped"] {
+        for before in ["you", "a2", "helpers", "reminder:m1", "automation:m2"] {
+            for who in ["you", "a2", "helpers", "reminder:m1", "automation:m2"] {
+                let a = Agent { id: "a", name: "A", dir: "/" }
+                a.apply(Event { kind: "user", why: before.clone() })
+                a.apply(Event { kind: waits.clone(), why: if waits == "stopped" { "cut_off" } else { "" } })
+                a.apply(Event { kind: "user", why: who.clone() })
+                assert a.asked_by == who
+            }
+        }
+    }
+}
+
+test "work for a lead stays work for that lead, whoever pushes it on" {
+    let h = Agent { id: "h", name: "H", dir: "/", parent: "a" }
+    h.apply(Event { kind: "user", why: "a" })
+    h.apply(Event { kind: "done" })
+    h.apply(Event { kind: "user", why: "reminder:m2" })
+    assert h.asked_by == "a" && h.unattended == 2
+    h.apply(Event { kind: "need", text: "Which colour?" })
+    h.apply(Event { kind: "user", why: "you" })
+    assert h.asked_by == "a" && h.unattended == 0
+    h.apply(Event { kind: "done" })
+    h.apply(Event { kind: "user", why: "you" })
+    assert h.asked_by == "you"
+}
