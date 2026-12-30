@@ -16,6 +16,7 @@ const FOLDED: u64 = 8
 pub fn lines_of(item: Item, who: str, look: Look, width: u64, now: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     if item.hidden { return out }
+    if item.gap { out.push(Line {}) }
     match item.kind {
         .Fold => if !item.text.is_empty() {
             let sign = if item.open { "▾ " } else { "▸ " }
@@ -24,7 +25,6 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64, now: u64) -> Vec<L
         .Step | .Think => step_lines(item, look, width, mut out)
         .Asked | .Wrote => {
             let title = if who == "helpers" { "Its helpers reported back" } else if item.kind is .Asked { "$who asked" } else { "$who wrote" }
-            out.push(Line {})
             out.push(Line { pieces: [Piece { text: title, ink: .Strong }, Piece { text: "  ${ago(item.ts, now)}", ink: .Soft }] })
             let body = formatted(item.text, width, 2)
             let all = body.len()
@@ -33,31 +33,23 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64, now: u64) -> Vec<L
             out.append_move(move body)
             if more { out.push(Line { indent: 2, pieces: [Piece { text: "▸ ${all - FOLDED} more lines", ink: .Soft }] }) }
         }
-        .Say | .Live => {
-            out.push(Line {})
-            out.append_move(formatted(item.text, width, 0))
-        }
+        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 2))
         .Question => {
-            out.push(Line {})
-            out.push(Line { pieces: [Piece { text: " ${look.needs_you} It asks you ", ink: .Need }] })
+            let open = item.state is .Running
+            out.push(Line { pieces: [Piece { text: "${look.needs_you} ${if open { "It asks you" } else { "It asked you" }}", ink: if open { .Mark } else { .Soft } }] })
             out.append_move(formatted(item.text, width, 2))
         }
-        .Told => wrap([Piece { text: item.text.clone() }], width, 2, 2, mut out)
         .Note | .Warning => {
             let sign = if item.output.is_empty() { "" } else if item.open { "▾ " } else { "▸ " }
-            wrap([Piece { text: "$sign${item.text}", ink: if item.kind is .Note { .Soft } else { .Bad } }], width, 2, 2, mut out)
+            wrap([Piece { text: "$sign${unmarked(item.text)}", ink: if item.kind is .Note { .Soft } else { .Bad } }], width, 2, 2, mut out)
             if item.open { plain(item.output, .Text, width, 6, mut out) }
         }
         .Ended | .Failed => {
             let bad = item.kind is .Failed
-            let text = if bad { "Failed: ${item.text}" } else { item.text.clone() }
-            let facts = Piece { text: if item.why.is_empty() { ago(item.ts, now) } else { "${ago(item.ts, now)}, ${item.why}" }, ink: .Soft }
-            let said = Piece { text, ink: if bad { .Bad } else { .Strong } }
-            out.push(Line {})
-            if said.text.str_width() + facts.text.str_width() + 2 <= width { wrap([said, Piece { text: "  " }, facts], width, 0, 2, mut out) } else {
-                wrap([said], width, 0, 2, mut out)
-                wrap([facts], width, 2, 2, mut out)
-            }
+            let said: Vec<Piece> = []
+            if bad { said.push(Piece { text: "Failed: ${unmarked(item.text)}", ink: .Bad }) } else if !item.text.is_empty() { said.push(Piece { text: item.text.clone() }) }
+            if !item.why.is_empty() { said.push(Piece { text: if said.is_empty() { item.why.clone() } else { "  ${item.why}" }, ink: .Soft }) }
+            wrap(said, width, 2, 2, mut out)
         }
     }
     out
@@ -81,7 +73,7 @@ priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
     let left = std.u64.saturating_sub(room, title.str_width() + 2)
     let reason = if left < 8 { "" } else { first_words(if thought { item.text } else { item.why }, left) }
     let gap = std.u64.saturating_sub(room, title.str_width() + (if reason.is_empty() { 0 } else { reason.str_width() + 2 }))
-    let pieces: Vec<Piece> = [Piece { text: "$sign ", ink }, Piece { text: title, ink: if thought { .Soft } else { .Text } }]
+    let pieces: Vec<Piece> = [Piece { text: "$sign ", ink }, Piece { text: title, ink: if item.state is .Running | .Failed { .Text } else { .Soft } }]
     if !reason.is_empty() { pieces.push(Piece { text: "  $reason", ink: .Soft }) }
     if !took.is_empty() {
         pieces.push(Piece { text: std.text.repeat(" ", gap) })
@@ -227,6 +219,9 @@ priv fn join_text(pieces: Vec<Piece>) -> str {
     for p in pieces { text.push(p.text) }
     text
 }
+
+/// One line of an agent's text without the marks of Markdown.
+pub fn unmarked(text: str) -> str { join_text(inline(text)) }
 
 /// Bold, code and links inside a line. A mark without its partner is ordinary text.
 priv fn inline(text: str) -> Vec<Piece> {

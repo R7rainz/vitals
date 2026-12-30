@@ -2,8 +2,8 @@
 /// and only what is on the screen.
 namespace vitals.tui
 
-/// Rows above the timeline: who, where, how much, and a line.
-pub const STORY_HEAD: u64 = 4
+/// Rows above the timeline: who and how it goes, and a line.
+pub const STORY_HEAD: u64 = 2
 
 /// Room for a time such as `12m` in the list.
 const TIME: u64 = 4
@@ -55,32 +55,40 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
     let i = a.find(r.story.id) ?? return
     let here = a.pane is .Story && column == a.focus
     let x = a.agents[i]
-    let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+    let (word, detail) = sentence(x, a.helpers_of(x.id), a.now)
+    // The timeline below says what it does, asks or stumbled over.
+    if x.state is "working" | "needs_you" | "failed" { detail = silence(x, a.now) }
     let time = time_of(x, a.now)
-    let name = a.name_of(x.id)
     // Side by side, a mark shows which one the keys work on.
     let lit = here && a.is_split()
-    let state = "${if lit { a.look.cursor } else { " " }}${a.sign_of(x)} $word "
-    let room = std.u64.saturating_sub(width, state.str_width() + time.str_width() + 3)
-    let title = ui.tokens.fit(name, room, .Right)
-    let rest = std.u64.saturating_sub(room, title.str_width() + 2)
+    let sign = "${if lit { a.look.cursor } else { " " }}${a.sign_of(x)}"
+    let room = std.u64.saturating_sub(width, sign.str_width() + word.str_width() + time.str_width() + 6)
+    let title = ui.tokens.fit(a.name_of(x.id), room, .Right)
+    let rest = std.u64.saturating_sub(room, title.str_width())
     a.line(mut v, t, width, lit, [
-        Piece { text: state, ink: ink_of(state_of(x)) }
+        Piece { text: sign, ink: ink_of(state_of(x)) }
         Piece { text: " $title", ink: if a.is_split() && !lit { .Text } else { .Strong } }
-        Piece { text: "  ${pad(doing, rest)} ", ink: .Soft }
+        Piece { text: "  $word", ink: ink_of(state_of(x)) }
+        Piece { text: " ${pad(detail, rest)} ", ink: .Soft }
         Piece { text: time, ink: .Soft }
     ])
-    let place = short_dir(x.dir, a.user_home)
-    if !x.branch.is_empty() { place = "$place, own copy on branch ${clean(x.branch, false)}" }
-    a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(place, width - 2, .Left)}", ink: .Soft }])
+    a.draw_place(mut v, t, r, width)
+    a.draw_items(mut v, t, r, width, column, here)
+}
+
+/// Where the agent works and what it used, for the menu. Empty without an agent.
+fn App.facts(a: App) -> str {
+    let i = a.find(a.cursor) ?? return ""
+    let x = a.agents[i]
     let facts = [plural(x.steps, "step"), "${short(x.tokens_in + x.tokens_out)} tokens"].to_vec()
     if x.failed_steps > 0 { facts.insert(1, "${x.failed_steps} failed") ?? () }
     if x.cost_micros > 0 { facts.push(money(x.cost_micros)) }
     if !x.model.is_empty() { facts.push(clean(x.model, false)) }
     if !x.account.is_empty() { facts.push("via ${clean(x.account, false)}") }
-    a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(std.text.join(facts, ", "), width - 2, .Right)}", ink: .Soft }])
-    a.draw_place(mut v, t, r, width)
-    a.draw_items(mut v, t, r, width, column, here)
+    if !x.branch.is_empty() { facts.push("own copy on branch ${clean(x.branch, false)}") }
+    let used = std.text.join(facts, ", ")
+    let room = std.u64.saturating_sub(a.width, used.str_width() + 4)
+    "${ui.tokens.fit(short_dir(x.dir, a.user_home), std.num.max<u64>(room, 12), .Left)}  $used"
 }
 
 /// The line under the head. Says when older or newer events are out of sight.

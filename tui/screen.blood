@@ -45,7 +45,7 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
 }
 
 pub fn App.body_rows(a: App) -> u64 {
-    let used = 2 + (if a.asking() is .Some(_) { 1 } else { 0 }) + (if a.trouble().is_empty() { 0 } else { 1 }) + (if a.cut_line().is_empty() { 0 } else { 1 })
+    let used = 2 + (if a.asks_unseen() is .Some(_) { 1 } else { 0 }) + (if a.trouble().is_empty() { 0 } else { 1 }) + (if a.cut_line().is_empty() { 0 } else { 1 })
     std.num.max<u64>(std.u64.saturating_sub(a.height, used), 1)
 }
 
@@ -74,7 +74,7 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
     }
     v.col(width: .Fill, height: .Fill, background: t.base) { mut v =>
         a.draw_top(mut v, t)
-        if a.asking() is .Some(id) { a.draw_asking(mut v, t, id) }
+        if a.asks_unseen() is .Some(id) { a.draw_asking(mut v, t, id) }
         let trouble = a.trouble()
         if !trouble.is_empty() { a.line(mut v, t, a.width, false, [Piece { text: " $trouble", ink: .Bad }]) }
         let cut = a.cut_line()
@@ -142,6 +142,15 @@ priv fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     a.line(mut v, t, a.width, false, parts)
 }
 
+/// The agent that asks, unless its timeline with the question is on the screen.
+priv fn App.asks_unseen(a: App) -> Option<str> {
+    let id = a.asking() ?? return .None
+    let beside = false
+    if a.is_split() { for i in 0..a.columns.len() { if a.id_in(i) == id { beside = true } } }
+    let seen = a.accounts is .None && (beside || a.reader.story.id == id && (a.pane is .Story || a.has_both()))
+    if seen { .None } else { .Some(id) }
+}
+
 /// The one loud line of the app.
 priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str) {
     let i = a.find(id) ?? return
@@ -149,7 +158,7 @@ priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str) {
     for x in a.agents { if x.state == "needs_you" && x.id != id { others += 1 } }
     let more = if others > 0 { "  (and $others more)" } else { "" }
     let key = "$more  press ${key_name(a.look.keys.answer)} to answer "
-    let text = " ${a.look.needs_you} ${a.name_of(id)} asks: ${first_words(clean(a.agents[i].doing, false), a.width)}"
+    let text = " ${a.look.needs_you} ${a.name_of(id)} asks: ${unmarked(first_words(clean(a.agents[i].doing, false), a.width))}"
     a.line(mut v, t, a.width, false, [Piece { text: "${pad(text, std.u64.saturating_sub(a.width, key.str_width()))}$key", ink: .Need }])
     v.on_click(Msg.Click { on: .Asking })
 }

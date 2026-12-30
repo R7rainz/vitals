@@ -1,9 +1,13 @@
 /// One agent's timeline: turns its events into items a person can follow, in order, without losing or doubling any.
-/// Steps in a row fold into the latest few. How an item looks is in lines.blood.
+/// What went as it should stays quiet: older steps fold, and files read in a row are one line. How an item looks is
+/// in lines.blood.
 namespace vitals.tui
 
-/// Latest steps of a block that stay visible.
+/// Latest lines of a block of steps that stay visible.
 const STEPS_SHOWN: u64 = 6
+/// `Item.tool` of the fold around files read in a row. The one around a whole block of steps has none.
+const READS: str = "reads"
+
 @derive(Copy, std.Eq, std.Show)
 pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Told, Warning, Ended, Failed, Fold }
 
@@ -16,7 +20,7 @@ pub struct Item {
     pub seq: u64 = 0
     pub ts: u64 = 0
     pub text: str = ""
-    /// Who asked, or the reason for a step, or what a turn used.
+    /// Who asked, or the reason for a step.
     pub why: str = ""
     pub tool: str = ""
     pub input: str = ""
@@ -27,8 +31,14 @@ pub struct Item {
     pub open: bool = false
     /// A list of changed files that can be taken back.
     pub can_undo: bool = false
-    /// An older step of a folded block.
+    /// Folded away, or a block of which nothing shows.
     pub hidden: bool = false
+    /// A step whose result shows by itself, such as a question. It only shows when it failed.
+    pub quiet: bool = false
+    /// The file a step reads.
+    pub file: str = ""
+    /// A blank line goes before it.
+    pub gap: bool = false
 }
 
 /// What `Story.take` did with an event.
@@ -50,8 +60,6 @@ pub struct Story {
     priv fold: Option<u64> = .None
     priv asked: u64 = 0
     priv tokens: u64 = 0
-    priv cost: u64 = 0
-    priv asks: bool = false
     /// The start of the answer being written was missed.
     priv cut: bool = true
 }
@@ -94,13 +102,16 @@ pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
 priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
     match e.kind {
         "limit" | "session" => {}
-        "tool" => s.add_step(Item { kind: .Step, seq: e.seq, ts: e.ts, text: clean(e.text, false), why: clean(e.why, false), tool: e.tool.clone(), input: clean(e.detail, true) })
+        "tool" => {
+            let name = std.text.ascii_lower_str(e.tool).replace("mcp__vitals__", "")
+            s.add_step(Item {
+                kind: .Step, seq: e.seq, ts: e.ts, text: clean(e.text, false), why: clean(e.why, false), tool: e.tool.clone(), input: clean(e.detail, true)
+                quiet: name == "ask_person", file: if name is "read" | "read_file" { file_in(e) } else { "" }
+            })
+        }
         "think" => s.add_step(Item { kind: .Think, seq: e.seq, ts: e.ts, text: clean(e.text, true), state: .Ok })
         "result" => s.end_step(e)
-        "usage" => {
-            s.tokens += e.tokens_in + e.tokens_out
-            s.cost += e.cost_micros
-        }
+        "usage" => s.tokens += e.tokens_in + e.tokens_out
         _ => s.add_block(e)
     }
 }
@@ -109,6 +120,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     s.end_live()
     let text = clean(e.text, true)
     if e.kind == "say" && text.trim().is_empty() { return }
+    // Which account starts is no news: the one that failed before it says so.
+    if e.kind == "status" && !e.account.is_empty() { return }
     s.fold = .None
     let kind: Kind = match e.kind {
         "user" => .Asked
@@ -125,13 +138,12 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     if kind is .Asked {
         s.asked = e.ts
         s.tokens = 0
-        s.cost = 0
-        s.asks = false
+        s.end_question()
     }
-    if kind is .Question { s.asks = true }
     if kind is .Ended | .Failed {
         why = s.end_turn(e.ts)
-        if e.kind == "done" { text = if s.asks { "Waits for your answer" } else if text.is_empty() { "Finished" } else { text } }
+        // What it took says that it ended.
+        if e.kind == "done" && (text.is_empty() || text == "Finished") { text = if why.is_empty() { "Finished" } else { "" } }
     }
     // The changed files, or what the check printed.
     let output = match e.kind {
@@ -149,11 +161,29 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
         if s.items[i].kind is .Step && s.items[i].state is .Running { s.items[i].state = .Unknown }
     }
     let facts: Vec<str> = []
-    if s.asked > 0 { facts.push("took ${span(since(s.asked, ts))}") }
+    if s.asked > 0 { facts.push(span(since(s.asked, ts))) }
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
-    if s.cost > 0 { facts.push(money(s.cost)) }
     s.asked = 0
     std.text.join(facts, ", ")
+}
+
+/// A question is open until somebody writes to the agent.
+priv fn Story.end_question(mut s: Story) {
+    loop (i: u64 = s.items.len()) {
+        if i == 0 || s.items[i - 1].kind is .Asked { return }
+        if s.items[i - 1].kind is .Question {
+            s.items[i - 1].state = .Ok
+            s.touch(i - 1)
+        }
+        continue(i - 1)
+    }
+}
+
+/// The path a step reads. Without a whole input it is the name in its sentence.
+priv fn file_in(e: vitals.core.Event) -> str {
+    let named = e.text.replace("Reading ", "")
+    let v = std.json.Value.parse(e.detail) ?? return named
+    (v.get("file_path") ?? return named).as_str() ?? named
 }
 
 /// Where the current turn starts.
@@ -173,29 +203,98 @@ priv fn Story.add_step(mut s: Story, move step: Item) {
         s.fold = .Some(at)
         at
     }
+    let last = s.items[s.items.len() - 1]
+    if !step.file.is_empty() && last.file.is_empty() { s.push(Item { kind: .Fold, seq: step.seq, ts: step.ts, tool: READS }) }
     s.push(move step)
     s.fold_steps(fold)
 }
 
-/// Hides all but the latest steps of the block that starts at `fold`, unless the person unfolded it or reads one.
+/// The fold of the block around item `at`.
+priv fn Story.block_of(s: Story, at: u64) -> u64 {
+    loop (i: u64 = at) {
+        if i == 0 || s.items[i].kind is .Fold && s.items[i].tool.is_empty() { break i }
+        continue(i - 1)
+    }
+}
+
+/// Hides all but the latest lines of the block that starts at `fold`, unless the person unfolded it or reads one.
 priv fn Story.fold_steps(mut s: Story, fold: u64) {
     let end = fold + 1
-    while end < s.items.len() && s.items[end].kind is .Step | .Think { end += 1 }
-    let shown = s.items[fold].open
+    while end < s.items.len() && (s.items[end].kind is .Step | .Think || s.items[end].tool == READS) { end += 1 }
+    let all = s.items[fold].open
+    // What would show if nothing was too old. The rest goes with the line that stands for it.
+    let shows: Vec<bool> = []
+    let lines: u64 = 0
+    let run_open = true
     for i in fold + 1..end {
-        let hide = !shown && i + STEPS_SHOWN < end && !s.items[i].open
-        if s.items[i].hidden != hide {
-            s.items[i].hidden = hide
-            s.touch(i)
+        if s.items[i].kind is .Fold {
+            s.count_reads(i, end)
+            run_open = s.items[i].open || s.items[i].text.is_empty()
+            shows.push(!s.items[i].text.is_empty())
+        } else {
+            let x = s.items[i]
+            shows.push(if x.quiet { x.state is .Failed } else { x.file.is_empty() || run_open || !(x.state is .Ok) || x.open })
         }
+        if shows[shows.len() - 1] { lines += 1 }
     }
-    let older = std.u64.saturating_sub(end - fold - 1, STEPS_SHOWN)
-    let failed: u64 = 0
-    for i in fold + 1..fold + 1 + older { if s.items[i].state is .Failed { failed += 1 } }
-    s.items[fold].text = if older == 0 { "" } else if shown { "Show only the latest steps" } else {
+    let old = std.u64.saturating_sub(lines, STEPS_SHOWN)
+    let (older, failed): (u64, u64) = (0, 0)
+    // Whether the files read in a row were unfolded, or went with their line.
+    let (kept, gone) = (false, false)
+    for i in fold + 1..end {
+        let is_head = s.items[i].kind is .Fold
+        if is_head || s.items[i].file.is_empty() {
+            kept = is_head && s.items[i].open
+            gone = false
+        }
+        if !shows[i - fold - 1] {
+            if gone && !is_head { older += 1 }
+            s.hide(i, true)
+            continue
+        }
+        let is_old = old > 0 && !kept && !s.items[i].open
+        if old > 0 { old -= 1 }
+        if is_old {
+            if is_head { gone = true } else { older += 1 }
+            if s.items[i].state is .Failed { failed += 1 }
+        }
+        s.hide(i, is_old && !all)
+    }
+    s.items[fold].text = if older == 0 { "" } else if all { "Show only the latest steps" } else {
         "${plural(older, "earlier step")}${if failed > 0 { ", $failed failed" } else { "" }}"
     }
+    s.items[fold].hidden = lines == 0
     s.touch(fold)
+}
+
+/// Says how many files the run that starts at `at` read, once there are two results to put together.
+priv fn Story.count_reads(mut s: Story, at: u64, end: u64) {
+    let files: Set<str> = []
+    let (n, last): (u64, u64) = (0, at)
+    for i in at + 1..end {
+        if s.items[i].file.is_empty() { break }
+        if !(s.items[i].state is .Ok) { continue }
+        n += 1
+        last = i
+        files.insert(s.items[i].file.clone())
+    }
+    let text = if n < 2 { "" } else if files.len() > 1 { "Read ${files.len()} files" } else { "Read ${clean(file_name(s.items[last].file), false)} $n times" }
+    if s.items[at].text != text {
+        s.items[at].text = text
+        s.touch(at)
+    }
+}
+
+priv fn Story.hide(mut s: Story, at: u64, yes: bool) {
+    if s.items[at].hidden == yes { return }
+    s.items[at].hidden = yes
+    s.touch(at)
+}
+
+priv fn file_name(path: str) -> str {
+    let last = path.clone()
+    for part in path.split("/") { if !part.is_empty() { last = part.clone() } }
+    last
 }
 
 /// A result only names its tool, so it goes to the oldest step of this turn that still waits for one.
@@ -206,7 +305,7 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
             s.items[i].output = clean(e.detail, true)
             s.items[i].took = since(s.items[i].ts, e.ts)
             s.touch(i)
-            return
+            return s.fold_steps(s.block_of(i))
         }
     }
 }
@@ -234,6 +333,14 @@ priv fn Story.end_live(mut s: Story) {
 
 priv fn Story.push(mut s: Story, move item: Item) {
     s.touch(s.items.len())
+    // What a turn led to stands together: changed files, the check, and what it took.
+    let after_note = if s.items.is_empty() { false } else { s.items[s.items.len() - 1].kind is .Note | .Warning | .Told }
+    item.gap = match item.kind {
+        .Step | .Think => false
+        .Fold => item.tool.is_empty()
+        .Note | .Warning | .Told | .Ended => !after_note
+        _ => true
+    }
     s.items.push(move item)
 }
 
@@ -243,16 +350,17 @@ priv fn Story.touch(mut s: Story, at: u64) { s.changed = std.num.min<u64>(s.chan
 pub fn Story.toggle(mut s: Story, at: u64) {
     if at >= s.items.len() { return }
     s.items[at].open = !s.items[at].open
-    if s.items[at].kind is .Fold { s.fold_steps(at) }
+    if s.items[at].kind is .Fold { s.fold_steps(s.block_of(at)) }
     s.touch(at)
 }
 
-/// Unfolds the block around a hidden step.
+/// Unfolds what hides a step.
 pub fn Story.reveal(mut s: Story, at: u64) {
-    if at >= s.items.len() || !s.items[at].hidden { return }
+    if at >= s.items.len() { return }
     loop (i: u64 = at) {
-        if s.items[i].kind is .Fold { return s.toggle(i) }
-        if i == 0 { return }
+        if !s.items[at].hidden { return }
+        if s.items[i].kind is .Fold && !s.items[i].open && (s.items[i].tool.is_empty() || !s.items[at].file.is_empty()) { s.toggle(i) }
+        if i == 0 || s.items[i].kind is .Fold && s.items[i].tool.is_empty() { return }
         continue(i - 1)
     }
 }

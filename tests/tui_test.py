@@ -240,7 +240,7 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         id = self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})["id"]
-        self.see(app, "Changes not checked")
+        self.see(app, "1 file changed")
         app.keys("p")
         self.see(app, "Command that proves the work")
         app.keys("grep -q line work.txt", ENTER)
@@ -260,7 +260,7 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})
-        self.see(app, "Changes not checked")
+        self.see(app, "1 file changed")
         app.keys(ENTER)
         self.see(app, "1 file changed")
         app.keys("u", "n")
@@ -358,7 +358,7 @@ class Tui(unittest.TestCase):
         self.see(app, f"▌? Asks you {first}")
         app.keys("s", "y")
         end = time.time() + 5
-        while self.agent(ids[first])["state"] == "working" and time.time() < end:
+        while self.agent(ids[first])["state"] != "stopped" and time.time() < end:
             app.read(0.05)
         self.assertEqual(self.agent(ids[first])["state"], "stopped")
         self.assertNotEqual(self.agent(ids[other])["state"], "stopped")

@@ -50,8 +50,12 @@ test "a daemon of somebody else is never started or replaced" {
 
 test "the question is on the screen, and one key answers it" {
     let app = ready(80)
+    app.go("a")
     let text = picture(mut app, 80, false)
     assert text.contains("Agent b asks: Doing b") && text.contains("press a to answer")
+    // Where its own timeline shows the question, once is enough.
+    app.go("b")
+    assert !picture(mut app, 80, false).contains("press a to answer")
     press(mut app, "aYes")
     let _ = app.on_key(terminal.KEY_ENTER, 0)
     assert app.calls.contains(Call.Prompt { id: "b", text: "Yes" })
@@ -200,7 +204,7 @@ test "older news about an agent does not undo newer news" {
     let new = vitals.core.Agent { last_seq: 9, doing: "New", ..some_agent("a", "working") }
     let _ = app.on_msg(frame("agent", std.json.encode(new)))
     let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 8, doing: "Old", ..new.clone() })))
-    assert picture(mut app, 80, false).contains("New")
+    assert app.agents.any({ x => x.id == "a" && x.doing == "New" })
     let _ = app.on_msg(frame("gone", "a"))
     assert app.agents.len() == 2 && !app.cursor.is_empty()
 }
