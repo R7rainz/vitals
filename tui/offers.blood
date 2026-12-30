@@ -61,7 +61,7 @@ pub fn App.offered(a: App) -> Vec<Offer> {
 }
 
 /// Whether it does something without a word behind it.
-fn Command.runs_alone(c: Command) -> bool { c.takes is .Nothing | .Maybe | .Folder | .Part }
+fn Command.runs_alone(c: Command) -> bool { c.takes is .Nothing | .Maybe | .Folder | .Part || c.name == "helpers" }
 
 priv fn row_of(c: Command) -> Offer {
     let line = "/${c.name}"
@@ -216,7 +216,7 @@ priv fn App.offer_settings(a: App, line: str, typed: str) -> Vec<Offer> {
     let (now, start, word) = (vitals.config.value_of(a.settings, name), "$line$name ", typed[end + 1..].trim())
     let rows: Vec<Offer> = []
     if is_picked(name, now) {
-        let words: Vec<str> = match name { "model" => a.model_names(), "effort" => EFFORTS.clone(), "work" => ["closed", "open"], "panes" => ["auto", "ask", "off"], _ => ["true", "false"] }
+        let words: Vec<str> = match name { "model" => a.model_names(), "effort" => EFFORTS.clone(), "work" => ["closed", "open"], "team" => ["beside", "rows"], "panes" => ["off", "auto", "ask"], _ => ["true", "false"] }
         for w in words { rows.push(Offer { group: k.about.clone(), text: w.clone(), about: match w { "true" => "yes", "false" => "no", _ => "" }, run: .Line { text: "$start$w" }, fill: "$start$w", now: w == now }) }
     } else if !word.is_empty() { rows.push(Offer { group: k.about.clone(), text: word.clone(), about: if word == now { "as it is now" } else { "Enter saves it" }, run: .Line { text: "$start$word" }, fill: "$start$word", now: word == now }) }
     rows.push(Offer { group: k.about.clone(), text: USUAL.clone(), about: k.default.clone(), run: .Line { text: "$start$USUAL" }, fill: "$start$USUAL", now: now.is_empty() })
@@ -224,7 +224,7 @@ priv fn App.offer_settings(a: App, line: str, typed: str) -> Vec<Offer> {
 }
 
 /// Whether a setting is one of a few words.
-priv fn is_picked(name: str, value: str) -> bool { value is "true" | "false" || name is "model" | "effort" | "work" | "panes" }
+priv fn is_picked(name: str, value: str) -> bool { value is "true" | "false" || name is "model" | "effort" | "work" | "team" | "panes" }
 
 priv fn App.offer_messages(a: App, line: str, typed: str, changed: bool) -> Vec<Offer> {
     let s = a.reader.story
@@ -372,7 +372,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
     a.asked = ""
     a.offer_at = .None
     match o.run {
-        .Open { id } => {
+        .Open { id } => if !a.pick_helper(id) {
             a.go(id)
             a.write()
         }
