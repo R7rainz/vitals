@@ -39,6 +39,7 @@ New to Blood? So is everybody. `blood guide` explains the language, and any file
 1. Fork the repository, or make a branch if you have write access.
 2. Read [AGENTS.md](AGENTS.md) for the code rules and [docs/LESSONS.md](docs/LESSONS.md) for known traps. Both are short.
 3. Keep it to one change. Add a test for new logic, and update `docs/STATUS.md` when something starts or stops working.
+   When people who use Vitals will notice it, add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md), in their words.
    A new command, key or setting goes into `docs/GUIDE.md` too: `tests/site_test.py` names what is missing.
 4. Run the checks:
 

@@ -1,0 +1,26 @@
+namespace vitals.updates
+
+const TWO: str = "# Changelog\n\nWords before.\n\n## Unreleased\n\n- not yet\n\n## 0.10.0 (2027-02-01)\n\n### New\n\n- ten\n\n## 0.9.0 (2027-01-15)\n\n- nine\n\n## Notes\n\n- of nobody\n"
+
+test "a changelog is read as versions, without what is not released" {
+    let all = releases(TWO)
+    assert [r.version.clone() for r in all] == ["0.10.0", "0.9.0"]
+    assert all[0] == Release { version: "0.10.0", date: "2027-02-01", text: "### New\n\n- ten" }
+    assert all[1].text == "- nine"
+    assert releases("").is_empty() && releases("<html>\n## \n## 1.2\n## 1.2.3-beta (2027-01-01)\n## 1..3\n- x").is_empty()
+}
+
+test "versions are compared as numbers, and one that is none is never newer" {
+    assert is_newer("0.10.0", "0.9.0") && is_newer("1.0.0", "0.99.99") && is_newer("0.1.1", "0.1.0")
+    assert !is_newer("0.9.0", "0.10.0") && !is_newer("0.1.0", "0.1.0")
+    assert !is_newer("0.2.0-beta", "0.1.0") && !is_newer("9", "0.1.0") && !is_newer("0.2.0", "") && !is_newer("99999999999999999999.0.0", "0.1.0")
+}
+
+test "only what is newer than mine is offered, the newest first in any order of the file" {
+    assert [r.version.clone() for r in newer_than("0.8.0", TWO)] == ["0.10.0", "0.9.0"]
+    assert [r.version.clone() for r in newer_than("0.9.0", TWO)] == ["0.10.0"]
+    assert newer_than("0.10.0", TWO).is_empty() && newer_than("1.0.0", TWO).is_empty()
+    assert [r.version.clone() for r in newer_than("0.1.0", "## 0.2.0 (x)\n## 0.4.0 (x)\n## 0.3.0 (x)")] == ["0.4.0", "0.3.0", "0.2.0"]
+}
+
+test "the changelog in the program is one that it can read" { assert releases(HISTORY).len() > 0 && releases(HISTORY)[0].text.len() > 0 }
