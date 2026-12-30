@@ -75,12 +75,11 @@ Read this project and tell me in ten lines what it does. Change nothing.
 /team Add a dark mode. One of you builds it, one tests it, one reads it for mistakes.
 /plan Move the login to its own page
 /remind 20m check whether the build passed
-@Checkout page use the blue from the header
 ```
 
-`@Checkout page` writes to your agent of that name. `/` lists every command, `Ctrl+G` shows all your agents, and `Ctrl+O` every step
-one of them took. Colours, keys, the numbers at the top: change them with `/settings`, in a Lua file, or just tell an agent what you
-want. The **[guide](https://r7rainz.github.io/vitals/)** has the rest.
+`/` lists every command, and `Ctrl+O` shows every step an agent took. `Ctrl+G` shows all your agents, and there
+`@Checkout page use the blue from the header` writes to the one of that name. Colours, keys, the numbers at the top: change them with
+`/settings`, in a Lua file, or just tell an agent what you want. The **[guide](https://r7rainz.github.io/vitals/)** has the rest.
 
 ## How it works
 
