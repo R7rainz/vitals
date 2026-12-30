@@ -1461,7 +1461,7 @@ exit 1
         """A Git that needs three seconds stands for a big project or a slow disk."""
         folder = tempfile.mkdtemp(prefix="vitals-git-")
         with open(f"{folder}/git", "w") as f:
-            f.write(f"#!/bin/sh\ncase \" $* \" in *' add '*) touch {folder}/adding; sleep 3;; esac\nexec {shutil.which('git')} \"$@\"\n")
+            f.write(f"#!/bin/sh\ncase \" $* \" in *' --exec-path '*) echo {folder}; exit;; *' add '*) touch {folder}/adding; sleep 3;; esac\nexec {shutil.which('git')} \"$@\"\n")
         os.chmod(f"{folder}/git", 0o755)
         repo, _ = self.project()
         path = os.environ["PATH"]
