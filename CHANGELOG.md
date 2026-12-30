@@ -35,7 +35,7 @@ The first version, for Macs with Apple silicon and for Linux.
 
 ### Not proven yet
 
-- `plan` and `ask` with a real model. Both were tried with the real Claude Code and a model that follows a script.
+- `plan` and `ask` in long work, and with other models than Haiku. We tried each of them once, on small tasks.
 - Linux by hand. The tests pass there, but nobody has used it.
 - API keys with a real provider. They work with a made-up one.
 - Two real Claude Code logins, and a login made inside the app.
