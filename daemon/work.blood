@@ -69,6 +69,8 @@ pub fn work_loop(port: u64, user: str, only_yours: bool) needs { Schedule, Queue
                 next = next_job(id)
             }
             let .Some(job) = next else {
+                // A command may have asked after the engine ended, or before a turn that never began. See `may_go` for later ones.
+                Room.command_ended(id, "")
                 report_to_lead(id)
                 end_runs()
                 if vitals.core.Hub.find(id) is .Some(a) && a.paused { Schedule.look() }

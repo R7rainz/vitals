@@ -1717,8 +1717,14 @@ exit 1
         busy = [lead, helper("slow " * 40), helper("slow " * 40)]
         self.assertTrue(self.until(lambda: all(self.agent(id)["state"] == "working" for id in busy)))
         waits = helper("step")
-        for _ in range(2):  # the place is free again afterwards
-            self.wait(self.new("step"), "idle", seconds=5)
+        # However a turn there ends, the place is free again afterwards.
+        for prompt, ends in (("step", "idle"), ("step fail", "failed"), ("slow " * 40, "stopped"), ("step", "idle")):
+            id = self.new(prompt)
+            if ends == "stopped":
+                self.wait(id, "working", seconds=5)
+                self.call("POST", f"/api/agents/{id}/stop")
+            self.wait(id, ends, seconds=5)
+            self.assertTrue(self.until(lambda: self.call("DELETE", f"/api/agents/{id}")[0] == 200, seconds=5))
         self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"]), ("queued", "Waiting for a free slot"))
         # With that place taken too, the next message of the person waits as well, and goes before the helper.
         first, second = self.new("slow " * 40), self.new("slow " * 40)
@@ -1741,6 +1747,13 @@ exit 1
             return line.getresponse()
 
         self.assertEqual(ask(a, "a1", "another key").status, 403)
+        # One of an agent whose turn never begins does not keep the only place.
+        helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": a})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
+        self.assertEqual(ask(helper, "h1").read(), b"")
+        self.call("POST", f"/api/agents/{helper}/stop")
+        self.wait(helper, "stopped", seconds=5)
+        time.sleep(1)  # it is said at once, and its thread hears of it at its next look
         self.assertEqual((ask(a, "a1").read(), ask(a, "a1").read()), (b"", b""))
         self.assertEqual(ask(b, "b0", command="cd src && git status").read(), b"")  # done in a moment, so it never waits
         gone, waits = ask(b, "b1"), ask(b, "b2")
