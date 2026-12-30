@@ -159,3 +159,23 @@ test "only one step asks at a time, and a yes counts for that one alone" {
     a.apply(at(1000, 5, "stopped", "Stopped"))
     assert !a.is_running() && !a.takes(ask)
 }
+
+test "one that waits for the computer says so until it goes on, and only while it has a turn" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    let waits = Event { ok: false, ..at(1100, 2, "busy", "") }
+    assert !a.takes(waits)
+    a.apply(at(1000, 1, "user", "hi"))
+    assert a.takes(waits)
+    a.apply(waits)
+    assert a.held && a.state == "queued"
+    a.apply(at(1200, 3, "status", "Starting"))
+    a.apply(at(1300, 4, "tool", "Runs tests"))
+    a.apply(waits)
+    // What it wanted to do stays readable.
+    assert a.held && a.state == "working" && a.doing == "Runs tests"
+    a.apply(at(1400, 5, "busy", ""))
+    assert !a.held
+    a.apply(waits)
+    a.apply(at(1500, 6, "stopped", "Stopped"))
+    assert !a.held && !a.takes(waits)
+}

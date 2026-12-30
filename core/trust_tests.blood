@@ -1,0 +1,88 @@
+namespace vitals.core
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent_view(path) ?? "/")?
+    std.sys.write_text(path, text)?
+}
+
+test "a project's settings count only after a yes, and only as they were then" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.sys.Fs.resolve(tmp.path())?
+        let (dir, file) = ("$home/work/sub", "$home/work/sub/$OWN_SETTINGS")
+        put("$home/work/.git/HEAD", "")?
+        put("$dir/a", "")?
+        // Without settings there is nothing to ask, and still they are off: they could come during the turn.
+        let t = trust_of(home, dir)
+        assert !t.on && !t.open && t.project == "$home/work"
+        put(file, "one")?
+        t = trust_of(home, dir)
+        assert !t.on && t.open && !t.changed
+        set_trust(home, dir, true, t.seen)?
+        assert trust_of(home, dir).on && trust_of(home, "$home/work").on && !trust_of(home, home).on
+        put(file, "two")?
+        let two = trust_of(home, dir)
+        assert !two.on && two.open && two.changed
+        // A yes to what was there before is none to this.
+        set_trust(home, dir, true, t.seen)?
+        assert !trust_of(home, dir).on
+        set_trust(home, dir, true, two.seen)?
+        assert trust_of(home, dir).on
+        set_trust(home, dir, false, two.seen)?
+        let no = trust_of(home, dir)
+        assert !no.on && !no.open
+        put(file, "one")?
+        let again = trust_of(home, dir)
+        assert !again.on && again.open && !again.changed
+    }
+}
+
+test "what cannot be read is never trusted, neither the settings nor the list of answers" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.sys.Fs.resolve(tmp.path())?
+        put("$home/work/$OWN_SETTINGS/a", "")?
+        let t = trust_of(home, "$home/work")
+        assert t.open
+        set_trust(home, "$home/work", true, t.seen)?
+        assert !trust_of(home, "$home/work").on
+        set_trust(home, "$home/other", true, NO_SETTINGS)?
+        assert trust_of(home, "$home/other").on
+        put("$home/trust.json", "{\"$home/other\":{\"yes\":tru")?
+        assert !trust_of(home, "$home/other").on
+    }
+}
+
+test "a copy belongs to its original only when the original knows it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = std.sys.Fs.resolve(tmp.path())?
+        let record = "$base/main/.git/worktrees/copy"
+        put("$record/gitdir", "$base/copy/.git\n")?
+        put("$base/copy/.git", "gitdir: $record\n")?
+        put("$base/copy/sub/a", "")?
+        assert project_at("$base/copy/sub") == ("$base/copy", "$base/main")
+        // Strangers: one names the record of the copy, one a record of its own that looks as if it lay in the original.
+        put("$base/bad/.git", "gitdir: $record\n")?
+        put("$base/worse/record/gitdir", "$base/worse/.git\n")?
+        put("$base/worse/.git", "gitdir: $record/../../../../worse/record\n")?
+        for name in ["bad", "worse"] { assert project_at("$base/$name") == ("$base/$name", "$base/$name") }
+        // With relative names, as Git writes them when it is told to.
+        put("$base/main/.git/worktrees/near/gitdir", "../../../../near/.git\n")?
+        put("$base/near/.git", "gitdir: ../main/.git/worktrees/near\n")?
+        assert project_at("$base/near").1 == "$base/main"
+        // Of a bare repository. A folder of that name in a project is none.
+        for (store, original) in [("bare.git", "$base/bare.git"), ("main", "$base/of-main")] {
+            let copy = "$base/of-${store.replace(".git", "")}"
+            put("$base/$store/worktrees/x/gitdir", "$copy/.git\n")?
+            put("$copy/.git", "gitdir: $base/$store/worktrees/x\n")?
+            assert project_at(copy).1 == original
+        }
+        // A project inside a project is one of its own.
+        put("$base/main/inner/.git/HEAD", "")?
+        assert project_at("$base/main/inner").1 == "$base/main/inner"
+    }
+}

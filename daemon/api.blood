@@ -45,9 +45,12 @@ const R_LOGIN_NEW: u32 = 42
 const R_CLOSE: u32 = 43
 const R_UPDATES: u32 = 44
 const R_UPDATES_LOOK: u32 = 45
-const R_PLAN: u32 = 47
-const R_STEP: u32 = 48
-const R_STEP_ANSWER: u32 = 49
+const R_TRUST: u32 = 46
+const R_TRUST_SET: u32 = 47
+const R_ROOM: u32 = 48
+const R_PLAN: u32 = 49
+const R_STEP: u32 = 50
+const R_STEP_ANSWER: u32 = 51
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -68,6 +71,10 @@ pub struct Shown { pub apps: u64 }
 
 @derive(std.Json)
 struct NewCheck { command: str }
+
+/// `seen` is the fingerprint that came with the question.
+@derive(std.Json)
+struct NewTrust { trust: bool, seen: str }
 
 @derive(std.Json)
 struct Undo { seq: u64, sure: bool = false }
@@ -93,6 +100,7 @@ struct NewLine {
 fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Get, "/", R_PAGE)?
     b.add(.Get, "/hello/{nonce}", R_HELLO)?
+    b.add(.Post, "/room/{id}/{pass}", R_ROOM)?
     b.add(.Get, "/api/state", R_STATE)?
     b.add(.Get, "/api/stream", R_STREAM)?
     b.add(.Get, "/api/search", R_SEARCH)?
@@ -130,6 +138,8 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
     b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
     b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
+    b.add(.Get, "/api/agents/{id}/trust", R_TRUST)?
+    b.add(.Post, "/api/agents/{id}/trust", R_TRUST_SET)?
     b.add(.Post, "/api/agents/{id}/undo", R_UNDO)?
     b.add(.Post, "/api/agents/{id}/review", R_REVIEW)?
     b.add(.Post, "/api/agents/{id}/continue", R_CONTINUE)?
@@ -141,23 +151,30 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 
 /// `user` is the person's own folder.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchange
-    needs { Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Logins, Monitor, Room, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        // Vitals closes. To anybody new it is as if nothing ran here any more. A command is held, because it would start otherwise.
+        if Queue.is_closed() { return if meta.route_id == R_ROOM { .Pull { head: http.ResponseHead.ok() } } else { .Abort } }
         if guard(req, key, port) is .Some(refusal) { return .Reply(refusal) }
         if meta.route_id == R_HELLO { return .Reply(http.Response.text(200, vitals.core.proof_of(key, req.param(0) ?? "", port))) }
         if meta.route_id == R_STREAM {
             if !http.SseHub.subscribe(meta.conn_id, "all") { return .Reply(problem(503, "Too many open pages")) }
             return .Sse { head: http.ResponseHead.sse() }
         }
+        if meta.route_id == R_ROOM { return room_for(meta, req, key) }
         .Reply(answer(meta, req, slots, user))
     }
+
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut _out: std.bytes.Bytes) -> http.PullStep { if still_waits(meta.conn_id.raw()) { .Wait } else { .Done } }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { if meta.route_id == R_ROOM { Room.gave_up(meta.conn_id.raw()) } }
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str) -> http.Response
-    needs { Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Logins, Monitor, Room, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
         // No web page: a browser would send its key to other programs on this machine.
@@ -197,14 +214,19 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         }
         R_AUTOMATIONS | R_AUTOMATION_PUT | R_AUTOMATION_RUN | R_AUTOMATION_DELETE => automations(meta.route_id, req)
         R_CONFIG => http.Response.json(200, vitals.config.load(vitals.core.Hub.home()))
-        R_CONFIG_SET => change_config(req)
+        R_CONFIG_SET => {
+            let done = change_config(req)
+            // Off means now, also for those who wait. On comes with the next look.
+            if !vitals.config.load(vitals.core.Hub.home()).calm { Room.seen(.None, vitals.core.now_ms()) }
+            done
+        }
         R_CHECK_PROMPT => {
             let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
             http.Response.json(200, vitals.insight.check_prompt(ask.text))
         }
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
-        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
+        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
@@ -232,6 +254,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
                     current(agent.id)
                 }
                 R_CHECK | R_CHECK_SET => check(meta.route_id, req, agent)
+                R_TRUST | R_TRUST_SET => trust(meta.route_id, req, agent)
                 R_UNDO => undo(req, agent)
                 R_REVIEW => review(agent)
                 R_SHOW => http.Response.json(200, Shown { apps: http.SseHub.publish("all", http.SseFrame { event: "show", data: agent.id.clone() }) })
@@ -391,6 +414,24 @@ priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
         CopyError { message } => problem(422, message)
         http.Answered { .. } => problem(422, "The request is not in the expected form")
         std.sys.IoError { kind, .. } => problem(500, "The check could not be saved ($kind)")
+    }
+}
+
+/// Whether the project's own Claude settings count. Each answer is on record, because an agent on this machine could do this as well.
+priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.Response
+    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio }
+{
+    let home = vitals.core.Hub.home()
+    try {
+        if route == R_TRUST_SET {
+            let answer = req.json<NewTrust>()?
+            vitals.core.set_trust(home, agent.dir, answer.trust, answer.seen)?
+            tell(agent.id, "note", answered_trust(answer.trust, vitals.core.trust_of(home, agent.dir).on))
+        }
+        http.Response.json(200, vitals.core.trust_of(home, agent.dir))
+    } catch {
+        http.Answered { .. } => problem(422, "The request is not in the expected form")
+        std.sys.IoError { kind, .. } => problem(500, "The answer could not be saved ($kind)")
     }
 }
 

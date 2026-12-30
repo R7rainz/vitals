@@ -247,3 +247,11 @@ test "a step the person was asked about goes on in the same turn, and a no says 
     let _ = s.fill([vitals.core.Event { why: "step", detail: "{}", ..ev(4, "need", "Run that?") }, vitals.core.Event { call: "4", ok: false, ..ev(5, "answer", "use make") }])
     assert s.question() is .None && s.items.any({ i => i.kind is .Question && i.state is .Failed }) && s.items.any({ i => i.kind is .Note && i.text == "You said: use make" })
 }
+
+test "waiting for the computer is no line of the talk, and does not start the clock" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), vitals.core.Event { ok: false, ..ev(2, "busy", "") }])
+    assert shown(s) == "Asked: Go" && s.pulse is .Some(p) && s.items[p].began == 0
+    let _ = s.fill([ev(3, "status", "Starting")])
+    assert s.pulse is .Some(p) && s.items[p].began > 0
+}
