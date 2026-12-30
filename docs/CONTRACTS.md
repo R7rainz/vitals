@@ -139,12 +139,13 @@ A kind is a named way to work: which model, how much effort, which extra instruc
   Claude Code runs with `--permission-mode plan` and without its shell and editors. Our tools say `readOnlyHint` there, or it would refuse them.
 - In `ask` a step waits inside its own turn. `needs_you` with `asks_step` true means that, and `Agent.is_running` covers it. `is_asking` is a
   question whose answer starts the next turn. Our own tools ask in `tools/ask.blood`. Claude Code runs with `--permission-mode manual` and calls our
-  `allow_step`, and `ASK_ALWAYS` as its `--settings` makes it ask also for what the project allows. It switches the project's hooks off too, because Claude Code takes
-  the first answer, and a `PermissionRequest` hook is faster than a person. One question at a time, `Agent.takes`
-  decides. No answer, an error or a stop counts as a no.
+  `allow_step`. The project's own Claude settings never count there, also in a trusted project (`settings_count` in `engines/claude_run.blood`): what
+  they name could run beside the step or after a no. `ASK_ALWAYS` as its `--settings` is a second wall against that. One question at a time,
+  `Agent.takes` decides. No answer, an error or a stop counts as a no.
 - **A yes is for what the question shows, and for nothing else.** `step_question` in `daemon/step.blood` names all that a step does, and every field of
   its input that it does not know. Each command starts in the project, because the question cannot know where an earlier `cd` went.
-- What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache.
+- What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache. One change
+  of mode still costs that cache: into or out of `ask` in a trusted project, because the notes then come from the other side.
 
 ## Models and efforts
 
@@ -274,14 +275,16 @@ A look costs about 46 ms of processor time and one at the battery 11 ms more, me
 ## A project's own Claude settings
 
 `.claude/settings.json` in the folder of a chat can run commands and send a login to another address, and Claude Code does not ask about
-it when it is started by a program. So it counts only for a project that the person trusts. `trust_of` in `core/trust.blood` decides
-that, and nothing else does. The runner asks it before every start of Claude Code, whatever started the turn.
+it when it is started by a program. So it counts only for a project that the person trusts, and never in a turn in `ask`. `trust_of` in
+`core/trust.blood` decides about the trust, and nothing else does. The runner asks it before every start of Claude Code, whatever started
+the turn.
 
-- **Without trust Claude Code gets no settings files at all**, also when the project has none: it takes one that appears during a turn.
+- **Without trust, and always in `ask`, Claude Code gets no settings files at all**, also when the project has none: it takes one that
+  appears during a turn.
   Vitals then hands over the notes itself: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` and what they name with `@`, or
   `AGENTS.md` where a folder has no `CLAUDE.md`, from the highest folder down. Only plain files that really lie in the project are
   read, 100 KB in all. A `note` names what was left out. Rules for some files only and the notes of deeper folders are not handed over.
-- **With trust** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
+- **With trust, in `auto` and `plan`,** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
   tried is in docs/LESSONS.md.
 - The answers are in `<home>/trust.json`, by the real path of the project. A copy that `git worktree` made counts as its original, when the
   original knows that copy. A project inside a project is one of its own.

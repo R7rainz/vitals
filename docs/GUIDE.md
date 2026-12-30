@@ -282,10 +282,14 @@ in the background, or runs without the sandbox of Claude Code. And whatever else
 - **Every command starts in the project's folder.** A `cd` counts only inside its own command, so an earlier one cannot move a later one elsewhere.
 - **The settings that a company puts on your computer for Claude Code** (managed settings) count in every mode, also here. A hook in them could say yes
   in your place. Nobody has tried that yet.
-- **The hooks of a project do not run in `ask`**, also when you trust it, because a hook can say yes in your place. So a formatter that the
-  project starts after each change does not run there either. In `auto` and `plan` the hooks of a project you trust run by themselves.
-- **A project you trust still decides what a command means.** Its files say what `npm test` does, and its Claude Code settings can say where a program
-  such as `npm` is looked for (`PATH`). The question shows the command, not what is behind it.
+- **Nothing that the project's Claude Code settings name runs in `ask`**, also when you trust the project. A hook could say yes in your place, and
+  other settings there can start a program beside the command you saw. So a formatter that the project starts after each change does not run
+  either. In `auto` and `plan` these settings count once you trust the project, and its hooks run by themselves.
+- **You also miss what is useful in them**: the project's variables (`env`), its model and its style. The project's rules for single files and the
+  `CLAUDE.md` of deeper folders do not arrive by themselves.
+- **What the project forbids does not count either.** When its settings say that no agent may read `.env`, an agent in `ask` still can, and
+  reading does not ask you.
+- **The project's files still decide what a command means**, such as what `npm test` does. The question shows the command, not what is behind it.
 - **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.
 - **While it waits for your answer other agents go on.** It does not count as one of the agents at work, unless more questions are open than
   `slots` allows agents. Its turn is still running, so the Mac stays awake for it, and Ctrl+C stops it.
@@ -659,7 +663,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
-| `/trust` | Lets the project's own Claude settings and Git filters run. `/trust off` takes it back |
+| `/trust` | Lets the project's own Claude settings (not in `ask`) and Git filters run. `/trust off` takes it back |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
 
@@ -909,7 +913,8 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 
 - An agent works with your rights in your folders. Vitals is not a sandbox. Use one for code you do not trust.
 - A project can bring its own Claude settings, in `.claude/settings.json`. They can run commands on your computer, so they are off until you
-  say yes with `/trust`. A note in the chat tells you when a project has some. Until then its hooks and permissions do not count, and
+  say yes with `/trust`. In [`ask`](#auto-plan-or-ask) they stay off after that too. A note in the chat tells you when a project has some.
+  While they are off, its hooks and permissions do not count, and
   Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
 - Your own Claude Code settings, in `~/.claude/settings.json`, do not count in Vitals, in any mode: neither what they allow nor their hooks.
@@ -949,7 +954,7 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
 | "Port ... belongs to another program, or to a Vitals with other data" | Start with `vitals --port 7900` or another free number |
-| The hooks or permissions of a project do nothing | They wait for your yes: `/trust`, see [Safety](#safety) |
+| The hooks or permissions of a project do nothing | They wait for your yes: `/trust`, see [Safety](#safety). In `ask` they never count |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
 | Alt+Enter does not make a new line | Your terminal keeps that key. Type `\` at the end of the line, then Enter |
 | Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |

@@ -37,7 +37,7 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,
-  `--disable-slash-commands` and `--setting-sources`, which is `project` only for a project the person trusts.
+  `--disable-slash-commands` and `--setting-sources`, which is `project` only for a project the person trusts, and never in `ask`.
 - **With `-p` Claude Code never asks whether a folder is trusted, and it takes settings that appear while it works.** We passed
   `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
   `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
@@ -56,8 +56,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   first. `disableAllHooks` in `--settings` ends that, also for a project that sets it to false. `tests/real_trust.py` tries it.
 - **In Claude Code a `cd` moves the next command too**, so a question "Command: rm -r build" did not say where. `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`
   in the `env` of `--settings` starts each one in the project, and Claude Code tells the model so. Before a yes counts, list every field a tool can get.
-- **A project's `env` works like a hook.** `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_ENV_FILE` in its settings ran a script of the project with every
-  command that got a yes, though its hooks were off. An empty value in `--settings` wins. `PATH` still counts, and GUIDE says so.
+- **A project's `env` works like a hook, and so does more in its settings.** We emptied `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_ENV_FILE` in `ask`.
+  Then `apiKeyHelper` and `DYLD_INSERT_LIBRARIES` still ran something at a no, and `SHELL`, `ZDOTDIR` and `BASH_ENV` at a yes. Do not go on with
+  such a list: `ask` gets `--setting-sources ""`.
 - **Claude Code gives up on a tool of ours that says nothing for long**, so a question to the person would have failed by itself. A `timeout` for the
   server in `--mcp-config` replaces that limit. To try it, set `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` low: it looks only every half minute.
 - **Any program can play the model:** `ANTHROPIC_BASE_URL` on a small local server showed all of this without a login or tokens. Only the

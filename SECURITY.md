@@ -23,7 +23,8 @@ fixed in 0.1.0.
 - Text that tries to steer your terminal, in names, answers, commands, results, branches and skills, in the app and on the command line.
 - Projects that try to start something by themselves: with Claude settings, with Git settings, hooks and filters, and by saying that they
   belong to another project of yours. A project's Claude settings and Git filters count only after your
-  `/trust`, and Vitals never starts its Git hooks. An agent that uses Git itself can start them.
+  `/trust`. In `ask` nothing that its Claude settings name runs, also after that. Vitals never starts its Git hooks. An agent that uses Git
+  itself can start them.
 - Who may open the data folder and the files in it.
 
 **Only read, or covered by our usual tests:** which addresses the web tools may open, notifications, panes, undo and copies with links in
