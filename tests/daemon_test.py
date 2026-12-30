@@ -1,6 +1,8 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import hashlib, hmac, http.client, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+
+import computer
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,7 +40,7 @@ class Daemon(unittest.TestCase):
         self.proc.wait()
 
     def start(self, umask=-1):
-        env = {**os.environ, "VITALS_HOME": self.home}
+        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}
         with open(f"{self.home}/log", "a") as log:
             self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
         for _ in range(600):
@@ -1681,6 +1683,56 @@ exit 1
         with open(f"{self.home}/asked") as f:
             self.assertEqual(f.read().split("\n"), ["version", "restart --port 7717", "version", ""])
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
+
+    def test_your_message_gets_the_slot_of_a_turn_that_waits(self):
+        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer."""
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 3\n")
+        self.start()
+        computer.pretend(self.home, computer.BUSY)
+        lead, other = self.new("slow " * 40), self.new("slow " * 40)
+        self.assertTrue(self.until(lambda: self.agent(lead)["state"] == self.agent(other)["state"] == "working"))
+        helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
+        mine = self.new("step")
+        self.wait(mine, "idle", seconds=10)
+        self.assertEqual((self.agent(helper)["state"], self.agent(helper)["held"]), ("queued", True))
+        self.assertEqual(self.agent(lead)["state"], "working")
+        # A message for the one that waits lets it go on, although nothing has ended.
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
+        self.assertTrue(self.until(lambda: self.agent(helper)["turns"] == 2 and self.agent(helper)["state"] == "idle", seconds=10))
+        self.assertEqual((self.kinds(helper).count("user"), self.agent(lead)["state"]), (2, "working"))
+
+    def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
+        """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
+        computer.pretend(self.home, computer.BUSY)
+        a, b = self.new("slow " * 40), self.new("slow " * 40)
+        self.assertTrue(self.until(lambda: self.agent(a)["state"] == self.agent(b)["state"] == "working"))
+        time.sleep(2)  # the first turns start without a look at the computer, which follows at once
+
+        def ask(id, call, key=self.key, command="make"):
+            line = http.client.HTTPConnection("127.0.0.1", PORT, timeout=8)
+            line.request("POST", f"/room/{id}/{hmac.new(key.encode(), f'vitals room {id}'.encode(), 'sha256').hexdigest()}", json.dumps({"tool_name": "Bash", "tool_use_id": call, "tool_input": {"command": command}}))
+            return line.getresponse()
+
+        self.assertEqual(ask(a, "a1", "another key").status, 403)
+        self.assertEqual((ask(a, "a1").read(), ask(a, "a1").read()), (b"", b""))
+        self.assertEqual(ask(b, "b0", command="cd src && git status").read(), b"")  # done in a moment, so it never waits
+        gone, waits = ask(b, "b1"), ask(b, "b2")
+        self.assertEqual((gone.status, waits.status), (200, 200))
+        self.assertTrue(self.until(lambda: self.agent(b)["held"], seconds=3))
+        with self.assertRaises(TimeoutError):
+            waits.fp.raw._sock.settimeout(1)
+            waits.read()
+        # The first in the line goes away. Then the end of the other turn makes room for the second.
+        gone.close()
+        time.sleep(0.5)
+        waits = ask(b, "b2")
+        self.call("POST", f"/api/agents/{a}/stop")
+        self.assertEqual(waits.read(), b"")
+        self.assertFalse(self.agent(b)["held"])
+        self.assertEqual(ask(a, "late").read(), b"")  # its turn is over, so nothing could give a place back
 
     @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
     def test_the_mac_stays_awake_only_while_an_agent_works(self):

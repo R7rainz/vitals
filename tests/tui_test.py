@@ -2,6 +2,8 @@
 Usage: ./build.sh && python3 tests/tui_test.py"""
 import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
 
+import computer
+
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -62,7 +64,7 @@ class App:
             os.chdir("/tmp")
             as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
-                      {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+                      {"PATH": computer.pretend(home), "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
 
     def resize(self, height):
@@ -137,10 +139,15 @@ class Tui(unittest.TestCase):
         return [int(p) for p in out.split()]
 
     def kill_daemon(self):
-        for p in self.daemon():
-            os.kill(p, signal.SIGKILL)
+        """Also one that does not listen yet. It would meet the next test with the key of this one."""
         end = time.time() + 5
-        while self.daemon() and time.time() < end:
+        while pids := subprocess.run(["pgrep", "-f", f"serve --port {PORT}$"], capture_output=True, text=True).stdout.split():
+            self.assertLess(time.time(), end, "a Vitals of this test does not end")
+            for p in pids:
+                try:
+                    os.kill(int(p), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             time.sleep(0.05)
 
     def see(self, app, text, seconds=8):
