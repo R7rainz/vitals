@@ -394,8 +394,9 @@ Press Esc, then `w`, or write `/close`. The chat leaves the list with its helper
 search still find it. Open it, or write to it, and it is back.
 
 - `/close helpers` closes only the helpers of this chat that have finished.
-- An agent can close its own helpers once they have finished, and its chat then says how many. It cannot close one that failed, that asks
-  you something, that you wrote to, or that you have open.
+- An agent can close its own helpers once they have finished, and its chat then says how many. It cannot close one that failed or whose check
+  fails, that asks you something, that you have open, or that you ever used yourself: wrote to it, opened it, named it or undid its work.
+- A closed chat opens by itself when one of its helpers brings a result.
 
 ### Delete a chat, and bring it back
 

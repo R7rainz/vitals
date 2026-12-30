@@ -66,12 +66,14 @@ priv fn why_stays(h: vitals.core.Agent, by: str) -> str needs { Schedule, vitals
     if occupied(h) { return "${h.name} is working" }
     if h.cut_off { return "${h.name} was cut off and can go on" }
     if h.state == "failed" { return "${h.name} failed, and the person should see that" }
+    if h.proof == "not_proved" { return "The check of ${h.name} fails, and the person should see that" }
     if h.wakes > 0 { return "${h.name} has a reminder" }
     if Schedule.all().any({ x => x.agent == h.id }) { return "Something runs by itself in ${h.name}" }
-    let theirs = vitals.core.kept_events(home, h.id, std.u64.MAX, { e => if e.kind is "user" | "message" | "answer" && e.why == "you" { .Some(vitals.core.Event { kind: e.kind.clone() }) } else { .None } }) catch {
-        _ => return "The history of ${h.name} cannot be read"
-    }
-    if !theirs.is_empty() { return "The person wrote to ${h.name}" }
+    // They wrote to it, opened it, brought it back, gave it a name or took back what it did. All but the last say so in `why`.
+    let theirs = vitals.core.kept_events(home, h.id, std.u64.MAX, { e =>
+        if (e.why == "you" && e.kind != "closed") || (e.kind == "done" && e.text.starts_with(UNDONE)) { .Some(vitals.core.Event { kind: e.kind.clone() }) } else { .None }
+    }) catch { _ => return "The history of ${h.name} cannot be read" }
+    if h.asked_by == "you" || !theirs.is_empty() { return "The person has used ${h.name} themselves" }
     if vitals.core.is_shown(home, h.id) { return "The person has ${h.name} open" }
     ""
 }

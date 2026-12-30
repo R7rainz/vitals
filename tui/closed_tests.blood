@@ -61,6 +61,20 @@ test "work from elsewhere brings a closed chat back into the list" {
     assert app.agents.len() == 2 && app.closed.is_empty()
 }
 
+test "a chat on the screen that its lead closes opens itself again" {
+    // In a list that hides it, or when the person closed it in another window, it goes.
+    for (by, hidden, stays) in [("c", false, true), ("c", true, false), ("you", false, false)] {
+        let app = with_helpers([some_agent("h1", "idle")])
+        app.go("h1")
+        app.pane = .Story
+        if hidden { app.open_overview() }
+        app.calls.clear()
+        let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { parent: "c", closed: by.clone(), ..closed_one("h1") })))
+        assert app.find("h1") is .Some(_) == stays && app.closed.is_empty() == stays
+        assert app.calls.contains(Call.OpenAgain { id: "h1" }) == stays && (app.cursor == "h1") == stays
+    }
+}
+
 test "the name of a closed chat opens it, but not in a pane that opened by itself" {
     for (mark, there) in [("", true), ("auto Rex 1", false)] {
         let app = App { here: "/work", opening: true, start: .Named { word: "Agent c" }, beside: Beside { mark: mark.clone(), ready: true } }
