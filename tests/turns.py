@@ -20,7 +20,7 @@ class Agents(crowd_test.Agents):
     def give(self, id, step):
         self.number += 1
         file = f"{self.test.home}/work/{self.name_}-{self.number}"
-        work = f"touch {file}-began; for i in 1 2 3 4; do {crowd_test.sys.executable} {self.test.work} {self.test.second} & done; wait; " if step == "long" else ""
+        work = f"{self.test.first}touch {file}-began; for i in 1 2 3 4; do {crowd_test.sys.executable} {self.test.work} {self.test.second} & done; wait; " if step == "long" else ""
         self.asked[id] = (step, file, time.time())
         self.test.command(id, f"{work}touch {file}", "make test" if step == "long" else "git status", "" if id == self.ids[-1] else self.ids[-1])
 
@@ -51,6 +51,8 @@ def without(spans, began, ended):
 
 
 class Turns(crowd_test.Crowd):
+    first = ""  # what each long command does before its work
+
     def test_off_and_on_in_turns(self):
         app, ids, *_ = self.begin(21)
         by_hand = self.by_hand() * 20

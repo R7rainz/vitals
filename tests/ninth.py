@@ -53,6 +53,24 @@ class Ninth(unittest.TestCase):
         self.assertTrue(self.until(lambda: self.states() == ["working"] * 8), self.states())
         self.show("8 turns that all run, 20 s each, on a calm computer", [self.message()])
 
+    def test_d_the_second_message_waits_but_goes_first(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        self.eight = [self.new("slow " * (15 + 5 * i)) for i in range(8)]
+        self.assertTrue(self.until(lambda: self.states() == ["working"] * 8), self.states())
+        began = time.time()
+        first = self.new("slow " * 60)
+        time.sleep(2)
+        agents = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
+        time.sleep(0.5)
+        second = self.new("step")
+        time.sleep(1)
+        print("\nAfter 3.5 s:", ", ".join(f"{who} {self.agent(id)['state']}" for who, id in (("first", first), ("second", second), ("of an agent", agents))))
+        self.assertTrue(self.until(lambda: self.agent(second)["state"] == self.agent(agents)["state"] == "idle", seconds=120))
+        def step(id):
+            events = self.call("GET", f"/api/agents/{id}/events")[1]
+            return next(e["ts"] for e in events if e["kind"] == "tool") / 1000 - began
+        print(f"Starts after: second {step(second):.2f} s (sent after 2.5 s), of an agent {step(agents):.2f} s (sent after 2 s)", flush=True)
+
 
 if __name__ == "__main__":
     unittest.main(warnings="ignore")

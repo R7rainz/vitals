@@ -1,4 +1,4 @@
-# An experiment, not for `main`. It takes the program from the run of another branch, so nothing is built.
+# An experiment, not for `main`. It takes the programs from the runs of other branches, so nothing is built.
 name: crowd-measure
 on:
   push:
@@ -7,20 +7,21 @@ permissions:
   contents: read
   actions: read
 env:
-  RUN: 52761012744
+  OLD: 52764709380 # main, 9850d77
+  NEW: 52765211430 # idle-waits, bfb6516
 jobs:
-  turns:
+  duel:
     strategy:
       fail-fast: false
       matrix:
         target: [linux-x64, linux-arm64]
-        pace: [0, 1]
+        what: [builds, waits, small]
         include:
           - { target: linux-x64, runner: ubuntu-24.04 }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
-    name: turns, rests ${{ matrix.pace }} s (${{ matrix.target }})
+    name: ${{ matrix.what }} (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,9 +29,27 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vitals-${{ matrix.target }}
-          run-id: ${{ env.RUN }}
+          path: old
+          run-id: ${{ env.OLD }}
           github-token: ${{ github.token }}
-      - run: VITALS_RELEASE_URL="file://$PWD" VITALS_BIN_DIR="$PWD" sh install.sh
-      - run: python3 tests/turns.py Turns.test_off_and_on_in_turns
-        env:
-          PACE: ${{ matrix.pace }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vitals-${{ matrix.target }}
+          path: new
+          run-id: ${{ env.NEW }}
+          github-token: ${{ github.token }}
+      - run: |
+          for b in old new; do VITALS_RELEASE_URL="file://$PWD/$b" VITALS_BIN_DIR="$PWD/$b/bin" sh install.sh; done
+          sha256sum old/bin/* new/bin/*
+      - if: matrix.what == 'builds'
+        run: python3 tests/duel.py Duel.test_builds
+        env: { PACE: 1 }
+      - if: matrix.what == 'waits'
+        run: python3 tests/duel.py Duel.test_download Duel.test_disk
+        env: { PACE: 1, ROUNDS: 3 }
+      - if: matrix.what == 'small'
+        run: python3 tests/duel.py Duel.test_sleepers
+      - if: ${{ !cancelled() && matrix.what == 'small' }}
+        run: |
+          cp new/bin/* .
+          python3 tests/ninth.py
