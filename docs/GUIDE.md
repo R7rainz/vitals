@@ -29,7 +29,8 @@ The agent works in the folder you start in. Type what you want done and press En
 
 > The total on the invoice page is wrong when there is a discount. Fix it and show me that it works.
 
-The same command updates Vitals later. To build it yourself instead, see the [README](../README.md#start).
+`vitals update` installs the newest version later. It restarts Vitals when no agent works, and otherwise tells you to run
+`vitals restart` when they are done. To build it yourself instead, see the [README](../README.md#start).
 
 ## Talk to an agent
 
@@ -185,7 +186,7 @@ vitals.keys.next = "l"
 
 | Setting | What it does | Default |
 |---|---|---|
-| `slots` | How many agents work at once, 1 to 64. After a restart of Vitals | 8 |
+| `slots` | How many agents work at once, 1 to 64. After `vitals restart` | 8 |
 | `model`, `effort` | For new agents | the account's own |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
 | `hints` | The line of keys at the bottom | true |

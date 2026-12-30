@@ -11,6 +11,11 @@ pub fn home_dir() -> str needs { std.sys.Env } {
 /// The person's own folder, where other programs keep their things too.
 pub fn user_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/nowhere" }
 
+/// The file this program runs from, to start it again. Linux marks it as deleted once an update has put a new one in its place.
+pub fn own_program() -> str needs { std.sys.Process } fails { std.sys.IoError } { without_mark(std.sys.Process.self_path()?) }
+
+fn without_mark(path: str) -> str { (std.text.strip_suffix(path, " (deleted)") ?? path).clone() }
+
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
     let ns = std.sys.Clock.wall().ns
     if ns < 0 { 0 } else { (ns / 1_000_000).to_u64() }

@@ -14,7 +14,7 @@ priv fn show(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     let told = provide { http.DnsLookup, http.ClientFetch(local) } { try vitals.tools.post(at, "/api/agents/$agent/show", "{}") }
     if told is .Ok(text) && (std.json.decode<vitals.daemon.Shown>(text) ?? vitals.daemon.Shown { apps: 0 }).apps > 0 { return 0 }
-    let program = std.sys.Process.self_path() ?? return 1
+    let program = vitals.core.own_program() ?? return 1
     let script = "$home/open.command"
     try {
         std.sys.Fs.write_atomic(script, "#!/bin/sh\nVITALS_HOME=${shell_word(home)} exec ${shell_word(program)} resume $agent --port $port\n")?

@@ -16,7 +16,7 @@ priv fn login(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
         std.sys.Fs.make_dir_all(home)?
         let dir = if old is .Some(a) { a.config_dir.clone() } else { vitals.accounts.login_dir(home, name)? }
         say("Logging in \"$name\" with Claude Code. In the browser, choose the account that \"$name\" is to be.")
-        with_terminal(vitals.accounts.claude_command(["auth", "login"], dir, std.sys.Env.vars())) catch { std.sys.IoError { .. } => return no("Claude Code could not be started. Install it first: https://claude.com/claude-code") }
+        let _ = with_terminal(vitals.accounts.claude_command(["auth", "login"], dir, std.sys.Env.vars())) catch { std.sys.IoError { .. } => return no("Claude Code could not be started. Install it first: https://claude.com/claude-code") }
         let now = vitals.accounts.login_of(dir, std.sys.Env.vars())
         if !now.works { return no("$name is not logged in, so nothing was changed. Run this again when you are ready") }
         if old is .None {
@@ -78,7 +78,7 @@ priv fn save_account(home: str, port: u64, account: vitals.accounts.NewAccount) 
 }
 
 /// Runs `cmd` as if it had been typed instead of us.
-priv fn with_terminal(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn with_terminal(cmd: std.sys.Command) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
     let options = std.sys.SpawnOptions.piped()
     options.stdin = std.sys.StdinMode.Inherit
     options.stdout = std.sys.Stream.Inherit
@@ -86,7 +86,7 @@ priv fn with_terminal(cmd: std.sys.Command) needs { std.sys.Process } fails { st
     // In our group, or the terminal would stop it when it reads.
     options.own_group = false
     let child = std.sys.spawn_io(cmd, options)?
-    let _ = child.wait()?
+    child.wait()?
 }
 
 /// A closed pipe means nobody reads this any more.

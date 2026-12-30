@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the download for this computer into dist/: the program and bgrep in one archive, and its checksum.
-# It publishes nothing. To release, attach both files to a GitHub release, where install.sh looks for them.
+# It publishes nothing. .github/workflows/release.yml runs it for every kind of computer and drafts the release.
 set -eu
 cd "$(dirname "$0")"
 
@@ -8,6 +8,8 @@ cd "$(dirname "$0")"
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) target=macos-arm64 nobody="--no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname root --gname root" ;;
     Linux-aarch64) target=linux-arm64 nobody="--owner=0 --group=0 --numeric-owner" ;;
+    # For every such processor. Blood's own choice, x86-64-v3, does not run on those from before 2013 and on some small ones.
+    Linux-x86_64) target=linux-x64 nobody="--owner=0 --group=0 --numeric-owner"; export BLOOD_CPU=generic ;;
     *) echo "release: no build for this computer yet" >&2; exit 1 ;;
 esac
 name="vitals-$target.tar.gz"
