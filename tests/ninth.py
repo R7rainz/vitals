@@ -1,14 +1,13 @@
 """How long the person's message in a ninth chat waits while 8 turns have all 8 places. An experiment, not for `main`."""
 import os, statistics, subprocess, sys, time, unittest
 
-import computer
-from daemon_test import Daemon
+import computer, daemon_test
 
 CORES = os.cpu_count()
 
 
 class Ninth(unittest.TestCase):
-    setUp, start, call, new, agent, until, wait = (getattr(Daemon, name) for name in ("setUp", "start", "call", "new", "agent", "until", "wait"))
+    setUp, start, call, new, agent, until, wait = (getattr(daemon_test.Daemon, name) for name in ("setUp", "start", "call", "new", "agent", "until", "wait"))
 
     def tearDown(self):
         for p in getattr(self, "burners", []):
