@@ -75,11 +75,11 @@ struct Watched {
 
 /// Whether Claude Code is to be asked about `x` now, without a hint that somebody else logged in. `why` is empty when only the time has passed.
 fn is_due(mut x: Watched, why: Option<Cause>, now: u64) -> bool {
-    let rested = now >= x.at + TURNS_MS
+    let rested = vitals.core.has_passed(x.at, now, TURNS_MS)
     match why {
         .None => x.owed && rested
         .Some(.Shown) => false
-        .Some(.Listed) => now >= x.at + LIST_MS
+        .Some(.Listed) => vitals.core.has_passed(x.at, now, LIST_MS)
         .Some(.Changed(id)) => id == x.id
         .Some(.Turn(id)) => {
             if id == x.id && !rested { x.owed = true }
@@ -88,13 +88,18 @@ fn is_due(mut x: Watched, why: Option<Cause>, now: u64) -> bool {
     }
 }
 
+/// How long until the first question that a turn wants is due. 0 when none is wanted.
+fn rest_of(seen: Vec<Watched>, now: u64) -> u64 {
+    let wait: u64 = 0
+    for x in seen { if x.owed { wait = sooner(wait, if vitals.core.has_passed(x.at, now, TURNS_MS) { 1 } else { x.at + TURNS_MS - now }) } }
+    wait
+}
+
 /// `vars` is the environment of the daemon.
 pub fn address_loop(vars: Vec<(str, str)>) needs { Addresses, Schedule, http.SseHub, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let seen: Vec<Watched> = []
     loop {
-        let wait: u64 = 0
-        for x in seen { if x.owed { wait = sooner(wait, std.num.max<u64>(std.u64.saturating_sub(x.at + TURNS_MS, vitals.core.now_ms()), 1)) } }
-        let why: Option<Cause> = match Addresses.next(wait) {
+        let why: Option<Cause> = match Addresses.next(rest_of(seen, vitals.core.now_ms())) {
             .Ok(c) => .Some(c.clone())
             .Err(.Timeout) => .None
             .Err(.Closed) => return
@@ -151,9 +156,9 @@ priv fn ask_login(dir: str, vars: Vec<(str, str)>) -> vitals.accounts.Login need
     options.stdin = std.sys.StdinMode.Null
     options.stderr = std.sys.Stream.Null
     let child = std.sys.spawn_io(vitals.accounts.claude_command(["auth", "status"], dir, vars), options) catch { _ => return nothing }
-    let (said, end) = (std.bytes.Bytes.new(), vitals.core.now_ms() + ANSWER_MS)
+    let (said, began) = (std.bytes.Bytes.new(), vitals.core.now_ms())
     loop {
-        if Addresses.is_closed() || vitals.core.now_ms() >= end || said.len() > MAX_SAID {
+        if Addresses.is_closed() || vitals.core.has_passed(began, vitals.core.now_ms(), ANSWER_MS) || said.len() > MAX_SAID {
             child.abort()
             return nothing
         }

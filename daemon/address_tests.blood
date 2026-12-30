@@ -22,6 +22,14 @@ test "Claude Code is asked again only for a reason, and for turns at most once a
     assert !is_due(mut x, .None, 159_999) && is_due(mut x, .None, 160_000)
 }
 
+test "a clock that was set back keeps nobody from asking" {
+    let x = Watched { id: "main", dir: "", at: 9_000_000, owed: true }
+    assert is_due(mut x, .Some(.Listed), 5_000_000) && is_due(mut x, .Some(.Turn("main")), 5_000_000) && is_due(mut x, .None, 5_000_000)
+    assert rest_of([x.clone()], 5_000_000) == 1 && rest_of([x.clone()], 9_020_000) == 40_000 && rest_of([x.clone()], 9_070_000) == 1
+    x.owed = false
+    assert rest_of([x], 5_000_000) == 0
+}
+
 /// A Claude Code that answers with what is in `says`, and notes each question in `asked`.
 priv fn fake_claude(home: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     std.sys.Fs.write("$home/claude", std.bytes.of_str("#!/bin/sh\necho x >> $home/asked\n/bin/cat $home/says\n"))?
