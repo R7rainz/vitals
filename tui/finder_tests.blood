@@ -197,6 +197,10 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     let warning = "This change was recorded after a crash and may include your own edits, which would be taken back too."
     let _ = app.on_msg(.Unsure { call: first.clone(), why: warning.clone() })
     let text = picture(mut app, 80, false)
+    let many = ready(80)
+    let _ = many.on_msg(.Unsure { call: first.clone(), why: std.text.join(["changed  file$i" for i in 0..60], "\n") })
+    let long = picture(mut many, 80, false)
+    assert long.contains("y undo anyway") && long.contains("file0") && long.contains("more. Enter on the change")
     assert text.contains("recorded after a crash") && text.contains("taken back too.")
     press(mut app, "n")
     assert app.calls.len() == 1 && app.confirm is .None

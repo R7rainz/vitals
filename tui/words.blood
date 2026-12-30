@@ -111,6 +111,16 @@ pub fn short_dir(dir: str, home: str) -> str {
     clean(dir, false)
 }
 
+/// Git's list of files, with a word instead of its letter. Other lines stay as they are.
+pub fn with_file_words(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let word = if line.starts_with("M\t") { "changed  " } else if line.starts_with("A\t") { "new      " } else if line.starts_with("D\t") { "deleted  " } else { "" }
+        out.push(if word.is_empty() { line.clone() } else { "$word${line[2..]}" })
+    }
+    std.text.join(out, "\n")
+}
+
 /// How long the turn has taken, or how long ago the last one ended.
 pub fn time_of(a: vitals.core.Agent, now: u64) -> str {
     if a.is_busy() { span(since(a.turn_started, now)) } else { ago(if a.updated > 0 { a.updated } else { a.created }, now) }

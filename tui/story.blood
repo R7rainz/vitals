@@ -134,7 +134,11 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         if e.kind == "done" { text = if s.asks { "Waits for your answer" } else if text.is_empty() { "Finished" } else { text } }
     }
     // The changed files, or what the check printed.
-    let output = if e.kind is "changed" | "check" { clean(e.detail, true) } else { "" }
+    let output = match e.kind {
+        "changed" => clean(with_file_words(e.detail), true)
+        "check" => clean(e.detail, true)
+        _ => ""
+    }
     if e.kind == "copy" { text = "Works in its own copy of the project, on branch $text" }
     s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok })
 }
