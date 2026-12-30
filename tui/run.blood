@@ -64,7 +64,9 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         let waker = wake.waker()
         let view = load_view(at.home)
         let drafts = load_drafts(at.home)
-        let app = App { start, port: port.to_u64(), here, user_home, old_draft: drafts.get_cloned("") ?? "", drafts, list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
+        // The console of Linux without a desktop has no dots in its letters. No other terminal says so.
+        let look = Look { dots: (std.sys.Env.var("TERM") ?? "") != "linux" }
+        let app = App { look, start, port: port.to_u64(), here, user_home, old_draft: drafts.get_cloned("") ?? "", drafts, list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }

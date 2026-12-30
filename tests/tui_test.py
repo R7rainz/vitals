@@ -723,6 +723,13 @@ esac
         self.see(app, "Test answer")
         self.assertNotIn("\x1b]0;hacked", app.out)
 
+    def test_a_console_without_dots_gets_a_line(self):
+        app = self.open(env={"TERM": "linux"})
+        self.see(app, "No agents yet")
+        self.see(app, "Ready to work")  # the settings are there by then
+        self.assertIn("\u2581" * 20, app.screen())
+        self.assertNotIn("\u2824", app.screen())
+
     def test_the_caret_stays_in_the_text_field_while_commands_are_offered(self):
         app = self.open()
         self.see(app, "No agents yet")
