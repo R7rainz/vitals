@@ -674,8 +674,11 @@ if os.fork() == 0:
         lead = self.new("Lead", "step")
         self.see(app, "1 agent")
         self.chat(app, "Lead")
-        ids = [self.helper(lead, name) for name in ("One", "Two", "Three")]
-        self.until(lambda: app.read(0.1) is not None and len(self.ran()) == 2, 30)
+        ids = []
+        for name in ("One", "Two", "Three"):
+            ids.append(self.helper(lead, name))
+            # Whoever works first gets the first pane, and that is not always who was started first.
+            self.until(lambda: app.read(0.1) is not None and len(self.ran()) == min(len(ids), 2), 30)
         first, second = self.ran()
         self.assertEqual(first[:12], ["rex", "split", "-b", "block:me", "--split=right", "--ratio=60", "--focus=false", "--shell=none", "-c", os.path.realpath("/tmp"), "--", "/usr/bin/env"])
         self.assertIn(f"VITALS_HOME={os.path.realpath(self.home)}/data", first)
