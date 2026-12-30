@@ -55,13 +55,13 @@ pub fn publish_agent(id: str) needs { vitals.core.Hub, Notices, http.SseHub } {
 }
 
 /// `user` is the person's own folder. One thread's life: take a job, run it and any prompt that waited behind it, repeat.
-/// With `only_yours` it does nothing but what the person waits for.
-pub fn work_loop(port: u64, user: str, only_yours: bool) needs { Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    while (if only_yours { Queue.take_yours() } else { Queue.take() }) is .Some(first) {
+pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    while Queue.take() is .Some(first) {
         let id = first.agent.clone()
         // The turn it was to wait for may have ended with a question in the same moment.
         let holds = if vitals.core.Hub.find(id) is .Some(a) { first.late && (must_wait(a, first.from) || a.paused) } else { false }
         let next = if holds { next_job(id) } else { Option<Job>.Some(move first) }
+        let follows = false
         loop {
             // It was shown as a message while it waited. Now it starts a turn of its own.
             while next is .Some(waited) && waited.late && (try must_save(vitals.core.Event { kind: "user", agent: id.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone() })).is_err() {
@@ -76,8 +76,9 @@ pub fn work_loop(port: u64, user: str, only_yours: bool) needs { Schedule, Queue
                 if vitals.core.Hub.find(id) is .Some(a) && a.paused { Schedule.look() }
                 break
             }
-            // What follows may be the message of another agent, which has to wait for a slot like all others.
-            if only_yours && !Queue.is_yours(job) && Queue.give_back(job) { break }
+            // What follows may be the message of another agent. It does not get the place that is only for the person.
+            if follows && Queue.give_back(job) { break }
+            follows = true
             // Who wants their files back does not wait.
             let waited = if job.undo > 0 { Waited.Go } else { wait_for_turn(job) }
             if waited is .GaveWay { break }
@@ -91,6 +92,7 @@ pub fn work_loop(port: u64, user: str, only_yours: bool) needs { Schedule, Queue
             if vitals.core.Hub.find(job.agent) is .Some(a) && a.state == "stopped" { Queue.forget(job.agent) }
             next = next_job(id)
         }
+        Queue.free()
     }
 }
 

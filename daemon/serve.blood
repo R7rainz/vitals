@@ -123,9 +123,9 @@ priv fn agents_loop(port: u64, user: str, slots: u64, server: http.ServerHandle)
     needs { Room, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
     scope {
-        let workers = fork { let _ = std.tasks.for_n_bounded(slots, slots) { _ => work_loop(port, user, false) } }
-        // One more than the slots, so that a message of the person never waits for the turn of an agent they did not ask.
-        let yours = fork { work_loop(port, user, true) }
+        // One more than the slots, for a message of the person that finds none free. See `QueueState.next`.
+        Queue.limit(slots)
+        let workers = fork { let _ = std.tasks.for_n_bounded(slots + 1, slots + 1) { _ => work_loop(port, user) } }
         let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(port) } }
         let planner = fork { schedule_loop(user) }
         provide { std.sys.Signals.Live } {
@@ -142,7 +142,6 @@ priv fn agents_loop(port: u64, user: str, slots: u64, server: http.ServerHandle)
         Queue.close()
         for a in vitals.core.Hub.all() { if a.is_busy() || Queue.is_busy(a.id) { vitals.core.Hub.ask_stop(a.id) } }
         workers.join_ok()
-        yours.join_ok()
         commands.join_ok()
     }
     server.shutdown()

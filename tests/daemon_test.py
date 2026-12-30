@@ -1310,8 +1310,8 @@ out(type="result", is_error=False, result="Done")
         self.wait(id, "idle")
         seq = self.events(id, "changed")[0]["seq"]
         for how in (signal.SIGKILL, signal.SIGTERM):
-            others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
-            for o in others:  # every slot is taken, so the undo has to wait
+            others = [self.new("slow slow slow slow slow slow") for _ in range(9)]
+            for o in others:  # every slot is taken and the one place more too, so the undo has to wait
                 self.wait(o, "working")
             self.call("POST", f"/api/agents/{id}/undo", {"seq": seq})
             self.proc.send_signal(how)
@@ -1323,7 +1323,7 @@ out(type="result", is_error=False, result="Done")
 
     def test_work_that_waited_for_a_slot_goes_on_after_a_shutdown(self):
         for how in (signal.SIGKILL, signal.SIGTERM):
-            for o in [self.new("slow slow slow slow slow slow") for _ in range(8)]:
+            for o in [self.new("slow slow slow slow slow slow") for _ in range(9)]:  # one more than the slots, for the person
                 self.wait(o, "working")
             id = self.new("step")
             self.proc.send_signal(how)
