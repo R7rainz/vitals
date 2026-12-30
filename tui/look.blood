@@ -21,32 +21,33 @@ pub enum Ground { None, Lit, Panel, You, Code, Plus, Minus }
 /// The bars of a pulse, from the lowest.
 const BARS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
 
-/// Names of agents, from the terminal's palette. Red would look like a failure, and the plain blue is unreadable on black.
-const VOICES: [u8; 6] = [14, 10, 13, 6, 5, 2]
+/// Names of agents. Red would look like a failure, and pink like something that waits for the person.
+const VOICES: [u32; 6] = [0x5CE1F2, 0x2EE6A6, 0xB79BFF, 0x4C9DFF, 0x8FD9C4, 0xA9B8FF]
 
-/// The accents are the terminal's own palette, so they fit any theme. Blue and magenta are the bright ones, because
-/// the plain ones are unreadable on black in many terminals. Ground and greys are fixed to be readable together.
+/// The colours of a monitor on black, the same in every terminal, each readable on every ground here. docs/LOOK.md says what they mean.
 pub struct Look {
     pub ground: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x000000)
-    pub text: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xE7E5E4)
-    pub strong: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xF5F5F5)
-    pub soft: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x8F8A86)
+    pub text: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xD9DEDC)
+    pub strong: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFFFFFF)
+    pub soft: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x7F8A87)
     /// Ground of boxes, such as the one for messages, and of what the person said.
-    pub panel: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x111111)
-    pub you: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0E1A2B)
+    pub panel: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0C1110)
+    pub you: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0D1D33)
     /// Ground of text selected with the mouse.
     pub selected: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1F4068)
     /// Grounds of new and old lines, faint enough to read the accents on.
-    pub plus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0B1D12)
-    pub minus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x240F12)
+    pub plus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x06231A)
+    pub minus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x2A0E13)
     /// Ground of the line the cursor is on, and of fields.
-    pub line: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x262626)
-    pub live: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(2)
-    pub bad: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(9)
+    pub line: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1B2422)
+    pub live: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x2EE6A6)
+    pub bad: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFF5D6C)
     /// Ground of everything that needs the person: the one loud colour.
-    pub need: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(13)
-    pub mark: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(12)
-    pub hit: ui.tokens.PackedColor = ui.tokens.PackedColor.ansi(6)
+    pub need: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFF6FB5)
+    pub mark: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x4C9DFF)
+    pub hit: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x5CE1F2)
+    /// Commands that ran.
+    pub ran: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xB79BFF)
     /// Signs for each state. A state never shows by colour alone.
     pub working: str = "●"
     pub queued: str = "○"
@@ -179,14 +180,14 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
         .Bad => tui.Style { foreground: l.bad }
         .Mark => tui.Style { foreground: l.mark, bold: true }
         .Hit => tui.Style { foreground: l.hit, bold: true }
-        .You | .Search => tui.Style { foreground: l.mark }
+        .You => tui.Style { foreground: l.strong, bold: true }
+        .Read | .Search => tui.Style { foreground: l.mark }
         .Ask => tui.Style { foreground: l.need, bold: true }
-        .Code | .Read => tui.Style { foreground: l.hit }
+        .Code | .Team => tui.Style { foreground: l.hit }
         .Link => tui.Style { foreground: l.mark, underline: true }
         .Change => tui.Style { foreground: l.live }
-        .Run => tui.Style { foreground: l.need }
-        .Team => tui.Style { foreground: ui.tokens.PackedColor.ansi(VOICES[0]) }
-        .Voice { n } => tui.Style { foreground: ui.tokens.PackedColor.ansi(VOICES[if n == 0 { 0 } else { (n - 1) % (VOICES.len() - 1) + 1 }]), bold: true }
+        .Run => tui.Style { foreground: l.ran }
+        .Voice { n } => tui.Style { foreground: ui.tokens.PackedColor.hex(VOICES[if n == 0 { 0 } else { (n - 1) % (VOICES.len() - 1) + 1 }]), bold: true }
         .Need => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.need, bold: true }
     }
 }
@@ -214,7 +215,7 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
     let t = s.theme
     for (name, value) in [
         ("accent", t.accent.clone()), ("background", t.background.clone()), ("text", t.text.clone()), ("strong", t.strong.clone()), ("soft", t.soft.clone())
-        ("panel", t.panel.clone()), ("you", t.you.clone()), ("selected", t.selected.clone()), ("line", t.line.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone()), ("hit", t.hit.clone())
+        ("panel", t.panel.clone()), ("you", t.you.clone()), ("selected", t.selected.clone()), ("line", t.line.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone()), ("hit", t.hit.clone()), ("ran", t.ran.clone())
     ] {
         if value.is_empty() { continue }
         let c = colour_of(value) ?? {
@@ -234,7 +235,8 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
             "live" => l.live = c
             "bad" => l.bad = c
             "need" => l.need = c
-            _ => l.hit = c
+            "hit" => l.hit = c
+            _ => l.ran = c
         }
     }
     for (name, text) in s.keys.entries() {

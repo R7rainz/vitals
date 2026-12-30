@@ -18,7 +18,7 @@ fn App.draw_fresh(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
         if rows < tips.len() + 2 { return }
         for _ in 0..(rows - tips.len()) / 2 { a.line(mut v, t, width, false, []) }
-        for (key, does) in tips { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", a.margin())}${fill(key, 17)}", ink: .Mark }, Piece { text: does.clone(), ink: .Soft }]) }
+        for (key, does) in tips { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", a.before())}${fill(key, 17)}", ink: .Mark }, Piece { text: does.clone(), ink: .Soft }]) }
     }
     a.draw_box(mut v, t, width)
 }
@@ -86,7 +86,7 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
     let range = r.heights.visible_range(r.page, 0)
     let skip = range.offset_y - range.first_y
     let left = r.page
-    let margin = a.margin()
+    let (before_text, margin) = (a.before(), a.margin())
     let selection: Option<Selection> = if column == a.focus { a.selection() } else { .None }
     for i in range.first..range.end {
         let item = r.story.items[i]
@@ -110,19 +110,21 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
             let sign = if lit { a.look.cursor.clone() } else if t.depth is .Mono && l.ground is .You && !blank { ">" } else { " " }
             let pieces = light(l.pieces, r.search)
             if selection is .Some(s) && !l.mute && s.cells(i, n) is .Some((x, y)) { pieces = picked_out(pieces, std.u64.saturating_sub(x, l.indent), std.u64.saturating_sub(y, l.indent)) }
-            if column == a.focus && l.block > 0 && a.over == .Some((i, l.block)) && (n == 0 || lines[n - 1].block != l.block) { pieces = with_copy(pieces, std.u64.saturating_sub(width, 2 * margin + l.indent)) }
+            if column == a.focus && l.block > 0 && a.over == .Some((i, l.block)) && (n == 0 || lines[n - 1].block != l.block) { pieces = with_copy(pieces, std.u64.saturating_sub(width, before_text + margin + l.indent)) }
             let side: Ground = if l.ground is .Code | .Plus | .Minus && !lit { .None } else if lit || glows && !(l.ground is .None) { .Lit } else { l.ground }
             grounds.push(side)
             if l.ground is .Code | .Plus | .Minus && !lit {
                 // Only as wide as what it belongs to.
-                let from = margin + l.indent
+                let from = before_text + l.indent
                 v.row(width: wide(width - rail), height: .fixed(1)) { mut v =>
                     v.spacer(wide(from - 1), .fixed(1))
                     pieces.insert(0, Piece { text: " " }) ?? ()
-                    a.line_on(mut v, t, std.u64.saturating_sub(width, from - 1 + margin), l.ground, pieces)
+                    let room = std.u64.saturating_sub(width, from - 1 + margin)
+                    // A row of a table ends with the table, code and changes at the edge.
+                    a.line_on(mut v, t, if l.ground is .Code && l.block == 0 { std.num.min<u64>(join_text(pieces).str_width() + 1, room) } else { room }, l.ground, pieces)
                 }
             } else {
-                pieces.insert(0, Piece { text: "$sign${std.text.repeat(" ", margin - 1 + l.indent)}", ink: .Mark }) ?? ()
+                pieces.insert(0, Piece { text: "$sign${std.text.repeat(" ", before_text - 1 + l.indent)}", ink: .Mark }) ?? ()
                 a.line_on(mut v, t, width - rail, side, pieces)
             }
         }

@@ -8,11 +8,14 @@ test "colours from the settings are read, and others are named" {
     assert l.mark == ui.tokens.PackedColor.hex(0xFF0000) && l.ground == Look {}.ground
 }
 
-test "the accents are the terminal's own, and none is yellow" {
+test "the list of settings tells the colours as they are, and no accent looks like another" {
     let l = Look {}
-    for c in [l.live, l.bad, l.need, l.mark, l.hit] {
-        assert c.tag() == ui.tokens.PackedColor.ansi(0).tag()
-        assert c != ui.tokens.PackedColor.ansi(3) && c != ui.tokens.PackedColor.ansi(11)
+    let all = [l.live, l.bad, l.need, l.mark, l.hit, l.ran]
+    for i in 0..all.len() {
+        for j in 0..i { assert all[i] != all[j] }
+    }
+    for (name, c) in [("accent", l.mark), ("panel", l.panel), ("you", l.you), ("text", l.text), ("strong", l.strong), ("soft", l.soft), ("line", l.line), ("live", l.live), ("bad", l.bad), ("need", l.need), ("hit", l.hit), ("ran", l.ran)] {
+        assert vitals.config.knobs().any({ k => k.name == "theme.$name" && colour_of(k.default) == .Some(c) })
     }
 }
 

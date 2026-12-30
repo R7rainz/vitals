@@ -9,43 +9,98 @@ const AFTER_ERROR_S: u64 = 60
 /// Fuller than this, an account goes behind the others.
 const NEARLY_FULL: f64 = 0.97
 
-@derive(std.Json)
-pub struct Health {
-    pub id: str
-    /// Why it is down: `login`, `limit` or `error`. Empty when nothing is wrong.
-    pub down: str = ""
-    /// Unix seconds when it is worth trying again. 0 means only the person can fix it.
-    pub until: u64 = 0
-    /// Share of the limit used, 0 to 1, and when that window starts over.
+/// One limit of an account, under the name its provider gives it.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Window {
+    pub name: str
+    /// Share used, 0 to 1, and when it starts over, in Unix seconds.
     pub used: f64 = 0.0
     pub resets: u64 = 0
+    /// Counts only for `models`. Without any it belongs to models nobody has used here yet.
+    pub scoped: bool = false
+    pub models: Vec<str> = []
 }
 
 @derive(std.Json)
-priv struct DownDetail { reason: str = "error", until: u64 = 0 }
+pub struct Health {
+    pub id: str
+    /// Why it is down for every model: `login`, `limit` or `error`. Empty when nothing is wrong.
+    pub down: str = ""
+    /// Unix seconds when it is worth trying again. 0 means only the person can fix it.
+    pub until: u64 = 0
+    pub windows: Vec<Window> = []
+}
 
-@derive(std.Json, Copy)
-priv struct LimitDetail { used: f64 = 0.0, resets: u64 = 0 }
+@derive(std.Json)
+priv struct DownDetail { reason: str = "error", until: u64 = 0, window: str = "" }
 
-pub fn Health.is_down(h: Health, now: u64) -> bool { !h.down.is_empty() && (h.until == 0 || h.until > now) }
+@derive(std.Json)
+priv struct LimitDetail { used: f64 = 0.0, resets: u64 = 0, windows: Vec<Window> = [] }
 
-pub fn Health.is_nearly_full(h: Health, now: u64) -> bool { h.used > NEARLY_FULL && h.resets > now }
+/// Whether a window counts for `model`, which is empty when nobody knows it.
+fn Window.counts_for(w: Window, model: str) -> bool { !w.scoped || w.models.any({ m => is_same_model(m, model) }) }
+
+/// `opus` is any Opus. Two full names are the same model only when they are equal.
+priv fn is_same_model(a: str, b: str) -> bool {
+    let (x, y) = (without_size(a), without_size(b))
+    if x.is_empty() || y.is_empty() { return false }
+    x == y || (!x.contains("-") && y.contains(x)) || (!y.contains("-") && x.contains(y))
+}
+
+/// Without a mark such as `[1m]` at the end.
+priv fn without_size(model: str) -> str { model.split("[")[0].clone() }
+
+/// Whether it cannot answer with `model` now. An account that is out for one model still serves the others.
+pub fn Health.is_down(h: Health, now: u64, model: str) -> bool { h.free_at(now, model) is .Some(_) }
+
+/// When it can answer with `model` again, 0 when only the person can fix it. `.None` when it can now.
+pub fn Health.free_at(h: Health, now: u64, model: str) -> Option<u64> {
+    let last: Option<u64> = if !h.down.is_empty() && (h.until == 0 || h.until > now) { .Some(h.until) } else { .None }
+    if last == .Some(0) { return last }
+    for w in h.windows {
+        if w.scoped && w.used >= 1.0 && w.resets > now && w.counts_for(model) && w.resets > (last ?? 0) { last = .Some(w.resets) }
+    }
+    last
+}
+
+pub fn Health.is_nearly_full(h: Health, now: u64, model: str) -> bool { h.windows.any({ w => w.used > NEARLY_FULL && w.resets > now && w.counts_for(model) }) }
+
+/// The fullest window that counts for every model.
+pub fn Health.fullest(h: Health, now: u64) -> Window {
+    let out = Window { name: "" }
+    for w in h.windows { if !w.scoped && w.resets > now && w.used >= out.used { out = w.clone() } }
+    out
+}
 
 /// Learns from one event. `now` is Unix seconds. Other kinds of event change nothing.
 pub fn Health.apply(mut h: Health, e: vitals.core.Event, now: u64) {
     if e.kind == "account" {
         let d = std.json.decode<DownDetail>(e.detail) ?? DownDetail {}
+        for i in 0..h.windows.len() {
+            if d.reason != "limit" || !h.windows[i].scoped || h.windows[i].name != d.window { continue }
+            h.windows[i].resets = later(if d.until > now { d.until } else { h.windows[i].resets }, now, UNKNOWN_RESET_S)
+            h.windows[i].used = 1.0
+            return
+        }
+        // A full window says when, also when the refusal did not.
+        let full = h.fullest(now)
         h.down = d.reason.clone()
         h.until = match d.reason {
             "login" => 0
-            "limit" => later(d.until, now, UNKNOWN_RESET_S)
+            "limit" => later(if d.until <= now && full.used > NEARLY_FULL { full.resets } else { d.until }, now, UNKNOWN_RESET_S)
             _ => later(d.until, now, AFTER_ERROR_S)
         }
     }
     if e.kind == "limit" {
         let d = std.json.decode<LimitDetail>(e.detail) ?? return
-        h.used = d.used
-        h.resets = later(d.resets, now, UNKNOWN_RESET_S)
+        if d.windows.is_empty() { d.windows.push(Window { name: "limit", used: d.used, resets: d.resets }) }
+        for w in d.windows {
+            let next = Window { resets: later(w.resets, now, UNKNOWN_RESET_S), ..w.clone() }
+            // Which models use a limit is learned one request at a time.
+            if h.windows.find({ x => x.name == w.name }) is .Some(old) { for m in old.models { if !next.models.contains(m) { next.models.push(m.clone()) } } }
+            h.windows = h.windows.filter { x => x.name != w.name }
+            h.windows.push(next)
+        }
     }
 }
 
@@ -56,14 +111,17 @@ priv fn health_of(all: Vec<Health>, id: str) -> Health {
     all.find({ h => h.id == id }) ?? Health { id: id.clone() }
 }
 
-/// Ids to try, best first: the person's order, with nearly full accounts moved behind the rest.
-pub fn ready_order(accounts: Vec<Account>, health: Vec<Health>, now: u64) -> Vec<str> {
+/// Ids to try for `model`, best first: the person's order, with nearly full accounts moved behind the rest. `current` is the
+/// one that knows the conversation. It goes first within its half, because only there the conversation is cached.
+pub fn ready_order(accounts: Vec<Account>, health: Vec<Health>, now: u64, model: str, current: str) -> Vec<str> {
     let first: Vec<str> = []
     let last: Vec<str> = []
-    for a in accounts {
-        let h = health_of(health, a.id)
-        if !a.enabled || h.is_down(now) { continue }
-        if h.is_nearly_full(now) { last.push(a.id.clone()) } else { first.push(a.id.clone()) }
+    for own in [true, false] {
+        for a in accounts {
+            let h = health_of(health, a.id)
+            if (a.id == current) != own || !a.enabled || h.is_down(now, model) { continue }
+            if h.is_nearly_full(now, model) { last.push(a.id.clone()) } else { first.push(a.id.clone()) }
+        }
     }
     first.append_move(move last)
     first

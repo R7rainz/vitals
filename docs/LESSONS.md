@@ -46,6 +46,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   8,831 tokens with our own tools included (Opus 5.6, 2026-12-30). A plain `claude` with many connectors took 42,472. The
   removed ones hid helpers from the person, or set wake-ups that never come because our turns end.
 - **With both, two prompts that took 9.6 s took 4.8 s** (one run each, Haiku 5.5, 2026-12-29).
+- **Claude Code keeps the login of each config folder apart.** The usual one is `Claude Code-credentials` in the keychain, one of
+  its own folder `Claude Code-credentials-` and 8 letters (2.1.358). `claude auth status` in an empty folder says `loggedIn: false`.
+  `ANTHROPIC_API_KEY` in the environment wins over all of them, so an account with a folder of its own does not get it.
+- **`--resume` finds a conversation by its file** `projects/<folder>/<id>.jsonl`, also when it was copied from another config folder.
+  Without it the turn ends with `No conversation found` in `errors`, and `result` is missing.
 
 ## Prompts for models
 

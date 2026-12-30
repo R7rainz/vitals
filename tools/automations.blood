@@ -65,9 +65,7 @@ priv fn remind_me(input: str, caller: Caller) -> str needs { http.Client, std.sy
     let made = save_wish(caller, vitals.automations.Ask {
         name: .Some("Reminder"), when: .Some(want.when), prompt: .Some(want.text), agent: .Some(caller.agent.clone()), by: caller.agent.clone(),
     })?
-    let (now, at) = (vitals.automations.clock_text(vitals.core.now_ms()), vitals.automations.clock_text(made.next))
-    // The day only when it is another one.
-    if now.len() == 16 && at.len() == 16 && now[0..10] == at[0..10] { "Set for ${at[11..16]}" } else { "Set for $at" }
+    "Set for ${vitals.core.time_text(made.next, vitals.core.now_ms())}"
 }
 
 priv fn save_plan(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
@@ -106,7 +104,7 @@ priv fn list_plans(caller: Caller) -> str needs { http.Client, std.sys.Random, s
     if all.is_empty() { return "There are none" }
     let lines: Vec<str> = []
     for a in all {
-        let state = if a.going { "running" } else if a.enabled { "next ${vitals.automations.clock_text(a.next)}" } else { "off" }
+        let state = if a.going { "running" } else if a.enabled { "next ${vitals.core.clock_text(a.next)}" } else { "off" }
         let note = if a.note.is_empty() { "" } else { ". ${a.note}" }
         lines.push("${a.id} ${a.name}${if a.is_reminder() { " of ${a.agent}" } else { "" }}: ${a.when}, $state$note")
     }

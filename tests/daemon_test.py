@@ -107,6 +107,63 @@ class Daemon(unittest.TestCase):
         self.assertEqual(len(self.call("DELETE", "/api/accounts/key1")[1]), 2)
         self.assertEqual(self.call("POST", "/api/accounts", {"id": "../x", "kind": "api"})[0], 422)
 
+    def logins(self):
+        """A Claude Code whose logins are files: what is in `<folder>/who` is logged in there. `auth login` takes the next line of `next`."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write(f"""#!/bin/sh
+d="${{CLAUDE_CONFIG_DIR:-{self.home}/usual}}"
+mkdir -p "$d"
+case "$1 $2" in
+"auth login") echo "Open this address"; read answer; echo "typed $answer"; if [ -s {self.home}/next ]; then head -1 {self.home}/next > "$d/who"; sed -i.old 1d {self.home}/next; fi;;
+"auth status") if [ -s "$d/who" ]; then echo "{{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$d/who")\\",\\"orgId\\":\\"o\\"}}"; else echo '{{"loggedIn":false}}'; exit 1; fi;;
+esac
+""")
+        os.chmod(fake, 0o755)
+        return fake
+
+    def vitals(self, *words, fake="", typed=""):
+        p = subprocess.run([f"{ROOT}/vitals", *words], env={**os.environ, "VITALS_HOME": self.home, "VITALS_CLAUDE": fake}, input=typed, capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_logins_are_added_repaired_and_never_doubled(self):
+        fake = self.logins()
+        ids = lambda: [a["id"] for a in self.call("GET", "/api/accounts")[1]]
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "main", "kind": "claude"}, {"id": "key1", "kind": "api", "model": "m"}], f)
+        os.mkdir(f"{self.home}/usual")
+        for name, text in (("usual/who", "one@example.com"), ("next", "two@example.com\none@example.com\n")):
+            with open(f"{self.home}/{name}", "w") as f:
+                f.write(text)
+        status, text = self.vitals("login", "work", "--port", str(PORT), fake=fake, typed="hello\n")
+        self.assertEqual((status, ids()), (0, ["main", "key1", "work"]), text)
+        self.assertIn("typed hello", text)  # it had the terminal
+        self.assertEqual(oct(os.stat(f"{self.home}/logins/work").st_mode & 0o777), "0o700")
+        work = self.call("GET", "/api/accounts")[1][2]
+        self.assertEqual((work["config_dir"], work["state"]), (f"{self.home}/logins/work", "ready"))
+
+        status, text = self.vitals("login", "--port", str(PORT), fake=fake, typed="\n")
+        self.assertEqual((status, ids()), (1, ["main", "key1", "work"]))
+        self.assertIn("the same login as main", text)
+        for words, why in ((("login", "work/../x"), "a to z"), (("login", "key1"), "API key"), (("login", "third"), "not logged in")):
+            status, text = self.vitals(*words, "--port", str(PORT), fake=fake, typed="\n")
+            self.assertEqual((status, why in text, ids()), (1, True, ["main", "key1", "work"]), text)
+
+        # One that lost its login is repaired by the same command, also while no Vitals runs.
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/health.json", "w") as f:
+            json.dump([{"id": "work", "down": "login", "until": 0, "used": 0.0, "resets": 0}, {"id": "main", "windows": [
+                {"name": "five_hour", "used": 0.34, "resets": int(time.time()) + 90 * 86400}, {"name": "seven_day", "used": 0.5, "resets": 5},
+                {"name": "x1", "used": 1.0, "resets": int(time.time()) + 90 * 86400, "scoped": True, "models": ["claude-opus-5-6"]},
+                {"name": "x2", "used": 1.0, "resets": int(time.time()) + 90 * 86400, "scoped": True}]}], f)
+        self.assertRegex(self.vitals("accounts")[1], r"^1\. main: works, 5 hours 34% until \d+ ... ..:.., claude-opus-5-6 100% until \d+ ... ..:..\n2\. key1: works\n3\. work: needs a login: vitals login work\n$")
+        with open(f"{self.home}/next", "w") as f:
+            f.write("two@example.com\n")
+        self.assertEqual(self.vitals("login", "work", "--port", str(PORT), fake=fake, typed="\n")[0], 0)
+        self.assertTrue(self.vitals("accounts")[1].endswith("\n3. work: works\n"))
+        self.start()
+        self.assertEqual(ids(), ["main", "key1", "work"])
+
     def test_a_used_up_account_is_skipped_by_the_next_turn(self):
         self.wait(self.new("limit"), "idle")
         self.assertEqual(self.call("GET", "/api/accounts")[1][0]["state"], "limit")
@@ -1484,7 +1541,7 @@ wait
 
 Name: News
 When: daily 09:00
-Where: a new chat each time, in .*/tmp
+Where: a new chat each time, in .*/tmp, on the files themselves
 Command before each run: test -e /tmp
 Prompt: Read the news
 
@@ -1574,7 +1631,7 @@ Answer yes to save it\.$""")
         helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow slow", "parent": lead})[1]["id"]
         self.wait(helper, "working")
         ok, text = self.tool(helper, "remind_me", {"when": "in 20m", "text": "step"})
-        self.assertRegex(text, r"^Set for (....-..-.. )?..:..$")
+        self.assertRegex(text, r"^Set for (\d+ [A-Z][a-z][a-z] )?..:..$")
         self.assertTrue(ok)
         self.assertGreater(self.wait(helper, "idle")["wakes"], time.time() * 1000)
         self.assertEqual(self.agent(lead)["turns"], 1)

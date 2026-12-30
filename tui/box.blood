@@ -35,8 +35,8 @@ priv fn App.most_rows(a: App) -> u64 { std.num.clamp<u64>(a.height / 5, 1, BOX_R
 fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let on = a.is_writing()
     let margin = a.margin()
-    let edge = std.text.repeat(" ", margin)
-    let inner = width - 2 * margin
+    let edge = std.text.repeat(" ", a.before())
+    let inner = width - a.before() - margin
     if a.is_roomy() { a.line(mut v, t, width, false, []) }
     v.col(width: wide(width), height: wide(a.ground_rows()), background: a.look.ground_of(.Panel, t)) { mut v =>
         if a.is_roomy() { a.line(mut v, t, width, false, []) }
@@ -55,7 +55,7 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         let shown = if text.is_empty() { a.invitation(inner) } else { std.text.join(lines[from..from + rows].to_vec(), "\n") }
         v.row(width: wide(width), height: wide(rows)) { mut v =>
             // Without colour a sign says that this is where letters go.
-            v.text(if on && t.depth is .Mono { ">" } else { "" }, width: wide(margin), height: wide(rows))
+            v.text(if on && t.depth is .Mono { ">" } else { "" }, width: wide(a.before()), height: wide(rows))
             if on {
                 // What to write stands behind the caret until there is something.
                 let ghost = if rows == 1 { a.ghost() } else { "" }
@@ -144,7 +144,7 @@ priv fn App.draw_facts(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let mode = if on { "" } else { "keys   " }
     let (model, effort) = (model_name(a.model_now()), clean(a.effort_now(), false))
     let parts: Vec<(Piece, Option<Target>)> = [
-        (Piece { text: "${std.text.repeat(" ", a.margin())}$mode", ink: .Strong }, .None)
+        (Piece { text: "${std.text.repeat(" ", a.before())}$mode", ink: .Strong }, .None)
         (Piece { text: "${if model.is_empty() { "default model" } else { model }}   ", ink }, .Some(Target.Model))
         (Piece { text: "${if effort.is_empty() { "default effort" } else { effort }}   ", ink }, .Some(Target.Effort))
     ]
