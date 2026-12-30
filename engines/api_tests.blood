@@ -152,19 +152,24 @@ test "each kind of failure leads to the right next move" {
 }
 
 test "a key printed by a server or a command is hidden" {
-    assert without_key("Incorrect key sk-1 given: sk-1", "sk-1") == "Incorrect key [key hidden] given: [key hidden]"
+    assert without_key("Incorrect key sk-123456789 given: sk-123456789", "sk-123456789") == "Incorrect key [key hidden] given: [key hidden]"
 }
 
 test "a key that arrives in pieces never shows in the live text" {
     let shown = ""
     let held = ""
-    for piece in ["Your key is s", "k-", "12", "3, and s", "ki", " is fun"] {
+    for piece in ["Your key is s", "k-", "1234567", "89, and s", "ki", " is fun"] {
         held.push(piece)
-        let (safe, rest) = hold_key(held, "sk-123")
+        let (safe, rest) = hold_key(held, "sk-123456789")
         shown.push(safe)
         held = rest
     }
     assert "$shown$held" == "Your key is [key hidden], and ski is fun"
     let (all, nothing) = hold_key("no key here", "")
     assert all == "no key here" && nothing.is_empty()
+}
+
+test "a stand-in key of a local server does not garble what is said" {
+    assert without_key("{\"text\":\"text for ollama\"}", "text") == "{\"text\":\"text for ollama\"}"
+    assert without_key("use sk-1234567890ab now", "sk-1234567890ab") == "use [key hidden] now"
 }
