@@ -676,6 +676,45 @@ esac
         with open(f"{self.home}/data/logins/work/who") as f:
             self.assertEqual(f.read(), "good-secret\n")
 
+    def test_the_address_of_the_login_shows_follows_and_can_be_hidden(self):
+        fake, cfg = f"{self.home}/fake-claude", f"{self.home}/cfg"
+        with open(fake, "w") as f:
+            f.write("""#!/bin/sh
+[ "$1 $2" = "auth status" ] || exit 1
+echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"orgId\\":\\"o\\"}"
+""")
+        os.chmod(fake, 0o755)
+        os.mkdir(cfg)
+
+        def log_in(address):
+            for name, text in (("who", address), (".claude.json", json.dumps({"oauthAccount": {"emailAddress": address, "organizationUuid": "o"}}))):
+                with open(f"{cfg}/{name}", "w") as f:
+                    f.write(text)
+
+        log_in("one@example.com")
+        with open(f"{self.home}/data/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": cfg}], f)
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.updates = "off"')
+        app = self.open(height=40, env={"VITALS_CLAUDE": fake})
+        self.see(app, "one@example.com")
+        # In another terminal, and nobody touches this one.
+        log_in("two@example.com")
+        self.see(app, "two@example.com", 30)
+        self.gone(app, "one@example.com")
+        app.keys("/account ")
+        self.see(app, "two@example.com  Ready")
+        app.keys(*["\x7f"] * 9, "/widgets account", ENTER)
+        self.until(lambda: "account" not in self.call("GET", "/api/config")["widgets"])
+        app.keys(*["\x7f"] * 16)
+        self.gone(app, "@example.com")
+        app.keys("/usage", ENTER)
+        self.see(app, "two@example.com")
+        for folder, _, files in os.walk(f"{self.home}/data"):
+            for name in files:
+                with open(f"{folder}/{name}", errors="replace") as f:
+                    self.assertNotIn("@example.com", f.read(), name)
+
     def test_the_work_of_a_turn_opens_and_closes(self):
         app = self.open()
         self.see(app, "No agents yet")

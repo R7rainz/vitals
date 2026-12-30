@@ -10,6 +10,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Moving to the next account | works with test accounts | `tests/daemon_test.py`. Not yet seen with a real expired login |
 | Account list, order and health | works | unit tests, `tests/daemon_test.py` |
 | Several Claude Code logins | adding, switching with the whole conversation, waiting until one is free, going on by itself. Not yet seen with two real logins | `accounts/*_tests.blood`, `tests/daemon_test.py` with stand-in logins |
+| Whose login a chat uses, by its address | in the top row, `/account` and `/usage`. A login in another terminal is noticed. Tried with stand-ins, and the answers of the real `claude auth status` (2.1.358) with a made-up login. Not yet seen with two real logins | `daemon/address_tests.blood`, `tests/daemon_test.py` |
 | Login from inside the app | the link and the code line show in the chat, and waiting work goes on. No real login was made with it yet | unit tests, `tests/daemon_test.py` |
 | Usage page and numbers at the top | limits, tokens, money and the computer, `/usage`, `vitals usage`, `/widgets`. API keys show tokens without a price | unit tests, `tests/daemon_test.py` |
 | Commands without the app | `continue`, `resume`, `run`, `list`, `stop`, `usage`, `update`, `restart` | unit tests, `tests/daemon_test.py`, tried by hand |

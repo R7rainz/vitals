@@ -7,12 +7,12 @@ fn numbered(paid: Option<u64>) -> App {
     let app = watched(200, 43)
     app.agents[0].account = "main"
     app.agents[0].model = "opus"
-    let main = vitals.daemon.Limits { id: "main", label: "", kind: "claude", state: "ready", resets: 0, windows: [
+    let main = vitals.daemon.Limits { id: "main", label: "", kind: "claude", state: "ready", resets: 0, who: "one@example.com", windows: [
         used("five_hour", 0.64, 0), used("seven_day", 0.91, 90_000)
         vitals.accounts.Window { models: ["opus"], ..used("seven_day_opus", 0.2, 0) }, vitals.accounts.Window { models: ["sonnet"], ..used("other", 0.3, 0) }
         vitals.accounts.Window { scoped: true, ..used("strange", 0.4, 0) }
     ] }
-    let other = vitals.daemon.Limits { id: "work", label: "", kind: "claude", state: "ready", resets: 0, windows: [used("five_hour", 0.11, 0)] }
+    let other = vitals.daemon.Limits { id: "work", label: "", kind: "claude", state: "ready", resets: 0, who: "two@example.com", windows: [used("five_hour", 0.11, 0)] }
     let spend = vitals.insight.Spend { since: "2026-12-30", today: vitals.insight.Sum { worth: .Some(4_204_999), paid } }
     let machine = vitals.daemon.Machine { at: 1, cpu: .Some(0.62), vitals: .Some(vitals.daemon.Load { cpu: 0.0, memory: 40_000_000 }), agents: .Some(vitals.daemon.Load { cpu: 0.1, memory: 1_610_612_736 }) }
     let _ = app.on_msg(.Answer { call: .Widgets, text: std.json.encode(vitals.daemon.Widgets { limits: [other, main], spend, machine: .Some(machine) }) })
@@ -28,6 +28,56 @@ test "limits are those of the chat's account and model, and one that is nearly u
     // Without a chat, those of the account the next one gets.
     app.agents[0].account = ""
     assert says(app, "limits") == ["5H LIMIT|11%"]
+}
+
+test "the account is the one of the open chat, or the one a new chat would take" {
+    let app = numbered(.None)
+    assert says(app, "account") == ["ACCOUNT|one@example.com"]
+    app.new_chat()
+    assert says(app, "account") == ["ACCOUNT|two@example.com"] && says(app, "limits")[0] == "5H LIMIT|11%"
+    assert app.numbers is .Some(_)
+    let w = app.numbers.clone() ?? return
+    let now = app.now / 1000
+    // As the daemon picks it: not one that is off, used up, without a login, or used up for this model.
+    for (state, resets, windows) in [
+        ("off", 0u64, w.limits[0].windows.clone()), ("login", 0, []), ("limit", now + 60, []), ("ready", 0, [used("seven_day", 0.98, now + 60)])
+        ("ready", 0, [vitals.accounts.Window { scoped: true, models: ["opus"], ..used("x", 1.0, now + 60) }])
+    ] {
+        app.setup.model = "opus"
+        app.numbers = .Some(vitals.daemon.Widgets { limits: [vitals.daemon.Limits { state: state.clone(), resets, windows: windows.clone(), ..w.limits[0].clone() }, w.limits[1].clone()], ..w.clone() })
+        assert says(app, "account") == ["ACCOUNT|one@example.com"]
+        app.setup.model = "haiku"
+        assert says(app, "account") == [if windows.any({ x => x.scoped }) { "ACCOUNT|two@example.com" } else { "ACCOUNT|one@example.com" }]
+    }
+    // A chat keeps saying whose limit it has used up.
+    app.go("a")
+    app.agents[0].account = "work"
+    assert says(app, "account") == ["ACCOUNT|two@example.com"]
+}
+
+test "an unknown address is nothing, a key has its name, and an odd or long one stays one short piece" {
+    let app = numbered(.None)
+    assert app.numbers is .Some(_)
+    let w = app.numbers.clone() ?? return
+    for (kind, label, who, says_it) in [
+        ("claude", "Main", "", ""), ("api", "Shop key", "", "Shop key"), ("api", "", "", "main")
+        ("claude", "", "a\u{1b}[31mb\u{7}\u{202e}@example.com\nx", "ab@example.com x"), ("claude", "", "somebody.with.a.name@a-very-long-company.example.com", "somebody.with.a.name@a-very-lon…")
+    ] {
+        app.numbers = .Some(vitals.daemon.Widgets { limits: [vitals.daemon.Limits { kind: kind.clone(), label: label.clone(), who: who.clone(), ..w.limits[1].clone() }], ..w.clone() })
+        assert [x.value.clone() for x in app.widget("account")] == (if says_it.is_empty() { [] } else { [says_it.clone()] })
+    }
+    // It never pushes the others out of the row.
+    assert picture_of(mut app, 200, 43).contains("somebody.with.a.name@a-very-lon…") && picture_of(mut app, 200, 43).contains("5H LIMIT")
+}
+
+test "news about an address asks for the numbers at once, and for the list only when there is one" {
+    let app = numbered(.None)
+    app.calls.clear()
+    let _ = app.on_msg(.News { items: [.Frame { name: "accounts", data: "changed" }] })
+    assert app.calls.is_empty() && app.numbers_at == 0
+    app.known_accounts = [account("claude", "ready")]
+    let _ = app.on_msg(.News { items: [.Frame { name: "accounts", data: "changed" }] })
+    assert app.calls == [Call.Accounts]
 }
 
 test "money that nobody is charged for never looks like a bill, and what is unknown is left out" {

@@ -21,6 +21,16 @@ test "usage shows each limit as a bar, and says when money is only what it would
     assert sum_text(vitals.insight.Sum { tokens_in: 10, paid: .Some(995_000) }) == "10  $$1.00" && sum_text(vitals.insight.Sum {}) == "-"
 }
 
+test "usage says whose login has which limit, above its bars" {
+    let page = numbers()
+    page.limits[0].who = "one@example.com"
+    for width in [40u64, 83, 90] {
+        let lines = plain_lines(usage_lines(page, 0, width))
+        let at = lines.find_index({ l => l == "  main                    one@example.com" || l == "  main                    one@example.c…" }) ?? 0
+        assert at == 1 && lines[2].contains("5 hours") && !lines[2].contains("main")
+    }
+}
+
 test "the usage page asks for its numbers while it is open, and Esc goes back to the chat" {
     let app = App { here: "/p", link: .Online, writing: true, pane: .Story, fresh: true }
     app.fit(100, 30, 10_000)
