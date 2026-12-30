@@ -58,13 +58,14 @@ priv fn beat_cell(level: u64, i: u64, dots: bool) -> str {
     if i < form.len() { form[i].clone() } else { flat_cell(dots) }
 }
 
-/// The line under the message: it beats while the agent that gets it works, or its helpers do, lies flat while that one rests, and is pink
-/// when it asks.
+/// The line under the message: it beats while the agent that gets it works, or its helpers do, lies flat while that one rests or nobody knows,
+/// and is pink when it asks.
 fn App.heartbeat(a: App, wide: u64) -> Vec<Piece> {
     let still = std.text.repeat(flat_cell(a.look.dots), wide)
     let x = a.agents[a.addressed() ?? return [Piece { text: still, ink: .Faint }]]
     if a.fresh && !a.is_overview() { return [Piece { text: still, ink: .Faint }] }
     if x.state == "needs_you" { return [Piece { text: still, ink: .Need }] }
+    if a.lost_at > 0 { return [Piece { text: still, ink: .Faint }] }
     let (beats, from) = if x.state == "working" { (x.beats.clone(), x.beat_from) } else { a.team_beats(x.id) }
     if beats.is_empty() && x.state != "working" { [Piece { text: still, ink: .Faint }] } else { heart(beats, wide, APART_BEATS, BEAT_AT, since(from, a.now), a.look.dots) }
 }
@@ -99,7 +100,7 @@ fn App.team_beats(a: App, lead: str) -> (str, u64) {
 const TEAM_STEPS: u64 = 6
 
 /// The same in the few cells of a list. Where the beat is changes with every step, so it is seen to move.
-fn App.small_heart(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> { if x.state == "working" { heart(x.beats, wide, SMALL, x.beat_from % (SMALL - 1), since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", wide) }] } }
+fn App.small_heart(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> { if x.state == "working" && a.lost_at == 0 { heart(x.beats, wide, SMALL, x.beat_from % (SMALL - 1), since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", wide) }] } }
 
 priv fn add_bar(mut row: Vec<Piece>, bar: str, ink: Ink) {
     let last = row.len()
@@ -170,7 +171,7 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     let live = item.state is .Running && !r.story.is_past && agent is .Some(k) && a.agents[k].is_busy()
     // Before it has a place to work in, the daemon says what it waits for.
     let doing = if live && agent is .Some(k) && a.agents[k].held { "Waiting $TOO_BUSY" } else if agent is .Some(k) && a.agents[k].state == "queued" { first_words(clean(a.agents[k].doing, false), 200) } else { item.text.clone() }
-    out.push(pulse_row(item, live, doing, a.now, width))
+    out.push(pulse_row(item, live, doing, a.known_at(), width))
     out
 }
 

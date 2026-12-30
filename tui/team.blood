@@ -221,7 +221,8 @@ priv fn App.open_lit(mut a: App) {
     a.write()
 }
 
-/// Tab: from the chat to the helper in the light and back, also once the team has closed. `false` when there is no team to go to.
+/// Tab: from the chat to the helper that asks, else to the one in the light, and back, also once the team has closed. `false` when there is
+/// no team to go to.
 fn App.switch_team(mut a: App) -> bool {
     if !a.asked.is_empty() || !a.offered().is_empty() || a.split || !a.shows_chat() { return false }
     if a.is_lit() { a.light_lead() } else {
@@ -229,7 +230,10 @@ fn App.switch_team(mut a: App) -> bool {
         let team = a.team_of(i)
         if team.is_empty() { return false }
         if !a.has_team() { a.renew_team(i, team) }
-        a.light(a.team.shown.clone())
+        // The light may not have moved to who asks yet, and the answer would go to the wrong one.
+        let to = a.find(a.team.shown) ?? team[0]
+        for k in team { if a.agents[k].state == "needs_you" && a.agents[to].state != "needs_you" { to = k } }
+        a.light(a.agents[to].id.clone())
     }
     a.writing = true
     true
@@ -346,7 +350,7 @@ fn App.draw_team(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let x = a.agents[a.find(a.team.shown) ?? return]
     let at: u64 = 0
     for i in 0..a.team.rows.len() { if a.team.rows[i] == x.id { at = i + 1 } }
-    let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+    let (word, doing) = sentence(x, a.helpers_of(x.id), a.known_at())
     let margin = a.margin_in(1)
     let edge = std.text.repeat(" ", margin)
     let name = ui.tokens.fit(clean(x.name, false), width / 2, .Right)

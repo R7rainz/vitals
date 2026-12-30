@@ -64,6 +64,25 @@ test "the line under the message beats while the agent works, is flat while it r
     }
 }
 
+test "while Vitals is away nothing beats and no time goes on, and once it is back all does" {
+    let app = App { pane: .Story }
+    app.fit(120, 30, 3_000)
+    let works = [vitals.core.Agent { beats: "r1e4x7", turn_started: 1000, ..some_agent("a", "working") }].to_vec()
+    let _ = app.on_msg(online(works))
+    app.go("a")
+    app.list_open = true
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    // The picture is of second 10.
+    for all in [false, true] {
+        if all { app.open_overview() }
+        let gone = picture_of(mut app, 120, 30)
+        assert !app.trouble().is_empty() && gone.contains(" 2s") && !gone.contains("⠼") && !gone.contains("⠴")
+    }
+    let _ = app.on_msg(online(works))
+    let back = picture_of(mut app, 120, 30)
+    assert back.contains("⠼") && back.contains(" 9s")
+}
+
 /// A chat with a finished turn: a remark, two steps, the answer.
 fn worked() -> Vec<vitals.core.Event> {
     [

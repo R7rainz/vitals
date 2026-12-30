@@ -23,6 +23,27 @@ test "the top says which chat it is, and who asks as long as no list says so" {
     assert !text.contains("1 asks you") && text.contains("asks you")
 }
 
+test "in a long list the top still says that somebody asks while that row is out of sight" {
+    let app = App { user_home: "/Users/me", here: "/Users/me/work", pane: .Story }
+    app.fit(120, 30, 10_000)
+    let all = [some_agent("b", "needs_you")].to_vec()
+    for n in 0..40u64 { all.push(vitals.core.Agent { updated: 5000 - n, ..some_agent("c$n", "idle") }) }
+    let _ = app.on_msg(online(all))
+    app.list_open = true
+    // The one that asks is the first row, and the list follows the open chat down.
+    for (chat, says) in [("c0", false), ("c39", true)] {
+        app.go(chat)
+        app.fit(120, 30, 10_000)
+        assert picture_of(mut app, 120, 30).contains("1 asks you") == says && app.top_asks() is .Some(_) == says
+    }
+    app.open_overview()
+    app.fit(120, 30, 10_000)
+    assert app.top > 0 && picture_of(mut app, 120, 30).contains("1 asks you")
+    app.go("b")
+    app.fit(120, 30, 10_000)
+    assert app.top == 0 && !picture_of(mut app, 120, 30).contains("1 asks you")
+}
+
 test "a helper has its lead before its name" {
     let app = watched(142, 43)
     app.agents[2].parent = "a"

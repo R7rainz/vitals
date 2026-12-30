@@ -102,6 +102,12 @@ test "stopping and deleting ask first" {
     assert !app.calls.contains(Call.Stop { id: "a" })
     press(mut app, "sy")
     assert app.calls.contains(Call.Stop { id: "a" })
+    // That it is being stopped is said until it is.
+    let _ = app.on_msg(.Answer { call: .Stop { id: "a" }, text: "" })
+    assert app.note == "Agent a is being stopped"
+    let _ = app.on_msg(frame("agent", std.json.encode(some_agent("a", "stopped"))))
+    assert app.note.is_empty()
+    let _ = app.on_msg(frame("agent", std.json.encode(some_agent("a", "working"))))
     // One that asks may still work.
     app.cursor = "b"
     press(mut app, "sy")
@@ -199,6 +205,22 @@ test "a new agent needs a task and a whole path" {
     let _ = app.on_key(terminal.KEY_ENTER, 0)
     let last = app.calls[app.calls.len() - 1]
     assert last is .Create { body } && body.contains("\"dir\":\"/Users/me/work\"") && body.contains("\"name\":\"Fix the login\"") && body.contains("\"own_copy\":false")
+}
+
+test "the key for the next one that asks finds it also where its lead hides it, and shows it" {
+    let app = ready(120)
+    let all = [some_agent("a", "idle"), some_agent("lead", "idle")].to_vec()
+    for (id, state) in [("h1", "working"), ("h2", "needs_you")] { all.push(vitals.core.Agent { parent: "lead", created: 2, ..some_agent(id, state) }) }
+    let _ = app.on_msg(online(all))
+    app.folded.insert("lead")
+    app.lay_rows()
+    app.go("a")
+    assert app.rows.len() == 2 && app.rows.any({ r => r.folded == 2 && r.asks })
+    app.jump_to_waiting()
+    assert app.cursor == "h2" && app.rows.len() == 4 && app.note.is_empty()
+    app.agents[app.find("h2") ?? 0].state = "working"
+    app.jump_to_waiting()
+    assert app.cursor == "h2" && app.note.contains("No agent asks")
 }
 
 test "a key never shows and never leaves the form except in its call" {

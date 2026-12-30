@@ -20,9 +20,9 @@ fn App.side_of(a: App, x: vitals.core.Agent, asks: bool) -> Piece {
         "needs_you" => Piece { text: "asks you", ink: .Need }
         "failed" => Piece { text: "failed", ink: .Bad }
         "cut_off" => Piece { text: "cut off", ink: .Quiet }
-        "queued" if !asks => Piece { text: "waiting ${brief(x, a.now)}", ink: .Soft }
-        "idle" if busy > 0 && !asks => Piece { text: "waiting ${brief(x, a.now)}", ink: .Soft }
-        _ => if asks { Piece { text: "asks you", ink: .Need } } else { Piece { text: brief(x, a.now), ink: .Soft } }
+        "queued" if !asks => Piece { text: "waiting ${brief(x, a.known_at())}", ink: .Soft }
+        "idle" if busy > 0 && !asks => Piece { text: "waiting ${brief(x, a.known_at())}", ink: .Soft }
+        _ => if asks { Piece { text: "asks you", ink: .Need } } else { Piece { text: brief(x, a.known_at()), ink: .Soft } }
     }
 }
 
@@ -110,7 +110,7 @@ priv fn App.draw_agent(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: u64, width
     }
     if names < room {
         let words = std.u64.saturating_sub(room, names + 2 + end + 1)
-        parts.push(Piece { text: "${std.text.repeat(" ", names - used + 2)}${pad(row_words(x, a.helpers_of(x.id), a.now), words)}", ink: if x.state == "needs_you" { .Need } else if x.is_busy() { .Quiet } else { .Soft } })
+        parts.push(Piece { text: "${std.text.repeat(" ", names - used + 2)}${pad(row_words(x, a.helpers_of(x.id), a.known_at()), words)}", ink: if x.state == "needs_you" { .Need } else if x.is_busy() { .Quiet } else { .Soft } })
         used = names + 2 + words
     }
     parts.push(Piece { text: std.text.repeat(" ", std.u64.saturating_sub(room, used + end)) })
@@ -126,8 +126,8 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
     let box = a.has_box() && column == if a.has_team() { 0 } else { a.focus }
     if a.is_split() {
         let x = a.agents[i]
-        let (word, _) = sentence(x, a.helpers_of(x.id), a.now)
-        let time = if x.is_busy() { time_of(x, a.now) } else { "" }
+        let (word, _) = sentence(x, a.helpers_of(x.id), a.known_at())
+        let time = if x.is_busy() { time_of(x, a.known_at()) } else { "" }
         let edge = std.text.repeat(" ", a.margin() - 1)
         let room = width - 2 * a.margin()
         let title = ui.tokens.fit(a.name_of(x.id), std.u64.saturating_sub(room, word.str_width() + time.str_width() + 6), .Right)

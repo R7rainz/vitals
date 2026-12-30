@@ -47,8 +47,8 @@ the dots for it the heartbeat is drawn with lines.
       auto   opus 5.6   shop   main                        / commands    Ctrl+L agents    Ctrl+O work
 ```
 
-- **The top row** has the name, for a helper its lead before it, what the chat itself does not show, and at the right who asks. It is all there is
-  above the chat, but for the team.
+- **The top row** has the name, for a helper its lead before it, what the chat itself does not show, and at the right who asks, unless the list shows
+  every one of them. It is all there is above the chat, but for the team.
 - **The person's words** are bold and in the accent, with their time at the right and two blank rows on both sides. A task that another agent gave is
   soft, with the name of that one over it.
 - **What a turn did** is one sentence after the words it belongs to: "Read 3 files, changed 1, ran 2 commands", how long at the right. While it runs,
@@ -71,7 +71,8 @@ the dots for it the heartbeat is drawn with lines.
 - One beat for each step, the newest at the right and the brightest. It goes up, falls a little below the line and comes back, and is higher when the
   step took longer (`vitals.core.height_of`). `Agent.beats` has the newest 60 of every agent, so no history is read for it.
 - It is the one of the agent that gets the message. While that one waits for its helpers, their newest steps beat in its line (`App.team_beats`).
-- Flat means rest. Flat in the colour of a question means that it asks.
+- Flat means rest. Flat in the colour of a question means that it asks. While Vitals is not running nothing beats, and no time goes on
+  (`App.known_at`).
 - In lists it is six cells wide and only there while the agent works. Where the beat stands in them changes with every step.
 - The caret is a bar, so it hides nothing of the line, and has the colour of bold text.
 
@@ -81,6 +82,7 @@ the dots for it the heartbeat is drawn with lines.
 - **A row:** name, how far it is, what it does now in its own words, how long. How far comes from its own list of tasks (`Agent.tasks_done` of
   `Agent.tasks`), and only while it works. Without a list its beat stands there.
 - **Order:** who asks, who failed, who works, who waits, who is done. The list has the same order.
+- **Tab** goes to who asks at once, whoever is in the light. Once the person is there, the target of what they type never moves.
 - **At most five**, three in a window under 30 rows. The rest is one soft row, "+3 more, 1 done". One alone gets that row itself.
 - A name takes two fifths of the row at most. Where it is narrow the dotted line goes first.
 - Once all are done the rows go after 5 s, unless the person is in them. One row with the results stays.

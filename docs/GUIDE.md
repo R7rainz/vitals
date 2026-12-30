@@ -487,7 +487,7 @@ own.
 While helpers work, they stand under the name of the chat that started them, and stay there while you scroll. Each row has the name, how far it is, what
 it does now, and for how long. How far comes from the helper's own list of tasks. One without a list shows its heartbeat instead.
 
-- **Tab** goes to them, and back to the chat. The arrows go to the next one. What you type goes to that helper, and its name stands in the text field.
+- **Tab** goes to them, first to one that asks you, and back to the chat. The arrows go to the next one. What you type goes to that helper, and its name stands in the text field.
 - **Enter** in the empty line, or a click on a row, opens its chat.
 - After Esc, `s` stops the helper and `a` answers it, as in every chat.
 - Who asks you something is on top. More than five are counted in one row, and the list shows them all.

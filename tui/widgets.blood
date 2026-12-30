@@ -149,11 +149,17 @@ fn App.switch_widget(mut a: App, name: str) {
     if a.set_setting("widgets", value) { a.settings.widgets = value.clone() }
 }
 
-/// Who asks, at the top. Where the list is, it says that.
+/// Who asks, at the top, unless the list shows every one of them. In a long list their rows can be out of sight.
 fn App.top_asks(a: App) -> Option<Widget> {
-    if a.shows_list() || a.overview { return .None }
     let asks = a.widget("asks")
-    if asks.is_empty() { .None } else { .Some(asks[0].clone()) }
+    if asks.is_empty() || a.shows_list() && a.lists_who_asks() { .None } else { .Some(asks[0].clone()) }
+}
+
+priv fn App.lists_who_asks(a: App) -> bool {
+    for r in 0..a.rows.len() {
+        if (a.rows[r].asks || a.agents[a.rows[r].at].state == "needs_you") && (r < a.top || r >= a.top + a.list_rows()) { return false }
+    }
+    true
 }
 
 /// The numbers for the last row while the list is closed, as far as they fit into `room` cells. The last one stays the longest.

@@ -82,7 +82,7 @@ fn App.offer_people(a: App, typed: str) -> Vec<Offer> {
     let rows: Vec<Offer> = []
     for r in a.rows {
         let x = a.agents[r.at]
-        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+        let (word, doing) = sentence(x, a.helpers_of(x.id), a.known_at())
         let name = clean(x.name, false)
         rows.push(Offer { group: "Write to", text: name.clone(), about: "$word $doing".trim().clone(), run: .Light { id: x.id.clone() }, fill: "@$name ", now: x.id == a.cursor })
     }
@@ -151,16 +151,16 @@ fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             let row = a.rows[r]
             let x = a.agents[row.at]
             let here = x.id == a.cursor
-            let said = row_words(x, a.helpers_of(x.id), a.now)
+            let said = row_words(x, a.helpers_of(x.id), a.known_at())
             let deep = std.text.repeat("  ", std.num.min<u64>(row.depth, MAX_DEPTH))
             let name = "$deep${clean(x.name, false)}${if row.folded > 0 { "  +${row.folded}" } else { "" }}"
             let ink: Ink = if here { .Strong } else { a.name_ink(x) }
             let quiet: Ink = if x.state == "needs_you" { .Need } else if x.state == "failed" { .Bad } else if here { .Text } else if x.is_busy() { .Quiet } else { .Soft }
             let end: Vec<Piece> = [Piece { text: if beats > 0 { "  " } else { "" } }]
-            if beats > 0 { end.append_move(if x.state == "working" { heart(x.beats, beats, SMALL, 1, since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", beats) }] }) }
+            if beats > 0 { end.append_move(if x.state == "working" && a.lost_at == 0 { heart(x.beats, beats, SMALL, 1, since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", beats) }] }) }
             let side = a.side_of(x, row.asks)
             end.push(Piece { text: if beats > 0 { "   ${pad(last_part(project_dir(x)), place)}" } else { "" }, ink: .Soft })
-            end.push(Piece { text: pad_left(if side.ink is .Soft { time_of(x, a.now) } else { side.text }, RIGHT), ink: side.ink })
+            end.push(Piece { text: pad_left(if side.ink is .Soft { time_of(x, a.known_at()) } else { side.text }, RIGHT), ink: side.ink })
             let first: Vec<Piece> = [a.mark_of(r, here, margin)]
             if tall == 1 {
                 let names = std.num.min<u64>(words / 2, 30)
