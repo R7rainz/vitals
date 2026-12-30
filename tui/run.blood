@@ -4,6 +4,8 @@ namespace vitals.tui
 
 /// Redraw at least this often, because the times on the screen move.
 const TICK_MS: u64 = 1000
+/// Between two steps of a text that moves because the mouse is behind its edge.
+const BEAT_MS: i64 = 50
 
 pub extern service Handlers { fn signal(signo: i32, handler: u64) -> u64 = "signal" }
 
@@ -28,13 +30,18 @@ pub fn run(port: u16) -> u8
         defer std.sync.Channel.release(move news)
         let calls = std.sync.Channel.new<Call>(0)
         defer std.sync.Channel.release(move calls)
+        let beats = std.sync.Channel.new<i64>(1)
+        defer std.sync.Channel.release(move beats)
+        let mux = terminal.caps_from_env().mux
+        let clipboard = Clipboard.here()
         let waker = wake.waker()
         let view = load_view(at.home)
         let app = App { port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
-            let caller = fork { make_calls(at, calls, inbox.sink(), waker) }
+            let caller = fork { make_calls(at, clipboard, calls, inbox.sink(), waker) }
+            let clock = fork { keep_time(beats, inbox.sink(), waker) }
             let status = tui.run(
                 mut screen, mut app, config, wake, inbox,
                 { mut a, mut v =>
@@ -50,12 +57,19 @@ pub fn run(port: u16) -> u8
                     a.now = vitals.core.now_ms()
                     let act = a.on_msg(msg)
                     send_calls(mut a, calls)
+                    // Between two drawings, so it never lands inside one.
+                    if a.to_terminal is .Some(text) {
+                        let _ = try std.sys.Stdio.write_out(std.bytes.of_str(terminal.clip_seq_for(text, mux)).view_of())
+                        a.to_terminal = .None
+                    }
+                    ask_beat(mut a, beats)
                     act
                 },
                 { mut a, ev, raw =>
                     a.now = vitals.core.now_ms()
                     let act = a.on_event(ev, raw)
                     send_calls(mut a, calls)
+                    ask_beat(mut a, beats)
                     act
                 },
             )
@@ -63,9 +77,27 @@ pub fn run(port: u16) -> u8
             batcher.cancel()
             app.save_drafts(at.home, true)
             caller.cancel()
+            clock.cancel()
             status
         }
         if status == 0 { 0 } else { 1 }
+    }
+}
+
+priv fn ask_beat(mut a: App, beats: std.sync.Channel<i64>) {
+    if !a.beat { return }
+    a.beat = false
+    a.beating = beats.try_send(BEAT_MS) is .Ok(_)
+}
+
+/// Says when a moment has passed, each time somebody asks.
+priv fn keep_time(beats: std.sync.Channel<i64>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker) needs { terminal.TermWakeSys, std.tasks.Tasks } {
+    defer std.sync.Sink.release(move inbox)
+    loop {
+        let ms = beats.recv() ?? return
+        let _ = try std.tasks.sleep(std.time.millis(ms))
+        if inbox.send(Msg.Beat) is .Err(_) { return }
+        let _ = waker.wake()
     }
 }
 

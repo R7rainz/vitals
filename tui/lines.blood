@@ -4,10 +4,24 @@ namespace vitals.tui
 
 /// A run of text in one role.
 @derive(std.Eq, std.Show)
-pub struct Piece { pub text: str, pub ink: Ink = .Text }
+pub struct Piece { pub text: str, pub ink: Ink = .Text, pub lit: bool = false }
 
 @derive(std.Eq, std.Show)
-pub struct Line { pub indent: u64 = 0, pub pieces: Vec<Piece> = [], pub ground: Ground = .None }
+pub struct Line {
+    pub indent: u64 = 0
+    pub pieces: Vec<Piece> = []
+    pub ground: Ground = .None
+    /// For copying. What was left out where the line before was broken, when this one goes on with it.
+    pub glue: Option<str> = .None
+    /// Blanks at the start that belong to the text and not to our layout.
+    pub own: u64 = 0
+    /// Not part of what anybody wrote.
+    pub mute: bool = false
+    /// All of the text, when the line was cut to fit.
+    pub whole: str = ""
+    /// Which code block of the text it belongs to, from 1.
+    pub block: u64 = 0
+}
 
 /// Who wrote something, in the colour of that agent.
 @derive(std.Eq, std.Show)
@@ -30,7 +44,7 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     if item.hidden { return out }
     if item.gap { out.push(Line {}) }
-    if item.starts { out.push(Line { pieces: [Piece { text: ui.tokens.fit(who.text, width, .Right), ink: who.ink }] }) }
+    if item.starts { out.push(Line { mute: true, pieces: [Piece { text: ui.tokens.fit(who.text, width, .Right), ink: who.ink }] }) }
     match item.kind {
         .Fold => if !item.text.is_empty() { out.push(headline(item, "", width)) }
         .Step => step_lines(item, width, mut out)
@@ -43,13 +57,13 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
             let named = !(item.why is "" | "you")
             let ground: Ground = if named { .Panel } else { .You }
             let body: Vec<Line> = []
-            if named { body.push(Line { pieces: [Piece { text: ui.tokens.fit(if who.text.is_empty() { item.why } else { who.text }, width, .Right), ink: who.ink }] }) }
+            if named { body.push(Line { mute: true, pieces: [Piece { text: ui.tokens.fit(if who.text.is_empty() { item.why } else { who.text }, width, .Right), ink: who.ink }] }) }
             let text: Vec<Line> = []
             plain(item.text, if named { .Text } else { .You }, width, 0, mut text)
             folded(move text, FOLDED, item.open, 0, mut body)
-            if !look.tight { out.push(Line { ground }) }
+            if !look.tight { out.push(Line { ground, mute: true }) }
             for l in body { out.push(Line { ground, ..l.clone() }) }
-            if !look.tight { out.push(Line { ground }) }
+            if !look.tight { out.push(Line { ground, mute: true }) }
         }
         .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0))
         .Question => {
@@ -104,10 +118,11 @@ priv fn headline(item: Item, right: str, width: u64) -> Line {
     let room = std.u64.saturating_sub(width, name.str_width())
     let taken = join_text(tail).str_width()
     if taken > room { tail.clear() } else { room -= taken }
+    let whole = if item.text.str_width() > room { "$name${item.text}" } else { "" }
     let pieces: Vec<Piece> = [Piece { text: name, ink: if bad { .Bad } else { ink_of_tool(item.name) } }]
     if room > 2 && !item.text.is_empty() { pieces.push(Piece { text: ui.tokens.fit(item.text, room, .Right), ink: if live { .Strong } else if bad { .Text } else { .Soft } }) }
     pieces.append_move(move tail)
-    Line { pieces }
+    Line { pieces, whole }
 }
 
 /// The call, then what it changed or printed. Unfolded, all of it and all it was given.
@@ -145,7 +160,7 @@ priv fn folded(move lines: Vec<Line>, most: u64, open: bool, indent: u64, mut ou
     let more = !open && all > most + 1
     if more { lines.truncate(most) }
     out.append_move(move lines)
-    if more { out.push(Line { indent, pieces: [Piece { text: "▸ ${all - most} more lines", ink: .Soft }] }) }
+    if more { out.push(Line { indent, mute: true, pieces: [Piece { text: "▸ ${all - most} more lines", ink: .Soft }] }) }
 }
 
 /// A tool's input as labelled values. A cut-off input is no longer valid JSON and is shown as it is.
@@ -174,6 +189,7 @@ pub fn formatted(text: str, width: u64, indent: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     let lines = text.lines()
     let code = false
+    let block: u64 = 0
     let blank = true
     let i: u64 = 0
     while i < lines.len() {
@@ -182,12 +198,16 @@ pub fn formatted(text: str, width: u64, indent: u64) -> Vec<Line> {
         i += 1
         if bare.starts_with("```") {
             code = !code
+            if code { block += 1 }
             continue
         }
         if code {
             let from = out.len()
             wrap(in_code(line), width, indent, indent + 2, mut out)
-            for j in from..out.len() { out[j].ground = .Code }
+            for j in from..out.len() {
+                out[j].ground = .Code
+                out[j].block = block
+            }
             blank = false
             continue
         }
@@ -216,7 +236,9 @@ pub fn formatted(text: str, width: u64, indent: u64) -> Vec<Line> {
         let deep = indent + std.num.min<u64>(line.len() - line.trim_start().len(), 8)
         let pieces = inline(rest)
         if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: .Soft }) ?? () }
+        let from = out.len()
         wrap(pieces, width, deep, deep + mark.str_width(), mut out)
+        out[from].own = deep - indent
     }
     while out.len() > 0 && out[out.len() - 1].pieces.is_empty() { let _ = out.pop() ?? break }
     out
@@ -300,7 +322,7 @@ priv fn table(rows: Vec<Vec<str>>, width: u64, indent: u64, mut out: Vec<Line>) 
     }
 }
 
-priv fn join_text(pieces: Vec<Piece>) -> str {
+fn join_text(pieces: Vec<Piece>) -> str {
     let text = ""
     for p in pieces { text.push(p.text) }
     text
@@ -353,11 +375,13 @@ pub fn wrap(pieces: Vec<Piece>, width: u64, indent: u64, hang: u64, mut out: Vec
     let text = join_text(pieces)
     let at: u64 = 0
     let left = indent
+    let glue: Option<str> = .None
     while true {
         let room = std.num.max<u64>(std.u64.saturating_sub(width, left), 8)
         let b = ui.tokens.wrap_break(text, at, text.len(), room)
-        out.push(Line { indent: left, pieces: between(pieces, at, b.end) })
+        out.push(Line { indent: left, pieces: between(pieces, at, b.end), glue })
         if b.next >= text.len() || b.next <= at { break }
+        glue = .Some(text[b.end..b.next].clone())
         at = b.next
         left = hang
     }

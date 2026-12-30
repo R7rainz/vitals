@@ -31,6 +31,8 @@ pub struct Look {
     /// Ground of boxes, such as the one for messages, and of what the person said.
     pub panel: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x111111)
     pub you: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0E1A2B)
+    /// Ground of text selected with the mouse.
+    pub selected: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1F4068)
     /// Grounds of new and old lines, faint enough to read the accents on.
     pub plus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0B1D12)
     pub minus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x240F12)
@@ -108,6 +110,8 @@ pub struct Keys {
     pub timeline: u32 = 't'
     /// Everything about the open agent.
     pub agent: u32 = 'm'
+    pub copy: u32 = 'y'
+    pub copy_code: u32 = 'Y'
 }
 
 /// How a key is written on the screen.
@@ -183,6 +187,9 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
 }
 
 /// The colour behind a row.
+/// `style` for text that is selected.
+pub fn Look.chosen(l: Look, move style: tui.Style, t: tui.Theme) -> tui.Style { if t.depth is .Mono { tui.Style { reverse: true, ..style } } else { tui.Style { background: l.selected, ..style } } }
+
 pub fn Look.ground_of(l: Look, g: Ground, t: tui.Theme) -> ui.tokens.PackedColor {
     if t.depth is .Mono { return if g is .Lit { t.selected } else { ui.tokens.PackedColor.default() } }
     match g {
@@ -202,7 +209,7 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
     let t = s.theme
     for (name, value) in [
         ("accent", t.accent.clone()), ("background", t.background.clone()), ("text", t.text.clone()), ("strong", t.strong.clone()), ("soft", t.soft.clone())
-        ("panel", t.panel.clone()), ("you", t.you.clone()), ("line", t.line.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone()), ("hit", t.hit.clone())
+        ("panel", t.panel.clone()), ("you", t.you.clone()), ("selected", t.selected.clone()), ("line", t.line.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone()), ("hit", t.hit.clone())
     ] {
         if value.is_empty() { continue }
         let c = colour_of(value) ?? {
@@ -218,6 +225,7 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
             "line" => l.line = c
             "panel" => l.panel = c
             "you" => l.you = c
+            "selected" => l.selected = c
             "live" => l.live = c
             "bad" => l.bad = c
             "need" => l.need = c
@@ -231,7 +239,7 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
     (l, wrong)
 }
 
-fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.write, k.reply, k.stop, k.delete, k.go_on, k.go_on_all, k.undo, k.review, k.check, k.split, k.list, k.accounts, k.quit, k.menu, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again, k.previous_ask, k.next_ask, k.timeline, k.agent] }
+fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.write, k.reply, k.stop, k.delete, k.go_on, k.go_on_all, k.undo, k.review, k.check, k.split, k.list, k.accounts, k.quit, k.menu, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again, k.previous_ask, k.next_ask, k.timeline, k.agent, k.copy, k.copy_code] }
 
 fn Keys.set(mut k: Keys, name: str, code: u32) {
     match name {
@@ -271,6 +279,8 @@ fn Keys.set(mut k: Keys, name: str, code: u32) {
         "next_ask" => k.next_ask = code
         "timeline" => k.timeline = code
         "agent" => k.agent = code
+        "copy" => k.copy = code
+        "copy_code" => k.copy_code = code
         _ => {}
     }
 }

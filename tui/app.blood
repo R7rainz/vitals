@@ -73,6 +73,19 @@ pub struct App {
     /// An empty chat is open. Its first message starts an agent.
     pub fresh: bool = false
     /// Model and effort for that agent.
+    /// The text selected with the mouse, the button, and how far behind the edge the mouse is while it is down.
+    pub selected: Option<Selection> = .None
+    pub press: Option<Press> = .None
+    pub drag_col: u64 = 0
+    pub drag_row: u64 = 0
+    pub pull: i64 = 0
+    /// Whether a `Beat` is wanted, and whether one is on its way.
+    pub beat: bool = false
+    pub beating: bool = false
+    /// The code block under the mouse: its item and its number.
+    pub over: Option<(u64, u64)> = .None
+    /// Text for the clipboard of the terminal, because this computer has no other.
+    pub to_terminal: Option<str> = .None
     pub setup: Fresh = Fresh {}
     pub wish: Option<Wish> = .None
     /// Models the accounts name.
@@ -189,6 +202,10 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
         }
         .Unsure { call, why } => {
             a.unsure(call, why)
+            .Redraw
+        }
+        .Beat => {
+            a.on_beat()
             .Redraw
         }
         .Click { on } => a.on_click(on)
@@ -344,7 +361,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             let away = if from_box { !a.fresh } else { a.is_writing() && !a.box.input.is_empty() }
             if a.form is .Some(_) || away { return }
             // What was typed while the agent started is for that agent.
-            let more = if from_box { a.box.input.text() } else { "" }
+            let more = if from_box { a.box.text() } else { "" }
             if !more.is_empty() { a.put_in_box("") }
             a.go(new.id)
             a.write()
@@ -396,7 +413,11 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.skills_here = true
         }
         // What changed is an event of the agent.
-        .Copy { .. } => a.say("Copied", false)
+        .Copy { text: what } => {
+            let by_terminal = !text.is_empty()
+            if by_terminal { a.to_terminal = .Some(what.clone()) }
+            a.say(copied(what, by_terminal), false)
+        }
         .SetUp { id, .. } => a.set_up_done(call, id, text)
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)

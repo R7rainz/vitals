@@ -5,6 +5,8 @@ namespace vitals.tui
 
 /// What the daemon puts before a message that its agent reads after the turn.
 const WAITS: str = "Will read this after the current turn: "
+/// The same while the agent waits for the person.
+const WAITS_FOR_ANSWER: str = "Will read this after your answer: "
 
 @derive(Copy, std.Eq, std.Show)
 pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Told, Warning, Ended, Failed, Fold }
@@ -130,12 +132,19 @@ priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
 }
 
 priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
-    if e.kind == "message" && e.text.starts_with(WAITS) {
-        s.waiting.push(Waiting { text: clean(e.text[WAITS.len()..].clone(), true), from: e.why.clone() })
-        return
+    for start in [WAITS.clone(), WAITS_FOR_ANSWER.clone()] {
+        if e.kind == "message" && e.text.starts_with(start) {
+            s.waiting.push(Waiting { text: clean(e.text[start.len()..].clone(), true), from: e.why.clone() })
+            return
+        }
     }
     let text = clean(e.text, true)
-    if e.kind == "user" { s.waiting = [w.clone() for w in s.waiting if !text.contains(w.text)] }
+    if e.kind == "user" {
+        // With an answer the agent also reads what others sent meanwhile, though the answer does not repeat it.
+        let answers = s.question() is .Some(_)
+        s.waiting = [w.clone() for w in s.waiting if !text.contains(w.text) && (w.from == "you" || !answers)]
+    }
+    if e.kind == "stopped" && e.why != "cut_off" { s.end_question() }
     // A stop drops what other agents sent. The person's own message starts the next turn.
     if e.kind == "stopped" { s.waiting = [w.clone() for w in s.waiting if w.from == "you"] }
     s.end_live()

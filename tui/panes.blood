@@ -87,14 +87,16 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
     let skip = range.offset_y - range.first_y
     let left = r.page
     let margin = a.margin()
+    let selection: Option<Selection> = if column == a.focus { a.selection() } else { .None }
     for i in range.first..range.end {
         let item = r.story.items[i]
-        let who = if item.starts { a.voice(r.story.id) } else if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }
         let picked = here && r.picked is .Some(p) && p == i
         let glows = a.glow is .Some((seq, until)) && seq == item.seq && a.now < until && item.kind is .Asked
         // The name of the agent is not part of what it did.
         let before: u64 = if item.starts { 1 } else { 0 }
-        for l in lines_of(item, who, a.look, width - 2 * margin) {
+        let lines = a.lines_in(r, i, width)
+        for n in 0..lines.len() {
+            let l = lines[n]
             let blank = l.pieces.is_empty()
             let lit = !blank && before == 0 && (picked || here && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold))
             if !blank { before = if before == 1 { 0 } else { 2 } }
@@ -107,6 +109,8 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
             // Without colour the person's own words still stand out.
             let sign = if lit { a.look.cursor.clone() } else if t.depth is .Mono && l.ground is .You && !blank { ">" } else { " " }
             let pieces = light(l.pieces, r.search)
+            if selection is .Some(s) && !l.mute && s.cells(i, n) is .Some((x, y)) { pieces = picked_out(pieces, std.u64.saturating_sub(x, l.indent), std.u64.saturating_sub(y, l.indent)) }
+            if column == a.focus && l.block > 0 && a.over == .Some((i, l.block)) && (n == 0 || lines[n - 1].block != l.block) { pieces = with_copy(pieces, std.u64.saturating_sub(width, 2 * margin + l.indent)) }
             let side: Ground = if l.ground is .Code | .Plus | .Minus && !lit { .None } else if lit || glows && !(l.ground is .None) { .Lit } else { l.ground }
             grounds.push(side)
             if l.ground is .Code | .Plus | .Minus && !lit {
@@ -121,7 +125,6 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
                 pieces.insert(0, Piece { text: "$sign${std.text.repeat(" ", margin - 1 + l.indent)}", ink: .Mark }) ?? ()
                 a.line_on(mut v, t, width - rail, side, pieces)
             }
-            if r.can_pick(i) { v.on_click(Msg.Click { on: .Item { column, at: i } }) }
         }
     }
 }
@@ -133,7 +136,7 @@ fn App.who(a: App, id: str) -> Name {
 }
 
 /// The name an agent speaks under: a helper has its own, the others are known by their model.
-priv fn App.voice(a: App, id: str) -> Name {
+fn App.voice(a: App, id: str) -> Name {
     let i = a.find(id) ?? return Name {}
     let x = a.agents[i]
     let model = model_name(if x.ran_on.is_empty() { x.model } else { x.ran_on })

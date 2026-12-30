@@ -157,3 +157,14 @@ test "a conversation looks like one" {
     for i in s.items { out.append_move(lines_of(i, Name { text: "opus" }, Look {}, 60)) }
     assert text_of(out) == "\n\nFix the readme\n\n\nopus\nI'll look at it first.\n\nRead   README.md\nEdit   README.md  +1 -1\n        a\n       -b\n       +c\nBash   npm test  2s\n       1\n       2\n       3\n       4\n       ▸ 3 more lines\n\nDone.\n\n28s   236k tokens"
 }
+
+test "with an answer the agent has read what others sent meanwhile, and only that" {
+    let s = Story.new("a", 0)
+    let _ = s.fill([
+        ev(1, "need", "Which colour?"), vitals.core.Event { why: "a2", ..ev(2, "message", "${WAITS_FOR_ANSWER}Tests are done") }
+        vitals.core.Event { why: "a2", ..ev(3, "message", "${WAITS}And hurry") }, vitals.core.Event { why: "you", ..ev(4, "message", "${WAITS}And the docs") }
+    ])
+    assert s.waiting.len() == 3 && s.waiting[0].text == "Tests are done"
+    let _ = s.fill([vitals.core.Event { why: "you", ..ev(5, "user", "red") }])
+    assert s.waiting == [Waiting { text: "And the docs", from: "you" }]
+}

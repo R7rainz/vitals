@@ -5,10 +5,17 @@ namespace vitals.tui
 /// After this long without any sign of life a working agent says so.
 const SILENT_MS: u64 = 60_000
 
+/// A tab as it is shown: blanks that are told apart from others, so `with_tabs` finds it again.
+const TAB: str = "\u{a0}\u{a0}\u{a0}\u{a0}"
+
+/// `text` as it was written, for the clipboard, an agent or the disk.
+pub fn with_tabs(text: str) -> str { if text.contains("\u{a0}") { text.replace(TAB, "\t").replace("\u{a0}", " ") } else { text.clone() } }
+
 /// `text` without terminal control sequences, which could move the cursor, recolour or fake the screen.
-/// `lines` keeps line breaks, otherwise they become spaces.
+/// `lines` keeps line breaks and tabs, otherwise they become spaces.
 pub fn clean(text: str, lines: bool) -> str {
     if !terminal.has_term_hazard(text) { return text.clone() }
+    if lines && text.contains("\t") { return clean(text.replace("\t", TAB), true) }
     let out = std.bytes.Bytes.with_capacity(text.len())
     terminal.push_sanitized(mut out, text, lines)
     std.bytes.Bytes.into_str_lossy(move out)

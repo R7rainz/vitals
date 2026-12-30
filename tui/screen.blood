@@ -159,14 +159,13 @@ priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     }
 }
 
-/// Timelines side by side. A click on one brings it into focus.
+/// Timelines side by side.
 priv fn App.draw_columns(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     v.row(width: wide(a.main_width()), height: .Fill) { mut v =>
         for i in 0..a.columns.len() {
             if i > 0 { v.spacer(wide(BETWEEN), .fixed(1)) }
             let width = a.column_width(i)
             v.col(width: wide(width), height: .Fill) { mut v => a.draw_story(mut v, t, if i == a.focus { a.reader } else { a.columns[i] }, width, i) }
-            v.on_click(Msg.Click { on: .Column { at: i } })
         }
     }
 }
@@ -410,6 +409,6 @@ pub fn App.line(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, lit: boo
 
 pub fn App.line_on(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ground: Ground, parts: Vec<Piece>) {
     v.rich(width: wide(width), height: .fixed(1), background: a.look.ground_of(ground, t)) { mut v =>
-        for p in parts { v.span(p.text, a.look.pen(p.ink, t)) }
+        for p in parts { v.span(p.text, if p.lit { a.look.chosen(a.look.pen(p.ink, t), t) } else { a.look.pen(p.ink, t) }) }
     }
 }

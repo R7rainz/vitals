@@ -48,6 +48,9 @@ pub fn App.groups(a: App) -> Vec<Group> {
         mine.push(letter(k.write, "write a message"))
         if a.asks_yes() { mine.push(hint("y", 'y', "yes to its question")) }
         if a.has_box() { mine.push(letter(k.agent, "model, effort, name")) }
+        let answer = if a.has_box() { a.last_answer() } else { "" }
+        if !answer.is_empty() { mine.push(letter(k.copy, "copy the answer")) }
+        if answer.contains("```") { mine.push(letter(k.copy_code, "copy its code")) }
         if x.cut_off { mine.push(letter(k.go_on, "let it go on")) }
         if a.can_stop(x.id) { mine.push(letter(k.stop, "stop it")) }
         if !x.is_busy() {
@@ -70,7 +73,7 @@ pub fn App.groups(a: App) -> Vec<Group> {
     let view: Vec<Hint> = []
     if !a.rows.is_empty() { view.push(letter(k.list, if a.shows_list() { "close the list" } else { "list of agents" })) }
     if many && a.is_wide() { view.push(letter(k.split, if a.split { "one agent" } else { "side by side" })) }
-    if reading { view.append_move([hint("PgUp PgDn", 0, "a page"), hint("Home End", 0, "oldest or newest")]) }
+    if reading { view.append_move([hint("PgUp PgDn", 0, "a page"), hint("Home End", 0, "oldest or newest"), hint("Drag", 0, "select and copy"), hint("Option+drag", 0, "select as the terminal does")]) }
 
     let all = [Group { title: "Go to", keys: go }, Group { title: "This agent", keys: mine }, Group { title: "Work", keys: work }
         Group { title: "Search", keys: find }, Group { title: "View", keys: view }, Group { title: "Vitals", keys: last }]
