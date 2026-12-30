@@ -19,7 +19,8 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | API key accounts | work against a fake server, both API styles, with file, shell and team tools | `tests/api_test.py`. Never tried with a real key or a real provider |
 | Terminal app | works on a Mac: list, timeline, side by side, fuzzy find, search, undo, review, check, accounts | `tests/tui_test.py` drives the real program |
 | Settings changed by asking an agent | works, only in a turn the person started | `tests/daemon_test.py`, `tests/real_claude.py settings` |
-| Installer | works with a made-up release. There is no real release yet | `tests/install_test.py` |
+| Installer, `vitals update` and `vitals restart` | work with a made-up release. There is no real release yet | `tests/install_test.py`, `tests/daemon_test.py` |
+| Linux, on ARM and on Intel or AMD | the daemon, accounts, tools and installer pass the same tests as on a Mac. Nobody has used it by hand. It needs a system with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12. Nothing keeps the computer awake there, and battery and heat stay unknown. Notifications go through `notify-send` and were never seen on a real desktop | GitHub, for every change |
 | Agents starting other agents | works | `tests/real_claude.py team`: a real lead, two helpers, one report |
 | Helpers that wait for other helpers | works with the test engine. Not yet tried with a real lead | `core/hub_tests.blood`, `tests/daemon_test.py` |
 | Automations and reminders | work with the test engine, only while Vitals is running. Not yet seen over a real night with a sleeping Mac | `automations/*_tests.blood` with a set clock, `tests/daemon_test.py` |
