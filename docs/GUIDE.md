@@ -7,6 +7,7 @@ Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITE
 **Use it**
 
 - [Start](#start)
+- [Prompts to start with](#prompts-to-start-with)
 - [Talk to an agent](#talk-to-an-agent)
 - [Many chats at once](#many-chats-at-once)
 - [Teams of agents](#teams-of-agents)
@@ -43,6 +44,9 @@ the line to add. When it says that a file could not be downloaded, there is no r
 cd your-project
 vitals
 ```
+
+The first start says whether you are logged in, and lets you log in or add a key right there. Then it offers three things to begin with: have
+the project explained, find something to fix, or make Vitals yours. The arrows choose, Enter starts. Or just type.
 
 The agent works in the folder you start in. Type what you want done and press Enter:
 
@@ -82,6 +86,72 @@ vitals update
 
 It installs the newest version and restarts Vitals when no agent works. Otherwise it says so, and you run `vitals restart` when they are
 done. Then close the app and open it again.
+
+## Prompts to start with
+
+Copy one, change the names to yours and send it. Each says what should be different afterwards, where, and how to tell that it works.
+
+### Get to know a project
+
+> Read this project and tell me in ten lines what it does, how to start it, how to test it, and what I should know before I change anything. Change nothing.
+
+> Show me the way of one order through this code, from the click to the database, with the file and line of each step. Change nothing.
+
+### Fix something
+
+> The total on the invoice page is wrong with a discount above 100. Find the cause, fix it there, add a test that fails without the fix, and leave the other pages as they are.
+
+> The tests fail since yesterday. Find the commit that broke them and tell me why, before you fix it.
+
+### Build something
+
+`/plan` in front shows you a plan first, and nothing changes until you say yes.
+
+> /plan Add an export button to the orders page. It saves the rows I see as a CSV file that opens in Excel. Add no new libraries.
+
+> Make the start page look like the picture I attached. Keep the texts. It is done when it matches the picture on a computer and on a phone, and you have shown me both.
+
+### Let a team do it
+
+> /team Add search to the shop: one helper for the server, one for the page. Agree on the format first, and have it tested as a whole at the end.
+
+> Check this project with three helpers: one for security, one for speed, one for missing tests. Change nothing. It is done when I have one list, the worst first, each point with its file, line and proof.
+
+### Let it run by itself
+
+You see each of these before it is saved, and say yes or no.
+
+> /automate every weekday at 9: look at the issues that are new since yesterday, sort them by how urgent they are, and tell me the three to look at first.
+
+> /automate every 2h, only when there are new commits: run all tests, and tell me only when something fails.
+
+> /remind 30m check whether the release went through
+
+### Make Vitals yours
+
+**`/setup`** lets an agent look at your project and offer the three changes that would help you most. With a wish it makes just that change.
+
+> /setup calmer colours that fit my terminal, and notifications only when an agent asks me something
+
+> /setup a helper called tester with a small model, which runs the tests and reports only what fails
+
+> /setup make a skill from what we just did, so that next time I only have to type its name
+
+> /setup I want to spend less. Look at how I work and tell me what to change
+
+Agents know how from a built-in skill called `setup`. You can also just ask for a change in your own words.
+
+### What makes a prompt good
+
+| Say | Instead of | Better |
+|---|---|---|
+| What should be different | "Improve the login" | "After three wrong passwords, wait a minute" |
+| Where | "in the app" | "on the settings page" |
+| How to tell that it works | "make sure it works" | "the login test passes, and show me a picture" |
+| What must stay | nothing | "add no new libraries" |
+
+One task for each message. For the next one, start another chat with `/new`. `/improve` in front of your text tells you what is
+missing before you send it.
 
 ## Talk to an agent
 
@@ -474,6 +544,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
 | `/usage` | Limits, tokens, money, and this computer. `/cost` and `/stats` are the same |
 | `/widgets` | Which numbers stand at the top. Enter switches one on or off |
