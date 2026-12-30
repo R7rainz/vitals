@@ -587,7 +587,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
-| `/trust` | Lets the project's own Claude settings count. `/trust off` takes it back |
+| `/trust` | Lets the project's own Claude settings and Git filters run. `/trust off` takes it back |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
 
@@ -841,7 +841,10 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
   not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
 - The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
   So a project's Git hooks do not run when an agent gets a copy of its own, and nothing is downloaded for it. In a project that you
-  cloned without all its files, a copy may therefore fail. File filters, such as those of Git LFS, still run in a copy.
+  cloned without all its files, a copy may therefore fail.
+- File filters change files when Git fills a copy, as Git LFS does. Yours run as always. When the settings inside the project's `.git` folder
+  name some, an agent gets a copy of its own only after `/trust`. A clone never brings such settings, but tools such as `git-crypt`
+  write them there.
 - Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
   shell can still edit files, those of Vitals too.
 - Such a question shows everything to the letter. A character you could not see is written as its code, such as `\u{200d}`.
