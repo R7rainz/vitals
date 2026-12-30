@@ -27,6 +27,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **`r#"..."#` ends at the first `"#`,** which a colour such as `"#0a7"` contains. Use `r##"..."##`.
 - **Lua errors at run time carry no line number.** `config/load.blood` finds the line by running the start of the file.
+- **`blood check` and `blood test` can pass while the build is refused.** `(if a { x } else { y }).try_send(..)` on two channels
+  of `Queue.Live` failed only when it was lowered, and no test used that layer. Call each resource by its own name, and give
+  every `.Live` layer a test that provides it.
 
 ## Claude Code as an engine
 
@@ -106,5 +109,3 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   passes in one shell and fails in another is telling you what the shell hands down.
 - **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
   Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.
-- **`blood check` can pass code that cannot be built.** `(if a { x } else { y }).try_send(..)` on two things a layer owns was
-  fine until it was lowered, and no test used that layer. Call each by its own name, and give each `.Live` layer a test.
