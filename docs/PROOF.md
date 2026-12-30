@@ -9,6 +9,7 @@ wrong number here is a bug like any other.
 ./build.sh
 python3 tests/compare.py                # starting, memory, processor time, typing. No account, nothing is sent
 python3 tests/compare.py first work     # a real task, with your Claude Code login. It costs a few cents
+python3 tests/compare.py settle long    # two more looks at memory, see below. No account, nothing is sent
 ```
 
 It needs a Mac or Linux with Python 3.9. jcode and Claude Code are measured when they are installed. Close what you can, because a busy
@@ -26,6 +27,10 @@ computer of GitHub, in your own fork too.
   that belongs to it, also those that cut themselves loose, such as the background part of Vitals and of jcode.
 - **Memory** is the footprint on a Mac, the number that Activity Monitor shows. On Linux it is the process' own memory and its share of what
   it has together with others (`Pss`). Read after a minute of rest, because jcode gives half of it back after about 30 seconds.
+- **Is a minute enough?** `settle` opens all programs once and reads the memory after 1, 2 and 3 minutes, with one and with five windows. It
+  names every program that still fell by more than 5%, whoever that helps.
+- **A long chat** is Vitals alone and no comparison: a chat of 6 MB whose last answer has 1 MB. `long` tells the most it ever took, as the
+  system counts it, and what is left after 2 minutes.
 - **First text** is when 20 letters are on the screen. **Ready for typing** is when a letter that is typed shows.
 - **First start** means that nothing of the program runs yet. **Later** means that it was open before, so the background part of Vitals
   and jcode is running. Claude Code has none.

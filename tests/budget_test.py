@@ -24,6 +24,10 @@ LIMITS = {
     "background at rest, % of a processor": (1, 1),
 }
 
+# 1 MB. Code and tables cost the most to draw.
+LONG_ANSWER = ("```python\n" + "total = sum(price(n) for n in cart)  # with the discount\n" * 9000 + "```\n\n"
+               "| Item | Price |\n|---|---|\n" + "| A part of the shop | 49 |\n" * 18000 + "\nHere ends the long answer.")
+
 if MAC:
     libc = ctypes.CDLL(None)
     ticks = (ctypes.c_uint32 * 2)()
@@ -177,9 +181,7 @@ class Budget(Measure):
         self.holds(**{"first text, ms": statistics.median(took)})
 
     def test_a_long_chat(self):
-        # Code and tables cost the most to draw, and the last answer is on the screen while the letters are typed.
-        code, table = "```python\n" + "total = sum(price(n) for n in cart)  # with the discount\n" * 9000 + "```\n\n", "| Item | Price |\n|---|---|\n" + "| A part of the shop | 49 |\n" * 18000
-        history(self.home, "long", 6e6, f"{code}{table}\nHere ends the long answer.")
+        history(self.home, "long", 6e6, LONG_ANSWER)  # on the screen while the letters are typed
         app = self.open(width=120, height=40)
         self.see(app, "What")
         self.chat(app, "The long talk")

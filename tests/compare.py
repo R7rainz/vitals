@@ -1,14 +1,17 @@
 """Compares Vitals, jcode and Claude Code on this computer, the same way for all. Run it by hand, on a computer with nothing else to do.
-Usage: ./build.sh && python3 tests/compare.py [rest|typing|work|first]...
+Usage: ./build.sh && python3 tests/compare.py [rest|settle|typing|work|first|long]...
   rest    starting, and memory and processor time with nothing asked. About 4 minutes a run
+  settle  one look at whether memory still falls after the minute that `rest` waits. About 7 minutes
   typing  how long a typed letter takes to show
   work    a small real task by one and by five agents: memory, time, tokens, price. Needs a Claude Code login, and costs a little
   first   how much an agent reads before it does anything. Needs the login too
+  long    Vitals alone: memory with a chat of 6 MB. About 7 minutes
 Without words: `rest` and `typing`, which need no account and send nothing to a model. A program that is not installed is left out.
 Every single number goes to numbers-<date>-<time>.jsonl in this folder at once, with the load of the computer beside it.
 Settings: VITALS_RUNS (10 for rest, 3 for the others), VITALS_TEST_MODEL, VITALS_BIN (./vitals). How it is fair: docs/PROOF.md"""
 import datetime, json, os, select, shutil, socket, statistics, subprocess, sys, time, traceback, urllib.request, warnings
 
+import budget_test
 from meter import CODES, Profile, Watch, Window, computer, rest
 
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
@@ -191,6 +194,57 @@ def at_rest():
           {n: [cell(s[4], " MB", 1), cell(s[5], " MB", 1), cell(s[6], " ms")] for n, s in seen.items()})
 
 
+def settling():
+    """`rest` reads the memory after a minute. This tells whether that is too early for one of them."""
+    names, minutes = installed(TOOLS), (1, 2, 3)
+    tools, seen = {n: Tool(n) for n in names}, {n: [] for n in names}
+    said("settle")
+    try:
+        windows = [t.open()[0] for t in tools.values()]
+        for count in (1, 5):
+            while len(windows) < count * len(names):
+                windows += [t.open()[0] for t in tools.values()]
+            for minute in minutes:
+                rest(windows, 60)
+                for name, t in tools.items():
+                    seen[name].append(t.profile.memory())
+                    keep("settle", name, windows=count, minutes=minute, memory_mb=seen[name][-1])
+    finally:
+        for t in tools.values():
+            t.profile.end()
+    table("Memory after 1, 2 and 3 minutes of rest, all processes, one run", [f"{c}, {m} min" for c in ("1 window", "5 windows") for m in minutes],
+          {n: [f"{mb:.1f} MB" for mb in s] for n, s in seen.items()})
+    for name, s in seen.items():
+        for count, (first, *later) in ((1, s[:3]), (5, s[3:])):
+            if min(later) < first * 0.95:
+                print(f"{name} with {count} open still fell by {100 - min(later) / first * 100:.0f}% after the first minute.")
+    print(flush=True)
+
+
+def long_chat():
+    count, seen = runs(3), {"The app": [[], []], "The background part": [[], []]}
+    for run in range(count):
+        said(f"long chat, run {run + 1} of {count}")
+        t = Tool("Vitals", "continue")
+        try:
+            os.symlink("v", f"{t.profile.dir}/data")  # where the other test has its data
+            budget_test.history(t.profile.dir, "long", 6e6, budget_test.LONG_ANSWER)
+            w, end = t.window(), time.time() + 60
+            while "Hereendsthelonganswer." not in w.text():
+                assert time.time() < end, f"the long chat is not open:\n{w.text()[-600:]}"
+                rest([w], 0.5)
+            rest([w], 120)
+            background, = [p for p in t.profile.processes() if p != w.pid]
+            for name, pid in zip(seen, (w.pid, background)):
+                now = budget_test.memory(pid)
+                seen[name][0].append(budget_test.highest(pid)), seen[name][1].append(now)
+                keep("long", name, memory_highest_mb=seen[name][0][-1], memory_after_2_minutes_mb=now)
+        finally:
+            t.profile.end()
+    table(f"Vitals alone, with a chat of 6 MB whose last answer has 1 MB: middle of {count} runs (lowest to highest)", ["Memory, highest", "Memory, after 2 minutes"],
+          {n: [cell(v, " MB", 1) for v in s] for n, s in seen.items()})
+
+
 def write_history(t, turns, answer):
     """A conversation on the disk with answers, edits and commands, in the folder the window opens in."""
     events = []
@@ -325,7 +379,7 @@ def version(cmd):
 
 
 if __name__ == "__main__":
-    parts = {"rest": at_rest, "typing": typing, "work": at_work, "first": first_request}
+    parts = {"rest": at_rest, "settle": settling, "long": long_chat, "typing": typing, "work": at_work, "first": first_request}
     programs = {"Vitals": VITALS, "jcode": "jcode", CLEAN: "claude"}
     began, failed = time.time(), False
     assert os.path.exists(VITALS), f"{VITALS} is not there. Build it first: ./build.sh"
