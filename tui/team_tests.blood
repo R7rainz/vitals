@@ -307,6 +307,19 @@ test "a big team has a few rows by what matters now, and the rest is counted" {
     }
 }
 
+priv fn far(state: str) -> vitals.core.Agent { vitals.core.Agent { tasks_done: 2, tasks: 5, ..helper("h1", state, 2000) } }
+
+test "only a helper at work with a list of its own says how far it is" {
+    let app = leading([far("working"), helper("h2", "working", 3000)], 100, 40)
+    let rows = picture_of(mut app, 100, 40).lines()
+    assert rows[4].contains("Agent h1      ⠤⠤⠤⠤⠤⠤⠤⠤ 2 of 5   Doing h1") && rows[5].contains("Agent h2      ⠤⠤⠤⠤⠤⠤⠤⠤          Doing h2")
+    assert [p.text.str_width() for p in progress(2, 5, true)] == [3u64, 5] && [p.text.str_width() for p in progress(5, 5, true)] == [8u64, 0]
+    for state in ["needs_you", "failed", "idle"] {
+        let rest = leading([far(state), helper("h2", "working", 3000)], 100, 40)
+        assert !picture_of(mut rest, 100, 40).contains("2 of 5")
+    }
+}
+
 test "a helper that goes away while it has the keys gives them back" {
     let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
     let _ = app.on_key(terminal.KEY_TAB, 0)

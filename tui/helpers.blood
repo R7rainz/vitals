@@ -52,11 +52,10 @@ const NUMBER: u64 = 9
 const NAMED: u64 = 14
 const WORDS_LEAST: u64 = 8
 
-/// How far one is, by its own list of tasks: the part that is done in the colour of what is alive. Without a list its last beat, and never
-/// a share that somebody made up.
+/// How far one is that works, by its own list of tasks: the part that is done in the colour of what is alive.
 fn progress(done: u64, all: u64, dots: bool) -> Vec<Piece> {
-    let full = if done >= all { DOTTED } else { (done * DOTTED + all / 2) / all }
-    [Piece { text: std.text.repeat(flat_cell(dots), full), ink: if done >= all { .Past } else { .Live } }, Piece { text: std.text.repeat(flat_cell(dots), DOTTED - full), ink: .Faint }]
+    let full = std.num.min<u64>(done * DOTTED / all, DOTTED)
+    [Piece { text: std.text.repeat(flat_cell(dots), full), ink: .Live }, Piece { text: std.text.repeat(flat_cell(dots), DOTTED - full), ink: .Faint }]
 }
 
 /// One row for each helper: its name, how far it is, what it does now, and how long. What gives way where it is narrow: the dotted
@@ -113,5 +112,6 @@ priv fn App.team_rest(a: App) -> str {
     "+${a.team.more} more${if done > 0 { ", $done done" } else { "" }}"
 }
 
-/// How many tasks of its own list it has done, and how many are on it. No list is `(0, 0)`.
-fn tasks_of(x: vitals.core.Agent) -> (u64, u64) { (0, 0) }
+/// How many tasks of its own list it has done, and how many are on it. Without a list its beat stands there, and never a share that
+/// somebody made up. At rest its state counts, for some never send the last number.
+fn tasks_of(x: vitals.core.Agent) -> (u64, u64) { if x.state == "working" { (x.tasks_done, x.tasks) } else { (0, 0) } }
