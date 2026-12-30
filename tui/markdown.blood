@@ -86,8 +86,16 @@ priv fn bullet(line: str) -> (str, str) {
 /// One line of an agent's text without the marks of Markdown.
 pub fn unmarked(text: str) -> str { join_text(inline(text)) }
 
+/// Where `what` comes next, `at` or later, or the end of the text. `seen` is where it was last found, so a text with many open marks is
+/// not searched to its end for each of them.
+priv fn next(text: str, what: str, at: u64, mut seen: u64) -> u64 {
+    if seen <= at { seen = text.find_from(what, at) ?? text.len() }
+    seen
+}
+
 /// Bold, code and links inside a line. A mark without its partner is ordinary text.
 fn inline(text: str) -> Vec<Piece> {
+    let (picture, picture_end, link, link_end): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let out: Vec<Piece> = []
     let start: u64 = 0
     let at: u64 = 0
@@ -107,8 +115,8 @@ fn inline(text: str) -> Vec<Piece> {
             continue
         }
         if text.byte(at) == '!' && at + 1 < text.len() && text.byte(at + 1) == '[' {
-            let middle = text.find_from("](", at) ?? text.len()
-            let end = if middle < text.len() { text.find_from(")", middle) ?? text.len() } else { text.len() }
+            let middle = next(text, "](", at, mut picture)
+            let end = if middle < text.len() { next(text, ")", middle, mut picture_end) } else { text.len() }
             if end < text.len() {
                 // Its picture stands under the line. An address in the web shows like that of a link.
                 if at > start { out.push(Piece { text: text[start..at].clone() }) }
@@ -121,8 +129,14 @@ fn inline(text: str) -> Vec<Piece> {
             }
         }
         if text.byte(at) == '[' {
-            let middle = text.find_from("](http", at) ?? text.len()
-            let end = if middle < text.len() { text.find_from(")", middle) ?? text.len() } else { text.len() }
+            let middle = next(text, "](http", at, mut link)
+            // `[1]` before a link is no part of it. A picture inside of one is.
+            let inner = if middle < text.len() { text.find_from("[", at + 1) ?? middle } else { middle }
+            if inner < middle && text.byte(inner - 1) != '!' {
+                at += 1
+                continue
+            }
+            let end = if middle < text.len() { next(text, ")", middle, mut link_end) } else { text.len() }
             if end < text.len() {
                 // The real address always shows, so a link cannot pretend to lead elsewhere.
                 if at > start { out.push(Piece { text: text[start..at].clone() }) }

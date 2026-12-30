@@ -70,21 +70,19 @@ fn cells(row: str) -> Vec<str> {
 
 fn Table.read(lines: [str]) -> Table {
     let all: Vec<Vec<str>> = []
-    let sides: Vec<Side> = []
+    let told: Vec<Option<Side>> = []
     // Only the second row says how columns stand. Further down it is a line somebody drew.
     for i in 0..lines.len() {
         // One that is still being written may be only `|:` so far.
         if i == 0 || !is_rule(lines[i]) && !(i == 1 && lines[i].replace("|", "").replace(":", "").trim().is_empty()) && lines[i].trim() != "|" { all.push(cells(lines[i])) }
-        if i == 1 && is_rule(lines[i]) { sides = [side_of(c) ?? .Left for c in cells(lines[i])] }
+        if i == 1 && is_rule(lines[i]) { told = [side_of(c) for c in cells(lines[i])] }
     }
-    let told = sides.len()
     let columns: u64 = 0
     for r in all { columns = std.num.max<u64>(columns, r.len()) }
-    while sides.len() < columns { sides.push(.Left) }
-    sides.truncate(columns)
+    let sides: Vec<Side> = [if c < told.len() { told[c] ?? .Left } else { .Left } for c in 0..columns]
     for c in 0..columns {
         // Numbers stand at the right, unless it is said how the column stands.
-        if c < told && side_of(cells(lines[1])[c]) is .Some(_) { continue }
+        if c < told.len() && told[c] is .Some(_) { continue }
         let (any, only) = (false, true)
         for r in 1..all.len() {
             let text = if all[r].get_view(c) is .Some(t) { unmarked(t) } else { "" }

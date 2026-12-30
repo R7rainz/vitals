@@ -59,3 +59,14 @@ test "a table that is still being written is a table from its first letters on, 
         for w in [20u64, 60, 120] { for l in formatted(text, w, 0) { assert join_text(l.pieces).str_width() <= w } }
     }
 }
+
+test "a table of thousands of columns does not hold up the app" {
+    provide { std.sys.Host } {
+        let row = std.text.repeat("| a ", 8000)
+        let text = "$row|\n${std.text.repeat("|---", 8000)}|\n$row|"
+        let from = std.sys.Clock.now().to_i64()
+        assert formatted(text, 100, 0).len() > 7000
+        // It took 14 seconds, and takes some hundredths.
+        assert std.sys.Clock.now().to_i64() - from < 2_000_000_000
+    }
+}

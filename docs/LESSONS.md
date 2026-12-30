@@ -30,6 +30,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **`blood check` and `blood test` can pass while the build is refused.** `(if a { x } else { y }).try_send(..)` on two channels
   of `Queue.Live` failed only when it was lowered, and no test used that layer. Call each resource by its own name, and give
   every `.Live` layer a test that provides it.
+- **A search to the end of the text inside a loop over the same text looks fast until somebody sends a long one.** A table of 8,000
+  columns took 14 seconds a key, and a line of 1 MB more than 20. Do such work once before the loop, or go on from where the last
+  search ended, and test with a text a thousand times longer than usual.
 
 ## Claude Code as an engine
 
