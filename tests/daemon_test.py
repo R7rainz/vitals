@@ -2005,6 +2005,16 @@ Answer yes to save it\.$""")
         self.assertEqual(self.planned(mine["id"])["when"], "daily 05:00")
         self.assertEqual(self.answer(chat, "yes", question=question)[0], 409)
 
+    def test_a_yes_while_the_turn_still_runs_says_what_was_done(self):
+        chat = self.new("slow slow slow slow")
+        self.wait(chat, "working")
+        self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})
+        self.assertEqual(self.answer(chat, "yes", question=self.wait(chat, "needs_you")["question"])[0], 200)
+        self.assertTrue(self.call("GET", "/api/config")[1]["notify"]["helpers"])
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 2))
+        self.assertEqual(self.wait(chat, "idle")["question"], 0)
+        self.assertEqual(self.events(chat, "user")[-1]["text"], "yes\n\nVitals has already done it: notify.helpers is changed")
+
     def test_an_agent_wakes_itself_and_its_lead_waits_for_that(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow slow", "parent": lead})[1]["id"]
