@@ -113,6 +113,19 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 - When an account does not have the model, its usual one is used, and a `note` or `status` says so. It is never a failure.
 - `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
 
+## Models and efforts
+
+One check (`accounts/models.blood`) for every way in: starting or changing an agent, helpers, automations and `vitals.lua`.
+
+- Efforts: `low`, `medium`, `high`, `xhigh`, `max`, or empty for the usual one.
+- A word that is an effort is never a model: "xhigh is an effort, not a model".
+- With a Claude Code account, a model is one of its short names (`opus`, `sonnet`, `haiku`, `fable`, `best`, `opusplan`,
+  `opus[1m]`, `sonnet[1m]`) or a name with `claude-` in it. With an API account any name without spaces is fine. An agent has no
+  account of its own, so a model that fits one of the accounts is accepted.
+- Empty and `default` are the usual model, and are kept as empty.
+- A wrong one is refused with 400 and one sentence, and nothing changes. Otherwise the answer carries what is really set.
+- In `vitals.lua` only what no account could use is an error, so removing an account does not break the file.
+
 ## Automations and reminders
 
 An automation is a prompt that runs by itself. A reminder is one that an agent sets to wake its own chat once. Both are in
@@ -191,6 +204,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`. 422 for a `kind` that does not exist, with the names of those that do |
 | `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
 | `GET /api/skills?dir=FOLDER` | | `[{"name","about","from"}]`, one line each: the project's, then the person's own, then the built-in ones. `from` is `project`, `you` or `vitals` |
+| `GET /api/models` | | `{models:[{name,from,account}],efforts:["low",...]}` to offer. `from` is `claude` for a short name of Claude Code, `account` for the model of an API account, whose name is then in `account`, or `used` for one that an agent here has run on, newest first. Each name once |
 | `GET /api/automations` | | `[Automation]`, reminders too |
 | `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. For an agent 202 with `{question}` instead, when the person has to say yes first. 422 with a sentence when something is wrong with it, 403 when that agent may not |
 | `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |
