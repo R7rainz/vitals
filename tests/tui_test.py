@@ -439,6 +439,29 @@ class Tui(unittest.TestCase):
         id = self.call("GET", "/api/state")["agents"][0]["id"]
         self.until(lambda: self.said(id) == ["step from a command"])
 
+    def test_log_in_from_the_app_with_a_code(self):
+        fake, link = f"{self.home}/fake-claude", "https://claude.com/cai/oauth/authorize?code=true&state=abc"
+        with open(fake, "w") as f:
+            f.write(f"""#!/bin/sh
+case "$1 $2" in
+"auth login") printf 'Open {link}\nPaste code here if prompted > '; read answer; echo "$answer" > "$CLAUDE_CONFIG_DIR/who";;
+"auth status") [ -s "$CLAUDE_CONFIG_DIR/who" ] && echo '{{"loggedIn":true,"email":"two@example.com","orgId":"o"}}' || exit 1;;
+esac
+""")
+        os.chmod(fake, 0o755)
+        app = self.open(env={"VITALS_CLAUDE": fake})
+        self.see(app, "No agents yet")
+        app.keys("/login work", ENTER)
+        self.see(app, link)
+        app.keys("\x1b[200~good-\nsecret\x1b[201~")  # pasted, and broken on its way
+        self.see(app, "good-secret")
+        app.keys(ENTER)
+        self.gone(app, "good-secret")
+        self.until(lambda: any(a["id"] == "work" and a["state"] == "ready" for a in self.call("GET", "/api/accounts")))
+        self.gone(app, link)
+        with open(f"{self.home}/data/logins/work/who") as f:
+            self.assertEqual(f.read(), "good-secret\n")
+
     def test_the_work_of_a_turn_opens_and_closes(self):
         app = self.open()
         self.see(app, "No agents yet")

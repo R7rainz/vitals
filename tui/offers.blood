@@ -17,6 +17,7 @@ pub enum Run {
     /// `run`, `on`, `off` or `delete`.
     Automation { id: str, what: str }
     Tip { id: str, accept: bool }
+    Login { id: str }
 }
 
 pub struct Offer {
@@ -146,6 +147,7 @@ fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
         }
         .Automation => a.offer_automations(line, typed)
         .Tip => a.offer_tips(line, typed)
+        .Login => a.offer_logins(line, typed)
     }
 }
 
@@ -377,6 +379,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
             a.calls.push(.Accounts)
         }
         .Tip { id, accept } => a.calls.push(.TakeTip { id: id.clone(), accept })
+        .Login { id } => a.start_login(id)
         .Automation { id, what } => {
             if what == "delete" {
                 let name = [first_words(clean(x.name, false), 30) for x in a.automations if x.id == id].get_cloned(0) ?? ""
