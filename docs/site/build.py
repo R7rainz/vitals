@@ -200,8 +200,8 @@ def scene(info, body):
 
 
 def height(words):
-    """How high the bar of a part with so many words is, from 1 to 8."""
-    return max(1, min(8, round(math.log2(max(words, 1) / 3))))
+    """How high the bar of a part with so many words is, from 1 to 16, as in the two rows of the app."""
+    return max(1, min(16, round(math.sqrt(words))))
 
 
 class Page:
@@ -237,7 +237,7 @@ class Page:
             s["subs"].append((at, content))
             s["html"].append(f'<h3 id="{at}"><a href="#{at}">{esc(content)}</a></h3>')
             return
-        about = s["subs"][-1][1] if s["subs"] else s["name"]
+        about = f'{s["name"]}: {s["subs"][-1][1]}' if s["subs"] else s["name"]
         at, colour, words = self.new_id(f'{s["id"]}-{len(s["bars"]) + 1}'), "soft", plain(str(content))
         if kind == "p":
             drawn = f'<p id="{at}">{inline(content)}</p>'
@@ -272,7 +272,7 @@ class Page:
             cells = "".join(f"<td>{inline(c)}</td>" for c in row)
             out.append(f'<tr id="{self.new_id(s["id"] + "-" + slug(plain(name))[:40].strip("-"))}">{cells}</tr>')
         heads = "".join(f'<th scope="col">{inline(h)}</th>' for h in head)
-        return f'<table id="{at}" class="c{len(head)}"><thead><tr>{heads}</tr></thead><tbody>{"".join(out)}</tbody></table>'
+        return f'<table id="{at}" class="c{len(head)} of-{slug(head[0])}"><thead><tr>{heads}</tr></thead><tbody>{"".join(out)}</tbody></table>'
 
     def number(self, text):
         n, _, unit = text.partition(" ")
@@ -296,7 +296,7 @@ class Page:
         facts = [("Commands", count("commands-in-a-chat", "commands-in-the-terminal"), "", "#commands-in-a-chat", "run"),
                  ("Keys", count("keys"), "", "#keys", "look"), ("Settings", count("settings"), "", "#settings", "look"),
                  ("To read", str(round(words / 230)), " min", "#start", "soft")]
-        big = "".join(f'<a href="#{a}" tabindex="-1" data-t="{esc(t)}" class="{c}" style="--h:{h}"></a>' for s in self.sections for a, t, c, h in s["bars"])
+        big = "".join(f'<a href="#{a}" tabindex="-1" data-t="{esc(t)}" class="{c}{" first" if a == s["bars"][0][0] and s is not self.sections[0] else ""}" style="--h:{h}"></a>' for s in self.sections for a, t, c, h in s["bars"])
         fill = {
             "css": read("docs/site/page.css"), "js": read("docs/site/page.js"),
             "title": esc(self.title), "lead": inline(self.intro[0]), "about": esc(plain(self.intro[0])), "note": "".join(f"<p>{inline(p)}</p>" for p in self.intro[1:]),

@@ -20,7 +20,7 @@ const box = $("search"), input = $("#find"), hits = $("#hits")
 const things = $$("main h2, main h3, main tbody tr, main section > p, main li, main .band").map((e) => {
   const section = text($("h2", e.closest("section")))
   if (e.matches("tr")) return { id: e.id, name: text(e.cells[0].firstElementChild || e.cells[0]), all: text(e.cells[0]), about: text(e.cells[1]), section }
-  if (e.matches("h2, h3")) return { id: e.id || e.parentElement.id, name: text(e), about: "", section: e.matches("h2") ? "" : section, head: true }
+  if (e.matches("h2, h3")) return { id: e.id || e.parentElement.id, name: text(e), about: e.nextElementSibling.matches("p") ? text(e.nextElementSibling) : "", section: e.matches("h2") ? "" : section, head: true }
   let h = e.matches("li") ? e.parentElement : e
   const id = h.id
   while (h && !h.matches("h2, h3")) h = h.previousElementSibling
@@ -28,11 +28,11 @@ const things = $$("main h2, main h3, main tbody tr, main section > p, main li, m
 })
 let at = 0, found = []
 const rank = (t, words) => {
-  const name = (t.all || t.name).toLowerCase(), all = (name + " " + t.about + " " + t.section).toLowerCase()
+  const name = (t.all || t.name).toLowerCase(), all = name + " " + t.about.toLowerCase()
   if (!words.every((w) => all.includes(w))) return 0
   if (t.part) return 1
   const plain = name.replace(/^(\/|vitals )/, ""), whole = words.join(" ")
-  return (name === whole || plain === whole ? 9 : name.startsWith(whole) || plain.startsWith(whole) ? 7 : words.every((w) => name.includes(w)) ? 5 : 3) + (t.head ? .5 : 0)
+  return (name === whole || plain === whole ? 9 : name.startsWith(whole) || plain.startsWith(whole) ? 7 : words.every((w) => name.includes(w)) ? 5 : 3) + (t.head ? 0 : /^(\/|vitals )/.test(name) ? 1 : .5)
 }
 const lit = (to, words) => {
   const span = document.createElement("span")

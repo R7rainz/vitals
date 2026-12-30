@@ -64,7 +64,8 @@ class App:
             if select.select([self.fd], [], [], 0.05)[0]:
                 try:
                     got += os.read(self.fd, 65536).decode("utf-8", "replace")
-                except OSError:
+                except OSError:  # Linux says this once the app has let go of the terminal, a moment before it has ended
+                    time.sleep(max(0, end - time.time()))
                     break
         self.out += got
         return got
@@ -89,7 +90,7 @@ class App:
             if pid:
                 self.pid = 0
                 return os.waitstatus_to_exitcode(status)
-        raise AssertionError("the app did not end")
+        raise AssertionError(f"the app did not end\n{self.screen()}")
 
     def close(self):
         if self.pid:
@@ -104,6 +105,8 @@ class Tui(unittest.TestCase):
         os.mkdir(f"{self.home}/data", 0o700)
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
         self.apps = []
 
     def tearDown(self):
@@ -425,7 +428,9 @@ class Tui(unittest.TestCase):
         app = self.open(words=["step from outside"])
         self.see(app, "Test answer from one", 15)
         self.new("Painter", "step mauve")
-        self.new("Paint shop", "step teal")
+        self.until(lambda: all(a["state"] == "idle" for a in self.call("GET", "/api/state")["agents"]))
+        id = self.new("Paint shop", "step teal")
+        self.until(lambda: self.agent(id)["state"] == "idle")
         self.see(self.open(words=["-c"]), "step teal")
         self.see(self.open(words=["resume", "painter"]), "step mauve")
         app = self.open(words=["resume", "paint"])
@@ -626,7 +631,9 @@ if os.fork() == 0:
         self.see(app, "No agents yet")
         id = self.new("$(touch x); Baker", "step")
         self.see(app, "1 agent")
-        app.keys("\x07", "P")  # Ctrl+G
+        app.keys("\x07")  # Ctrl+G
+        self.see(app, "Your agents")
+        app.keys(ESC, "P")
         self.see(app, "is beside this chat now", 20)
         (words,) = self.ran()
         self.assertEqual(words[:8], ["tmux", "split-window", "-d", "-h", "-l", "60%", "-t", "%7"])

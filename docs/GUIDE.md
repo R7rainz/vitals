@@ -2,7 +2,7 @@
 
 Talk to coding agents in your terminal, see what each one does, and let them work in teams or by themselves.
 
-Vitals is early. What works today is in [STATUS.md](STATUS.md), and how it is built in [ARCHITECTURE.md](ARCHITECTURE.md).
+Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITECTURE.md).
 
 **Use it**
 
@@ -46,13 +46,13 @@ vitals
 
 The agent works in the folder you start in. Type what you want done and press Enter:
 
-> The total on the invoice page is wrong when there is a discount. Fix it and show me that it works.
+> The total on the invoice page is wrong with a discount. Fix it and show me that it works.
 
 ```text scene pulse=bvgbvrgvbgvbbvgvv,bbvgvv
- Invoice total                  ▂  ▆    █  ▂ ▆     5H LIMIT   WEEK   TODAY, WORTH   TOKENS   COMPUTER
-                       ▁▁▁▁▁▁▁▄██▄▆██▂▄▆█▄▂█▄██    64%        45%    ~$4.20         38.6k    62%
+ Invoice total                  ▂  ▆    █  ▂ ▆   5H LIMIT   WEEK   TODAY, WORTH   TOKENS   COMPUTER
+                       ▁▁▁▁▁▁▁▄██▄▆██▂▄▆█▄▂█▄██  64%        45%    ~$4.20         38.6k    62%
 
- 12:03   The total on the invoice page is wrong when there is a discount. Fix it and show me that it works.
+ 12:03   The total on the invoice page is wrong with a discount. Fix it and show me that it works.
 
  12:03   ▂▁▅▂▇▄   looked at 2 files   changed 1   ran 3 commands                                38s
 
@@ -63,7 +63,7 @@ The agent works in the folder you start in. Type what you want done and press En
 
  ›       What next?
 
-          opus 5.6   high   shop  main                         / commands    Ctrl+G agents    Ctrl+O work
+          opus 5.6   high   shop  main                     / commands    Ctrl+G agents    Ctrl+O work
 ```
 
 1. **Watch it.** Each bar is one step of the agent. Ctrl+O opens them: every command, every changed line.
@@ -228,7 +228,7 @@ one. Enter without a text opens its chat.
     Reads the date format                         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▄█
 
  ✓  Free shipping from 5                                              ▄  ▆   shop            1h ago
-    Finished Its check passed                     ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▆▄█▄▆█
+    Finished                                      ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▆▄█▄▆█
 ```
 
 - `@name` and a message write to another one. Type only `@` to see the names.
@@ -556,9 +556,9 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | Key | What it does | Name |
 |---|---|---|
 | `i` | Write in the message box | `write` |
-| `r` | The same | `reply` |
+| `r` | The same as `i` | `reply` |
 | `space` | Every key that works right now | `menu` |
-| `?` | The same | `help` |
+| `?` | The same as `space` | `help` |
 | `n` | Start a new agent | `new` |
 | `a` | Answer the agent that asks | `answer` |
 | `s` | Stop the agent | `stop` |
