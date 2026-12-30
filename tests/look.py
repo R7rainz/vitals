@@ -1,12 +1,15 @@
 """Shows the real terminal app with test agents, using tmux. For looking at it, not a pass or fail test.
-Usage: python3 tests/look.py [WIDTHxHEIGHT] [--agents N] [--cut] [--check COMMAND] [keys, one argument each, as tmux names them]
+Usage: python3 tests/look.py [WIDTHxHEIGHT] [--agents N] [--cut] [--busy] [--check COMMAND] [keys, one argument each, as tmux names them]
   --agents N   4 by default: a lead with a helper that works, one that asks, one that failed. More are pages of a shop
   --helpers N  instead of these: one chat with N helpers that have worked for 3 minutes. The 2nd asks, the 4th waits for the first, the 5th failed, the 6th is done
   --colour     print the colours too, for a program that makes a picture of it
   --cut        Vitals is killed while agents work, and started again
+  --busy       the computer is busy, so agents have to wait. Otherwise it is calm, whatever this one does
   --chat       begin with a made-up conversation that has an edit and commands, as Claude Code reports them
   --check X    the project's check, for example `false` for one that fails"""
-import argparse, json, os, random, signal, socket, subprocess, tempfile, time, urllib.request
+import argparse, json, os, random, shlex, signal, socket, subprocess, tempfile, time, urllib.request
+
+import computer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ask = argparse.ArgumentParser(usage=__doc__)
@@ -15,6 +18,7 @@ ask.add_argument("--agents", type=int, default=4)
 ask.add_argument("--helpers", type=int, default=0)
 ask.add_argument("--colour", action="store_true")
 ask.add_argument("--cut", action="store_true")
+ask.add_argument("--busy", action="store_true")
 ask.add_argument("--check", default="")
 ask.add_argument("--chat", action="store_true")
 ask.add_argument("keys", nargs="*")
@@ -133,7 +137,7 @@ def show(title):
     print(f"\n----- {title}\n" + tmux("capture-pane", "-p", *(["-e", "-N"] if want.colour else []), "-t", "v"), flush=True)
 
 
-tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], "-c", repo, f"VITALS_HOME={home} {ROOT}/vitals --port {PORT}")
+tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], "-c", repo, f"PATH={shlex.quote(computer.pretend(home, computer.BUSY if want.busy else computer.CALM))} VITALS_HOME={home} {ROOT}/vitals --port {PORT}")
 try:
     time.sleep(2.5)
     if want.helpers:
