@@ -2200,10 +2200,14 @@ Answer yes to save it\.$""")
         self.assertEqual(self.call("POST", "/api/insights/nope", {"accept": True})[0], 422)
 
     def test_a_second_daemon_on_the_same_data_refuses(self):
-        r = subprocess.run([f"{ROOT}/vitals", "serve", "--port", "7802"], env={**os.environ, "VITALS_HOME": self.home},
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("already running", r.stderr)
+        for port in (PORT, PORT + 1):
+            began = time.time()
+            r = subprocess.run([f"{ROOT}/vitals", "serve", "--port", str(port)], env={**os.environ, "VITALS_HOME": self.home},
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("already running", r.stderr)
+            if port == PORT:  # it answers there, so it is not closing
+                self.assertLess(time.time() - began, 8)
 
     def test_a_new_daemon_waits_for_the_one_that_is_closing(self):
         id = self.new("slow " * 20)

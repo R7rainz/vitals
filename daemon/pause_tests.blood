@@ -152,6 +152,34 @@ test "whoever is stopped neither waits again nor goes on, also when that was dec
     }
 }
 
+test "what the person wrote to an agent that waits is not lost when they stop it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                for (id, words) in [("a1", "Use blue"), ("a2", "")] {
+                    vitals.core.Hub.add(chat(id))?
+                    send(id, "Paint", "you")?
+                    let _ = Queue.take()
+                    pause(id)
+                    Queue.finish_paused(id)
+                    if !words.is_empty() { send(id, words, "you")? }
+                    stop_agent(vitals.core.Hub.find(id) ?? chat(""), "")
+                    let a = vitals.core.Hub.find(id) ?? chat("")
+                    // The chat says what becomes of it, and nothing starts by itself.
+                    assert a.state == "stopped" && a.doing.contains("next message") == !words.is_empty() && !Queue.is_busy(id)
+                    send(id, "How far are you?", "you")?
+                    let events = vitals.core.read_events(home, id, 0, 0, 100)?
+                    assert Queue.take() is .Some(j) && with_unread(j.prompt, events).contains("Use blue") == !words.is_empty()
+                }
+            }
+        }
+    }
+}
+
 test "Stop holds for forty waiting agents while the planner lets them go on" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

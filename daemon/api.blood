@@ -382,7 +382,7 @@ priv fn undo(req: http.Request, agent: vitals.core.Agent) -> http.Response
     let busy = if occupied(agent) { Option<str>.Some(agent.name.clone()) } else { worker_in(root, agent.id) }
     if busy is .Some(name) { return problem(409, "$name is still working in this folder. Stop it or wait, then undo") }
     let mixed = if ask.sure { "" } else { mixed_change(agent.id, ask.seq) }
-    if !mixed.is_empty() { return problem(428, "This also takes back edits you made yourself after Vitals stopped, if they are among these files:\n$mixed") }
+    if !mixed.is_empty() { return problem(428, mixed) }
     tell(agent.id, "status", UNDOING)
     let _ = Queue.submit(Job { agent: agent.id.clone(), prompt: "", from: "you", undo: ask.seq })
     current(agent.id)

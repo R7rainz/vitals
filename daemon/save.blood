@@ -7,8 +7,8 @@ namespace vitals.daemon
 /// (a notebook's results) or change its line endings, and then an undo could not put it back.
 const EXACT: str = "* -text -eol -ident -filter -working-tree-encoding\n"
 
-/// Our store for one agent, and the project it watches.
-priv struct Saves { store: str, root: str }
+/// Our store for one agent, and the project it watches. `index` is a list of files other than the store's own.
+priv struct Saves { store: str, root: str, index: str = "" }
 
 /// Saves every file as it is now and returns the commit that holds them. Unchanged files give the same commit again.
 /// `starts` marks the first save of a turn or an undo. Files that Git ignores at that moment, and other repositories
@@ -153,6 +153,37 @@ priv fn Saves.reachable(s: Saves, names: str) -> Vec<str> needs { std.sys.Fs } {
 /// The files that differ between two save points, one `A`, `M` or `D`, a tab and a path per line.
 pub fn changed_files(home: str, a: vitals.core.Agent, before: str, after: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     open_saves(home, a)?.git(["diff-tree", "-r", "--name-status", before.clone(), after.clone()])?
+}
+
+/// Their names, exactly as they are on the disk.
+pub fn changed_names(home: str, a: vitals.core.Agent, before: str, after: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    open_saves(home, a)?.differ(before, after)?
+}
+
+/// A save point like `before`, but with `files` as they are in `after`. So they do not count as changed between the two, and
+/// an undo leaves them alone. Returns `after` when nothing else had changed.
+pub fn leave_out(home: str, a: vitals.core.Agent, before: str, after: str, files: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let own = open_saves(home, a)?
+    let s = Saves { index: "${own.store}/without", ..own.clone() }
+    std.sys.Fs.remove(s.index) ?? ()
+    defer std.sys.Fs.remove(s.index) ?? ()
+    let _ = s.git(["read-tree", before.clone()])?
+    // One `:mode mode id id state`, a zero byte, a name and a zero byte for each file. What is gone goes first, because a
+    // folder can have taken its place.
+    let (gone, there) = ("", "")
+    let parts = s.files("diff-tree -r -z $before $after")?.split("\0")
+    for i in 0..parts.len() / 2 {
+        let (what, name) = (parts[i * 2].split(" "), parts[i * 2 + 1].clone())
+        if what.len() < 5 || !files.contains(name) { continue }
+        if what[4] == "D" { gone.push("0 ${what[3]}\t$name\0") } else { there.push("${what[1]} ${what[3]}\t$name\0") }
+    }
+    let _ = s.feed([], ["update-index", "-z", "--index-info"], "$gone$there")?
+    let tree = s.git(["write-tree", "--missing-ok"])?
+    if tree == s.git(["rev-parse", "-q", "--verify", "$after^{tree}"])? { return after.clone() }
+    let commit = s.git(["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree, "-m", "Without what others changed"])?
+    // An undo looks for the permissions under the name of the save point it goes back to.
+    if std.sys.Fs.exists("${s.store}/modes-$before") ?? true { write_saved("${s.store}/modes-$commit", read_saved("${s.store}/modes-$before")?)? }
+    commit
 }
 
 /// Takes back what changed from `before` to `after`. Refuses when one of those files was changed again since, up to
@@ -358,7 +389,8 @@ priv fn readable_names(names: str) -> str fails { CopyError } {
 
 priv fn Saves.command(s: Saves, args: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.command("/usr/bin/env")
-    cmd.args = ["-u", "GIT_INDEX_FILE", "GIT_DIR=${s.store}", "GIT_WORK_TREE=${s.root}", "git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-C", s.root.clone()]
+    cmd.args = if s.index.is_empty() { ["-u", "GIT_INDEX_FILE"] } else { ["GIT_INDEX_FILE=${s.index}"] }
+    for a in ["GIT_DIR=${s.store}", "GIT_WORK_TREE=${s.root}", "git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-C", s.root.clone()] { cmd.args.push(a.clone()) }
     for a in args { cmd.args.push(a.clone()) }
     cmd
 }

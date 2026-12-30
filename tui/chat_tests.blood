@@ -152,6 +152,18 @@ test "Ctrl+C stops the turn, and leaves alone what waits and what is typed" {
     assert app.calls == [Call.Stop { id: "a" }] && app.box.input.text() == "also" && picture(mut app, 80, false).contains("next: And the docs")
 }
 
+test "a message that no turn is lined up for says when it is read" {
+    let app = ready(80)
+    app.go("c")
+    let wait = vitals.core.Event { seq: 2, agent: "c", kind: "message", text: "${WAITS}And the docs", why: "you" }
+    has_said(mut app, [vitals.core.Event { seq: 1, agent: "c", kind: "paused", text: "Waits for main" }, wait].to_vec())
+    let i = app.find("c") ?? 0
+    app.agents[i].paused = true
+    assert picture(mut app, 80, false).contains("when it goes on: And the docs")
+    app.agents[i].paused = false
+    assert picture(mut app, 80, false).contains("with your next message: And the docs")
+}
+
 test "Ctrl+C never closes the app by surprise" {
     let app = ready(80)
     app.go("c")

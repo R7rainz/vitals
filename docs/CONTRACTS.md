@@ -27,7 +27,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
-| `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. `why` = `cut_off` when it was found after a crash and may hold the person's own edits |
+| `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What another agent did in the same folder meanwhile is left out as far as the steps tell: the files it named in a `Write` or `Edit`, and everything when this one ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it |
@@ -196,7 +196,8 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 - **All used up.** The agent is `queued`, with `Agent.paused` true, `Agent.resumes` the time in Unix milliseconds and `doing` the text of
   the `paused` event. It takes no slot. It goes on by itself at that time, or at once when an account is added, saved, switched on or
   logged in again, or the agent gets another model. Then a `user` event with a text that begins with `Goes on with ` follows. What
-  others send it meanwhile waits as a `message`. Stop ends the wait. A restart of Vitals does not.
+  others send it meanwhile waits as a `message`. A restart of Vitals does not end the wait. Stop does: then what the person wrote
+  meanwhile goes along with the next prompt, whoever sends that, and what other agents sent is dropped.
 - **All need a login.** Then waiting does not help: the agent is `needs_you` with `paused` true and `resumes` 0, and its question says what
   to run. It still goes on by itself as soon as an account works. An answer waits as a `message` and lets Vitals try the logins again.
 - **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
@@ -290,7 +291,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/prompt` | `{text,from?,question?}` | Agent. 409 when `question` is no longer the open one. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it | Agent. Its helpers stop too, and its reminders are gone |
-| `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
+| `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits or another agent's work: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
 | `POST /api/close` | | `{}`, and Vitals ends as in a normal shutdown. 409 with a sentence while an agent works. `vitals restart` calls it and then starts Vitals again |

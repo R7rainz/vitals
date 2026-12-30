@@ -13,7 +13,9 @@ const NAMES: u64 = 20
 /// Messages the agent has not read yet: those on their way, then those that wait for the turn to end.
 priv fn App.unread(a: App) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    for w in a.reader.story.waiting { out.push((if w.from == "you" { "next" } else { "next, from ${a.who(w.from).text}" }, w.text.clone())) }
+    let goes_on = if a.find(a.cursor) is .Some(i) { a.agents[i].paused || a.agents[i].cut_off } else { false }
+    let when = if !a.reader.story.waits_long { "next" } else if goes_on { "when it goes on" } else { "with your next message" }
+    for w in a.reader.story.waiting { out.push((if w.from == "you" { when.clone() } else { "$when, from ${a.who(w.from).text}" }, w.text.clone())) }
     for o in a.outbox { if o.id == a.cursor { out.push((if a.link is .Online { "sending" } else { "waits for Vitals" }, o.text.clone())) } }
     out
 }
