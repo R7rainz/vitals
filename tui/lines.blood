@@ -80,8 +80,8 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures], look.counting))
         .Question => {
             let body: Vec<Line> = []
-            // What a yes does is shown to the letter, so no text in it can hide or dress up as another part.
-            if item.wants_yes { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2, [], look.counting) }
+            // What a yes does is shown to the letter, so no text in it can hide or dress up as another part. A plan is only read.
+            if item.wants_yes && item.name != "plan" { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2, [], look.counting) }
             if !body.is_empty() {
                 body[0].indent = std.u64.saturating_sub(body[0].indent, 2)
                 body[0].pieces.insert(0, Piece { text: "${look.needs_you} ", ink: if item.state is .Running { .Ask } else { .Soft } }) ?? ()
@@ -169,7 +169,7 @@ priv fn headline(item: Item, right: str, width: u64) -> Line {
     let verb = verb_of(item.name, live)
     // The name of a tool nobody here knows does not fit into a tag.
     let known = verb.len() <= WORD && verb != item.name.replace("_", " ")
-    let pieces = tagged(if bad { "failed" } else if known { verb } else { "used" }, .Tag { of: if bad { .Bad } else { hue_of(item.name) } })
+    let pieces = tagged(if bad && item.why == vitals.core.REFUSED { "refused" } else if bad { "failed" } else if known { verb } else { "used" }, .Tag { of: if bad { .Bad } else { hue_of(item.name) } })
     let name = join_text(pieces)
     let text = if known { item.text.clone() } else { "$verb  ${item.text}".trim() }
     let room = std.u64.saturating_sub(width, name.str_width())

@@ -1,0 +1,52 @@
+/// The question before a step of a chat in ask mode, and its answer. Unlike every other question it belongs to a turn that still
+/// runs and goes on with the answer. A turn that ends takes its question along: nobody could do the step any more.
+/// While it waits it takes no slot and no place in `room.blood`, so others go on.
+/// shortcut: it still holds a thread and keeps the Mac awake. With more open questions than slots, each further one takes a place after
+/// all. Park such a turn without a thread when that happens to somebody.
+namespace vitals.daemon
+
+@derive(std.Json)
+pub struct NextStep { tool: str, input: str }
+
+@derive(std.Json)
+pub struct StepAnswer { waits: bool, yes: bool = false, said: str = "" }
+
+/// Longest text of a file in the question. The step above it has the rest.
+const MAX_FILE_TEXT: u64 = 1500
+
+pub fn ask_step(chat: vitals.core.Agent, step: NextStep) -> Asked needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    if chat.asks_step { fail No { status: 409, message: "Another step waits for the person" } }
+    if chat.state == "needs_you" { fail No { status: 403, message: "You have asked the person something. End your turn now, their answer comes as your next prompt" } }
+    if !chat.is_busy() { fail No { status: 403, message: "This turn is over, so the step did not run" } }
+    must_save(vitals.core.Event { kind: "need", agent: chat.id.clone(), why: vitals.core.STEP, text: step_question(step)?, detail: std.json.encode(step) })?
+    Queue.asks_person(chat.id)
+    Room.turn_ended(chat.id)
+    let now = vitals.core.Hub.find(chat.id) ?? return Asked { question: 0 }
+    // The answer, or the end of the turn, may have come in between, and then nobody else takes this back.
+    if !now.asks_step { Queue.goes_on(chat.id) }
+    Asked { question: now.question }
+}
+
+/// What the person said to question number `question`. One that is no longer open and has no answer counts as a no.
+pub fn step_answer(chat: vitals.core.Agent, question: u64) -> StepAnswer needs { vitals.core.Hub, std.sys.Fs } {
+    if chat.asks_step && chat.question == question { return StepAnswer { waits: true } }
+    let since = vitals.core.read_events(vitals.core.Hub.home(), chat.id, question, 0, 500) ?? []
+    let .Some(e) = since.find({ e => e.kind == "answer" && e.call == "$question" }) else { return StepAnswer { waits: false } }
+    StepAnswer { waits: false, yes: e.ok, said: e.text.clone() }
+}
+
+/// What the person has to see before they say yes.
+fn step_question(step: NextStep) -> str fails { No } {
+    let v = std.json.Value.parse(step.input) ?? std.json.Value.Null
+    let (file, about, command) = (vitals.engines.text_at(v, "file_path"), vitals.engines.text_at(v, "description"), vitals.engines.text_at(v, "command"))
+    let (old, new, whole) = (file_text(v, "old_string"), file_text(v, "new_string"), file_text(v, "content"))
+    let (asks, parts): (str, Vec<str>) = match std.text.ascii_lower_str(step.tool) {
+        "bash" | "run_command" => ("Run this command?", [part("Command", command, command)?, part("For", about, about)?])
+        "edit" | "edit_file" => ("Change this file?", [part("File", file, file)?, part("Text", old, new)?])
+        "write" | "write_file" => ("Write this file?", [part("File", file, file)?, part("Text", whole, whole)?])
+        _ => ("Let it use ${vitals.core.headline(step.tool)}?", [part("With", vitals.engines.clip(step.input, MAX_FILE_TEXT), vitals.engines.clip(step.input, MAX_FILE_TEXT))?])
+    }
+    "$asks\n\n${std.text.join(parts.filter { p => !p.is_empty() }, "\n")}\n\nAnswer yes to let it, or say what to do instead."
+}
+
+priv fn file_text(v: std.json.Value, key: str) -> str { vitals.engines.clip(vitals.engines.text_at(v, key), MAX_FILE_TEXT) }

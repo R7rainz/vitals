@@ -193,15 +193,16 @@ test "with an answer the agent has read what others sent meanwhile, and only tha
 
 fn set(seq: u64, text: str, detail: str) -> vitals.core.Event { vitals.core.Event { detail: detail.clone(), ..ev(seq, "setup", text) } }
 
-test "of the lines about model and effort only the newest stays" {
+test "of the lines about mode, model and effort only the newest stays" {
     let s = Story.new("a", 0)
     let _ = s.fill([
         set(1, "From its next turn on it uses opus", "{\"name\":\"A\",\"model\":\"opus\",\"effort\":\"\"}"), ev(2, "user", "Go")
         set(3, "From its next turn on its effort is high", "{\"name\":\"A\",\"model\":\"opus\",\"effort\":\"high\"}")
         set(4, "Its name is now Shop", "{\"name\":\"Shop\",\"model\":\"opus\",\"effort\":\"high\"}")
         set(5, "From its next turn on its effort is max", "{\"name\":\"Shop\",\"model\":\"opus\",\"effort\":\"max\"}")
+        set(6, "From its next turn on it reads and shows you a plan, and changes nothing", "{\"name\":\"Shop\",\"model\":\"opus\",\"effort\":\"max\",\"mode\":\"plan\"}")
     ])
-    assert [i.text.clone() for i in s.items if i.kind is .Note && !i.hidden] == ["Now called Shop", "Now: opus, max"]
+    assert [i.text.clone() for i in s.items if i.kind is .Note && !i.hidden] == ["Now called Shop", "Now: plan, opus, max"]
 }
 
 fn wish(seq: u64) -> vitals.core.Event { vitals.core.Event { detail: "{}", ..ev(seq, "need", "Change this setting?\n\nnotify.need: false → true\n\nAnswer yes to change it.") } }
@@ -234,6 +235,17 @@ test "a question that waited for a yes says so when nothing was done" {
         assert s.fill(events)
         assert [i.seq for i in s.items if text_of(lines_of(i, Name {}, Look {}, 40)).contains("Nothing was changed")] == those
     }
+}
+
+test "a step the person was asked about goes on in the same turn, and a no says what they wrote" {
+    let s = Story.new("a", 0)
+    let _ = s.fill([ev(1, "user", "Go"), vitals.core.Event { why: "step", detail: "{}", ..ev(2, "need", "Run this command?") }])
+    assert s.question() is .Some(i) && s.items[i].wants_yes && s.items.any({ i => i.kind is .Pulse && i.state is .Ok })
+    let _ = s.fill([vitals.core.Event { call: "2", ..ev(3, "answer", "yes") }])
+    assert s.items.any({ i => i.kind is .Pulse && i.state is .Running && i.text == "Goes on" })
+    assert s.question() is .None && [i.state.clone() for i in s.items if i.kind is .Question] == [StepState.Ok]
+    let _ = s.fill([vitals.core.Event { why: "step", detail: "{}", ..ev(4, "need", "Run that?") }, vitals.core.Event { call: "4", ok: false, ..ev(5, "answer", "use make") }])
+    assert s.question() is .None && s.items.any({ i => i.kind is .Question && i.state is .Failed }) && s.items.any({ i => i.kind is .Note && i.text == "You said: use make" })
 }
 
 test "waiting for the computer is no line of the talk, and does not start the clock" {

@@ -1,0 +1,24 @@
+/// The tool with which a chat in plan mode hands over its plan. Only the person's yes carries it out, see `answered` in
+/// `daemon/consent.blood`.
+namespace vitals.tools
+
+@derive(std.Json)
+priv struct Offered { plan: str }
+
+@derive(std.Json)
+priv struct OfferRequest { text: str }
+
+pub fn plan_tools() -> Vec<Tool> {
+    [Tool {
+        name: "offer_plan"
+        about: "Show the person your finished plan and ask whether to carry it out. End your turn after it."
+        schema: r#"{"type":"object","properties":{"plan":{"type":"string","description":"The whole plan in Markdown, one screen at most: the goal, the steps with the files they touch, what could go wrong, and what will prove that it works"}},"required":["plan"]}"#
+    }]
+}
+
+pub fn run_plan(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs } {
+    if name != "offer_plan" { return .None }
+    let want = std.json.decode<Offered>(input) ?? return .Some(ToolOutput.bad("offer_plan needs a plan"))
+    let _ = post(caller, "/api/agents/${caller.agent}/plan", std.json.encode(OfferRequest { text: want.plan.clone() })) catch { DaemonError { message } => return .Some(ToolOutput.bad(message)) }
+    .Some(ToolOutput.good("The person sees the plan. End your turn now. A yes as your next prompt means: carry it out. Anything else is what they want changed."))
+}

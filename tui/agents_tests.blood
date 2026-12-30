@@ -39,7 +39,7 @@ test "what is typed on the overview goes to the lit agent, and the line says who
     assert app.cursor == "b" && picture_of(mut app, 120, 40).contains("Agent b  Your answer")
     press(mut app, "blue")
     enter(mut app)
-    assert app.calls == [Call.Prompt { id: "b", text: "blue", question: 7 }] && app.is_overview() && app.box.input.is_empty()
+    assert app.calls == [Call.Prompt { id: "b", text: "blue", question: 7, mode: "auto" }] && app.is_overview() && app.box.input.is_empty()
     app.calls.clear()
     // A text stays with the agent it was typed for.
     press(mut app, "half")
@@ -47,7 +47,7 @@ test "what is typed on the overview goes to the lit agent, and the line says who
     assert app.cursor == "a" && picture_of(mut app, 120, 40).contains("Agent a  What next?")
     press(mut app, "go on")
     enter(mut app)
-    assert app.calls == [Call.Prompt { id: "a", text: "go on", question: 0 }] && app.unsent("b") == "half"
+    assert app.calls == [Call.Prompt { id: "a", text: "go on", question: 0, mode: "auto" }] && app.unsent("b") == "half"
     // Enter without a text opens the chat.
     enter(mut app)
     app.fit(120, 40, 10_000)
@@ -59,7 +59,7 @@ test "a yes to a question that is not all in sight opens the chat, with the yes 
     press(mut app, "Yes")
     enter(mut app)
     let sent = app.calls[0].clone()
-    assert sent == Call.Prompt { id: "b", text: "Yes", question: 0 }
+    assert sent == Call.Prompt { id: "b", text: "Yes", question: 0, mode: "auto" }
     app.calls.clear()
     let _ = app.on_msg(.Refused { call: sent, why: "A yes has to name its question, which is number 7" })
     app.fit(120, 40, 10_000)
@@ -95,14 +95,14 @@ test "@ lists the agents, picks one, or sends a whole line to it" {
     press(mut app, "@AGENT b the blue one")
     assert app.offered().is_empty()
     enter(mut app)
-    assert app.calls == [Call.Prompt { id: "b", text: "the blue one", question: 7 }] && app.cursor == "c"
+    assert app.calls == [Call.Prompt { id: "b", text: "the blue one", question: 7, mode: "auto" }] && app.cursor == "c"
     // A longer name wins over one that it begins with. Nobody, or two of the same name, get nothing, and the text stays.
     app.calls.clear()
     app.outbox = []
     app.agents[0].name = "Agent b two"
     press(mut app, "@Agent b two now")
     enter(mut app)
-    assert app.calls == [Call.Prompt { id: "a", text: "now", question: 0 }]
+    assert app.calls == [Call.Prompt { id: "a", text: "now", question: 0, mode: "auto" }]
     app.calls.clear()
     app.agents[0].name = "Agent b"
     for line in ["@nobody here at all", "@Agent b which"] {
@@ -123,7 +123,7 @@ test "a helper cannot catch what is meant for a chat, and the line says who gets
     press(mut app, "op run the tests")
     assert app.recipient() == "Shop  " && picture_of(mut app, 120, 40).contains("Shop  @shop run the tests")
     enter(mut app)
-    assert app.calls == [Call.Prompt { id: "a", text: "run the tests", question: 0 }]
+    assert app.calls == [Call.Prompt { id: "a", text: "run the tests", question: 0, mode: "auto" }]
     // Two chats of the person's own: the longer name, as the line says.
     app.calls.clear()
     app.outbox = []

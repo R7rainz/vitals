@@ -30,9 +30,15 @@ pub fn run_browser(name: str, raw: str, dir: str) -> Option<ToolOutput>
 {
     let input = std.json.Value.parse(raw) ?? std.json.Value.Null
     match name {
-        "open_page" => .Some(if input.get_view("picture") is .Some(p) && p.as_bool() == .Some(true) { screenshot(input, dir) } else { open_page(input) })
+        "open_page" => .Some(if saves_picture(name, raw) { screenshot(input, dir) } else { open_page(input) })
         _ => .None
     }
+}
+
+/// Whether this call puts a file into the folder. Every other one of `open_page` only reads.
+fn saves_picture(name: str, raw: str) -> bool {
+    let input = std.json.Value.parse(raw) ?? std.json.Value.Null
+    name == "open_page" && input.get_view("picture") is .Some(p) && p.as_bool() == .Some(true)
 }
 
 priv fn open_page(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } {

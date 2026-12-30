@@ -39,7 +39,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
  ›       What next?                                                                   (on a dark band)
 
-          opus 5.6   xhigh   shop  main                     / commands    Ctrl+G agents   Ctrl+O work
+          auto   opus 5.6   xhigh   shop  main              / commands    Ctrl+G agents   Ctrl+O work
 ```
 
 - **The monitor** is the first two rows: the name, the pulse of the whole chat two rows high, and the numbers. In a window under 30

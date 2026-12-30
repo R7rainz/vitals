@@ -21,6 +21,10 @@ pub struct Agent {
     /// The model the last turn really used.
     pub ran_on: str = ""
     pub effort: str = ""
+    /// How much it may do by itself, see `mode.blood`.
+    pub mode: str = "auto"
+    /// The mode in which its last turn was asked for. The person may have picked another one since, for what comes after it.
+    pub turn_mode: str = ""
     /// Whether it gets its own Git worktree, so it cannot collide with other agents.
     pub own_copy: bool = false
     /// Branch of that worktree once it exists. `dir` then points into it, and `project` is the folder it was made from.
@@ -40,6 +44,8 @@ pub struct Agent {
     pub wakes: u64 = 0
     /// Number of the question the person has not answered yet, which is the `seq` of its `need` event. 0 for none.
     pub question: u64 = 0
+    /// Whether that question is about a step of the turn that runs, which goes on with the answer.
+    pub asks_step: bool = false
     /// Whether its turn ended because Vitals or the computer did, so it can go on.
     pub cut_off: bool = false
     /// Whether it waits for an account. `resumes` is when one is free again, in Unix milliseconds, 0 when only the person can help.
@@ -72,25 +78,40 @@ pub struct Agent {
     pub cost_micros: u64 = 0
 }
 
+/// Whether it waits for an answer that starts its next turn. A step it asks about belongs to the turn that runs.
+pub fn Agent.is_asking(a: Agent) -> bool { a.state == "needs_you" && !a.asks_step }
+
 /// What a person can change about an agent later, as a `setup` event carries it.
 @derive(std.Json)
-pub struct Setup { pub name: str, pub model: str, pub effort: str }
+pub struct Setup {
+    pub name: str
+    pub model: str
+    pub effort: str
+    /// See `mode.blood`. An older Vitals did not write it.
+    pub mode: str = "auto"
+}
 
 /// Whether a turn is running or about to run.
 pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
+
+/// The same, or that turn waits for the person's word on its next step.
+pub fn Agent.is_running(a: Agent) -> bool { a.is_busy() || a.asks_step }
 
 /// Whether it is at rest and nothing is left to do: no question, no reminder, nothing that failed or can go on.
 pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "stopped") && !a.cut_off && a.wakes == 0 }
 
 /// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does.
-pub fn Agent.is_pending(a: Agent) -> bool { a.is_busy() || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
+pub fn Agent.is_pending(a: Agent) -> bool { a.is_running() || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
 
 /// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
 /// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
 pub fn Agent.takes(a: Agent, e: Event) -> bool {
     if e.kind == "paused" || (e.kind == "need" && e.why == NO_ACCOUNT) { return a.is_busy() || a.paused }
     if e.kind == "user" && !e.account.is_empty() { return a.paused }
-    if e.kind == "closed" { return a.closed.is_empty() && !a.is_busy() && (e.why == "you" || a.is_finished()) }
+    if e.kind == "closed" { return a.closed.is_empty() && !a.is_running() && (e.why == "you" || a.is_finished()) }
+    // One at a time, so a yes is never about a step the person did not see.
+    if e.kind == "need" && e.why == STEP { return a.is_busy() }
+    if e.kind == "answer" { return a.asks_step && e.call == "${a.question}" }
     // A command may ask in the moment in which its turn ends.
     if e.kind == "busy" { return a.is_busy() || a.state == "needs_you" }
     true
@@ -111,7 +132,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     let was_paused = a.paused
     // Also with the end of a step: another one that still waits says so again.
     if e.kind == "busy" { a.held = !e.ok } else if e.kind == "status" || e.kind == "result" || e.is_landmark() { a.held = false }
-    if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && a.state != "needs_you") {
+    if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && !a.is_asking()) {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT
         a.resumes = 0
     }
@@ -122,6 +143,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
+            a.turn_mode = stricter(a.mode, e.mode)
             // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
             // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
             let continues = a.state == "needs_you" || a.cut_off || was_paused || e.why.starts_with("reminder:")
@@ -131,6 +153,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.state = "queued"
             a.after = []
             a.question = 0
+            a.asks_step = false
             a.cut_off = false
             // Work that failed its check stays so until something is changed and checked again.
             if a.proof != "not_proved" { a.proof = "" }
@@ -168,6 +191,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.name = now.name.clone()
             a.model = now.model.clone()
             a.effort = now.effort.clone()
+            a.mode = now.mode.clone()
         }
         "waits" => {
             a.state = "queued"
@@ -183,8 +207,22 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "changed" => a.proof = if e.ok { "no_check" } else { "unknown" }
         "check" => a.proof = if e.ok { "proved" } else { "not_proved" }
         "need" => {
-            a.finish("needs_you", e)
+            if e.why == STEP {
+                // Waiting is not work, and the step has not ended.
+                a.count_work(e.ts)
+                a.state = "needs_you"
+                a.doing = e.text.clone()
+            } else { a.finish("needs_you", e) }
             a.question = e.seq
+            a.asks_step = e.why == STEP
+        }
+        "answer" => {
+            if !a.asks_step { return }
+            a.state = "working"
+            a.doing = if e.ok { "Goes on" } else { "Goes on without that step" }
+            a.question = 0
+            a.asks_step = false
+            a.turn_started = e.ts
         }
         "paused" => {
             a.finish("queued", e)
@@ -194,7 +232,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.resumes = std.num.parse_u64(e.detail) ?? 0
         }
         // The person can still answer what it asked before that.
-        "error" => { if a.state != "needs_you" { a.finish("failed", e) } }
+        "error" => { if !a.is_asking() { a.finish("failed", e) } }
         "stopped" => {
             a.finish("stopped", e)
             a.cut_off = e.why == "cut_off"
@@ -202,7 +240,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "done" => {
             // Also after an undo: the work that was cut off is taken back, so there is nothing to go on with.
             a.cut_off = false
-            if a.state != "needs_you" { a.finish("idle", e) }
+            if !a.is_asking() { a.finish("idle", e) }
         }
         _ => {}
     }
@@ -227,9 +265,12 @@ pub fn headline(text: str) -> str {
 priv fn Agent.finish(mut a: Agent, state: str, e: Event) {
     a.after = []
     a.question = 0
+    a.asks_step = false
     // A step without a result ended with its turn.
     while a.beats.contains(".") { a.beat_ends(true, e.ts) }
-    if a.is_busy() && a.turn_started > 0 && e.ts > a.turn_started { a.worked_ms += e.ts - a.turn_started }
+    a.count_work(e.ts)
     a.state = state.clone()
     a.doing = e.text.clone()
 }
+
+priv fn Agent.count_work(mut a: Agent, ts: u64) { if a.is_busy() && a.turn_started > 0 && ts > a.turn_started { a.worked_ms += ts - a.turn_started } }

@@ -14,6 +14,8 @@ pub struct NewAgent {
     pub parent: str = ""
     pub model: str = ""
     pub effort: str = ""
+    /// Empty: as the settings say, and for a helper as its lead.
+    pub mode: str = ""
     pub own_copy: bool = false
     /// The kind of agent to start it as.
     pub kind: str = ""
@@ -37,12 +39,13 @@ pub fn start_agent(wish: NewAgent) -> vitals.core.Agent
 {
     // The caller's own words are checked. A kind may name a model that no account has: then the usual one does the work.
     let (own_model, own_effort) = checked(wish.model, wish.effort)?
+    let mode = mode_for(wish)?
     let ask = with_kind(NewAgent { model: own_model, effort: own_effort, ..wish.clone() })?
     let .Some(dir) = real_folder(ask.dir) else { fail No { status: 422, message: "This folder does not exist: ${ask.dir}" } }
     let id = vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }
     let agent = vitals.core.Agent {
         id: "a$id", name: if ask.name.is_empty() { "Agent" } else { ask.name.clone() },
-        dir, parent: ask.parent.clone(), model: ask.model.clone(), effort: ask.effort.clone(), own_copy: ask.own_copy,
+        dir, parent: ask.parent.clone(), model: ask.model.clone(), effort: ask.effort.clone(), mode, own_copy: ask.own_copy,
         kind: ask.kind.clone(), created: vitals.core.now_ms(),
     }
     vitals.core.Hub.add(agent) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The agent could not be saved ($kind)" } }
@@ -58,6 +61,20 @@ pub fn start_agent(wish: NewAgent) -> vitals.core.Agent
         if !ask.after.is_empty() { report_helpers(ask.parent) }
     }
     vitals.core.Hub.find(agent.id) ?? agent
+}
+
+/// A helper works as its lead does, or a chat that only plans could have its plan carried out by another.
+priv fn mode_for(wish: NewAgent) -> str needs { vitals.core.Hub, Queue, std.sys.Fs } fails { No } {
+    if !wish.parent.is_empty() && !wish.mode.is_empty() { fail No { status: 403, message: "A helper works in the mode of its lead. Only the person can change that" } }
+    // While its lead works, that turn counts too: it ends as it began, although the person may have picked a freer mode since.
+    if vitals.core.Hub.find(wish.parent) is .Some(lead) { return if occupied(lead) { vitals.core.stricter(lead.mode, lead.turn_mode) } else { lead.mode.clone() } }
+    if wish.mode.is_empty() { vitals.config.load(vitals.core.Hub.home()).mode } else { known_mode(wish.mode)? }
+}
+
+fn known_mode(word: str) -> str fails { No } {
+    let why = vitals.core.mode_problem(word)
+    if !why.is_empty() { fail No { status: 400, message: why } }
+    word.clone()
 }
 
 /// The wish with what its kind adds. What was asked for in so many words stays, and what neither says is as with the lead.
@@ -88,13 +105,16 @@ pub struct NewSetup {
     pub name: Option<str> = .None
     pub model: Option<str> = .None
     pub effort: Option<str> = .None
+    pub mode: Option<str> = .None
 }
 
-/// Changes an agent's name, model or effort. A turn that runs now ends as it began.
+/// Changes an agent's name, model, effort or mode. A turn that runs now ends as it began.
 pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     // Only what is asked for is checked. An older Vitals may have taken a wrong word for the rest.
     let (model, effort) = checked(ask.model ?? "", ask.effort ?? "")?
+    let mode = if ask.mode is .Some(m) { known_mode(m)? } else { agent.mode.clone() }
     let now = vitals.core.Setup {
+        mode,
         name: (ask.name ?? agent.name).trim(), model: if ask.model is .None { agent.model.clone() } else { model }, effort: if ask.effort is .None { agent.effort.clone() } else { effort },
     }
     if now.name.is_empty() { fail No { status: 422, message: "An agent needs a name" } }
@@ -103,8 +123,17 @@ pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, 
     if now.name != agent.name { said.push("Its name is now ${now.name}") }
     if now.model != agent.model { said.push("From its next turn on it uses ${if now.model.is_empty() { "the default model" } else { now.model.clone() }}") }
     if now.effort != agent.effort { said.push("From its next turn on its effort is ${if now.effort.is_empty() { "the default" } else { now.effort.clone() }}") }
+    let turns = "From its next turn on it ${vitals.core.mode_about(now.mode)}"
+    if now.mode != agent.mode { said.push(turns.clone()) }
     if said.is_empty() { return }
     must_save(vitals.core.Event { kind: "setup", agent: agent.id.clone(), text: std.text.join(said, ". "), detail: std.json.encode(now) })?
+    if now.mode == agent.mode { return }
+    // Its helpers go along, or they would still change files for a chat that only plans.
+    for h in below(agent.id) {
+        if h.mode == now.mode { continue }
+        let same = vitals.core.Setup { name: h.name.clone(), model: h.model.clone(), effort: h.effort.clone(), mode: now.mode.clone() }
+        must_save(vitals.core.Event { kind: "setup", agent: h.id.clone(), text: turns.clone(), detail: std.json.encode(same) })?
+    }
 }
 
 /// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
@@ -115,12 +144,13 @@ const READ_ON: str = "Read what came in while the question was open"
 
 /// Whether a word from `who` has to wait. Only the person answers what an agent asks, or the lead it works for. A turn for
 /// anyone else would close the question.
-pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.state == "needs_you" && who != "you" && who != a.parent }
+pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.is_asking() && who != "you" && who != a.parent }
 
 /// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends, and for one that asks the
 /// person something, together with the answer. Refuses, and asks the person, when agents have kept this one going for too
-/// long. Refuses too when it cannot be saved. Only the agent reads `note`, beside the text.
-pub fn send(id: str, text: str, from: str, note: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+/// long. Refuses too when it cannot be saved. Only the agent reads `note`, beside the text. `shown` is the mode the person saw, when
+/// that may not be the one of the chat.
+pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let who = if from.is_empty() { "you" } else { from.clone() }
     if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
         if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
@@ -133,8 +163,9 @@ pub fn send(id: str, text: str, from: str, note: str = "") needs { vitals.core.H
         // Without an account nobody can read it. It goes with the turn that lets the work go on.
         (occupied(a) || asks || a.paused, asks || a.paused, asks)
     } else { (false, false, false) }
+    let mode = if who == "you" && vitals.core.Hub.find(id) is .Some(a) { vitals.core.stricter(a.mode, shown) } else { "" }
     must_save(vitals.core.Event {
-        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(), detail: note.clone(),
+        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(), detail: note.clone(), mode: mode.clone(),
         text: if asks { "${vitals.core.WAITS_FOR_ANSWER}$text" } else if busy { "${vitals.core.WAITS}$text" } else { text.clone() },
     })?
     if holds {
@@ -142,7 +173,7 @@ pub fn send(id: str, text: str, from: str, note: str = "") needs { vitals.core.H
         let still = if vitals.core.Hub.find(id) is .Some(a) { must_wait(a, who) || a.paused } else { true }
         if still || !waiting_mail(id).any({ w => w.0 == vitals.core.told(text, note) }) { return }
     }
-    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), note: note.clone(), from: who, late: busy })
+    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), note: note.clone(), from: who, late: busy, mode })
 }
 
 /// Starts a turn for what waited for an answer, when the answer itself needed none. If that fails, it comes with the next one.
@@ -163,7 +194,7 @@ pub fn occupied(a: vitals.core.Agent) -> bool needs { Queue } { a.is_busy() || Q
 /// Gives the thread of a turn that just ended a moment to let go. Its agent already shows as at rest.
 pub fn settle(a: vitals.core.Agent) needs { Queue, std.sys.Clock } {
     for _ in 0..50 {
-        if a.is_busy() || !Queue.is_busy(a.id) { return }
+        if a.is_running() || !Queue.is_busy(a.id) { return }
         std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
     }
 }

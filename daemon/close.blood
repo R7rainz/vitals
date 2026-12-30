@@ -55,13 +55,14 @@ priv fn close(id: str, by: str) needs { vitals.core.Hub, Notices, http.SseHub, s
 priv fn why_stays(h: vitals.core.Agent, by: str) -> str needs { Schedule, vitals.core.Hub, Queue, std.sys.Fs } {
     let home = vitals.core.Hub.home()
     if h.parent != by { return "${h.name} is not one of your helpers" }
-    if occupied(h) { return "${h.name} is working" }
+    // First, because a turn may wait for the answer and then counts as working too.
     if h.state == "needs_you" { return "${h.name} asks the person something" }
+    if occupied(h) { return "${h.name} is working" }
     if h.cut_off { return "${h.name} was cut off and can go on" }
     if h.state == "failed" { return "${h.name} failed, and the person should see that" }
     if h.wakes > 0 { return "${h.name} has a reminder" }
     if Schedule.all().any({ x => x.agent == h.id }) { return "Something runs by itself in ${h.name}" }
-    let theirs = vitals.core.kept_events(home, h.id, std.u64.MAX, { e => if (e.kind == "user" || e.kind == "message") && e.why == "you" { .Some(vitals.core.Event { kind: e.kind.clone() }) } else { .None } }) catch {
+    let theirs = vitals.core.kept_events(home, h.id, std.u64.MAX, { e => if e.kind is "user" | "message" | "answer" && e.why == "you" { .Some(vitals.core.Event { kind: e.kind.clone() }) } else { .None } }) catch {
         _ => return "The history of ${h.name} cannot be read"
     }
     if !theirs.is_empty() { return "The person wrote to ${h.name}" }

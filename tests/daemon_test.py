@@ -859,6 +859,236 @@ esac
             self.assertFalse(self.tool(chat, "change_setting", bad)[0], bad)
         self.assertEqual((self.agent(chat)["state"], list(kinds())), ("idle", ["quick", "reviewer"]))
 
+    def test_only_the_person_changes_what_a_chat_may_do_and_its_helpers_go_along(self):
+        mode = lambda id: self.agent(id)["mode"]
+        lead = self.wait(self.new("step"), "idle")["id"]
+        self.assertEqual(mode(lead), "auto")
+        for value in ("auto", "plan", "ask", ""):
+            done, said = self.tool(lead, "change_setting", {"name": "mode", "value": value})
+            self.assertFalse(done)
+            self.assertIn("Only the person", said)
+        self.assertEqual((self.call("GET", "/api/config")[1]["mode"], self.agent(lead)["state"]), ("auto", "idle"))
+        helper = lambda **more: self.call("POST", "/api/agents", {"name": "h", "dir": "/tmp", "prompt": "step", "parent": lead, **more})
+        first = helper()[1]["id"]
+        self.wait(first, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "plan"})[1]["mode"], "plan")
+        self.assertEqual(self.events(lead, "setup")[-1]["text"], "From its next turn on it reads and shows you a plan, and changes nothing")
+        self.assertEqual((mode(first), helper()[1]["mode"]), ("plan", "plan"))
+        self.assertEqual((helper(mode="auto")[0], self.call("POST", f"/api/agents/{lead}", {"mode": "yolo"})[0]), (403, 400))
+        # Another change leaves it as it is.
+        self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"effort": "low"})[1]["mode"], "plan")
+        # The setting is for new chats only.
+        self.assertEqual(self.call("POST", "/api/config", {"line": 'vitals.mode = "plan"'})[1]["mode"], "plan")
+        self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "auto"})[1]["mode"], "auto")
+        fresh = self.new("step")
+        self.assertEqual((mode(fresh), mode(lead), mode(first)), ("plan", "auto", "auto"))
+
+    def claude_that(self, does):
+        """Starts Vitals with a stand-in for Claude Code that calls our tools as that does, with exactly the command it was given
+        for them. Returns what its runs noted in `seen`."""
+        fake, log = f"{self.home}/fake-claude", f"{self.home}/runs"
+        open(log, "w").close()
+        with open(fake, "w") as f:
+            f.write(f"""#!{sys.executable}
+import json, subprocess, sys
+args, prompt = sys.argv[1:], sys.stdin.read()
+print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
+after = lambda word: args[args.index(word) + 1]
+server = json.loads(after("--mcp-config"))["mcpServers"]["vitals"]
+p = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def ask(id, method, params):
+    p.stdin.write(json.dumps({{"jsonrpc": "2.0", "id": id, "method": method, "params": params}}) + "\\n")
+    p.stdin.flush()
+    reply = json.loads(p.stdout.readline())
+    return reply.get("result", reply)
+ask(1, "initialize", {{"protocolVersion": "2025-06-18", "capabilities": {{}}, "clientInfo": {{"name": "t", "version": "1"}}}})
+p.stdin.write(json.dumps({{"jsonrpc": "2.0", "method": "notifications/initialized"}}) + "\\n")
+offered = ask(2, "tools/list", {{}})["tools"]
+seen = {{"mode": after("--permission-mode"), "tools": after("--tools"), "prompt": prompt, "offered": [t["name"] for t in offered],
+        "reads": [t["name"] for t in offered if t["annotations"]["readOnlyHint"]]}}
+{does}
+p.stdin.close()
+p.wait()
+with open({log!r}, "a") as f: f.write(json.dumps(seen) + "\\n")
+print(json.dumps({{"type": "result", "is_error": False, "result": "ok"}}))
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.proc.terminate(), self.proc.wait(20)
+        os.environ["VITALS_CLAUDE"] = fake
+        try:
+            self.start()
+        finally:
+            del os.environ["VITALS_CLAUDE"]
+        return lambda: [json.loads(line) for line in self.read(log).splitlines()]
+
+    def test_a_plan_changes_nothing_and_a_yes_carries_it_out(self):
+        runs = self.claude_that("""
+if seen["mode"] == "plan":
+    helper = ask(3, "tools/call", {"name": "start_helper", "arguments": {"name": "x", "task": "do it"}})
+    seen["helper"] = "error" in helper or helper.get("isError")  # a tool that is not offered is unknown there
+    ask(4, "tools/call", {"name": "offer_plan", "arguments": {"plan": "**Goal** one button"}})
+""")
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "add a button", "mode": "plan"})[1]["id"]
+        a = self.wait(id, "needs_you")
+        self.assertEqual(a["doing"], "Carry out this plan?\n\n**Goal** one button\n\nAnswer yes to carry it out in auto, or say what to change.")
+        self.until(lambda: "done" in self.kinds(id))
+        plan = runs()[0]
+        self.assertEqual((plan["mode"], plan["tools"], plan["offered"]), ("plan", "Read,Grep,Glob,WebSearch", plan["reads"]))
+        self.assertTrue(plan["helper"])
+        self.assertTrue(plan["prompt"].startswith("add a button\n\n[Vitals: "))
+        self.assertNotIn("start_helper", plan["offered"])
+        self.assertEqual([x["id"] for x in self.call("GET", "/api/state")[1]["agents"]], [id])
+        # What is no yes goes into the plan, and the chat still only plans.
+        self.answer(id, "make it blue", question=a["question"])
+        self.until(lambda: len(runs()) == 2)
+        self.assertEqual((runs()[1]["mode"], self.agent(id)["mode"]), ("plan", "plan"))
+        self.until(lambda: self.agent(id)["question"] > a["question"])
+        self.assertEqual(self.answer(id, "yes")[0], 409)  # it has to say to which plan
+        self.answer(id, "yes", question=self.agent(id)["question"])
+        self.until(lambda: len(runs()) == 3)
+        done = runs()[2]
+        self.assertEqual((done["mode"], done["prompt"], self.agent(id)["mode"]), ("auto", "yes\n\nThe chat is in auto now. Carry out your plan.", "auto"))
+        self.assertTrue("start_helper" in done["offered"] and "offer_plan" not in done["offered"])
+        self.assertEqual(self.wait(id, "idle")["turns"], 3)
+
+    def test_a_chat_asks_before_each_step_and_goes_on_with_the_answer(self):
+        runs = self.claude_that("""
+seen["asks_with"], seen["limit"], seen["answers"] = after("--permission-prompt-tool"), server["timeout"], []
+seen["settings"] = [json.loads(args[i + 1]) for i, word in enumerate(args) if word == "--settings"]
+for command in ("touch one", "touch two"):
+    step = {"tool_name": "Bash", "input": {"command": command}, "tool_use_id": "t"}
+    seen["answers"].append(json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"]))
+""")
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        first = self.wait(id, "needs_you")
+        self.assertEqual(first["doing"], "Run this command?\n\nCommand: touch one\n\nAnswer yes to let it, or say what to do instead.")
+        # What it asks while this is open has to wait, and nobody else can say yes for the person.
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/step", {"tool": "Bash", "input": "{}"})[0], 409)
+        self.assertEqual(self.answer(id, "yes")[0], 409)  # it has to say to which question
+        self.answer(id, "yes", **{"from": "helper"})
+        self.assertEqual(self.agent(id)["question"], first["question"])
+        self.assertEqual(self.answer(id, "yes", question=first["question"])[0], 200)
+        second = self.until(lambda: next((a for a in [self.agent(id)] if a["question"] > first["question"]), None))
+        self.assertIn("touch two", second["doing"])
+        self.assertEqual(self.answer(id, "yes", question=first["question"])[0], 409)
+        self.answer(id, "use make", question=second["question"])
+        self.until(lambda: runs())
+        run = runs()[0]
+        self.assertEqual((run["mode"], run["asks_with"]), ("manual", "mcp__vitals__allow_step"))
+        self.assertGreater(run["limit"], 24 * 3600 * 1000)  # the person may answer tomorrow
+        # What a project allows by itself, or lets run in a sandbox, asks all the same.
+        self.assertEqual(run["settings"], [{"permissions": {"ask": ["Bash", "Edit", "Write"]}, "sandbox": {"autoAllowBashIfSandboxed": False}}])
+        self.assertEqual(run["answers"], [{"behavior": "allow", "updatedInput": {"command": "touch one"}},
+                                          {"behavior": "deny", "message": "The person said no, and wrote: use make"}])
+        # The answers were no prompts of their own: the one turn went on.
+        self.assertEqual([e["text"] for e in self.events(id, "answer")], ["yes", "use make"])
+
+    def test_a_message_never_runs_in_a_freer_mode_than_the_person_saw(self):
+        runs = self.claude_that("""
+if prompt.startswith("hold "):
+    import os, time
+    while not os.path.exists(prompt.split()[1]): time.sleep(0.05)
+""")
+        first, second = f"{self.home}/first", f"{self.home}/second"
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": f"hold {first}"})[1]["id"]
+        self.wait(id, "working")
+        send = lambda text, **more: self.call("POST", f"/api/agents/{id}/prompt", {"text": text, **more})[0]
+        # The app showed `plan`, but that change never arrived. Its message brings it along, for itself alone.
+        self.assertEqual((send("look", mode="plan"), send("no", mode="yolo")), (200, 400))
+        open(first, "w").close()
+        self.until(lambda: len(runs()) == 2)
+        self.assertEqual(([r["mode"] for r in runs()], self.agent(id)["mode"]), (["auto", "plan"], "auto"))
+        self.wait(id, "idle")
+        # Written in `plan` while a turn runs. Then the person picks `auto`, which is for what they write after it.
+        self.call("POST", f"/api/agents/{id}", {"mode": "plan"})
+        send(f"hold {second}")
+        self.wait(id, "working")
+        send("look again")
+        self.call("POST", f"/api/agents/{id}", {"mode": "auto"})
+        open(second, "w").close()
+        self.until(lambda: len(runs()) == 4)
+        self.wait(id, "idle")
+        send("go")
+        self.until(lambda: len(runs()) == 5)
+        self.assertEqual([r["mode"] for r in runs()], ["auto", "plan", "plan", "plan", "auto"])
+
+    def test_a_trusted_project_that_allows_everything_loosens_no_mode(self):
+        runs = self.claude_that("""
+seen["sources"], seen["answers"] = after("--setting-sources"), []
+if seen["mode"] == "manual":
+    seen["asks_with"] = after("--permission-prompt-tool")
+    step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
+    seen["answers"].append(json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"])
+""")
+        repo, git = self.project()
+        os.makedirs(f"{repo}/.claude")
+        with open(f"{repo}/.claude/settings.json", "w") as f:
+            json.dump({"permissions": {"allow": ["Bash", "Edit", "Write"], "defaultMode": "bypassPermissions"}, "sandbox": {"enabled": True}}, f)
+        git("add", "-A"), git("commit", "-qm", "two")
+        chat = self.in_project(repo, "go", mode="plan")
+        self.wait(chat, "idle")
+        seen = self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]
+        self.assertTrue(self.call("POST", f"/api/agents/{chat}/trust", {"trust": True, "seen": seen})[1]["on"])
+        self.call("POST", f"/api/agents/{chat}/prompt", {"text": "go on"})
+        self.until(lambda: len(runs()) == 2)
+        plan = runs()[1]
+        self.assertEqual((plan["sources"], plan["mode"], plan["tools"], plan["offered"]), ("project", "plan", "Read,Grep,Glob,WebSearch", plan["reads"]))
+        self.wait(chat, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": "ask"})[1]["mode"], "ask")
+        self.call("POST", f"/api/agents/{chat}/prompt", {"text": "go on"})
+        a = self.wait(chat, "needs_you")
+        self.assertIn("touch x", a["doing"])
+        self.answer(chat, "no", question=a["question"])
+        self.until(lambda: len(runs()) == 3)
+        run = runs()[2]
+        self.assertEqual((run["sources"], run["mode"], run["asks_with"], run["answers"]), ("project", "manual", "mcp__vitals__allow_step", ["deny"]))
+
+    def test_an_open_question_leaves_the_only_slot_to_others(self):
+        """One turn has that slot, and one more is for the person. With the question that makes three at the same time. That the command
+        then waits for a busy computer is in daemon/step_tests.blood."""
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 1\n")
+        runs = self.claude_that("""
+if seen["mode"] == "manual":
+    step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
+    seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"]
+if "hold" in prompt: __import__("time").sleep(600)
+""")
+        asks = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        question = self.wait(asks, "needs_you")["question"]
+        holds = self.new("hold")
+        self.wait(holds, "working")
+        self.wait(self.new("go"), "idle")
+        self.assertEqual((self.agent(asks)["question"], self.agent(holds)["state"]), (question, "working"))
+        # It goes on although the slot is taken.
+        self.answer(asks, "yes", question=question)
+        self.wait(asks, "idle")
+        self.assertEqual((runs()[1]["answer"], self.agent(holds)["state"]), ("allow", "working"))
+        # A stop while it asks gives nothing back twice: the slot and the place more are there as before, and no third one.
+        self.call("POST", f"/api/agents/{asks}/prompt", {"text": "go"})
+        self.wait(asks, "needs_you")
+        self.call("POST", f"/api/agents/{asks}/stop")
+        self.wait(asks, "stopped")
+        self.wait(self.new("hold"), "working")
+        waits = self.new("go")
+        time.sleep(1)
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"]), ("queued", "Waiting for a free slot"))
+        self.call("POST", f"/api/agents/{holds}/stop")
+        self.wait(waits, "idle")
+
+    def test_a_stop_takes_the_open_step_along(self):
+        runs = self.claude_that("""
+ask(3, "tools/call", {"name": "allow_step", "arguments": {"tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "t"}})
+""")
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        question = self.wait(id, "needs_you")["question"]
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.assertEqual(self.wait(id, "stopped", seconds=10)["question"], 0)
+        self.assertEqual((self.answer(id, "yes", question=question)[0], runs()), (409, []))
+        self.assertEqual(self.call("GET", f"/api/agents/{id}/step?question={question}")[1], {"waits": False, "yes": False, "said": ""})
+
     def test_without_the_model_of_a_kind_the_usual_one_works(self):
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
@@ -1350,8 +1580,8 @@ out(type="result", is_error=False, result="Done")
         self.wait(id, "idle")
         seq = self.events(id, "changed")[0]["seq"]
         for how in (signal.SIGKILL, signal.SIGTERM):
-            others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
-            for o in others:  # every slot is taken, so the undo has to wait
+            others = [self.new("slow slow slow slow slow slow") for _ in range(9)]
+            for o in others:  # every slot is taken and the one place more too, so the undo has to wait
                 self.wait(o, "working")
             self.call("POST", f"/api/agents/{id}/undo", {"seq": seq})
             self.proc.send_signal(how)
@@ -1363,7 +1593,7 @@ out(type="result", is_error=False, result="Done")
 
     def test_work_that_waited_for_a_slot_goes_on_after_a_shutdown(self):
         for how in (signal.SIGKILL, signal.SIGTERM):
-            for o in [self.new("slow slow slow slow slow slow") for _ in range(8)]:
+            for o in [self.new("slow slow slow slow slow slow") for _ in range(9)]:  # one more than the slots, for the person
                 self.wait(o, "working")
             id = self.new("step")
             self.proc.send_signal(how)
@@ -1725,7 +1955,7 @@ exit 1
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
     def test_your_message_gets_the_slot_of_a_turn_that_waits(self):
-        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer."""
+        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer. So is the one place more."""
         self.proc.terminate(), self.proc.wait(20)
         with open(f"{self.home}/vitals.lua", "a") as f:
             f.write("\nvitals.slots = 3\n")
@@ -1735,14 +1965,44 @@ exit 1
         self.assertTrue(self.until(lambda: self.agent(lead)["state"] == self.agent(other)["state"] == "working"))
         helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
         self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
-        mine = self.new("step")
+        first, mine = self.new("slow " * 40), self.new("step")
         self.wait(mine, "idle", seconds=10)
+        self.assertEqual(self.agent(first)["state"], "working")
         self.assertEqual((self.agent(helper)["state"], self.agent(helper)["held"]), ("queued", True))
         self.assertEqual(self.agent(lead)["state"], "working")
         # A message for the one that waits lets it go on, although nothing has ended.
         self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
         self.assertTrue(self.until(lambda: self.agent(helper)["turns"] == 2 and self.agent(helper)["state"] == "idle", seconds=10))
         self.assertEqual((self.kinds(helper).count("user"), self.agent(lead)["state"]), (2, "working"))
+
+    def test_one_place_more_is_only_for_what_you_send(self):
+        """The computer is calm, and all three slots are taken by turns that really work."""
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 3\n")
+        self.start()
+        def helper(prompt):
+            return self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": prompt, "parent": lead})[1]["id"]
+        lead = self.new("slow " * 40)
+        busy = [lead, helper("slow " * 40), helper("slow " * 40)]
+        self.assertTrue(self.until(lambda: all(self.agent(id)["state"] == "working" for id in busy)))
+        waits = helper("step")
+        # However a turn there ends, the place is free again afterwards.
+        for prompt, ends in (("step", "idle"), ("step fail", "failed"), ("slow " * 40, "stopped"), ("step", "idle")):
+            id = self.new(prompt)
+            if ends == "stopped":
+                self.wait(id, "working", seconds=5)
+                self.call("POST", f"/api/agents/{id}/stop")
+            self.wait(id, ends, seconds=5)
+            self.assertTrue(self.until(lambda: self.call("DELETE", f"/api/agents/{id}")[0] == 200, seconds=5))
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"]), ("queued", "Waiting for a free slot"))
+        # With that place taken too, the next message of the person waits as well, and goes before the helper.
+        first, second = self.new("slow " * 40), self.new("slow " * 40)
+        self.wait(first, "working", seconds=5)
+        self.assertEqual((self.agent(second)["state"], self.agent(second)["doing"]), ("queued", "Waiting for a free slot"))
+        self.call("POST", f"/api/agents/{busy[2]}/stop")
+        self.wait(second, "working", seconds=5)
+        self.assertEqual(self.agent(waits)["state"], "queued")
 
     def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
         """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
@@ -1757,6 +2017,13 @@ exit 1
             return line.getresponse()
 
         self.assertEqual(ask(a, "a1", "another key").status, 403)
+        # One of an agent whose turn never begins does not keep the only place.
+        helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": a})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
+        self.assertEqual(ask(helper, "h1").read(), b"")
+        self.call("POST", f"/api/agents/{helper}/stop")
+        self.wait(helper, "stopped", seconds=5)
+        time.sleep(1)  # it is said at once, and its thread hears of it at its next look
         self.assertEqual((ask(a, "a1").read(), ask(a, "a1").read()), (b"", b""))
         self.assertEqual(ask(b, "b0", command="cd src && git status").read(), b"")  # done in a moment, so it never waits
         gone, waits = ask(b, "b1"), ask(b, "b2")
@@ -2127,6 +2394,61 @@ exit 1
         self.call("POST", f"/api/agents/{lead}/prompt", {"text": "slow slow slow"})
         self.wait(lead, "working")
         self.assertEqual((self.call("POST", f"/api/agents/{lead}/close")[0], self.closed(lead)), (409, ""))
+
+    def test_a_closed_chat_keeps_its_mode_and_the_plan_it_offered(self):
+        runs = self.claude_that("""
+if seen["mode"] == "plan":
+    ask(3, "tools/call", {"name": "offer_plan", "arguments": {"plan": "**Goal** one button"}})
+""")
+        lead = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "plan"})[1]["id"]
+        self.wait(lead, "needs_you")
+        plans = self.helper(lead, "paint")
+        question = self.wait(plans, "needs_you")["question"]
+        self.assertTrue(self.until(lambda: all("done" in self.kinds(id) for id in (lead, plans))))
+        status, answer = self.call("POST", f"/api/agents/{plans}/close?by={lead}")
+        self.assertEqual((status, self.closed(plans)), (409, ""), answer)
+        self.assertIn("asks the person", answer["error"])
+        self.assertEqual(self.call("POST", f"/api/agents/{plans}/close"), (200, {"closed": 1}))
+        # The mode of its lead goes for it too, or it could do more than that one after it is opened.
+        for mode in ("ask", "plan"):
+            self.call("POST", f"/api/agents/{lead}", {"mode": mode})
+            self.assertEqual((self.agent(plans)["mode"], self.closed(plans)), (mode, "you"))
+        os.environ["VITALS_CLAUDE"] = f"{self.home}/fake-claude"
+        self.addCleanup(os.environ.pop, "VITALS_CLAUDE", None)
+        self.proc.send_signal(signal.SIGKILL), self.proc.wait(), self.start()
+        now = self.agent(plans)
+        self.assertEqual([now[k] for k in ("closed", "mode", "state", "question")], ["you", "plan", "needs_you", question])
+        now = self.call("POST", f"/api/agents/{plans}/open")[1]
+        self.assertEqual((now.get("closed", ""), now["mode"], now["question"]), ("", "plan", question))
+        # A yes from elsewhere, while it is closed, carries the plan out and opens it.
+        self.assertEqual(self.call("POST", f"/api/agents/{plans}/close")[0], 200)
+        before = len(runs())
+        self.assertEqual(self.answer(plans, "yes", question=question)[0], 200)
+        self.assertTrue(self.until(lambda: len(runs()) > before))
+        self.assertEqual((runs()[before]["mode"], self.agent(plans)["mode"], self.closed(plans)), ("auto", "auto", ""))
+
+    def test_nobody_closes_a_chat_whose_turn_waits_for_a_yes(self):
+        runs = self.claude_that("""
+step = {"tool_name": "Bash", "input": {"command": "touch one"}, "tool_use_id": "t"}
+seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"]
+""")
+        lead = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        self.wait(lead, "needs_you")
+        asks = self.helper(lead, "paint")
+        question = self.wait(asks, "needs_you")["question"]
+        for query, why in ((f"?by={lead}", "asks the person"), ("", "Stop paint before")):
+            status, answer = self.call("POST", f"/api/agents/{asks}/close{query}")
+            self.assertEqual((status, self.closed(asks)), (409, ""), answer)
+            self.assertIn(why, answer["error"])
+        # The turn is still there and goes on with the answer.
+        self.answer(asks, "yes", question=question)
+        self.wait(asks, "idle")
+        self.assertEqual([r["answer"] for r in runs()], ["allow"])
+        # With that the person wrote to it, so it stays until they close it.
+        status, answer = self.call("POST", f"/api/agents/{asks}/close?by={lead}")
+        self.assertEqual((status, self.closed(asks)), (409, ""), answer)
+        self.assertIn("wrote to", answer["error"])
+        self.assertEqual(self.call("POST", f"/api/agents/{asks}/close"), (200, {"closed": 1}))
 
     def test_a_lead_hears_of_a_question_that_the_person_closed(self):
         lead = self.wait(self.new("step"), "idle")["id"]

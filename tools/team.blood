@@ -7,6 +7,10 @@ pub struct Caller {
     pub agent: str
     pub home: str
     pub port: u64
+    /// How much the agent may do in this turn, see `core/mode.blood`.
+    pub mode: str = "auto"
+    /// The number of the step it runs, for a command that may have to wait for its place. See `room.blood`.
+    pub call: str = ""
 }
 
 /// Most helpers one lead may have at the same time.
@@ -103,7 +107,7 @@ priv fn stop_helper(input: str, caller: Caller) -> ToolOutput needs { http.Clien
     let team = team_of(caller) ?? return no_daemon()
     let .Some(h) = team.find({ a => a.id == want.id && a.parent == caller.agent }) else { return ToolOutput.bad("${want.id} is not one of your helpers") }
     if !h.closed.is_empty() { return ToolOutput.good("${h.name} is closed already") }
-    if !h.is_busy() && h.wakes == 0 {
+    if !h.is_running() && h.wakes == 0 {
         let _ = post(caller, "/api/agents/${h.id}/close?by=${caller.agent}", "{}") catch { DaemonError { message } => return ToolOutput.bad(message) }
         return ToolOutput.good("${h.name} had finished and is closed. A message opens it again.")
     }
