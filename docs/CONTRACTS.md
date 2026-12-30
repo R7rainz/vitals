@@ -71,9 +71,11 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
 - `pub fn run_<group>(name: str, input: str, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
   when the name is not in this group
 
-Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
+Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D, helpers get neither `start_helper` nor
+`stop_helper`, and no word of them in their instructions), `settings` (lane E:
 `change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
-`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone). They are joined in
+`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone), `progress` (`show_progress`, only for helpers,
+see [How far a helper is](#how-far-a-helper-is)). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
@@ -325,6 +327,19 @@ If one of them fails, is stopped or is deleted, it does not start: it is `stoppe
 with the other results. One that was cut off, asks the person or has a reminder is not finished yet. An id that is not such a
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.
+
+## How far a helper is
+
+`Agent.tasks_done` of `Agent.tasks`, both 0 while it has no list. They come only from its own list: a helper sends the whole of it with `show_progress`
+(`{"tasks":["Read it","Mend it"],"done":1}`), and the newest one counts. So `tasks` can also shrink. An empty list ends it. One that says more is done
+than there is, or is longer than 8,000 bytes, changes nothing.
+
+- The list is the `detail` of that `tool` event, so the words of the tasks are in the timeline. The first `done` of them are done.
+- It is no new `doing`: that stays with the step the agent really works on.
+- A new prompt from somebody ends the list. It stays while the same work goes on: after an answer, a cut, a wait for an account, a reminder, or
+  when its helpers are done.
+- It also stays when the turn ends or fails, so 3 of 5 may stand there at rest: some never send the last one. Then `state` says more than the list.
+- A helper need not have one. Small models rarely do, and short work needs none.
 
 ## Closed chats
 

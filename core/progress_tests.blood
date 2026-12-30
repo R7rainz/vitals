@@ -1,0 +1,62 @@
+namespace vitals.core
+
+priv fn list(done: u64, tasks: Vec<str>) -> Event {
+    Event { kind: "tool", tool: "mcp__vitals__show_progress", text: "Updating its task list", detail: "{\"tasks\":${std.json.encode(tasks)},\"done\":$done}" }
+}
+
+priv fn far(a: Agent) -> (u64, u64) { (a.tasks_done, a.tasks) }
+
+test "only a real list counts, and never more done than there is" {
+    assert progress_in(r#"{"tasks":["Read","Fix","Test"],"done":1}"#) == .Some((1, 3))
+    assert progress_in(r#"{"done":0,"tasks":[],"note":"x"}"#) == .Some((0, 0))
+    assert progress_in(r#"{"tasks":["Read"," ",""],"done":1}"#) == .Some((1, 1))
+    for bad in [
+        "", "[]", "{}", "nonsense", r#"{"tasks":["Read"]}"#, r#"{"tasks":["Read"],"done":2}"#, r#"{"tasks":["Read"],"done":-1}"#, r#"{"tasks":["Read"],"done":"1"}"#
+        r#"{"tasks":[{"task":"Read"}],"done":0}"#, r#"{"tasks":"Read","done":0}"#, r#"{"tasks":[""],"done":1}"#, r#"{"tasks":["Read"],"done":99999999999999999999}"#
+    ] { assert progress_in(bad) is .None }
+    let huge = std.json.encode(["Read" for _ in 0..5000u64])
+    assert progress_in("{\"tasks\":$huge,\"done\":1}") is .None
+}
+
+test "an agent is as far as its newest list says, and what it does now stays in sight" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(Event { kind: "user", why: "you" })
+    a.apply(Event.of("status", "Starting"))
+    a.apply(Event { tool: "Bash", ..Event.of("tool", "Running the tests") })
+    assert far(a) == (0, 0)
+    a.apply(list(1, ["Read", "Fix", "Test"]))
+    assert far(a) == (1, 3) && a.doing == "Running the tests" && a.steps == 2
+    // One was dropped, then the API engine's name for the tool, then nonsense and a tool of somebody else.
+    a.apply(list(1, ["Read", "Fix"]))
+    assert far(a) == (1, 2)
+    a.apply(Event { tool: "show_progress", ..list(2, ["Read", "Fix"]) })
+    a.apply(list(9, ["Read"]))
+    a.apply(Event { tool: "mcp__other__show_progress", ..list(0, ["Read"]) })
+    assert far(a) == (2, 2)
+    a.apply(list(0, []))
+    assert far(a) == (0, 0)
+}
+
+test "a list ends with new work, and stays while the same work goes on" {
+    for (before, who, stays) in [
+        ("done", "you", false), ("done", "b1", false), ("done", "automation:m1", false), ("stopped", "you", false), ("error", "you", false)
+        ("done", "helpers", true), ("done", "reminder:m1", true), ("cut_off", "you", true), ("need", "you", true), ("paused", "you", true)
+    ] {
+        let a = Agent { id: "a", name: "A", dir: "/" }
+        a.apply(Event { kind: "user", why: "you" })
+        a.apply(list(1, ["Read", "Fix"]))
+        a.apply(if before == "cut_off" { Event { kind: "stopped", why: "cut_off" } } else { Event.of(before, "x") })
+        // What it had reached is still to be seen, also in a closed chat.
+        assert far(a) == (1, 2)
+        a.apply(Event { kind: "closed", why: "you" })
+        a.apply(Event { kind: "opened", why: "you" })
+        assert far(a) == (1, 2)
+        a.apply(Event { kind: "user", why: who.clone() })
+        assert far(a) == if stays { (1, 2) } else { (0, 0) }
+    }
+}
+
+test "a record from a Vitals that knew no lists has none" {
+    let old = std.json.encode(Agent { id: "a", name: "A", dir: "/", tasks: 7, tasks_done: 3 }).replace("\"tasks_done\":3,\"tasks\":7,", "")
+    assert !old.contains("tasks") && far(std.json.decode<Agent>(old)?) == (0, 0)
+}
