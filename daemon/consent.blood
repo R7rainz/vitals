@@ -70,17 +70,20 @@ pub fn answered(chat: vitals.core.Agent, text: str, question: u64) -> bool
     if chat.question == 0 || !YES.contains(std.text.ascii_lower_str(text).trim()) { return false }
     let .Some(wish) = open_wish(chat) else { return false }
     if question == 0 { fail No { status: 409, message: "A yes has to name its question, which is number ${chat.question}" } }
-    // The yes itself is what the agent goes on with.
     if wish.plan {
         set_up(chat, NewSetup { mode: .Some(vitals.core.AUTO) })?
-        return false
+        send(chat.id, text, "", "The chat is in auto now. Carry out your plan.")?
+        return true
     }
     // What they saw is what they get.
     if (question_for(wish) catch { No { .. } => "" }) != wish_text(chat) { fail No { status: 409, message: "This has changed since you were asked. Let ${chat.name} ask again" } }
     let said = grant(wish)?
     settle(chat)
-    // Its turn still runs. It reads the yes afterwards, as any other message.
-    if occupied(chat) { return false }
+    // Its turn still runs, and was told that nothing has changed yet. After a bare yes it would ask for the same again.
+    if occupied(chat) {
+        send(chat.id, text, "", "Vitals has already done it: $said")?
+        return true
+    }
     publish(vitals.core.Event { kind: "user", agent: chat.id.clone(), text: text.clone(), why: "you" })
     // No turn: there is nothing left to do for the agent, so this costs no tokens.
     publish(vitals.core.Event { kind: "done", agent: chat.id.clone(), text: said, why: "yes" })
