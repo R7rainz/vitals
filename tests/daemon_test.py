@@ -1425,7 +1425,7 @@ wait
         self.assertTrue(written.endswith('vitals.theme.accent = "#ff69b4"\nvitals.keys.next = "l"\n'), written)
         ok, listed = self.tool(lead, "show_settings", {})
         self.assertIn("keys.next = l (default ])", listed)
-        self.assertIn("theme.bad = the default, your terminal's bright red", listed)
+        self.assertRegex(listed, r"theme\.bad = .*#FF5D6C")
 
         for name, value, why in (("keys.reply", "a", "vitals.keys.answer and vitals.keys.reply"),
                                  ("theme.accent", "pink", "must be a colour"), ("nope", "1", "There is no setting")):

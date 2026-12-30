@@ -197,7 +197,7 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 - **All need a login.** Then waiting does not help: the agent is `needs_you` with `paused` true and `resumes` 0, and its question says what
   to run. It still goes on by itself as soon as an account works. An answer waits as a `message` and lets Vitals try the logins again.
 - **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
-- One notification says that work stands still, and one that it goes on, however many agents wait.
+- One notification says that work stands still, as soon as nobody works any more, and one that it goes on, however many agents wait.
 
 ## Answering a question
 
