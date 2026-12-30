@@ -39,6 +39,11 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
         emit(check_event(turn))
         return 0
     }
+    // Every engine would say this in its own way, and Claude Code as if itself were missing.
+    if !(std.sys.Fs.exists(turn.dir) ?? true) {
+        emit(vitals.core.Event { kind: "error", ok: false, text: "The folder of this chat is gone: ${turn.dir}. Put it back, or start a new chat where the project is now" })
+        return 0
+    }
     let known = vitals.accounts.load(turn.home) ?? {
         emit(vitals.core.Event { kind: "error", ok: false, text: "The account list (accounts.json) cannot be read. Fix or delete it." })
         return 0

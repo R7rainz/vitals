@@ -107,8 +107,6 @@ class Tui(unittest.TestCase):
             json.dump([{"id": "one", "kind": "test"}], f)
         with open(f"{self.home}/data/vitals.lua", "w") as f:
             f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
-        with open(f"{self.home}/data/view.json", "w") as f:
-            json.dump({"told": ["steps", "agents"]}, f)  # a tip would stand where the keys do, until the next key
         self.apps = []
 
     def tearDown(self):
@@ -160,7 +158,10 @@ class Tui(unittest.TestCase):
         """Goes to the chat of an agent, with letters going into its message box."""
         app.keys("\x06", name, ENTER)  # Ctrl+F
         self.see(app, f"{name}")
-        self.see(app, "/ commands")  # only while letters go into the box
+        # Only while letters go into the box. The tip after the first answer can stand in its place.
+        end = time.time() + 8
+        while not any(squeeze(t) in app.screen() for t in ("/ commands", "Ctrl+O shows every step")):
+            self.assertLess(time.time(), end, f"the message box of {name} did not open")
 
     def until(self, what, seconds=8):
         end = time.time() + seconds
@@ -604,6 +605,8 @@ if os.fork() == 0:
             pass
 
     def test_the_helpers_of_a_chat_show_inside_it(self):
+        with open(f"{self.home}/data/view.json", "w") as f:
+            json.dump({"told": ["steps", "agents"]}, f)  # a tip would stand where the keys do, until the next key
         app = self.open(width=142, height=43)
         self.see(app, "No agents yet")
         lead = self.new("Lead", "step")
