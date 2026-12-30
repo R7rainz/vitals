@@ -296,14 +296,15 @@ vitals.agents.quick = false
 The second line switches one off. A kind can also have a `prompt` with extra instructions, and `own_copy = true` for a Git branch of its
 own.
 
-### See them work, in panes
+### See them work in panes of the terminal
 
-In Rex, tmux, WezTerm, Zellij and Kitty (with `allow_remote_control` and `listen_on` set), the helpers of the open chat get a pane of the
-terminal beside it, two at a time. A pane is the whole app on that helper, so you can type to it. It closes a few seconds after the helper is
-done, unless you used it. A helper that failed or asks you something keeps its pane.
+`/pane` opens a helper or another chat in a pane of the terminal, in Rex, tmux, WezTerm, Zellij and Kitty (with `allow_remote_control` and
+`listen_on` set). So does Esc and then `P` in the list and in Ctrl+G. A pane is the whole app on that chat, so you can type to it, and it
+stays until you close it.
 
-- `/pane` opens a helper or another chat in a pane, and so does Esc and then `P` in the list and in Ctrl+G. A pane you opened stays.
-- `/settings panes ask` only tells you that a helper works, `off` does nothing by itself. `panes_most` is how many open at once.
+- `/settings panes auto` gives the helpers of the open chat a pane by themselves, two at a time (`panes_most`). Such a pane closes a few
+  seconds after the helper is done, unless you used it. A helper that failed or asks you something keeps its pane. `ask` only tells you
+  that a helper works.
 - **Your terminal has no panes?** `/pane` offers to set up tmux. It shows the command, such as `brew install tmux`, runs it only after your
   yes, and then goes on in tmux with the same chat. `v` after Esc shows chats side by side without any of that.
 
@@ -443,7 +444,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/review` | A second agent looks for faults in the changes |
 | `/agents` | All agents on one screen, and what each one does. Ctrl+G too |
 | `/helpers` | Go to a helper of this chat |
-| `/pane` | A helper or another chat in a [pane of the terminal](#see-them-work-in-panes) |
+| `/pane` | A helper or another chat in a [pane of the terminal](#see-them-work-in-panes-of-the-terminal) |
 | `/chats` | Go to another chat. `/resume` is the same |
 
 ### By themselves
@@ -643,7 +644,7 @@ fixed.
 
 | Setting | What it does | Default |
 |---|---|---|
-| `panes` | Helpers in panes of the terminal: `auto` opens them, `ask` only tells you, `off` does neither | auto |
+| `panes` | Helpers in panes of the terminal: `auto` opens them, `ask` only tells you, `off` does neither | off |
 | `panes_most` | How many such panes at once, 1 to 6 | 2 |
 
 ### Numbers at the top

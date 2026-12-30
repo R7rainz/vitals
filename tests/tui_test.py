@@ -602,6 +602,8 @@ if os.fork() == 0:
 
     def test_helpers_get_panes_beside_their_lead(self):
         self.fake_panes("rex", "REX_BLOCK")
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.panes = "auto"\n')
         app = self.open(env={"REX_BLOCK": "block:me", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
         self.see(app, "No agents yet")
         lead = self.new("Lead", "step")
