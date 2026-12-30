@@ -91,6 +91,7 @@ turn had already run tools, the next account is told what was done, so work is n
 | `skills/` | instructions an agent loads when a task needs them |
 | `cli/` | command line entry points |
 | `config/` | reads `vitals.lua` |
+| `updates/` | the changelog as versions, the question to GitHub for a newer one, and installing it |
 
 Dependencies point one way: `cli` and `daemon` may use everything, `engines` and `tools` may use
 `core` and `accounts`, and `core` uses nothing of ours.

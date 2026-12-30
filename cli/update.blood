@@ -1,17 +1,53 @@
-/// `vitals update` and `vitals restart`: the newest release over this copy, and the running Vitals ended and started again.
+/// `vitals update` and `vitals restart`: the newest release over this copy, and the running Vitals ended and started again. Also what
+/// follows when the app installed one.
 namespace vitals
 
-const INSTALLER: str = "https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh"
-/// The whole file first. Half a download must run nothing, and none at all must not look like success.
-const UPDATE: str = "text=$$(curl -fsSL \"$$1\") || { echo 'vitals: the installer could not be downloaded. Nothing was changed.' >&2; exit 1; }; sh -c \"$$text\""
-
-/// The same install.sh as the first time, for the folder this copy is in. It restarts Vitals itself.
-priv fn update() -> u8 needs { std.sys.Host } {
+/// Asks and installs, or only says what there is. `rest` is what was typed after it.
+priv fn update(rest: str, port: u16) -> u8 needs { std.sys.Host } {
+    let other = std.sys.Env.var("VITALS_RELEASE_URL") ?? ""
+    if rest == "--check" { return check_update(other) }
+    if !rest.is_empty() { return no("vitals update installs the newest version, and vitals update --check only looks for one") }
+    if std.sys.Env.var(vitals.updates.AGENT_MARK) is .Some(_) { return no("an agent cannot update Vitals. The person does it, with /update in the app") }
     try {
-        let cmd = std.sys.command("/usr/bin/env")
-        cmd.args = ["VITALS_BIN_DIR=${std.path.parent(vitals.core.own_program()?) ?? "/"}", "/bin/sh", "-c", UPDATE.clone(), "sh", INSTALLER.clone()]
-        if with_terminal(cmd)? is .Code { code } && code == 0 { 0 } else { 1 }
+        let program = vitals.core.own_program()?
+        let source = vitals.updates.source_of(program)
+        if !source.is_empty() { return no("this one was built from source. Update it there: ${vitals.updates.from_source(source)}") }
+        let text = vitals.updates.newest_changelog(other)
+        if !vitals.updates.releases(text).is_empty() && vitals.updates.newer_than(VERSION, text).is_empty() {
+            say("Vitals $VERSION is the newest version.")
+            return 0
+        }
+        let dir = std.path.parent(program) ?? "/"
+        if !(with_terminal(command_of(vitals.updates.words_to_install(dir, port.to_u64(), other)))? is .Code { code: 0 }) { return 1 }
+        if vitals.updates.version_in(dir) == VERSION { return no("nothing new was installed. This is still Vitals $VERSION") }
+        0
     } catch { std.sys.IoError { kind, .. } => no("the update could not be started ($kind)") }
+}
+
+/// Ends with 0 when this is the newest version, 3 when there is a newer one, 1 when nobody could tell.
+priv fn check_update(other: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    let text = vitals.updates.newest_changelog(other)
+    if vitals.updates.releases(text).is_empty() { return no("no answer from GitHub. This is Vitals $VERSION") }
+    let newer = vitals.updates.newer_than(VERSION, text)
+    if newer.is_empty() {
+        say("Vitals $VERSION is the newest version.")
+        return 0
+    }
+    say("Vitals ${newer[0].version} is out. This is $VERSION.")
+    for r in newer { say(vitals.tui.clean("\n## ${r.version} (${r.date})\n\n${r.text}", true)) }
+    3
+}
+
+/// Becomes the new version, with the chat `id` open. The old program would stay in memory if it only started that.
+priv fn open_again(id: str, port: u16) -> u8 needs { std.sys.Host, std.sys.ProcSys } {
+    try {
+        let program = vitals.core.own_program()?
+        let words: Vec<str> = [program.clone()]
+        words.append_move(if id.is_empty() { ["new"].to_vec() } else { ["resume", id.clone()].to_vec() })
+        words.append_move(["--port", "$port"])
+        std.sys.exec_replace(program, words, std.sys.EnvMap.from(std.sys.Env.vars())?)?
+        0
+    } catch { _ => no("the update is installed. Open it with: vitals") }
 }
 
 priv fn is_free(home: str) -> bool needs { std.sys.Fs } {
