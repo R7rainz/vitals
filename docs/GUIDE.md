@@ -869,7 +869,7 @@ fixed.
 |---|---|---|
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `hints` | The line of keys at the bottom | true |
-| `widgets` | The numbers at the top, in your order. `none` is none | asks working failed queued account limits spend tokens computer |
+| `widgets` | The numbers at the top, in your order. `none` is none | asks working failed queued limits account spend tokens computer |
 
 ### Helpers
 
@@ -882,7 +882,7 @@ fixed.
 ### Numbers at the top
 
 `/widgets` switches them on and off. In the file, name them in the order you want: `vitals.widgets = "asks limits tokens"`. Where the window is
-narrow, the last ones go first.
+narrow, those that do not fit are left out, the last ones first.
 
 | Name | What it shows |
 |---|---|
@@ -891,8 +891,8 @@ narrow, the last ones go first.
 | `failed` | How many agents failed |
 | `cut_off` | How many agents were cut off in the middle |
 | `queued` | How many agents wait for their turn |
-| `account` | Whose login this chat works with: its mail address, or the name of an API key. In a new chat, the one it would use |
 | `limits` | How much of each limit of that account is used. Red from 80% on |
+| `account` | Whose login this chat works with: its mail address, or the name of an API key. In a new chat, the one it would use |
 | `spend` | What all agents cost today |
 | `tokens` | What this chat has used |
 | `computer` | How busy the computer is |

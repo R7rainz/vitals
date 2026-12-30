@@ -30,6 +30,20 @@ test "limits are those of the chat's account and model, and one that is nearly u
     assert says(app, "limits") == ["5H LIMIT|11%"]
 }
 
+priv fn fitting(a: App, room: u64) -> Vec<str> { [w.label.clone() for w in a.top_widgets(room, 2, true)] }
+
+test "in a narrow window the limits stay, and what does not fit gives its place to what does" {
+    let app = numbered(.None)
+    app.settings.widgets = "limits account tokens"
+    let all = fitting(app, 200)
+    let limits = app.widget("limits").len()
+    assert all.len() == limits + 2 && all[limits] == "ACCOUNT"
+    let room = 2 * limits + app.widget("tokens")[0].width()
+    for w in app.widget("limits") { room += w.width() }
+    // Too little for the address, and just enough for the number behind it.
+    assert fitting(app, room) == [x.clone() for x in all if x != "ACCOUNT"] && fitting(app, room - 1).len() == limits
+}
+
 test "the account is the one of the open chat, or the one a new chat would take" {
     let app = numbered(.None)
     assert says(app, "account") == ["ACCOUNT|one@example.com"]
