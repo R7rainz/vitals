@@ -12,6 +12,9 @@ pub fn App.open_picker(mut a: App, seek: Seek) {
         .Histories => Picker.open(seek, "Search every history", [])
         .Settings => Picker.open(seek, "Settings", a.setting_choices())
         .Messages => Picker.open(seek, "Your messages", a.message_choices())
+        .Helpers => Picker.open(seek, "Helpers of this chat", a.helper_choices())
+        .Models => Picker.open(seek, "Model for this chat", a.model_choices())
+        .Efforts => Picker.open(seek, "Effort for this chat", a.effort_choices())
     })
 }
 
@@ -26,6 +29,8 @@ pub fn App.agent_choices(a: App) -> Vec<Choice> {
         }
     } for i in a.newest_first()]
 }
+
+fn App.helper_choices(a: App) -> Vec<Choice> { [c.clone() for c in a.agent_choices() if a.find(c.key) is .Some(i) && a.agents[i].parent == a.cursor] }
 
 /// Each folder an agent worked in, the last used on top.
 priv fn App.folder_choices(a: App) -> Vec<Choice> {
@@ -57,6 +62,11 @@ pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
         if p.editing.is_empty() && p.input.is_empty() && code == terminal.KEY_BACKSPACE && p.held() is .Some(c) { return a.set_setting(c.key, "") }
     }
     if p.seek is .Messages && a.message_key(p, code, mods) { return }
+    let typed = p.input.text().trim()
+    if p.seek is .Models && code == terminal.KEY_ENTER && p.held() is .None && !typed.is_empty() {
+        a.picker = .None
+        return a.choose("model", typed)
+    }
     let held = p.held()
     let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
     a.picker = .Some(p.clone())
@@ -77,7 +87,9 @@ pub fn App.take_choice(mut a: App, p: Picker) {
     if p.seek is .Settings { return a.change_setting(c.key) }
     a.picker = .None
     match p.seek {
-        .Agents => {
+        .Models => a.choose("model", c.key)
+        .Efforts => a.choose("effort", c.key)
+        .Agents | .Helpers => {
             a.accounts = .None
             a.go(c.key)
             a.write()

@@ -1,0 +1,156 @@
+/// Setting up the agent of a chat: its model, its effort and everything else a person can choose for it, from the box or
+/// on one screen. In a chat that has no agent yet the choices wait for its first message.
+namespace vitals.tui
+
+pub const EFFORTS: [str; 5] = ["low", "medium", "high", "xhigh", "max"]
+/// The word for leaving it to the account.
+const USUAL: str = "default"
+
+/// Going through the efforts is one change, not one for each step.
+const CALM_MS: u64 = 700
+
+/// An effort picked in the box and not sent yet. It is shown at once.
+pub struct Wish { pub id: str, pub effort: str, pub at: u64 }
+
+/// What was chosen for a chat before it has an agent.
+pub struct Fresh { pub name: str = "", pub model: str = "", pub effort: str = "", pub own_copy: bool = false }
+
+/// The model of the open chat. Empty means the account decides.
+fn App.model_now(a: App) -> str {
+    let i = a.find(a.cursor) ?? return if a.setup.model.is_empty() { a.settings.model.clone() } else { a.setup.model.clone() }
+    let x = a.agents[i]
+    // What it really ran on is more exact, until another one is chosen.
+    if x.model.is_empty() || x.ran_on.contains(x.model) { x.ran_on.clone() } else { x.model.clone() }
+}
+
+fn App.effort_now(a: App) -> str {
+    if a.wish is .Some(w) && w.id == a.cursor { return w.effort.clone() }
+    let i = a.find(a.cursor) ?? return if a.setup.effort.is_empty() { a.settings.effort.clone() } else { a.setup.effort.clone() }
+    a.agents[i].effort.clone()
+}
+
+/// The next effort, after the highest the lowest again.
+fn App.next_effort(mut a: App) {
+    let now = a.effort_now()
+    let next: u64 = 0
+    for i in 0..EFFORTS.len() { if EFFORTS[i] == now { next = (i + 1) % EFFORTS.len() } }
+    if a.find(a.cursor) is .None { a.setup.effort = EFFORTS[next].clone() } else {
+        a.settle_wish(true)
+        a.wish = .Some(Wish { id: a.cursor.clone(), effort: EFFORTS[next].clone(), at: a.now })
+    }
+}
+
+/// Sends the picked effort once the person has stopped, or right away before something that needs it.
+fn App.settle_wish(mut a: App, at_once: bool) {
+    let .Some(w) = a.wish else { return }
+    let (id, effort) = (w.id.clone(), w.effort.clone())
+    // Another step for the same agent takes its place.
+    if at_once && id == a.cursor || !at_once && since(w.at, a.now) < CALM_MS { return }
+    a.wish = .None
+    a.change(id, "effort", effort)
+}
+
+/// Before a message goes out, so it is already answered with the new effort.
+fn App.flush_wish(mut a: App) {
+    let .Some(w) = a.wish else { return }
+    let (id, effort) = (w.id.clone(), w.effort.clone())
+    a.wish = .None
+    a.change(id, "effort", effort)
+}
+
+/// Changes one thing about agent `id`. It shows at once, and the daemon's record of the agent follows.
+priv fn App.change(mut a: App, id: str, what: str, value: str) {
+    let i = a.find(id) ?? return
+    let was = if what == "effort" { a.agents[i].effort.clone() } else if what == "model" { a.agents[i].model.clone() } else { a.agents[i].name.clone() }
+    if was == value { return }
+    if what == "effort" { a.agents[i].effort = value.clone() } else if what == "model" { a.agents[i].model = value.clone() }
+    let body: Map<str, str> = Map.new()
+    body.insert(what.clone(), value.clone())
+    a.calls.push(.SetUp { id: id.clone(), body: std.json.encode(body) })
+}
+
+/// `what` is `model`, `effort` or `name`.
+fn App.choose(mut a: App, what: str, value: str) {
+    let v = if value == USUAL && what != "name" { "" } else { value.clone() }
+    if a.find(a.cursor) is .None {
+        match what { "model" => a.setup.model = v, "effort" => a.setup.effort = v, _ => a.setup.name = v }
+        return a.say("This chat starts with $what $value", false)
+    }
+    if what == "effort" { a.wish = .None }
+    a.change(a.cursor.clone(), what, v)
+}
+
+fn App.effort_choices(a: App) -> Vec<Choice> {
+    let now = a.effort_now()
+    let about = ["quick answers, few tokens", "a balance for everyday work", "thinks longer about hard problems", "thinks much longer", "as long as it takes, uses the most tokens"]
+    let out: Vec<Choice> = [a.option(USUAL, "", "what the account usually does", now.is_empty())]
+    for i in 0..EFFORTS.len() { out.push(a.option(EFFORTS[i], "", about[i], EFFORTS[i] == now)) }
+    out
+}
+
+/// The short names, and every model that is in use somewhere. Any other can be typed.
+fn App.model_choices(a: App) -> Vec<Choice> {
+    let now = a.model_now()
+    let out: Vec<Choice> = [a.option(USUAL, "", "what the account usually uses", now.is_empty())]
+    let seen: Set<str> = []
+    for (name, about) in [("opus", "for hard work"), ("sonnet", "for everyday work"), ("haiku", "fast, for small things")] {
+        out.push(a.option(name, "", about, now.contains(name)))
+        seen.insert(name.clone())
+    }
+    let used: Vec<str> = [a.settings.model.clone()]
+    for x in a.agents { used.append_move([x.model.clone(), x.ran_on.clone()]) }
+    for m in used { if !m.is_empty() && seen.insert(m.clone()) { out.push(a.option(m, model_name(m), "in use", m == now && !now.contains("opus") && !now.contains("sonnet") && !now.contains("haiku"))) } }
+    out
+}
+
+priv fn App.option(a: App, key: str, title: str, about: str, now: bool) -> Choice {
+    let start = "${fill(if title.is_empty() { key } else { title }, 14)}  "
+    Choice { key: key.clone(), text: "$start$about", quiet: start.len(), sign: if now { a.look.finished.clone() } else { " " }, ink: .Mark }
+}
+
+// The screen with everything
+
+fn App.setup_form(a: App) -> Form {
+    let efforts = [USUAL.clone()].to_vec()
+    for e in EFFORTS { efforts.push(e.clone()) }
+    let at: u64 = 0
+    for i in 0..efforts.len() { if efforts[i] == a.effort_now() { at = i } }
+    let (name, model, facts) = if a.find(a.cursor) is .Some(i) {
+        let x = a.agents[i]
+        let account = if x.account.is_empty() { "No account yet" } else { "Account now: ${clean(x.account, false)}" }
+        (clean(x.name, false), x.model.clone(), "$account. ${if x.branch.is_empty() { "Works in the folder itself" } else { "Works in its own copy, ${clean(x.branch, false)}" }}")
+    } else { (a.setup.name.clone(), a.setup.model.clone(), "Made from your first message when empty") }
+    let fields = [
+        text_field("name", "Name", facts, 1, name)
+        text_field("model", "Model", "Such as opus, sonnet or haiku. Empty: the account decides", 1, model)
+        choice_field("effort", "Effort", "How long it thinks", efforts, at)
+    ].to_vec()
+    if a.find(a.cursor) is .None { fields.push(choice_field("own_copy", "Works in", "A copy cannot collide with other agents. Needs a Git project.", ["the folder itself", "a copy of its own"], if a.setup.own_copy { 1 } else { 0 })) }
+    fields.push(choice_field("also", "Model and effort are for", "", ["this chat", "this and all new chats"], 0))
+    Form { goal: .SetUp { id: a.cursor.clone() }, title: if a.fresh { "This new chat" } else { "This chat" }, submit: "save", fields }
+}
+
+/// What the filled-in form changes about its agent, as the daemon takes it.
+fn setup_body(f: Form) -> str { std.json.encode(vitals.core.Setup { name: f.value("name"), model: f.value("model"), effort: effort_of(f) }) }
+
+priv fn effort_of(f: Form) -> str { if f.value("effort") == USUAL { "" } else { f.value("effort") } }
+
+fn App.save_setup(mut a: App, f: Form) {
+    let .SetUp { id: of } = f.goal else { return }
+    let id = of.clone()
+    if !id.is_empty() && f.value("name").is_empty() {
+        a.form = .Some(Form { problem: "An agent needs a name", ..f.clone() })
+        return
+    }
+    if f.value("also") != "this chat" {
+        for (name, value) in [("model", f.value("model")), ("effort", effort_of(f))] { a.set_setting(name, value) }
+    }
+    a.wish = .None
+    if id.is_empty() {
+        a.setup = Fresh { name: f.value("name"), model: f.value("model"), effort: effort_of(f), own_copy: f.value("own_copy") != "the folder itself" }
+        a.form = .None
+        return
+    }
+    a.form = .Some(Form { sent: true, problem: "", ..f.clone() })
+    a.calls.push(.SetUp { id, body: setup_body(f) })
+}

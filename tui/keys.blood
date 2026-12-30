@@ -79,6 +79,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         if a.reader.is_open() { a.next_message(code == terminal.KEY_DOWN) }
         return .Redraw
     }
+    if code == terminal.KEY_TAB && mods & terminal.MOD_SHIFT != 0 && a.has_box() && a.form is .None {
+        a.next_effort()
+        return .Redraw
+    }
     let is_find = mods & terminal.MOD_CTRL != 0 && code == 'f'
     if a.form is .Some(f) {
         if is_find {
@@ -129,6 +133,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         return .Redraw
     }
     match code {
+        c if c == 'y' && a.asks_yes() => a.say_yes()
         c if c == k.find => a.open_picker(.Agents)
         c if c == k.search_all => a.open_picker(.Histories)
         c if c == k.search => a.start_typing()
@@ -150,6 +155,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.previous_ask => if a.reader.is_open() { a.next_message(false) }
         c if c == k.next_ask => if a.reader.is_open() { a.next_message(true) }
         c if c == k.timeline => a.open_timeline()
+        c if c == k.agent => if a.has_box() { a.form = .Some(a.setup_form()) }
         c if c == k.split => a.toggle_split()
         c if c == k.list => a.toggle_list()
         c if c == k.accounts => {
@@ -325,6 +331,8 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         }
         .Asking => a.answer()
         .Box => a.write()
+        .Model => a.open_picker(.Models)
+        .Effort => a.open_picker(.Efforts)
         .Dot { at } => {
             a.card = .None
             a.to_message(at)

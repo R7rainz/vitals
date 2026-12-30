@@ -8,6 +8,8 @@ pub enum Goal {
     NewAgent
     /// The check of the project that agent `id` works in.
     Check { id: str, project: str }
+    /// Everything about agent `id`. Empty for a chat that has none yet.
+    SetUp { id: str }
     /// `id` is empty for an account that does not exist yet.
     Account { id: str }
 }
@@ -144,7 +146,7 @@ fn App.after_form(mut a: App, act: FormAct) {
             a.box.of = .None
         }
         .Changed { .. } => if f.goal is .Account { id } { a.form = .Some(account_form(id, f)) }
-        .Submit => if f.goal is .Check { .. } { a.confirm_check(f) } else {
+        .Submit => if f.goal is .Check { .. } { a.confirm_check(f) } else if f.goal is .SetUp { .. } { a.save_setup(f) } else {
             let sent = f.clone()
             match a.call_of(f) {
                 .Ok(call) => {
@@ -162,6 +164,7 @@ fn App.after_form(mut a: App, act: FormAct) {
 /// Whether form `f` holds just what `call` sent. The answer to an old call must not touch what was typed since.
 fn App.holds(a: App, f: Form, call: Call) -> bool {
     if call is .SetCheck { id, command } { return f.goal is .Check { id: of, .. } && of == id && clean(f.value("command"), false) == command }
+    if call is .SetUp { id, body } { return f.goal is .SetUp { id: of } && of == id && setup_body(f) == body }
     a.call_of(f) is .Ok(made) && made == call
 }
 
@@ -177,7 +180,7 @@ fn App.was_sent(mut a: App, call: Call) {
 fn App.keep_draft(mut a: App, f: Form) {
     match f.goal {
         .NewAgent => a.set_draft("", f.value("prompt"))
-        .Account { .. } | .Check { .. } => {}
+        .Account { .. } | .Check { .. } | .SetUp { .. } => {}
     }
 }
 
@@ -194,11 +197,11 @@ priv fn App.call_of(a: App, f: Form) -> Result<Call, str> {
             if dir == "~" || dir.starts_with("~/") { dir = "${a.user_home}${dir[1..]}" }
             if !dir.starts_with("/") { return .Err("Give the whole path of the folder, starting with / or ~") }
             let name = f.value("name")
-            if name.is_empty() { name = first_words(prompt, 28) }
+            if name.is_empty() { name = chat_name(prompt) }
             .Ok(.Create { body: std.json.encode(NewAgent { name, dir, prompt, own_copy: f.value("own_copy") != "the folder itself" }) })
         }
         .Account { id } => account_call(id, f, a.accounts ?? [])
-        // Goes through `confirm_check`.
-        .Check { .. } => .Err("")
+        // These go through `confirm_check` and `save_setup`.
+        .Check { .. } | .SetUp { .. } => .Err("")
     }
 }

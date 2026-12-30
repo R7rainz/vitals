@@ -5,7 +5,7 @@ namespace vitals.tui
 /// Most lines of the text in sight, of messages that wait, and of commands.
 const BOX_ROWS: u64 = 8
 const WAITING_ROWS: u64 = 3
-const OFFER_ROWS: u64 = 12
+const OFFER_ROWS: u64 = 16
 
 /// Messages the agent has not read yet: those on their way, then those that wait for the turn to end.
 priv fn App.unread(a: App) -> Vec<(str, str)> {
@@ -64,29 +64,52 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     v.on_click(Msg.Click { on: .Box })
 }
 
-/// The list of commands. It grows out of the box, on the same ground.
+/// A row of the list of commands: a heading, a blank before the next one, or a command.
+priv enum OfferRow { Head { text: str }, Gap, One { at: u64 } }
+
+/// The list of commands. It grows out of the box, on the same ground. Without a word typed they stand in groups.
 fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let all = a.offered()
     if all.is_empty() { return }
     let air: u64 = if a.is_roomy() { 1 } else { 0 }
-    let rows = std.num.min<u64>(std.num.min<u64>(all.len(), std.num.max<u64>(a.talk_rows(), 2) - 1), OFFER_ROWS)
     let at = std.num.min<u64>(a.offer_at, all.len() - 1)
+    let grouped = a.box.input.text().len() == 1
+    let lines: Vec<OfferRow> = []
+    let chosen: u64 = 0
+    let longest: u64 = 0
+    for i in 0..all.len() {
+        if grouped && (i == 0 || all[i].group != all[i - 1].group) {
+            if i > 0 && air > 0 { lines.push(.Gap) }
+            lines.push(.Head { text: all[i].group.clone() })
+        }
+        if i == at { chosen = lines.len() }
+        lines.push(.One { at: i })
+        longest = std.num.max<u64>(longest, all[i].name.str_width() + all[i].takes.str_width() + 1)
+    }
+    let rows = std.num.min<u64>(std.num.min<u64>(lines.len(), std.num.max<u64>(a.talk_rows(), 2) - 1), OFFER_ROWS)
     let width = a.story_width()
     let edge = std.text.repeat(" ", a.margin() - 1)
-    let longest: u64 = 0
-    for c in all { longest = std.num.max<u64>(longest, c.name.str_width()) }
-    let names = std.num.min<u64>(std.num.min<u64>(longest, 26), width / 2)
-    let top = std.u64.saturating_sub(at + 1, rows)
+    let names = std.num.min<u64>(std.num.min<u64>(longest, 27), width / 2)
+    // The heading over the first one stays in sight.
+    let top = if chosen < rows { 0 } else { chosen + 1 - rows }
     v.overlay("offer", anchor: .Absolute, offset_x: a.story_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, 1 + a.ground_rows() + rows + air).to_i16(), width: wide(width), height: wide(rows + air), background: t.overlay, backdrop: false) { mut v =>
         if air > 0 { a.line(mut v, t, width, false, []) }
-        for i in top..top + rows {
-            let here = i == at
-            a.line(mut v, t, width, here, [
-                Piece { text: "${if here { a.look.cursor.clone() } else { " " }}$edge", ink: .Mark }
-                Piece { text: "/${pad(clean(all[i].name, false), names)}   ", ink: if here { .Strong } else { .Text } }
-                Piece { text: ui.tokens.fit(clean(all[i].about, false), std.u64.saturating_sub(width, names + 4 + 2 * a.margin()), .Right), ink: .Soft }
-            ])
-            v.on_click(Msg.Click { on: .Offer { at: i } })
+        for r in top..top + rows {
+            match lines[r] {
+                .Gap => a.line(mut v, t, width, false, [])
+                .Head { text } => a.line(mut v, t, width, false, [Piece { text: "$edge $text", ink: .Soft }])
+                .One { at: i } => {
+                    let here = i == at
+                    let name = ui.tokens.fit(clean(all[i].name, false), names, .Right)
+                    let takes = if all[i].takes.is_empty() { "" } else { " ${all[i].takes}" }
+                    a.line(mut v, t, width, here, [
+                        Piece { text: "${if here { a.look.cursor.clone() } else { " " }}$edge", ink: .Mark }
+                        Piece { text: "/$name", ink: if here { .Strong } else { .Text } }
+                        Piece { text: "${pad(takes, names - name.str_width())}   ${ui.tokens.fit(clean(all[i].about, false), std.u64.saturating_sub(width, names + 4 + 2 * a.margin()), .Right)}", ink: .Soft }
+                    ])
+                    v.on_click(Msg.Click { on: .Offer { at: i } })
+                }
+            }
         }
     }
 }
@@ -101,33 +124,42 @@ priv fn App.invitation(a: App, width: u64) -> str {
 /// Model and effort, how long it has worked, and at the right where and how much.
 priv fn App.draw_facts(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let on = a.is_writing()
-    let parts: Vec<Piece> = []
+    let ink: Ink = if on { .Text } else { .Soft }
     // Which of the two modes this is, by word and by light.
-    if !on { parts.push(Piece { text: "keys   ", ink: .Strong }) }
+    let mode = if on { "" } else { "keys   " }
+    let (model, effort) = (model_name(a.model_now()), clean(a.effort_now(), false))
+    let parts: Vec<(Piece, Option<Target>)> = [
+        (Piece { text: "${std.text.repeat(" ", a.margin())}$mode", ink: .Strong }, .None)
+        (Piece { text: "${if model.is_empty() { "default model" } else { model }}   ", ink }, .Some(Target.Model))
+        (Piece { text: "${if effort.is_empty() { "default effort" } else { effort }}   ", ink }, .Some(Target.Effort))
+    ]
     let dir = a.here.clone()
-    let (model, effort) = (a.fresh_model.clone(), a.fresh_effort.clone())
-    let (used, branch, time) = ("", "", "")
+    let (used, branch) = ("", "")
     if a.find(a.cursor) is .Some(i) {
         let x = a.agents[i]
         dir = x.dir.clone()
         branch = x.branch.clone()
-        model = if x.ran_on.is_empty() { x.model.clone() } else { x.ran_on.clone() }
-        effort = x.effort.clone()
         let tokens = x.tokens_in + x.tokens_out
         if tokens > 0 { used = "   ${short(tokens)}" }
-        if x.state is "working" { time = span(since(x.turn_started, a.now)) }
+        if x.state is "working" { parts.push((Piece { text: "${span(since(x.turn_started, a.now))}   ", ink: .Live }, .None)) }
     }
-    for p in [model_name(model), clean(effort, false)] { if !p.is_empty() { parts.push(Piece { text: "$p   ", ink: if on { .Text } else { .Soft } }) } }
-    if !time.is_empty() { parts.push(Piece { text: "$time   ", ink: .Live }) }
-    // Vitals keeps the Mac from sleeping while anyone works.
-    if a.settings.awake && a.agents.any({ x => x.state == "working" }) { parts.push(Piece { text: "awake   ", ink: .Soft }) }
     if branch.is_empty() { branch = a.branches.get_cloned(dir) ?? "" }
     let git = if branch.is_empty() { "" } else { " (${clean(branch, false)})" }
-    let inner = width - 2 * a.margin()
-    let room = std.u64.saturating_sub(inner, join_text(parts).str_width() + used.str_width())
+    let taken: u64 = a.margin() + used.str_width()
+    for (p, _) in parts { taken += p.text.str_width() }
+    // Vitals keeps the Mac from sleeping while anyone works. The first to go where it is narrow.
+    if taken + git.str_width() + 8 <= width && a.settings.awake && a.agents.any({ x => x.state == "working" }) {
+        parts.push((Piece { text: "awake   ", ink: .Soft }, .None))
+        taken += 8
+    }
+    let room = std.u64.saturating_sub(width, taken)
     // The end of a path says more than its start.
     let place = if room < git.str_width() { "" } else if room < git.str_width() + 8 { git.trim() } else { "${ui.tokens.fit(short_dir(dir, a.user_home), room - git.str_width(), .Left)}$git" }
-    parts.push(Piece { text: "${pad_left(place, room)}$used", ink: .Soft })
-    parts.insert(0, Piece { text: std.text.repeat(" ", a.margin()) }) ?? ()
-    a.line(mut v, t, width, false, parts)
+    parts.push((Piece { text: "${pad_left(place, room)}$used", ink: .Soft }, .None))
+    v.row(width: wide(width), height: .fixed(1), clip: true) { mut v =>
+        for (p, target) in parts {
+            a.line(mut v, t, p.text.str_width(), false, [p.clone()])
+            if target is .Some(on) { v.on_click(Msg.Click { on: on.clone() }) }
+        }
+    }
 }

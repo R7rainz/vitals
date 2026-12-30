@@ -1,0 +1,94 @@
+namespace vitals.tui
+
+fn asked(seq: u64, text: str, wish: str) -> vitals.core.Event { vitals.core.Event { seq, agent: "b", kind: "need", text: text.clone(), detail: wish.clone() } }
+
+test "Shift+Tab goes through the efforts at once, and sends only where it stops" {
+    let app = writing_to("a")
+    press(mut app, "half a message")
+    for _ in 0..2 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
+    assert app.effort_now() == "medium" && app.calls.is_empty() && picture(mut app, 80, false).contains("medium")
+    app.fit(80, 24, 12_000)
+    assert app.calls == [Call.SetUp { id: "a", body: "{\"effort\":\"medium\"}" }] && app.box.input.text() == "half a message"
+    // A message right after it is answered with the new effort already.
+    app.calls.clear()
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    enter(mut app)
+    assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"effort\":\"high\"}" } && app.calls[1] is .Prompt { .. }
+}
+
+test "model without a word opens a list with the current one marked, and any name can be typed" {
+    let app = writing_to("a")
+    press(mut app, "/model")
+    enter(mut app)
+    assert app.picker is .Some(p) && p.seek is .Models && p.all.len() >= 4
+    press(mut app, "sonn")
+    enter(mut app)
+    assert app.picker is .None && app.calls == [Call.SetUp { id: "a", body: "{\"model\":\"sonnet\"}" }]
+    app.calls.clear()
+    press(mut app, "/model")
+    enter(mut app)
+    press(mut app, "my-own-9")
+    enter(mut app)
+    assert app.calls == [Call.SetUp { id: "a", body: "{\"model\":\"my-own-9\"}" }]
+    // Refused: the daemon's own record comes back.
+    let _ = app.on_msg(.Refused { call: app.calls[0].clone(), why: "No" })
+    assert app.calls.contains(Call.State) && app.note == "No"
+}
+
+test "one screen holds name, model and effort, and makes them usual for new chats" {
+    let app = writing_to("a")
+    press(mut app, "/agent")
+    enter(mut app)
+    assert app.form is .Some(f) && f.goal is .SetUp { .. } && f.value("name") == "Agent a"
+    press(mut app, "2")
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    press(mut app, "opus")
+    for _ in 0..2 { let _ = app.on_key(terminal.KEY_TAB, 0) }
+    press(mut app, " ")
+    enter(mut app)
+    let sent = Call.SetUp { id: "a", body: "{\"name\":\"Agent a2\",\"model\":\"opus\",\"effort\":\"\"}" }
+    assert app.calls.contains(sent) && app.calls.contains(Call.SetConfig { line: "vitals.model = \"opus\"" })
+    let _ = app.on_msg(.Answer { call: sent, text: std.json.encode(some_agent("a", "working")) })
+    assert app.form is .None
+}
+
+test "an answer names the question it is for, and one key says yes to what was read" {
+    let app = ready(80)
+    app.go("b")
+    has_said(mut app, [asked(4, "Save this automation?\n\nPrompt:\n> look at **new** issues", "{\"delete\":\"x\"}")])
+    let text = picture(mut app, 80, false)
+    // As it is, so nothing in it can pass for something else.
+    assert text.contains("> look at **new** issues")
+    app.calls.clear()
+    press(mut app, "y")
+    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
+    // A plain question has no such key.
+    let other = ready(80)
+    other.go("b")
+    has_said(mut other, [asked(5, "Which colour?", "")])
+    other.calls.clear()
+    press(mut other, "y")
+    assert other.calls.is_empty()
+    press(mut other, "ared")
+    enter(mut other)
+    assert other.calls.contains(Call.Prompt { id: "b", text: "red", question: 5 })
+}
+
+test "a yes to a question longer than the screen waits until all of it was there" {
+    let app = ready(80)
+    app.go("b")
+    has_said(mut app, [asked(4, "Save this?\n${std.text.repeat("> a line\n", 60)}Answer yes to save it.", "{\"delete\":\"x\"}")])
+    let _ = picture(mut app, 80, false)
+    app.calls.clear()
+    press(mut app, "y")
+    assert app.calls.is_empty() && picture(mut app, 80, false).contains("Save this?")
+    press(mut app, "y")
+    assert app.calls.is_empty()
+    for _ in 0..8 { let _ = app.on_key(terminal.KEY_PAGE_DOWN, 0); let _ = picture(mut app, 80, false) }
+    press(mut app, "y")
+    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
+}
+
+test "a chat is named after what is asked, not after the command" {
+    assert chat_name("/team Build the shop") == "Build the shop" && chat_name("/plan") == "plan" && chat_name("Fix /tmp/a") == "Fix /tmp/a"
+}
