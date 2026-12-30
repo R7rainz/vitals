@@ -3,7 +3,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
 #
-# VITALS_BIN_DIR picks the folder. VITALS_RELEASE_URL picks where to download from, for tests and mirrors.
+# VITALS_BIN_DIR picks the folder. VITALS_RELEASE_URL picks where to download from, for tests and mirrors. VITALS_PORT is where the
+# running Vitals listens, when that is not the usual port.
 set -eu
 
 # Everything is inside a function, so half a download of this file runs nothing.
@@ -52,7 +53,7 @@ main() {
     echo "Vitals is installed in $dir."
     if [ -n "$old" ]; then
         # The agents run in the background, also without the app. While one works, this says so and changes nothing.
-        "$dir/vitals" restart || true
+        "$dir/vitals" restart ${VITALS_PORT:+--port "$VITALS_PORT"} || true
         echo "Close the app and open it again, so that it is the new version too."
     fi
     case ":$PATH:" in

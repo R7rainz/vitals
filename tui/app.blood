@@ -18,10 +18,15 @@ pub enum Confirm {
     /// `install` are the words that would run, empty when tmux is there.
     Tmux { install: Vec<str> }
     Review { id: str }
+    Update { version: str }
     Check { id: str, project: str, command: str }
     /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
     Undo { id: str, seq: u64, what: str, why: str }
 }
+
+/// What a whole page shows.
+@derive(Copy, std.Eq, std.Show)
+pub enum Sheet { Usage, Changelog, Update }
 
 pub struct App {
     pub look: Look = Look {}
@@ -101,6 +106,13 @@ pub struct App {
     /// The first minute, and the tips that were given. See welcome.blood.
     pub welcome: Welcome = Welcome {}
     pub told: Vec<str> = []
+    pub news: vitals.daemon.News = vitals.daemon.News { now: "" }
+    pub updating: Updating = Updating {}
+    /// Which Vitals this app is, and which one the person used last time.
+    pub version: str = ""
+    pub last_version: str = ""
+    /// Opens again after it left, as the new version.
+    pub reopen: bool = false
     /// The card of a login that goes on. See login.blood.
     pub login: Option<Login> = .None
     pub tips: Vec<vitals.insight.Suggestion> = []
@@ -109,8 +121,9 @@ pub struct App {
     pub numbers_at: u64 = 0
     /// How many agents worked then.
     pub busy_before: u64 = 0
-    /// The usage page is open, from this line on. See usage.blood.
-    pub usage: Option<u64> = .None
+    /// A whole page is open, from this line on: `sheet`. See usage.blood and updates.blood.
+    pub page: Option<u64> = .None
+    pub sheet: Sheet = .Usage
     /// The line of a list that a click opened, while the box keeps what is in it.
     pub asked: str = ""
     /// Commands that ran in this window, and how often each was used at all.
@@ -283,6 +296,10 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 a.numbers = .Some(vitals.daemon.Widgets { machine: .Some(m.clone()), ..w.clone() })
                 changed = true
             }
+            .Frame { name: "updates", data } => {
+                a.updates_came(data, true)
+                changed = true
+            }
             .Frame { name: "config", data } => {
                 a.dress(data)
                 changed = true
@@ -305,6 +322,7 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
     }
     if listed {
         a.list_changed(a.row_at())
+        a.go_on_updating()
         a.give_tip()
     }
     changed || listed
@@ -345,6 +363,8 @@ priv fn App.start_from(mut a: App, state: str) {
     a.opening = false
     a.send_waiting()
     a.calls.push(.Settings)
+    a.calls.push(.Updates)
+    a.tell_own_version()
     a.look_at_start()
     a.searching = ""
     a.in_each { mut a =>
@@ -491,6 +511,8 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.calls.push(.Automations)
         }
         .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
+        .Updates | .LookForUpdate => a.updates_came(text, false)
+        .Install => a.installed(text)
         .Tips => a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
         .TakeTip { accept, .. } => {
             a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
@@ -547,9 +569,11 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations | .Tips | .Widgets | .EndLogin { .. } | .ClaudeState { .. } { return }
+    if call is .Models | .Automations | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
     if call is .OpenPane { .. } { a.pane_refused() }
+    if call is .Install { return a.not_installed(why) }
+    if call is .LookForUpdate { a.updating.looks = false }
     if call is .Look { key, .. } { return a.looked_at(key, .None, why) }
     // What was typed for it comes back.
     if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
