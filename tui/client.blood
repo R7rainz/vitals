@@ -39,6 +39,8 @@ pub enum Call {
     /// Name, model or effort of an agent.
     SetUp { id: str, body: str }
     Skills { dir: str }
+    /// Into the clipboard of the Mac.
+    Copy { text: str }
     Accounts
     SaveAccount { body: str }
     OrderAccounts { body: str }
@@ -68,7 +70,7 @@ pub enum Msg {
 
 /// What can be clicked.
 @derive(Copy, std.Eq, std.Show)
-pub enum Target { Agent { row: u64 }, Item { column: u64, at: u64 }, Column { at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Offer { at: u64 }, Key { code: u32 } }
+pub enum Target { Agent { row: u64 }, Item { column: u64, at: u64 }, Column { at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Dot { at: u64 }, Offer { at: u64 }, Key { code: u32 } }
 
 @derive(std.Json)
 struct Ask { text: str }
@@ -158,6 +160,7 @@ pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move i
 priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Process } fails { vitals.tools.DaemonError } {
     match call {
         .Start => start_daemon(at)?
+        .Copy { text } => copy(text)?
         .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
         .Part { id, before, limit } => vitals.tools.get(at, "/api/agents/$id/events?before=$before&limit=$limit")?
         .Search { words } => {
@@ -191,6 +194,23 @@ priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, st
 }
 
 /// Starts a daemon in a session of its own, so it and its agents keep running when the app or the terminal closes.
+priv fn copy(text: str) -> str needs { std.sys.Process } fails { vitals.tools.DaemonError } {
+    // shortcut: a Mac only, use the terminal's own clipboard sequence when Vitals runs elsewhere
+    try {
+        let cmd = std.sys.command("/usr/bin/env")
+        // Without it letters outside English are garbled where no language is set.
+        cmd.args = ["LC_CTYPE=UTF-8", "/usr/bin/pbcopy"]
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let sent = try child.write_all(std.bytes.of_str(text).view_of())
+        child.close_stdin()
+        let _ = std.sys.IoChild.close(move child)?
+        sent?
+        ""
+    } catch {
+        std.sys.IoError { .. } => fail vitals.tools.DaemonError { message: "The text could not be copied" }
+    }
+}
+
 priv fn start_daemon(at: vitals.tools.Caller) -> str needs { std.sys.Process } fails { vitals.tools.DaemonError } {
     try {
         let cmd = std.sys.command(std.sys.Process.self_path()?)

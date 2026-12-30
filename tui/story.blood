@@ -44,6 +44,8 @@ pub struct Item {
     pub file: str = ""
     /// A blank line goes before it.
     pub gap: bool = false
+    /// The first thing the agent does after a message, so its name goes before it.
+    pub starts: bool = false
 }
 
 /// A message its agent reads when the turn ends.
@@ -67,9 +69,13 @@ pub struct Story {
     pub is_past: bool = false
     pub items: Vec<Item> = []
     pub waiting: Vec<Waiting> = []
+    /// Places in `items` of what the person said.
+    pub asks: Vec<u64> = []
     /// First item changed since the screen last measured, so only those are measured again.
     pub changed: u64 = 0
     priv asked: u64 = 0
+    /// Something of the agent stands under the last message.
+    priv spoke: bool = false
     priv tokens: u64 = 0
     /// The start of the answer being written was missed.
     priv cut: bool = true
@@ -178,7 +184,7 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
     if s.asked > 0 { facts.push(span(since(s.asked, ts))) }
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
     s.asked = 0
-    std.text.join(facts, ", ")
+    std.text.join(facts, "   ")
 }
 
 /// A question is open until somebody writes to the agent.
@@ -283,7 +289,8 @@ priv fn Story.add_piece(mut s: Story, e: vitals.core.Event) {
 priv fn Story.end_live(mut s: Story) {
     let n = s.items.len()
     if n > 0 && s.items[n - 1].kind is .Live {
-        let _ = s.items.pop() ?? return
+        let live = s.items.pop() ?? return
+        if live.starts { s.spoke = false }
         s.touch(n - 1)
     }
 }
@@ -296,6 +303,17 @@ priv fn Story.push(mut s: Story, move item: Item) {
         .Step | .Think | .Fold => !(before is .Step | .Think | .Fold)
         .Note | .Warning | .Told | .Ended => !(before is .Note | .Warning | .Told)
         _ => true
+    }
+    match item.kind {
+        .Asked => {
+            s.spoke = false
+            if item.why is "" | "you" { s.asks.push(s.items.len()) }
+        }
+        .Say | .Live | .Think | .Step | .Fold | .Question => if !s.spoke && !item.quiet {
+            item.starts = true
+            s.spoke = true
+        }
+        _ => {}
     }
     s.items.push(move item)
 }

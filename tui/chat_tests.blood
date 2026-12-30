@@ -17,6 +17,17 @@ fn has_said(mut a: App, events: Vec<vitals.core.Event>) {
     let _ = a.on_msg(.Answer { call, text: std.json.encode(events) })
 }
 
+test "keys pressed before Vitals answered keep their effect" {
+    let app = starting()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    assert !app.is_writing() && app.on_key('q', 0) is .Quit
+    let other = starting()
+    assert !(other.on_key('c', terminal.MOD_CTRL) is .Quit)
+    let _ = other.on_msg(online([some_agent("a", "idle")]))
+    assert other.is_writing() && other.on_key('c', terminal.MOD_CTRL) is .Quit
+}
+
 test "the first message starts an agent in this folder, named by its first words" {
     let app = starting()
     // Typed before Vitals is there: it waits, and is sent once.
@@ -56,11 +67,11 @@ test "letters go into the box or are keys, and the screen says which" {
     let app = ready(80)
     app.go("a")
     press(mut app, "i")
-    assert app.is_writing() && picture(mut app, 80, false).contains("─ write ─")
+    assert app.is_writing() && !picture(mut app, 80, false).contains("  keys  ")
     press(mut app, "x q?")
     assert app.box.input.text() == "x q?" && app.confirm is .None && !app.menu
     let _ = app.on_key(terminal.KEY_ESCAPE, 0)
-    assert !app.is_writing() && picture(mut app, 80, false).contains("─ keys ─")
+    assert !app.is_writing() && picture(mut app, 80, false).contains("  keys  ")
     press(mut app, " ")
     assert app.menu && app.box.input.text() == "x q?"
 }

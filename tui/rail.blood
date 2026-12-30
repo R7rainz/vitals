@@ -1,0 +1,230 @@
+/// Moving through one's own messages: the dots at the right edge of a chat, the card beside them, the jump to one, and the
+/// list with a line of each reply. Knows only what is loaded of the chat.
+namespace vitals.tui
+
+/// Fewer messages are quicker to scroll through.
+const FEWEST: u64 = 3
+/// How long a message stays lit after a jump.
+const GLOW_MS: u64 = 1500
+/// Widest card.
+const CARD: u64 = 60
+
+/// What came of a message.
+@derive(Copy, std.Eq, std.Show)
+pub enum Fate { Fine, Failed, Asks }
+
+/// A dot: its row, and the messages it stands for.
+@derive(Copy, std.Eq, std.Show)
+pub struct Dot { pub row: u64, pub first: u64, pub last: u64 }
+
+/// One dot for each of `n` messages, spread over `rows`. With more messages than rows each stands for as many as its part of
+/// the height.
+pub fn dots(n: u64, rows: u64) -> Vec<Dot> {
+    if n == 0 || rows == 0 { return [] }
+    if n <= rows { return [Dot { row: if n == 1 { 0 } else { i * (rows - 1) / (n - 1) }, first: i, last: i } for i in 0..n] }
+    [Dot { row: i, first: i * n / rows, last: (i + 1) * n / rows - 1 } for i in 0..rows]
+}
+
+/// The items of message `k` and everything up to the next one.
+priv fn Story.span_of(s: Story, k: u64) -> (u64, u64) { (s.asks[k], s.asks.get_cloned(k + 1) ?? s.items.len()) }
+
+fn Story.fate(s: Story, first: u64, last: u64) -> Fate {
+    let fate: Fate = .Fine
+    for i in s.asks[first]..s.span_of(last).1 {
+        if s.items[i].kind is .Failed { fate = .Failed }
+        if s.items[i].kind is .Question && s.items[i].state is .Running { return .Asks }
+    }
+    fate
+}
+
+/// The first words of the answer to message `k`, on one line.
+fn Story.reply(s: Story, k: u64, width: u64) -> str {
+    let (from, end) = s.span_of(k)
+    for i in from + 1..end { if s.items[i].kind is .Say | .Live | .Failed | .Question { return unmarked(first_words(s.items[i].text, width)) } }
+    ""
+}
+
+/// The message on the screen: the one jumped to, else the last one that starts above the upper lines.
+fn Reader.message(r: Reader) -> Option<u64> {
+    let n = r.story.asks.len()
+    if n == 0 { return .None }
+    if r.spot is .Some(seq) { for k in 0..n { if r.story.items[r.story.asks[k]].seq == seq { return .Some(k) } } }
+    if r.heights.is_following_tail() || r.at_end() { return .Some(n - 1) }
+    let top = r.heights.visible_range(r.page, 0).offset_y
+    let at: u64 = 0
+    for k in 0..n { if r.heights.top(r.story.asks[k]) <= top + 2 { at = k } }
+    .Some(at)
+}
+
+/// Brings message `k` to the top of the screen.
+fn App.to_message(mut a: App, k: u64) {
+    let i = a.reader.story.asks.get_cloned(k) ?? return
+    let seq = a.reader.story.items[i].seq
+    a.reader.heights.set_follow_tail(false, a.reader.page)
+    a.reader.picked = .None
+    a.reader.place = .Some(Place { seq, row: 0, open: [key_of(x) for x in a.reader.story.items if x.open] })
+    a.reader.spot = .Some(seq)
+    a.glow = .Some((seq, a.now + GLOW_MS))
+}
+
+/// The message before the one on the screen, or after it. Behind the last one is the end of the chat.
+fn App.next_message(mut a: App, down: bool) {
+    let at = a.reader.message() ?? return a.say("No message of yours is in sight here", false)
+    // From the end, or from below its start, the first step goes to the start of this one.
+    let below = a.reader.spot is .None && a.reader.heights.visible_range(a.reader.page, 0).offset_y > a.reader.heights.top(a.reader.story.asks[at])
+    if down { return if at + 1 < a.reader.story.asks.len() { a.to_message(at + 1) } else { a.to_newest() } }
+    if below { return a.to_message(at) }
+    if at > 0 { return a.to_message(at - 1) }
+    if a.reader.story.from > 0 { a.earlier() } else { a.say("This is your first message", false) }
+}
+
+// The dots
+
+pub fn App.has_rail(a: App) -> bool { a.settings.rail && a.is_roomy() && a.shows_chat() && a.reader.is_open() && a.reader.story.asks.len() >= FEWEST }
+
+/// The dot on row `row` or right beside it, so nobody has to hit a single cell.
+priv fn App.dot_near(a: App, row: u64) -> Option<Dot> {
+    let best: Option<Dot> = .None
+    for d in dots(a.reader.story.asks.len(), a.talk_rows()) {
+        if d.row == row { return .Some(d) }
+        if d.row + 1 == row || d.row == row + 1 { best = .Some(d) }
+    }
+    best
+}
+
+/// `grounds` is what is behind each row of the conversation beside it.
+fn App.draw_rail(a: App, mut v: tui.View<Msg>, t: tui.Theme, grounds: Vec<Ground>) {
+    let here = a.reader.message() ?? 0
+    let all = dots(a.reader.story.asks.len(), a.talk_rows())
+    let next: u64 = 0
+    for row in 0..a.talk_rows() {
+        let piece = Piece { text: "" }
+        if next < all.len() && all[next].row == row {
+            let d = all[next]
+            next += 1
+            let now = d.first <= here && here <= d.last
+            let ink: Ink = match a.reader.story.fate(d.first, d.last) { .Failed => .Bad, .Asks => .Ask, .Fine => if now { .Mark } else { .Soft } }
+            piece = Piece { text: if now { " ●" } else { " •" }, ink }
+        }
+        a.line_on(mut v, t, RAIL, grounds.get_cloned(row) ?? .None, [piece])
+        if a.dot_near(row) is .Some(d) { v.on_click(Msg.Click { on: .Dot { at: d.last } }) }
+    }
+}
+
+/// The mouse is at `col` and `row`. Returns whether that changes the card.
+fn App.hover(mut a: App, col: u64, row: u64) -> bool {
+    let free = a.picker is .None && a.form is .None && a.confirm is .None && a.typing is .None && !a.menu && a.offered().is_empty()
+    let right = a.story_left() + a.story_width()
+    let next: Option<Dot> = if free && a.has_rail() && col + RAIL >= right && col < right && row >= a.body_top() && row < a.body_top() + a.talk_rows() { a.dot_near(row - a.body_top()) } else { .None }
+    if next == a.card { return false }
+    a.card = next
+    true
+}
+
+/// The message behind the dot under the mouse, the start of its answer, and what it took.
+fn App.draw_card(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let d = a.card ?? return
+    let s = a.reader.story
+    if !a.has_rail() || d.last >= s.asks.len() { return }
+    let (from, end) = s.span_of(d.last)
+    let width = std.num.min<u64>(CARD, a.story_width() - RAIL - 2)
+    let inner = width - 4
+    let lines: Vec<Line> = []
+    let asked: Vec<Line> = []
+    plain(first_words(s.items[from].text, inner * 3), .You, inner, 0, mut asked)
+    asked.truncate(3)
+    lines.append_move(move asked)
+    let said = s.reply(d.last, inner * 2)
+    if !said.is_empty() {
+        let answer: Vec<Line> = []
+        plain(said, .Text, inner, 0, mut answer)
+        answer.truncate(2)
+        lines.append_move(move answer)
+    }
+    let facts = [ago(s.items[from].ts, a.now)].to_vec()
+    for i in from..end {
+        if s.items[i].can_undo { facts.push(s.items[i].text.clone()) }
+        if s.items[i].kind is .Ended | .Failed && !s.items[i].why.is_empty() { facts.push(s.items[i].why.clone()) }
+    }
+    if d.last > d.first { facts.push("and ${d.last - d.first} before it") }
+    lines.push(Line { pieces: [Piece { text: ui.tokens.fit(std.text.join(facts, "   "), inner, .Right), ink: .Soft }] })
+    let height = lines.len() + 2
+    let top = std.num.min<u64>(a.body_top() + std.u64.saturating_sub(d.row, 1), std.u64.saturating_sub(a.height, height + 1))
+    v.overlay("card", anchor: .Absolute, offset_x: (a.story_left() + a.story_width() - RAIL - width).to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height), background: t.selected, padding: .xy(2, 1), backdrop: false, trap_focus: false) { mut v =>
+        for l in lines { a.line(mut v, t, inner, false, l.pieces) }
+    }
+}
+
+// The list
+
+/// Every message, the newest on top, each with the start of its answer. Both can be searched.
+fn App.message_choices(a: App) -> Vec<Choice> {
+    let s = a.reader.story
+    let n = s.asks.len()
+    [{
+        let i = s.asks[n - 1 - k]
+        let start = "${first_words(s.items[i].text, a.width / 2)}   "
+        let fate = s.fate(n - 1 - k, n - 1 - k)
+        Choice {
+            key: "${s.items[i].seq}", text: "$start${s.reply(n - 1 - k, 200)}", quiet: start.len(), side: ago(s.items[i].ts, a.now), seq: s.items[i].seq
+            sign: match fate { .Failed => a.look.failed.clone(), .Asks => a.look.needs_you.clone(), .Fine => " " }, ink: if fate is .Failed { .Bad } else { .Ask }
+        }
+    } for k in 0..n]
+}
+
+fn App.open_timeline(mut a: App) {
+    if !a.reader.is_open() || a.reader.story.asks.is_empty() { return a.say("There is no message of yours here yet", false) }
+    a.came_from = a.reader.here()
+    a.open_picker(.Messages)
+}
+
+/// The chat behind the list follows the choice.
+fn App.follow_choice(mut a: App, p: Picker) {
+    let c = p.held() ?? return
+    if a.message_at(c.seq) is .Some(k) { a.to_message(k) }
+    // Near the end of a chat it cannot go to the top, so it stays lit while the list is open.
+    a.glow = .Some((c.seq, 0xFFFF_FFFF_FFFF_FFFF))
+}
+
+fn App.message_at(a: App, seq: u64) -> Option<u64> {
+    for k in 0..a.reader.story.asks.len() { if a.reader.story.items[a.reader.story.asks[k]].seq == seq { return .Some(k) } }
+    .None
+}
+
+/// Back to where the person was before the list opened.
+fn App.go_back(mut a: App) {
+    a.reader.spot = .None
+    a.glow = .None
+    if a.came_from is .Some(p) { a.reader.place = .Some(p.clone()) } else { a.to_newest() }
+}
+
+/// Ctrl with a letter does something with the choice, because letters alone search. Returns whether it was one of them.
+fn App.message_key(mut a: App, p: Picker, code: u32, mods: u8) -> bool {
+    if mods & terminal.MOD_CTRL == 0 || !(code == 'e' || code == 'y' || code == 'z') { return false }
+    let c = p.held() ?? return true
+    let k = a.message_at(c.seq) ?? return true
+    let (from, end) = a.reader.story.span_of(k)
+    let text = a.reader.story.items[from].text.clone()
+    a.picker = .None
+    if code == 'y' {
+        a.calls.push(.Copy { text })
+        return true
+    }
+    if code == 'e' {
+        a.go_back()
+        a.write()
+        a.load_box()
+        // What was typed before is worth more than a tidy box.
+        let typed = a.box.input.text()
+        a.put_in_box(if typed.trim().is_empty() { text } else { "$typed\n$text" })
+        return true
+    }
+    for i in from..end {
+        if a.reader.story.items[i].can_undo {
+            a.confirm = .Some(.Undo { id: a.reader.story.id.clone(), seq: a.reader.story.items[i].seq, what: a.reader.story.items[i].text.clone(), why: "" })
+            return true
+        }
+    }
+    a.say("No files changed after that message", false)
+    true
+}

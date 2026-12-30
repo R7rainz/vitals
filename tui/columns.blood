@@ -2,9 +2,9 @@
 /// keys work on is always `App.reader`. How they look is in panes.blood.
 namespace vitals.tui
 
-/// Cells for each timeline. Two and the line between them fit from `WIDE` on. With the list open they share what is left,
+/// Cells for each timeline. Two and the space between them fit from `WIDE` on. With the list open they share what is left,
 /// which is still enough to read, so opening it does not take one away.
-const COLUMN: u64 = 59
+const COLUMN: u64 = 58
 
 /// Whether timelines are side by side right now. A window that became too small shows only the one in focus.
 pub fn App.is_split(a: App) -> bool { a.columns.len() > 1 }
@@ -65,15 +65,15 @@ pub fn App.id_in(a: App, i: u64) -> str { if i == a.focus { a.reader.story.id.cl
 pub fn App.column_width(a: App, i: u64) -> u64 {
     let n = a.columns.len()
     let room = a.width - a.body_left()
-    let each = (room + 1) / n - 1
-    if i + 1 == n { room - (each + 1) * (n - 1) } else { each }
+    let each = (room + BETWEEN) / n - BETWEEN
+    if i + 1 == n { room - (each + BETWEEN) * (n - 1) } else { each }
 }
 
 /// As many columns as fit, each with another agent. Those that are there stay, so nothing moves away under the
 /// person's eyes. Free ones get an agent that needs the person or works, before one that is finished.
 pub fn App.fill_columns(mut a: App) {
     if !a.split { return }
-    let fit: u64 = if a.is_wide() { (a.width + 1) / (COLUMN + 1) } else { 1 }
+    let fit: u64 = if a.is_wide() { (a.width + BETWEEN) / (COLUMN + BETWEEN) } else { 1 }
     std.mem.swap(mut a.columns[a.focus], mut a.reader)
     let focused = a.columns[a.focus].story.id.clone()
     let old = std.mem.take(mut a.columns)
