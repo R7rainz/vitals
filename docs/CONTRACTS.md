@@ -59,7 +59,7 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
   when the name is not in this group
 
 Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
-`show_settings` and `change_setting`, which only a person's own request may use, and no helper can). The coordinator joins them in
+`show_settings` and `change_setting`, which only a turn the person started may use, and no helper can). The coordinator joins them in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`: send the coordinator the wording.
@@ -88,11 +88,11 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
-| `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed. 409 while anyone works in that folder |
+| `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
-| `GET /api/agents/{id}/check` | | `{command,suggestion}` for the agent's project. The suggestion is never run unless the person sends it back |
+| `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
