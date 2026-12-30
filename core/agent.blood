@@ -53,6 +53,10 @@ pub struct Agent {
     pub cost_micros: u64 = 0
 }
 
+/// What a person can change about an agent later, as a `setup` event carries it.
+@derive(std.Json)
+pub struct Setup { pub name: str, pub model: str, pub effort: str }
+
 /// Whether a turn is running or about to run.
 pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
 
@@ -97,6 +101,12 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.session = e.detail.clone()
             a.session_account = e.account.clone()
         }
+        "setup" => {
+            let now = std.json.decode<Setup>(e.detail) ?? return
+            a.name = now.name.clone()
+            a.model = now.model.clone()
+            a.effort = now.effort.clone()
+        }
         "copy" => {
             a.dir = e.detail.clone()
             a.branch = e.text.clone()
@@ -119,7 +129,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
 }
 
 /// The first line of an answer or update, short enough for a list.
-priv fn headline(text: str) -> str {
+pub fn headline(text: str) -> str {
     let first = ""
     for line in text.lines() { if first.is_empty() { first = line.trim() } }
     first[0..first.floor_char_boundary(std.num.min(first.len(), 200))].clone()

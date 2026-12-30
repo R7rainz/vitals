@@ -31,3 +31,19 @@ test "the person's skill wins over the project's, and unsafe or broken folders a
         assert all[all.len() - 1].dir == "$home/skills/deploy"
     }
 }
+
+test "a prompt that names a skill gets its text, and any other word with a slash stays as typed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        std.sys.Fs.make_dir_all("$home/skills/deploy")?
+        std.sys.write_text("$home/skills/deploy/SKILL.md", "---\ndescription: d\n---\nShip it.")?
+        let full = "Use the skill deploy now.\n\nFiles of this skill are in $home/skills/deploy\n\nShip it."
+        assert with_skill("/deploy", home, "/none") == full
+        assert with_skill("/deploy to staging\nand wait", home, "/none") == "$full\n\nThe request:\nto staging\nand wait"
+        for plain in ["/deploys now", "/", "/ deploy", "/etc/hosts is wrong", " /deploy", "deploy", "/déploy", ""] {
+            assert with_skill(plain, home, "/none") == plain
+        }
+    }
+}

@@ -153,6 +153,28 @@ class Daemon(unittest.TestCase):
         for part in ("Test answer", "failed: The test asked for a failure", "slow step"):
             self.assertIn(part, report[0]["text"])
 
+    def test_a_lead_hears_of_the_good_helper_when_the_other_is_deleted(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        helper = lambda prompt: self.call("POST", "/api/agents", {"name": prompt, "dir": "/tmp", "prompt": prompt, "parent": lead})[1]["id"]
+        asking, good = helper("ask"), helper("step")
+        self.wait(asking, "needs_you"), self.wait(good, "idle")
+        self.assertEqual(self.agent(lead)["turns"], 1)
+        self.assertEqual(self.call("DELETE", f"/api/agents/{asking}"), (200, {}))
+        self.until(lambda: self.agent(lead)["turns"] == 2)
+        self.assertIn(good, self.events(lead, "user")[1]["text"])
+
+    def test_a_cut_off_lead_still_hears_of_helpers_that_finished_meanwhile(self):
+        lead = self.wait(self.new("slow slow slow slow slow slow"), "working")["id"]
+        helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow slow slow", "parent": lead})[1]["id"]
+        self.wait(helper, "working")
+        self.proc.kill(), self.proc.wait(), self.start()
+        self.call("POST", f"/api/agents/{helper}/continue")
+        self.wait(helper, "idle")
+        self.assertEqual(self.agent(lead)["turns"], 1)
+        self.call("POST", f"/api/agents/{lead}/continue")
+        self.until(lambda: self.agent(lead)["turns"] == 3)
+        self.assertIn(helper, self.events(lead, "user")[-1]["text"])
+
     def test_stopping_a_lead_stops_its_helpers_and_it_stays_stopped(self):
         for lead_prompt, state in (("step", "idle"), ("slow slow slow slow slow slow", "working")):
             lead = self.new(lead_prompt)
@@ -218,6 +240,40 @@ class Daemon(unittest.TestCase):
         self.assertIn(f"vitals/{id}", subprocess.check_output(git + ["branch"], text=True))
         plain = self.call("POST", "/api/agents", {"dir": self.home, "prompt": "step", "own_copy": True})[1]["id"]
         self.assertIn("not in a Git repository", self.wait(plain, "failed")["doing"])
+
+    def test_a_copy_vitals_did_not_get_to_write_down_is_used(self):
+        """Killed after Git made it. Three ways: complete, half filled, and only the branch."""
+        repo, git = self.project()
+        for state in ("complete", "half", "branch"):
+            id = self.call("POST", "/api/agents", {"name": state, "dir": repo, "own_copy": True})[1]["id"]
+            copy = f"{self.home}/worktrees/{id}"
+            os.makedirs(os.path.dirname(copy), exist_ok=True)
+            if state == "branch":
+                git("branch", f"vitals/{id}")
+            else:
+                git("worktree", "add", "-q", "-b", f"vitals/{id}", copy)
+            if state == "complete":
+                with open(f"{copy}/only-here", "w") as f:
+                    f.write("kept")
+            if state == "half":
+                with open(f"{repo}/.git/worktrees/{id}/locked", "w") as f:
+                    f.write("initializing")
+                for name in os.listdir(copy):
+                    if name != ".git":
+                        os.unlink(f"{copy}/{name}")
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+            a = self.wait(id, "idle", "failed")
+            self.assertEqual((a["state"], a["branch"], os.path.realpath(a["dir"])), ("idle", f"vitals/{id}", os.path.realpath(copy)), a["doing"])
+            self.assertEqual(set(os.listdir(copy)) - {".git", "only-here"}, {".gitignore", "staged", "work.txt"})
+            self.assertEqual(os.path.exists(f"{copy}/only-here"), state == "complete")
+        id = self.call("POST", "/api/agents", {"dir": repo, "own_copy": True})[1]["id"]
+        git("branch", f"vitals/{id}")
+        os.makedirs(f"{self.home}/worktrees/{id}")
+        with open(f"{self.home}/worktrees/{id}/mine", "w") as f:
+            f.write("not a copy")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertIn("already exists", self.wait(id, "failed")["doing"])
+        self.assertTrue(os.path.exists(f"{self.home}/worktrees/{id}/mine"))
 
     def project(self):
         """A Git project with one commit, a staged change, an ignored file and an untracked one."""
@@ -655,6 +711,31 @@ class Daemon(unittest.TestCase):
             self.assertEqual(self.wait(id, "idle")["proof"], proof)
             self.assertFalse(self.events(id, "changed")[-1]["ok"])
 
+    def test_what_cannot_be_saved_is_not_started_and_a_turn_still_ends(self):
+        """A full disk, here a file that takes nothing more."""
+        id = self.wait(self.new("step"), "idle")["id"]
+        busy = self.wait(self.new("slow slow slow"), "working")["id"]
+        stopping = self.wait(self.new("slow slow slow slow slow slow slow slow"), "working")["id"]
+        files = [f"{self.home}/agents/{a}/events.jsonl" for a in (id, busy, stopping)]
+        waiting = self.call("POST", f"/api/agents/{busy}/prompt", {"text": "step"})
+        self.assertEqual(waiting[0], 200)
+        for f in files:
+            os.chmod(f, 0o400)
+        status, answer = self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual((status, answer["error"].split(":")[0]), (507, "Nothing was done, because this could not be saved"))
+        self.call("POST", f"/api/agents/{stopping}/stop")
+        self.wait(stopping, "stopped")
+        self.assertTrue(self.until(lambda: "waited could not be saved" in self.agent(busy)["doing"]), self.agent(busy))
+        self.assertEqual(self.agent(busy)["state"], "failed")
+        for f in files:
+            os.chmod(f, 0o600)
+        self.assertEqual((self.agent(id)["turns"], self.agent(id)["steps"]), (1, 1))
+        for a in (id, busy, stopping):
+            self.call("POST", f"/api/agents/{a}/prompt", {"text": "step"})
+            self.wait(a, "idle")
+            numbers = [e["seq"] for e in self.call("GET", f"/api/agents/{a}/events")[1]]
+            self.assertEqual(numbers, sorted(set(numbers)))
+
     def test_a_command_that_ignores_a_polite_stop_does_not_outlive_vitals(self):
         repo, _ = self.project()
         self.in_project(repo, "sh trap '' TERM; echo up > up; sleep 4; echo late > late")
@@ -870,6 +951,33 @@ wait
         self.assertEqual(self.call("POST", "/api/config", {"line": "vitals.slots = 0"})[0], 422)
         self.assertEqual(self.call("POST", "/api/config", {"line": "while true do end"})[0], 422)
         self.assertEqual(self.call("POST", "/api/config", {"wrong": 1})[0], 422)
+
+    def test_an_agent_can_be_renamed_and_given_another_model(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        status, a = self.call("POST", f"/api/agents/{id}", {"name": " Plan ", "model": "big"})
+        self.assertEqual((status, a["name"], a["model"], a["effort"], a["state"]), (200, "Plan", "big", "", "idle"))
+        self.assertEqual(self.events(id, "setup")[0]["text"], "Its name is now Plan. From its next turn on it uses big")
+        self.call("POST", f"/api/agents/{id}", {"effort": "high"})
+        self.call("POST", f"/api/agents/{id}", {"model": ""})
+        self.proc.kill(), self.proc.wait(), self.start()
+        a = self.agent(id)
+        self.assertEqual((a["name"], a["model"], a["effort"]), ("Plan", "", "high"))
+        for bad in ({"name": "  "}, {"model": "two\nlines"}, {"effort": "x" * 101}, {"name": 5}):
+            self.assertEqual(self.call("POST", f"/api/agents/{id}", bad)[0], 422, bad)
+
+    def test_a_skill_is_listed_and_runs_by_its_name(self):
+        repo = tempfile.mkdtemp(prefix="vitals-skills-")
+        os.makedirs(f"{repo}/.claude/skills/twice")
+        with open(f"{repo}/.claude/skills/twice/SKILL.md", "w") as f:
+            f.write("---\ndescription: Does it twice.\n---\n step step \n")
+        listed = self.call("GET", "/api/skills?dir=" + urllib.parse.quote(repo))[1]
+        self.assertIn({"name": "twice", "about": "Does it twice."}, listed)
+        self.assertNotIn("twice", [s["name"] for s in self.call("GET", "/api/skills")[1]])
+        self.assertEqual(self.call("GET", "/api/skills?dir=/nowhere")[0], 422)
+        id = self.in_project(repo, "/twice step")
+        self.assertEqual(self.wait(id, "idle")["steps"], 1)
+        self.assertEqual(self.events(id, "user")[0]["text"], "/twice step")  # as typed
+        self.assertEqual(self.wait(self.in_project(repo, "/unknown step"), "idle")["steps"], 1)
 
     def test_a_prompt_is_checked_and_suggestions_are_listed(self):
         good, bad = (self.call("POST", "/api/check-prompt", {"text": t})[1]

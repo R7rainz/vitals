@@ -4,7 +4,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 
 | Part | State | Checked by |
 |---|---|---|
-| Agents and their history | works, also on a full disk: what fitted is kept and nothing is counted twice | `core/hub_tests.blood`, `tests/daemon_test.py`, once by hand on a full 6 MB disk |
+| Agents and their history | works, also on a full disk: what fitted is kept, nothing is counted twice, and what cannot be saved is not started | `core/hub_tests.blood`, `tests/daemon_test.py`, once by hand on a full 6 MB disk |
 | Going on after a crash or shutdown | works for a killed Vitals and a normal shutdown. The power was never really cut | `tests/daemon_test.py`, `tests/real_claude.py cut`: a real agent finished the rest without repeating the first step |
 | Claude Code login as an account | works, one account tried | `tests/real_claude.py`, 2026-12-29 |
 | Moving to the next account | works with test accounts | `tests/daemon_test.py`. Not yet seen with a real expired login |
@@ -31,8 +31,7 @@ Numbers like R5 are from `tests/review/REPORT.md` on the review branch.
    tests become required for `main`.
 2. **A last independent attack** on the merged version, then the whole product by hand on a quiet computer.
 3. **A licence, then the first release.**
-4. **A full disk while a turn ends:** the last event cannot be saved, so the agent shows as working until the next prompt or restart.
-5. **Stop and closing are slow** when Git hangs: up to a minute (R16).
-6. **Memory and CPU** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
+4. **Stop and closing are slow** when Git hangs: up to a minute (R16).
+5. **Memory and CPU** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
 
 Known limit for now: a command that detaches itself completely survives Stop (finding 17).

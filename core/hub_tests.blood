@@ -108,3 +108,28 @@ test "a parent does not hear from a helper that was cut off until it went on and
         }
     }
 }
+
+test "a turn that ends while nothing can be saved still ends, and its number stays free" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        provide { Hub.Live(home, []) } {
+            let file = "$home/agents/a1/events.jsonl"
+            Hub.add(Agent { id: "a1", name: "One", dir: "/" })?
+            for (end, state) in [("done", "failed"), ("stopped", "stopped"), ("error", "failed")] {
+                let started = Hub.record(Event { kind: "user", agent: "a1", text: "hi" })? ?? { assert false; return }
+                std.sys.Fs.rename(file, "$file.away")?
+                std.sys.Fs.make_dir_all(file)? // a folder in its place takes no event
+                assert (try Hub.record(Event { kind: "say", agent: "a1", text: "x" })).is_err()
+                assert (Hub.find("a1") ?? { assert false; return }).state == "queued"
+                assert (try Hub.record(Event { kind: end.clone(), agent: "a1", text: "over" })).is_err()
+                std.sys.Fs.remove_tree(file)?
+                std.sys.Fs.rename("$file.away", file)?
+                let a = Hub.find("a1") ?? { assert false; return }
+                assert a.state == state
+                assert a.last_seq == started.seq
+            }
+        }
+    }
+}

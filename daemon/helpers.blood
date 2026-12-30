@@ -5,22 +5,28 @@ namespace vitals.daemon
 /// Longest answer of one helper passed on to its lead.
 const MAX_ANSWER: u64 = 6000
 
-/// Call after every finished turn. Does nothing while another helper of the same lead is still busy.
+/// Call after every finished turn of `id`, which may be a helper.
 pub fn report_to_lead(id: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    let .Some(helper) = vitals.core.Hub.find(id) else { return }
-    let .Some(lead) = vitals.core.Hub.find(helper.parent) else { return }
+    if vitals.core.Hub.find(id) is .Some(helper) { report_helpers(helper.parent) }
+}
+
+/// Tells the agent `id` what its helpers did. Does nothing while one of them is still busy.
+pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let .Some(lead) = vitals.core.Hub.find(id) else { return }
     // The person stopped the lead. Only the person starts it again.
     if lead.state == "stopped" { return }
-    let done = vitals.core.Hub.collect(helper.parent) catch {
+    let done = vitals.core.Hub.collect(id) catch {
         e => {
-            std.sys.Stdio.eprintln("vitals: helpers of ${helper.parent} could not be collected: $e")
+            std.sys.Stdio.eprintln("vitals: helpers of $id could not be collected: $e")
             return
         }
     }
     if done.is_empty() { return }
     let parts: Vec<str> = ["Your helpers are done. Check their results, then continue or report to the person."]
     for h in done { parts.push("## ${h.name} (${h.id}): ${outcome(h)}\n${last_answer(h)}") }
-    let _ = send(helper.parent, std.text.join(parts, "\n\n"), "helpers")
+    send(id, std.text.join(parts, "\n\n"), "helpers") catch {
+        No { message, .. } => std.sys.Stdio.eprintln("vitals: $id could not be told that its helpers are done: $message")
+    }
 }
 
 priv fn outcome(h: vitals.core.Agent) -> str {

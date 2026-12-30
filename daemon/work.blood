@@ -8,13 +8,30 @@ const POLL_NS: u64 = 200_000_000
 
 /// Saves `e` and sends it, with the updated agent, to every open page.
 pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    let stored = vitals.core.Hub.record(e) catch {
+    save_and_show(e) catch {
         err => {
             std.sys.Stdio.eprintln("vitals: an event could not be saved: $err")
-            return
+            // It may have ended a turn, and that shows also without the disk.
+            publish_agent(e.agent)
         }
     }
-    let .Some(saved) = stored else { return }
+}
+
+/// `publish` for what may not happen unless it is on record, such as a prompt: nobody could see later what was asked for.
+pub fn must_save(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    save_and_show(e) catch {
+        std.sys.IoError { kind, .. } => {
+            let why = if kind is .Other { code } && code == ENOSPC { "the disk is full. Make room, then try again" } else { "$kind" }
+            fail No { status: 507, message: "Nothing was done, because this could not be saved: $why" }
+        }
+    }
+}
+
+/// "No space left on device", on a Mac and on Linux.
+const ENOSPC: i32 = 28
+
+priv fn save_and_show(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(saved) = vitals.core.Hub.record(e)? else { return }
     vitals.accounts.note(vitals.core.Hub.home(), saved, saved.ts / 1000) catch {
         err => std.sys.Stdio.eprintln("vitals: the health of an account could not be saved: $err")
     }
@@ -43,11 +60,12 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, Notices, http.SseHub
             if vitals.core.Hub.take_stop(job.agent) { tell(job.agent, "stopped", "Stopped") }
             if vitals.core.Hub.find(job.agent) is .Some(a) && a.state == "stopped" { Queue.forget(job.agent) }
             next = Queue.finish(job.agent)
-            if !(next is .Some(_)) { report_to_lead(job.agent) }
             // It was shown as a message while it waited. Now it starts a turn of its own.
-            if next is .Some(waited) {
-                publish(vitals.core.Event { kind: "user", agent: waited.agent.clone(), text: waited.prompt.clone(), why: waited.from.clone() })
+            while next is .Some(waited) && (try must_save(vitals.core.Event { kind: "user", agent: waited.agent.clone(), text: waited.prompt.clone(), why: waited.from.clone() })).is_err() {
+                tell(job.agent, "error", "A message that waited could not be saved, so it was not started. Is the disk full? Make room, then send it again")
+                next = Queue.finish(job.agent)
             }
+            if !(next is .Some(_)) { report_to_lead(job.agent) }
         }
     }
 }
@@ -102,7 +120,7 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
     let recent = vitals.core.read_events(home, agent.id, 0, 0, 500) ?? []
     // The messages left behind may be further back, before a long turn.
     if recent.any({ e => e.why == CUT_OFF }) { recent = vitals.core.read_events(home, agent.id, 0, 0, std.u64.MAX) ?? recent.clone() }
-    let prompt = with_undo_note(with_unread(job.prompt, recent), recent)
+    let prompt = with_undo_note(with_unread(vitals.skills.with_skill(job.prompt, home, agent.dir), recent), recent)
     // Pressed while the files were being saved.
     let late = vitals.core.Hub.take_stop(agent.id)
     if late || Queue.is_closed() { note_turn(home, agent, "") }
@@ -134,7 +152,8 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
         sent_back += 1
         publish(vitals.core.Event { agent: agent.id.clone(), text: "${result.text}. Sent back to fix it ($sent_back of $MAX_SENT_BACK)", ..result.clone() })
         prompt = "The project's check failed after your changes. Fix the cause in the work, not the check. If your changes did not cause it, change nothing and say so.\n\n${result.detail}"
-        agent = vitals.core.Hub.find(agent.id) ?? return
+        // The person may have picked another model since. That is for the next turn.
+        agent = vitals.core.Agent { model: agent.model.clone(), effort: agent.effort.clone(), ..vitals.core.Hub.find(agent.id) ?? return }
     }
     if !unsure.is_empty() { publish_unsure(agent.id, unsure) } else if after != before { publish_change(agent, before, after, "") }
     note_turn(home, agent, "")
