@@ -73,6 +73,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Leaving a program early spared what it was still stopping.** The runner ended with its engine, so a command that ignored
   the polite request lived on. Whoever stops things must be the last to leave.
 
+- **Every review came back clean, because the reviewer could not see the change.** Save points had moved to another store and
+  the prompt still named the old place. Test a prompt by running the commands in it.
+
 ## Working in lanes
 
 - **Names are shared by a whole namespace, test files included.** Two lanes that each pass can clash after a merge. Give

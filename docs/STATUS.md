@@ -16,7 +16,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | An agent in its own Git copy | works with the test engine | `tests/daemon_test.py` |
 | Work proved by the project's own check, sent back up to 3 times | works | `tests/daemon_test.py`, and `tests/real_claude.py proof`: a real agent broke a rule, was sent back and fixed it |
 | Undo of any turn, and of an undo | works in Git projects. Not for files Git ignores. Refuses when a file was changed again since | `tests/daemon_test.py`, `tests/real_claude.py proof` |
-| Review by a fresh agent | works with the test engine | `tests/daemon_test.py` |
+| Review by a fresh agent | works | `tests/daemon_test.py`, `tests/real_claude.py review` |
 | Web reading, browser | works. Small models may still skip a row when they filter by eye | unit tests, `tests/real_claude.py skill`: right in 3 of 4 runs with rows, the 4th skipped one of 8 |
 | Prompt check, suggestions, Lua settings | works | unit tests, `tests/daemon_test.py` |
 | Mac notifications | sent. Nobody has yet confirmed seeing the banner | unit tests |

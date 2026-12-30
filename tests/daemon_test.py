@@ -400,6 +400,8 @@ class Daemon(unittest.TestCase):
         status, reviewer = self.call("POST", f"/api/agents/{id}/review")
         self.assertEqual((status, reviewer["parent"], reviewer["name"]), (200, id, "Review of p"))
         self.wait(reviewer["id"], "idle")
+        command = re.search(r"`(git [^`]+)`", self.events(reviewer["id"], "user")[0]["text"])[1]
+        self.assertIn("+line", subprocess.run(command, shell=True, cwd=repo, capture_output=True, text=True).stdout)
         end = time.time() + 5
         while self.agent(id)["turns"] < 3 and time.time() < end:
             time.sleep(0.05)
