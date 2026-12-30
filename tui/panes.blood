@@ -46,10 +46,7 @@ fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             Piece { text: a.sign_of(x), ink: if x.state is "needs_you" { .Ask } else { ink_of(state_of(x)) } }
             Piece { text: " $deep${pad(clean(x.name, false), std.u64.saturating_sub(names, deep.len()))}", ink: if here { .Strong } else if !x.parent.is_empty() { a.voice_of(x) } else if busy { .Text } else { .Soft } }
         ]
-        if names < room {
-            let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-            parts.push(Piece { text: "  ${pad(if doing.is_empty() { word } else if x.state is "idle" { "$word $doing" } else { doing }, room - names - 2)}", ink: if x.state is "failed" { .Bad } else if busy { .Text } else { .Soft } })
-        }
+        if names < room { parts.push(Piece { text: "  ${pad(row_words(x, a.helpers_of(x.id), a.now), room - names - 2)}", ink: if x.state is "failed" { .Bad } else if busy { .Text } else { .Soft } }) }
         parts.push(Piece { text: " ${pad_left(brief(x, a.now), TIME)}", ink: .Soft })
         a.line(mut v, t, width, here && a.pane is .List, parts)
         v.on_click(Msg.Click { on: .Agent { row: r } })

@@ -388,10 +388,7 @@ fn App.draw_score(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             Piece { text: "${pad(clean(x.name, false), names)}  ", ink: a.voice_of(x) }
         ]
         parts.append_move(score_of(if i == a.focus { a.reader.story } else { a.columns[i].story }, x, axis))
-        if bars < room {
-            let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-            parts.push(Piece { text: "   ${pad(if doing.is_empty() || x.state == "idle" { "$word $doing" } else { doing }, room - bars - 3)}", ink: if asks { .Ask } else if x.is_busy() { .Text } else { .Soft } })
-        }
+        if bars < room { parts.push(Piece { text: "   ${pad(row_words(x, a.helpers_of(x.id), a.now), room - bars - 3)}", ink: if asks { .Ask } else if x.is_busy() { .Text } else { .Soft } }) }
         parts.push(Piece { text: pad_left(brief(x, a.now), SCORE_TIME), ink: if asks { .Ask } else if x.state == "working" { .Live } else { .Soft } })
         a.line_on(mut v, t, width, if keys || light { .Lit } else if asks { .Ask } else { .None }, parts)
         v.on_click(Msg.Click { on: .Score { at: if a.score_has_lead() { n } else { n + 1 } } })
