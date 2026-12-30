@@ -240,7 +240,7 @@ class Tui(unittest.TestCase):
         app.keys(ENTER)
         self.see(app, "Test answer from one")
         self.see(other, "1 agent")
-        # The window holds the lock of the chat it shows, so no lead closes that. It lets go when the person looks at the list.
+        # The window holds the lock of the chat it shows, so no lead closes that. It lets go when a list covers the chat.
         id = self.call("GET", "/api/state")["agents"][0]["id"]
 
         def held():
@@ -251,7 +251,7 @@ class Tui(unittest.TestCase):
                 except BlockingIOError:
                     return True
         self.until(held)
-        app.keys(ESC)
+        app.keys("\x07")  # Ctrl+G
         self.until(lambda: not held())
 
     def test_find_an_agent_and_search_every_history(self):
