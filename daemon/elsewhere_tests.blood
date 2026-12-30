@@ -42,8 +42,10 @@ test "a chat that is gone or names no folder says so, and leaves nothing behind"
         defer std.test.TempDir.close_quiet(move tmp)
         let home = tmp.path().clone()
         let places = other_chats(home, "")?
+        // A whole chat, but outside of the folder with the chats.
+        std.sys.Fs.write("$home/jcode/outside.json", std.bytes.of_str(std.sys.Fs.read_text("$home/jcode/sessions/s1.json")?.replace("\"working_dir\":\"\"", "\"working_dir\":\"$home\"")))?
         provide { vitals.core.Hub.Live(home, []), Others.Live } {
-            for (key, words) in [("jcode:none", "not there any more"), ("jcode:../s1", "not there any more"), ("other:s1", "not there any more"), ("jcode:s1", "which folder")] {
+            for (key, words) in [("jcode:none", "not there any more"), ("jcode:../outside", "not there any more"), ("other:s1", "not there any more"), ("jcode:s1", "which folder")] {
                 let said = try { bring_over(places, key)? } catch { No { message, .. } => message }
                 assert said.contains(words)
             }
