@@ -80,6 +80,32 @@ test "a refused message stays, and a closed one is kept for later" {
     assert app.form is .Some(f) && f.value("text") == "Hello"
 }
 
+test "the answer to an old message does not touch what was typed since" {
+    let app = ready(80)
+    app.cursor = "a"
+    press(mut app, "rFirst")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let first = Call.Prompt { id: "a", text: "First" }
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "r and more")
+    let _ = app.on_msg(.Refused { call: first.clone(), why: "No room" })
+    assert app.form is .Some(f) && f.problem.is_empty() && app.note == "No room"
+    let _ = app.on_msg(.Answer { call: first.clone(), text: "{}" })
+    assert app.form is .Some(f) && f.value("text") == "First and more" && app.drafts.get_cloned("a") == .Some("First and more")
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    // A new agent that starts late neither closes this message nor takes the person away from it.
+    press(mut app, "nBuild")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let create = app.calls[app.calls.len() - 1].clone()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "r")
+    let _ = app.on_msg(.Answer { call: create, text: std.json.encode(some_agent("n", "queued")) })
+    assert app.cursor == "a" && app.form is .Some(_) && app.drafts.get_cloned("") is .None
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let _ = app.on_msg(.Answer { call: .Prompt { id: "a", text: "First and more" }, text: "{}" })
+    assert app.form is .None && app.drafts.is_empty()
+}
+
 test "stopping and deleting ask first" {
     let app = ready(80)
     app.cursor = "a"

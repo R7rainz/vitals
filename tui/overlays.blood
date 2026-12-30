@@ -108,9 +108,10 @@ pub fn all_keys(k: Keys) -> Vec<(str, str)> {
 fn App.draw_question(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let width = std.num.min<u64>(a.width, 80)
     let inner = width - 4
+    if a.hides_command() { return }
     if a.long_question(inner) is .Some(q) {
         let (title, lines, yes) = q
-        v.overlay("question", anchor: .Center, width: wide(width), height: wide(lines.len() + 6), background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
+        v.overlay("question", anchor: .Center, width: wide(width), height: wide(lines.len() + QUESTION), background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
             a.line(mut v, t, inner, false, [Piece { text: title, ink: .Strong }])
             a.line(mut v, t, inner, false, [])
             for l in lines {
@@ -124,19 +125,26 @@ fn App.draw_question(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     }
 }
 
+/// `(columns, rows on the screen, rows in all)` of the page with all keys.
+pub fn App.help_size(a: App) -> (u64, u64, u64) {
+    let columns: u64 = if a.width >= 78 { 2 } else { 1 }
+    let rows = (all_keys(a.look.keys).len() + columns - 1) / columns
+    (columns, std.num.min<u64>(rows, std.num.max<u64>(std.u64.saturating_sub(a.height, 5), 1)), rows)
+}
+
 fn App.draw_help(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let keys = all_keys(a.look.keys)
-    // Two columns, so everything fits on the smallest usual screen.
-    let half = (keys.len() + 1) / 2
-    let width = std.num.min<u64>(a.width, 92)
-    let column = (width - 4) / 2
-    v.overlay("help", anchor: .Center, width: wide(width), height: wide(half + 4), background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
-        a.line(mut v, t, width - 4, false, [Piece { text: "All keys", ink: .Strong }])
+    let (columns, seen, rows) = a.help_size()
+    let width = std.num.min<u64>(a.width, if columns == 2 { 92 } else { 46 })
+    let column = (width - 4) / columns
+    let top = std.num.min<u64>(a.help_top, rows - seen)
+    v.overlay("help", anchor: .Center, width: wide(width), height: wide(seen + 4), background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
+        a.line(mut v, t, width - 4, false, [Piece { text: "All keys", ink: .Strong }, Piece { text: if rows > seen { "  ${top + 1} to ${top + seen} of $rows" } else { "" }, ink: .Soft }])
         a.line(mut v, t, width - 4, false, [])
-        for i in 0..half {
+        for i in top..top + seen {
             let parts: Vec<Piece> = []
-            for j in [i, i + half] {
-                if keys.get_view(j) is .Some(x) {
+            for c in 0..columns {
+                if keys.get_view(i + c * rows) is .Some(x) {
                     parts.push(Piece { text: pad(x.0, 10), ink: .Mark })
                     parts.push(Piece { text: pad(x.1, std.u64.saturating_sub(column, 10)), ink: .Text })
                 }

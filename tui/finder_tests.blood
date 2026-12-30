@@ -179,6 +179,27 @@ test "the page with all keys shows them, and any key closes it" {
     assert !app.help && app.confirm is .None
 }
 
+fn small_picture(mut a: App) -> str {
+    let t = tui.TestApp.new<Msg>(60, 15)
+    a.fit(60, 15, 10_000)
+    t.draw { mut v => a.draw(mut v) }
+    t.text()
+}
+
+test "in a small window the page with all keys reads on, and its key is always at the bottom" {
+    let app = ready(60)
+    assert small_picture(mut app).contains("? all keys")
+    press(mut app, "?")
+    let seen = small_picture(mut app)
+    for i in 0..5 {
+        let _ = app.on_key(terminal.KEY_PAGE_DOWN, 0)
+        seen.push(small_picture(mut app))
+    }
+    for (_, does) in all_keys(Keys {}) { assert seen.contains(does) }
+    press(mut app, "q")
+    assert !app.help
+}
+
 test "undo asks first, and is sure only after the daemon's warning was read" {
     let app = ready(80)
     app.cursor = "a"
@@ -202,9 +223,18 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     let long = picture(mut many, 80, false)
     assert long.contains("y undo anyway") && long.contains("file0") && long.contains("more. Enter on the change")
     assert text.contains("recorded after a crash") && text.contains("taken back too.")
+    // A y that is still held down from the first question goes on and on, and is no answer.
+    for i in 0..30 {
+        app.now += 100
+        press(mut app, "y")
+    }
+    let _ = app.on_event(.Key { code: 'y', mods: 0, kind: terminal.KEY_REPEAT }, [])
+    assert app.calls.len() == 1 && app.confirm is .Some(_)
+    app.now += 500
     press(mut app, "n")
     assert app.calls.len() == 1 && app.confirm is .None
     let _ = app.on_msg(.Unsure { call: first.clone(), why: warning.clone() })
+    app.now += 500
     press(mut app, "y")
     assert app.calls[1] == Call.Undo { id: "a", seq: 2, sure: true }
     press(mut app, "r")
@@ -226,6 +256,11 @@ test "a check is saved only after the whole command and the project were on the 
     press(mut app, "n")
     assert app.calls.len() == 1 && app.form is .Some(_)
     let _ = app.on_key(terminal.KEY_ENTER, 0)
+    // Where not all of it fits, a yes would be blind.
+    app.fit(60, 12, 10_000)
+    press(mut app, "yY")
+    assert app.calls.len() == 1 && app.confirm is .Some(_)
+    app.fit(80, 24, 10_000)
     press(mut app, "y")
     assert app.calls[1] is .SetCheck { command, .. } && command.starts_with("npm test && echo") && command.ends_with("end")
     let _ = app.on_msg(.Refused { call: app.calls[1].clone(), why: "A check needs a Git project" })

@@ -166,17 +166,14 @@ priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             .Check { command, project, .. } => if command.is_empty() { "Work in $project is no longer checked. Save that?" } else { "Save this command?" }
             .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
         }
-        return a.line(mut v, t, a.width, false, [Piece { text: pad(" $text  y yes, any other key no", a.width), ink: .Need }])
+        let choice = if a.hides_command() { "Make this window bigger to read all of it" } else { "y yes, any other key no" }
+        return a.line(mut v, t, a.width, false, [Piece { text: pad(" $text  $choice", a.width), ink: .Need }])
     }
     if !a.note.is_empty() {
         return a.line(mut v, t, a.width, false, [Piece { text: " ${ui.tokens.fit(a.note, a.width - 2, .Right)}", ink: if a.note_is_bad { .Bad } else { .Strong } }])
     }
     v.row(width: .Fill, height: .fixed(1), gap: 2, padding: .x(1)) { mut v =>
-        let left = a.width - 1
-        for h in a.hints() {
-            let needs = h.key.str_width() + h.label.str_width() + 3
-            if needs > left { break }
-            left -= needs
+        for h in a.hints_that_fit() {
             v.rich(width: .Hug, height: .fixed(1)) { mut v =>
                 v.span(h.key, a.look.pen(.Mark, t))
                 v.span(" ${h.label}", a.look.pen(.Soft, t))
@@ -186,11 +183,26 @@ priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     }
 }
 
+/// As many of the keys as the bottom line has room for. The one that shows all keys always stays.
+priv fn App.hints_that_fit(a: App) -> Vec<Hint> {
+    let out = a.hints()
+    loop {
+        let needs: u64 = 0
+        for h in out { needs += h.key.str_width() + h.label.str_width() + 3 }
+        if needs < a.width || out.len() < 2 { return out }
+        let last = out.len() - 1
+        let _ = try out.remove(if out[last].code == a.look.keys.help { last - 1 } else { last })
+    }
+}
+
 /// The keys that do something right now, most useful first.
 pub fn App.hints(a: App) -> Vec<Hint> {
     let k = a.look.keys
     let out: Vec<Hint> = []
-    if a.help { return [hint("any key", terminal.KEY_ESCAPE, "close")] }
+    if a.help {
+        let (_, seen, rows) = a.help_size()
+        return if rows > seen { [hint("↑↓", 0, "more"), hint("any other key", terminal.KEY_ESCAPE, "close")] } else { [hint("any key", terminal.KEY_ESCAPE, "close")] }
+    }
     if a.picker is .Some(p) {
         out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else { "open" }))
         out.push(hint("↑↓", 0, "choose"))

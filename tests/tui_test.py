@@ -1,6 +1,6 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import ctypes, fcntl, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings
+import ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings
 
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
@@ -14,9 +14,10 @@ MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": 
 
 
 def squeeze(text):
-    """Without control sequences and blanks, because the app jumps over blanks instead of printing them."""
+    """Without control sequences and blanks, because the app jumps over blanks instead of printing them. Without upright
+    lines too, so a text that goes on in the next line of a box is still one text."""
     text = re.sub(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[P_^][^\x1b]*\x1b\\|\x1b\[[0-9;:?<>=]*[ -/]*[@-~]|\x1b.", "", text)
-    return re.sub(r"\s", "", text)
+    return re.sub(r"[\s│]", "", text)
 
 
 class Sigaction(ctypes.Structure):  # as on a Mac
@@ -24,11 +25,12 @@ class Sigaction(ctypes.Structure):  # as on a Mac
 
 
 def as_if_caught(caught):
-    """Leaves SIGTERM the way a parent leaves it that caught it, or that never did. The next program keeps the flag."""
+    """Leaves the signals the way a parent leaves them that caught them, or that never did. The next program keeps the flag."""
     if sys.platform == "darwin":
         libc = ctypes.CDLL(None)
         handler = ctypes.cast(libc.abs, ctypes.c_void_p).value  # never called: exec puts the default back
-        libc.sigaction(signal.SIGTERM, ctypes.byref(Sigaction(handler if caught else None, 0, 0x42 if caught else 0)), None)
+        for s in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGTSTP, signal.SIGCONT, signal.SIGWINCH):
+            libc.sigaction(s, ctypes.byref(Sigaction(handler if caught else None, 0, 0x42 if caught else 0)), None)
 
 
 class App:
@@ -199,7 +201,9 @@ class Tui(unittest.TestCase):
         self.assertEqual(shown.count("stepafterthecrash"), 1)
 
     def project(self):
-        repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-"))
+        # Longer than one line of the window, as on some build machines.
+        repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-")) + "/a-folder-with-quite-a-long-name-as-people-have-them"
+        os.mkdir(repo)
         with open(f"{repo}/work.txt", "w") as f:
             f.write("mine\n")
         for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "one"]):
@@ -225,6 +229,7 @@ class Tui(unittest.TestCase):
         self.assertIn(squeeze("edits you made yourself"), shown)
         self.assertIn(squeeze("new half.txt"), shown)
         self.assertTrue(os.path.exists(f"{repo}/half.txt"))
+        app.read(0.6)  # the warning takes no answer in its first half second
         app.keys("y")
         self.see(app, "Undone")
         self.see(app, f"{self.home}/data/undone")
@@ -317,13 +322,12 @@ class Tui(unittest.TestCase):
     def test_every_way_out_restores_the_terminal(self):
         ways = {
             "q": lambda a: a.keys("q"), "Ctrl-C": lambda a: a.keys("\x03"),
-            "kill": lambda a: os.kill(a.pid, signal.SIGTERM), "kill, parent caught it": lambda a: os.kill(a.pid, signal.SIGTERM),
-            "closed window": lambda a: os.kill(a.pid, signal.SIGHUP),
+            "kill": lambda a: os.kill(a.pid, signal.SIGTERM), "closed window": lambda a: os.kill(a.pid, signal.SIGHUP),
             "crash": lambda a: os.kill(a.pid, signal.SIGSEGV), "trap": lambda a: os.kill(a.pid, signal.SIGABRT),
         }
-        for name, leave in ways.items():
-            with self.subTest(name):
-                app = self.open(caught="parent" in name)
+        for (name, leave), caught in itertools.product(ways.items(), (False, True)):
+            with self.subTest(name, parent_caught_signals=caught):
+                app = self.open(caught=caught)
                 self.see(app, "Vitals")
                 leave(app)
                 app.end()

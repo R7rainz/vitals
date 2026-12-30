@@ -5,6 +5,9 @@ namespace vitals.tui
 /// Longer commands would not fit on a small screen together with the question.
 const LONGEST: u64 = 400
 
+/// Rows a question needs besides what there is to read: title, blanks, the choice and the border.
+pub const QUESTION: u64 = 6
+
 /// `project` is the folder the check belongs to, when the daemon names it.
 @derive(std.Json)
 struct Check { command: str = "", suggestion: str = "", project: str = "" }
@@ -58,14 +61,19 @@ pub fn App.confirm_check(mut a: App, f: Form) {
     a.confirm = .Some(.Check { id: id.clone(), project: project.clone(), command })
 }
 
+/// Whether the window is too small for all of the command that a yes would save. Then a yes does not count.
+pub fn App.hides_command(a: App) -> bool {
+    if !(a.confirm is .Some(.Check { .. })) { return false }
+    if a.long_question(std.num.min<u64>(a.width, 80) - 4) is .Some(q) { q.1.len() + QUESTION > a.height - 1 } else { false }
+}
+
 /// The question on the screen as a title, what there is to read, and what a yes does. Short ones need only the bottom line.
 pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
     let lines: Vec<Line> = []
     match a.confirm {
         .Some(.Undo { id, why, .. }) if !why.is_empty() => {
             plain(why, .Text, width, 0, mut lines)
-            // Title, blanks, the choice and the border take 6 rows.
-            let room = std.num.max<u64>(std.u64.saturating_sub(a.height, 8), 3)
+            let room = std.num.max<u64>(std.u64.saturating_sub(a.height, QUESTION + 2), 3)
             if lines.len() > room {
                 let more = lines.len() - room + 1
                 lines.truncate(room - 1)

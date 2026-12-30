@@ -44,11 +44,13 @@ pub fn run(port: u16) -> u8
                     a.save_drafts(at.home, false)
                 },
                 { mut a, move msg =>
+                    a.now = vitals.core.now_ms()
                     let act = a.on_msg(msg)
                     send_calls(mut a, calls)
                     act
                 },
                 { mut a, ev, raw =>
+                    a.now = vitals.core.now_ms()
                     let act = a.on_event(ev, raw)
                     send_calls(mut a, calls)
                     act
@@ -72,7 +74,7 @@ priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>) {
 /// A program that catches a signal passes a mark of that on to what it starts, on a Mac. The terminal package takes the
 /// mark for a handler of ours and adds none, so a kill would leave the terminal broken. Setting the default clears it.
 priv fn forget_parents_signals() needs { Handlers } {
-    for s in [std.os.SIGHUP, std.os.SIGINT, std.os.SIGQUIT, std.os.SIGTERM, std.os.SIGTSTP] {
+    for s in [std.os.SIGHUP, std.os.SIGINT, std.os.SIGQUIT, std.os.SIGTERM, std.os.SIGTSTP, std.os.SIGCONT, std.os.SIGWINCH] {
         let was = Handlers.signal(s, std.os.SIG_DFL)
         // Such as `nohup`, which wants the signal ignored.
         if was != std.os.SIG_DFL { let _ = Handlers.signal(s, was) }

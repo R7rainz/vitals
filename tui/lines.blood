@@ -51,9 +51,13 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64, now: u64) -> Vec<L
         .Ended | .Failed => {
             let bad = item.kind is .Failed
             let text = if bad { "Failed: ${item.text}" } else { item.text.clone() }
-            let facts = if item.why.is_empty() { "  ${ago(item.ts, now)}" } else { "  ${ago(item.ts, now)}, ${item.why}" }
+            let facts = Piece { text: if item.why.is_empty() { ago(item.ts, now) } else { "${ago(item.ts, now)}, ${item.why}" }, ink: .Soft }
+            let said = Piece { text, ink: if bad { .Bad } else { .Strong } }
             out.push(Line {})
-            wrap([Piece { text, ink: if bad { .Bad } else { .Strong } }, Piece { text: facts, ink: .Soft }], width, 0, 2, mut out)
+            if said.text.str_width() + facts.text.str_width() + 2 <= width { wrap([said, Piece { text: "  " }, facts], width, 0, 2, mut out) } else {
+                wrap([said], width, 0, 2, mut out)
+                wrap([facts], width, 2, 2, mut out)
+            }
         }
     }
     out
