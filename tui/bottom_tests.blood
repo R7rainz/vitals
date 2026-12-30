@@ -57,12 +57,13 @@ test "the message line is a band as high as its text, and what waits stands over
 
 test "a long name never hides the keys for the answer" {
     let app = App { width: 80, height: 24 }
-    app.agents = [vitals.core.Agent { name: std.text.repeat("long name ", 20), ..some_agent("a", "idle") }]
-    for ask in [Confirm.Review { id: "a" }, Confirm.Delete { id: "a" }, Confirm.Undo { id: "a", seq: 1, what: std.text.repeat("what it did ", 20), why: "" }] {
+    let long = std.text.repeat("long name ", 20)
+    app.agents = [vitals.core.Agent { name: long.clone(), ..some_agent("a", "idle") }]
+    for ask in [Confirm.Review { id: "a" }, Confirm.Delete { id: "a", name: long.clone() }, Confirm.Undo { id: "a", seq: 1, what: std.text.repeat("what it did ", 20), why: "" }] {
         app.confirm = .Some(ask.clone())
         assert picture_of(mut app, 80, 24).contains("y yes, any other key no")
     }
     // Nor how a deleted chat comes back.
-    app.confirm = .Some(.Delete { id: "a" })
+    app.confirm = .Some(.Delete { id: "a", name: long })
     assert picture_of(mut app, 80, 24).contains("? /deleted brings it back  y yes")
 }

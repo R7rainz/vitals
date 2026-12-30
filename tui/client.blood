@@ -27,7 +27,8 @@ pub enum Call {
     /// `question` is the one it answers, 0 for none.
     Prompt { id: str, text: str, question: u64 }
     Stop { id: str }
-    Delete { id: str }
+    /// With the name, because the chat can be gone from the list before the answer comes.
+    Delete { id: str, name: str }
     /// The chats that were deleted, bringing one back, and deleting one for good. The last comes only from the question for it.
     Deleted
     BringBack { id: str }
@@ -231,7 +232,7 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .Create { body } => vitals.tools.post(at, "/api/agents", body)?
         .Prompt { id, text, question } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone(), question: if question > 0 { .Some(question) } else { .None } }))?
         .Stop { id } => vitals.tools.post(at, "/api/agents/$id/stop", "{}")?
-        .Delete { id } => vitals.tools.delete(at, "/api/agents/$id")?
+        .Delete { id, .. } => vitals.tools.delete(at, "/api/agents/$id")?
         .Deleted => vitals.tools.get(at, "/api/deleted")?
         .BringBack { id } => vitals.tools.post(at, "/api/deleted/$id", "{}")?
         .Erase { id, .. } => vitals.tools.delete(at, "/api/deleted/$id")?

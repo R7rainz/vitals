@@ -12,7 +12,7 @@ pub enum Pane { List, Story }
 @derive(std.Eq, std.Show)
 pub enum Confirm {
     Stop { id: str }
-    Delete { id: str }
+    Delete { id: str, name: str }
     /// A deleted chat, for good.
     Erase { id: str, name: str }
     /// A chat and its `count` helpers, or with `only` just those of them that have finished.
@@ -483,10 +483,10 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             let asks = a.find(id) is .Some(i) && a.agents[i].state == "needs_you"
             a.say(if asks { "${a.name_of(id)} stops, if it still works" } else { "${a.name_of(id)} is being stopped" }, false)
         }
-        .Delete { id } => {
+        .Delete { id, name } => {
             let kept = (std.json.decode<Deleted>(text) ?? Deleted {}).kept
             // The path comes first, so a small window does not cut it off.
-            a.say(if kept.is_empty() { "${a.name_of(id)} is deleted. /deleted brings it back" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
+            a.say(if kept.is_empty() { "$name is deleted. /deleted brings it back" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
             a.forget(id)
         }
         .Close { id, only } => a.has_closed(id, only, text)
