@@ -168,6 +168,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   before anybody gets it.
 - **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
   Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.
+- **A short turn was over before anybody saw it "working", but only in tests.** macOS checks a new program before its first run, for up to
+  0.5 s, and Vitals waited for two that the test had just written. `tests/computer.py` runs them once itself. Do the same with yours.
 
 ## Starting and closing
 
