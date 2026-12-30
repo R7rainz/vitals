@@ -19,7 +19,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>}` |
 | `account` | an account failed and the next one takes over | `account` = the failed one, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>}` |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
-| `message` | one agent wrote to another | `text`, `why` = the other agent |
+| `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` as for `user` |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `detail`: what a yes would do, for Vitals itself |
 | `note` | something the person should know. Changes nothing | `text` |
 | `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
@@ -28,7 +28,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. `why` = `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
-| `error` | the turn failed | `text` = what happened and what to do |
+| `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it |
 | `done` | the turn ended | `text` |
 
@@ -176,6 +176,12 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 yes to what they have not seen. `yes`, `y` or `ok` to a question about an automation does it at once, without a turn and without
 tokens. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
 goes to the agent as a prompt, and the question is closed.
+
+Only the person closes a question, or the lead when its helper asks. The word of a lead is an answer like any other, never a yes
+to a change. What other agents send meanwhile, the results of helpers too, waits as a `message`. It comes in one turn with
+whatever the person writes next, after their text and under the name of its sender. So the next `user` event means that the agent
+has read every waiting `message` that is not from `you`. A yes that needs no turn is followed by a `user` event of its own for them,
+with the last sender as `why`. A restart of Vitals changes none of this.
 
 The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear.
 

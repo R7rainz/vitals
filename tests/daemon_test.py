@@ -1534,6 +1534,62 @@ wait
         self.make_due(run)
         self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == turns + 3, seconds=10))
 
+    def test_only_the_person_or_the_lead_closes_a_question(self):
+        other = self.wait(self.new("step"), "idle")["id"]
+        says = lambda to, text, who=other: self.assertEqual(self.answer(to, text, **{"from": who})[0], 200)
+        shown = lambda id: (lambda a: (a["state"], a["turns"], a["steps"], a["question"]))(self.agent(id))
+        for early in (True, False):  # sent before it asks, and after
+            for text in ("blue step", "wait, what is this about? step"):
+                with self.subTest(early=early, text=text):
+                    chat = self.new("slow slow ask slow" if early else "ask")
+                    self.wait(chat, "working" if early else "needs_you")
+                    says(chat, "step yes"), says(chat, "step step")
+                    helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", "parent": chat})[1]["id"]
+                    self.assertTrue(self.until(lambda: "helpers" in [e["why"] for e in self.events(chat, "message")]))
+                    question = self.wait(chat, "needs_you")["question"]
+                    time.sleep(1.5)
+                    self.assertEqual(shown(chat), ("needs_you", 1, 0, question))
+                    self.assertEqual(self.answer(chat, text, question=question)[0], 200)
+                    self.assertTrue(self.until(lambda: shown(chat) == ("idle", 2, 4, 0)), shown(chat))  # all in one turn
+                    self.assertEqual([e["text"] for e in self.events(chat, "user")][1:], [text])
+                    time.sleep(0.5)
+                    self.assertEqual(shown(chat), ("idle", 2, 4, 0))
+                    self.assertEqual(self.agent(helper)["turns"], 1)
+
+        # A killed Vitals keeps the question and what waits for it, and so does one that closes while the turn still ends.
+        for how, script in ((signal.SIGKILL, "ask"), (signal.SIGTERM, "ask slow slow slow slow slow slow")):
+            chat = self.wait(self.new(script), "needs_you")["id"]
+            says(chat, "step step")
+            before = shown(chat)
+            self.proc.send_signal(how), self.proc.wait(20)
+            self.start()
+            self.assertEqual(shown(chat), before)
+            self.answer(chat, "step", question=before[3])
+            self.assertTrue(self.until(lambda: shown(chat) == ("idle", 2, 3, 0)), shown(chat))
+
+        # The lead answers its helper, another helper does not.
+        lead = self.wait(self.new("step"), "idle")["id"]
+        asks, sister = (self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": p, "parent": lead})[1]["id"] for p in ("ask", "slow"))
+        self.wait(asks, "needs_you")
+        says(asks, "step", sister)
+        time.sleep(0.5)
+        self.assertEqual(shown(asks)[:3], ("needs_you", 1, 0))
+        says(asks, "step step", lead)
+        self.assertTrue(self.until(lambda: shown(asks) == ("idle", 2, 3, 0)), shown(asks))
+        self.assertEqual(self.agent(asks)["asked_by"], lead)
+
+        # Nobody else says yes to a wish. The person's yes needs no turn, what waited gets one.
+        chat = self.wait(self.new("step"), "idle")["id"]
+        self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})
+        question = self.wait(chat, "needs_you")["question"]
+        says(chat, "yes"), says(chat, "step step")
+        self.assertEqual(self.answer(chat, "yes", **{"from": other, "question": question})[0], 200)
+        time.sleep(0.5)
+        self.assertEqual((shown(chat), self.call("GET", "/api/config")[1]["notify"]["helpers"]), (("needs_you", 1, 1, question), False))
+        self.answer(chat, "yes", question=question)
+        self.assertTrue(self.until(lambda: shown(chat) == ("idle", 3, 3, 0)), shown(chat))
+        self.assertEqual((self.agent(chat)["asked_by"], self.call("GET", "/api/config")[1]["notify"]["helpers"]), (other, True))
+
     def test_stop_ends_a_reminder_and_a_reminder_does_not_undo_a_cut(self):
         chat = self.wait(self.new("step"), "idle")["id"]
         self.tool(chat, "remind_me", {"when": "in 20m", "text": "x"})
