@@ -1230,7 +1230,7 @@ with open(f"{d}/asked", "a") as f: f.write(json.dumps([old, prompt]) + "\\n")
 if old and not os.path.exists(f"{folder}/{old}.jsonl"): bad(errors=[f"No conversation found with session ID: {old}"])
 if old and has("stranger"): bad(result="API Error: 400 This conversation cannot be continued")
 at = args[args.index("--resume-session-at") + 1] if "--resume-session-at" in args else ""
-if fork:
+if fork or at:
     kept = open(f"{folder}/{old}.jsonl").read()
     if at not in kept: bad(errors=[f"No message found with message.uuid of: {at}"])
     open(f"{folder}/{id}.jsonl", "w").write(kept[:kept.index("\\n", kept.index(at)) + 1] if at else kept)
@@ -1305,15 +1305,16 @@ out(type="result", is_error=False, result="Done")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Build it"})
         self.assertTrue(self.until(lambda: self.agent(id)["state"] == "idle" and self.agent(id)["turns"] == 2))
         a = self.agent(id)
-        self.assertEqual((a["session"], a["session_account"]), (first["session"], "work"))
+        # The copy has an id of its own, so that nothing in the folder of the other login can be written over.
         session, prompt = self.asked("work")[0]
-        self.assertEqual(session, first["session"])
+        self.assertEqual((a["session"], a["session_account"]), (session, "work"))
+        self.assertNotEqual(session, first["session"])
         # The conversation has the request and the step. Only one short line is new.
         self.assertNotIn("Build it", prompt)
         self.assertNotIn("plan.txt", prompt)
         self.assertEqual(self.asked("main")[1], [first["session"], "Build it"])
-        for login in ("main", "work"):
-            self.assertTrue(os.path.exists(f"{self.home}/{login}/projects/-tmp/{first['session']}.jsonl"))
+        for login, one in (("main", first["session"]), ("work", session)):
+            self.assertEqual(os.listdir(f"{self.home}/{login}/projects/-tmp"), [f"{one}.jsonl"])
         lines = [e["text"] for e in self.events(id, "account")]
         self.assertEqual(len(lines), 1)
         self.assertRegex(lines[0], r"^Goes on with work, because main is used up until \d+ ... \d\d:\d\d$")
@@ -1321,7 +1322,7 @@ out(type="result", is_error=False, result="Done")
         self.put("main/limit", "")
         self.call("POST", "/api/accounts", {"id": "main", "kind": "claude", "config_dir": f"{self.home}/main"})
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Now the cart"})
-        self.assertTrue(self.until(lambda: self.asked("work")[-1] == [first["session"], "Now the cart"]))
+        self.assertTrue(self.until(lambda: self.asked("work")[-1] == [session, "Now the cart"]))
         self.assertEqual(self.wait(self.new("Something else"), "idle")["session_account"], "main")
 
     def test_a_login_that_cannot_take_the_conversation_gets_a_summary(self):
@@ -1334,6 +1335,8 @@ out(type="result", is_error=False, result="Done")
         self.assertTrue(self.until(lambda: self.agent(id)["state"] == "idle" and self.agent(id)["turns"] == 2), self.agent(id)["doing"])
         resumed, fresh = self.asked("work")
         self.assertTrue(resumed[0])
+        # The copy that it did not take is gone again.
+        self.assertEqual(os.listdir(f"{self.home}/work/projects/-tmp"), [f"{self.agent(id)['session']}.jsonl"])
         self.assertEqual(fresh[0], "")
         for part in ("Plan the shop, and never touch the logo", "Done by main", "plan.txt", "Build it"):
             self.assertIn(part, fresh[1])
@@ -1474,9 +1477,10 @@ out(type="result", is_error=False, result="Done")
         line = lambda who, words: json.dumps({"type": who, "entrypoint": "cli", "cwd": shop, "timestamp": "2026-12-01T10:00:00Z", "uuid": f"line {words}", "message": {"role": who, "content": words}}) + "\n"
         whole = line("user", "Fix the till") + line("assistant", "It is fixed.")
         self.put(f"work/projects/-tmp/{id}.jsonl", whole)
-        self.assertEqual([(c["source"], c["title"], c["answer"]) for c in self.call("GET", "/api/elsewhere")[1]["chats"]], [("claude", "Fix the till", "It is fixed.")])
-        self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "claude", "id": id})[0], 202)
-        here = lambda: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"claude:{id}"), None)
+        rows = self.call("GET", "/api/elsewhere")[1]["chats"]
+        self.assertEqual([(c["source"], c["title"], c["answer"]) for c in rows], [("claude", "Fix the till", "It is fixed.")])
+        self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "claude", "id": rows[0]["id"]})[0], 202)
+        here = lambda: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"claude:{rows[0]['id']}"), None)
         self.until(here)
         # The person goes on with it in Claude Code first. The chat here does not show that, so its agent may not know it either.
         original = whole + line("user", "Only said there")
@@ -1492,6 +1496,39 @@ out(type="result", is_error=False, result="Done")
         self.assertEqual(self.read(f"{folder}/{id}.jsonl"), original)
         ours = self.read(f"{folder}/{said[1]}.jsonl")
         self.assertTrue(ours.startswith(whole) and "Only said there" not in ours)
+
+    def test_a_chat_that_lies_in_two_logins_is_never_written_over(self):
+        self.two_logins()
+        id, shop = "0a1b2c3d-1111-4222-8333-444455556666", f"{self.home}/shop"
+        os.makedirs(shop)
+        line = lambda who, words: json.dumps({"type": who, "entrypoint": "cli", "cwd": shop, "timestamp": "2026-12-01T10:00:00Z", "uuid": f"line {words}", "message": {"role": who, "content": words}}) + "\n"
+        short = line("user", "Fix the till") + line("assistant", "It is fixed.")
+        whole = {"main": short, "work": short + line("user", "And the logo") + line("assistant", "The logo too.")}
+        for login, text in whole.items():
+            os.makedirs(f"{self.home}/{login}/projects/-tmp")
+            self.put(f"{login}/projects/-tmp/{id}.jsonl", text)
+        rows = {c["answer"]: c["id"] for c in self.call("GET", "/api/elsewhere")[1]["chats"]}
+        self.assertEqual(sorted(rows), ["It is fixed.", "The logo too."])
+        # Each row brings its own.
+        said = {}
+        for answer, row in rows.items():
+            self.call("POST", "/api/elsewhere", {"source": "claude", "id": row})
+            here = lambda: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"claude:{row}"), None)
+            self.until(here)
+            said[answer] = here()["id"]
+            self.assertEqual([e["text"] for e in self.events(said[answer], "say")][-1], answer)
+        self.assertEqual((self.agent(said["It is fixed."])["session_account"], self.agent(said["The logo too."])["session_account"]), ("main", "work"))
+        # The first login is used up, so the shorter one goes on in the folder where the longer one lies.
+        self.put("main/limit", f"start {int(time.time()) + 90 * 86400}")
+        self.call("POST", f"/api/agents/{said['It is fixed.']}/prompt", {"text": "Go on"})
+        self.assertTrue(self.until(lambda: self.agent(said["It is fixed."])["state"] == "idle"))
+        ours = self.agent(said["It is fixed."])["session"]
+        self.assertEqual(self.agent(said["It is fixed."])["session_account"], "work")
+        for login, text in whole.items():
+            self.assertEqual(self.read(f"{self.home}/{login}/projects/-tmp/{id}.jsonl"), text)
+        self.assertNotEqual(ours, id)
+        self.assertTrue(self.read(f"{self.home}/work/projects/-tmp/{ours}.jsonl").startswith(short))
+        self.assertNotIn("And the logo", self.read(f"{self.home}/work/projects/-tmp/{ours}.jsonl"))
 
     def test_a_restart_keeps_history_and_marks_cut_off_turns(self):
         done, cut = self.new("step"), self.new("slow slow slow slow slow slow")

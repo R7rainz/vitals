@@ -43,9 +43,10 @@ test "a chat of Claude Code is listed with what its file says, under the name th
             let places = Places { claude: ["/nowhere", home.clone()] }
             let f = files_in(places)[0]
             let c = look_at(f) ?? Chat { source: "", id: "" }
-            assert c.title == title && c.id == ID && c.source == CLAUDE && c.dir == "/work/shop" && c.branch == "till" && c.model == "claude-opus-5-6" && !c.helper
+            assert c.title == title && conversation_of(c.id) == ID && c.source == CLAUDE && c.dir == "/work/shop" && c.branch == "till" && c.model == "claude-opus-5-6" && !c.helper
             assert c.asked == "[Image #1] Go on" && c.answer == "Done."
-            assert file_of(places, CLAUDE, ID) is .Some(_) && file_of(places, CLAUDE, "../$ID") is .None
+            // It lies in the second folder, and the plain id is for the first.
+            assert file_of(places, CLAUDE, c.id) is .Some(x) && x.path == f.path && file_of(places, CLAUDE, ID) is .None && file_of(places, CLAUDE, "../${c.id}") is .None
             std.sys.Fs.remove_tree(home) ?? ()
         }
     }

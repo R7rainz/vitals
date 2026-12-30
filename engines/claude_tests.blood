@@ -244,12 +244,13 @@ test "the hook asks for room for its own agent, and does not get the key" {
 }
 
 test "a conversation of the person goes on under an id of its own, and only that one" {
-    let turn = Turn { agent: "a", dir: "/", home: "/", prompt: "x", session: "s1", session_account: "one", origin: "claude:s1" }
+    let turn = Turn { agent: "a", dir: "/", home: "/", prompt: "x", session: "s1", session_account: "one", theirs: true }
     assert claude_args(turn, "one", "", false, "/r").contains("--fork-session") && !claude_args(turn, "one", "", false, "/r").contains("--resume-session-at")
-    let held = Turn { origin_at: "m9", ..turn.clone() }
+    let held = Turn { held_at: "m9", ..turn.clone() }
     assert std.text.join(claude_args(held, "one", "", false, "/r"), " ").ends_with("--resume s1 --fork-session --resume-session-at m9")
-    assert !claude_args(Turn { session: "s2", ..held.clone() }, "one", "", false, "/r").contains("--resume-session-at")
+    // A copy of it in the folder of another login.
+    assert std.text.join(claude_args(Turn { theirs: false, ..held.clone() }, "one", "", false, "/r"), " ").ends_with("--resume s1 --resume-session-at m9")
     // From then on it is ours. Without going on there is nothing to fork.
-    assert !claude_args(Turn { session: "s2", ..turn.clone() }, "one", "", false, "/r").contains("--fork-session")
+    assert !claude_args(Turn { theirs: false, ..turn.clone() }, "one", "", false, "/r").contains("--fork-session")
     assert !claude_args(turn, "two", "", false, "/r").contains("--fork-session")
 }

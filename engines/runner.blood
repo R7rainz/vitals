@@ -62,19 +62,26 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
             kind: "status", text: "Starting with ${account.shown()}", account: account.id.clone(),
         })
         let before = std.sync.Shared.with_mutex(done, { d => d.clone() })
-        let moved = turn.session_account != account.id && take_over(turn, account, known)
+        let copy = if turn.session_account == account.id { "" } else { take_over(turn, account, known) }
         let attempt = turn.clone()
-        if moved { attempt.session_account = account.id.clone() }
+        if !copy.is_empty() {
+            attempt.session_account = account.id.clone()
+            attempt.theirs = turn.theirs && copy == turn.session
+            attempt.session = copy.clone()
+        }
         let ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account) }
         let after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         // The other account may not go on with it, or Claude Code has cleaned it away. Then a summary has to do.
-        if ending is .Failed(why) && after.steps.len() == before.steps.len() && (moved || is_gone(why)) {
+        if ending is .Failed(why) && after.steps.len() == before.steps.len() && (!copy.is_empty() || is_gone(why)) {
             attempt.session = ""
             ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account) }
             after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         }
+        if !copy.is_empty() && copy != turn.session && after.session != copy { drop_copy(login_folder(account), copy) }
         // One that began here and has done nothing yet holds less than the one before it.
-        if !after.session.is_empty() && (after.session == turn.session || after.steps.len() > before.steps.len()) {
+        if !after.session.is_empty() && (after.session == attempt.session || after.steps.len() > before.steps.len()) {
+            turn.theirs = false
+            turn.held_at = ""
             turn.session = after.session.clone()
             turn.session_account = account.id.clone()
             told = after.steps.len()
@@ -102,10 +109,10 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
     0
 }
 
-/// Whether the account can go on with the conversation of another one, which then is in its folder.
-priv fn take_over(turn: Turn, account: vitals.accounts.Account, known: Vec<vitals.accounts.Account>) -> bool needs { std.sys.Fs, std.sys.Env } {
-    let owner = known.find({ a => a.id == turn.session_account }) ?? return false
-    if turn.session.is_empty() || owner.kind != "claude" || account.kind != "claude" { return false }
+/// The id under which the account can go on with the conversation of another one. Empty when it cannot.
+priv fn take_over(turn: Turn, account: vitals.accounts.Account, known: Vec<vitals.accounts.Account>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Random } {
+    let owner = known.find({ a => a.id == turn.session_account }) ?? return ""
+    if turn.session.is_empty() || owner.kind != "claude" || account.kind != "claude" { return "" }
     copy_conversation(login_folder(owner), login_folder(account), turn.session)
 }
 

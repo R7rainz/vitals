@@ -66,7 +66,7 @@ pub fn files_in(places: Places) -> Vec<Found> needs { std.sys.Fs } {
     // One that jcode took over from Claude Code is there twice. Only the original can have more in it.
     let taken: Map<str, u64> = Map.new()
     for f in out { if (try std.text.strip_prefix(f.id, "imported_cc_")) is .Ok(id) { taken.insert(id, f.when) } }
-    for home in places.claude { for f in claude_files(home) { if f.when > (taken.get_cloned(f.id) ?? 0) { out.push(f.clone()) } } }
+    for i in 0..places.claude.len() { for f in claude_files(places.claude, i) { if f.when > (taken.get_cloned(f.id) ?? 0) { out.push(f.clone()) } } }
     out.sort_by({ (x: Found, y: Found) -> std.Ordering => y.when.cmp(x.when) })
     out
 }
@@ -75,8 +75,7 @@ pub fn files_in(places: Places) -> Vec<Found> needs { std.sys.Fs } {
 pub fn file_of(places: Places, source: str, id: str) -> Option<Found> needs { std.sys.Fs } {
     if !is_file_word(id) { return .None }
     if source == JCODE && !places.jcode.is_empty() { return jcode_file(places.jcode, id) }
-    if source == CLAUDE { for home in places.claude { if claude_file(home, id) is .Some(f) { return .Some(f) } } }
-    .None
+    if source == CLAUDE { claude_file(places.claude, id) } else { .None }
 }
 
 /// What the list says about it. `.None` when a program started it, and when nobody wrote in it.

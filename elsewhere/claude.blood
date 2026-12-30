@@ -8,27 +8,46 @@ const NO_REAL_MODEL: str = "<synthetic>"
 /// Those of side agents lie beside them under other names.
 fn is_session_id(id: str) -> bool { id.len() == 36 && is_file_word(id) && id.byte(8) == '-' && id.byte(13) == '-' && id.byte(18) == '-' && id.byte(23) == '-' }
 
-fn claude_files(home: str) -> Vec<Found> needs { std.sys.Fs } {
+/// The same conversation can lie in the folders of two logins, with more in one of them. The first folder is the usual one. In the others a
+/// mark of the folder stands behind the id, so each of the two can be asked for.
+priv fn mark_of(homes: Vec<str>, i: u64) -> str {
+    if i == 0 { return "" }
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.hkdf_sha256_extract(std.bytes.of_str("folder"), std.bytes.of_str(homes[i]))[0..4] { out.push_hex(b.to_u64(), 2, .Lower) }
+    ".${out.to_str() ?? ""}"
+}
+
+/// Claude Code's own id of the chat that is called `id` here.
+pub fn conversation_of(id: str) -> str { if id.len() > 36 { id[0..36].clone() } else { id.clone() } }
+
+/// Those of the login folder `homes[i]`.
+fn claude_files(homes: Vec<str>, i: u64) -> Vec<Found> needs { std.sys.Fs } {
+    let (home, mark) = (homes[i].clone(), mark_of(homes, i))
     let out: Vec<Found> = []
     for project in std.sys.Fs.list("$home/projects") ?? [] {
         for entry in std.sys.Fs.list("$home/projects/${project.name}") ?? [] {
             let id = std.text.strip_suffix(entry.name, ".jsonl") ?? continue
-            if is_session_id(id) && claude_at("$home/projects/${project.name}", id) is .Some(f) { out.push(f) }
+            if is_session_id(id) && claude_at("$home/projects/${project.name}", id, mark) is .Some(f) { out.push(f) }
         }
     }
     out
 }
 
-fn claude_file(home: str, id: str) -> Option<Found> needs { std.sys.Fs } {
-    if !is_session_id(id) { return .None }
-    for project in std.sys.Fs.list("$home/projects") ?? [] { if claude_at("$home/projects/${project.name}", id) is .Some(f) { return .Some(f) } }
+fn claude_file(homes: Vec<str>, id: str) -> Option<Found> needs { std.sys.Fs } {
+    let session = conversation_of(id)
+    if !is_session_id(session) { return .None }
+    for i in 0..homes.len() {
+        let mark = mark_of(homes, i)
+        if id != "$session$mark" { continue }
+        for project in std.sys.Fs.list("${homes[i]}/projects") ?? [] { if claude_at("${homes[i]}/projects/${project.name}", session, mark) is .Some(f) { return .Some(f) } }
+    }
     .None
 }
 
-priv fn claude_at(folder: str, id: str) -> Option<Found> needs { std.sys.Fs } {
-    let path = "$folder/$id.jsonl"
+priv fn claude_at(folder: str, session: str, mark: str) -> Option<Found> needs { std.sys.Fs } {
+    let path = "$folder/$session.jsonl"
     let (when, bytes) = facts_of(path) ?? return .None
-    .Some(Found { source: CLAUDE.clone(), id: id.clone(), path, when, bytes })
+    .Some(Found { source: CLAUDE.clone(), id: "$session$mark", path, when, bytes })
 }
 
 fn look_at_claude(f: Found) -> Option<Glimpse> needs { std.sys.Fs } {
