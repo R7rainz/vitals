@@ -81,9 +81,33 @@ test "unknown and broken lines are ignored" {
 }
 
 test "login and limit messages call for another account, others do not" {
-    assert classify("Not logged in. Please run /login") is .AccountDown { reason: "login", .. }
-    assert classify("You've hit your limit, resets 5pm") is .AccountDown { reason: "limit", .. }
-    assert classify("The file is too large") is .Failed(_)
+    for said in ["Not logged in · Please run /login", "Login expired · Please run /login", "Failed to authenticate: OAuth token revoked. Log in again.", "Invalid API key · Fix external API key", "API Error: 401 Unauthorized"] {
+        assert classify("", 0, said) is .AccountDown { reason: "login", .. }
+    }
+    for said in ["You've hit your limit, resets 5pm", "You've hit your weekly limit · resets Mon 12:00am", "Credit balance is too low", "API Error: Request rejected (429) · this may be a temporary capacity issue"] {
+        assert classify("", 0, said) is .AccountDown { reason: "limit", .. }
+    }
+    // They only mention such words. Taken for a dead login, one of them would stop every chat.
+    for said in [
+        "The file is too large", "API Error: 500 while reading docs/authentication.md", "API Error: 400 messages.4: image for /login page is too large",
+        "The rate limiter test did not end", "API Error: 413 rate limit table too long", "Could not write oauth.ts",
+    ] { assert classify("", 0, said) is .Failed(why) && why == said }
+}
+
+priv fn end(fault: str, status: u64) -> Option<Ending> {
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, r#"{"type":"assistant","message":{"content":[]},"error":"rate_limit"}"#)
+    let _ = translate(mut read, "{\"type\":\"assistant\",\"message\":{\"content\":[]},\"error\":\"$fault\"}")
+    let _ = translate(mut read, "{\"type\":\"result\",\"is_error\":true,\"api_error_status\":$status,\"result\":\"New words\"}")
+    std.mem.take(mut read.ending)
+}
+
+test "the code of a failure counts more than its words" {
+    assert end("authentication_failed", 0) is .Some(.AccountDown { reason: "login", .. }) && end("account_on_hold", 403) is .Some(.AccountDown { reason: "login", .. })
+    assert end("rate_limit", 429) is .Some(.AccountDown { reason: "limit", .. }) && end("billing_error", 400) is .Some(.AccountDown { reason: "limit", .. })
+    assert end("unknown", 401) is .Some(.AccountDown { reason: "login", .. }) && end("", 429) is .Some(.AccountDown { reason: "limit", .. })
+    assert end("server_error", 500) is .Some(.Failed(_)) && end("", 0) is .Some(.Failed(_))
+    assert classify("invalid_request", 400, "Not logged in, says the page") is .Failed(_)
 }
 
 test "only the account that owns a conversation resumes it" {
