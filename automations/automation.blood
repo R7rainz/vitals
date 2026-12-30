@@ -30,7 +30,7 @@ pub struct Automation {
 }
 
 /// The body of `POST /api/automations`. What is left out stays as it is.
-@derive(std.Json)
+@derive(std.Json, std.Eq)
 pub struct Ask {
     pub id: str = ""
     pub name: Option<str> = .None
@@ -64,8 +64,8 @@ pub const MAX_FAILURES: u64 = 3
 
 pub fn Automation.is_once(a: Automation) -> bool { (read_when(a.when) ?? When.Every(1)).is_once() }
 
-/// Set by an agent to wake its own chat.
-pub fn Automation.is_reminder(a: Automation) -> bool { !a.by.is_empty() && a.agent == a.by && a.is_once() }
+/// Set by an agent to wake its own chat. With a command it is an automation, which has stricter rules.
+pub fn Automation.is_reminder(a: Automation) -> bool { !a.by.is_empty() && a.agent == a.by && a.only_if.is_empty() && a.is_once() }
 
 pub fn Automation.apply(mut a: Automation, c: Change) {
     match c {

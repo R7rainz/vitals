@@ -60,7 +60,12 @@ struct NewCheck { command: str }
 struct Undo { seq: u64, sure: bool = false }
 
 @derive(std.Json)
-struct NewPrompt { text: str, from: str = "" }
+struct NewPrompt {
+    text: str
+    from: str = ""
+    /// The question this answers, as `Agent.question` had it.
+    question: u64 = 0
+}
 
 @derive(std.Json)
 struct NewLine { line: str }
@@ -198,15 +203,20 @@ struct SkillView { name: str, about: str }
 struct Nothing {}
 
 priv fn automations(route: u32, req: http.Request) -> http.Response
-    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio }
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     let id = req.param(0) ?? ""
     try {
         match route {
-            R_AUTOMATION_PUT => http.Response.json(200, save_automation(req.json<vitals.automations.Ask>()?)?)
+            R_AUTOMATION_PUT => {
+                let ask = prepared(req.json<vitals.automations.Ask>()?)?
+                if ask.by.is_empty() || is_free(ask)? { http.Response.json(200, store_automation(ask)?) } else { http.Response.json(202, ask_first(ask.by, Wish { save: .Some(ask.clone()) })?) }
+            }
             R_AUTOMATION_RUN => http.Response.json(200, run_automation(id)?)
             R_AUTOMATION_DELETE => {
-                delete_automation(id, std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? "")?
+                let by = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? ""
+                if !may_delete(id, by)? { return http.Response.json(202, ask_first(by, Wish { delete: id.clone() })?) }
+                delete_automation(id)?
                 http.Response.json(200, Nothing {})
             }
             _ => http.Response.json(200, Schedule.all())
@@ -292,7 +302,7 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
     try {
-        if ask.from.is_empty() && answered_yes(agent, ask.text)? { return current(agent.id) }
+        if ask.from.is_empty() && answered(agent, ask.text, ask.question)? { return current(agent.id) }
         send(agent.id, ask.text, ask.from)?
     } catch { No { status, message } => return problem(status, message) }
     current(agent.id)
