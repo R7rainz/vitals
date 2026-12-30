@@ -120,18 +120,26 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
 /// Messages the agent has not read, and never will by themselves once Vitals has stopped.
 pub fn unread(events: Vec<vitals.core.Event>) -> Vec<str> {
     let m = sort_mail(events)
-    let out = m.left.clone()
+    let out: Vec<str> = []
+    for (text, _) in m.left { out.push(text.clone()) }
     for (text, _) in m.waiting { out.push(text.clone()) }
     out
 }
 
 /// A new prompt with what its agent has not read yet: what other agents sent while it asked the person something, and after
-/// a cut what was left before it. Going on passes those on by itself.
+/// a cut, or a Stop while it waited for an account, what was left before it. Going on passes those on by itself.
 pub fn with_unread(prompt: str, events: Vec<vitals.core.Event>) -> str {
     let m = sort_mail(events)
-    let (due, told) = (m.due, "$prompt${brought(m.held)}")
+    let (due, told) = ([text.clone() for (text, _) in m.due], "$prompt${brought(m.held)}")
     if due.is_empty() { return told }
-    "Before this you were cut off, because Vitals or the computer stopped. You have not read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
+    let why = if m.cut { "Before this you were cut off, because Vitals or the computer stopped. " } else { "" }
+    "${why}You have not read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
+}
+
+/// Whether something of the person's is among what the agent has not read.
+pub fn has_unread_words(events: Vec<vitals.core.Event>) -> bool {
+    let m = sort_mail(events)
+    m.left.any({ w => w.1 == "you" }) || m.waiting.any({ w => w.1 == "you" })
 }
 
 /// Added to an answer. It says who wrote what, so nobody's words pass for the person's.
@@ -147,24 +155,27 @@ priv struct Mail {
     waiting: Vec<(str, str)>
     /// From other agents while it asked the person something. The newest turn is told them after its prompt.
     held: Vec<(str, str)>
-    /// Were waiting when the agent was cut off.
-    left: Vec<str>
+    /// Were waiting when the agent was cut off or found no account, so no turn is lined up for them.
+    left: Vec<(str, str)>
     /// What the newest turn has to be told besides its prompt.
-    due: Vec<str>
+    due: Vec<(str, str)>
     /// Given to the newest turn, whose engine has not shown a sign of life yet.
-    given: Vec<str>
+    given: Vec<(str, str)>
+    /// The newest end of the work was one that nobody asked for.
+    cut: bool
 }
 
 priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
-    let m = Mail { waiting: [], held: [], left: [], due: [], given: [] }
-    let asks = false
+    let m = Mail { waiting: [], held: [], left: [], due: [], given: [], cut: false }
+    // Whether it asks the person something, and whether it waits for an account.
+    let (asks, rests) = (false, false)
     for e in events {
-        // What waits then goes with the turn that lets the work go on.
         let pauses = e.kind == "paused" || (e.kind == "need" && e.why == vitals.core.NO_ACCOUNT)
-        if pauses || vitals.core.is_go_on(e) {
-            for (text, _) in m.waiting { m.left.push(text.clone()) }
-            m.waiting = []
-        }
+        let ends = e.kind == "stopped" || e.kind == "error"
+        // What waits then goes with the turn that lets the work go on, or with the next prompt when that never comes.
+        if pauses || vitals.core.is_go_on(e) || (rests && ends) { m.left.append_move(std.mem.take(mut m.waiting)) }
+        rests = pauses || (rests && !ends && e.kind != "user")
+        if pauses || ends { m.cut = e.why == CUT_OFF }
         match if pauses { "error" } else { e.kind.clone() } {
             "session" | "say" | "tool" => m.given = []
             // It ended before its engine began, so nobody has read them.
@@ -183,21 +194,23 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         match e.kind {
             "need" => asks = !pauses
             "message" => if e.mail() is .Some(text) { m.waiting.push((text.clone(), e.why.clone())) }
-            "stopped" => if e.why == CUT_OFF {
-                for (text, _) in m.waiting { m.left.push(text.clone()) }
-                m.waiting = []
-            } else {
-                // As `Queue.forget` does.
-                m.waiting = m.waiting.filter { w => w.1 == "you" }
-                asks = false
+            "stopped" => {
+                if m.cut { m.left.append_move(std.mem.take(mut m.waiting)) } else {
+                    // As `Queue.forget` does.
+                    m.waiting = m.waiting.filter { w => w.1 == "you" }
+                    m.left = m.left.filter { w => w.1 == "you" }
+                    asks = false
+                }
             }
             "user" => {
+                // One of them can be this very prompt.
+                for i in 0..m.left.len() { if m.left[i].0 == e.text { let _ = try m.left.remove(i); break } }
                 m.due = if vitals.core.is_go_on(e) { [] } else { m.left.clone() }
                 m.given = std.mem.take(mut m.left)
                 for i in 0..m.waiting.len() { if m.waiting[i].0 == e.text { let _ = try m.waiting.remove(i); break } }
                 m.held = if asks { m.waiting.filter { w => w.1 != "you" } } else { [] }
                 if asks { m.waiting = m.waiting.filter { w => w.1 == "you" } }
-                for (text, _) in m.held { m.given.push(text.clone()) }
+                m.given.append_cloned(m.held)
                 asks = false
             }
             _ => {}

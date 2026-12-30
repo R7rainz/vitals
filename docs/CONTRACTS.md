@@ -193,7 +193,8 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 - **All used up.** The agent is `queued`, with `Agent.paused` true, `Agent.resumes` the time in Unix milliseconds and `doing` the text of
   the `paused` event. It takes no slot. It goes on by itself at that time, or at once when an account is added, saved, switched on or
   logged in again, or the agent gets another model. Then a `user` event with a text that begins with `Goes on with ` follows. What
-  others send it meanwhile waits as a `message`. Stop ends the wait. A restart of Vitals does not.
+  others send it meanwhile waits as a `message`. A restart of Vitals does not end the wait. Stop does: then what the person wrote
+  meanwhile goes along with the next prompt, whoever sends that, and what other agents sent is dropped.
 - **All need a login.** Then waiting does not help: the agent is `needs_you` with `paused` true and `resumes` 0, and its question says what
   to run. It still goes on by itself as soon as an account works. An answer waits as a `message` and lets Vitals try the logins again.
 - **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
