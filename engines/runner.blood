@@ -36,7 +36,7 @@ priv fn end_with_daemon(alone: std.sync.Shared<std.sync.Mutex<bool>>) needs { st
 
 priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -> u8 needs { std.sys.Host } {
     if !turn.check.is_empty() {
-        emit(check_event(turn.check, turn.dir))
+        emit(check_event(turn))
         return 0
     }
     let known = vitals.accounts.load(turn.home) ?? {
@@ -79,12 +79,10 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
 @derive(std.Json)
 priv struct CheckInput { command: str, timeout: u64 }
 
-/// Longest a project's check may take, in seconds.
-const CHECK_SECONDS: u64 = 600
-
-priv fn check_event(command: str, dir: str) -> vitals.core.Event needs { std.sys.Process, std.sys.Clock } {
-    let input = std.json.encode(CheckInput { command: command.clone(), timeout: CHECK_SECONDS })
-    let out = vitals.tools.run_shell("run_command", input, dir) ?? vitals.tools.ToolOutput.bad("The check could not be started")
+priv fn check_event(turn: Turn) -> vitals.core.Event needs { std.sys.Process, std.sys.Clock } {
+    let command = turn.check.clone()
+    let input = std.json.encode(CheckInput { command: command.clone(), timeout: turn.check_seconds })
+    let out = vitals.tools.run_shell("run_command", input, turn.dir) ?? vitals.tools.ToolOutput.bad("The check could not be started")
     // The end of the output is where test programs say what failed.
     let from = out.text.floor_char_boundary(if out.text.len() > MAX_DETAIL { out.text.len() - MAX_DETAIL } else { 0 })
     vitals.core.Event {

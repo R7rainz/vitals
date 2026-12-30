@@ -57,22 +57,13 @@ pub struct NewSetup {
     pub effort: Option<str> = .None
 }
 
-/// Longest name, model or effort.
-const MAX_WORD: u64 = 100
-
-/// Fit to be shown on one line and given to another program.
-pub fn is_short_line(text: str) -> bool {
-    for c in text.chars() { if c < 32 || c == 127 { return false } }
-    text.len() <= MAX_WORD
-}
-
 /// Changes an agent's name, model or effort. A turn that runs now ends as it began.
 pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let now = vitals.core.Setup {
         name: (ask.name ?? agent.name).trim(), model: (ask.model ?? agent.model).trim(), effort: (ask.effort ?? agent.effort).trim(),
     }
     if now.name.is_empty() { fail No { status: 422, message: "An agent needs a name" } }
-    if !is_short_line(now.name) || !is_short_line(now.model) || !is_short_line(now.effort) {
+    if !vitals.core.is_short_line(now.name) || !vitals.core.is_short_line(now.model) || !vitals.core.is_short_line(now.effort) {
         fail No { status: 422, message: "Names, models and efforts are one short line" }
     }
     let said: Vec<str> = []
@@ -136,7 +127,7 @@ priv fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
 }
 
 /// Stops an agent and the helpers working for it.
-pub fn stop_agent(agent: vitals.core.Agent) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+pub fn stop_agent(agent: vitals.core.Agent) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let helpers = below(agent.id).filter { a => occupied(a) }
     // The lead goes first, so a helper that ends now does not wake it.
     if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
@@ -144,11 +135,19 @@ pub fn stop_agent(agent: vitals.core.Agent) needs { vitals.core.Hub, Queue, Noti
     // Its thread may be busy for a while: with another agent, or with a slow disk. Nothing has started, so say it now.
     if agent.state == "queued" { say_stopped(agent.id) }
     for h in helpers { if h.state == "queued" { say_stopped(h.id) } }
+    drop_reminders(agent.id)
+    for h in below(agent.id) { drop_reminders(h.id) }
+    // It only waited for its reminder, so nothing else ends it.
+    if agent.wakes > 0 && !occupied(agent) {
+        tell(agent.id, "stopped", "Stopped. Its reminder is gone")
+        report_to_lead(agent.id)
+    }
+    end_runs()
 }
 
 /// Deletes an agent. Returns the folder of its own copy when that still holds something that exists nowhere else.
 pub fn delete_agent(agent: vitals.core.Agent) -> str
-    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { No }
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { No }
 {
     settle(agent)
     if occupied(agent) { fail No { status: 409, message: "Stop this agent before deleting it" } }
@@ -160,5 +159,7 @@ pub fn delete_agent(agent: vitals.core.Agent) -> str
     let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
     // Its lead may have waited for this one alone.
     report_helpers(agent.parent)
+    forget_chat(agent.id)
+    end_runs()
     kept
 }

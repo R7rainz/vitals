@@ -1,0 +1,67 @@
+namespace vitals.automations
+
+/// New York in 2026: summer time from 8 March 07:00 UTC to 1 November 06:00 UTC.
+priv layer NewYork: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } {
+        let summer = t.ns >= utc("2026-03-08T07:00:00Z").to_i64() * 1_000_000 && t.ns < utc("2026-11-01T06:00:00Z").to_i64() * 1_000_000
+        if summer { -4 * 3600 } else { -5 * 3600 }
+    }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+priv fn utc(text: str) -> u64 { ((std.time.parse_rfc3339(text) ?? std.time.Timestamp { ns: 0 }).ns / 1_000_000).to_u64() }
+
+/// The next `count` times after `from`, in UTC without the year and seconds.
+priv fn times(when: str, from: str, count: u64) -> Vec<str> needs { std.sys.Clock } fails { Refused, std.sys.IoError } {
+    let w = read_when(when)?
+    let at = utc(from)
+    let out: Vec<str> = []
+    for _ in 0..count {
+        at = w.next(at)?
+        out.push(std.time.format_rfc3339(std.time.Timestamp { ns: (at * 1_000_000).to_i64() })[5..16].clone())
+    }
+    out
+}
+
+test "each way to write a time gives the right next ones" {
+    provide { NewYork } {
+        // A Wednesday, 10:00 in New York.
+        let now = "2026-07-01T14:00:00Z"
+        assert times("every 30m", now, 2)? == ["07-01T14:30", "07-01T15:00"]
+        assert times("every 2h", now, 1)? == ["07-01T16:00"]
+        assert times("daily 09:00", now, 2)? == ["07-02T13:00", "07-03T13:00"]
+        assert times("Daily 10:00", now, 1)? == ["07-02T14:00"] // not this very moment again
+        assert times("daily 10:01", now, 1)? == ["07-01T14:01"]
+        assert times("weekdays 9:00", now, 3)? == ["07-02T13:00", "07-03T13:00", "07-06T13:00"]
+        assert times("mon, thu 18:30", now, 3)? == ["07-02T22:30", "07-06T22:30", "07-09T22:30"]
+        assert times("wed 09:00", now, 2)? == ["07-08T13:00", "07-15T13:00"]
+        // Evening in New York is already the next day in UTC.
+        assert times("wed 23:30", now, 2)? == ["07-02T03:30", "07-09T03:30"]
+        assert times("in 20m", now, 1)? == ["07-01T14:20"]
+        assert times("at 09:59", now, 1)? == ["07-02T13:59"]
+        assert times("at 18:30", now, 1)? == ["07-01T22:30"]
+    }
+}
+
+test "a daily time stays at that time when summer time begins and ends" {
+    provide { NewYork } {
+        assert times("daily 09:00", "2026-03-07T00:00:00Z", 3)? == ["03-07T14:00", "03-08T13:00", "03-09T13:00"]
+        assert times("daily 09:00", "2026-10-31T00:00:00Z", 3)? == ["10-31T13:00", "11-01T14:00", "11-02T14:00"]
+        // 02:30 does not exist on 8 March: the clock goes from 02:00 to 03:00, so it runs at 03:30.
+        assert times("daily 02:30", "2026-03-07T00:00:00Z", 3)? == ["03-07T07:30", "03-08T07:30", "03-09T06:30"]
+        // 01:30 comes twice on 1 November. It runs the first time only.
+        assert times("daily 01:30", "2026-10-31T00:00:00Z", 3)? == ["10-31T05:30", "11-01T05:30", "11-02T06:30"]
+        assert times("daily 01:30", "2026-11-01T06:10:00Z", 1)? == ["11-02T06:30"]
+    }
+}
+
+test "what is not a time is refused with the ways to write one" {
+    for bad in ["", "daily", "daily 24:00", "daily 9", "daily 09:60", "every 4m", "every 8d", "every 30", "every 99999999999999999999h", "every -5m", "every 5 m", "in 0m", "in 31d", "at noon", "someday 09:00", "mon,,tue 09:00", "09:00", "daily 09:00 please", "at +9:00"] {
+        let got = try read_when(bad)
+        assert got is .Err(_)
+    }
+    assert (read_when("in 1m") ?? When.Every(1)).is_once()
+    assert !(read_when("sat,sun 08:00") ?? When.In(1)).is_once()
+}

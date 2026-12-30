@@ -29,6 +29,8 @@ pub struct Agent {
     pub reported: u64 = 0
     /// Turns in a row that agents asked for, with no word from the person.
     pub unattended: u64 = 0
+    /// When its next reminder comes, in Unix milliseconds, 0 for none. Until then its work is not finished.
+    pub wakes: u64 = 0
     /// Whether its turn ended because Vitals or the computer did, so it can go on.
     pub cut_off: bool = false
     /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be
@@ -70,9 +72,12 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
-            // An answer to a question, or a push after a cut, continues the asker's work, so the asker still hears the result.
-            if (a.state != "needs_you" && !a.cut_off) || a.asked_by.is_empty() { a.asked_by = e.why.clone() }
-            a.unattended = if e.why == "you" { 0 } else { a.unattended + 1 }
+            // An answer to a question, a push after a cut or its own reminder continues the asker's work, so the asker still
+            // hears the result. Not when that is the person: what an agent may do in their name ends with their turn.
+            let continues = a.state == "needs_you" || a.cut_off || e.why.starts_with("reminder:")
+            if !continues || a.asked_by.is_empty() || a.asked_by == "you" { a.asked_by = e.why.clone() }
+            // The person asked for every run of an automation, so its count starts anew.
+            a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
             a.state = "queued"
             a.cut_off = false
             // Work that failed its check stays so until something is changed and checked again.
@@ -107,6 +112,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.model = now.model.clone()
             a.effort = now.effort.clone()
         }
+        "wake" => a.wakes = std.num.parse_u64(e.detail) ?? 0
         "copy" => {
             a.dir = e.detail.clone()
             a.branch = e.text.clone()
@@ -126,6 +132,15 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         }
         _ => {}
     }
+}
+
+/// Longest name, model or effort.
+const MAX_WORD: u64 = 100
+
+/// Fit to be shown on one line and given to another program.
+pub fn is_short_line(text: str) -> bool {
+    for c in text.chars() { if c < 32 || c == 127 { return false } }
+    text.len() <= MAX_WORD
 }
 
 /// The first line of an answer or update, short enough for a list.

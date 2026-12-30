@@ -1,0 +1,164 @@
+/// Automations and reminders: the record, what a change does to it, and the file they are kept in. Starts nothing itself.
+/// Fields and rules are in docs/CONTRACTS.md. Times are Unix milliseconds.
+namespace vitals.automations
+
+@derive(std.Json)
+pub struct Automation {
+    pub id: str
+    pub name: str = ""
+    pub prompt: str = ""
+    pub when: str = ""
+    /// A command that decides, without any AI, whether there is something to do.
+    pub only_if: str = ""
+    /// The chat that goes on. Empty: a fresh one for each run.
+    pub agent: str = ""
+    pub dir: str = ""
+    pub model: str = ""
+    pub effort: str = ""
+    pub own_copy: bool = false
+    pub enabled: bool = true
+    /// The agent that made it, empty for the person.
+    pub by: str = ""
+    /// 0 while it is off. Also while a one-time run is being started, which begins again if Vitals dies there.
+    pub next: u64 = 0
+    pub last: u64 = 0
+    pub last_agent: str = ""
+    /// Whether the last run still works or waits for something.
+    pub going: bool = false
+    pub failures: u64 = 0
+    pub note: str = ""
+}
+
+/// The body of `POST /api/automations`. What is left out stays as it is.
+@derive(std.Json)
+pub struct Ask {
+    pub id: str = ""
+    pub name: Option<str> = .None
+    pub prompt: Option<str> = .None
+    pub when: Option<str> = .None
+    pub only_if: Option<str> = .None
+    pub agent: Option<str> = .None
+    pub dir: Option<str> = .None
+    pub model: Option<str> = .None
+    pub effort: Option<str> = .None
+    pub own_copy: Option<bool> = .None
+    pub enabled: Option<bool> = .None
+    pub by: str = ""
+}
+
+/// What happens to an automation besides being edited.
+pub enum Change {
+    /// A run begins in this chat.
+    Started { chat: str, at: u64 }
+    /// The chat of the last run came to rest as `idle`, `failed` or `stopped`, and `doing` says how.
+    Ended { state: str, doing: str }
+    /// Nothing was started this time. One that would run only once is switched off.
+    Skipped(str)
+    /// This run has to wait. It is tried again at `until`.
+    Later { until: u64, note: str }
+    Off(str)
+}
+
+/// Failed runs in a row before it switches itself off.
+pub const MAX_FAILURES: u64 = 3
+
+pub fn Automation.is_once(a: Automation) -> bool { (read_when(a.when) ?? When.Every(1)).is_once() }
+
+/// Set by an agent to wake its own chat.
+pub fn Automation.is_reminder(a: Automation) -> bool { !a.by.is_empty() && a.agent == a.by && a.is_once() }
+
+pub fn Automation.apply(mut a: Automation, c: Change) {
+    match c {
+        .Started { chat, at } => {
+            a.going = true
+            a.last = at
+            a.last_agent = chat.clone()
+            a.note = ""
+        }
+        .Ended { state, doing } => {
+            a.going = false
+            if state == "idle" { a.failures = 0 }
+            if state != "failed" { return }
+            a.failures += 1
+            a.note = "The last run failed: ${vitals.core.headline(doing)}"
+            if a.failures >= MAX_FAILURES { a.switch_off("Switched off after $MAX_FAILURES failed runs in a row. The last one: ${vitals.core.headline(doing)}") }
+        }
+        .Skipped(note) => if a.is_once() { a.switch_off(note) } else { a.note = note.clone() }
+        .Later { until, note } => {
+            a.next = until
+            a.note = note.clone()
+        }
+        .Off(note) => a.switch_off(note)
+    }
+}
+
+priv fn Automation.switch_off(mut a: Automation, note: str) {
+    a.enabled = false
+    a.next = 0
+    a.note = note.clone()
+}
+
+/// `old` with the wishes in `ask`, or why that cannot be. Whether the folder and the chat exist is for the caller to check.
+pub fn edited(old: Automation, ask: Ask, now: u64) -> Automation needs { std.sys.Clock } fails { Refused, std.sys.IoError } {
+    let a = old.clone()
+    if ask.name is .Some(v) { a.name = v.trim() }
+    if ask.prompt is .Some(v) { a.prompt = v.clone() }
+    if ask.when is .Some(v) { a.when = v.trim() }
+    if ask.only_if is .Some(v) { a.only_if = v.trim() }
+    if ask.agent is .Some(v) { a.agent = v.clone() }
+    if ask.dir is .Some(v) { a.dir = v.clone() }
+    if ask.model is .Some(v) { a.model = v.trim() }
+    if ask.effort is .Some(v) { a.effort = v.trim() }
+    if ask.own_copy is .Some(v) { a.own_copy = v }
+    if ask.enabled is .Some(v) { a.enabled = v }
+    if a.prompt.trim().is_empty() { fail Refused { message: "An automation needs a prompt" } }
+    if a.name.is_empty() {
+        let first = vitals.core.headline(a.prompt)
+        a.name = first[0..first.floor_char_boundary(std.num.min(first.len(), 60))].clone()
+    }
+    if !vitals.core.is_short_line(a.name) || !vitals.core.is_short_line(a.model) || !vitals.core.is_short_line(a.effort) {
+        fail Refused { message: "Names, models and efforts are one short line" }
+    }
+    let when = read_when(a.when)?
+    if !a.enabled {
+        a.next = 0
+    } else if a.next == 0 || a.when != old.when || !old.enabled {
+        a.next = when.next(now)?
+        a.failures = 0
+        a.note = ""
+    }
+    a
+}
+
+/// Sets `next` to the time after `now`. One missed run or many make no difference.
+pub fn Automation.advance(mut a: Automation, now: u64) needs { std.sys.Clock } {
+    if a.is_once() {
+        a.next = 0
+        return
+    }
+    try {
+        let when = read_when(a.when)?
+        // Counted from when it was due, so that a run every hour does not come a little later each time.
+        let next = when.next(a.next)?
+        a.next = if next > now { next } else { when.next(now)? }
+    } catch {
+        Refused { message } => a.switch_off(message)
+        std.sys.IoError { kind, .. } => a.switch_off("The time zone of this computer cannot be read ($kind)")
+    }
+}
+
+/// All of them, ready for a start of Vitals at `now`. No file means none.
+pub fn load(home: str, now: u64) -> Vec<Automation> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let file = "$home/automations.json"
+    if !std.sys.Fs.exists(file)? { return [] }
+    let all = std.json.decode<Vec<Automation>>(std.sys.Fs.read_text(file)?)?
+    for i in 0..all.len() {
+        // Vitals died while it was being started.
+        if all[i].enabled && all[i].next == 0 { all[i].next = now }
+    }
+    all
+}
+
+pub fn save(home: str, all: Vec<Automation>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("$home/automations.json", std.json.encode(all))?
+}

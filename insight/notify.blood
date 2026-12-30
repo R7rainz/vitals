@@ -19,8 +19,9 @@ pub fn notice_for(e: vitals.core.Event, agent: vitals.core.Agent, settings: vita
     let what = match e.kind {
         "need" => if settings.notify.need { "needs you" } else { return .None }
         "error" => if settings.notify.failed && own { "failed" } else { return .None }
-        // A turn that ends on a question is not done: it is waiting for the answer.
-        "done" => if settings.notify.done && own && agent.state != "needs_you" { "is done" } else { return .None }
+        // A turn that ends on a question is not done: it is waiting for the answer. One with a reason ended by a word of
+        // the person, who is there and sees it.
+        "done" => if settings.notify.done && own && agent.state != "needs_you" && e.why.is_empty() { "is done" } else { return .None }
         _ => return .None
     }
     .Some(Notice { title: "${agent.name} $what", text: e.text.clone() })

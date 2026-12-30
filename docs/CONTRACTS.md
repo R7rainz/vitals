@@ -46,7 +46,7 @@ Status 0 means it printed `done` or `error` itself. Anything else, and the daemo
 | `handoff` | what happened so far. Used when the turn cannot continue `session` |
 | `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
 | `home`, `port` | data folder and daemon port |
-| `check` | when set, only this command is run, and one `check` event is printed instead of `done` |
+| `check`, `check_seconds` | when set, only this command is run, for so long at most, and one `check` event is printed instead of `done` |
 
 ## An engine
 
@@ -87,28 +87,32 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 | Field | Meaning |
 |---|---|
 | `id`, `name`, `prompt` | |
-| `when` | `every 30m`, `every 2h`, `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30`. Once, then removed: `in 20m`, `at 18:30`. In the computer's own time zone. `every` is at least 5 minutes and at most 7 days, `in` at least 1 minute |
-| `only_if` | a shell command that runs first, without any AI, for 60 seconds at most. Exit status 0 starts the agent and gives it the output. Anything else skips the run. Empty: always run |
+| `when` | `every 30m`, `every 2h`, `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30`. Once, then removed: `in 20m`, `at 18:30`. When such a run was skipped, it stays in the list, switched off. In the computer's own time zone. `every` is at least 5 minutes and at most 7 days, `in` at least 1 minute |
+| `only_if` | a shell command that runs first, without any AI, for 60 seconds at most. Exit status 0 starts the agent and gives it the last 4,000 characters of the output. Anything else skips the run. Empty: always run |
 | `agent` | empty: a fresh chat for each run. An id: that chat goes on, in its own folder |
 | `dir`, `model`, `effort`, `own_copy` | for a fresh chat, as in `POST /api/agents` |
 | `enabled` | |
 | `by` | the agent that made it, empty for the person |
 | `next`, `last` | Unix milliseconds of the next run and of the last start. 0: none |
 | `last_agent` | the chat of the last run |
+| `going` | the last run still works, or waits for its helpers, a reminder or the person |
 | `failures` | failed runs in a row. At 3 it switches itself off and notifies |
 | `note` | the last thing to know about it, as a sentence: why a run was skipped, or why it is off. Show it |
 
-- One run at a time. While the last one works, waits for its helpers or a reminder, or waits for the person, the next is
-  skipped, and `note` says so.
+- One run at a time. While the last one is `going`, the next is skipped, and `note` says so. When the chat it goes on in is busy
+  with something else, the run waits for that instead.
 - What was missed while Vitals was off or the computer slept gives one run afterwards.
 - A daily time that a change of summer time leaves out runs as much later as the clock jumped. One that comes twice runs once.
 - Runs wait for a free slot like any other turn. A run that was cut off does not go on by itself.
 - When its chat is deleted, an automation switches itself off and a reminder is removed. Stopping an agent removes its reminders.
 - An agent may save or delete automations only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper.
-  If that chat has ever read a web page or a message from another agent, the automation is saved switched off and waits
-  for the person, because a page could have asked for it.
+  If that chat has ever read a web page or a message from another agent, the page could have asked for it. Then it is saved
+  switched off, and a `need` in that chat shows the time, the command and the prompt in full. The prompt `yes` (or `y`, `ok`)
+  switches it on, without starting a turn. Any other answer goes to the agent and leaves it off. Files an agent reads do not
+  count as somebody else's words, so a file in the project could still talk it into an automation. It shows in the list.
 - A reminder may be set in any turn, also by a helper: 5 open ones per agent at most. Its turn counts as one without the
-  person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet.
+  person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet. It also
+  comes when the chat waits for an answer, but not while the chat is cut off: then it waits for Continue.
 
 ## Helpers that wait for others
 
@@ -136,10 +140,10 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
 | `GET /api/skills?dir=FOLDER` | | `[{"name","about"}]`, one line each: built in, the project's and the person's own |
 | `GET /api/automations` | | `[Automation]`, reminders too |
-| `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. 422 with a sentence when something is wrong with it, 403 when that agent may not |
-| `POST /api/automations/{id}/run` | | Automation. Runs now, also when it is off and without `only_if`. `next` stays. 409 while the last run is still going |
+| `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. 422 with a sentence when something is wrong with it, 403 when that agent may not |
+| `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |
 | `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay |
-| `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
+| `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |

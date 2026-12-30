@@ -15,6 +15,8 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Settings changed by asking an agent | works, only in a turn the person started | `tests/daemon_test.py`, `tests/real_claude.py settings` |
 | Installer | works with a made-up release. There is no real release yet | `tests/install_test.py` |
 | Agents starting other agents | works | `tests/real_claude.py team`: a real lead, two helpers, one report |
+| Automations and reminders | work with the test engine, only while Vitals is running. Not yet seen over a real night with a sleeping Mac | `automations/*_tests.blood` with a set clock, `tests/daemon_test.py` |
+| Skills run by name with `/name` | works | `skills/skill_tests.blood`, `tests/daemon_test.py` |
 | An agent in its own Git copy | works with the test engine | `tests/daemon_test.py` |
 | Work proved by the project's own check, sent back up to 3 times | works | `tests/daemon_test.py`, and `tests/real_claude.py proof`: a real agent broke a rule, was sent back and fixed it |
 | Undo of any turn, and of an undo | works in Git projects. Not for files Git ignores. Refuses when a file was changed again since. Survives a clean-up of the project's Git, except for a committed file whose commit is thrown away and cleaned up within one turn. The copies it makes are private and go after 30 days | `daemon/save_tests.blood`, `tests/daemon_test.py`, `tests/real_claude.py proof` |

@@ -13,7 +13,7 @@ pub shareable service Hub {
     /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent.
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError };
     /// Helpers whose work `parent` asked for and has not heard back about. Empty while any of its helpers
-    /// is still busy, waits for the person or was cut off, so the parent hears once, with everything. Each finished turn is
+    /// is still busy, waits for the person or a reminder, or was cut off, so the parent hears once, with everything. Each finished turn is
     /// returned only once.
     fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError };
     /// Asks a running turn to stop. The runner's reader notices within a moment.
@@ -90,7 +90,7 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             for a in s.agents.values() {
                 if a.parent != parent { continue }
                 let asked = a.asked_by == parent
-                if a.is_busy() || (asked && (a.state == "needs_you" || a.cut_off)) { return Vec.new<Agent>() }
+                if a.is_busy() || (asked && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) { return Vec.new<Agent>() }
                 if asked && a.turns > a.reported { ready.push(Agent { reported: a.turns, ..a.clone() }) }
             }
             for a in ready {
