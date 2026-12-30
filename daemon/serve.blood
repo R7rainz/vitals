@@ -13,7 +13,8 @@ priv fn prepare(home: str) -> (str, Vec<vitals.core.Agent>, u64)
     let key_file = "$home/key"
     // A disk that was full at the first start leaves an empty one, and then nobody gets in.
     if (std.sys.Fs.read_text(key_file) ?? "").trim().is_empty() {
-        std.sys.Fs.write_atomic(key_file, std.bytes.of_str(vitals.core.random_hex(32)?))? // new files are 0600
+        if std.sys.Fs.exists(key_file)? { std.sys.Fs.remove(key_file)? }
+        std.sys.Fs.write(key_file, std.bytes.of_str(vitals.core.random_hex(32)?))? // new files are 0600
     }
     let bad: Vec<str> = []
     let agents = vitals.core.load_agents(home, mut bad)?

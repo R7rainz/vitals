@@ -122,5 +122,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 ## Starting and closing
 
+- **`Fs.write_atomic` makes a new file that everybody may read (0644), `Fs.write` one that is private (0600).** A change
+  that made the API key with the first was caught by a test. Use `Fs.write` for secrets, and remove an old file before, because
+  that one keeps its rights.
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
