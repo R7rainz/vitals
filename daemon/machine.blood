@@ -58,7 +58,7 @@ pub layer Monitor.Live: Monitor {
 
     fn newest(now: u64) -> Option<Machine> {
         let (machine, old) = std.sync.Shared.with_mutex(state, { mut s =>
-            let old = s.asked + LOOK_MS <= now
+            let old = vitals.core.has_passed(s.asked, now, LOOK_MS)
             if old { s.asked = now }
             (s.machine.clone(), old)
         })
@@ -76,7 +76,7 @@ pub fn machine_loop() needs { Monitor, http.SseHub, std.sys.Process, std.sys.Clo
     let (battery, battery_at): (Option<Battery>, u64) = (.None, 0)
     while Monitor.wanted() {
         let now = vitals.core.now_ms()
-        if !std.os.linux() && battery_at + BATTERY_MS <= now {
+        if !std.os.linux() && vitals.core.has_passed(battery_at, now, BATTERY_MS) {
             battery = battery_in(said_by(["pmset", "-g", "batt"]))
             battery_at = now
         }

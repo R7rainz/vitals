@@ -32,7 +32,7 @@ pub layer Updates.Live(home: str, version: str, source: str): Updates needs { st
     fn news() -> News {
         let now = vitals.core.now_ms()
         let asks = vitals.config.load(home).updates != "off" && std.sync.Shared.with_mutex(state, { mut s =>
-            let old = is_old(s.at, now)
+            let old = vitals.core.has_passed(s.at, now, DAY_MS)
             if old { s.at = now }
             old
         })
@@ -68,9 +68,6 @@ priv fn known(state: std.sync.Shared<std.sync.Mutex<Looked>>, version: str, sour
 priv fn last_look(home: str) -> std.sync.Shared<std.sync.Mutex<Looked>> needs { std.sys.Fs } {
     std.sync.Shared.new_mutex(std.json.decode<Looked>(std.sys.Fs.read_text("$home/updates.json") ?? "{}") ?? Looked {})
 }
-
-/// A day later, or when the clock was set back since.
-fn is_old(at: u64, now: u64) -> bool { at > now || now - at >= DAY_MS }
 
 pub fn update_loop(other: str) needs { Updates, http.SseHub, std.sys.Process } {
     while Updates.wanted() {
