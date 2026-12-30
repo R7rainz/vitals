@@ -71,9 +71,10 @@ $$(".find").forEach((b) => { b.hidden = false; b.onclick = open })
 const words = $$("header nav a"), sections = $$("#sections .to")
 const mark = (all, one) => all.forEach((a) => a === one ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"))
 const here = new IntersectionObserver((all) => all.forEach((e) => {
-  if (!e.isIntersecting) return
+  // Once the first screen is gone you are in the guide, also in the list of sections on a phone.
+  if (!e.isIntersecting && e.target.id !== "top") return
   const to = (a) => a.hash === "#" + e.target.id
   mark(sections, sections.find(to))
-  mark(words, words.find(to) || words.find((a) => a.hash === "#guide"))
+  mark(words, e.isIntersecting && words.find(to) || words.find((a) => a.hash === "#guide"))
 }), { rootMargin: "-25% 0px -74% 0px" })
 $$("#top, #guide section").forEach((s) => here.observe(s))

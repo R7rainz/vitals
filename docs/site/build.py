@@ -267,7 +267,9 @@ class Page:
             elif info == ["text"]:
                 drawn = f'<div class="text" id="{at}"><pre tabindex="0">{esc(body)}</pre></div>'
             else:
-                drawn = f'<div class="copies" id="{at}"><pre>{esc(body)}</pre></div>'
+                # A line of its own for each, so that one which wraps can hang. An option such as --version never breaks.
+                rows = "".join("<span>" + re.sub(r"(?<!\S)(-\S+)", r"<i>\1</i>", esc(row)) + "\n</span>" for row in body.split("\n"))
+                drawn = f'<div class="copies" id="{at}"><pre>{rows}</pre></div>'
         s["html"].append(drawn)
 
     def table(self, s, at, head, rows):
