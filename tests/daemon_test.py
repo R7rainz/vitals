@@ -1306,7 +1306,7 @@ wait
         self.assertEqual(self.events(id, "user")[0]["text"], "/twice and step")  # as typed
         self.assertIn("/twice, from this project", [e["text"] for e in self.events(id, "note")])
         own = self.in_project(repo, "/remind me")
-        self.wait(own, "idle")
+        self.wait(own, "idle", "needs_you")  # our text says "ask", which the test engine does
         self.assertNotIn("from this project", str(self.events(own, "note")))
         self.assertEqual(self.wait(self.in_project(repo, "/unknown step"), "idle")["steps"], 1)
 
