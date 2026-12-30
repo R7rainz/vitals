@@ -66,9 +66,26 @@ pub fn start_agent(wish: NewAgent) -> vitals.core.Agent
 /// A helper works as its lead does, or a chat that only plans could have its plan carried out by another.
 priv fn mode_for(wish: NewAgent) -> str needs { vitals.core.Hub, Queue, std.sys.Fs } fails { No } {
     if !wish.parent.is_empty() && !wish.mode.is_empty() { fail No { status: 403, message: "A helper works in the mode of its lead. Only the person can change that" } }
-    // While its lead works, that turn counts too: it ends as it began, although the person may have picked a freer mode since.
-    if vitals.core.Hub.find(wish.parent) is .Some(lead) { return if occupied(lead) { vitals.core.stricter(lead.mode, lead.turn_mode) } else { lead.mode.clone() } }
+    if vitals.core.Hub.find(wish.parent) is .Some(lead) { return mode_under(lead) }
     if wish.mode.is_empty() { vitals.config.load(vitals.core.Hub.home()).mode } else { known_mode(wish.mode)? }
+}
+
+/// The most a helper of `lead` may do now, and what a message from it allows. While it works, that turn counts too: it ends as it began,
+/// although the person may have picked a freer mode since.
+priv fn mode_under(lead: vitals.core.Agent) -> str needs { Queue } { if occupied(lead) { vitals.core.stricter(lead.mode, lead.turn_mode) } else { lead.mode.clone() } }
+
+/// For a helper that was away while the person changed the mode of its lead. It and its own helpers may do no more than that lead.
+fn follow_lead(a: vitals.core.Agent) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    let .Some(lead) = vitals.core.Hub.find(a.parent) else { return }
+    let most = mode_under(lead)
+    change_mode(a, vitals.core.stricter(a.mode, most))?
+    for h in below(a.id) { change_mode(h, vitals.core.stricter(h.mode, most))? }
+}
+
+priv fn change_mode(a: vitals.core.Agent, mode: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    if a.mode == mode { return }
+    let now = vitals.core.Setup { name: a.name.clone(), model: a.model.clone(), effort: a.effort.clone(), mode: mode.clone() }
+    must_save(vitals.core.Event { kind: "setup", agent: a.id.clone(), text: "From its next turn on it ${vitals.core.mode_about(mode)}", detail: std.json.encode(now) })?
 }
 
 fn known_mode(word: str) -> str fails { No } {
@@ -123,17 +140,12 @@ pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, 
     if now.name != agent.name { said.push("Its name is now ${now.name}") }
     if now.model != agent.model { said.push("From its next turn on it uses ${if now.model.is_empty() { "the default model" } else { now.model.clone() }}") }
     if now.effort != agent.effort { said.push("From its next turn on its effort is ${if now.effort.is_empty() { "the default" } else { now.effort.clone() }}") }
-    let turns = "From its next turn on it ${vitals.core.mode_about(now.mode)}"
-    if now.mode != agent.mode { said.push(turns.clone()) }
+    if now.mode != agent.mode { said.push("From its next turn on it ${vitals.core.mode_about(now.mode)}") }
     if said.is_empty() { return }
     must_save(vitals.core.Event { kind: "setup", agent: agent.id.clone(), text: std.text.join(said, ". "), detail: std.json.encode(now) })?
     if now.mode == agent.mode { return }
     // Its helpers go along, or they would still change files for a chat that only plans.
-    for h in below(agent.id) {
-        if h.mode == now.mode { continue }
-        let same = vitals.core.Setup { name: h.name.clone(), model: h.model.clone(), effort: h.effort.clone(), mode: now.mode.clone() }
-        must_save(vitals.core.Event { kind: "setup", agent: h.id.clone(), text: turns.clone(), detail: std.json.encode(same) })?
-    }
+    for h in below(agent.id) { change_mode(h, now.mode)? }
 }
 
 /// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
@@ -148,8 +160,8 @@ pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.is_asking() && who 
 
 /// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends, and for one that asks the
 /// person something, together with the answer. Refuses, and asks the person, when agents have kept this one going for too
-/// long. Refuses too when it cannot be saved. Only the agent reads `note`, beside the text. `shown` is the mode the person saw, when
-/// that may not be the one of the chat.
+/// long. Refuses too when it cannot be saved. Only the agent reads `note`, beside the text. Its turn never allows more than `shown`, such as
+/// the mode the person saw, and never more than an agent may do that sends it.
 pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let who = if from.is_empty() { "you" } else { from.clone() }
     if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
@@ -157,13 +169,18 @@ pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "") need
         // The results of its helpers come only once, so they wait for the answer instead.
         if who != "helpers" { fail No { status: 409, message: "${a.name} is waiting for the person and takes no more messages from agents" } }
     }
-    let (busy, holds, asks) = if vitals.core.Hub.find(id) is .Some(a) {
+    if vitals.core.Hub.find(id) is .Some(a) { let _ = opened(a, who)? }
+    let (busy, holds, asks, answers) = if vitals.core.Hub.find(id) is .Some(a) {
         if !a.after.is_empty() { fail No { status: 409, message: "${a.name} has not started yet. ${a.doing}" } }
         let asks = must_wait(a, who)
         // Without an account nobody can read it. It goes with the turn that lets the work go on.
-        (occupied(a) || asks || a.paused, asks || a.paused, asks)
-    } else { (false, false, false) }
-    let mode = if who == "you" && vitals.core.Hub.find(id) is .Some(a) { vitals.core.stricter(a.mode, shown) } else { "" }
+        (occupied(a) || asks || a.paused, asks || a.paused, asks, a.is_asking() && !asks)
+    } else { (false, false, false, false) }
+    let writer = vitals.core.Hub.find(if who == "you" { id.clone() } else { who.clone() })
+    let most = if writer is .Some(a) { if who == "you" { a.mode.clone() } else { mode_under(a) } } else { "" }
+    let mode = vitals.core.stricter(most, shown)
+    // It brings along what others wrote while the question was open.
+    if answers { mode = vitals.core.stricter(mode, strictest(waiting_mail(id))) }
     must_save(vitals.core.Event {
         kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(), detail: note.clone(), mode: mode.clone(),
         text: if asks { "${vitals.core.WAITS_FOR_ANSWER}$text" } else if busy { "${vitals.core.WAITS}$text" } else { text.clone() },
@@ -180,10 +197,17 @@ pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "") need
 pub fn read_on(id: str) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let mail = waiting_mail(id).filter { w => w.1 != "you" }
     if mail.is_empty() { return }
-    send(id, READ_ON, mail[mail.len() - 1].1) ?? ()
+    send(id, READ_ON, mail[mail.len() - 1].1, "", strictest(mail)) ?? ()
 }
 
-priv fn waiting_mail(id: str) -> Vec<(str, str)> needs { vitals.core.Hub, std.sys.Fs } {
+/// What a turn may do at most that reads these. What the person wrote is not among them: it gets a turn of its own.
+priv fn strictest(mail: Vec<(str, str, str)>) -> str {
+    let mode = ""
+    for (_, from, m) in mail { if from != "you" { mode = vitals.core.stricter(mode, m) } }
+    mode
+}
+
+priv fn waiting_mail(id: str) -> Vec<(str, str, str)> needs { vitals.core.Hub, std.sys.Fs } {
     sort_mail(mail_events(vitals.core.Hub.home(), id, std.u64.MAX)).waiting
 }
 

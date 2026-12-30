@@ -978,8 +978,8 @@ for command in ("touch one", "touch two"):
         run = runs()[0]
         self.assertEqual((run["mode"], run["asks_with"]), ("manual", "mcp__vitals__allow_step"))
         self.assertGreater(run["limit"], 24 * 3600 * 1000)  # the person may answer tomorrow
-        # What a project allows by itself, or lets run in a sandbox, asks all the same.
-        self.assertEqual(run["settings"], [{"permissions": {"ask": ["Bash", "Edit", "Write"]}, "sandbox": {"autoAllowBashIfSandboxed": False}}])
+        # What a project allows by itself, lets run in a sandbox or answers with a hook, asks all the same.
+        self.assertEqual(run["settings"], [{"permissions": {"ask": ["Bash", "Edit", "Write"]}, "sandbox": {"autoAllowBashIfSandboxed": False}, "disableAllHooks": True}])
         self.assertEqual(run["answers"], [{"behavior": "allow", "updatedInput": {"command": "touch one"}},
                                           {"behavior": "deny", "message": "The person said no, and wrote: use make"}])
         # The answers were no prompts of their own: the one turn went on.
