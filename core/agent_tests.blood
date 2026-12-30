@@ -126,6 +126,40 @@ test "an agent without an account waits, and waiting is not work" {
     assert !a.paused && a.state == "stopped" && a.worked_ms == 2000
 }
 
+test "a question about a step belongs to the turn that runs, and ends with it" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    let ask = Event { why: STEP, ..at(3000, 4, "need", "Run this?") }
+    for e in [at(1000, 1, "user", "hi"), at(1000, 2, "status", "Starting"), at(2000, 3, "tool", "Runs tests"), ask] { a.apply(e) }
+    assert a.state == "needs_you" && a.question == 4 && a.asks_step && !a.is_asking() && a.worked_ms == 2000
+    // What runs beside it does not hide the question.
+    a.apply(at(4000, 5, "tool", "Reads"))
+    assert a.state == "needs_you" && a.doing == "Run this?"
+    a.apply(at(60_000, 6, "answer", "yes"))
+    assert a.state == "working" && a.question == 0 && !a.asks_step && a.turns == 1
+    a.apply(at(61_000, 7, "done", "Finished"))
+    // The person took their time, and that was no work.
+    assert a.state == "idle" && a.worked_ms == 3000
+    // The end of the turn, however it comes, leaves nothing open that nobody could do any more.
+    for (kind, state) in [("done", "idle"), ("error", "failed"), ("stopped", "stopped")] {
+        for e in [at(70_000, 8, "user", "again"), Event { why: STEP, ..at(71_000, 9, "need", "Run that?") }, at(72_000, 10, kind, "Over")] { a.apply(e) }
+        assert a.state == state && a.question == 0 && !a.asks_step
+    }
+    // An answer that comes too late changes nothing.
+    a.apply(at(73_000, 11, "answer", "yes"))
+    assert a.state == "stopped"
+}
+
+test "only one step asks at a time, and a yes counts for that one alone" {
+    let a = Agent { id: "a", name: "A", dir: "/", state: "working" }
+    let ask = Event { why: STEP, ..at(1000, 4, "need", "Run this?") }
+    assert a.takes(ask) && !a.takes(Event { call: "4", ..at(1000, 5, "answer", "yes") })
+    a.apply(ask)
+    assert !a.is_busy() && a.is_running() && !a.takes(Event { seq: 5, ..ask.clone() })
+    assert a.takes(Event { call: "4", ..at(1000, 5, "answer", "yes") }) && !a.takes(Event { call: "3", ..at(1000, 5, "answer", "yes") })
+    a.apply(at(1000, 5, "stopped", "Stopped"))
+    assert !a.is_running() && !a.takes(ask)
+}
+
 test "one that waits for the computer says so until it goes on, and only while it has a turn" {
     let a = Agent { id: "a", name: "A", dir: "/" }
     let waits = Event { ok: false, ..at(1100, 2, "busy", "") }

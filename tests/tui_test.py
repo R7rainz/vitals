@@ -294,6 +294,25 @@ class Tui(unittest.TestCase):
         self.see(app, "step typed meanwhile")
         self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
 
+    def test_a_mode_picked_without_a_connection_counts_for_the_message_that_waits(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Survivor", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Survivor")
+        self.see(app, "Test answer")
+        self.kill_daemon()
+        self.see(app, "Vitals is not running", 12)
+        app.keys("\x1b[Z")
+        self.see(app, "plan default model")
+        app.keys("step typed meanwhile", ENTER)
+        self.see(app, "waits for Vitals: step typed meanwhile")
+        app.read(1)  # longer than the app waits before it sends a picked mode
+        app.keys(ESC, "S")
+        self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
+        a = self.agent(id)
+        self.assertEqual((a["mode"], a["turn_mode"]), ("plan", "plan"))
+
     def project(self):
         # Longer than one line of the window, as on some build machines.
         repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-")) + "/a-folder-with-quite-a-long-name-as-people-have-them"
@@ -350,6 +369,54 @@ class Tui(unittest.TestCase):
         self.see(app, "PROVED")
         app.keys("R", "y")
         self.see(app, "Review of")
+
+    def test_shift_tab_lets_a_chat_only_plan_and_a_yes_lets_it_work(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.see(app, "auto default model")
+        app.keys("\x1b[Z")
+        self.see(app, "plan default model")
+        app.keys("step", ENTER)
+        self.see(app, "Test answer")
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        self.assertEqual(self.agent(id)["mode"], "plan")
+        self.call("POST", f"/api/agents/{id}/plan", {"text": "**Goal** one button"})
+        self.see(app, "Carry out this plan?")
+        self.see(app, "Goal one button")
+        app.keys("yes", ENTER)
+        self.until(lambda: self.said(id) == ["step", "yes"])
+        self.assertEqual(self.agent(id)["mode"], "auto")
+        self.see(app, "auto default model")
+        app.keys("\x1b[Z")
+        self.until(lambda: self.agent(id)["mode"] == "plan")
+
+    def test_a_step_is_asked_about_in_the_chat_and_one_word_lets_it_go_on(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("\x1b[Z", "\x1b[Z")
+        self.see(app, "ask default model")
+        app.keys("spawn", ENTER)
+        self.until(lambda: any(a["state"] == "working" for a in self.call("GET", "/api/state")["agents"]))
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        asks = lambda command: self.call("POST", f"/api/agents/{id}/step", {"tool": "Bash", "input": json.dumps({"command": command})})["question"]
+        answer = lambda question: self.call("GET", f"/api/agents/{id}/step?question={question}")
+        first = asks("npm test")
+        self.see(app, "Run this command?")
+        self.see(app, "npm test")
+        self.assertTrue(answer(first)["waits"])
+        app.keys("yes", ENTER)
+        self.until(lambda: answer(first) == {"waits": False, "yes": True, "said": "yes"})
+        second = asks("rm notes")
+        self.see(app, "rm notes")
+        app.keys("keep them", ENTER)
+        self.until(lambda: answer(second) == {"waits": False, "yes": False, "said": "keep them"})
+        self.see(app, "You said: keep them")
+        self.assertEqual(self.said(id), ["spawn"])
+        # It still works, so one key stops it, also while it asks.
+        asks("ls")
+        self.see(app, "Command: ls")
+        app.keys("\x03")
+        self.until(lambda: self.agent(id)["state"] == "stopped")
 
     def test_a_question_without_a_yes_says_that_nothing_was_changed(self):
         app = self.open()

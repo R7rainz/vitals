@@ -20,7 +20,7 @@ pub struct Item {
     pub seq: u64 = 0
     pub ts: u64 = 0
     pub text: str = ""
-    /// Who asked, what a turn took, or `yes` in a question that got one.
+    /// Who asked, what a turn took, `yes` in a question that got one, or why a step came to nothing.
     pub why: str = ""
     /// Which call a result belongs to.
     pub call: str = ""
@@ -167,8 +167,21 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         }
     }
     if e.kind == "setup" { return s.add_setup(e) }
+    if e.kind == "answer" {
+        if s.question() is .Some(i) && e.ok { s.items[i].why = "yes" }
+        s.end_question()
+        // A bare no says nothing that the question does not show now.
+        if !e.ok && std.text.ascii_lower_str(e.text).trim() != "no" { s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, text: "You said: ${clean(e.text, true)}" }) }
+        // The step runs now, and that can take long.
+        if s.pulse is .Some(p) {
+            s.items[p].state = .Running
+            s.now("Goes on")
+        }
+        return
+    }
     let acts = e.kind == "need" && !e.detail.is_empty()
-    let text = if acts { bare(e.text) } else { clean(e.text, true) }
+    let is_plan = acts && e.why == vitals.core.PLAN
+    let text = if acts && !is_plan { bare(e.text) } else { clean(e.text, true) }
     if e.kind == "user" {
         // With an answer the agent also reads what others sent meanwhile, though the answer does not repeat it.
         let answers = s.question() is .Some(_)
@@ -232,7 +245,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.dir = e.detail.clone()
     }
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
-    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
+    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
 }
 
@@ -276,7 +289,7 @@ priv fn Story.add_setup(mut s: Story, e: vitals.core.Event) {
         continue(i - 1)
     }
     let (model, effort) = (if now.model.is_empty() { "default model" } else { now.model.clone() }, if now.effort.is_empty() { "default effort" } else { now.effort.clone() })
-    s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call, text: clean(if named { "Now called ${now.name}" } else { "Now: $model, $effort" }, false) })
+    s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call, text: clean(if named { "Now called ${now.name}" } else { "Now: ${now.mode}, $model, $effort" }, false) })
 }
 
 priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {
@@ -306,6 +319,7 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
         let mine = if e.call.is_empty() { s.items[i].tool == e.tool } else { s.items[i].call == e.call }
         if s.items[i].kind is .Step && s.items[i].state is .Running && mine {
             s.items[i].state = if e.ok { .Ok } else { .Failed }
+            s.items[i].why = e.why.clone()
             s.items[i].output = clean(e.detail, true)
             s.items[i].took = since(s.items[i].ts, e.ts)
             s.items[i].pictures = pictures_of_step(s.items[i], s.dir)

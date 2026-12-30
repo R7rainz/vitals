@@ -27,6 +27,9 @@ pub struct Event {
     pub account: str = ""
     @std.Json(omit_empty: true)
     pub model: str = ""
+    /// On what asks for a turn: the mode the person saw when they wrote it, or that of the agent's turn that did. Its turn never allows more.
+    @std.Json(omit_empty: true)
+    pub mode: str = ""
     pub tokens_in: u64 = 0
     pub tokens_out: u64 = 0
     pub tokens_cached: u64 = 0
@@ -62,13 +65,19 @@ pub fn Event.mail(e: Event) -> Option<str> {
 /// The `why` of a question that only a working account can settle.
 pub const NO_ACCOUNT: str = "accounts"
 
+/// The `why` of a question about the next step of a turn, which goes on with the answer.
+pub const STEP: str = "step"
+
+/// In the `why` of a `result`: the step was not let through, so nothing of it happened.
+pub const REFUSED: str = "refused"
+
 /// What the person sees when work that was cut off goes on.
 pub const GO_ON: str = "Continue where you were cut off"
 
 /// Whether the agent's record is saved with it. The rest is folded in again from the event file at the next start.
 pub fn Event.is_landmark(e: Event) -> bool {
     match e.kind {
-        "user" | "session" | "setup" | "waits" | "wake" | "copy" | "need" | "changed" | "check" | "error" | "stopped" | "done" | "paused" => true
+        "user" | "session" | "setup" | "waits" | "wake" | "copy" | "need" | "answer" | "changed" | "check" | "error" | "stopped" | "done" | "paused" => true
         _ => false
     }
 }

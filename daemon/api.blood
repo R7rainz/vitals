@@ -51,6 +51,9 @@ const R_ROOM: u32 = 48
 const R_DELETED: u32 = 49
 const R_BRING_BACK: u32 = 50
 const R_DELETE_FOR_GOOD: u32 = 51
+const R_PLAN: u32 = 52
+const R_STEP: u32 = 53
+const R_STEP_ANSWER: u32 = 54
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -85,6 +88,8 @@ struct NewPrompt {
     from: str = ""
     /// The question this answers, as `Agent.question` had it.
     question: u64 = 0
+    /// The mode the person saw when they wrote this. A change of it may never have arrived.
+    mode: str = ""
 }
 
 @derive(std.Json)
@@ -132,6 +137,9 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/agents/{id}", R_SETUP)?
     b.add(.Post, "/api/agents/{id}/prompt", R_PROMPT)?
     b.add(.Post, "/api/agents/{id}/need", R_NEED)?
+    b.add(.Post, "/api/agents/{id}/plan", R_PLAN)?
+    b.add(.Post, "/api/agents/{id}/step", R_STEP)?
+    b.add(.Get, "/api/agents/{id}/step", R_STEP_ANSWER)?
     b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
     b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
     b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
@@ -227,12 +235,22 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
         R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
-        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
+        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
                 R_PROMPT => prompt(req, agent)
                 R_NEED => need(req, agent)
+                R_STEP => {
+                    let ask = req.json<NextStep>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+                    http.Response.json(202, ask_step(agent, ask) catch { No { status, message } => return problem(status, message) })
+                }
+                R_STEP_ANSWER => http.Response.json(200, step_answer(agent, std.num.parse_u64(std.url.query_param(std.bytes.to_str(req.query()) ?? "", "question") ?? "") ?? 0))
+                R_PLAN => {
+                    let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+                    offer_plan(agent.id, ask.text) catch { No { status, message } => return problem(status, message) }
+                    current(agent.id)
+                }
                 R_STOP => {
                     stop_agent(agent, std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? "")
                     current(agent.id)
@@ -333,6 +351,7 @@ priv fn change_config(req: http.Request) -> http.Response needs { Schedule, vita
             return http.Response.json(200, change_setting(home, ask.line)?)
         }
         only_for_the_person(vitals.core.Hub.find(ask.by) ?? return problem(403, "There is no such agent"), "settings")?
+        if ask.name == "mode" { fail No { status: 403, message: "Only the person can change what a chat may do: with Shift+Tab, /mode or /settings" } }
         if setting_needs_yes(ask.name) { return http.Response.json(202, ask_first(ask.by, Wish { setting: ask.name.clone(), value: ask.value.clone() })?) }
         http.Response.json(200, change_setting(home, vitals.config.line_for(ask.name, ask.value)?)?)
     } catch {
@@ -371,8 +390,9 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
     try {
-        if ask.from.is_empty() && answered(agent, ask.text, ask.question)? { return current(agent.id) }
-        send(agent.id, ask.text, ask.from)?
+        let shown = if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? }
+        if ask.from.is_empty() && answered(agent, ask.text, ask.question, shown)? { return current(agent.id) }
+        send(agent.id, ask.text, ask.from, "", shown)?
         if agent.paused && ask.from.is_empty() {
             // Whatever they write, they are here, and may have fixed a login without telling Vitals.
             vitals.accounts.try_logins_again(vitals.core.Hub.home()) ?? ()

@@ -5,7 +5,7 @@ namespace vitals.tui
 
 /// What follows a name. `Words` have to, `Maybe` can.
 @derive(Copy, std.Eq, std.Show)
-pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Pane, Message, Change, Folder, Automation, Part, Tip, Login, Widget }
+pub enum Takes { Nothing, Words, Maybe, Model, Effort, Mode, Account, Setting, Chat, Helper, Pane, Message, Change, Folder, Automation, Part, Tip, Login, Widget }
 
 pub struct Command {
     pub name: str
@@ -49,8 +49,9 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: LATER.clone(), name: "automations", about: "what runs by itself: start, switch off, delete", takes: .Automation }
         Command { group: CHAT.clone(), name: "improve", about: "checks a prompt and sets it out better", takes: .Words, example: "make the page faster" }
         Command { group: CHAT.clone(), name: "model", about: "which model answers here", takes: .Model }
-        Command { group: CHAT.clone(), name: "effort", about: "how long it thinks. Shift+Tab does it too", takes: .Effort }
-        Command { group: CHAT.clone(), name: "agent", about: "name, model and effort on one screen" }
+        Command { group: CHAT.clone(), name: "effort", about: "how long it thinks", takes: .Effort }
+        Command { group: CHAT.clone(), name: "mode", about: "auto, plan first, or ask before each change. Shift+Tab does it too", takes: .Mode }
+        Command { group: CHAT.clone(), name: "agent", about: "name, model, effort and mode on one screen" }
         Command { group: CHAT.clone(), name: "timeline", about: "go back to one of your messages", takes: .Message }
         Command { group: CHAT.clone(), name: "undo", about: "take back the files a message changed", takes: .Change }
         Command { group: CHAT.clone(), name: "continue", about: "go on with work that stopped halfway" }
@@ -190,7 +191,7 @@ fn App.obey(mut a: App, text: str) -> bool {
                 a.send()
             }
         }
-        "model" | "effort" => if !a.choose(name, rest) { a.write_line("/$name ", in_box) }
+        "model" | "effort" | "mode" => if !a.choose(name, rest) { a.write_line("/$name ", in_box) }
         "name" => { let _ = a.choose(name, rest) }
         "settings" => if !a.set_by_line(rest) { a.write_line(text, in_box) }
         "login" => if std.text.ascii_lower_str(rest) == "another" { a.start_login("") } else { a.login_named(rest) }
@@ -241,7 +242,7 @@ priv fn App.improve(mut a: App, text: str) {
 /// Lets the open chat go on, whatever ended its last turn.
 priv fn App.carry_on(mut a: App) {
     let i = a.find(a.cursor) ?? return
-    if a.agents[i].cut_off { return a.calls.push(.GoOn { id: a.cursor.clone() }) }
+    if a.agents[i].cut_off { return a.go_on() }
     a.load_box()
     a.put_in_box("Go on where you stopped.")
     a.send()

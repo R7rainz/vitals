@@ -79,7 +79,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         let sure = c.clone()
         a.confirm = .None
         if code == 'y' || code == 'Y' {
-            if sure is .Update { version } { a.install_when_free(version) } else { a.calls.push(call_for(sure)) }
+            if sure is .Update { version } { a.install_when_free(version) } else {
+                a.send_wishes(true)
+                a.calls.push(call_for(sure))
+            }
             if a.form is .Some(f) { a.form = .Some(Form { sent: true, problem: "", ..f.clone() }) }
         } else if sure is .Tmux { install } { a.say(by_hand(install), false) }
         return .Redraw
@@ -102,7 +105,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         return .Redraw
     }
     if code == terminal.KEY_TAB && mods & terminal.MOD_SHIFT != 0 && a.has_box() && a.form is .None {
-        a.next_effort()
+        a.next_mode()
         return .Redraw
     }
     let is_find = mods & terminal.MOD_CTRL != 0 && code == 'f'
@@ -199,7 +202,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.undo => a.undo()
         c if c == k.review => a.review()
         c if c == k.check => if !a.cursor.is_empty() { a.calls.push(.Check { id: a.cursor.clone() }) }
-        c if c == k.go_on_all => if a.cut_count() > 0 { a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
+        c if c == k.go_on_all => if a.cut_count() > 0 { a.send_wishes(true); a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
         c if c == k.previous_ask => if a.reader.is_open() { a.next_message(false) }
         c if c == k.next_ask => if a.reader.is_open() { a.next_message(true) }
         c if c == k.timeline => a.open_timeline()
@@ -379,6 +382,7 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Box => a.write_here()
         .Model => a.ask_list("/model ")
         .Effort => a.ask_list("/effort ")
+        .Mode => a.ask_list("/mode ")
         .First { at } => a.do_first(at)
         .Offer { at } => {
             let rows = a.offered()

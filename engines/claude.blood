@@ -15,6 +15,10 @@ decide something, use ask_person and end your turn.
 /// a turn ends its process, so a wake-up or a schedule set inside it never comes. Helpers, web pages and skills are ours.
 const BUILT_IN: str = "Bash,Read,Edit,Write,WebSearch"
 
+/// What is left of those for a chat that may change nothing, with its own search in place of a shell. Its plan mode alone would
+/// not do: there a command still runs when the settings of the project allow it.
+const READS_ONLY: str = "Read,Grep,Glob,WebSearch"
+
 /// How Claude Code begins when the account has no such model. It has asked nobody and used no tokens then.
 const NO_MODEL: str = "There's an issue with the selected model"
 
@@ -30,23 +34,35 @@ pub struct ClaudeRead {
     pub ending: Option<Ending> = .None
     /// Tool names by call id, because results only carry the id.
     pub tools: Map<str, str> = Map.new()
+    /// The calls that Claude Code did not let through. Their results only say that something went wrong.
+    pub refused: Vec<str> = []
 }
+
+/// Else what the project's own settings allow would run without a question. A sandbox that they switch on lets every command
+/// through in spite of the first part, and a hook of theirs can answer before the person does, so it takes all three.
+const ASK_ALWAYS: str = r#"{"permissions":{"ask":["Bash","Edit","Write"]},"sandbox":{"autoAllowBashIfSandboxed":false},"disableAllHooks":true}"#
 
 /// The command for one turn. Lean on purpose: see "Claude Code as an engine" in docs/LESSONS.md. `trusted` is whether the project's own
 /// settings count. Without that Claude Code gets no settings files at all, because it also takes one that appears during the turn.
 /// `rules` is a file with what the agent is told besides the prompt.
 pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rules: str) -> Vec<str> {
+    let (reads, asks) = (vitals.core.only_reads(turn.mode), turn.mode == vitals.core.ASK)
     let args: Vec<str> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-        "--strict-mcp-config", "--setting-sources", if trusted { "project" } else { "" }, "--disable-slash-commands", "--tools", BUILT_IN.clone(),
-        "--permission-mode", "auto", "--append-system-prompt-file", rules.clone(),
+        "--strict-mcp-config", "--setting-sources", if trusted { "project" } else { "" }, "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
+        "--permission-mode", if reads { "plan" } else if asks { "manual" } else { "auto" }, "--append-system-prompt-file", rules.clone(),
     ]
+    if asks { args.push("--settings"); args.push(ASK_ALWAYS.clone()) }
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
     if !mcp_config.is_empty() {
-        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", "mcp__vitals"] {
+        // A search changes nothing. Nobody could be asked in `plan`, and where auto mode has no safety check it would be refused.
+        let allowed = if reads || asks { "mcp__vitals,WebSearch" } else { "mcp__vitals" }
+        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", allowed] {
             args.push(part.clone())
         }
+        // Without it nobody is asked, and then Claude Code refuses.
+        if asks { args.push("--permission-prompt-tool"); args.push("mcp__vitals__allow_step") }
     }
     if !turn.session.is_empty() && turn.session_account == account {
         args.push("--resume")
@@ -74,6 +90,7 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                     account: read.account.clone(), model: text_at(v, "model"),
                 })
             }
+            if text_at(v, "subtype") == "permission_denied" { read.refused.push(text_at(v, "tool_use_id")) }
         }
         "stream_event" => {
             if v.get_view("event") is .Some(ev) && ev.get_view("delta") is .Some(d) {
@@ -115,10 +132,11 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
             }
             "tool_result" => {
                 let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
-                let name = read.tools.get_cloned(text_at(block, "tool_use_id")) ?? ""
+                let (id, said) = (text_at(block, "tool_use_id"), result_text(block))
+                let refused = bad && (read.refused.contains(id) || said.starts_with(vitals.core.SAID_NO))
                 out.push(vitals.core.Event {
-                    kind: "result", tool: name, ok: !bad, detail: clip(result_text(block), MAX_DETAIL),
-                    call: text_at(block, "tool_use_id"),
+                    kind: "result", tool: read.tools.get_cloned(id) ?? "", ok: !bad, detail: clip(said, MAX_DETAIL),
+                    call: id, why: if refused { vitals.core.REFUSED } else { "" },
                 })
             }
             _ => {}

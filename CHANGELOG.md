@@ -4,7 +4,16 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
+### New
+
 - `/deleted` brings back a chat you deleted, with all of its history. Deleted chats stay on your disk until you delete them for good there.
+- `plan`: a chat that reads and searches, changes nothing and shows you a plan. Say yes and it carries the plan out. Shift+Tab goes through the modes, and `/mode` does too.
+- `ask`: a chat that asks you before each file it changes and each command it runs. With a yes it goes on. With anything else that step does not run, and the agent reads what you wrote.
+
+### Changed
+
+- Shift+Tab no longer goes through the efforts. `/effort` and a click on its tag still do.
+- A step that Claude Code did not let through says `REFUSED` instead of `FAILED`.
 
 ## 0.1.0 (2026-12-30)
 
