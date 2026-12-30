@@ -3,6 +3,13 @@ namespace vitals.engines
 
 /// Lines longer than this are dropped instead of growing without end.
 const MAX_LINE: u64 = 16 * 1024 * 1024
+/// How much of what it wrote as errors is told when it gives no other reason.
+const MAX_SAID: u64 = 600
+/// The longest that its errors wait to be taken while no answer comes, the longest wait for more of them at the end, and how
+/// long they are taken after the end in all.
+const LOOK_NS: u64 = 1_000_000_000
+const LAST_LOOK_NS: u64 = 200_000_000
+const LAST_LOOKS_NS: u64 = 500_000_000
 
 /// The program to start. Its installer puts it into `~/.local/bin`, which a new computer has not in its PATH, and Vitals may have
 /// been started before it was there.
@@ -15,22 +22,19 @@ pub fn claude_program(vars: Vec<(str, str)>) -> str needs { std.sys.Fs } {
 }
 
 /// One turn. Without the wanted model, which may be the choice of a kind of agent, the account's usual one does the work.
-pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let ending = run_once(turn, account)
     if turn.model.is_empty() || !(ending is .Failed(why) && why.starts_with(NO_MODEL)) { return ending }
     emit(vitals.core.Event.of("note", "${account.shown()} does not have ${turn.model}, so it uses its usual model"))
     run_once(Turn { model: "", ..turn.clone() }, account)
 }
 
-priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command(claude_program(std.sys.Env.vars()))
     cmd.args = claude_args(turn, account.id, mcp_config(turn))
     cmd.cwd = turn.dir.clone()
     cmd.env = .Some(claude_env(std.sys.Env.vars(), account.config_dir))
-    // Its error text goes to ours, which the daemon keeps for the failure message.
-    cmd.stderr = std.sys.Stream.Inherit
     let options = std.sys.SpawnOptions.piped()
-    options.stderr = std.sys.Stream.Inherit
     // Same group as this runner, so ending the runner ends it too.
     options.own_group = false
     let child = std.sys.spawn_io(cmd, options) catch {
@@ -41,9 +45,11 @@ priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs {
     let sent = try child.write_all(if prompt.starts_with("/") { " $prompt" } else { prompt.clone() })
     child.close_stdin()
     let read = ClaudeRead { account: account.id.clone() }
-    if sent is .Ok(_) { pump_lines(mut child, mut read) }
+    // Also after a prompt that was not taken: what ended so early said why.
+    let said = pump_lines(mut child, mut read)
     let _ = child.wait() ?? std.sys.Exit.Code { code: 1 }
-    std.mem.take(mut read.ending) ?? classify("", 0, "")
+    let _ = sent
+    std.mem.take(mut read.ending) ?? classify("", 0, last_words(std.bytes.Bytes.into_str_lossy(move said)))
 }
 
 /// Points Claude Code at `vitals mcp`, which offers our own tools to it. They are few, so they are loaded at the
@@ -61,13 +67,47 @@ pub fn prompt_for(turn: Turn, account: str) -> str {
     "You are continuing work that was started earlier. What happened so far:\n${turn.handoff}\n\nDo not repeat finished steps. The request now:\n${turn.prompt}"
 }
 
-priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) needs { std.sys.Stdio } {
-    let pending = std.bytes.Bytes.new()
-    while (child.read_stdout_some(mut pending) ?? 0) > 0 {
-        for line in vitals.core.take_lines(mut pending, MAX_LINE) {
-            for e in translate(mut read, line) { emit(e) }
+/// Reads its answer to the end, and gives back the end of what it wrote as errors. Both at once, because it waits when nobody
+/// takes its errors.
+priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) -> std.bytes.Bytes needs { std.sys.Stdio, std.sys.Clock } {
+    let (pending, said, silent) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), false)
+    loop {
+        let got = try child.read_stdout_within(mut pending, LOOK_NS)
+        if !silent { silent = !take_errors(mut child, mut said, 0) }
+        match got {
+            .Ok(n) => {
+                if n == 0 { break }
+                for line in vitals.core.take_lines(mut pending, MAX_LINE) {
+                    for e in translate(mut read, line) { emit(e) }
+                }
+            }
+            .Err(e) => if !(e.kind is std.sys.IoKind.TimedOut) { break }
         }
     }
+    // What it started may keep this open and go on writing, so neither to the end nor for as long as something comes.
+    let end = std.sys.Clock.now() + LAST_LOOKS_NS
+    while !silent && std.sys.Clock.now() < end && take_errors(mut child, mut said, LAST_LOOK_NS) {}
+    said
+}
+
+/// Adds what came as errors to `said`, which keeps only the end. False when nothing more will come within the time.
+priv fn take_errors(mut child: std.sys.IoChild, mut said: std.bytes.Bytes, wait_ns: u64) -> bool {
+    match try child.read_stderr_within(mut said, wait_ns) {
+        .Ok(n) => {
+            if said.len() > 2 * MAX_SAID { said.consume(said.len() - 2 * MAX_SAID) }
+            n > 0
+        }
+        .Err(e) => wait_ns == 0 && e.kind is std.sys.IoKind.TimedOut
+    }
+}
+
+/// The end of what was said, from the start of a line where that is possible.
+pub fn last_words(said: str) -> str {
+    let text = said.trim().clone()
+    if text.len() <= MAX_SAID { return text }
+    let end = text[text.floor_char_boundary(text.len() - MAX_SAID)..text.len()].clone()
+    let at = end.find("\n") ?? return end.clone()
+    end[at + 1..end.len()].trim().clone()
 }
 
 /// These would win over any login, so every account with a folder of its own would really be the same one.
