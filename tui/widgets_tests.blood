@@ -86,3 +86,16 @@ test "the numbers are asked for once a minute while no agent works and nobody ty
     app.agents[0].state = "working"
     assert asks(mut app, 1_350_100)
 }
+
+test "what a turn cost is asked for once as soon as it ends, also when nobody types" {
+    let app = numbered(.None)
+    for i in 0..app.agents.len() { app.agents[i].state = if i < 2 { "working" } else { "idle" } }
+    assert asks(mut app, 1_201_000) && !asks(mut app, 1_202_000)
+    for i in 0..2 {
+        let at = 1_203_000 + i * 2000
+        app.agents[i].state = "idle"
+        assert asks(mut app, at) && !asks(mut app, at + 1000)
+    }
+    // Then it rests again.
+    assert !asks(mut app, 1_259_000) && asks(mut app, 1_260_000)
+}

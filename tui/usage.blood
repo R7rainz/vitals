@@ -33,7 +33,11 @@ fn App.open_usage(mut a: App) {
 /// computer serves them all. Runs before every frame.
 fn App.renew_numbers(mut a: App) {
     if !(a.link is .Online) || !(a.usage is .Some(_) || a.widgets_need_numbers()) { return }
-    let quiet = since(a.typed_at, a.now) >= QUIET_NUMBERS_MS && !a.agents.any({ x => x.is_busy() })
+    let busy = a.agents.filter({ x => x.is_busy() }).len()
+    // The end of a turn changes what it cost and how full a limit is.
+    if busy < a.busy_before { a.numbers_at = 0 }
+    a.busy_before = busy
+    let quiet = since(a.typed_at, a.now) >= QUIET_NUMBERS_MS && busy == 0
     let every = if a.usage is .Some(_) { NUMBERS_MS } else if quiet { QUIET_NUMBERS_MS } else { CALM_NUMBERS_MS }
     if a.now / every == a.numbers_at / every { return }
     a.numbers_at = a.now
