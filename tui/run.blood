@@ -47,6 +47,7 @@ pub fn run(port: u16) -> u8
                 { mut a, mut v =>
                     a.learn_branch()
                     a.fit(v.width().to_u64(), v.height().to_u64(), vitals.core.now_ms())
+                    learn_zone(mut a)
                     a.draw(mut v)
                     // A new size can open a timeline.
                     send_calls(mut a, calls)
@@ -82,6 +83,16 @@ pub fn run(port: u16) -> u8
         }
         if status == 0 { 0 } else { 1 }
     }
+}
+
+/// The clock on the wall, looked at once a minute, because people travel and clocks change.
+priv fn learn_zone(mut a: App) needs { std.sys.Clock } {
+    if a.zone_at > 0 && since(a.zone_at, a.now) < 60_000 { return }
+    a.zone_at = a.now
+    let now = std.time.Timestamp { ns: a.now.to_i64() * 1_000_000 }
+    let here = std.time.local(now) ?? return
+    // Zones are whole quarters of an hour, from 12 hours behind to 14 ahead.
+    for i in -48i64..57 { if std.time.utc(std.time.Timestamp { ns: now.ns + i * 900_000_000_000 }) == here { a.zone = i * 15 } }
 }
 
 priv fn ask_beat(mut a: App, beats: std.sync.Channel<i64>) {

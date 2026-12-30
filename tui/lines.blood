@@ -39,12 +39,11 @@ const TOOL: u64 = 10
 /// Narrower text has no room for that column under the first line.
 const SLIM: u64 = 50
 
-/// The lines of `item`. `who` is behind `item.why`, or the agent itself where its turn starts.
+/// The lines of `item`. `who` is behind `item.why`.
 pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     if item.hidden || item.shut { return out }
     if item.gap { out.push(Line {}) }
-    if item.starts { out.push(Line { mute: true, pieces: [Piece { text: ui.tokens.fit(who.text, width, .Right), ink: who.ink }] }) }
     match item.kind {
         // What stands in it needs the clock, so `App.pulse_lines` puts it there.
         .Pulse => out.push(Line { mute: true })
@@ -63,9 +62,8 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
             let text: Vec<Line> = []
             plain(item.text, if named { .Text } else { .You }, width, 0, mut text)
             folded(move text, FOLDED, item.open, 0, mut body)
-            if !look.tight { out.push(Line { ground, mute: true }) }
+            // A band as high as its text. The air around it is black.
             for l in body { out.push(Line { ground, ..l.clone() }) }
-            if !look.tight { out.push(Line { ground, mute: true }) }
         }
         .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0))
         .Question => {

@@ -72,17 +72,12 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
         ])
         if a.is_roomy() { a.line(mut v, t, width, false, []) }
     }
-    let rail = a.has_rail()
-    v.row(width: wide(width), height: wide(r.page.to_u64()), clip: true) { mut v =>
-        let grounds: Vec<Ground> = []
-        v.col(width: wide(if rail { width - RAIL } else { width }), height: .Fill) { mut v => a.draw_items(mut v, t, r, width, if rail { RAIL } else { 0 }, column, here, mut grounds) }
-        if rail { v.col(width: wide(RAIL), height: .Fill) { mut v => a.draw_rail(mut v, t, grounds) } }
-    }
+    v.col(width: wide(width), height: wide(r.page.to_u64()), clip: true) { mut v => a.draw_items(mut v, t, r, width, column, here) }
     if box { a.draw_box(mut v, t, width) }
 }
 
-/// `rail` columns of `width` stay free, and `grounds` gets what is behind each row, to go on there.
-priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, rail: u64, column: u64, here: bool, mut grounds: Vec<Ground>) {
+/// The rows of the conversation that are in sight, with their times before them.
+priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64, here: bool) {
     let range = r.heights.visible_range(r.page, 0)
     let skip = range.offset_y - range.first_y
     let left = r.page
@@ -92,14 +87,15 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
         let item = r.story.items[i]
         let picked = here && r.picked is .Some(p) && p == i
         let glows = a.glow is .Some((seq, until)) && seq == item.seq && a.now < until && item.kind is .Asked
-        // The name of the agent is not part of what it did.
-        let before: u64 = if item.starts { 1 } else { 0 }
         let lines = a.lines_in(r, i, width)
+        // It stands before the first line that says something.
+        let time = if lines.is_empty() { "" } else { a.time_before(r, i) }
         for n in 0..lines.len() {
             let l = lines[n]
             let blank = l.pieces.is_empty()
-            let lit = !blank && before == 0 && (picked || here && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold | .Pulse))
-            if !blank { before = if before == 1 { 0 } else { 2 } }
+            let lit = !blank && (picked || here && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold | .Pulse))
+            let said = if blank { "" } else { time.clone() }
+            if !blank { time = "" }
             if skip > 0 {
                 skip -= 1
                 continue
@@ -112,20 +108,24 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
             if selection is .Some(s) && !l.mute && s.cells(i, n) is .Some((x, y)) { pieces = picked_out(pieces, std.u64.saturating_sub(x, l.indent), std.u64.saturating_sub(y, l.indent)) }
             if column == a.focus && l.block > 0 && a.over == .Some((i, l.block)) && (n == 0 || lines[n - 1].block != l.block) { pieces = with_copy(pieces, std.u64.saturating_sub(width, before_text + margin + l.indent)) }
             let side: Ground = if l.ground is .Code | .Plus | .Minus && !lit { .None } else if lit || glows && !(l.ground is .None) { .Lit } else { l.ground }
-            grounds.push(side)
             if l.ground is .Code | .Plus | .Minus && !lit {
                 // Only as wide as what it belongs to.
                 let from = before_text + l.indent
-                v.row(width: wide(width - rail), height: .fixed(1)) { mut v =>
-                    v.spacer(wide(from - 1), .fixed(1))
+                v.row(width: wide(width), height: .fixed(1)) { mut v =>
+                    a.line_on(mut v, t, from - 1, .None, [Piece { text: "  $said", ink: .Soft }])
                     pieces.insert(0, Piece { text: " " }) ?? ()
                     let room = std.u64.saturating_sub(width, from - 1 + margin)
                     // A row of a table ends with the table, code and changes at the edge.
                     a.line_on(mut v, t, if l.ground is .Code && l.block == 0 { std.num.min<u64>(join_text(pieces).str_width() + 1, room) } else { room }, l.ground, pieces)
                 }
             } else {
-                pieces.insert(0, Piece { text: "$sign${std.text.repeat(" ", before_text - 1 + l.indent)}", ink: .Mark }) ?? ()
-                a.line_on(mut v, t, width - rail, side, pieces)
+                let gap = std.text.repeat(" ", before_text - 1 + l.indent)
+                if !said.is_empty() {
+                    pieces.insert(0, Piece { text: " $said${gap[1 + said.len()..]}", ink: if l.ground is .You { .Read } else { .Soft } }) ?? ()
+                    gap = ""
+                }
+                pieces.insert(0, Piece { text: "$sign$gap", ink: .Mark }) ?? ()
+                a.line_on(mut v, t, width, side, pieces)
             }
         }
     }
@@ -135,15 +135,6 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
 fn App.who(a: App, id: str) -> Name {
     if a.find(id) is .Some(i) { return Name { text: a.name_of(id), ink: a.voice_of(a.agents[i]) } }
     Name { text: if id.starts_with("automation:") { "Automation" } else if id.starts_with("reminder:") { "Reminder" } else if id == "helpers" { "Its helpers" } else { a.name_of(id) } }
-}
-
-/// The name an agent speaks under: a helper has its own, the others are known by their model.
-fn App.voice(a: App, id: str) -> Name {
-    let i = a.find(id) ?? return Name {}
-    let x = a.agents[i]
-    let model = model_name(if x.ran_on.is_empty() { x.model } else { x.ran_on })
-    let family = ([w.clone() for w in std.text.split_whitespace(model) if !(w.byte(0) >= '0' && w.byte(0) <= '9')]).get_cloned(0) ?? "agent"
-    Name { text: if x.parent.is_empty() { family } else { a.name_of(id) }, ink: a.voice_of(x) }
 }
 
 /// Helpers of one lead differ in colour, and each keeps its own everywhere.

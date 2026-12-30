@@ -44,9 +44,10 @@ The same command updates Vitals later. To build it yourself instead, see the [RE
 | Use single keys instead of typing | Esc. Then Space shows every key that works right now |
 | Go back to typing | `i` or Enter |
 
-Your messages have a ground of their own, so you can tell them from the agent's words. In a longer chat, dots appear at the
-right edge, one for each of your messages. Point at one to read the message and the start of its answer, click it to go there.
-Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them.
+Your messages have a ground of their own, so you can tell them from the agent's words. The time stands before them, or the day when it
+was not today. Point at it to read when that was, the start of the answer and what it took, and click it to bring that message to
+the top. Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them. A window
+under 72 columns has no times.
 
 Everything an agent does for one message is one row of bars, its pulse: a bar for each step, higher when it took longer. Blue looked at
 something, green changed a file, violet ran a command, cyan is work with other agents, and red went wrong. Beside it stands what
@@ -176,7 +177,6 @@ vitals.keys.next = "l"
 | `model`, `effort` | For new agents | the account's own |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
 | `hints` | The line of keys at the bottom | true |
-| `rail` | The dots beside the chat | true |
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `notify.need`, `notify.failed`, `notify.done` | Notifications when an agent asks, fails or finishes | true |
 | `notify.helpers` | Helpers notify too, not only their lead | false |
