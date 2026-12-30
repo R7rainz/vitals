@@ -6,7 +6,7 @@ test "an agent that goes on hears the request, its steps and what it had not rea
     let events: Vec<vitals.core.Event> = [
         past("user", "Older work"), past("tool", "Reading old.txt"), past("done", "Finished"),
         past("user", "Add a discount"), past("tool", "Editing price.py"), past("message", "${WAITS}Round it down"),
-        past("stopped", "Cut off"),
+        ended(CUT_OFF),
     ]
     let first = resume_prompt(events)
     assert first.contains("Add a discount")
@@ -20,4 +20,35 @@ test "an agent that goes on hears the request, its steps and what it had not rea
     assert second.contains("Editing price.py")
     assert second.contains("Reading price.py")
     assert !second.contains("Round it down")
+}
+
+priv fn ended(why: str) -> vitals.core.Event { vitals.core.Event { kind: "stopped", text: "Stopped", why: why.clone() } }
+
+priv fn waits(text: str, from: str) -> vitals.core.Event {
+    vitals.core.Event { kind: "message", text: "$WAITS$text", why: from.clone() }
+}
+
+test "a new prompt after a cut carries what was left unread, once" {
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), waits("Bread", "you"), ended(CUT_OFF), past("user", "How far are you?")]
+    let told = with_unread("How far are you?", events)
+    assert told.contains("Milk") && told.contains("Bread") && told.ends_with("How far are you?")
+    events.push(past("done", "Finished"))
+    events.push(past("user", "Next"))
+    assert with_unread("Next", events) == "Next"
+    assert unread(events).is_empty()
+}
+
+test "messages that wait in the normal way are not told twice" {
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), waits("Bread", "you"), past("done", "Finished"), past("user", "Milk")]
+    assert with_unread("Milk", events) == "Milk"
+    assert unread(events) == ["Bread"]
+}
+
+test "a stop somebody asked for drops what agents sent, and keeps the person's words" {
+    assert unread([past("user", "Paint"), waits("From a helper", "helpers"), waits("Mine", "you"), ended("")]) == ["Mine"]
+}
+
+test "work that was finished before the cut is not asked for again" {
+    let told = resume_prompt([past("user", "Paint"), past("done", "Finished"), waits("Milk", "you"), ended(CUT_OFF)])
+    assert told.contains("Milk") && !told.contains("Paint")
 }

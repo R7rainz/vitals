@@ -311,6 +311,9 @@ priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub,
     // The lead goes first, so a helper that ends now does not wake it.
     if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
     for h in helpers { vitals.core.Hub.ask_stop(h.id) }
+    // Its thread may be busy for a while: with another agent, or with a slow disk. Nothing has started, so say it now.
+    if agent.state == "queued" { say_stopped(agent.id) }
+    for h in helpers { if h.state == "queued" { say_stopped(h.id) } }
     current(agent.id)
 }
 

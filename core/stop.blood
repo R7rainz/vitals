@@ -14,8 +14,14 @@ pub fn stop_tree(root: u64) needs { std.sys.Process, std.sys.Clock } {
     end_all(all)
 }
 
-/// The same for everything below `root`, but not `root` itself.
-pub fn stop_below(root: u64) needs { std.sys.Process, std.sys.Clock } { end_all(descendants(process_table(), root)) }
+/// The same for everything below `root`, but not `root` itself. Looks again afterwards, for what was started meanwhile.
+pub fn stop_below(root: u64) needs { std.sys.Process, std.sys.Clock } {
+    for _ in 0..5 {
+        let left = descendants(process_table(), root).filter { pid => is_running(pid) }
+        if left.is_empty() { return }
+        end_all(left)
+    }
+}
 
 priv fn end_all(all: Vec<u64>) needs { std.sys.Process, std.sys.Clock } {
     for pid in all { let _ = try std.sys.Process.kill(pid, SIGTERM) }

@@ -70,6 +70,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Closing Vitals looked like the person pressing Stop.** One signal with two meanings lost waiting work. Ask why
   something stopped before deciding what it means.
 
+- **Leaving a program early spared what it was still stopping.** The runner ended with its engine, so a command that ignored
+  the polite request lived on. Whoever stops things must be the last to leave.
+
 ## Working in lanes
 
 - **Names are shared by a whole namespace, test files included.** Two lanes that each pass can clash after a merge. Give

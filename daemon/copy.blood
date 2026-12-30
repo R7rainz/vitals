@@ -56,7 +56,8 @@ priv fn run_git_exact(cmd: std.sys.Command) -> str needs { std.sys.Process } fai
     std.sys.timeout(mut limited, GIT_NS)
     try { std.sys.Process.run(limited)?.stdout } catch {
         std.sys.IoError { kind, .. } if kind is .TimedOut => fail CopyError { message: "Git took longer than a minute" }
-        std.sys.Nonzero { output } => fail CopyError { message: output.stderr.trim() }
+        // Ended by a signal, it says nothing. An empty reason would read as "no problem".
+        std.sys.Nonzero { output } => fail CopyError { message: if output.stderr.trim().is_empty() { "Git stopped without saying why" } else { output.stderr.trim() } }
         std.sys.IoError { kind, .. } => fail CopyError { message: "Git could not be started ($kind)" }
     }
 }

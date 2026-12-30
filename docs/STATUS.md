@@ -28,19 +28,13 @@ Written at the end of 2026-12-29. Numbers like R5 are from `tests/review/REPORT.
 1. **Finish the pull request from `terminal-app-and-settings`:** the terminal app, settings by asking an agent, the installer, the
    contribution rules and the test workflow. Before it can be opened: run `blood test` on it, merge the app branch and get
    `tests/tui_test.py` to pass (13 of 14 there, and the fix for the last one has not been run), and see the workflow pass on GitHub. It has never run. Then require it for `main`.
-2. **Words that get lost.** When Vitals closes, waiting messages must stay messages and not become turns (R5). A new prompt
-   after a cut must also carry the messages left unread (R6). A stop somebody asked for drops messages from other agents (R11).
-   After a normal close, a lead hears only from helpers that really finished (R12).
-3. **Two engines in one folder.** Once its stdin has closed, the runner must wait for its watch, start no other account, and
-   stop what is left until nothing is (R7).
-4. **Checks that are skipped in silence.** Git ended by a signal gives an empty message, which counts as "no problem" (R9).
-5. **Full disk** (R14), and **projects with thousands of tracked but ignored files** (R15).
-6. **Copies kept by an undo:** folder 0700, removed after 30 days. Check that older undos still work after `git gc`.
-7. **Stop is slow** when Git hangs or when the agent waits for a slot (R16).
-8. **The key:** a provider's key can show in the live stream (finding 25), and the app sends its own key to whatever listens on
+2. **Full disk** (R14), and **projects with thousands of tracked but ignored files** (R15).
+3. **Copies kept by an undo:** folder 0700, removed after 30 days. Check that older undos still work after `git gc`.
+4. **Stop is slow** when Git hangs: up to a minute (R16).
+5. **The key:** a provider's key can show in the live stream (finding 25), and the app sends its own key to whatever listens on
    the port (finding 22).
-9. **In the app:** undo, review and check are built on the app branch. List their keys `R` and `p` in `config/catalog.blood`, and
+6. **In the app:** undo, review and check are built on the app branch. List their keys `R` and `p` in `config/catalog.blood`, and
    give `GET /check` a `project` field. Then split view, and memory and CPU with 0, 12 and 50 agents.
-10. A second attack on the undo changes, the whole product on a quiet computer, a licence, then the first release.
+7. A second attack on the undo changes, the whole product on a quiet computer, a licence, then the first release.
 
 Known limit for now: a command that detaches itself completely survives Stop (finding 17).

@@ -662,6 +662,43 @@ class Daemon(unittest.TestCase):
             self.assertEqual(self.wait(id, "idle")["proof"], proof)
             self.assertFalse(self.events(id, "changed")[-1]["ok"])
 
+    def test_a_command_that_ignores_a_polite_stop_does_not_outlive_vitals(self):
+        repo, _ = self.project()
+        self.in_project(repo, "sh trap '' TERM; echo up > up; sleep 4; echo late > late")
+        end = time.time() + 5
+        while not os.path.exists(f"{repo}/up") and time.time() < end:
+            time.sleep(0.05)
+        self.proc.kill()
+        self.proc.wait()
+        time.sleep(6)
+        self.start()
+        self.assertFalse(os.path.exists(f"{repo}/late"))
+
+    def test_messages_that_waited_stay_messages_when_vitals_closes(self):
+        id = self.new("slow slow slow slow slow slow")
+        self.wait(id, "working")
+        for text in ("milk", "bread", "eggs"):
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": text})
+        self.proc.terminate()
+        self.proc.wait(20)
+        self.start()
+        self.assertTrue(self.agent(id)["cut_off"])
+        self.assertEqual((len(self.events(id, "user")), len(self.events(id, "message"))), (1, 3))
+
+    def test_stop_shows_at_once_for_an_agent_that_waits_for_a_slot(self):
+        others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
+        for o in others:
+            self.wait(o, "working")
+        id = self.new("step")
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.assertEqual(self.agent(id)["state"], "stopped")
+        for o in others:
+            self.call("POST", f"/api/agents/{o}/stop")
+        for o in others:
+            self.wait(o, "stopped")
+        time.sleep(0.5)
+        self.assertEqual((self.kinds(id).count("stopped"), self.kinds(id).count("tool")), (1, 0))
+
     def test_a_waiting_message_is_never_lost_silently(self):
         for how in (signal.SIGKILL, signal.SIGTERM):
             id = self.new("slow slow slow slow slow slow slow slow")
