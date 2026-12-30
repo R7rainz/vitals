@@ -4,7 +4,7 @@
 
 A small daemon owns the state. The terminal app is its client. Each agent turn runs in a separate short-lived
 process, the **runner**, which prints one JSON event per line. The daemon appends every event to a
-file and forwards it to open browsers. Events are the only source of truth: the page, statistics,
+file and forwards it to open apps. Events are the only source of truth: the chat, statistics,
 notifications and habit suggestions are all read from them.
 
 ```mermaid
@@ -45,9 +45,9 @@ One flat record. Empty fields are left out. Defined in `core/event.blood`, and t
 | `ts` | Unix time in milliseconds |
 | `agent` | agent id |
 | `kind` | see below |
-| `text` | plain sentence for a person |
+| `text` | the words of the person or the agent. For a tool call a short sentence, for search and notifications only |
 | `why` | reason, when the agent gave one |
-| `tool`, `detail` | raw tool name and input or output, shown on demand |
+| `tool`, `detail` | real tool name and its input or output. This is what the chat shows |
 | `ok` | `false` when the step failed |
 | `account`, `model` | who answered |
 | `tokens_in`, `tokens_out`, `tokens_cached`, `cost_micros` | usage. One micro is a millionth of a dollar |

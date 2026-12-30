@@ -1,7 +1,7 @@
 # Vitals
 
 A fast, memory-light harness for coding agents, written in [Blood](https://blood-lang.org).
-Run many agents at once and always see, in plain words, what each one is doing and why.
+Talk to an agent in your terminal, let it lead a team of others, and keep many chats going at once on little memory.
 
 > **Status: early.** Blood itself is pre-alpha. See [docs/STATUS.md](docs/STATUS.md) for what works today.
 
@@ -9,7 +9,7 @@ Run many agents at once and always see, in plain words, what each one is doing a
 
 | Common problem | What Vitals does |
 |---|---|
-| You cannot tell what a subagent is doing | Every action becomes one plain sentence with a reason, on one shared timeline |
+| You cannot see into a subagent | Every helper is a chat of its own. Open it, read its real commands, diffs and output, and talk to it |
 | Idle sessions eat memory | An idle agent is a file on disk. It has no process |
 | One crash takes everything down | Each agent turn runs in its own short-lived process |
 | Work is lost when the computer dies | Every step is on disk when it happens. A cut-off agent goes on from where it was |
@@ -30,8 +30,8 @@ vitals
 This needs a published release: `./release.sh` builds its two files. From source you need a Mac or Linux, Blood 0.0.26,
 `git` and `curl`: run `./build.sh && ./vitals`. Either way, log in to Claude Code or add an API key.
 
-Press `n` to give the first agent a task. `vitals help` lists the other commands. Colours, keys and notifications are yours to
-change: tell an agent what you want, in plain words, or edit `~/.vitals/vitals.lua`.
+Press `n` to start a chat with an agent. `vitals help` lists the other commands. Colours, keys and notifications are yours to
+change: tell an agent what you want, or edit `~/.vitals/vitals.lua`.
 
 ## Read next
 
