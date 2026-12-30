@@ -7,7 +7,7 @@ fn text_of(lines: Vec<Line>) -> str {
 test "markdown marks become styles" {
     let lines = formatted("# Title\nSome **bold** and `code`.\n\n- one\n  - two\n1. first", 60, 0)
     assert text_of(lines) == "Title\nSome bold and code.\n\n• one\n  • two\n1. first"
-    assert lines[0].pieces[0].ink is .Mark
+    assert lines[0].pieces[0].ink is .Strong
     assert lines[1].pieces[1] == Piece { text: "bold", ink: .Strong }
 }
 
@@ -28,7 +28,10 @@ test "a link shows where it really leads" {
 }
 
 test "tables line up, or fall back to lists of cells" {
-    assert text_of(formatted("| a | bb |\n|---|---|\n| ccc | d |", 40, 0)) == "a    bb\nccc  d"
+    assert text_of(formatted("| a | bb |\n|---|---|\n| ccc | d |", 40, 0)) == "a      bb\nccc    d"
+    let sums = formatted("| Item | Price | Change |\n|---|---|---|\n| `tea` | 4.20 | +12% |\n| cake | 1,200 |  |\n| b2 | 9 | -3% |", 60, 0)
+    assert text_of(sums) == "Item    Price    Change\ntea      4.20      +12%\ncake    1,200          \nb2          9       -3%"
+    assert sums[1].pieces[0] == Piece { text: "tea", ink: .Code } && sums[1].ground is .None && sums[2].ground is .Code
     assert text_of(formatted("| a | bb |\n|---|---|\n| ccc | d |", 5, 0)).contains("a, bb")
 }
 
@@ -41,9 +44,20 @@ test "no line is wider than asked" {
 
 test "a call that failed shows what went wrong, and unfolds to all it was given" {
     let item = Item { kind: .Step, name: "Bash", text: "npm test", input: "{\"command\":\"npm test\"}", output: "Exit code 1\nno tests", state: .Failed, took: 2000 }
-    assert text_of(lines_of(item, Name {}, Look {}, 60)) == "Bash   npm test  failed 2s\n       Exit code 1\n       no tests"
+    assert text_of(lines_of(item, Name {}, Look {}, 52)) == "ran       npm test${std.text.repeat(" ", 23)}  failed 2s\n          Exit code 1\n          no tests"
     item.open = true
-    assert text_of(lines_of(item, Name {}, Look {}, 60)) == "Bash   npm test  failed 2s\n       command\n         npm test\n       Exit code 1\n       no tests"
+    assert text_of(lines_of(item, Name {}, Look {}, 52)) == "ran       npm test${std.text.repeat(" ", 23)}  failed 2s\n          command\n            npm test\n          Exit code 1\n          no tests"
+}
+
+test "a command says what it is for, then itself, and gives way first" {
+    let item = Item { kind: .Step, name: "Bash", about: "Runs the tests", text: "npm test -- --watch=false", state: .Ok, took: 2000 }
+    let line = lines_of(item, Name {}, Look {}, 60)[0]
+    assert join_text(line.pieces) == "ran       Runs the tests   npm test -- --watch=false      2s"
+    assert line.pieces[1] == Piece { text: "Runs the tests" } && line.pieces[2].ink is .Soft
+    let cut = lines_of(item, Name {}, Look {}, 36)[0]
+    assert join_text(cut.pieces).starts_with("ran       Runs the tests   npm") && cut.whole.ends_with("--watch=false")
+    item.state = .Running
+    assert join_text(lines_of(item, Name {}, Look {}, 60)[0].pieces).starts_with("runs ")
 }
 
 test "a message from another agent says whose it is" {

@@ -258,7 +258,7 @@ plus `error` in `GET /api/config`, which the page shows.
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
 
 - `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.hints`, `vitals.rail`, `vitals.notify.{need,failed,done,helpers}`.
-- `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit`: `#rgb`, `#rrggbb` or
+- `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
   `rgb(r, g, b)`. Empty is the app's own colour.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the
   arrows, `j`, `k` and `1` to `9` stay with the app, and two actions on one screen cannot share a key.

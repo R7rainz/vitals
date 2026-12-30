@@ -34,8 +34,8 @@ const DIFF: u64 = 12
 const PRINTED: u64 = 4
 const WRONG: u64 = 8
 
-/// Room for the name of a tool. What it worked on, changed and printed stands behind it, in one column.
-const TOOL: u64 = 7
+/// Room for what a tool did. What it worked on, changed and printed stands behind it, in one column.
+const TOOL: u64 = 10
 /// Narrower text has no room for that column under the first line.
 const SLIM: u64 = 50
 
@@ -49,9 +49,9 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         .Fold => if !item.text.is_empty() { out.push(headline(item, "", width)) }
         .Step => step_lines(item, width, mut out)
         .Think => if item.open {
-            out.push(Line { pieces: [Piece { text: "Think", ink: .Soft }] })
+            out.push(Line { pieces: [Piece { text: "thought", ink: .Soft }] })
             out.append_move(formatted(item.text, width, 2))
-        } else { out.push(Line { pieces: [Piece { text: "${fill("Think", TOOL)}${first_words(item.text, width - TOOL)}", ink: .Soft }] }) }
+        } else { out.push(Line { pieces: [Piece { text: "${fill("thought", TOOL)}${first_words(item.text, width - TOOL)}", ink: .Soft }] }) }
         .Asked | .Wrote => {
             // From another agent it looks different, and has its name on a line of its own.
             let named = !(item.why is "" | "you")
@@ -106,21 +106,44 @@ priv fn ink_of_tool(name: str) -> Ink {
     }
 }
 
-/// `Read   README.md  +2 -1`, with `right` at the end. Where that is too long, what it worked on gives way first.
+/// What a tool does, in plain words: while it runs, and afterwards. One nobody here knows keeps its name.
+priv fn verb_of(name: str, live: bool) -> str {
+    let (now, then) = match std.text.ascii_lower_str(name) {
+        "read" | "read_file" | "notebookread" => ("reads", "read")
+        "ls" | "glob" => ("lists", "listed")
+        "edit" | "multiedit" | "notebookedit" | "edit_file" => ("changes", "changed")
+        "write" | "write_file" => ("writes", "wrote")
+        "bash" | "run_command" => ("runs", "ran")
+        "grep" | "websearch" | "toolsearch" | "search_files" => ("searches", "searched")
+        "webfetch" | "open_page" | "fetch_page" => ("opens", "opened")
+        _ => return name.replace("_", " ")
+    }
+    if live { now.clone() } else { then.clone() }
+}
+
+/// `changed   README.md` with `+2 -1` and `right` at the edge. For a command, what it is for and then the command itself, which
+/// gives way first where that is too long.
 priv fn headline(item: Item, right: str, width: u64) -> Line {
     let live = item.kind is .Step && item.state is .Running
     let bad = item.kind is .Step && item.state is .Failed
     let tail: Vec<Piece> = []
     for part in std.text.split(item.count, " ") { if !part.is_empty() { tail.push(Piece { text: "${if tail.is_empty() { "  " } else { " " }}$part", ink: if part.starts_with("+") { .Live } else { .Bad } }) } }
     if !right.is_empty() { tail.push(Piece { text: "  $right", ink: if bad { .Bad } else { .Soft } }) }
-    let name = fill(ui.tokens.fit(item.name, std.u64.saturating_sub(width, 2), .Right), TOOL)
+    let name = fill(ui.tokens.fit(verb_of(item.name, live), std.u64.saturating_sub(width, 2), .Right), TOOL)
     if !name.ends_with(" ") && !item.text.is_empty() { name.push("  ") }
     let room = std.u64.saturating_sub(width, name.str_width())
     let taken = join_text(tail).str_width()
     if taken > room { tail.clear() } else { room -= taken }
-    let whole = if item.text.str_width() > room { "$name${item.text}" } else { "" }
+    let said = if item.about.is_empty() { item.text.clone() } else { "${item.about}   ${item.text}" }
+    let whole = if said.str_width() > room { "$name$said" } else { "" }
     let pieces: Vec<Piece> = [Piece { text: name, ink: if bad { .Bad } else { ink_of_tool(item.name) } }]
-    if room > 2 && !item.text.is_empty() { pieces.push(Piece { text: ui.tokens.fit(item.text, room, .Right), ink: if live { .Strong } else if bad { .Text } else { .Soft } }) }
+    if room > 2 && !said.is_empty() {
+        let shown = ui.tokens.fit(said, room, .Right)
+        let main = if item.about.is_empty() { shown.len() } else { std.num.min<u64>(shown.floor_char_boundary(std.num.min<u64>(item.about.len(), shown.len())), shown.len()) }
+        pieces.push(Piece { text: shown[0..main].clone(), ink: if live { .Strong } else { .Text } })
+        if main < shown.len() { pieces.push(Piece { text: shown[main..].clone(), ink: .Soft }) }
+        if !tail.is_empty() { pieces.push(Piece { text: std.text.repeat(" ", room - shown.str_width()) }) }
+    }
     pieces.append_move(move tail)
     Line { pieces, whole }
 }
@@ -252,7 +275,7 @@ pub fn formatted(text: str, width: u64, indent: u64) -> Vec<Line> {
         if bare.starts_with("#") {
             let marks: u64 = 1
             while bare[marks..].starts_with("#") { marks += 1 }
-            wrap([Piece { text: bare[marks..].trim(), ink: .Mark }], width, indent, indent, mut out)
+            wrap([Piece { text: bare[marks..].trim(), ink: .Strong }], width, indent, indent, mut out)
             continue
         }
         let (mark, rest) = bullet(bare)
@@ -318,31 +341,60 @@ priv fn is_rule(row: str) -> bool {
     true
 }
 
-/// Columns side by side, or one row under the other when they do not fit.
+/// Columns side by side, or one row under the other when they do not fit. Numbers stand at the right of their column, and
+/// every second row has a ground, so the eye keeps the row in a wide table.
 priv fn table(rows: Vec<Vec<str>>, width: u64, indent: u64, mut out: Vec<Line>) {
     let widths: Vec<u64> = []
+    let numbers: Vec<bool> = []
     let shown = [[join_text(inline(c)) for c in row] for row in rows]
-    for row in shown {
-        for i in 0..row.len() {
-            if i == widths.len() { widths.push(0) }
-            widths[i] = std.num.max<u64>(widths[i], row[i].str_width())
+    for r in 0..shown.len() {
+        for i in 0..shown[r].len() {
+            if i == widths.len() {
+                widths.push(0)
+                numbers.push(shown.len() > 1)
+            }
+            widths[i] = std.num.max<u64>(widths[i], shown[r][i].str_width())
+            if r > 0 && !is_number(shown[r][i]) { numbers[i] = false }
         }
     }
     let total: u64 = indent
-    for w in widths { total += w + 2 }
+    for w in widths { total += w + CELL_GAP }
     for r in 0..shown.len() {
-        let ink: Ink = if r == 0 { .Strong } else { .Text }
-        if total > width + 2 {
-            wrap([Piece { text: std.text.join(shown[r], ", "), ink }], width, indent, indent + 2, mut out)
+        if total > width + CELL_GAP {
+            wrap([Piece { text: std.text.join(shown[r], ", "), ink: if r == 0 { .Strong } else { .Text } }], width, indent, indent + 2, mut out)
             continue
         }
-        let text = ""
+        let pieces: Vec<Piece> = []
         for i in 0..shown[r].len() {
-            text.push(shown[r][i])
-            if i + 1 < shown[r].len() { text.push(std.text.repeat(" ", widths[i] - shown[r][i].str_width() + 2)) }
+            let last = i + 1 == shown[r].len()
+            let blank = std.text.repeat(" ", widths[i] - shown[r][i].str_width())
+            let gap = if last { "" } else { std.text.repeat(" ", CELL_GAP) }
+            if numbers[i] {
+                pieces.push(Piece { text: blank })
+                pieces.append_move(cell(rows[r][i], r == 0))
+                pieces.push(Piece { text: gap })
+            } else {
+                pieces.append_move(cell(rows[r][i], r == 0))
+                pieces.push(Piece { text: if last { "" } else { "$blank$gap" } })
+            }
         }
-        out.push(Line { indent, pieces: [Piece { text, ink }] })
+        out.push(Line { indent, pieces: pieces.filter { p => !p.text.is_empty() }, ground: if r > 0 && r % 2 == 0 && shown.len() > 3 { .Code } else { .None } })
     }
+}
+
+/// The blanks between two columns of a table.
+const CELL_GAP: u64 = 4
+
+priv fn cell(text: str, head: bool) -> Vec<Piece> { if head { [Piece { text: join_text(inline(text)), ink: .Soft }] } else { inline(text) } }
+
+/// `49`, `-1.5`, `1,200`, `12%`, `$4.20`, `3 ms`, and an empty cell among them.
+priv fn is_number(text: str) -> bool {
+    let digits: u64 = 0
+    let letters: u64 = 0
+    for c in text.chars() {
+        if c >= '0' && c <= '9' { digits += 1 } else if !"+-.,%$€₹ −".contains(std.text.from_scalar(c)) { letters += 1 }
+    }
+    text.is_empty() || digits > 0 && letters <= 2 && !std.text.is_ascii_alpha(text.byte(0))
 }
 
 fn join_text(pieces: Vec<Piece>) -> str {

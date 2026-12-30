@@ -6,7 +6,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 ## Rules
 
 1. **The whole width.** Text starts at column 10 and ends 2 before the edge, however wide the window is. Nothing is centred.
-   Under 60 columns the time column goes away and the margin is 1.
+   Under 72 columns, and with chats side by side, the time column goes away.
 2. **Three places in a row.** Left: the time, or the sign of a state. Middle: words. Right edge: numbers (how long, how many).
 3. **What the agent says is the brightest text.** What it did is one row, closed. Nobody has to read a command to follow a chat.
 4. **No borders, no boxes, no yellow.** Ground is black. Only the person's own message, code, changed lines and every second row

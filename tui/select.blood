@@ -76,7 +76,7 @@ priv fn part_of(l: Line, from: u64, to: u64) -> str {
 /// The lines of item `i` as they are on the screen.
 fn App.lines_in(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     let item = r.story.items[i]
-    lines_of(item, if item.starts { a.voice(r.story.id) } else if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width - 2 * a.margin())
+    lines_of(item, if item.starts { a.voice(r.story.id) } else if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width - a.before() - a.margin())
 }
 
 priv fn App.first_seq(a: App) -> u64 { if a.reader.story.items.is_empty() { 0 } else { a.reader.story.items[0].seq } }
@@ -122,7 +122,7 @@ fn App.spot_at(a: App, col: u64, row: u64) -> Option<Spot> {
     if r.story.items.is_empty() { return .None }
     let range = r.heights.visible_range(r.page, 0)
     let y = range.offset_y + std.num.min<i64>(std.u64.saturating_sub(row, a.talk_top()).to_i64(), r.page - 1)
-    let col = std.u64.saturating_sub(col, a.story_left() + a.margin())
+    let col = std.u64.saturating_sub(col, a.story_left() + a.before())
     let last: Option<Spot> = .None
     for i in range.first..range.end {
         let (top, tall) = (r.heights.top(i), r.heights.height(i))
