@@ -53,6 +53,28 @@ test "of many that begin together only a few start, and the rest as those end or
     assert [x.agent.clone() for x in l.going] == ["0", "1", "3", "4", "7", "6", "5"]
 }
 
+test "commands that leave the cores idle make room for as many again, and for no more" {
+    let l = Line {}
+    let names = ["${i}" for i in 0..12]
+    // 12 downloads on 4 cores, with a look every 5 seconds that finds the cores idle.
+    let going: Vec<u64> = []
+    for step in 0u64..4 {
+        let now = 100_000 + step * 5000
+        let limit = Limit { light: if step == 0 { 0 } else { now - SEEN_MS }, ..command_limit(false, false, 4) }
+        for n in names { let _ = l.ask(cmd(n), limit, now) }
+        going.push(l.going.len())
+    }
+    assert going == [2, 4, 8, 12]
+    // Builds do not leave them idle, so nothing changes for them. The same for what a look cannot have seen yet.
+    let b = Line {}
+    for light in [0u64, 100_000 - SEEN_MS] {
+        for n in names { let _ = b.ask(cmd(n), Limit { light, ..command_limit(false, false, 4) }, 100_000) }
+        assert b.going.len() == 2
+    }
+    // While it is busy only few go on, however light they were.
+    assert !l.ask(cmd("new"), command_limit(false, true, 4), 120_000)
+}
+
 test "old commands hold up nobody while it is calm, and count while it is busy" {
     let l = Line {}
     for n in ["a", "b", "c"] { assert l.ask(cmd(n), NO_LIMIT, 0) }
@@ -99,6 +121,17 @@ test "a waiting command is asked for again only after news, and one look is enou
             assert !Room.command_may_start("c", "1", 9, 1)
             Room.gave_up(9)
             assert Room.command_on(9) is .None
+            // Calm and idle: those that began before are light, so as many again may begin. Calm but at work: they are only young.
+            for (load, more) in [(0.1f64, true), (0.9, false)] {
+                for x in ["a", "b", "c", "d", "e", "f"] { Room.command_ended(x, "") }
+                for x in [200_000u64, 205_000] { Room.seen(.Some(Strain { cores: 4, load }), x) }
+                for x in ["a", "b"] { assert Room.command_may_start(x, "1", 7, 205_001) }
+                assert !Room.command_may_start("c", "1", 8, 205_002)
+                Room.seen(.Some(Strain { cores: 4, load }), 210_000)
+                assert Room.command_may_start("c", "1", 8, 210_001) == more && Room.command_may_start("d", "1", 9, 210_002) == more
+                assert !Room.command_may_start("e", "1", 10, 210_003)
+            }
+            Room.seen(.Some(Strain { cores: 4, load: 9.0 }), 90_002)
             // Two turns go on in any case.
             assert Room.turn_may_start("a", false, 0) && Room.turn_may_start("b", false, 0) && !Room.turn_may_start("c", false, 0)
             // What the person asked for as well, but not without memory. Then it goes before the others.
