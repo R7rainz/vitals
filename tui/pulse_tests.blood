@@ -2,73 +2,66 @@ namespace vitals.tui
 
 fn beat(ink: Ink, took: u64) -> Beat { Beat { seq: 1, ink, took, state: .Ok } }
 
-fn bar_text(beats: Vec<Beat>, most: u64) -> str { join_text(bars_of(beats, most, 0)) }
-
-test "a bar is as high as its step was long" {
+test "a step stands the higher the longer it took" {
     assert [vitals.core.height_of(ms) for ms in [0u64, 100, 101, 300, 1000, 1001, 3000, 10_000, 30_000, 100_000, 100_001, 9_000_000]] == [0u64, 0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 7]
-    assert bar_text([beat(.Run, 50), beat(.Run, 200), beat(.Run, 200_000)], 40) == "▁▂█"
 }
 
-test "its colour is the kind of step, and red when it failed" {
-    let bars = bars_of([beat(.Read, 50), beat(.Read, 50), beat(.Change, 50), Beat { state: .Failed, ..beat(.Run, 50) }], 40, 0)
-    assert [b.ink for b in bars] == [Ink.Read, Ink.Change, Ink.Bad] && bars[0].text == "▁▁"
-}
-
-test "with more steps than bars neighbours share one: the longest gives the height, a failure the colour" {
-    let many: Vec<Beat> = [beat(.Read, 50) for _ in 0..100]
-    many[50].took = 200_000
-    many[51] = Beat { state: .Failed, ..beat(.Run, 50) }
-    let bars = bars_of(many, 40, 0)
-    let text = join_text(bars)
-    assert text.str_width() == 40 && text.contains("█")
-    // Both fall into the same bar.
-    assert bars.any({ b => b.ink == Ink.Bad && b.text == "█" }) && [b.clone() for b in bars if b.ink == Ink.Bad].len() == 1
-    for n in [0u64, 1, 39, 40, 41, 79, 81, 2000] { assert bar_text([beat(.Read, 1) for _ in 0..n], 40).str_width() == std.num.min<u64>(n, 40) }
-}
-
-test "a step that runs grows with the clock" {
-    let running: Vec<Beat> = [Beat { seq: 1, ink: .Run, from: 1000 }]
-    assert join_text(bars_of(running, 40, 1050)) == "▁" && join_text(bars_of(running, 40, 21_000)) == "▆"
-}
-
-test "the row says what the steps came to, and in a narrow place first what went wrong" {
+test "the row says what the steps came to in one sentence, and in a narrow place first what went wrong" {
     let item = Item { kind: .Pulse, ts: 1, took: 38_000, beats: [beat(.Read, 50), beat(.Change, 50)], tally: Tally { looked: 2, changed: 1, ran: 4, failed: 1 } }
     let wide = join_text(pulse_row(item, false, "", 0, 90).pieces)
-    assert wide.starts_with("▁▁   looked at 2 files   changed 1   ran 4 commands   1 failed   ") && wide.ends_with(" 38s") && wide.str_width() == 90
+    assert wide.starts_with("Read 2 files, changed 1, ran 4 commands, 1 failed   ") && wide.ends_with(" 38s") && wide.str_width() == 90
     assert join_text(words_of(Tally { changed: 1, ran: 1, searched: 1 })) == "searched oncechanged 1 fileran 1 command"
     let waits = Item { tally: Tally { no: 1, asks: .Some(Ink.Run), ..item.tally }, ..item.clone() }
-    assert join_text(pulse_row(waits, false, "", 0, 120).pieces).contains("ran 4 commands   you said no   1 failed   asks for 1 command   ")
+    assert join_text(pulse_row(waits, false, "", 0, 120).pieces).contains("ran 4 commands, you said no, 1 failed, asks for 1 command   ")
     assert join_text(words_of(Tally { no: 2, asks: .Some(Ink.Change) })) == "you said no 2 timesasks for 1 change"
+    assert join_text(pulse_row(Item { tally: Tally {}, ..item.clone() }, false, "", 0, 40).pieces).starts_with("Thought  ")
+    // What it used stands there once its steps are in sight.
+    let open = Item { why: "38.6k tokens", open: true, ..item.clone() }
+    assert join_text(pulse_row(open, false, "", 0, 90).pieces).ends_with("  38.6k tokens   38s") && !join_text(pulse_row(Item { open: false, ..open.clone() }, false, "", 0, 90).pieces).contains("tokens")
     for width in 1..120 {
-        for (x, last, least) in [(item.clone(), "1 failed", 20u64), (waits.clone(), "asks for 1 command", 34)] {
+        for (x, last, least) in [(item.clone(), "failed", 20u64), (waits.clone(), "for 1 command", 34)] {
             let text = join_text(pulse_row(x, false, "", 0, width).pieces)
-            assert text.str_width() <= std.num.max<u64>(width, 6)
+            assert text.str_width() <= width
             if width >= least { assert text.contains(last) && text.ends_with("38s") }
         }
     }
 }
 
-test "while it runs, what happens now stands beside the bars" {
+test "while it runs, what happens now comes first" {
     let item = Item { kind: .Pulse, ts: 1000, beats: [Beat { seq: 1, ink: .Run, from: 1000 }], tally: Tally { ran: 1 } }
     let row = pulse_row(item, true, "Runs all the tests so far", 13_000, 80)
     let text = join_text(row.pieces)
-    assert text.starts_with("▆   Runs all the tests so far ") && text.ends_with(" 12s") && row.mute
-    for width in 1..120 { assert join_text(pulse_row(item, true, "Runs all the tests so far", 13_000, width).pieces).str_width() <= std.num.max<u64>(width, 6) }
+    assert text.starts_with("Runs all the tests so far   Ran 1 command ") && text.ends_with(" 12s") && row.mute
+    for width in 1..120 { assert join_text(pulse_row(item, true, "Runs all the tests so far", 13_000, width).pieces).str_width() <= width }
 }
 
-test "a trace has the newest steps at the right of a flat line, one or two rows high" {
-    let (high, low) = trace("r0e7x3f7", 8, true, false, 0)
-    assert join_text(high) == "     █ █" && join_text(low) == "▁▁▁▁▂███"
-    assert [p.ink for p in low] == [Ink.Faint, Ink.Read, Ink.Change, Ink.Run, Ink.Bad]
-    // Too narrow for all of them: the oldest go. One row alone uses all eight heights.
-    let (_, one) = trace("r0e7x3f7", 2, false, false, 0)
-    assert join_text(one) == "▄█"
-    // The last one is green while the agent works, and grows while its step runs.
-    let (_, live) = trace("r0x.", 4, false, true, 5000)
-    assert join_text(live) == "▁▁▁▅" && live[live.len() - 1].ink == Ink.Live
-    // Nothing done yet, and text that is no list of steps.
-    assert join_text(trace("", 5, true, false, 0).1) == "▁▁▁▁▁" && join_text(trace("zzz", 3, true, false, 0).1).str_width() == 3
-    for n in [0u64, 1, 59, 60] { for wide in [1u64, 16, 60, 200] { assert join_text(trace(std.text.repeat("x4", n), wide, true, true, 0).0).str_width() == wide } }
+test "a heartbeat has one beat for each step, the newest at the right and the brightest" {
+    let row = heart("r0e7x3f7", 48, 12, 5, 0, true)
+    assert join_text(row) == "⠤⠤⠤⠤⠤⠴⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⢼⡧⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⢼⡧⠤⠤⠤⠤⠤"
+    let last = 0u8
+    for p in row {
+        assert p.ink is .Beat { n } && n >= last
+        if p.ink is .Beat { n } { last = n }
+    }
+    assert last == 255
+    // Too narrow for all of them: the oldest go. The step that runs grows with the clock whenever something is drawn.
+    assert join_text(heart("r0e7x3f7", 12, 12, 5, 0, true)) == "⠤⠤⠤⠤⠤⢼⡧⠤⠤⠤⠤⠤"
+    assert join_text(heart("x.", 6, 6, 0, 50, true)) != join_text(heart("x.", 6, 6, 0, 50_000, true))
+    // Without dots, and with nothing done yet, or text that is no list of steps.
+    assert join_text(heart("r0x7", 12, 6, 2, 0, false)) == "▁▁▁▁▁▁▁▁█▁▁▁"
+    assert join_text(heart("", 5, 12, 5, 0, true)) == "⠤⠤⠤⠤⠤" && join_text(heart("zzz", 12, 6, 1, 0, true)).str_width() == 12
+    for n in [0u64, 1, 59, 60] { for wide in [1u64, 16, 60, 200] { assert join_text(heart(std.text.repeat("x4", n), wide, 12, 5, 0, true)).str_width() == wide } }
+}
+
+test "the line under the message beats while the agent works, is flat while it rests, and has the colour of a question when it asks" {
+    for (state, moves, ink) in [("working", true, Ink.Beat { n: 255 }), ("idle", false, .Faint), ("needs_you", false, .Need), ("failed", false, .Faint)] {
+        let app = App { pane: .Story }
+        app.fit(80, 24, 10_000)
+        let _ = app.on_msg(online([vitals.core.Agent { beats: "r1e4x7", ..some_agent("a", state) }]))
+        app.go("a")
+        let row = app.heartbeat(60)
+        assert join_text(row).contains("⢼") == moves && row[row.len() - 1].ink == ink && join_text(row).str_width() == 60
+    }
 }
 
 /// A chat with a finished turn: a remark, two steps, the answer.
@@ -94,7 +87,7 @@ test "the work of a turn stands behind its pulse, the answer does not" {
     let _ = s.fill(worked())
     let p = pulse_in(s)
     let x = s.items[p]
-    assert p == 1 && !x.hidden && x.took == 10_000 && x.beats.len() == 2 && x.tally == Tally { looked: 1, ran: 1 }
+    assert p == s.items.len() - 1 && !x.hidden && x.took == 10_000 && x.beats.len() == 2 && x.tally == Tally { looked: 1, ran: 1 }
     assert [b.took for b in x.beats] == [1000, 4000] && [b.ink for b in x.beats] == [Ink.Read, Ink.Run]
     assert open_items(s).starts_with("Fix the price | The price is right now.") && !open_items(s).contains("I look")
     s.toggle(p)

@@ -1,9 +1,10 @@
 /// The order of the agent list: leads with their helpers under them, teams that ask or work on top. Pure.
 namespace vitals.tui
 
-/// One line of the list: which agent, and how deep under its lead.
+/// One line of the list: which agent, and how deep under its lead. `folded` counts the helpers a lead hides, and `asks` says that one of
+/// those needs the person.
 @derive(Copy, std.Eq, std.Show)
-pub struct Row { pub at: u64, pub depth: u64 }
+pub struct Row { pub at: u64, pub depth: u64, pub folded: u64 = 0, pub asks: bool = false }
 
 /// `rank` is 0 when somebody in it asks the person, 1 when somebody works, 2 when they only wait for a slot, 3 at rest.
 @derive(Copy)
@@ -11,6 +12,23 @@ priv struct Team { priv at: u64, priv rank: u64, priv updated: u64 }
 
 /// Deeper than this, helpers are still listed but no longer indented.
 const MAX_DEPTH: u64 = 6
+
+/// `rows` without everybody under an agent in `folded`.
+pub fn fold(agents: Vec<vitals.core.Agent>, rows: Vec<Row>, folded: Set<str>) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let under: Option<u64> = .None
+    for r in rows {
+        if under is .Some(depth) && r.depth > depth {
+            let lead = out.len() - 1
+            out[lead].folded += 1
+            if agents[r.at].state == "needs_you" { out[lead].asks = true }
+            continue
+        }
+        under = if folded.contains(agents[r.at].id) { .Some(r.depth) } else { .None }
+        out.push(r)
+    }
+    out
+}
 
 /// Every agent once. What needs the person comes first, then what works, then what waits for a slot, or a long queue
 /// would push the others off the screen. The newest is on top there, so rows stay put while they work. The rest follow by
@@ -59,7 +77,7 @@ priv fn compare(agents: Vec<vitals.core.Agent>, x: Team, y: Team) -> std.Orderin
 
 /// Adds `at` and everyone under it. Helpers are listed in the order they were started.
 priv fn collect(agents: Vec<vitals.core.Agent>, helpers: Map<u64, Vec<u64>>, at: u64, depth: u64, mut out: Vec<Row>) {
-    out.push(Row { at, depth: std.num.min<u64>(depth, MAX_DEPTH) })
+    out.push(Row { at, depth })
     if helpers.get_view(at) is .Some(under) {
         let mine = under.to_owned()
         mine.sort_by({ (x: u64, y: u64) -> std.Ordering => agents[x].created.cmp(agents[y].created) })

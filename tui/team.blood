@@ -1,7 +1,6 @@
-/// The team view: the helpers of the open chat at its right, as a score of all of them and under it the live work of one, the one in
-/// the light. Which helpers it has, where the light goes, what the keys do there, and how it looks. Their timelines are the `columns`
-/// of columns.blood, the first of which is the lead's own. Without room at the side the score stands above the message line, see
-/// helpers.blood.
+/// The team view: the helpers of the open chat while they work, one row each at the top of it. Or at its right, with the live work of one
+/// under them, the one in the light. Which helpers it has, where the light goes, what the keys do there, and how that column looks. Their
+/// timelines are the `columns` of columns.blood, the first of which is the lead's own. The rows are in helpers.blood.
 namespace vitals.tui
 
 /// The least width for a chat and its team, and the part of the team in percent.
@@ -13,9 +12,6 @@ const LIGHT_MS: u64 = 4000
 const DONE_MS: u64 = 5000
 /// Rows over the live work: its name, and a blank one.
 const VIEW_HEAD: u64 = 2
-/// Cells in the score for a sign and for a time.
-const SCORE_SIGN: u64 = 3
-const SCORE_TIME: u64 = 5
 
 pub struct TeamView {
     /// The chat whose helpers these are. Empty while no team shows.
@@ -23,8 +19,9 @@ pub struct TeamView {
     /// The helpers in the score, the oldest first, and how many had no room.
     pub rows: Vec<str> = []
     pub more: u64 = 0
-    /// Beside the chat, not above the message line.
+    /// Beside the chat, or at its top. Else above the message line.
     pub beside: bool = false
+    pub top: bool = false
     /// Who is in the light, since when, and whether the person put it there.
     pub shown: str = ""
     pub since: u64 = 0
@@ -80,9 +77,10 @@ priv fn App.renew_team(mut a: App, lead: u64, team: Vec<u64>) {
         a.focus = 0
     }
     a.team.beside = a.settings.team == "beside" && a.width - a.body_left() >= TEAM_FROM
+    a.team.top = !a.team.beside && a.settings.team != "rows"
     if !a.team.beside { a.team.large = false }
     a.move_light(team)
-    let most = if a.team.beside { std.num.max<u64>(a.height / 2, 4) - 1 } else { std.num.clamp<u64>(a.height / 8, 1, 5) }
+    let most = if a.team.beside { std.num.max<u64>(a.height / 2, 4) - 1 } else { if a.is_tall() { 5 } else { std.num.clamp<u64>(a.height / 8, 1, 3) } }
     let by_need = team.clone()
     // Without room for all, those stay that matter now, and of the rest the newest.
     by_need.sort_by({ (x: u64, y: u64) -> std.Ordering => if a.need_of(x) != a.need_of(y) { a.need_of(x).cmp(a.need_of(y)) } else { a.agents[y].created.cmp(a.agents[x].created) } })
@@ -165,13 +163,13 @@ fn App.check_team(mut a: App) {
 // Rows
 
 /// Rows of the score, with the one for those that have none.
-fn App.score_height(a: App) -> u64 { a.team.rows.len() + (if a.score_has_lead() { 1 } else { 0 }) + if a.team.more > 0 { 1 } else { 0 } }
+fn App.score_height(a: App) -> u64 { a.team.rows.len() + if a.team.more > 0 { 1 } else { 0 } }
 
-/// In a low window its place above the message line is worth more than the row of the lead.
-priv fn App.score_has_lead(a: App) -> bool { a.team.beside || a.is_tall() }
+/// Rows under the name of the chat when they stand there, with the blank one before them.
+fn App.team_head(a: App) -> u64 { if !a.has_team() || !a.team.top || !a.shows_chat() { 0 } else { a.score_height() + if a.is_tall() { 1 } else { 0 } } }
 
 /// Rows above everything in the column.
-priv fn App.team_air(a: App) -> u64 { if a.is_roomy() { 1 } else { 0 } }
+priv fn App.team_air(a: App) -> u64 { a.air_above() }
 
 /// Rows of the timeline in column `i`, 0 when it does not show.
 fn App.team_page(a: App, i: u64) -> u64 {
@@ -341,7 +339,7 @@ fn App.draw_team(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let width = a.team_width()
     for _ in 0..a.team_air() { a.line(mut v, t, width, false, []) }
     if !a.team.large {
-        a.draw_score(mut v, t, width)
+        a.draw_team_rows(mut v, t, width, a.margin_in(1))
         a.line(mut v, t, width, false, [])
     }
     let column = a.column_of(a.team.shown) ?? return
@@ -349,51 +347,17 @@ fn App.draw_team(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let at: u64 = 0
     for i in 0..a.team.rows.len() { if a.team.rows[i] == x.id { at = i + 1 } }
     let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-    let edge = std.text.repeat(" ", a.margin())
+    let margin = a.margin_in(1)
+    let edge = std.text.repeat(" ", margin)
     let name = ui.tokens.fit(clean(x.name, false), width / 2, .Right)
     // The question itself stands below.
-    let said = ui.tokens.fit(if x.state == "needs_you" { word } else if doing.is_empty() || x.state != "working" { "$word $doing" } else { doing }, std.u64.saturating_sub(width, name.str_width() + 2 * a.margin() + 3), .Right)
-    a.line(mut v, t, width, false, [Piece { text: "$edge$name   ", ink: a.voice_of(x) }, Piece { text: said, ink: if x.state == "needs_you" { .Ask } else if x.state == "failed" { .Bad } else { .Soft } }])
+    let said = ui.tokens.fit(if x.state == "needs_you" { word } else if doing.is_empty() || x.state != "working" { "$word $doing" } else { doing }, std.u64.saturating_sub(width, name.str_width() + 2 * margin + 3), .Right)
+    a.line(mut v, t, width, false, [Piece { text: "$edge$name   ", ink: .Strong }, Piece { text: said, ink: if x.state == "needs_you" { .Need } else if x.state == "failed" { .Bad } else { .Soft } }])
     v.on_click(Msg.Click { on: .Score { at } })
     a.line(mut v, t, width, false, [])
     let rows = wide(a.team_page(column))
     v.col(width: wide(width), height: rows, clip: true) { mut v => a.draw_items(mut v, t, if column == a.focus { a.reader } else { a.columns[column] }, width, column, a.team.large && a.pane is .Story) }
     if !a.team.large { v.on_click(Msg.Click { on: .Score { at } }) }
-}
-
-/// One row for each: how it is, its name, what it did when, and how long. Where it has the width of the window, what it does now too.
-fn App.draw_score(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
-    let ids = a.team.rows.clone()
-    if a.score_has_lead() { ids.insert(0, a.team.lead.clone()) ?? () }
-    let (start, names): (u64, u64) = (a.now, 0)
-    for id in ids {
-        let i = a.find(id) ?? continue
-        if id != a.team.lead { start = std.num.min<u64>(start, a.agents[i].created) }
-        names = std.num.max<u64>(names, clean(a.agents[i].name, false).str_width())
-    }
-    let margin = a.margin()
-    // A name gets what it needs, up to half the row. Above the message line the words need room too.
-    names = std.num.min<u64>(names, if a.team.beside { width / 2 - margin - SCORE_SIGN } else { width / 4 })
-    let room = std.u64.saturating_sub(width, 2 * margin + SCORE_SIGN + names + 2 + SCORE_TIME)
-    let bars = if a.team.beside || room < 44 { room } else { room / 2 }
-    let axis = axis_from(start, a.now, bars)
-    for n in 0..ids.len() {
-        let x = a.agents[a.find(ids[n]) ?? continue]
-        let i = a.column_of(x.id) ?? continue
-        let asks = x.state == "needs_you"
-        let (keys, light) = (a.is_lit() && x.id == a.cursor, a.team.beside && x.id == a.team.shown)
-        let parts: Vec<Piece> = [
-            Piece { text: pad(if keys { a.look.cursor.clone() } else { "" }, margin), ink: .Mark }
-            Piece { text: fill(a.sign_of(x), SCORE_SIGN), ink: if asks { .Ask } else { ink_of(state_of(x)) } }
-            Piece { text: "${pad(clean(x.name, false), names)}  ", ink: a.voice_of(x) }
-        ]
-        parts.append_move(score_of(if i == a.focus { a.reader.story } else { a.columns[i].story }, x, axis))
-        if bars < room { parts.push(Piece { text: "   ${pad(row_words(x, a.helpers_of(x.id), a.now), room - bars - 3)}", ink: if asks { .Ask } else if x.is_busy() { .Text } else { .Soft } }) }
-        parts.push(Piece { text: pad_left(brief(x, a.now), SCORE_TIME), ink: if asks { .Ask } else if x.state == "working" { .Live } else { .Soft } })
-        a.line_on(mut v, t, width, if keys || light { .Lit } else if asks { .Ask } else { .None }, parts)
-        v.on_click(Msg.Click { on: .Score { at: if a.score_has_lead() { n } else { n + 1 } } })
-    }
-    if a.team.more > 0 { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", margin + SCORE_SIGN)}+${a.team.more} more, Ctrl+G shows all", ink: .Soft }]) }
 }
 
 /// The start of its newest answer.

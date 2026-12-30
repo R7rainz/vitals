@@ -1,5 +1,5 @@
-/// The helpers of the open chat right above the message line: the score where it has no room beside the chat, and once all are done
-/// one row with what each came to. Only draws.
+/// The helpers of the open chat: one row for each while they work, wherever the person wants them, see team.blood, and once all are done one
+/// row above the message line with what each came to. Only draws.
 namespace vitals.tui
 
 /// Least cells for the result of one helper.
@@ -13,20 +13,20 @@ priv fn App.helpers_done(a: App) -> Vec<u64> {
 
 /// Rows above the message line.
 fn App.helper_rows(a: App) -> u64 {
-    let rows = if a.is_overview() || a.team.beside { 0 } else if a.has_team() { a.score_height() } else if a.helpers_done().is_empty() { 0 } else { 1 }
+    let rows = if a.is_overview() || a.team.beside || a.team.top { 0 } else if a.has_team() { a.score_height() } else if a.helpers_done().is_empty() { 0 } else { 1 }
     if rows > 0 && a.is_roomy() { rows + 1 } else { rows }
 }
 
 fn App.draw_helpers(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     if a.helper_rows() == 0 { return }
-    if a.has_team() { a.draw_score(mut v, t, width) } else { a.draw_results(mut v, t, width) }
+    if a.has_team() { a.draw_team_rows(mut v, t, width, a.margin()) } else { a.draw_results(mut v, t, width) }
     if a.is_roomy() { a.line(mut v, t, width, false, []) }
 }
 
 /// `✓ Page  It is ready   ✕ Tests  Failed`, each in the same share of the row.
 priv fn App.draw_results(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let all = a.helpers_done()
-    let room = width - a.before() - a.margin()
+    let room = width - 2 * a.margin()
     let shown = std.num.clamp<u64>(room / RESULT, 1, all.len())
     let each = room / shown
     let parts: Vec<Piece> = [Piece { text: a.edge() }]
@@ -38,9 +38,78 @@ priv fn App.draw_results(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64)
         let result = a.results.get_cloned(x.id) ?? ""
         let said = if result.is_empty() || x.state != "idle" { "$word $doing" } else { result }
         parts.push(Piece { text: "${a.sign_of(x)} ", ink: if x.state == "idle" { .Live } else { ink_of(state_of(x)) } })
-        parts.push(Piece { text: "$name  ", ink: a.voice_of(x) })
+        parts.push(Piece { text: "$name  ", ink: .Quiet })
         parts.push(Piece { text: "${pad(said, std.u64.saturating_sub(each, name.str_width() + more.str_width() + 7))}$more   ", ink: .Soft })
     }
     a.line(mut v, t, width, false, parts)
     v.on_click(Msg.Click { on: .Key { code: terminal.KEY_TAB } })
 }
+
+/// Cells for the progress of one: a dotted line, and `2 of 5`.
+const DOTTED: u64 = 8
+const NUMBER: u64 = 9
+/// The least and the most for a name with the blanks behind it, and the least worth having for what it does.
+const NAMED: u64 = 14
+const WORDS_LEAST: u64 = 12
+
+/// How far one is, by its own list of tasks: the part that is done in the colour of what is alive. Without a list its last beat, and never
+/// a share that somebody made up.
+fn progress(done: u64, all: u64, dots: bool) -> Vec<Piece> {
+    let full = if done >= all { DOTTED } else { (done * DOTTED + all / 2) / all }
+    [Piece { text: std.text.repeat(flat_cell(dots), full), ink: if done >= all { .Past } else { .Live } }, Piece { text: std.text.repeat(flat_cell(dots), DOTTED - full), ink: .Faint }]
+}
+
+/// One row for each helper: its name, how far it is, what it does now, and how long. What gives way where it is narrow: the dotted
+/// line, then what it does.
+fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, margin: u64) {
+    let ids = a.team.rows
+    let room = width - 2 * margin
+    let (names, listed): (u64, bool) = (0, false)
+    for id in ids {
+        let x = a.agents[a.find(id) ?? continue]
+        names = std.num.max<u64>(names, clean(x.name, false).str_width() + (if a.helpers_of(x.id).1 > 0 { 5 } else { 0 }) + 2)
+        if tasks_of(x).1 > 0 { listed = true }
+    }
+    names = std.num.min<u64>(std.num.max<u64>(names, NAMED), room / 3)
+    let number = if listed { NUMBER } else { 0 }
+    let line = if room >= names + DOTTED + 1 + number + WORDS_LEAST + 9 { DOTTED + 1 } else { 0 }
+    for n in 0..ids.len() {
+        let x = a.agents[a.find(ids[n]) ?? continue]
+        let keys = a.is_lit() && x.id == a.cursor
+        let (done, all) = tasks_of(x)
+        let over = x.is_finished() && a.helpers_of(x.id).0 == 0
+        let side = if over { Piece { text: "done", ink: .Soft } } else { a.side_of(x, false) }
+        let below = a.helpers_of(x.id).1
+        let more = if below > 0 { " +$below" } else { "" }
+        let name = ui.tokens.fit(clean(x.name, false), names - 2 - more.len(), .Right)
+        let sign = pad_left(if keys { a.look.cursor.clone() } else { "" }, std.num.max<u64>(margin, 2) - 1)
+        let parts: Vec<Piece> = [
+            Piece { text: "$sign${if margin > 1 { " " } else { "" }}", ink: .Mark }
+            Piece { text: name.clone(), ink: if keys { .Strong } else if over { .Soft } else if x.state == "needs_you" { .Need } else { .Called } }
+            Piece { text: pad(more, names - name.str_width()), ink: .Soft }
+        ]
+        if line > 0 {
+            parts.append_move(if all > 0 { progress(done, all, a.look.dots) } else { a.small_heart(x, DOTTED) })
+            parts.push(Piece { text: " " })
+        }
+        if listed { parts.push(Piece { text: pad(if all > 0 { "$done of $all" } else { "" }, NUMBER), ink: if over { .Soft } else { .Quiet } }) }
+        let left = std.u64.saturating_sub(room, names + line + number + side.text.str_width() + 1)
+        // Its answer says more than that it is finished.
+        let result = if !over { "" } else if a.column_of(x.id) is .Some(i) { if i == a.focus { a.reader.story.result() } else { a.columns[i].story.result() } } else { a.results.get_cloned(x.id) ?? "" }
+        parts.push(Piece { text: "${pad(if result.is_empty() { row_words(x, a.helpers_of(x.id), a.now) } else { result }, left)} ", ink: if x.state == "needs_you" { .Need } else if over { .Soft } else { .Quiet } })
+        parts.push(side)
+        a.line(mut v, t, width, false, parts)
+        v.on_click(Msg.Click { on: .Score { at: n + 1 } })
+    }
+    if a.team.more > 0 { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", margin)}${ui.tokens.fit(a.team_rest(), room, .Right)}", ink: .Soft }]) }
+}
+
+/// `+4 more, 2 done`.
+priv fn App.team_rest(a: App) -> str {
+    let done: u64 = 0
+    for k in a.team_of(a.find(a.team.lead) ?? return "") { if !a.team.rows.contains(a.agents[k].id) && a.agents[k].is_finished() { done += 1 } }
+    "+${a.team.more} more${if done > 0 { ", $done done" } else { "" }}"
+}
+
+/// How many tasks of its own list it has done, and how many are on it. No list is `(0, 0)`.
+fn tasks_of(x: vitals.core.Agent) -> (u64, u64) { (0, 0) }

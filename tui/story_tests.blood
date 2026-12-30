@@ -78,9 +78,9 @@ test "changed files and a check are one line that unfolds, and can be found" {
     let _ = s.fill([ev(1, "user", "Fix it"), changed, check])
     assert shown(s) == "Asked: Fix it | Note: 1 file changed | Warning: Not proved: `npm test` failed"
     assert s.fits(2, "login.ts") && s.fits(3, "tests failed")
-    let closed = lines_of(s.items[3], Name { text: "opus" }, Look {}, 60).len()
+    let closed = lines_of(s.items[3], "opus", Look {}, 60).len()
     s.toggle(3)
-    assert closed == 1 && lines_of(s.items[3], Name { text: "opus" }, Look {}, 60).len() == 2
+    assert closed == 1 && lines_of(s.items[3], "opus", Look {}, 60).len() == 2
 }
 
 fn call_of(seq: u64, tool: str, call: str, input: str) -> vitals.core.Event {
@@ -126,7 +126,7 @@ test "a question shows by itself, and the call that asked it only when it failed
         let _ = s.fill([ev(1, "user", "Go"), start.clone(), call_of(3, "mcp__vitals__ask_person", "", "{}"), ev(4, "need", "Which **one**?"), result_of(5, "mcp__vitals__ask_person", good)])
         assert shown(s) == if good { "Asked: Go | Question: Which **one**?" } else { "Asked: Go | Step:  | Question: Which **one**?" }
         let at = place_of(s, "Which **one**?")
-        assert text_of(lines_of(s.items[at], Name { text: "opus" }, Look {}, 60)) == "\n? Which one?" && s.items[at].state is .Running
+        assert text_of(lines_of(s.items[at], "opus", Look {}, 60)) == "\n? Which one?" && s.items[at].state is .Running
         let _ = s.fill([ev(6, "user", "This")])
         assert s.items[at].state is .Ok
     }
@@ -162,7 +162,7 @@ test "what came while no account was free is read with the next thing it is told
 
 fn looks(s: Story) -> str {
     let out: Vec<Line> = []
-    for i in s.items { out.append_move(lines_of(i, Name { text: "opus" }, Look {}, 60)) }
+    for i in s.items { out.append_move(lines_of(i, "opus", Look {}, 60)) }
     text_of(out)
 }
 
@@ -233,7 +233,7 @@ test "a question that waited for a yes says so when nothing was done" {
     for (events, those) in cases {
         let s = Story.new("a", 0)
         assert s.fill(events)
-        assert [i.seq for i in s.items if text_of(lines_of(i, Name {}, Look {}, 40)).contains("Nothing was changed")] == those
+        assert [i.seq for i in s.items if text_of(lines_of(i, "", Look {}, 40)).contains("Nothing was changed")] == those
     }
 }
 
@@ -253,7 +253,7 @@ priv fn steps_told(s: Story) -> str {
     let out: Vec<str> = []
     for i in s.items {
         if i.kind is .Pulse { out = ["${std.text.join([w.text.clone() for w in words_of(i.tally)], ", ")}${if i.beats.any({ b => b.state is .Failed }) { ", red" } else { "" }}"] }
-        if i.kind is .Step { out.push(std.text.join(join_text(lines_of(Item { shut: false, gap: false, took: 0, ..i.clone() }, Name {}, Look {}, 60)[0].pieces).split(" ").filter { w => !w.is_empty() }, " ")) }
+        if i.kind is .Step { out.push(std.text.join(join_text(lines_of(Item { shut: false, gap: false, took: 0, ..i.clone() }, "", Look {}, 60)[0].pieces).split(" ").filter { w => !w.is_empty() }, " ")) }
     }
     std.text.join(out, " | ")
 }
@@ -277,7 +277,7 @@ test "a step that waits for a yes did not run yet, and a no is no failure" {
     let no = vitals.core.Event { call: "c2", tool: "Bash", ok: false, why: vitals.core.REFUSED, detail: "${vitals.core.SAID_NO}. Do not", ..ev(9, "result", "") }
     let _ = s.fill([vitals.core.Event { call: "7", ok: false, ..ev(8, "answer", "no") }, no.clone()])
     assert steps_told(s) == "ran 1 command, you said no | RAN make | REFUSED rm x"
-    for i in s.items { if i.is_no() { assert !lines_of(Item { shut: false, took: 3000, ..i.clone() }, Name {}, Look {}, 60)[0].pieces.any({ p => p.ink is .Bad }) } }
+    for i in s.items { if i.is_no() { assert !lines_of(Item { shut: false, took: 3000, ..i.clone() }, "", Look {}, 60)[0].pieces.any({ p => p.ink is .Bad }) } }
     // What Claude Code holds back by itself, and what broke, did go wrong.
     let _ = s.fill([does(10, "c3", "ls"), vitals.core.Event { call: "c3", seq: 11, detail: "Too risky", ..no.clone() }])
     assert steps_told(s).ends_with("RAN make | REFUSED rm x | REFUSED ls") && steps_told(s).starts_with("ran 1 command, you said no, 1 failed, red | ")
@@ -286,7 +286,7 @@ test "a step that waits for a yes did not run yet, and a no is no failure" {
     assert steps_told(s).starts_with("ran 2 commands, ") && steps_told(s).ends_with("RAN one | ASKED two") && !steps_told(s).contains("asks for")
 }
 
-priv fn rows(s: Story) -> str { std.text.join([text_of(lines_of(Item { gap: false, ..i.clone() }, Name {}, Look {}, 60)) for i in s.items if i.kind is .Question | .Note], "\n") }
+priv fn rows(s: Story) -> str { std.text.join([text_of(lines_of(Item { gap: false, ..i.clone() }, "", Look {}, 60)) for i in s.items if i.kind is .Question | .Note], "\n") }
 
 test "an answered question is one row, with all of it behind that" {
     let s = Story.new("a", 0)

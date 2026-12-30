@@ -1,5 +1,5 @@
-/// The numbers at the top, each a widget: a tiny label over a bright number, or a few words where only one row is free. What a
-/// widget says, in which colour, and which of them the person wants. Where they stand is in monitor.blood.
+/// The numbers under the list of agents, each a widget: what it is and how much. What a widget says, in which colour, and which of them the
+/// person wants.
 namespace vitals.tui
 
 /// How old the numbers of the daemon may be while a widget shows them. A look at the computer costs it 46 ms.
@@ -10,24 +10,18 @@ const QUIET_NUMBERS_MS: u64 = 60_000
 const LIMIT_HIGH: f64 = 0.8
 const HIGH: f64 = 0.9
 
+/// Rows for them when the person picked none.
+const USUAL_ROWS: u64 = 2
+
 pub struct Widget {
     pub name: str
-    /// `TOKENS`, `38.6` and `k`.
+    /// `tokens`, `38.6k`, and what else there is to say.
     pub label: str
     pub value: str
-    pub unit: str = ""
-    /// The same in a single row: `38.6k tokens`.
+    pub more: str = ""
+    /// The same in a line of the top: `38.6k tokens`.
     pub words: str
-    pub ink: Ink = .Strong
-}
-
-fn Widget.width(w: Widget) -> u64 { std.num.max<u64>(w.label.str_width(), w.value.str_width() + w.unit.str_width()) }
-
-/// `38.6k` as the number and its unit.
-priv fn parted(text: str) -> (str, str) {
-    let at = text.len()
-    while at > 0 && std.text.is_ascii_alpha(text.byte(at - 1)) { at -= 1 }
-    (text[0..at].clone(), text[at..].clone())
+    pub ink: Ink = .Soft
 }
 
 priv fn App.count_of(a: App, state: str) -> u64 {
@@ -43,21 +37,19 @@ fn App.widgets_on(a: App) -> Vec<str> {
 }
 
 /// Whether one of them needs the numbers that only the daemon knows.
-fn App.widgets_need_numbers(a: App) -> bool { a.widgets_on().any({ w => w is "limits" | "spend" | "computer" | "vitals" | "load" }) }
+fn App.widgets_need_numbers(a: App) -> bool { (a.shows_list() || !a.settings.widgets.is_empty()) && a.widgets_on().any({ w => w is "limits" | "spend" | "computer" | "vitals" | "load" }) }
 
-priv fn count(name: str, label: str, words: str, n: u64, ink: Ink) -> Vec<Widget> {
-    if n == 0 { [] } else { [Widget { name: name.clone(), label: label.clone(), value: "$n", words: "$n $words", ink }] }
-}
+priv fn count(name: str, words: str, n: u64, ink: Ink) -> Vec<Widget> { if n == 0 { [] } else { [Widget { name: name.clone(), label: words.clone(), value: "$n", words: "$n $words", ink }] } }
 
 priv fn share(name: str, label: str, words: str, x: f64, high: f64) -> Widget {
     let n = (x * 100.0).round().to_u64()
-    Widget { name: name.clone(), label: label.clone(), value: "$n", unit: "%", words: "$words $n%", ink: if x >= high { .Bad } else { .Live } }
+    Widget { name: name.clone(), label: label.clone(), value: "$n%", words: "$words $n%", ink: if x >= high { .Bad } else { .Soft } }
 }
 
-priv fn memory(name: str, label: str, words: str, bytes: u64) -> Widget {
+priv fn memory(name: str, words: str, bytes: u64) -> Widget {
     let mb = bytes / 1_048_576
-    let (value, unit) = if mb < 1000 { ("$mb", " MB") } else { ("${mb / 1024}.${mb % 1024 * 10 / 1024}", " GB") }
-    Widget { name: name.clone(), label: label.clone(), value: value.clone(), unit: unit.clone(), words: "$words $value$unit", ink: .Text }
+    let value = if mb < 1000 { "$mb MB" } else { "${mb / 1024}.${mb % 1024 * 10 / 1024} GB" }
+    Widget { name: name.clone(), label: words.clone(), value: value.clone(), words: "$words $value" }
 }
 
 /// What the widget called `name` has to show now. Nothing when its number is unknown or says nothing.
@@ -66,32 +58,31 @@ fn App.widget(a: App, name: str) -> Vec<Widget> {
     match name {
         "asks" => {
             let n = a.count_of("needs_you")
-            count(name, if n == 1 { "ASKS YOU" } else { "ASK YOU" }, if n == 1 { "asks you" } else { "ask you" }, n, .Ask)
+            count(name, if n == 1 { "asks you" } else { "ask you" }, n, .Need)
         }
-        "working" => count(name, "WORKING", "working", a.count_of("working"), .Live)
-        "failed" => count(name, "FAILED", "failed", a.count_of("failed"), .Bad)
-        "cut_off" => count(name, "CUT OFF", "cut off", a.cut_count(), .Mark)
-        "queued" => count(name, "WAITING", "waiting", a.count_of("queued"), .Soft)
-        "agents" => count(name, "AGENTS", if a.agents.len() == 1 { "agent" } else { "agents" }, a.agents.len(), .Soft)
+        "working" => count(name, "working", a.count_of("working"), .Live)
+        "failed" => count(name, "failed", a.count_of("failed"), .Bad)
+        "cut_off" => count(name, "cut off", a.cut_count(), .Quiet)
+        "queued" => count(name, "waiting", a.count_of("queued"), .Soft)
+        "agents" => count(name, if a.agents.len() == 1 { "agent" } else { "agents" }, a.agents.len(), .Soft)
         // Of this chat, so without one there is nothing to say.
         "tokens" => {
             if !a.shows_chat() { return [] }
             let x = a.agents[a.find(a.reader.story.id) ?? return []]
             let n = std.u64.saturating_add(x.tokens_in, x.tokens_out)
             if n == 0 { return [] }
-            let (value, unit) = parted(short(n))
-            [Widget { name: name.clone(), label: "TOKENS", value, unit, words: "${short(n)} tokens", ink: .Text }]
+            [Widget { name: name.clone(), label: "tokens", value: short(n), words: "${short(n)} tokens" }]
         }
         "limits" => a.limit_widgets()
         "spend" => {
             let .Some(w) = a.numbers else { return [] }
             // Money that nobody is charged for never looks like a bill.
-            if w.spend.today.paid is .Some(p) { [Widget { name: name.clone(), label: "TODAY", value: dollars(p), words: "${dollars(p)} today", ink: .Text }] }
-            else if w.spend.today.worth is .Some(p) { [Widget { name: name.clone(), label: "TODAY, WORTH", value: "~${dollars(p)}", words: "worth ~${dollars(p)} today", ink: .Text }] } else { [] }
+            if w.spend.today.paid is .Some(p) { [Widget { name: name.clone(), label: "today", value: dollars(p), words: "${dollars(p)} today" }] }
+            else if w.spend.today.worth is .Some(p) { [Widget { name: name.clone(), label: "today, worth", value: "~${dollars(p)}", words: "worth ~${dollars(p)} today" }] } else { [] }
         }
-        "computer" => if machine is .Some(m) && m.cpu is .Some(x) { [share(name, "COMPUTER", "computer", x, HIGH)] } else { [] }
-        "vitals" => if machine is .Some(m) && m.vitals is .Some(x) { [memory(name, "VITALS", "Vitals", x.memory)] } else { [] }
-        "load" => if machine is .Some(m) && m.agents is .Some(x) { [memory(name, "AGENTS USE", "agents use", x.memory)] } else { [] }
+        "computer" => if machine is .Some(m) && m.cpu is .Some(x) { [share(name, "computer", "computer", x, HIGH)] } else { [] }
+        "vitals" => if machine is .Some(m) && m.vitals is .Some(x) { [memory(name, "Vitals", x.memory)] } else { [] }
+        "load" => if machine is .Some(m) && m.agents is .Some(x) { [memory(name, "agents use", x.memory)] } else { [] }
         _ => []
     }
 }
@@ -108,8 +99,8 @@ priv fn App.limit_widgets(a: App) -> Vec<Widget> {
         if l.scoped && l.models.is_empty() || !l.models.is_empty() && !l.models.any({ m => !m.is_empty() && model.contains(m) }) { continue }
         let (label, words) = if !l.models.is_empty() { (std.text.join(l.models, " "), std.text.join(l.models, " ")) } else { match l.name { "five_hour" => ("5h limit", "5h"), "seven_day" => ("week", "week"), _ => (l.name.replace("_", " "), l.name.replace("_", " ")) } }
         // Near its end it matters more when it is free again.
-        let until = if l.used >= LIMIT_HIGH && l.resets * 1000 > a.now { when(l.resets * 1000, a.now, a.zone) } else { "" }
-        out.push(share("limits", if until.is_empty() { std.text.ascii_upper_str(clean(label, false)) } else { "UNTIL $until" }, clean(words, false), l.used, LIMIT_HIGH))
+        let until = if l.used >= LIMIT_HIGH && l.resets * 1000 > a.now { "until ${when(l.resets * 1000, a.now, a.zone)}" } else { "" }
+        out.push(Widget { more: until, ..share("limits", clean(label, false), clean(words, false), l.used, LIMIT_HIGH) })
     }
     out
 }
@@ -120,7 +111,7 @@ fn App.offer_widgets(a: App, line: str, typed: str) -> Vec<Offer> {
     let rows: Vec<Offer> = []
     for (name, about) in vitals.config.widgets() {
         let says = std.text.join([w.words.clone() for w in a.widget(name)], "  ")
-        rows.push(Offer { group: "At the top", text: name.clone(), about: if says.is_empty() { about.clone() } else { "$says   $about" }, run: .Widget { name: name.clone() }, fill: "$line$name", now: on.contains(name) })
+        rows.push(Offer { group: "Under the agents", text: name.clone(), about: if says.is_empty() { about.clone() } else { "$says   $about" }, run: .Widget { name: name.clone() }, fill: "$line$name", now: on.contains(name) })
     }
     ranked(rows, typed, 0)
 }
@@ -140,17 +131,27 @@ fn App.switch_widget(mut a: App, name: str) {
     if a.set_setting("widgets", value) { a.settings.widgets = value.clone() }
 }
 
-/// The widgets that fit into `room` cells, with `gap` between two.
-fn App.top_widgets(a: App, room: u64, gap: u64, tall: bool) -> Vec<Widget> {
+/// Who asks, and what else the person picked, as far as it fits into `room` cells of the top. Where the list is, it says all that.
+fn App.top_widgets(a: App, room: u64) -> Vec<Widget> {
     let out: Vec<Widget> = []
+    if a.shows_list() || a.overview { return out }
     let used: u64 = 0
-    for name in a.widgets_on() {
-        for w in a.widget(name) {
-            let wide = (if tall { w.width() } else { w.words.str_width() }) + if out.is_empty() { 0 } else { gap }
-            if used + wide > room { return out }
-            used += wide
-            out.push(w.clone())
-        }
+    let picked = if a.settings.widgets.is_empty() { [] } else { [w.clone() for w in a.widgets_on() if w != "asks"] }
+    picked.push("asks")
+    for name in picked { for w in a.widget(name) { out.push(w.clone()); used += w.words.str_width() + APART } }
+    // Who asks stands at the edge and goes last.
+    while !out.is_empty() && used > room {
+        let w = out.remove(if out.len() > 1 { out.len() - 2 } else { 0 }) ?? break
+        used -= w.words.str_width() + APART
     }
+    out
+}
+
+/// What stands under the list, one row each. In a low window the agents need the room.
+fn App.list_foot(a: App) -> Vec<Widget> {
+    if !a.is_roomy() { return [] }
+    let out: Vec<Widget> = []
+    for name in a.widgets_on() { for w in a.widget(name) { out.push(w.clone()) } }
+    out.truncate(if a.settings.widgets.is_empty() { USUAL_ROWS } else { a.height / 4 })
     out
 }

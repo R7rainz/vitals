@@ -12,8 +12,7 @@ fn Item.is_work(i: Item) -> bool { i.kind is .Step | .Think | .Fold || i.aside }
 fn Story.start_pulse(mut s: Story, seq: u64, ts: u64) {
     s.looked = []
     s.edited = []
-    s.push(Item { kind: .Pulse, seq, ts, text: "Starting", open: s.work_open })
-    s.pulse = .Some(s.items.len() - 1)
+    s.pulse = .Some(s.push(Item { kind: .Pulse, seq, ts, text: "Starting", open: s.work_open }))
 }
 
 /// Adds a step to the pulse of its turn.
@@ -32,7 +31,7 @@ fn Story.add_thought(mut s: Story, e: vitals.core.Event) {
     // The event comes when the thought is done.
     let took = if s.heard > 0 { since(s.heard, e.ts) } else { 0 }
     s.add_beat(Beat { seq: e.seq, ink: .Soft, from: std.u64.saturating_sub(e.ts, took), took, state: .Ok }, "Thinking")
-    s.push(Item { kind: .Think, seq: e.seq, ts: e.ts, text: clean(e.text, true), state: .Ok, took })
+    let _ = s.push(Item { kind: .Think, seq: e.seq, ts: e.ts, text: clean(e.text, true), state: .Ok, took })
 }
 
 fn Story.count(mut s: Story, e: vitals.core.Event, name: str, on: str) {
@@ -95,8 +94,9 @@ fn Story.settle(mut s: Story) {
 fn Story.fold_remark(mut s: Story) {
     let p = s.pulse ?? return
     let worked = false
-    loop (i: u64 = s.items.len()) {
-        if i <= p + 1 || s.items[i - 1].aside || s.items[i - 1].kind is .Question { return }
+    let first = s.first_waiting()
+    loop (i: u64 = if s.tip() is .Some(t) { t + 1 } else { 0 }) {
+        if i <= first || s.items[i - 1].aside || s.items[i - 1].kind is .Question { return }
         if s.items[i - 1].kind is .Step | .Think { worked = true }
         if s.items[i - 1].kind is .Say && worked && is_remark(s.items[i - 1].text) {
             s.items[i - 1].aside = true
@@ -110,12 +110,16 @@ fn Story.fold_remark(mut s: Story) {
 /// One short paragraph.
 priv fn is_remark(text: str) -> bool { text.char_count() <= REMARK && !text.trim().contains("\n\n") }
 
-/// Shows or hides what stands behind the pulse in item `p`.
+/// Shows or hides the work of the turn whose pulse is item `p`. It stands before it.
 priv fn Story.fold_work(mut s: Story, p: u64) {
     s.touch(p)
-    for i in p + 1..s.items.len() {
-        if s.items[i].kind is .Asked | .Pulse { return }
-        if s.items[i].is_work() { s.items[i].shut = !s.items[p].open }
+    loop (i: u64 = p) {
+        if i == 0 || s.items[i - 1].kind is .Asked | .Pulse { return }
+        if s.items[i - 1].is_work() {
+            s.items[i - 1].shut = !s.items[p].open
+            s.touch(i - 1)
+        }
+        continue(i - 1)
     }
 }
 
@@ -170,7 +174,7 @@ pub fn Story.toggle(mut s: Story, at: u64) {
 pub fn Story.reveal(mut s: Story, at: u64) {
     if at < s.items.len() && s.items[at].shut {
         let p = at
-        while p > 0 && !(s.items[p].kind is .Pulse) { p -= 1 }
+        while p + 1 < s.items.len() && !(s.items[p].kind is .Pulse) { p += 1 }
         s.toggle(p)
     }
     if at >= s.items.len() || !s.items[at].hidden || s.items[at].file.is_empty() { return }

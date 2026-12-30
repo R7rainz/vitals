@@ -142,6 +142,11 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         if a.overview { a.start_reading() } else { a.open_overview() }
         return .Redraw
     }
+    // Like the key for the list, but also while a message is typed.
+    if mods & terminal.MOD_CTRL != 0 && code == 'l' {
+        a.flip_list()
+        return .Redraw
+    }
     if mods & terminal.MOD_CTRL != 0 && code == 'o' && a.accounts is .None && !a.is_overview() {
         a.toggle_work()
         return .Redraw
@@ -272,6 +277,8 @@ pub fn way_of(code: u32) -> Way {
 
 priv fn App.list_key(mut a: App, code: u32) {
     let page = std.num.max<u64>(a.list_rows(), 2).to_i64() - 1
+    // To the left a lead takes its helpers in, to the right it shows them again.
+    if (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT) && a.fold_team(code == terminal.KEY_LEFT) { return }
     match way_of(code) {
         .Up => a.move_cursor(-1)
         .Down => a.move_cursor(1)

@@ -37,21 +37,15 @@ test "a time is short: the minute today, the day before that, in the person's ow
     assert when(now + 11 * 3_600_000, now + 12 * 3_600_000, 330) == "00:22"
 }
 
-test "times stand before what was said, in a window that has room, and side by side they do not" {
+test "the time stands at the right of what the person said, in a window that has room, and side by side they do not" {
     let app = long_chat(4, 100)
     app.zone = 330
     let text = picture_of(mut app, 100, 40)
-    assert text.contains("  05:30   Question number 3") && text.contains("  05:30   Answer 3 about apples")
-    let small = long_chat(4, 70)
+    let mine = text.lines().find({ l => l.contains("Question number 3") }) ?? ""
+    assert mine.trim_start().starts_with("Question") && mine.trim_end().ends_with("   05:30") && !text.contains("05:30   Answer")
+    let small = long_chat(4, 56)
     small.zone = 330
-    assert !small.has_times() && !picture_of(mut small, 70, 30).contains("05:30")
-    // The minute of a pulse is when the work was done.
-    let s = Story.new("a", 0)
-    let _ = s.fill(worked())
-    app.reader.story = move s
-    assert app.time_before(app.reader, 1) == "05:30"
-    app.reader.story.items[1].took = 3_600_000
-    assert app.time_before(app.reader, 1) == "06:30"
+    assert !small.has_times() && !picture_of(mut small, 56, 30).contains("05:30")
 }
 
 test "the mouse on a time shows what came of the message, a click brings it to the top" {

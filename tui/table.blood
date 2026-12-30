@@ -1,5 +1,5 @@
 /// Tables of Markdown. A cell that is too long goes on inside its column, and where the window is too narrow for columns each row
-/// becomes a few lines of `name: value`. No lines are drawn: space and a ground on every second row keep the eye on the row.
+/// becomes a few lines of `name: value`. No lines are drawn, space does it.
 namespace vitals.tui
 
 /// The blanks between two columns, and where they are short of room.
@@ -163,9 +163,6 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
     for w in wants { sum += w }
     let gap = if sum + CELL_GAP * std.u64.saturating_sub(wants.len(), 1) <= room { CELL_GAP } else { SMALL_GAP }
     let .Some(widths) = shared(wants, room, gap) else { return t.draw_listed(width, indent, mut out) }
-    let broken = false
-    for c in 0..wants.len() { if widths[c] < wants[c] { broken = true } }
-    let striped = t.rows.len() > if broken { 2 } else { 3 }
     for r in 0..t.rows.len() {
         let cells: Vec<Vec<Line>> = []
         let tall: u64 = 1
@@ -175,10 +172,9 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
             tall = std.num.max<u64>(tall, lines.len())
             cells.push(lines)
         }
-        let lit = striped && r > 0 && r % 2 == 0
         for n in 0..tall {
             let pieces: Vec<Piece> = []
-            // Blanks wait until something follows them, so a row without a ground ends with its text.
+            // Blanks wait until something follows them, so a row ends with its text.
             let blank: u64 = 0
             for c in 0..widths.len() {
                 let here: Vec<Piece> = if n < cells[c].len() { [p.clone() for p in cells[c][n].pieces if !p.text.is_empty()] } else { [] }
@@ -192,8 +188,7 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
                 }
                 blank += spare - before + if c + 1 < widths.len() { gap } else { 0 }
             }
-            if lit && blank > 0 { pieces.push(Piece { text: std.text.repeat(" ", blank) }) }
-            out.push(Line { indent, pieces, ground: if lit { .Code } else { .None } })
+            out.push(Line { indent, pieces })
         }
     }
 }

@@ -5,6 +5,7 @@ priv fn used(name: str, share: f64, resets: u64) -> vitals.accounts.Window { vit
 /// The numbers as the daemon sends them, with `main` as the account of the open chat.
 fn numbered(paid: Option<u64>) -> App {
     let app = watched(200, 43)
+    app.list_open = true
     app.agents[0].account = "main"
     app.agents[0].model = "opus"
     let main = vitals.daemon.Limits { id: "main", label: "", kind: "claude", state: "ready", resets: 0, windows: [
@@ -19,23 +20,33 @@ fn numbered(paid: Option<u64>) -> App {
     app
 }
 
-priv fn says(a: App, name: str) -> Vec<str> { ["${w.label}|${w.value}${w.unit}" for w in a.widget(name)] }
+priv fn says(a: App, name: str) -> Vec<str> { ["${w.label}|${w.value}" for w in a.widget(name)] }
 
 test "limits are those of the chat's account and model, and one that is nearly used up says until when" {
     let app = numbered(.None)
-    assert says(app, "limits") == ["5H LIMIT|64%", "UNTIL ${when(90_000_000, app.now, app.zone)}|91%", "OPUS|20%"]
-    assert app.widget("limits")[1].ink == Ink.Bad && app.widget("limits")[0].ink == Ink.Live
+    assert says(app, "limits") == ["5h limit|64%", "week|91%", "opus|20%"]
+    assert app.widget("limits")[1].ink == Ink.Bad && app.widget("limits")[1].more == "until ${when(90_000_000, app.now, app.zone)}" && app.widget("limits")[0].ink == Ink.Soft
     // Without a chat, those of the account the next one gets.
     app.agents[0].account = ""
-    assert says(app, "limits") == ["5H LIMIT|11%"]
+    assert says(app, "limits") == ["5h limit|11%"]
 }
 
 test "money that nobody is charged for never looks like a bill, and what is unknown is left out" {
-    assert says(numbered(.None), "spend") == ["TODAY, WORTH|~$$4.20"] && says(numbered(.Some(1_000_000)), "spend") == ["TODAY|$$1.00"]
+    assert says(numbered(.None), "spend") == ["today, worth|~$$4.20"] && says(numbered(.Some(1_000_000)), "spend") == ["today|$$1.00"]
     let app = numbered(.None)
-    assert says(app, "computer") == ["COMPUTER|62%"] && says(app, "vitals") == ["VITALS|38 MB"] && says(app, "load") == ["AGENTS USE|1.5 GB"]
+    assert says(app, "computer") == ["computer|62%"] && says(app, "vitals") == ["Vitals|38 MB"] && says(app, "load") == ["agents use|1.5 GB"]
     app.numbers = .None
     for name in ["limits", "spend", "computer", "vitals", "load", "what"] { assert app.widget(name).is_empty() }
+}
+
+test "under the list stand two numbers by default, and with the list closed only what the person picked stands at the top" {
+    let app = numbered(.None)
+    let text = picture_of(mut app, 200, 43)
+    assert text.contains("5h limit  64%") && text.contains("week  91%  until ") && !text.contains("opus  20%")
+    app.list_open = false
+    assert !picture_of(mut app, 200, 43).contains("64%")
+    app.settings.widgets = "limits"
+    assert picture_of(mut app, 200, 43).lines()[2].contains("5h 64%")
 }
 
 test "/widgets switches numbers on and off, keeps the list open and the order" {
@@ -50,10 +61,10 @@ test "/widgets switches numbers on and off, keeps the list open and the order" {
     press(mut app, "limits")
     enter(mut app)
     assert app.calls.contains(Call.SetConfig { line: "vitals.widgets = \"asks limits tokens\"" }) && app.settings.widgets == "asks limits tokens"
-    assert app.box.input.text() == "/widgets limits" && picture_of(mut app, 200, 43).contains("5H LIMIT")
+    assert app.box.input.text() == "/widgets limits" && picture_of(mut app, 200, 43).contains("5h limit  64%")
     enter(mut app)
     for name in ["asks", "tokens"] { app.switch_widget(name) }
-    assert app.settings.widgets == "none" && app.widgets_on().is_empty() && !picture_of(mut app, 200, 43).contains("5H LIMIT")
+    assert app.settings.widgets == "none" && app.widgets_on().is_empty() && !picture_of(mut app, 200, 43).contains("5h limit")
     app.switch_widget("load")
     assert app.settings.widgets == "load"
 }

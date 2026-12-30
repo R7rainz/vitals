@@ -221,15 +221,28 @@ priv fn App.offer_settings(a: App, line: str, typed: str) -> Vec<Offer> {
     let (now, start, word) = (vitals.config.value_of(a.settings, name), "$line$name ", typed[end + 1..].trim())
     let rows: Vec<Offer> = []
     if is_picked(name, now) {
-        let words: Vec<str> = match name { "model" => a.model_names(), "effort" => EFFORTS.clone(), "mode" => vitals.core.MODES.clone(), "work" => ["closed", "open"], "team" => ["beside", "rows"], "panes" => ["off", "auto", "ask"], "updates" => ["tell", "off"], _ => ["true", "false"] }
+        let words: Vec<str> = match name { "model" => a.model_names(), "effort" => EFFORTS.clone(), "mode" => vitals.core.MODES.clone(), "work" => ["closed", "open"], "team" => ["top", "rows", "beside"], "theme.name" => [t.name.clone() for t in vitals.config.themes()], "panes" => ["off", "auto", "ask"], "updates" => ["tell", "off"], _ => ["true", "false"] }
         for w in words { rows.push(Offer { group: k.about.clone(), text: w.clone(), about: match w { "true" => "yes", "false" => "no", _ => "" }, run: .Line { text: "$start$w" }, fill: "$start$w", now: w == now }) }
     } else if !word.is_empty() { rows.push(Offer { group: k.about.clone(), text: word.clone(), about: if word == now { "as it is now" } else { "Enter saves it" }, run: .Line { text: "$start$word" }, fill: "$start$word", now: word == now }) }
     rows.push(Offer { group: k.about.clone(), text: USUAL.clone(), about: k.default.clone(), run: .Line { text: "$start$USUAL" }, fill: "$start$USUAL", now: now.is_empty() })
     if is_picked(name, now) { ranked(rows, word, 0) } else { rows }
 }
 
+/// The colours of the theme whose row is lit in that list, so the person sees each one before they take it.
+fn App.look_now(a: App) -> Look {
+    let line = if a.asked.is_empty() { a.box.input.text() } else { a.asked.clone() }
+    if !line.starts_with(THEMES) { return a.look.clone() }
+    let rows = a.offered()
+    let word = if rows.is_empty() { return a.look.clone() } else { rows[a.lit_offer(rows)].text.clone() }
+    let (l, _) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { name: if word == USUAL { "" } else { word }, ..a.settings.theme.clone() }, ..a.settings.clone() })
+    Look { ground: l.ground, text: l.text, strong: l.strong, soft: l.soft, mark: l.mark, live: l.live, need: l.need, bad: l.bad, selected: l.selected, ..a.look.clone() }
+}
+
+/// What a line begins with that picks a theme.
+const THEMES: str = "/settings theme.name "
+
 /// Whether a setting is one of a few words.
-priv fn is_picked(name: str, value: str) -> bool { value is "true" | "false" || name is "model" | "effort" | "mode" | "work" | "team" | "panes" | "updates" }
+priv fn is_picked(name: str, value: str) -> bool { value is "true" | "false" || name is "model" | "effort" | "mode" | "work" | "team" | "theme.name" | "panes" | "updates" }
 
 priv fn App.offer_messages(a: App, line: str, typed: str, changed: bool) -> Vec<Offer> {
     let s = a.reader.story

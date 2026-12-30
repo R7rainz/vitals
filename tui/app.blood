@@ -50,6 +50,8 @@ pub struct App {
     /// What the daemon can see of `shown`.
     pub shown_told: str = ""
     pub rows: Vec<Row> = []
+    /// Leads whose helpers the person put out of sight in the list.
+    pub folded: Set<str> = []
     /// Id of the agent the cursor is on.
     pub cursor: str = ""
     /// First row of the list on the screen.
@@ -439,7 +441,7 @@ priv fn App.forget(mut a: App, id: str) {
 /// The order after agents came, went or changed. The cursor stays on its agent, or near `before`, the row it was
 /// on. That has to be asked for before an agent goes, because `rows` points into `agents`.
 pub fn App.list_changed(mut a: App, before: u64) {
-    a.rows = arrange(a.agents)
+    a.rows = fold(a.agents, arrange(a.agents), a.folded)
     a.check_team()
     if a.rows.is_empty() && !a.fresh { return a.new_chat() }
     if !a.fresh && a.find(a.cursor) is .None {
