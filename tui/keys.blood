@@ -223,6 +223,7 @@ priv fn call_for(c: Confirm) -> Call {
     match c {
         .Stop { id } => .Stop { id: id.clone() }
         .Delete { id } => .Delete { id: id.clone() }
+        .Erase { id, name } => .Erase { id: id.clone(), name: name.clone() }
         .DeleteAccount { id } => .DeleteAccount { id: id.clone() }
         .DeleteAutomation { id, .. } => .DeleteAutomation { id: id.clone() }
         .Tmux { install } => .GoToTmux { install: install.clone() }
@@ -369,7 +370,7 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Field { at } => if a.form is .Some(f) && !f.sent {
             a.form = .Some(Form { at, ..f.clone() })
         }
-        .Choice { at } => if a.picker is .Some(p) && at < p.shown.len() {
+        .Choice { at } => if a.confirm is .Some(_) { a.confirm = .None } else if a.picker is .Some(p) && at < p.shown.len() {
             let next = p.clone()
             next.at = at
             a.take_choice(next)

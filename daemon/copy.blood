@@ -15,17 +15,32 @@ pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.
     let inside = git(a.dir, ["rev-parse", "--show-prefix"]) catch {
         CopyError { .. } => fail CopyError { message: "${a.dir} is not in a Git repository, so it cannot get its own copy" }
     }
-    let named = own_filters(a.dir)?
-    if !named.is_empty() && !vitals.core.trust_of(home, a.dir).on {
-        fail CopyError { message: "The Git settings inside this project can start programs for the files of a copy (${std.text.join([vitals.core.name_in_sight(f) for f in named.slice(0, std.num.min<u64>(named.len(), 3))], ", ")}), so there is no copy before you trust the project. `/trust` does that, then send your prompt again. A chat without its own copy works as it is" }
-    }
+    let no = filters_wait(home, a.dir)?
+    if !no.is_empty() { fail CopyError { message: no } }
     let root = "$home/worktrees"
     std.sys.Fs.make_dir_all(root) catch { e => fail CopyError { message: "The folder for copies cannot be made: $e" } }
     let branch = "vitals/${a.id}"
     let path = "$root/${a.id}"
-    let made = try git(a.dir, ["worktree", "add", "-b", branch.clone(), path.clone()])
-    if made is .Err(e) { take_over(a, path, branch) catch { CopyError { .. } => fail CopyError { message: e.message.clone() } } }
+    let made = try add_copy(home, a.dir, ["-b", branch.clone(), path.clone()])
+    if made is .Err(e) { take_over(home, a, path, branch) catch { CopyError { .. } => fail CopyError { message: e.message.clone() } } }
     (if inside.is_empty() { path } else { "$path/$inside" }, branch)
+}
+
+/// The only `git worktree add`. Git fills a copy there and may start what the project names for that, so no way to a copy can forget to
+/// ask first.
+priv fn add_copy(home: str, dir: str, how: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let no = filters_wait(home, dir)?
+    if !no.is_empty() { fail CopyError { message: no } }
+    let args: Vec<str> = ["worktree", "add"]
+    args.append_cloned(how)
+    let _ = git(dir, args)?
+}
+
+/// Why there is no copy before the person trusts the project. Empty when nothing stands in the way.
+priv fn filters_wait(home: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let named = own_filters(dir)?
+    if named.is_empty() || vitals.core.trust_of(home, dir).on { return "" }
+    "The Git settings inside this project can start programs for the files of a copy (${std.text.join([vitals.core.name_in_sight(f) for f in named.slice(0, std.num.min<u64>(named.len(), 3))], ", ")}), so there is no copy before you trust the project. `/trust` does that, then send your prompt again. A chat without its own copy works as it is"
 }
 
 /// Settings in the project, and not those of the person, that can start programs when Git fills a copy or compares its files.
@@ -59,15 +74,14 @@ priv fn starts_from_lfs(key: str) -> bool {
 /// Vitals can die after Git made the copy and before that was written down. Then the copy is there, but its agent does not
 /// know. Uses it as it is, because with a full disk the agent may have worked in it. Only what Git itself did not
 /// finish is made again.
-priv fn take_over(a: vitals.core.Agent, path: str, branch: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+priv fn take_over(home: str, a: vitals.core.Agent, path: str, branch: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let _ = git(a.dir, ["show-ref", "--verify", "refs/heads/$branch"])?
     let common = git(a.dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     // Git's own mark while it is still filling the folder.
     let unfinished = (std.sys.Fs.read_text("$common/worktrees/${a.id}/locked") ?? "").trim() == "initializing"
     if unfinished || !(std.sys.Fs.exists(path) ?? true) {
         std.sys.Fs.remove_tree(path) ?? ()
-        let _ = git(a.dir, ["worktree", "add", "--force", "--force", path.clone(), branch.clone()])?
-        return
+        return add_copy(home, a.dir, ["--force", "--force", path.clone(), branch.clone()])?
     }
     let its_common = git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     if its_common != common || git(path, ["symbolic-ref", "-q", "HEAD"])? != "refs/heads/$branch" {
@@ -91,6 +105,22 @@ pub fn drop_copy(home: str, a: vitals.core.Agent, in_use: bool) -> str needs { s
     if in_use || !left.is_empty() || hidden || !on_branch { return path }
     let _ = git(path, ["worktree", "remove", path.clone()]) ?? return path
     ""
+}
+
+/// Makes the copy of a chat that came back again, from the branch that was kept. Returns what the person has to know when that
+/// fails. Without force: the person may have the branch open somewhere else.
+fn copy_again(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sys.Process } {
+    let path = "$home/worktrees/${a.id}"
+    if a.branch.is_empty() || (std.sys.Fs.exists(path) ?? true) { return "" }
+    let why = if a.project.is_empty() { "Vitals did not keep where its project is" } else {
+        let no = filters_wait(home, a.project) ?? ""
+        if !no.is_empty() { return "You can read it, but it has no copy of its own now. $no." }
+        match (try add_copy(home, a.project, [path.clone(), a.branch.clone()])) {
+            .Ok(_) => return ""
+            .Err(e) => e.message.clone()
+        }
+    }
+    "Its own copy of the project could not be made again, so it cannot work here: $why. Start a new chat for more work. What it did is on the branch ${a.branch}, unless you deleted that."
 }
 
 priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { git_from("git", dir, args)? }

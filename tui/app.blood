@@ -13,6 +13,8 @@ pub enum Pane { List, Story }
 pub enum Confirm {
     Stop { id: str }
     Delete { id: str }
+    /// A deleted chat, for good.
+    Erase { id: str, name: str }
     DeleteAccount { id: str }
     DeleteAutomation { id: str, name: str }
     /// `install` are the words that would run, empty when tmux is there.
@@ -398,7 +400,7 @@ fn App.update(mut a: App, data: str) -> bool {
     a.put(new)
 }
 
-priv fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
+fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
     if a.find(new.id) is .Some(i) {
         if new.last_seq < a.agents[i].last_seq { return false }
         a.agents[i] = new.clone()
@@ -411,7 +413,6 @@ priv fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
 priv fn App.forget(mut a: App, id: str) {
     let before = a.row_at()
     if a.find(id) is .Some(i) { let _ = try a.agents.remove(i) }
-    a.set_draft(id, "")
     let _ = a.places.remove(id)
     a.list_changed(before)
 }
@@ -474,9 +475,12 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Delete { id } => {
             let kept = (std.json.decode<Deleted>(text) ?? Deleted {}).kept
             // The path comes first, so a small window does not cut it off.
-            a.say(if kept.is_empty() { "${a.name_of(id)} is deleted" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
+            a.say(if kept.is_empty() { "${a.name_of(id)} is deleted. /deleted brings it back" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
             a.forget(id)
         }
+        .Deleted => a.deleted_came(text)
+        .BringBack { .. } => a.is_back(text)
+        .Erase { id, name } => a.is_erased(id, name, text)
         .GoOn { id } => {
             a.say("${a.name_of(id)} goes on", false)
             if a.update(text) { a.list_changed(a.row_at()) }

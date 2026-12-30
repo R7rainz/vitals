@@ -134,6 +134,10 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Ro
         }
         publish(vitals.core.Event { kind: "copy", agent: agent.id.clone(), text: branch, detail: dir.clone() })
         agent.dir = dir
+    } else {
+        // It may have come back without its copy, for example before the person trusted the project.
+        let missing = copy_again(vitals.core.Hub.home(), agent)
+        if !missing.is_empty() { return tell(agent.id, "error", missing) }
     }
     let home = vitals.core.Hub.home()
     let root = project_root(agent.dir) ?? ""
