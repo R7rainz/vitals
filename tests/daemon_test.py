@@ -1213,13 +1213,21 @@ print(json.dumps({"type": "result", "is_error": False, "result": "Done"}))
 
     def two_logins(self):
         """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`
-        (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin."""
+        (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin, `who`
+        for the address that is logged in, `hangs` for no answer about that. It notes each question about it in `questions`."""
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
             f.write("""#!/usr/bin/env python3
-import json, os, sys, uuid
-d, args, prompt = os.environ["CLAUDE_CONFIG_DIR"], sys.argv[1:], sys.stdin.read()
+import json, os, sys, time, uuid
+d, args = os.environ["CLAUDE_CONFIG_DIR"], sys.argv[1:]
 has = lambda name: open(f"{d}/{name}").read() if os.path.exists(f"{d}/{name}") else ""
+if args == ["auth", "status"]:
+    with open(f"{d}/questions", "a") as f: f.write("x")
+    if has("hangs"): time.sleep(600)
+    who = has("who")
+    print(json.dumps({"loggedIn": True, "email": who, "orgId": "o1", "orgName": "Shop"} if who else {"loggedIn": False}))
+    sys.exit(0 if who else 1)
+prompt = sys.stdin.read()
 def out(**v): print(json.dumps(v), flush=True)
 def bad(**v): out(type="result", is_error=True, **v); sys.exit(1)
 old = args[args.index("--resume") + 1] if "--resume" in args else ""
@@ -1317,6 +1325,83 @@ out(type="result", is_error=False, result="Done")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Now the cart"})
         self.assertTrue(self.until(lambda: self.asked("work")[-1] == [first["session"], "Now the cart"]))
         self.assertEqual(self.wait(self.new("Something else"), "idle")["session_account"], "main")
+
+    def log_in(self, login, address):
+        """As `claude auth login` in another terminal does it, and with no address as `claude auth logout`."""
+        self.put(f"{login}/who", address)
+        self.put(f"{login}/.claude.json", json.dumps({"numStartups": 7, **({"oauthAccount": {"emailAddress": address, "organizationUuid": "o1"}} if address else {})}))
+
+    def questions(self, login):
+        return len(self.read(f"{self.home}/{login}/questions")) if os.path.exists(f"{self.home}/{login}/questions") else 0
+
+    def test_the_app_gets_the_address_of_each_login_and_nobody_else_does(self):
+        self.two_logins()
+        heard = []
+        stream = urllib.request.urlopen(urllib.request.Request(URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}))
+        threading.Thread(target=lambda: heard.extend(iter(stream.readline, b"")), daemon=True).start()
+        self.log_in("main", "one@example.com"), self.log_in("work", "two@example.com")
+        limits = lambda: self.call("GET", "/api/widgets")[1]["limits"]
+        who = lambda: [a.get("who") for a in limits()]
+        # A turn without an app asks nobody.
+        id = self.new("Plan the shop")
+        self.wait(id, "idle")
+        self.assertEqual(self.questions("main"), 0)
+        self.assertTrue(self.until(lambda: who() == ["one@example.com", "two@example.com"]), limits())
+        self.assertEqual([a["who"] for a in self.call("GET", "/api/accounts")[1]], ["one@example.com", "two@example.com"])
+        # Many agents and many looks are no reason to ask again and again.
+        before = self.questions("main")
+        for agent in [self.new(f"Paint room {n}") for n in range(12)]:
+            self.wait(agent, "idle")
+            limits()
+        self.assertEqual(self.questions("main"), before)
+
+        self.put("main/limit", f"middle {int(time.time()) + 90 * 86400}")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Build it"})
+        self.assertTrue(self.until(lambda: self.agent(id)["state"] == "idle" and self.agent(id)["turns"] == 2))
+        self.assertEqual((self.agent(id)["account"], limits()[0]["state"]), ("work", "limit"))
+        # Somebody else logs in outside Vitals. The used up limit was not theirs.
+        self.log_in("main", "three@example.com")
+        self.assertTrue(self.until(lambda: who() == ["three@example.com", "two@example.com"], 10), limits())
+        self.assertEqual((limits()[0]["state"], limits()[0]["windows"]), ("ready", []))
+        self.log_in("main", "")
+        self.assertTrue(self.until(lambda: who() == [None, "two@example.com"], 10), limits())
+        self.assertEqual(self.call("GET", "/api/accounts")[1][0]["state"], "login")
+        # Without that sign the list of accounts still finds out.
+        self.put("work/who", "four@example.com")
+        self.assertTrue(self.until(lambda: self.call("GET", "/api/accounts")[1][1].get("who") == "four@example.com", 15))
+
+        port = ("--port", str(PORT))
+        said = [b"".join(heard).decode(), json.dumps(self.call("GET", "/api/state")), *(self.vitals(*words)[1] for words in (("usage", *port), ("list", *port), ("accounts",)))]
+        said += [json.dumps(self.tool(id, name, {})) for name in ("list_agents", "change_setting")]
+        said += [json.dumps(self.call("GET", "/api/widgets", headers={"Authorization": "Bearer wrong"})), json.dumps(self.call("GET", "/api/search?q=example.com"))]
+        self.assertIn("event: accounts", said[0])
+        self.assertIn("LIMITS", said[2])
+        read = 0
+        for folder, _, files in os.walk(self.home):
+            for name in files:
+                if name not in ("who", ".claude.json"):
+                    with open(f"{folder}/{name}", errors="replace") as f:
+                        said.append(f.read())
+                    read += 1
+        self.assertGreater(read, 30)
+        for text in said:
+            self.assertNotIn("@example.com", text)
+
+    def test_a_claude_code_that_hangs_holds_up_nobody(self):
+        self.two_logins()
+        self.put("main/hangs", "yes"), self.log_in("main", "one@example.com")
+        began = time.time()
+        self.assertNotIn("who", self.call("GET", "/api/widgets")[1]["limits"][0])
+        self.assertTrue(self.until(lambda: self.questions("main")))
+        self.wait(self.new("Plan the shop"), "idle")
+        self.assertNotIn("who", self.call("GET", "/api/accounts")[1][0])
+        self.assertLess(time.time() - began, 15)
+        asks = running("fake-claude auth status", self.proc.pid)
+        self.assertTrue(asks)
+        began = time.time()
+        self.proc.terminate(), self.proc.wait(20)
+        self.assertLess(time.time() - began, 5)
+        self.assertEqual(alive(asks), [])
 
     def test_a_login_that_cannot_take_the_conversation_gets_a_summary(self):
         self.two_logins()

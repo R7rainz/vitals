@@ -40,6 +40,9 @@ pub struct AccountView {
     pub base_url: str
     pub model: str
     pub config_dir: str
+    /// The mail address of a Claude Code login. Empty when it is not known. Only the daemon knows it, see daemon/address.blood.
+    @std.Json(omit_empty: true)
+    pub who: str = ""
 }
 
 /// Every account in priority order. `now` is Unix seconds, here and below.
@@ -131,6 +134,11 @@ pub fn reorder(home: str, ids: Vec<str>) needs { std.sys.Fs } fails { Refused, s
         }
         save(home, next)?
     }?
+}
+
+/// Somebody else is logged in there now. What was known about the limits belongs to the one before.
+pub fn forget_health(home: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.with_lock("$home/accounts.lock", .Exclusive) { forget(home, id)? }?
 }
 
 priv fn forget(home: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {

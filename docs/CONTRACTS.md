@@ -256,12 +256,29 @@ The stream says `event: login` with `{id,state}`. The link and the code are only
 events, histories, logs or files. No tool of an agent leads here. But an agent with a shell runs as the same user and can read the key
 of the API, so a finished login is always announced to the person, whoever did it.
 
+### Whose login it is
+
+`who` in `GET /api/accounts` and in `limits` of `GET /api/widgets` is the mail address of a Claude Code login, as `claude auth status` tells it. The
+name of the organisation follows in brackets when another login has the same address. It is left out when nobody knows it: before the first answer,
+without a clear one, or when a key in the environment pays. It is what somebody else wrote, so clean it before you show it. An account that would be
+`ready` is `login` once Claude Code says that nobody is logged in there.
+
+- **When Claude Code is asked.** It is a program of its own (0.1 s, 100 MB for that moment), so both calls answer with what is known and ask afterwards, on
+  a thread for that alone. News comes on the stream as `event: accounts`, without the address. Asked is: at the first of these calls, after a login or a
+  change of the account, at `GET /api/accounts` when the last answer is older than 5 s, and at the start and end of turns, once a minute for all agents
+  together. While no app has asked for it, turns do not ask either.
+- **A login in another terminal** changes `oauthAccount` in the `.claude.json` of that config folder. `GET /api/widgets` looks at that file, and asks when
+  another address is in it. It is only a hint: what is shown is always what `claude auth status` says.
+- **Somebody else is logged in than before:** the limits known for that account are forgotten, and agents that waited for it go on.
+- **It is personal.** It is in the memory of the daemon and in these two answers, never in events, histories, files, logs, prompts or the tools of
+  agents. `vitals usage` leaves it out, because an agent can run that. An agent with a shell can still ask Claude Code itself.
+
 ## Widgets and usage
 
 `GET /api/widgets` answers at once with what is known. A field that nobody knows is left out, never 0. Ask at most every 5 s, and only
 while something on the screen needs it.
 
-- `limits`: `[{id,label,kind,state,resets,windows:[Window]}]`, every account in its order.
+- `limits`: `[{id,label,kind,state,resets,windows:[Window],who?}]`, every account in its order. `who` as in "Whose login it is".
 - `spend`: `{since,today:Sum,week:Sum,days:[{day,sum:Sum}],accounts:[Part],models:[Part],chats:[Part]}`. `days` has every day of the week, the
   oldest first, `day` such as `2026-12-30`. `Part` is `{id,name,today:Sum,week:Sum}`, most used first, 20 chats at most. `Sum` is `{tokens_in,tokens_out,tokens_cached,worth?,paid?}` with money in millionths of a dollar. `paid` is charged to
   an API key. `worth` is what a subscription would have cost as API use, and nobody is charged for it. Without either the engine
@@ -396,7 +413,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: accounts` only that `who` or `state` of an account may be another one, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,mode?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`, `mode` only without one: 403. 422 for a `kind` that does not exist, with the names of those that do |
@@ -429,7 +446,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |
 | `POST /api/deleted/{id}` | | the Agent, back with its history. What did not come back with it, such as a reminder, is a `note` in the chat. 404 when it is not there any more, 422 when it cannot be read. Open apps get `event: agent` |
 | `DELETE /api/deleted/{id}` | | deletes it for good. The same answer as `DELETE /api/agents/{id}`. Only for the person: no tool of an agent calls it |
-| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
+| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,who?,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
 | `GET /api/widgets` | | `{limits,spend,machine?}`, all that the widgets and the usage page show. See "Widgets and usage" |
 | `GET /api/updates` | | `{now,releases:[{version,date,text}],source,reached}`. `releases` are the versions after this one, the newest first, `text` as CHANGELOG.md has it, so clean it before you show it. `source` is the folder this Vitals was built in, or empty. `reached` tells whether the last look found a changelog. Answers at once with what is known, and looks again when that is a day old. News comes on the stream as `updates` |
 | `POST /api/updates` | `{}` | the same, and looks again now, because a person asks. Nothing here installs: the app and `vitals update` do that themselves, and both refuse when `VITALS_AGENT` is set, as it is in everything an agent starts. That prevents accidents, an agent could unset it |
