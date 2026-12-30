@@ -1,0 +1,13 @@
+namespace vitals.tui
+
+test "a bar is fine to half a cell, keeps its length and shows what is not nothing" {
+    assert join_text(bar(0.5, 10, .Live)) == "▄▄▄▄▄▁▁▁▁▁" && join_text(bar(0.55, 10, .Live)) == "▄▄▄▄▄▖▁▁▁▁" && join_text(bar(0.0, 4, .Live)) == "▁▁▁▁"
+    assert join_text(bar(0.0001, 4, .Live)) == "▖▁▁▁" && join_text(bar(7.0, 4, .Live)) == "▄▄▄▄" && bar(1.0, 4, .Bad)[0].ink == Ink.Bad
+}
+
+test "a chart has a column for each day, its number on top and its name below" {
+    let rows = [join_text(l.pieces) for l in chart([Column { n: 8, says: "8", name: "Mon" }, Column { n: 0, says: "0", name: "Tue" }, Column { n: 16, says: "too long", name: "Wed" }], 5, 2)]
+    assert rows == ["               ", " 8        ███  ", "███  ▁▁▁  ███  ", "Mon  Tue  Wed  "]
+    let huge = chart([Column { n: std.u64.MAX, says: "", name: "" }, Column { n: 1, says: "", name: "" }], 2, 3)
+    assert join_text(huge[3].pieces) == "█ ▁ " && huge[3].pieces[1].ink == Ink.Live && huge[3].pieces[0].ink == Ink.Past
+}

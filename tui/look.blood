@@ -18,6 +18,12 @@ pub enum Ink {
     Tag { of: Hue }, Proved, Wrong
     /// The cells of a picture. Its number is their colour, which the terminal reads.
     Shown { id: u32 }
+    /// What is over, in a chart.
+    Past
+    /// Words that are new or gone in a changed line.
+    New, Gone
+    /// In code: words of the language, and names of what is called or set.
+    Word, Called
 }
 
 /// The colour of a tag, by the kind of step.
@@ -69,6 +75,8 @@ pub struct Look {
     pub cursor: str = "›"
     /// The person wants to see the steps of every turn.
     pub work_open: bool = false
+    /// Only the number of lines is wanted, so what costs time and changes nothing about it is left out.
+    pub counting: bool = false
     /// The terminal draws pictures, and a cell is so many pixels wide and high.
     pub pictures: bool = false
     pub cell_wide: u64 = 8
@@ -180,10 +188,10 @@ pub fn Look.theme(l: Look, depth: std.sys.ColorDepth) -> tui.Theme {
 pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     if t.depth is .Mono {
         return match ink {
-            .Text | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } => tui.Style {}
+            .Text | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } | .Past | .Word | .Called => tui.Style {}
             .Soft | .Faint => tui.Style { dim: true }
             .Strong | .Bad | .Mark | .You | .Ask | .Code | .Voice { .. } => tui.Style { bold: true }
-            .Link => tui.Style { underline: true }
+            .Link | .New | .Gone => tui.Style { underline: true }
             .Need | .Proved | .Wrong => tui.Style { reverse: true, bold: true }
             .Tag { .. } => tui.Style { bold: true }
             .Hit => tui.Style { underline: true, bold: true }
@@ -200,12 +208,15 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
         .Mark => tui.Style { foreground: l.mark, bold: true }
         .Hit => tui.Style { foreground: l.hit, bold: true }
         .You => tui.Style { foreground: l.strong, bold: true }
-        .Read | .Search => tui.Style { foreground: l.mark }
+        .Read | .Search | .Called => tui.Style { foreground: l.mark }
         .Ask => tui.Style { foreground: l.need, bold: true }
         .Code | .Team => tui.Style { foreground: l.hit }
         .Link => tui.Style { foreground: l.mark, underline: true }
         .Change => tui.Style { foreground: l.live }
-        .Run => tui.Style { foreground: l.ran }
+        .Run | .Word => tui.Style { foreground: l.ran }
+        .Past => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, 120) }
+        .New => tui.Style { foreground: l.strong, background: ui.tokens.PackedColor.tint(l.ground, l.live, WORDS) }
+        .Gone => tui.Style { foreground: l.strong, background: ui.tokens.PackedColor.tint(l.ground, l.bad, WORDS) }
         .Voice { n } => tui.Style { foreground: ui.tokens.PackedColor.hex(VOICES[if n == 0 { 0 } else { (n - 1) % (VOICES.len() - 1) + 1 }]), bold: true }
         .Need => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.need, bold: true }
         .Proved => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.live, bold: true }
@@ -219,6 +230,8 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
 
 /// How much of its colour the ground of a tag has, of 255.
 const FAINT: u8 = 44
+/// The same for the words that changed in a line.
+const WORDS: u8 = 105
 
 /// The colour behind a row.
 /// `style` for text that is selected.
