@@ -82,12 +82,16 @@ fn App.row_of_other(a: App, c: vitals.elsewhere.Chat) -> ChatRow {
     let title = clean(c.title, false)
     // Two that are called the same differ by what was written last.
     if (a.abroad.titles.get_cloned(c.title) ?? 0) > 1 { title = "${ui.tokens.fit(title, std.num.min<u64>(title.str_width(), TWIN), .Right)}: ${clean(c.asked, false)}" }
+    if c.omitted > 0 { title = "$title (newest part)" }
     let words = if c.helper { "a helper in $source ${c.name}".trim().clone() } else if c.name.is_empty() { "" } else { "${clean(c.name, false)} in $source" }
     if !c.also.is_empty() { words = "$words, also called ${clean(c.also, false)}" }
+    if c.omitted > 0 { words = "$words, ${vitals.elsewhere.grouped(c.omitted)} older messages are ${if c.original { "only in the one from Claude" } else { "missing" }}" }
+    // The last words can stand far before the end, where the list does not look at first.
+    let facts = a.abroad.facts.get_cloned(key) ?? vitals.daemon.Facts { of: "" }
     ChatRow {
-        messages: if a.abroad.facts.get_cloned(key) is .Some(f) { f.messages } else { 0 }
+        messages: facts.messages
         key, title, words, from: if c.helper { "helper" } else if c.source == vitals.elsewhere.CLAUDE { "Claude" } else { source.clone() }, helper: c.helper, branch: clean(c.branch, false), dir: short_dir(c.dir, a.user_home), model: model_name(c.model)
-        used: c.when, bytes: c.bytes, group: if c.dir == a.here { .Here } else { .Elsewhere }, asked: clean(c.asked, false), answer: clean(c.answer, false),
+        used: c.when, bytes: c.bytes, group: if c.dir == a.here { .Here } else { .Elsewhere }, asked: clean(if facts.asked.is_empty() { c.asked } else { facts.asked }, false), answer: clean(c.answer, false),
     }
 }
 

@@ -1,0 +1,64 @@
+/// What the person took back in Claude Code, by going back to an earlier message or by writing one anew. Nothing says so in the file. But each
+/// line names the one before it, so then two messages of the person stand behind the same line, and only one of them leads to the end.
+namespace vitals.elsewhere
+
+const PERSON: u8 = 1
+const OTHERS: u8 = 2
+
+/// The lines of a chat in their order: which one it is, which one it names as the one before, and who speaks in it, 0 for nobody.
+struct Way { ids: Vec<u64> = [], before: Vec<u64> = [], voices: Vec<u8> = [] }
+
+fn Way.add(mut w: Way, id: str, before: str, voice: u8) {
+    w.ids.push(number_of(id))
+    w.before.push(number_of(before))
+    w.voices.push(voice)
+}
+
+/// 64 bits of an id of Claude Code. The ids of a long chat would take many MB as text. 0 for none.
+fn number_of(id: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..std.num.min<u64>(id.len(), 18) {
+        let b = id.byte(i)
+        if b == '-' { continue }
+        n = (n << 4) | (if b >= 'a' { b - 'a' + 10 } else { b & 15 }).to_u64() & 15
+    }
+    n
+}
+
+/// The last line before `i` with this id. They stand close together.
+priv fn Way.find_before(w: Way, i: u64, id: u64) -> Option<u64> {
+    let at = i
+    while at > 0 {
+        at -= 1
+        if w.ids[at] == id { return .Some(at) }
+    }
+    .None
+}
+
+/// The lines that count no more. Only what is certain: steps that ran at once and news of programs lie beside the way too.
+fn Way.taken_back(w: Way) -> Set<u64> {
+    let n = w.ids.len()
+    // Who spoke next on the way to the end, for each line on it.
+    let next: Vec<Option<u8>> = [.None for _ in 0..n]
+    let (i, voice, first): (u64, u8, u8) = (n, 0, 0)
+    while i > 0 {
+        let at = i - 1
+        next[at] = .Some(voice)
+        if w.voices[at] != 0 { voice = w.voices[at] }
+        if w.before[at] == 0 { first = voice; break }
+        // When the line is not there, Claude Code made room here. What stands before that was not taken back.
+        i = if w.find_before(at, w.before[at]) is .Some(x) { x + 1 } else { at }
+    }
+    let out: Set<u64> = Set.new()
+    // Beside the way: 1 where the person may have gone back, and 2 from their message on.
+    let beside: Vec<u8> = [0 for _ in 0..n]
+    for i in 0..n {
+        if next[i] is .Some(_) { continue }
+        let from: u8 = if w.before[i] == 0 { if first == PERSON { 1 } else { 0 } }
+            else if w.find_before(i, w.before[i]) is .Some(x) { if next[x] is .Some(v) { if v == PERSON { 1 } else { 0 } } else { beside[x] } }
+            else if i > 0 { beside[i - 1] } else { 0 }
+        beside[i] = if from == 1 && w.voices[i] != 0 { if w.voices[i] == PERSON { 2 } else { 0 } } else { from }
+        if beside[i] == 2 { let _ = out.insert(w.ids[i]) }
+    }
+    out
+}

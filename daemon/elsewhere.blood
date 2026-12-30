@@ -16,9 +16,10 @@ pub struct Page { pub chats: Vec<vitals.elsewhere.Chat> = [], pub next: u64 = 0 
 @derive(std.Json)
 pub struct Wanted { pub source: str, pub id: str }
 
-/// `of` is the chat as `key_of` names it. `id` is the one here, empty while it is on its way, and `problem` says why there is none.
+/// `of` is the chat as `key_of` names it. `id` is the one here, empty while it is on its way, and `problem` says why there is none. `changed` is
+/// whether the original did since it came here.
 @derive(std.Json)
-pub struct Taken { pub of: str, pub id: str = "", pub problem: str = "" }
+pub struct Taken { pub of: str, pub id: str = "", pub problem: str = "", pub changed: bool = false }
 
 /// What only reading all of a chat tells. `of` is the id of one of ours, or a `key_of`. `when` and `bytes` are those it had then.
 @derive(std.Json, std.Eq, std.Show)
@@ -149,6 +150,7 @@ priv fn bring_over(places: vitals.elsewhere.Places, key: str) -> str needs { vit
         chat.dir.clone()
     }
     if vitals.core.now_ms() < f.when + LATELY_MS { more.push("It was at work in $from a moment ago, and what happens there from now on does not come here") }
+    if vitals.elsewhere.original_of(places, f) is .Some(_) { more.push("All of it is in the list as the chat from Claude Code") }
     let id = vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }
     let owner = owner_of(places, f)
     let made = vitals.core.Agent {
@@ -183,7 +185,8 @@ priv fn count_messages(places: vitals.elsewhere.Places, key: str) -> Option<Fact
     let file = file_at(places, key) ?? return .None
     f.when = file.when
     f.bytes = file.bytes
-    let _ = vitals.elsewhere.read_chat(file, { all =>
+    let _ = vitals.elsewhere.read_chat(file, { anew, all =>
+        if anew { f.messages = 0 }
         for e in all {
             if !vitals.elsewhere.is_message(e) { continue }
             f.messages += 1
@@ -227,7 +230,7 @@ fn elsewhere(route: u32, req: http.Request, places: vitals.elsewhere.Places) -> 
                 let key = key_of(ask.source, ask.id)
                 if taken_already(key) is .Some(a) {
                     let _ = opened(a, "you")?
-                    return http.Response.json(200, Taken { of: key, id: a.id.clone() })
+                    return http.Response.json(200, Taken { of: key, id: a.id.clone(), changed: file_at(places, key) is .Some(f) && f.when > a.created })
                 }
                 if file_at(places, key) is .None { fail No { status: 404, message: "This chat is not there any more" } }
                 Others.bring(key)
@@ -250,7 +253,7 @@ priv fn page_of(places: vitals.elsewhere.Places, from: u64) -> Page needs { vita
     let out = Page { next: if end < files.len() { end } else { 0 } }
     for i in std.num.min<u64>(from, end)..end {
         if here.contains(key_of(files[i].source, files[i].id)) { continue }
-        if vitals.elsewhere.look_at(files[i]) is .Some(c) { out.chats.push(vitals.elsewhere.Chat { dir: real_folder(c.dir) ?? c.dir.clone(), ..c.clone() }) }
+        if vitals.elsewhere.look_at(files[i]) is .Some(c) { out.chats.push(vitals.elsewhere.Chat { dir: real_folder(c.dir) ?? c.dir.clone(), original: vitals.elsewhere.original_of(places, files[i]) is .Some(_), ..c.clone() }) }
     }
     out
 }

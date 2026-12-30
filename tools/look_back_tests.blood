@@ -14,13 +14,14 @@ test "the agent finds what was said long ago in its own chat, and reads on aroun
         let lines = ""
         lines.push("${vitals.core.Event { seq: 1, agent: "a1", kind: "result", tool: "mcp__vitals__look_back", ok: true, detail: "Why does the Till round up?" }.to_line()}\n")
         for n in 1u64..201 {
-            let e = if n % 2 == 1 { vitals.core.Event { seq: n, agent: "a1", kind: "user", text: if n == 21 { "Why does the Till round up?" } else { "Question $n" } } } else { vitals.core.Event { seq: n, agent: "a1", kind: "say", text: "Answer $n ${std.text.repeat("x", 2_000)}" } }
+            let e = if n % 2 == 1 { vitals.core.Event { seq: n, agent: "a1", kind: "user", why: if n == 23 { vitals.core.UNSURE.clone() } else if n == 25 { vitals.core.THROUGH.clone() } else if n == 27 { "a2" } else { "you" }, text: if n == 21 { "Why does the Till round up?" } else { "Question $n" } } } else { vitals.core.Event { seq: n, agent: "a1", kind: "say", text: "Answer $n ${std.text.repeat("x", 2_000)}" } }
             lines.push("${e.to_line()}\n")
         }
         std.sys.Fs.write("$dir/events.jsonl", std.bytes.of_str(lines))?
         std.sys.Fs.write(vitals.core.before_file(home, "a1"), std.bytes.of_str("It began in jcode"))?
         assert began_elsewhere(home, "a1")
         assert looked(caller, "{\"words\":\"round till\"}").text == "$RECORD\n\n21. The person wrote:\n| Why does the Till round up?"
+        for (n, by) in [(23u64, "A program, another agent or the person wrote, it is not certain who"), (25, "The person or a program wrote"), (27, "Another agent or a program wrote")] { assert looked(caller, "{\"words\":\"Question $n\"}").text.contains("$n. $by:\n") }
         let near = looked(caller, "{\"around\":21}").text
         assert near.contains("\n\n13. The person wrote:") && !near.contains("\n\n12. ") && near.contains("\n\n22. You answered:\n| Answer 22") && near.contains("\n\n29. ") && !near.contains("\n\n30. ")
         // The place itself comes whole.

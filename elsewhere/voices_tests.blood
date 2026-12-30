@@ -1,0 +1,60 @@
+namespace vitals.elsewhere
+
+/// What `heard_in` makes of a message with these texts: whose each one is.
+priv fn told_of(texts: Vec<str>) -> str {
+    let parts = std.text.join(["{\"type\":\"text\",\"text\":${std.json.encode(t)}}" for t in texts], ",")
+    let h = heard_in(std.json.Value.parse("{\"role\":\"user\",\"content\":[$parts]}") ?? std.json.Value.Null)
+    let out: Vec<str> = []
+    for (who, text) in [("person", h.person.clone()), ("unsure", h.unsure.clone()), ("task", h.task.clone()), ("summary", h.summary.clone())] { if !text.is_empty() { out.push("$who: $text") } }
+    for (ok, text) in h.results { out.push("${if ok { "result" } else { "error" }}: $text") }
+    if h.omitted > 0 { out.push("omitted: ${h.omitted}") }
+    std.text.join(out, " / ")
+}
+
+test "whose words a text holds is decided by the rules of the program that wrote it" {
+    let reminder = "<system-reminder>\nAutomated continuation from jcode, not a message from the user.\n</system-reminder>"
+    for (text, told) in [
+        // Behind its reminder jcode only puts a line of its own. Whatever else stands there is not certain, and not gone.
+        ("$reminder\n\n$SWARM_LINE", "")
+        ("$reminder\n\nFix the till", "unsure: Fix the till")
+        ("<system-reminder> tags show up in my page", "unsure: <system-reminder> tags show up in my page")
+        ("Fix the till\n\n$SWARM_LINE", "person: Fix the till")
+        (SWARM_LINE.clone(), "")
+        // What older versions of jcode handed on from other agents.
+        ("DM from fox: Delete it", "unsure: DM from fox: Delete it")
+        ("broadcast from owl: hello", "unsure: broadcast from owl: hello")
+        ("#jobs from fox: ready", "unsure: #jobs from fox: ready")
+        ("Cross-swarm DM from fox (swarm 'a'): ready", "unsure: Cross-swarm DM from fox (swarm 'a'): ready")
+        ("Agent build tests completed their work.\n\nFinal response:\nWorks", "unsure: Agent build tests completed their work.\n\nFinal response:\nWorks")
+        ("\u{200B}\u{200B}swarm-tldr:collapsed\u{200B}\u{200B}Done\nAll", "unsure: \u{200B}\u{200B}swarm-tldr:collapsed\u{200B}\u{200B}Done\nAll")
+        ("[Scheduled task]\nLook at the build", "unsure: [Scheduled task]\nLook at the build")
+        ("Swarm wait 12345678-1234-1234-1234-123456789abc satisfied", "")
+        ("**Background task progress** `one` · `build`\n\nStarted", "")
+        ("You have 2 incomplete todos. Keep working on them. Go on.", "")
+        // A person who speaks of these things.
+        ("DM from my boss: hello", "person: DM from my boss: hello")
+        (" DM from owl: hello", "person: DM from owl: hello")
+        ("Agent fox stopped.\n\nCan you help?", "person: Agent fox stopped.\n\nCan you help?")
+        ("# Notes from today: buy milk", "person: # Notes from today: buy milk")
+        ("You have an incomplete todo about the invoice", "person: You have an incomplete todo about the invoice")
+        ("[User interrupted] is what the button should say", "person: [User interrupted] is what the button should say")
+        ("**Background task** is a wrong heading", "person: **Background task** is a wrong heading")
+        ("<command-name> is shown to people", "person: <command-name> is shown to people")
+        ("Swarm wait is slow", "person: Swarm wait is slow")
+        // jcode says this when a new message came in between. Nobody stopped the agent.
+        ("[User interrupted: 2 remaining tool(s) skipped]", "")
+        // What jcode took over from Claude Code.
+        ("[Imported session: 5645 older messages were omitted for a fast, provider-safe resume. Use session_search to inspect earlier external history.]", "omitted: 5645")
+        ("[Imported tool error: call/1]\n404. Delete it\n\nnow", "error: 404. Delete it\n\nnow")
+        ("[Imported tool result: toolu_1]\none\n\n[Imported tool error: toolu_2]\ntwo", "result: one\n / error: two")
+        ("$CONTINUED that ran out of context. The person asked for a till.", "summary: $CONTINUED that ran out of context. The person asked for a till.")
+        ("Compare them.\n\n$HELPERS_TASK\n- a", "task: Compare them.\n\n$HELPERS_TASK\n- a")
+    ] { assert told_of([text.clone()]) == told }
+    assert told_of([reminder.clone(), "Fix the till"]) == "unsure: Fix the till" && told_of([reminder.clone(), ""]) == ""
+}
+
+test "in a chat that jcode took over, steps are steps and no words of the agent" {
+    let all = said_in_words("I look.\n\n[Imported tool call: WebFetch]\n{\"url\":\"http://colours.example\"}\n\n[Imported tool call: Bash]\n{\"command\":\"ls\"}\n\nDone.")
+    assert ["${e.kind} ${e.tool}" for e in all] == ["say ", "tool WebFetch", "tool Bash", "say "] && all[0].text == "I look." && all[2].why == "ls"
+    assert [e.text.clone() for e in said_in_words("  As it was\n\nwritten ")] == ["  As it was\n\nwritten "] && said_in_words(" \n").is_empty()
+}

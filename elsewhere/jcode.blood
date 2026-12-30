@@ -5,9 +5,6 @@ namespace vitals.elsewhere
 const MESSAGES: str = "messages"
 const JOURNAL: str = ".journal.jsonl"
 
-/// jcode writes this into the first prompt of a helper. A helper has no other mark.
-const HELPERS_TASK: str = "Authoritative assigned todo lane:"
-
 fn jcode_files(home: str) -> Vec<Found> needs { std.sys.Fs } {
     let out: Vec<Found> = []
     for entry in std.sys.Fs.list("$home/sessions") ?? [] {
@@ -170,7 +167,7 @@ struct JcodeRead {
     left_out: u64 = 0
 }
 
-priv fn JcodeRead.told(r: JcodeRead) -> Told { Told { summary: r.about.summary.clone(), left_out: r.left_out } }
+priv fn JcodeRead.told(r: JcodeRead) -> Told { Told { summary: if r.about.summary.is_empty() { r.read.summary.clone() } else { r.about.summary.clone() }, left_out: r.left_out, omitted: r.read.omitted } }
 
 /// The chat itself, and when that is only half there also the one that jcode kept from before.
 priv fn JcodeRead.take_files(mut r: JcodeRead, f: Found, take: Vec<vitals.core.Event> -> bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {

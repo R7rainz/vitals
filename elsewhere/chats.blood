@@ -37,6 +37,9 @@ pub struct Chat {
     /// The beginning of what the person wrote last, and of the last answer.
     pub asked: str = ""
     pub answer: str = ""
+    /// Older messages that jcode left out when it took the chat over from Claude Code, and whether the original is there too.
+    pub omitted: u64 = 0
+    pub original: bool = false
 }
 
 /// What only reading all of a chat tells.
@@ -45,6 +48,11 @@ pub struct Told {
     pub summary: str = ""
     /// How many messages are missing, because they are too large or broken.
     pub left_out: u64 = 0
+    /// How many jcode had left out when it took the chat over from Claude Code.
+    pub omitted: u64 = 0
+    /// What the person took back in Claude Code, for reading it once more without that. Then `taken_back` is how many of their messages it was.
+    gone: Set<u64> = Set.new()
+    pub taken_back: u64 = 0
     /// Claude Code's id of the last line that came along.
     pub last: str = ""
 }
@@ -63,10 +71,7 @@ pub const MAX_GLANCE: u64 = 600
 /// Every file that may hold a chat, the one that changed last on top. Only names and times are looked at, so this takes a moment for thousands.
 pub fn files_in(places: Places) -> Vec<Found> needs { std.sys.Fs } {
     let out = if places.jcode.is_empty() { [] } else { jcode_files(places.jcode) }
-    // One that jcode took over from Claude Code is there twice. Only the original can have more in it.
-    let taken: Map<str, u64> = Map.new()
-    for f in out { if (try std.text.strip_prefix(f.id, "imported_cc_")) is .Ok(id) { taken.insert(id, f.when) } }
-    for i in 0..places.claude.len() { for f in claude_files(places.claude, i) { if f.when > (taken.get_cloned(f.id) ?? 0) { out.push(f.clone()) } } }
+    for i in 0..places.claude.len() { for f in claude_files(places.claude, i) { out.push(f.clone()) } }
     out.sort_by({ (x: Found, y: Found) -> std.Ordering => y.when.cmp(x.when) })
     out
 }
@@ -78,21 +83,36 @@ pub fn file_of(places: Places, source: str, id: str) -> Option<Found> needs { st
     if source == CLAUDE { claude_file(places.claude, id) } else { .None }
 }
 
+/// The chat of Claude Code that jcode made this one from, when it is still there. It has all that jcode left out.
+pub fn original_of(places: Places, f: Found) -> Option<Found> needs { std.sys.Fs } {
+    let id = (try std.text.strip_prefix(f.id, "imported_cc_")).ok() ?? return .None
+    for i in 0..places.claude.len() { if claude_file(places.claude, "$id${mark_of(places.claude, i)}") is .Some(x) { return .Some(x) } }
+    .None
+}
+
 /// What the list says about it. `.None` when a program started it, and when nobody wrote in it.
 pub fn look_at(f: Found) -> Option<Chat> needs { std.sys.Fs } {
     let g = (if f.source == CLAUDE { look_at_claude(f) } else { look_at_jcode(f) }) ?? return .None
     // The person's words can stand far from both ends, behind a long reminder or before many steps.
     if !g.about.by_program && g.asked.is_empty() && g.began.is_empty() && g.task.is_empty() && f.bytes > 2 * EDGE {
-        let _ = try read_chat(f, { all =>
-            for e in all { if e.kind == "user" && g.began.is_empty() && g.task.is_empty() { g.hear_words(e.text) } }
+        let _ = try read_chat(f, { _, all =>
+            for e in all { if e.kind == "user" && e.why == vitals.core.ANOTHER { g.task = glance(e.text, MAX_GLANCE) } else if e.kind == "user" && e.why != vitals.core.UNSURE && g.began.is_empty() && g.task.is_empty() { g.hear_words(e.text) } }
             g.began.is_empty() && g.task.is_empty()
         })
     }
     g.chat(f)
 }
 
-/// Gives `take` everything that happened in the chat, oldest first and a few at a time, until it says `false`.
-pub fn read_chat(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs { std.sys.Fs } fails { std.sys.IoError } { if f.source == CLAUDE { read_claude(f, take)? } else { read_jcode(f, take)? } }
+/// Gives `take` everything that happened in the chat, oldest first and a few at a time, until it says `false`. What the person took back only
+/// shows at the end. Then `take` hears `true` once, forgets what it has, and everything comes anew without that. This is rare, and to look first
+/// would cost every chat the time.
+pub fn read_chat(f: Found, take: (bool, Vec<vitals.core.Event>) -> bool) -> Told needs { std.sys.Fs } fails { std.sys.IoError } {
+    if f.source != CLAUDE { return read_jcode(f, { all => take(false, all) })? }
+    let told = read_claude(f, { all => take(false, all) }, Set.new())?
+    if told.gone.is_empty() { return told }
+    let _ = take(true, [])
+    read_claude(f, { all => take(false, all) }, told.gone)?
+}
 
 // For every reader. `glance` is for whoever shows a beginning too.
 
@@ -103,12 +123,12 @@ struct Turns { works: bool = false, at: u64 = 0, until: u64 = 0, last: str = "" 
 /// Times never go back, whatever the file says, and one that lies ahead does not take the others along.
 fn Turns.pass(mut t: Turns, ts: u64) { if t.until == 0 || ts <= t.until { t.at = std.num.max(t.at, ts) } }
 
-fn Turns.prompt(mut t: Turns, text: str, ts: u64, mut out: Vec<vitals.core.Event>) {
+fn Turns.prompt(mut t: Turns, text: str, by: str, ts: u64, mut out: Vec<vitals.core.Event>) {
     t.end(mut out)
     t.works = true
     t.last = ""
     t.pass(ts)
-    out.push(vitals.core.Event { kind: "user", ts: t.at, text: text.clone(), why: "you" })
+    out.push(vitals.core.Event { kind: "user", ts: t.at, text: text.clone(), why: by.clone() })
 }
 
 /// Anything the agent did.

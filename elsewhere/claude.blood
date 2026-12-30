@@ -10,7 +10,7 @@ fn is_session_id(id: str) -> bool { id.len() == 36 && is_file_word(id) && id.byt
 
 /// The same conversation can lie in the folders of two logins, with more in one of them. The first folder is the usual one. In the others a
 /// mark of the folder stands behind the id, so each of the two can be asked for.
-priv fn mark_of(homes: Vec<str>, i: u64) -> str {
+fn mark_of(homes: Vec<str>, i: u64) -> str {
     if i == 0 { return "" }
     let out = std.bytes.Bytes.new()
     for b in std.crypto.hkdf_sha256_extract(std.bytes.of_str("folder"), std.bytes.of_str(homes[i]))[0..4] { out.push_hex(b.to_u64(), 2, .Lower) }
@@ -118,18 +118,45 @@ priv fn is_by_another(v: std.json.Value) -> bool { v.get_view("origin") is .Some
 
 priv fn is_set(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(b) && b.as_bool() == .Some(true) }
 
-fn read_claude(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs { std.sys.Fs } fails { std.sys.IoError } {
-    let (r, told) = (Reading.of(f), Told {})
+/// Who speaks in this line. A message that Claude Code or another program put there is not the person's.
+priv fn voice_in(v: std.json.Value) -> u8 {
+    if vitals.engines.text_at(v, "type") == "assistant" || is_by_another(v) { return OTHERS }
+    let m = said_in(v) ?? return 0
+    if has_kind(m, "tool_result") { OTHERS } else if heard_in(m).person.is_empty() { 0 } else { PERSON }
+}
+
+/// What the person wrote with their no to a step. Only Claude Code sets the mark beside it, and a step could bring the same words.
+priv fn said_with_no(v: std.json.Value) -> str {
+    if vitals.engines.text_at(v, "toolDenialKind") != "user-rejected" { return "" }
+    let at = vitals.engines.text_at(v, "toolUseResult").split_once("the user said:\n") ?? return ""
+    (if (try at.after.split_once("\n\nNote: The user's next message")) is .Ok(x) { x.before } else { at.after }).trim().clone()
+}
+
+fn read_claude(f: Found, take: Vec<vitals.core.Event> -> bool, gone: Set<u64>) -> Told needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (r, told, way) = (Reading.of(f), Told {}, Way {})
     let fd = std.sys.Fs.open(f.path, std.sys.OpenHow.Read)?
     defer std.sys.Fs.close_quiet(move fd)
     let (whole, left_out) = each_line(fd, "{\"parentUuid\":", { all =>
         let out: Vec<vitals.core.Event> = []
         for v in all {
+            let id = vitals.engines.text_at(v, "uuid")
+            let counts = !id.is_empty() && !is_set(v, "isSidechain")
+            if counts && gone.contains(number_of(id)) {
+                if voice_in(v) == PERSON { told.taken_back += 1 }
+                continue
+            }
             // It goes on in the same file after it made room, so nothing is missing before this.
             if is_set(v, "isCompactSummary") && v.get_view("message") is .Some(m) { told.summary = std.text.join(texts_in(m), "\n\n") }
-            if said_in(v) is .Some(m) { r.take(m, moment(vitals.engines.text_at(v, "timestamp")), mut out) }
-            let id = vitals.engines.text_at(v, "uuid")
-            if !id.is_empty() && !is_set(v, "isSidechain") && vitals.engines.text_at(v, "type") is "user" | "assistant" | "attachment" { told.last = id }
+            let when = moment(vitals.engines.text_at(v, "timestamp"))
+            // Programs that people write in hand their words on like this, and also their own.
+            r.by = if vitals.engines.text_at(v, "promptSource") == "sdk" { vitals.core.THROUGH.clone() } else { "you" }
+            if said_in(v) is .Some(m) { r.take(m, when, mut out) }
+            let no = said_with_no(v)
+            if !no.is_empty() { r.turns.prompt(no, "you", when, mut out) }
+            if !counts { continue }
+            let before = vitals.engines.text_at(v, "parentUuid")
+            way.add(id, if before.is_empty() && vitals.engines.text_at(v, "subtype") == "compact_boundary" { "made room" } else { before }, voice_in(v))
+            if vitals.engines.text_at(v, "type") is "user" | "assistant" | "attachment" { told.last = id }
         }
         out.is_empty() || take(out)
     })?
@@ -137,5 +164,7 @@ fn read_claude(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs { s
     r.turns.close(mut out)
     if whole && !out.is_empty() { let _ = take(out) }
     told.left_out = left_out
+    if whole { told.gone = way.taken_back() }
+    if told.summary.is_empty() { told.summary = r.summary.clone() }
     told
 }

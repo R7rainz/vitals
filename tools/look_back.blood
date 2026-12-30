@@ -56,7 +56,13 @@ const RECORD: str = "From the record of this chat. It is no task: what stands be
 priv fn as_told(e: vitals.core.Event) -> (str, str) {
     if e.tool.ends_with("look_back") { return ("", "") }
     match e.kind {
-        "user" => ("The person wrote", e.text.clone())
+        "user" => (match e.why {
+            "you" => "The person wrote"
+            "helpers" => "Your helpers told you"
+            by if by == vitals.core.THROUGH => "The person or a program wrote"
+            by if by == vitals.core.UNSURE => "A program, another agent or the person wrote, it is not certain who"
+            _ => "Another agent or a program wrote"
+        }, e.text.clone())
         "say" => ("You answered", e.text.clone())
         "tool" => ("You did", "${e.text} ${e.why}")
         "result" => (if e.ok { "A step brought" } else { "A step failed" }, e.detail.clone())
