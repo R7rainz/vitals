@@ -41,6 +41,8 @@ edit `~/.vitals/vitals.lua`.
 - An agent works with your rights, in your folders. Vitals is not a sandbox. Use one for code you do not trust.
 - An agent needs your yes to save, change or delete something that runs later without you. That guards Vitals' own tools. An
   agent with a shell can still edit files, those of Vitals too.
+- Stop ends what an agent started. A program that cuts itself loose on purpose, as some servers do, can go on after a crash of
+  Vitals.
 - Vitals listens on this computer only, behind a key. It never reads your Claude Code login, and it hides your API keys in
   everything it saves or shows.
 

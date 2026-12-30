@@ -184,6 +184,7 @@ const ONE_ROW: u64 = 60
 /// One thing the person is asked about, with what it was before when that is something else. Empty when there is nothing.
 fn part(name: str, was: str, now: str) -> str fails { No } {
     if !is_plain(now) { fail No { status: 422, message: "$name must be plain text, without hidden or control characters" } }
+    let (was, now) = (in_sight(was), in_sight(now))
     if now.len() > MAX_SHOWN { fail No { status: 422, message: "$name is too long for the person to check: $MAX_SHOWN characters at most" } }
     if was == now { return if now.is_empty() { "" } else { row(name, now) } }
     if is_one_row(was) && is_one_row(now) && was.len() + now.len() <= ONE_ROW { return "$name: ${or_nothing(was)} → ${or_nothing(now)}" }
@@ -203,6 +204,30 @@ priv fn quoted(text: str) -> str {
     for _ in text.lines() { lines += 1 }
     "${if lines > 12 { "> ($lines lines)\n" } else { "" }}> ${text.replace("\n", "\n> ")}"
 }
+
+/// `text` with the code of each character that shows as nothing or as a blank, so none can carry words past the person.
+/// They are not refused, because emoji and some scripts are written with them.
+fn in_sight(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if is_unseen(c) {
+            let code = std.bytes.Bytes.new()
+            code.push_hex(c.to_u64(), 4, .Lower)
+            out.push("\\u{${code.to_str() ?? ""}}")
+        } else { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+/// What Unicode lists as ignorable when drawn, other blanks than the space, and what has no agreed look.
+const UNSEEN: Vec<(u32, u32)> = [
+    (0xa0, 0xa0), (0xad, 0xad), (0x34f, 0x34f), (0x61c, 0x61c), (0x115f, 0x1160), (0x1680, 0x1680), (0x17b4, 0x17b5), (0x180b, 0x180f)
+    (0x2000, 0x200f), (0x2028, 0x202f), (0x205f, 0x206f), (0x2800, 0x2800), (0x3000, 0x3000), (0x3164, 0x3164), (0xe000, 0xf8ff)
+    (0xfe00, 0xfe0f), (0xfeff, 0xfeff), (0xffa0, 0xffa0), (0xfff0, 0xfffb), (0xfffe, 0xffff), (0x1bca0, 0x1bca3), (0x1d173, 0x1d17a)
+    (0xe0000, 0x10ffff)
+]
+
+priv fn is_unseen(c: u32) -> bool { c >= 0xa0 && UNSEEN.any({ r => c >= r.0 && c <= r.1 }) }
 
 /// Without characters that hide text or turn its direction around.
 fn is_plain(text: str) -> bool {

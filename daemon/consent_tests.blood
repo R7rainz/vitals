@@ -26,3 +26,15 @@ test "a text cannot pass for the end of the question or hide in it" {
     for bad in ["a\rb", "a\u{1b}[8mb", "a\u{202e}b", "a\u{2028}b", "a\u{200b}b", "a\u{85}b", "a".repeat(4001)] { assert seen("", bad).starts_with("refused: Prompt ") }
     for fine in ["Grüße, 你好 👩‍💻", "a\tb\nc", "a".repeat(4000)] { assert !seen("", fine).starts_with("refused") }
 }
+
+test "characters that show as nothing are spelled out" {
+    // Tag letters: "no" that no screen shows.
+    assert seen("", "water\u{e006e}\u{e006f}") == "Prompt: (nothing) → water\\u{e006e}\\u{e006f}"
+    for c in ["\u{a0}", "\u{ad}", "\u{34f}", "\u{61c}", "\u{180e}", "\u{200d}", "\u{200e}", "\u{2800}", "\u{3164}", "\u{fe0f}", "\u{fff9}", "\u{e0100}"] {
+        let shown = seen("a$c", "a$c")
+        assert shown.starts_with("Prompt: a\\u{") && !shown.contains(c)
+    }
+    assert in_sight("Grüße, 你好 नमस्ते 👋 a\tb\nc") == "Grüße, 你好 नमस्ते 👋 a\tb\nc"
+    // What is spelled out counts, or it could push the rest out of sight.
+    assert seen("", "\u{e006e}".repeat(500)).starts_with("refused: Prompt is too long")
+}
