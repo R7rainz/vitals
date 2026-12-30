@@ -53,11 +53,12 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
         if known.handoff.is_empty() { known.handoff = history(turn) }
     }
     messages.push("{\"role\":\"user\",\"content\":${quoted(prompt_for(known, account.id))}}")
+    let helper = vitals.core.is_helper(turn.home, turn.agent)
     let talk = Talk {
-        turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir, turn.role),
+        turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir, turn.role, helper),
         model: if turn.model.is_empty() { account.model.clone() } else { turn.model.clone() },
         last: turn.accounts.get_cloned(turn.accounts.len() - 1) == .Some(account.id.clone()), messages, file,
-        skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents, helper: vitals.core.is_helper(turn.home, turn.agent),
+        skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents, helper,
     }
     try {
         // Rewritten once per turn, which also drops a line that a crash left half written.
@@ -87,8 +88,8 @@ priv layer HideKey(key: str): std.sys.Stdio needs { std.sys.Stdio } {
 
 /// Short on purpose, and the same for every provider. It must not change within a conversation: that would throw away
 /// the provider's cached copy of everything after it.
-priv fn system_prompt(dir: str, role: str) -> str {
-    "You are an agent working on this computer, in the folder $dir.\n${HOUSE_RULES.trim()}\nIf the folder has an AGENTS.md or CLAUDE.md, read it before you change anything. Do the work with your tools instead of describing it. Open a file before you say anything about it. When you need several things that do not depend on each other, ask for them in one go. Make the smallest change that fully does what was asked. Ask the person before anything that is hard to undo or that others would see, such as deleting work, pushing or sending. Check the result, then finish with a short answer: what you did, and what is still open or was not checked.${if role.is_empty() { "" } else { "\n$role" }}"
+priv fn system_prompt(dir: str, role: str, helper: bool) -> str {
+    "You are an agent working on this computer, in the folder $dir.\n${house_rules(helper)}\nIf the folder has an AGENTS.md or CLAUDE.md, read it before you change anything. Do the work with your tools instead of describing it. Open a file before you say anything about it. When you need several things that do not depend on each other, ask for them in one go. Make the smallest change that fully does what was asked. Ask the person before anything that is hard to undo or that others would see, such as deleting work, pushing or sending. Check the result, then finish with a short answer: what you did, and what is still open or was not checked.${if role.is_empty() { "" } else { "\n$role" }}"
 }
 
 /// Messages of an earlier turn. Lines that are not JSON were cut off by a crash.

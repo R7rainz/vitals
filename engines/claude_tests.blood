@@ -128,8 +128,15 @@ test "only the account that owns a conversation resumes it" {
 
 test "the instructions of a kind come after the house rules" {
     let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", role: "Change nothing." }
-    assert rules_text(turn, "Notes") == "${HOUSE_RULES.trim()}\n\nChange nothing.\n\nNotes"
-    assert rules_text(Turn { role: "", ..turn.clone() }, "") == HOUSE_RULES.trim()
+    assert rules_text(turn, "Notes") == "${house_rules(false)}\n\nChange nothing.\n\nNotes"
+    assert rules_text(Turn { role: "", ..turn.clone() }, "") == house_rules(false)
+}
+
+test "only an agent that can start helpers is told to" {
+    let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", role: "Change nothing." }
+    let (mine, its) = (rules_text(turn, ""), rules_text(turn, "", true))
+    assert mine.contains("start_helper") && !its.contains("start_helper") && its.contains("You are a helper") && its.ends_with("Change nothing.")
+    for text in [mine, its] { assert !text.contains("TEAM") && text.contains("ask_person") }
 }
 
 test "a chat that only plans gets no shell and no editor, and is told how to hand over its plan" {
@@ -140,7 +147,7 @@ test "a chat that only plans gets no shell and no editor, and is told how to han
     let auto = Turn { mode: "auto", ..turn.clone() }
     assert std.text.join(claude_args(auto, "one", "{}", true, "/r"), " ").contains("--tools Bash,Read,Edit,Write,WebSearch --permission-mode auto") && prompt_for(auto, "one") == "add a button"
     // The instructions stay the same, or the whole conversation would have to be paid for again.
-    assert rules_text(turn, "").contains(HOUSE_RULES)
+    assert rules_text(turn, "") == rules_text(auto, "")
 }
 
 /// The settings files that Claude Code gets in a turn with this mode.

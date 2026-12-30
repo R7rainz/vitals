@@ -110,3 +110,26 @@ test "a waiting command is asked for again only after news, and one look is enou
         }
     }
 }
+
+test "a clock that is set back an hour stops neither the looks nor those who wait" {
+    let (l, back) = (Line {}, 3_600_000u64)
+    assert l.ask(cmd("a"), ONE, back) && !l.ask(cmd("b"), ONE, back) && !l.ask(cmd("c"), ONE, back)
+    // Their wait begins again, so they do not all start in this moment.
+    assert !l.ask(cmd("b"), ONE, 100) && !l.ask(cmd("b"), ONE, 99 + LONGEST_WAIT_MS) && l.ask(cmd("b"), ONE, 100 + LONGEST_WAIT_MS)
+    // What began before that is old by now, and holds up nobody while it is calm.
+    let calm = Line {}
+    for n in ["a", "b"] { assert calm.ask(cmd(n), NO_LIMIT, back) }
+    assert calm.ask(cmd("c"), command_limit(false, false, 4), 100)
+    provide { std.sys.Host } {
+        let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: 0 })?
+        defer server.close()
+        defer handle.release()
+        provide { Room.Live(handle) } {
+            assert Room.look_is_due(back) && !Room.look_is_due(back + 1)
+            Room.seen(.Some(Strain { cores: 4 }), back)
+            // Two threads read the clock and come in the other order.
+            assert !Room.look_is_due(back - 1) && Room.is_known(back - 1)
+            assert Room.is_known(back + 1) && !Room.is_known(100) && Room.look_is_due(100) && !Room.look_is_due(101)
+        }
+    }
+}

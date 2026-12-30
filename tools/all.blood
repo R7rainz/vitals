@@ -19,7 +19,8 @@ priv fn barred(name: str, input: str, caller: Caller) -> Option<ToolOutput> {
     .Some(ToolOutput { ok: false, text: "This chat is in plan mode, so $name does not run. Put it into the plan. Only the person can change the mode.", refused: true })
 }
 
-/// `helper` is whether an agent started the one that gets them. Only then does somebody watch how far it is, see `tools/progress.blood`.
+/// `helper` is whether an agent started the one that gets them. Then somebody watches how far it is, see `tools/progress.blood`, and it can start
+/// no helpers of its own, so it does not pay for the tools that would refuse it.
 pub fn shared_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.Kind>, mode: str, helper: bool = false) -> Vec<Tool> {
     let all = team_tools(kinds)
     all.append_move(move web_tools())
@@ -27,7 +28,10 @@ pub fn shared_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.K
     all.append_move(move skill_tools(skills))
     all.append_move(move settings_tools())
     all.append_move(move automation_tools())
-    if helper { all.append_move(move progress_tools()) }
+    if helper {
+        all = (move all).filter { t => !(t.name is "start_helper" | "stop_helper") }
+        all.append_move(move progress_tools())
+    }
     if mode == vitals.core.PLAN { all.append_move(move plan_tools()) }
     if mode == vitals.core.ASK { all.append_move(move ask_tools()) }
     for_mode(mode, move all)
