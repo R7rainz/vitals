@@ -1,0 +1,395 @@
+/// The list above the box: which commands fit what is typed, then what the command can take, and what the keys do with it.
+/// How it looks is in box.blood. A click on the model or the effort opens the same list without touching the box.
+namespace vitals.tui
+
+/// What Enter does with a row.
+pub enum Run {
+    /// Puts this where the command is typed. The list goes on from there.
+    Write { text: str }
+    /// As if this line was typed and sent.
+    Line { text: str }
+    Open { id: str }
+    /// To the message of that event, or its files taken back.
+    Jump { seq: u64 }
+    TakeBack { seq: u64 }
+    NewIn { dir: str }
+    Account { at: u64 }
+    /// `run`, `on`, `off` or `delete`.
+    Automation { id: str, what: str }
+}
+
+pub struct Offer {
+    pub text: str
+    pub about: str = ""
+    pub group: str = ""
+    pub run: Run
+    /// What Tab makes of the line.
+    pub fill: str
+    /// What is set right now.
+    pub now: bool = false
+    /// The letters that were typed.
+    pub places: Vec<u64> = []
+}
+
+/// Used this often, a command stands on top, and so many at most.
+const OFTEN: u64 = 3
+const OFTEN_ROWS: u64 = 3
+
+priv fn App.command_line(a: App) -> str { if a.asked.is_empty() { a.box.input.text() } else { a.asked.clone() } }
+
+/// What fits the line that is being typed, best first. Empty when it is no command.
+pub fn App.offered(a: App) -> Vec<Offer> {
+    if a.asked.is_empty() && (a.offer_off || !a.is_writing()) { return [] }
+    let text = a.command_line()
+    if !text.starts_with("/") || text.contains("\n") { return [] }
+    let end = text.find_from(" ", 0) ?? text.len()
+    let (name, all) = (text[1..end].clone(), a.all_commands())
+    if end == text.len() {
+        let rows = a.ranked_names(all, name)
+        return if rows.is_empty() { a.mistyped(all, name, "") } else { rows }
+    }
+    let c = all.find({ c => c.name == name }) ?? return a.mistyped(all, name, text[end + 1..].clone())
+    a.values(c, text[end + 1..].clone())
+}
+
+/// Whether it does something without a word behind it.
+fn Command.runs_alone(c: Command) -> bool { c.takes is .Nothing | .Maybe | .Folder | .Part }
+
+priv fn row_of(c: Command) -> Offer {
+    let line = "/${c.name}"
+    Offer { text: line.clone(), about: c.about.clone(), group: c.group.clone(), fill: "$line ", run: if c.runs_alone() { .Line { text: line } } else { .Write { text: "$line " } } }
+}
+
+priv fn App.ranked_names(a: App, all: Vec<Command>, typed: str) -> Vec<Offer> {
+    if !typed.is_empty() { return ranked([row_of(c) for c in all], typed, 1) }
+    let often: Vec<Used> = [Used { name: u.name.clone(), n: u.n } for u in a.used if u.n >= OFTEN && all.any({ c => c.name == u.name })]
+    often.sort_by({ (x: Used, y: Used) -> std.Ordering => y.n.cmp(x.n) })
+    often.truncate(OFTEN_ROWS)
+    let out: Vec<Offer> = []
+    for u in often { for c in all { if c.name == u.name { out.push(Offer { group: "Often", ..row_of(c) }) } } }
+    for c in all { if !often.any({ u => u.name == c.name }) { out.push(row_of(c)) } }
+    out
+}
+
+/// A name with a slip in it. Enter takes what was meant, with all that stood behind it.
+priv fn App.mistyped(a: App, all: Vec<Command>, name: str, rest: str) -> Vec<Offer> {
+    let near = meant(name, [c.name.clone() for c in all]) ?? return []
+    let c = all.find({ c => c.name == near }) ?? return []
+    let row = Offer { group: "", about: "did you mean this?  ${c.about}", ..row_of(c) }
+    if rest.trim().is_empty() { [row] } else { [Offer { text: "/$near $rest", fill: "/$near $rest", run: .Line { text: "/$near $rest" }, ..row }] }
+}
+
+/// Rows that fit `typed`: those that start with it, the shortest first, then those that contain it, then those with its
+/// letters in that order. The first `skip` letters of a row do not count.
+fn ranked(rows: Vec<Offer>, typed: str, skip: u64) -> Vec<Offer> {
+    let word = std.text.ascii_lower_str(typed).trim()
+    if word.is_empty() { return [r.clone() for r in rows] }
+    let (starts, holds, rest): (Vec<Offer>, Vec<Offer>, Vec<Offer>) = ([], [], [])
+    for r in rows {
+        let low = std.text.ascii_lower_str(r.text)
+        let at = low.find_from(word, skip) ?? low.len()
+        if at == low.len() { rest.push(r.clone()) } else {
+            let hit = Offer { places: [i for i in at..at + word.len()], ..r.clone() }
+            if at == skip { starts.push(hit) } else { holds.push(hit) }
+        }
+    }
+    starts.sort_by({ (x: Offer, y: Offer) -> std.Ordering => x.text.len().cmp(y.text.len()) })
+    starts.append_move(move holds)
+    let lines = [r.text.clone() for r in rest]
+    let m = fuzzy.Matcher.new(.Smart)
+    for hit in m.rank_lines(word, lines.view_of(), 0, .Fuzzy) { starts.push(Offer { places: matched(word, rest[hit.index].text), ..rest[hit.index].clone() }) }
+    starts
+}
+
+/// What `c` can take that fits `typed`. The first one is what Enter takes when a whole line was typed.
+fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
+    let line = "/${c.name} "
+    match c.takes {
+        .Nothing | .Words | .Maybe => []
+        .Model | .Effort => a.offer_models(line, typed, c.takes is .Model)
+        .Part => ranked([
+            Offer { group: "Copy", text: "answer", about: "the last answer", run: .Line { text: "/copy" }, fill: "/copy" }
+            Offer { group: "Copy", text: "code", about: "the last block of code in it", run: .Line { text: "/copy code" }, fill: "/copy code" }
+            Offer { group: "Copy", text: "chat", about: "everything that was said here", run: .Line { text: "/copy chat" }, fill: "/copy chat" }
+        ], typed, 0)
+        .Setting => a.offer_settings(line, typed)
+        .Chat | .Helper => {
+            let mine = c.takes is .Helper
+            let rows: Vec<Offer> = []
+            for i in a.newest_first() {
+                let x = a.agents[i]
+                if x.id == a.cursor || mine && x.parent != a.cursor { continue }
+                let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+                let name = clean(x.name, false)
+                rows.push(Offer { group: if mine { "Helpers of this chat" } else { "Chats" }, text: name.clone(), about: "$word  ${if mine { doing } else { short_dir(x.dir, a.user_home) }}  ${ago(x.updated, a.now)}", run: .Open { id: x.id.clone() }, fill: "$line$name" })
+            }
+            ranked(rows, typed, 0)
+        }
+        .Message | .Change => a.offer_messages(line, typed, c.takes is .Change)
+        .Folder => a.offer_folders(line, typed)
+        .Account => {
+            let rows: Vec<Offer> = [Offer { group: "Accounts", text: "all", about: "add one, change one, or put them in order", run: .Account { at: 0 }, fill: "${line}all" }]
+            for i in 0..a.known_accounts.len() {
+                let x = a.known_accounts[i]
+                rows.push(Offer { group: "Accounts", text: title_of(x), about: "${kind_of(x)}  ${health_of(x, a.tokens_on(x.id), a.now)}", run: .Account { at: i }, fill: "$line${title_of(x)}" })
+            }
+            ranked(rows, typed, 0)
+        }
+        .Automation => a.offer_automations(line, typed)
+    }
+}
+
+/// The word behind the last blank is the one being typed. An effort may follow a model and the other way round.
+priv fn App.offer_models(a: App, line: str, typed: str, models_first: bool) -> Vec<Offer> {
+    let cut: u64 = 0
+    for i in 0..typed.len() { if typed.byte(i) == ' ' { cut = i + 1 } }
+    let (before, word) = (typed[0..cut].trim(), typed[cut..].clone())
+    let start = if before.is_empty() { line.clone() } else { "$line$before " }
+    // After a model comes an effort, after an effort a model.
+    let models = if before.is_empty() { models_first } else { a.model_called(before) is .None }
+    let (one, two) = if models { (a.model_rows(start, true), a.effort_rows(start, false)) } else { (a.effort_rows(start, true), a.model_rows(start, false)) }
+    if word.is_empty() { return one }
+    // Both together, so `/model xhigh` finds the effort.
+    one.append_move(move two)
+    ranked(one, word, 0)
+}
+
+priv fn App.model_rows(a: App, start: str, first: bool) -> Vec<Offer> {
+    let now = a.model_now()
+    let (group, also) = ("Model for this chat", if first { "" } else { "the model.  " })
+    let out: Vec<Offer> = []
+    if first { out.push(Offer { group: group.clone(), text: USUAL.clone(), about: "what the account usually takes", run: .Line { text: "$start$USUAL" }, fill: "$start$USUAL", now: now.is_empty() }) }
+    let any = false
+    for m in a.model_names() {
+        let about = match m { "opus" => "the strongest, for hard work", "sonnet" => "strong and quick, for most work", "haiku" => "the fastest, for small things", _ => a.origin_of(m) }
+        let is_now = !any && !now.is_empty() && (m == now || now.contains(m))
+        if is_now { any = true }
+        out.push(Offer { group: group.clone(), text: m.clone(), about: "$also$about", run: .Line { text: "$start$m" }, fill: "$start$m", now: is_now })
+    }
+    out
+}
+
+priv fn App.effort_rows(a: App, start: str, first: bool) -> Vec<Offer> {
+    let now = a.effort_now()
+    let about = ["quick and cheap", "for everyday work", "thinks longer, for hard problems", "thinks much longer", "as long as it takes, costs the most"]
+    let also = if first { "" } else { "the effort.  " }
+    let out: Vec<Offer> = []
+    if first { out.push(Offer { group: "Effort for this chat", text: USUAL.clone(), about: "what the account usually does", run: .Line { text: "$start$USUAL" }, fill: "$start$USUAL", now: now.is_empty() }) }
+    for i in 0..EFFORTS.len() { out.push(Offer { group: "Effort for this chat", text: EFFORTS[i].clone(), about: "$also${about[i]}", run: .Line { text: "$start${EFFORTS[i]}" }, fill: "$start${EFFORTS[i]}", now: EFFORTS[i] == now }) }
+    out
+}
+
+/// First the settings, then what the chosen one can be.
+priv fn App.offer_settings(a: App, line: str, typed: str) -> Vec<Offer> {
+    let end = typed.find_from(" ", 0) ?? typed.len()
+    let name = typed[0..end].clone()
+    if end == typed.len() {
+        let rows: Vec<Offer> = []
+        for k in vitals.config.knobs() {
+            let value = vitals.config.value_of(a.settings, k.name)
+            // One with free text starts from what it is now.
+            let start = "$line${k.name} ${if is_picked(k.name, value) { "" } else { value }}"
+            rows.push(Offer { group: "Settings", text: k.name.clone(), about: "${if value.is_empty() { k.default } else { value }}   ${k.about}", run: .Write { text: start.clone() }, fill: start })
+        }
+        return ranked(rows, typed, 0)
+    }
+    let k = vitals.config.knobs().find({ k => k.name == name }) ?? return []
+    let (now, start, word) = (vitals.config.value_of(a.settings, name), "$line$name ", typed[end + 1..].trim())
+    let rows: Vec<Offer> = []
+    if is_picked(name, now) {
+        let words: Vec<str> = match name { "model" => a.model_names(), "effort" => EFFORTS.clone(), _ => ["true", "false"] }
+        for w in words { rows.push(Offer { group: k.about.clone(), text: w.clone(), about: match w { "true" => "yes", "false" => "no", _ => "" }, run: .Line { text: "$start$w" }, fill: "$start$w", now: w == now }) }
+    } else if !word.is_empty() { rows.push(Offer { group: k.about.clone(), text: word.clone(), about: if word == now { "as it is now" } else { "Enter saves it" }, run: .Line { text: "$start$word" }, fill: "$start$word", now: word == now }) }
+    rows.push(Offer { group: k.about.clone(), text: USUAL.clone(), about: k.default.clone(), run: .Line { text: "$start$USUAL" }, fill: "$start$USUAL", now: now.is_empty() })
+    if is_picked(name, now) { ranked(rows, word, 0) } else { rows }
+}
+
+/// Whether a setting is one of a few words.
+priv fn is_picked(name: str, value: str) -> bool { value is "true" | "false" || name is "model" | "effort" }
+
+priv fn App.offer_messages(a: App, line: str, typed: str, changed: bool) -> Vec<Offer> {
+    let s = a.reader.story
+    let rows: Vec<Offer> = []
+    loop (k: u64 = s.asks.len()) {
+        if k == 0 { break () }
+        let (from, end) = s.span_of(k - 1)
+        let text = first_words(s.items[from].text, 60)
+        if changed {
+            for i in from..end { if s.items[i].can_undo { rows.push(Offer { group: "Take back the files changed after", text: text.clone(), about: "${s.items[i].text}  ${ago(s.items[from].ts, a.now)}", run: .TakeBack { seq: s.items[i].seq }, fill: "$line$text" }) } }
+        } else { rows.push(Offer { group: "Your messages", text: text.clone(), about: "${ago(s.items[from].ts, a.now)}  ${s.reply(k - 1, 80)}", run: .Jump { seq: s.items[from].seq }, fill: "$line$text" }) }
+        continue(k - 1)
+    }
+    ranked(rows, typed, 0)
+}
+
+/// What is typed after `/new` is the first message, unless it is a path.
+priv fn App.offer_folders(a: App, line: str, typed: str) -> Vec<Offer> {
+    if !typed.is_empty() && !typed.starts_with("/") && !typed.starts_with("~") { return [] }
+    let rows: Vec<Offer> = []
+    // First where `/new` alone starts, then where this chat works.
+    let dirs: Vec<str> = [a.here.clone()]
+    if a.dir_now() != a.here { dirs.push(a.dir_now()) }
+    for c in a.folder_choices() { if !dirs.contains(c.key) { dirs.push(c.key.clone()) } }
+    for d in dirs {
+        let short_one = short_dir(d, a.user_home)
+        if !d.starts_with(typed) && !short_one.starts_with(typed) { continue }
+        rows.push(Offer { group: "An empty chat in", text: short_one.clone(), about: if d == a.here { "where you started Vitals. Or write what to do" } else if d == a.dir_now() { "where this chat works" } else { "" }, run: .NewIn { dir: d.clone() }, fill: "$line$short_one" })
+    }
+    rows
+}
+
+priv fn App.offer_automations(a: App, line: str, typed: str) -> Vec<Offer> {
+    let rows: Vec<Offer> = []
+    for x in a.automations {
+        let name = first_words(clean(x.name, false), 40)
+        if typed.starts_with("$name ") {
+            let deeds: Vec<(str, str, str)> = [("run now", "run", "without waiting for its time"), if x.enabled { ("switch off", "off", "it stays in this list") } else { ("switch on", "on", x.when.clone()) }, ("delete", "delete", "its chats stay")]
+            for (text, what, about) in deeds { rows.push(Offer { group: name.clone(), text: text.clone(), about: about.clone(), run: .Automation { id: x.id.clone(), what: what.clone() }, fill: "$line$name $text" }) }
+            return ranked(rows, typed[name.len() + 1..].clone(), 0)
+        }
+        let next = if !x.enabled { "off" } else if x.next > a.now { "in ${span(x.next - a.now)}" } else { "due" }
+        rows.push(Offer { group: "What runs by itself", text: name.clone(), about: "$next  ${clean(x.when, false)}${if x.note.is_empty() { "" } else { "  ${clean(x.note, false)}" }}", run: .Write { text: "$line$name " }, fill: "$line$name " })
+    }
+    ranked(rows, typed, 0)
+}
+
+// Keys
+
+/// Opens the list for a command over the box, by a click.
+fn App.ask_list(mut a: App, line: str) {
+    a.ask_skills()
+    a.asked = if a.asked == line { "" } else { line.clone() }
+    a.offer_at = .None
+}
+
+/// The row Enter takes: where the arrows went, else what is set now, else the first.
+fn App.lit_offer(a: App, rows: Vec<Offer>) -> u64 {
+    if a.offer_at is .Some(i) { return std.num.min<u64>(i, std.u64.saturating_sub(rows.len(), 1)) }
+    for i in 0..rows.len() { if rows[i].now && rows[i].places.is_empty() { return i } }
+    0
+}
+
+/// What to write, in place of the words that are still missing.
+fn App.ghost(a: App) -> str {
+    let text = a.box.input.text()
+    if !text.starts_with("/") || !text.ends_with(" ") { return "" }
+    for c in a.all_commands() { if c.takes is .Words | .Maybe && text == "/${c.name} " { return c.example.clone() } }
+    ""
+}
+
+/// A key while a command is typed. Returns whether it was one for the list.
+fn App.offer_key(mut a: App, code: u32, mods: u8) -> bool {
+    let text = a.command_line()
+    if !text.starts_with("/") { return false }
+    let in_box = a.asked.is_empty()
+    // Back to the list before, not letter by letter through a name that was picked.
+    if code == terminal.KEY_BACKSPACE && text.len() > 1 && text.ends_with(" ") && (!in_box || a.box.input.caret() == text.len()) {
+        let words = text.trim()
+        let to: u64 = 0
+        for i in 0..words.len() { if words.byte(i) == ' ' { to = i + 1 } }
+        if to == 0 && !in_box { a.asked = "" } else { a.write_line(if to == 0 { "/" } else { words[0..to].clone() }, in_box) }
+        return true
+    }
+    let rows = a.offered()
+    if rows.is_empty() && in_box { return false }
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    let at = a.lit_offer(rows)
+    if code == terminal.KEY_ESCAPE { if in_box { a.offer_off = true } else { a.asked = "" } }
+    else if rows.is_empty() { return a.asked_key(code, mods) }
+    else if code == terminal.KEY_DOWN || ctrl && (code == 'n' || code == 'j') { a.offer_at = .Some((at + 1) % rows.len()) }
+    else if code == terminal.KEY_UP || ctrl && (code == 'p' || code == 'k') { a.offer_at = .Some((at + rows.len() - 1) % rows.len()) }
+    else if code == terminal.KEY_TAB && mods == 0 { a.write_line(rows[at].fill, in_box) }
+    else if code == terminal.KEY_ENTER && mods == 0 { a.take_offer(rows[at], in_box) }
+    else { return a.asked_key(code, mods) }
+    true
+}
+
+/// Letters narrow the list that a click opened. In the box they are for the box.
+priv fn App.asked_key(mut a: App, code: u32, mods: u8) -> bool {
+    if a.asked.is_empty() { return false }
+    a.offer_at = .None
+    if code == terminal.KEY_BACKSPACE {
+        a.asked = a.asked[0..a.asked.floor_char_boundary(a.asked.len() - 1)].clone()
+    } else if code == terminal.KEY_ENTER {
+        let line = a.asked.clone()
+        let _ = a.obey(line)
+    } else if mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 && code >= 32 && code < 0xE000 { a.asked.push(std.text.from_scalar(code)) } else { a.asked = "" }
+    true
+}
+
+/// Does what the row says. One press is enough.
+fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
+    match o.run {
+        .Write { text } => return a.write_line(text, in_box)
+        .Line { text } => {
+            if in_box {
+                a.put_in_box(text)
+                a.send()
+            } else { let _ = a.obey(text) }
+            return
+        }
+        _ => {}
+    }
+    if in_box { a.put_in_box("") }
+    a.asked = ""
+    a.offer_at = .None
+    match o.run {
+        .Open { id } => {
+            a.go(id)
+            a.write()
+        }
+        .Jump { seq } => if a.message_at(seq) is .Some(k) { a.to_message(k) }
+        .TakeBack { seq } => { let _ = a.ask_undo(seq) }
+        .NewIn { dir } => {
+            a.new_chat()
+            a.setup.dir = if dir == a.here { "" } else { dir.clone() }
+            a.load_box()
+        }
+        .Account { at } => {
+            a.accounts = .Some([x.clone() for x in a.known_accounts])
+            a.account_at = at
+            a.calls.push(.Accounts)
+        }
+        .Automation { id, what } => {
+            a.calls.push(match what {
+                "run" => Call.RunAutomation { id: id.clone() }
+                "delete" => Call.DeleteAutomation { id: id.clone() }
+                _ => Call.SetAutomation { body: std.json.encode(Switch { id: id.clone(), enabled: what == "on" }) }
+            })
+        }
+        .Write { .. } | .Line { .. } => {}
+    }
+}
+
+@derive(std.Json)
+struct Switch { id: str, enabled: bool }
+
+/// The name that was most likely meant, when `word` is only mistyped.
+fn meant(word: str, names: Vec<str>) -> Option<str> {
+    let best: Option<str> = .None
+    let least = (word.len() + 1) / 3 + 1
+    for n in names {
+        let d = typing_distance(std.text.ascii_lower_str(word), std.text.ascii_lower_str(n))
+        if d < least {
+            least = d
+            best = .Some(n.clone())
+        }
+    }
+    best
+}
+
+/// Letters missing, too many, wrong, or two in the wrong order, each counted once.
+fn typing_distance(x: str, y: str) -> u64 {
+    let (before, last): (Vec<u64>, Vec<u64>) = ([], [i for i in 0..y.len() + 1])
+    for i in 1..x.len() + 1 {
+        let row: Vec<u64> = [i]
+        for j in 1..y.len() + 1 {
+            let d = std.num.min<u64>(std.num.min<u64>(last[j], row[j - 1]) + 1, last[j - 1] + if x.byte(i - 1) == y.byte(j - 1) { 0 } else { 1 })
+            if i > 1 && j > 1 && x.byte(i - 1) == y.byte(j - 2) && x.byte(i - 2) == y.byte(j - 1) { d = std.num.min<u64>(d, before[j - 2] + 1) }
+            row.push(d)
+        }
+        before = last.clone()
+        last = row
+    }
+    last[y.len()]
+}

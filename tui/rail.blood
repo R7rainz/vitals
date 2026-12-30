@@ -26,7 +26,7 @@ pub fn dots(n: u64, rows: u64) -> Vec<Dot> {
 }
 
 /// The items of message `k` and everything up to the next one.
-priv fn Story.span_of(s: Story, k: u64) -> (u64, u64) { (s.asks[k], s.asks.get_cloned(k + 1) ?? s.items.len()) }
+fn Story.span_of(s: Story, k: u64) -> (u64, u64) { (s.asks[k], s.asks.get_cloned(k + 1) ?? s.items.len()) }
 
 fn Story.fate(s: Story, first: u64, last: u64) -> Fate {
     let fate: Fate = .Fine
@@ -219,12 +219,15 @@ fn App.message_key(mut a: App, p: Picker, code: u32, mods: u8) -> bool {
         a.put_in_box(if typed.trim().is_empty() { text } else { "$typed\n$text" })
         return true
     }
-    for i in from..end {
-        if a.reader.story.items[i].can_undo {
-            a.confirm = .Some(.Undo { id: a.reader.story.id.clone(), seq: a.reader.story.items[i].seq, what: a.reader.story.items[i].text.clone(), why: "" })
-            return true
-        }
-    }
+    for i in from..end { if a.reader.story.items[i].can_undo { return a.ask_undo(a.reader.story.items[i].seq) } }
     a.say("No files changed after that message", false)
+    true
+}
+
+/// Asks whether the files of that event should be taken back.
+fn App.ask_undo(mut a: App, seq: u64) -> bool {
+    let i = a.reader.item_of(seq)
+    if i >= a.reader.story.items.len() { return false }
+    a.confirm = .Some(.Undo { id: a.reader.story.id.clone(), seq, what: a.reader.story.items[i].text.clone(), why: "" })
     true
 }

@@ -13,7 +13,7 @@ const CALM_MS: u64 = 700
 pub struct Wish { pub id: str, pub effort: str, pub at: u64, pub sent: bool = false }
 
 /// What was chosen for a chat before it has an agent.
-pub struct Fresh { pub name: str = "", pub model: str = "", pub effort: str = "", pub own_copy: bool = false }
+pub struct Fresh { pub dir: str = "", pub name: str = "", pub model: str = "", pub effort: str = "", pub own_copy: bool = false }
 
 /// The model of the open chat. Empty means the account decides.
 fn App.model_now(a: App) -> str {
@@ -66,8 +66,12 @@ priv fn body_of(parts: Vec<(str, str)>) -> str {
 
 /// `what` is `model`, `effort` or `name`, the command that was used. The words decide: an effort after `/model` is an
 /// effort. A word that is neither changes nothing.
-fn App.choose(mut a: App, what: str, words: str) {
-    if what == "name" { return a.set_up([("name", words.clone())]) }
+/// Returns whether it was understood.
+fn App.choose(mut a: App, what: str, words: str) -> bool {
+    if what == "name" {
+        a.set_up([("name", words.clone())])
+        return true
+    }
     let parts: Vec<(str, str)> = []
     for word in words.split(" ") {
         let w = std.text.ascii_lower_str(word)
@@ -76,11 +80,12 @@ fn App.choose(mut a: App, what: str, words: str) {
         else if EFFORTS.contains(w) { parts.push(("effort", w)) }
         else if a.model_called(w) is .Some(m) { parts.push(("model", m)) }
         else {
-            a.open_picker(if what == "model" { .Models } else { .Efforts })
-            return a.say(a.unknown(what, word), true)
+            a.say(a.unknown(what, word), true)
+            return false
         }
     }
     a.set_up(parts)
+    true
 }
 
 /// A model the app knows by this name. A full Claude name is left to the daemon to judge, new ones come all the time.
@@ -130,39 +135,18 @@ priv fn changes(model: bool, effort: bool, m: str, e: str, turn: str) -> str {
     else { "Nothing to change: model $m, effort $e" }
 }
 
-/// Short names first, then every model that is in use or that an account names.
+/// What the daemon offers. Before it answered, and with an older one: the short names, and what agents here run on.
 fn App.model_names(a: App) -> Vec<str> {
+    if !a.models.is_empty() { return [m.name.clone() for m in a.models] }
     let out: Vec<str> = ["opus", "sonnet", "haiku"]
-    let more = [a.settings.model.clone()].to_vec()
-    for m in a.account_models { more.push(m.clone()) }
-    for x in a.agents { more.append_move([x.model.clone(), x.ran_on.clone()]) }
-    for m in more { if !m.is_empty() && !out.contains(m) { out.push(m.clone()) } }
+    for x in a.agents { for m in [x.model.clone(), x.ran_on.clone()] { if !m.is_empty() && !out.contains(m) { out.push(m.clone()) } } }
     out
 }
 
-fn App.effort_choices(a: App) -> Vec<Choice> {
-    let now = a.effort_now()
-    let about = ["quick and cheap", "for everyday work", "thinks longer, for hard problems", "thinks much longer", "as long as it takes, costs the most"]
-    let out: Vec<Choice> = [a.option(USUAL, "", "what the account usually does", now.is_empty())]
-    for i in 0..EFFORTS.len() { out.push(a.option(EFFORTS[i], "", about[i], EFFORTS[i] == now)) }
-    out
-}
-
-fn App.model_choices(a: App) -> Vec<Choice> {
-    let now = a.model_now()
-    let out: Vec<Choice> = [a.option(USUAL, "", "what the account usually uses", now.is_empty())]
-    let short_one = false
-    for (name, about) in [("opus", "the strongest, for hard work"), ("sonnet", "strong and quick, for most work"), ("haiku", "the fastest, for small things")] {
-        if now.contains(name) { short_one = true }
-        out.push(a.option(name, "", about, now.contains(name)))
-    }
-    for m in a.model_names() { if !out.any({ c => c.key == m }) { out.push(a.option(m, model_name(m), "", m == now && !short_one)) } }
-    out
-}
-
-priv fn App.option(a: App, key: str, title: str, about: str, now: bool) -> Choice {
-    let start = "${fill(if title.is_empty() { key } else { title }, 14)}  "
-    Choice { key: key.clone(), text: "$start$about", quiet: start.len(), sign: if now { a.look.finished.clone() } else { " " }, ink: .Mark }
+/// Where a model that is not one of the short names comes from.
+fn App.origin_of(a: App, name: str) -> str {
+    for m in a.models { if m.name == name { return if m.from == "account" { "of the account ${clean(m.account, false)}" } else { "used here before" } } }
+    "used here before"
 }
 
 // The screen with everything
@@ -208,11 +192,11 @@ fn App.save_setup(mut a: App, move f: Form) {
         for x in mut f.fields { if x.key == "model" { x.input.set_text(m.clone()) } }
     }
     if f.value("also") != "this chat" {
-        for (name, value) in [("model", f.value("model")), ("effort", effort_of(f))] { a.set_setting(name, value) }
+        for (name, value) in [("model", f.value("model")), ("effort", effort_of(f))] { let _ = a.set_setting(name, value) }
     }
     a.wish = .None
     if id.is_empty() {
-        a.setup = Fresh { name: f.value("name"), model: f.value("model"), effort: effort_of(f), own_copy: f.value("own_copy") != "the folder itself" }
+        a.setup = Fresh { dir: a.setup.dir.clone(), name: f.value("name"), model: f.value("model"), effort: effort_of(f), own_copy: f.value("own_copy") != "the folder itself" }
         a.form = .None
         return
     }

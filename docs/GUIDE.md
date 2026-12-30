@@ -56,16 +56,19 @@ A long text you paste shows as `[pasted 312 lines]` and is sent whole. Press Bac
 see all of it.
 
 When the agent needs you, it asks in the chat, and a Mac notification tells you. Where a yes does something at once, such as
-saving an automation, the question shows all of it. Answer `yes`, or press Esc and then `y`. Click the notification to open that chat.
+saving an automation, the question shows all of it. When it is longer than the screen, Enter reads on first and answers at the end. Answer `yes`, or press Esc and then `y`. Click the notification to open that chat.
 
 ## Commands
 
-Type `/` in an empty box. The list shrinks while you type, Tab completes, Enter runs.
+Type `/` in an empty box. The list shrinks while you type, and goes on to what a command can take: `/model o` already shows
+`opus`. Enter does what the lit row says, Tab only completes, Backspace goes back a step, Esc puts the list away and keeps your text.
+A slip such as `/modle` offers what you meant. What you use often stands on top, and Up brings the last command back. A click on the
+model or the effort under the box opens the same list.
 
 | Command | What happens |
 |---|---|
-| `/new fix the login page` | A new chat. With text, it starts right away |
-| `/chats` | Find another chat |
+| `/new fix the login page` | A new chat. With text, it starts right away. `/new` and a blank lists folders to start in |
+| `/chats` | Go to another chat |
 | `/model sonnet` | The model for this chat, from the next message. Alone it shows a list. `/model opus xhigh` sets both |
 | `/effort high` | How hard it thinks: `low`, `medium`, `high`, `xhigh` or `max`. Shift+Tab goes through them |
 | `/agent` | Name, model and effort of this chat on one screen, also for all new chats |
@@ -74,9 +77,10 @@ Type `/` in an empty box. The list shrinks while you type, Tab completes, Enter 
 | `/timeline` | Your messages, to read again or go back to |
 | `/team`, `/plan`, `/automate`, `/remind` | See below |
 | `/copy` | Copies the last answer. `/copy code` and `/copy chat` too |
+| `/automations` | What runs by itself: run it now, switch it off or on, delete it |
 | `/review`, `/check`, `/undo` | See [Check, review, undo](#check-review-undo) |
 | `/account` | Your accounts |
-| `/settings` | Every setting, to read and to change |
+| `/settings awake false` | Every setting, to read and to change. `default` puts the usual value back |
 | `/help` | Every key |
 
 Skills and commands you already made for Claude Code are in the list too. Vitals looks in `.claude/skills`, `.agents/skills`

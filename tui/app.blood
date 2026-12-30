@@ -88,10 +88,17 @@ pub struct App {
     pub to_terminal: Option<str> = .None
     pub setup: Fresh = Fresh {}
     pub wish: Option<Wish> = .None
-    /// Models the accounts name.
-    pub account_models: Vec<str> = []
+    /// What the list above the box can offer besides agents.
+    pub models: Vec<vitals.accounts.ModelView> = []
+    pub known_accounts: Vec<vitals.accounts.AccountView> = []
+    pub automations: Vec<vitals.automations.Automation> = []
+    /// The line of a list that a click opened, while the box keeps what is in it.
+    pub asked: str = ""
+    /// Commands that ran in this window, and how often each was used at all.
+    pub ran: Vec<(u64, str)> = []
+    pub used: Vec<Used> = []
     /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
-    pub offer_at: u64 = 0
+    pub offer_at: Option<u64> = .None
     pub offer_off: bool = false
     /// The dot under the mouse, and the message that is lit after a jump until a moment.
     pub card: Option<Dot> = .None
@@ -99,7 +106,7 @@ pub struct App {
     /// Where the chat was before the list of messages opened. Nothing means at its end.
     pub came_from: Option<Place> = .None
     /// Skills of the folder `skills_of`.
-    pub skills: Vec<Command> = []
+    pub skills: Vec<Skill> = []
     pub skills_of: str = ""
     /// Whether they have come.
     pub skills_here: bool = false
@@ -141,6 +148,10 @@ pub struct App {
 
 /// From this width on, timelines fit side by side.
 pub const WIDE: u64 = 120
+
+/// What `GET /api/models` answers.
+@derive(std.Json)
+pub struct Offered { pub models: Vec<vitals.accounts.ModelView> = [] }
 
 @derive(std.Json)
 struct Overview { agents: Vec<vitals.core.Agent>, slots: u64 = 0 }
@@ -246,11 +257,6 @@ priv fn App.dress(mut a: App, settings: str) {
     let (look, wrong) = Look.of(s)
     a.look = look
     a.settings = s.clone()
-    if a.picker is .Some(p) && p.seek is .Settings {
-        let next = p.clone()
-        next.renew(a.setting_choices())
-        a.picker = .Some(next)
-    }
     if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
     else if !wrong.is_empty() { a.say("$wrong must be a colour such as #8cb4e2 or rgb(140, 180, 226)", true) }
 }
@@ -400,17 +406,25 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
         .GoOnAll => a.say("All that were cut off go on", false)
         .Settings => a.dress(text)
-        .SetConfig { .. } => {
-            if a.picker is .Some(p) && p.seek is .Settings {
-                let next = p.clone()
-                next.end_edit()
-                a.picker = .Some(next)
-            }
+        .SetConfig { line } => {
             a.dress(text)
+            a.say("Saved: ${line.replace("vitals.", "")}", false)
         }
         .Skills { .. } => {
-            a.skills = std.json.decode<Vec<Command>>(text) ?? []
+            a.skills = std.json.decode<Vec<Skill>>(text) ?? []
             a.skills_here = true
+        }
+        .Models => a.models = (std.json.decode<Offered>(text) ?? Offered {}).models.clone()
+        .Automations => a.automations = std.json.decode<Vec<vitals.automations.Automation>>(text) ?? []
+        .SetAutomation { .. } => {
+            let x = std.json.decode<vitals.automations.Automation>(text) ?? return
+            a.say("${first_words(clean(x.name, false), 40)} is ${if x.enabled { "on" } else { "off" }}", false)
+            a.calls.push(.Automations)
+        }
+        .RunAutomation { .. } => a.say("It runs now, in a chat of its own", false)
+        .DeleteAutomation { .. } => {
+            a.say("Deleted. Its chats stay", false)
+            a.calls.push(.Automations)
         }
         // What changed is an event of the agent.
         .Copy { text: what } => {
@@ -423,7 +437,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
             if call is .SaveAccount { .. } { a.was_sent(call) }
             a.account_at = std.num.min<u64>(a.account_at, std.u64.saturating_sub(list.len(), 1))
-            a.account_models = [x.model.clone() for x in list if !x.model.is_empty()]
+            a.known_accounts = [x.clone() for x in list]
             if a.accounts is .Some(_) { a.accounts = .Some(list) }
         }
     }
@@ -450,6 +464,9 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
+    if call is .Models | .Automations { return }
+    // What was typed for it comes back.
+    if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
     // What was shown at once was not taken.
     if call is .SetUp { .. } { a.wish = .None }
     if a.form is .Some(f) && a.holds(f, call) {

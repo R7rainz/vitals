@@ -45,7 +45,7 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
                 a.writing = true
                 a.load_box()
                 a.box.paste(text)
-                a.offer_at = 0
+                a.offer_at = .None
                 a.keep_box()
             }
             .Redraw
@@ -109,6 +109,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.open_picker(.Agents)
         return .Redraw
     }
+    if !a.asked.is_empty() && a.offer_key(code, mods) { return .Redraw }
     if a.is_writing() {
         a.load_box()
         a.box_key(code, mods)
@@ -342,15 +343,15 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         }
         .Asking => a.answer()
         .Box => a.write()
-        .Model => a.open_picker(.Models)
-        .Effort => a.open_picker(.Efforts)
+        .Model => a.ask_list("/model ")
+        .Effort => a.ask_list("/effort ")
         .Dot { at } => {
             a.card = .None
             a.to_message(at)
         }
         .Offer { at } => {
-            let all = a.offered()
-            if at < all.len() { a.take_command(all[at].name) }
+            let rows = a.offered()
+            if at < rows.len() { a.take_offer(rows[at], a.asked.is_empty()) }
         }
         .Key { code } => return a.on_key(code, 0)
     }

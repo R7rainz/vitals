@@ -71,6 +71,8 @@ pub fn App.new_chat(mut a: App) {
     if !a.cursor.is_empty() { a.before = a.cursor.clone() }
     a.cursor = ""
     a.fresh = true
+    // A folder picked for the last one was only for that one.
+    a.setup.dir = ""
     a.pane = .Story
     a.accounts = .None
     a.writing = true
@@ -119,7 +121,7 @@ fn App.box_key(mut a: App, code: u32, mods: u8) {
         _ => {}
     }
     let _ = a.box.input.handle_key(tui.KeyEvent { code, mods })
-    a.offer_at = 0
+    a.offer_at = .None
     a.offer_off = false
     if a.box.input.text().starts_with("/") { a.ask_skills() }
     a.keep_box()
@@ -134,7 +136,11 @@ priv fn App.caret_row(a: App) -> (u64, bool) {
 
 /// Shows an earlier message of the person, or a later one, and in the end what was typed.
 priv fn App.recall(mut a: App, up: bool) {
-    let mine = [i.text.clone() for i in a.reader.story.items if i.kind is .Asked && i.why is "" | "you"]
+    let all: Vec<(u64, str)> = [(i.ts, i.text.clone()) for i in a.reader.story.items if i.kind is .Asked && i.why is "" | "you"]
+    // Commands leave nothing in the chat, but are worth repeating too.
+    for (at, line) in a.ran { all.push((at, line.clone())) }
+    all.sort_by({ (x: (u64, str), y: (u64, str)) -> std.Ordering => x.0.cmp(y.0) })
+    let mine = [text.clone() for (_, text) in all]
     let to = if up { a.box.back + 1 } else { a.box.back - 1 }
     if to > mine.len() { return }
     if a.box.back == 0 { a.box.typed = a.box.text() }
@@ -164,18 +170,40 @@ priv fn App.question_here(a: App) -> u64 { if a.reader.story.id == a.cursor && a
 /// Whether one key can answer: the open question says what a yes does.
 fn App.asks_yes(a: App) -> bool { a.has_box() && a.find(a.cursor) is .Some(i) && a.agents[i].state == "needs_you" && a.reader.story.id == a.cursor && a.reader.story.question() is .Some(q) && a.reader.story.items[q].wants_yes }
 
-/// Whether all of the open question has been on the screen. Otherwise it goes to the start of it and says so.
+/// A question that does something at once and is longer than the screen starts at its top, not at its end.
+fn App.show_question(mut a: App) -> bool {
+    if !a.asks_yes() || !a.reader.heights.is_following_tail() { return false }
+    let i = a.reader.story.question() ?? return false
+    let seq = a.reader.story.items[i].seq
+    if a.read_from_start == seq || a.reader.heights.height(i) <= a.reader.page { return false }
+    a.question_top(seq)
+    true
+}
+
+priv fn App.question_top(mut a: App, seq: u64) {
+    a.read_from_start = seq
+    a.reader.heights.set_follow_tail(false, a.reader.page)
+    a.reader.place = .Some(Place { seq, row: 0, open: [key_of(x) for x in a.reader.story.items if x.open] })
+}
+
+/// Whether all of the open question has been on the screen. Otherwise it goes on to the next part.
 fn App.has_read_question(mut a: App) -> bool {
     let i = a.reader.story.question() ?? return false
     let (seq, top, tall) = (a.reader.story.items[i].seq, a.reader.heights.top(i), a.reader.heights.height(i))
     let from = a.reader.heights.visible_range(a.reader.page, 0).offset_y
-    if from + a.reader.page >= top + tall && (from <= top || a.read_from_start == seq) { return true }
-    a.read_from_start = seq
+    let began = from <= top || a.read_from_start == seq
+    if began && from + a.reader.page >= top + tall { return true }
+    let step = std.num.max<i64>(a.reader.page - 1, 1)
+    let parts = (std.num.max<i64>(tall - a.reader.page, 0) + step - 1) / step + 1
+    let part: i64 = 1
     // So the keys that scroll move the question, not the list beside it.
     a.start_reading()
-    a.reader.heights.set_follow_tail(false, a.reader.page)
-    a.reader.place = .Some(Place { seq, row: 0, open: [key_of(x) for x in a.reader.story.items if x.open] })
-    a.say("Read the question to its end, then answer again", false)
+    if began {
+        a.reader.scroll(step)
+        part = std.num.min<i64>((from + step - top) / step + 1, parts)
+    } else { a.question_top(seq) }
+    let key = if a.is_writing() { "Enter" } else { "y" }
+    a.say(if part >= parts { "That is all of it. $key answers now" } else { "$key reads on ($part of $parts), then answers" }, false)
     false
 }
 
@@ -194,7 +222,7 @@ fn App.send_waiting(mut a: App) {
         if a.outbox[i].sent { continue }
         a.outbox[i].sent = true
         let (id, text, question) = (a.outbox[i].id.clone(), a.outbox[i].text.clone(), a.outbox[i].question)
-        a.calls.push(if id.is_empty() { Call.Create { body: std.json.encode(NewAgent { name: if a.setup.name.is_empty() { chat_name(text) } else { a.setup.name.clone() }, dir: a.here.clone(), prompt: text, own_copy: a.setup.own_copy, model: a.setup.model.clone(), effort: a.setup.effort.clone() }) } } else { Call.Prompt { id, text, question } })
+        a.calls.push(if id.is_empty() { Call.Create { body: std.json.encode(NewAgent { name: if a.setup.name.is_empty() { chat_name(text) } else { a.setup.name.clone() }, dir: a.dir_now(), prompt: text, own_copy: a.setup.own_copy, model: a.setup.model.clone(), effort: a.setup.effort.clone() }) } } else { Call.Prompt { id, text, question } })
     }
 }
 

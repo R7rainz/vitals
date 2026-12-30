@@ -138,6 +138,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
             return
         }
     }
+    if e.kind == "setup" { return s.add_setup(e) }
     let acts = e.kind == "need" && !e.detail.is_empty()
     let text = if acts { bare(e.text) } else { clean(e.text, true) }
     if e.kind == "user" {
@@ -227,6 +228,24 @@ priv fn Story.first_waiting(s: Story) -> u64 {
         if s.items[i - 1].kind is .Asked { break i }
         continue(i - 1)
     }
+}
+
+/// What the chat runs on now. Only the newest such line stays, because the ones before it say nothing any more.
+priv fn Story.add_setup(mut s: Story, e: vitals.core.Event) {
+    let now = std.json.decode<vitals.core.Setup>(e.detail) ?? return
+    let named = e.text.starts_with("Its name is now") && !e.text.contains("From its next turn")
+    let call = if named { "named" } else { "setup" }
+    loop (i: u64 = s.items.len()) {
+        if i == 0 { break () }
+        if s.items[i - 1].kind is .Note && s.items[i - 1].call == call && !s.items[i - 1].hidden {
+            s.items[i - 1].hidden = true
+            s.touch(i - 1)
+            break ()
+        }
+        continue(i - 1)
+    }
+    let (model, effort) = (if now.model.is_empty() { "default model" } else { now.model.clone() }, if now.effort.is_empty() { "default effort" } else { now.effort.clone() })
+    s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call, text: clean(if named { "Now called ${now.name}" } else { "Now: $model, $effort" }, false) })
 }
 
 priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {

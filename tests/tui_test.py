@@ -406,19 +406,18 @@ class Tui(unittest.TestCase):
         self.see(app, "No agents yet")
         app.keys("/")
         self.see(app, "/model")
-        app.keys("sett", ENTER)
-        self.see(app, "notify.need true")
-        app.keys("notify.need", ENTER)
-        self.see(app, "notify.need false")
-        self.assertFalse(self.call("GET", "/api/config")["notify"]["need"])
-        app.keys(*"\x7f" * len("notify.need"), "slots", ENTER, "\x7f", "99", ENTER)
-        self.see(app, "slots = 99")  # what was typed stays
+        app.keys("sett", ENTER, "notify.need", ENTER)  # the command, the setting, then its value
+        self.see(app, "true")
+        app.keys("fal", ENTER)
+        self.until(lambda: not self.call("GET", "/api/config")["notify"]["need"])
+        app.keys("/settings slots 99", ENTER)
+        self.see(app, "/settings slots 99")  # refused, so what was typed comes back
         self.assertEqual(self.call("GET", "/api/config")["slots"], 8)
         app.keys("\x7f", "\x7f", "3", ENTER)
         self.until(lambda: self.call("GET", "/api/config")["slots"] == 3)
-        app.keys(*"\x7f" * len("slots"), "\x7f")  # nothing typed any more: the lit one goes back to its default
+        app.keys("/settings slots default", ENTER)
         self.until(lambda: self.call("GET", "/api/config")["slots"] == 8)
-        app.keys(ESC, "/new step from a command", ENTER)
+        app.keys("/new step from a command", ENTER)
         self.until(lambda: self.call("GET", "/api/state")["agents"])
         id = self.call("GET", "/api/state")["agents"][0]["id"]
         self.until(lambda: self.said(id) == ["step from a command"])

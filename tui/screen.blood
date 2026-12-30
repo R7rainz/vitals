@@ -40,7 +40,10 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
     a.settle_wish(false)
     a.load_box()
     let rows = std.num.max<u64>(std.u64.saturating_sub(a.body_rows(), a.head_rows()), 1)
-    if a.reader.is_open() { a.reader.measure(a.look, a.text_width(), a.talk_rows()) }
+    if a.reader.is_open() {
+        a.reader.measure(a.look, a.text_width(), a.talk_rows())
+        if a.show_question() { a.reader.measure(a.look, a.text_width(), a.talk_rows()) }
+    }
     for i in 0..a.columns.len() { if a.columns[i].is_open() { a.columns[i].measure(a.look, a.column_width(i) - 2 * a.margin(), rows) } }
     let page = a.list_rows()
     if !a.free_top {
@@ -334,10 +337,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         return out
     }
     if a.picker is .Some(p) {
-        if p.seek is .Settings {
-            out.push(hint("Enter", terminal.KEY_ENTER, if p.editing.is_empty() { "change" } else { "save" }))
-            if p.editing.is_empty() { out.push(hint("Backspace", terminal.KEY_BACKSPACE, "default")) }
-        } else { out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders | .Models | .Efforts { "use" } else if p.seek is .Messages { "stay there" } else { "open" })) }
+        out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else if p.seek is .Messages { "stay there" } else { "open" }))
         if p.seek is .Messages { return [out[0].clone(), hint("Ctrl+E", 0, "write it again"), hint("Ctrl+Y", 0, "copy"), hint("Ctrl+Z", 0, "undo its files"), hint("Esc", terminal.KEY_ESCAPE, "back")] }
         out.push(hint("↑↓", 0, "choose"))
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
@@ -355,7 +355,8 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
         return out
     }
-    if !a.offered().is_empty() { return [hint("Enter", terminal.KEY_ENTER, "run"), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
+    let rows = a.offered()
+    if !rows.is_empty() { return [hint("Enter", terminal.KEY_ENTER, if rows[a.lit_offer(rows)].run is .Write { .. } { "go on" } else { "run" }), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
     if a.is_writing() {
         out.push(hint("/", '/', "commands"))
         out.push(hint("Shift+Tab", 0, "effort"))

@@ -1,110 +1,95 @@
-/// The commands of the message box: what `/` offers while a name is typed, and what each one does. A skill is sent as it
-/// was typed, because Vitals runs it. How the list looks is in box.blood.
+/// The commands of the message box: one table with a line for each, and what each one does. A new command is a line in
+/// `our_commands`, a branch in `obey`, and one in `App.values` (offers.blood) when it takes one of a few things. A skill is sent as
+/// it was typed, because Vitals runs it.
 namespace vitals.tui
 
-@derive(std.Json, std.Eq, std.Show)
+/// What follows a name. `Words` have to, `Maybe` can.
+@derive(Copy, std.Eq, std.Show)
+pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Message, Change, Folder, Automation, Part }
+
 pub struct Command {
     pub name: str
-    pub about: str = ""
-    /// Whose skill it is: `you`, `project` or `vitals`.
-    pub from: str = ""
-    /// What comes after the name, as an example.
-    pub takes: str = ""
-    /// The heading it stands under.
+    /// What happens for the person, in 50 letters at most.
+    pub about: str
+    pub takes: Takes = .Nothing
+    /// What to write after it, shown where it would stand.
+    pub example: str = ""
     pub group: str = ""
+    /// Vitals brings it as a skill, so it only counts when it is there.
+    pub skill: bool = false
 }
 
-priv fn command(group: str, name: str, takes: str, about: str) -> Command { Command { name: name.clone(), about: about.clone(), takes: takes.clone(), group: group.clone() } }
+/// A skill as `GET /api/skills` lists it. `from` is `you`, `project` or `vitals`.
+@derive(std.Json)
+pub struct Skill { pub name: str, pub about: str = "", pub from: str = "" }
 
-/// Those that say nothing without a word after them.
-priv fn needs_text(name: str) -> bool { name is "name" | "team" | "plan" | "automate" | "remind" }
+/// How often a command was used here.
+@derive(std.Json, std.Eq)
+pub struct Used { pub name: str, pub n: u64 }
 
-/// What the app itself can do right now.
-fn App.own_commands(a: App) -> Vec<Command> {
+const TEAM: str = "Agents"
+const LATER: str = "By themselves"
+const CHAT: str = "This chat"
+const APP: str = "Vitals"
+
+/// In the order they are shown.
+pub fn our_commands() -> Vec<Command> {
+    [
+        Command { group: TEAM.clone(), name: "team", about: "helpers build it, then somebody else checks it", takes: .Words, example: "build the export page with tests", skill: true }
+        Command { group: TEAM.clone(), name: "plan", about: "a plan first, nothing changes until you say yes", takes: .Words, example: "add a discount from 20 items on", skill: true }
+        Command { group: TEAM.clone(), name: "review", about: "a second agent looks for faults in the changes" }
+        Command { group: TEAM.clone(), name: "helpers", about: "go to a helper of this chat", takes: .Helper }
+        Command { group: TEAM.clone(), name: "chats", about: "go to another chat", takes: .Chat }
+        Command { group: LATER.clone(), name: "automate", about: "something that runs by itself, again and again", takes: .Words, example: "every weekday 09:00 look at new issues", skill: true }
+        Command { group: LATER.clone(), name: "remind", about: "comes back to something later in this chat", takes: .Words, example: "20m check the build", skill: true }
+        Command { group: LATER.clone(), name: "automations", about: "what runs by itself: start, switch off, delete", takes: .Automation }
+        Command { group: CHAT.clone(), name: "model", about: "which model answers here", takes: .Model }
+        Command { group: CHAT.clone(), name: "effort", about: "how long it thinks. Shift+Tab does it too", takes: .Effort }
+        Command { group: CHAT.clone(), name: "agent", about: "name, model and effort on one screen" }
+        Command { group: CHAT.clone(), name: "timeline", about: "go back to one of your messages", takes: .Message }
+        Command { group: CHAT.clone(), name: "undo", about: "take back the files a message changed", takes: .Change }
+        Command { group: CHAT.clone(), name: "copy", about: "the last answer, its code, or the whole chat", takes: .Part }
+        Command { group: CHAT.clone(), name: "check", about: "the command that proves the work is right" }
+        Command { group: CHAT.clone(), name: "name", about: "another name for this chat", takes: .Words, example: "Invoice bug" }
+        Command { group: APP.clone(), name: "new", about: "an empty chat, or one that starts with your words", takes: .Folder }
+        Command { group: APP.clone(), name: "settings", about: "how Vitals looks and works", takes: .Setting }
+        Command { group: APP.clone(), name: "account", about: "your logins and keys", takes: .Account }
+        Command { group: APP.clone(), name: "help", about: "every key that works right now" }
+    ]
+}
+
+/// Whether it can do something right now.
+priv fn App.can_use(a: App, c: Command) -> bool {
+    if c.skill { return a.skills.any({ s => s.name == c.name }) }
     let there = a.find(a.cursor) is .Some(_)
-    let out: Vec<Command> = []
-    if there { out.push(command("Agents", "review", "", "a second agent reviews the changes")) }
-    if a.helpers_of(a.cursor).1 > 0 { out.push(command("Agents", "helpers", "", "the helpers of this chat")) }
-    out.append_move([
-        command("This chat", "model", "opus", "which model works here")
-        command("This chat", "effort", "high", "how long it thinks. Shift+Tab goes through them")
-        command("This chat", "agent", "", "everything about this agent on one screen")
-    ])
-    if there {
-        out.append_move([
-            command("This chat", "timeline", "", "your messages, to go back to one")
-            command("This chat", "copy", "code", "the last answer. Also its code, or the whole chat")
-            command("This chat", "undo", "", "take back the last change of files")
-            command("This chat", "check", "", "the command that proves the work")
-            command("This chat", "name", "a new name", "another name for this chat")
-        ])
+    match c.name {
+        "review" | "copy" | "check" => there
+        "timeline" | "undo" => there && !a.reader.story.asks.is_empty()
+        "helpers" => a.helpers_of(a.cursor).1 > 0
+        "chats" => a.agents.len() > if there { 1 } else { 0 }
+        _ => true
     }
-    out.append_move([
-        command("Vitals", "new", "", "an empty chat, or one that starts with the text after it")
-        command("Vitals", "chats", "", "find another chat")
-        command("Vitals", "settings", "", "every setting, to read and to change")
-        command("Vitals", "account", "", "your accounts")
-        command("Vitals", "help", "", "every key that works right now")
-    ])
-    out
 }
 
-/// Everything, in the order it is shown: work for agents first, the person's own skills last.
+/// Everything that works now: the table, then the person's own skills, so they never push ours away.
 fn App.all_commands(a: App) -> Vec<Command> {
-    let own = a.own_commands()
-    let (first, last): (Vec<Command>, Vec<Command>) = ([], [])
-    for s in a.skills {
-        // The app's own commands win over a skill of the same name.
-        if own.any({ c => c.name == s.name }) { continue }
-        match s.name {
-            "team" => first.push(Command { group: "Agents", takes: "the goal", ..s.clone() })
-            "plan" => first.push(Command { group: "Agents", takes: "the task", ..s.clone() })
-            "automate" => first.push(Command { group: "By themselves", takes: "what and when", ..s.clone() })
-            "remind" => first.push(Command { group: "By themselves", takes: "20m check the build", ..s.clone() })
-            _ => last.push(Command { group: if s.from == "project" { "Skills of this project" } else if s.from == "vitals" { "Skills of Vitals" } else { "Your skills" }, ..s.clone() })
+    let out = [c.clone() for c in our_commands() if a.can_use(c)]
+    let own = our_commands()
+    for (from, group) in [("you", "Your skills"), ("project", "Skills of this project"), ("vitals", "Skills of Vitals")] {
+        for s in a.skills {
+            let whose = if s.from is "project" | "vitals" { s.from.clone() } else { "you" }
+            // A command of the app wins over a skill of the same name.
+            if whose != from || own.any({ c => c.name == s.name }) { continue }
+            out.push(Command { name: s.name.clone(), about: first_sentence(s.about), takes: .Maybe, example: "what it is about", group: group.clone() })
         }
     }
-    let all: Vec<Command> = []
-    for c in first { all.push(c.clone()) }
-    for c in own { all.push(c.clone()) }
-    for c in last { all.push(c.clone()) }
-    let out: Vec<Command> = []
-    for g in ["Agents", "By themselves", "This chat", "Vitals", "Your skills", "Skills of this project", "Skills of Vitals"] { for c in all { if c.group == g { out.push(c.clone()) } } }
     out
 }
 
-/// What fits the name being typed, best first. Empty when none is typed.
-pub fn App.offered(a: App) -> Vec<Command> {
-    if a.offer_off || !a.is_writing() { return [] }
-    let text = a.box.input.text()
-    if !text.starts_with("/") || text.contains(" ") || text.contains("\n") { return [] }
-    let all = a.all_commands()
-    if text.len() == 1 { return all }
-    let names = [c.name.clone() for c in all]
-    let m = fuzzy.Matcher.new(.Smart)
-    [all[r.index].clone() for r in m.rank_lines(text[1..].clone(), names.view_of(), 0, .Fuzzy)]
-}
-
-/// A key while the list is open. Returns whether it was one for the list.
-fn App.offer_key(mut a: App, code: u32, mods: u8) -> bool {
-    let all = a.offered()
-    if all.is_empty() { return false }
-    let at = std.num.min<u64>(a.offer_at, all.len() - 1)
-    let ctrl = mods & terminal.MOD_CTRL != 0
-    if code == terminal.KEY_DOWN || ctrl && code == 'n' { a.offer_at = std.num.min<u64>(at + 1, all.len() - 1) }
-    else if code == terminal.KEY_UP || ctrl && code == 'p' { a.offer_at = std.u64.saturating_sub(at, 1) }
-    else if code == terminal.KEY_ESCAPE { a.offer_off = true }
-    else if code == terminal.KEY_TAB { a.put_in_box("/${all[at].name} ") }
-    else if code == terminal.KEY_ENTER && mods == 0 { a.take_command(all[at].name) }
-    else { return false }
-    true
-}
-
-/// Runs the command, or waits for the word it needs.
-pub fn App.take_command(mut a: App, name: str) {
-    if needs_text(name) { return a.put_in_box("/$name ") }
-    a.put_in_box("/$name")
-    a.send()
+priv fn first_sentence(text: str) -> str {
+    let t = clean(text, false)
+    let end = t.find_from(". ", 0) ?? t.len()
+    t[0..end].trim()
 }
 
 priv fn is_name(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' }
@@ -125,25 +110,50 @@ fn chat_name(text: str) -> str {
     first_words(if rest.is_empty() { name } else { rest }, 28)
 }
 
-/// Does what a message that starts with `/` asks for. Returns `false` when it is a message for the agent after all.
+/// Empties the place the command was typed in and keeps it for later: in the history of the box, and in what is used often.
+priv fn App.command_done(mut a: App, name: str, line: str) {
+    if a.asked.is_empty() { a.put_in_box("") } else { a.asked = "" }
+    a.ran.push((a.now, line.trim().clone()))
+    a.count_use(name)
+}
+
+priv fn App.count_use(mut a: App, name: str) {
+    for u in mut a.used {
+        if u.name == name {
+            u.n += 1
+            return
+        }
+    }
+    a.used.push(Used { name: name.clone(), n: 1 })
+}
+
+/// Does what a line that starts with `/` asks for. Returns `false` when it is a message for the agent after all.
 fn App.obey(mut a: App, text: str) -> bool {
     let (name, end) = command_in(text) ?? return false
     let rest = text[end..].trim()
-    let mine = name == "agents" || a.own_commands().any({ c => c.name == name })
-    let skill = !mine && a.skills.any({ s => s.name == name })
-    if !mine && !skill {
+    let c = (a.all_commands()).find({ c => c.name == name }) ?? {
         // One that was pasted, or typed faster than the list came.
         let late = !a.skills_here
         a.ask_skills()
-        a.say(if late { "Looking for /$name. Press Enter again in a moment" } else { "There is no /$name. Put a blank before it to send it as text" }, true)
+        a.say(if late { "Looking for /$name. Press Enter again in a moment" } else if our_commands().any({ c => c.name == name }) { "/$name has nothing to do here yet" } else { "There is no /$name. Put a blank before it to send it as text" }, true)
         return true
     }
-    if needs_text(name) && rest.is_empty() {
-        a.say("Write what it is about after /$name", true)
+    let in_box = a.asked.is_empty()
+    if c.takes is .Words && rest.is_empty() {
+        a.write_line("/$name ", in_box)
+        a.say("Say what after /$name, such as: ${c.example}", true)
         return true
     }
-    if skill { return false }
-    a.put_in_box("")
+    if c.skill || c.takes is .Maybe {
+        a.count_use(name)
+        return false
+    }
+    // Those that take one of a few things and got none show them.
+    if rest.is_empty() && !c.runs_alone() {
+        a.write_line("/$name ", in_box)
+        return true
+    }
+    a.command_done(name, text)
     match name {
         "new" => {
             a.new_chat()
@@ -153,97 +163,75 @@ fn App.obey(mut a: App, text: str) -> bool {
                 a.send()
             }
         }
-        // The second name is what it was called at first.
-        "chats" | "agents" => a.open_picker(.Agents)
-        "helpers" => a.open_picker(.Helpers)
-        "model" | "effort" => if rest.is_empty() { a.open_picker(if name == "model" { .Models } else { .Efforts }) } else { a.choose(name, rest) }
-        "name" => a.choose(name, rest)
+        "model" | "effort" => if !a.choose(name, rest) { a.write_line("/$name ", in_box) }
+        "name" => { let _ = a.choose(name, rest) }
+        "settings" => if !a.set_by_line(rest) { a.write_line(text, in_box) }
         "agent" => a.form = .Some(a.setup_form())
-        "account" => {
-            a.accounts = .Some([])
-            a.calls.push(.Accounts)
-        }
-        "settings" => a.open_picker(.Settings)
-        "timeline" => a.open_timeline()
         "copy" => a.copy_command(rest)
-        "undo" => a.undo()
         "review" => a.review()
         "check" => a.calls.push(.Check { id: a.cursor.clone() })
-        _ => {
+        "help" => {
             // The next key is one of those shown, not a letter for the box.
             a.writing = false
             a.menu = true
             a.menu_top = 0
         }
+        // The rest take a thing from the list, by itself or by the first that fits what was typed.
+        _ => {
+            let fits = a.values(c, rest)
+            if fits.is_empty() {
+                a.write_line("/$name ", in_box)
+                a.say("Nothing here is called ${clean(rest, false)}", true)
+            } else { a.take_offer(fits[0], in_box) }
+        }
     }
     true
 }
 
-/// Asks for the skills of the open chat's folder, once for each folder.
+/// Puts a line where commands are typed: the box, or the list that was opened over it by a click.
+fn App.write_line(mut a: App, text: str, in_box: bool) {
+    a.offer_at = .None
+    a.offer_off = false
+    if in_box { a.put_in_box(text) } else { a.asked = text.clone() }
+}
+
+/// Asks for the skills of the open chat's folder, once for each folder, and for the models and accounts to offer.
 fn App.ask_skills(mut a: App) {
-    let dir = if a.find(a.cursor) is .Some(i) { a.agents[i].dir.clone() } else { a.here.clone() }
+    let dir = a.dir_now()
     if a.skills_of == dir || !(a.link is .Online) { return }
     a.skills_of = dir.clone()
     a.skills = []
     a.skills_here = false
-    a.calls.push(.Skills { dir })
-    // For the models they name.
-    a.calls.push(.Accounts)
+    a.calls.append_move([.Skills { dir }, .Models, .Accounts, .Automations])
 }
 
-/// The name that was most likely meant, when `word` is only mistyped.
-fn meant(word: str, names: Vec<str>) -> Option<str> {
-    let best: Option<str> = .None
-    let least = (word.len() + 1) / 3 + 1
-    for n in names {
-        let d = typing_distance(std.text.ascii_lower_str(word), std.text.ascii_lower_str(n))
-        if d < least {
-            least = d
-            best = .Some(n.clone())
-        }
-    }
-    best
-}
-
-/// Letters missing, too many, wrong, or two in the wrong order, each counted once.
-fn typing_distance(x: str, y: str) -> u64 {
-    let (before, last): (Vec<u64>, Vec<u64>) = ([], [i for i in 0..y.len() + 1])
-    for i in 1..x.len() + 1 {
-        let row: Vec<u64> = [i]
-        for j in 1..y.len() + 1 {
-            let d = std.num.min<u64>(std.num.min<u64>(last[j], row[j - 1]) + 1, last[j - 1] + if x.byte(i - 1) == y.byte(j - 1) { 0 } else { 1 })
-            if i > 1 && j > 1 && x.byte(i - 1) == y.byte(j - 2) && x.byte(i - 2) == y.byte(j - 1) { d = std.num.min<u64>(d, before[j - 2] + 1) }
-            row.push(d)
-        }
-        before = last.clone()
-        last = row
-    }
-    last[y.len()]
-}
+/// The folder of the open chat, or the one a new chat will work in.
+fn App.dir_now(a: App) -> str { if a.find(a.cursor) is .Some(i) { a.agents[i].dir.clone() } else if a.setup.dir.is_empty() { a.here.clone() } else { a.setup.dir.clone() } }
 
 // Settings
 
-pub fn App.setting_choices(a: App) -> Vec<Choice> {
-    [{
-        let value = vitals.config.value_of(a.settings, k.name)
-        // Without a value of its own the default counts, and that may be one in words.
-        let start = "${fill(k.name, 18)}  ${fill(if value.is_empty() { k.default.replace("your terminal's ", "") } else { value }, 14)}  "
-        Choice { key: k.name.clone(), quiet: start.len(), text: "$start${k.about}" }
-    } for k in vitals.config.knobs()]
-}
-
-/// Enter on a setting: true and false change places, anything else is typed.
-fn App.change_setting(mut a: App, name: str) {
-    let now = vitals.config.value_of(a.settings, name)
-    if now == "true" || now == "false" { return a.set_setting(name, if now == "true" { "false" } else { "true" }) }
-    if a.picker is .Some(p) {
-        let next = p.clone()
-        next.edit(name, now)
-        a.picker = .Some(next)
+/// `slots 3`. The value `default` puts the usual one back. Returns `false` when it cannot be.
+priv fn App.set_by_line(mut a: App, rest: str) -> bool {
+    let end = rest.find_from(" ", 0) ?? rest.len()
+    let name = rest[0..end].clone()
+    let value = rest[end..].trim()
+    if !vitals.config.knobs().any({ k => k.name == name }) {
+        a.say("There is no setting ${clean(name, false)}${if meant(name, [k.name.clone() for k in vitals.config.knobs()]) is .Some(n) { ". Did you mean $n?" } else { "" }}", true)
+        return false
     }
+    if value.is_empty() { return false }
+    a.set_setting(name, if value == USUAL { "" } else { value })
 }
 
 /// An empty `value` puts the default back. Vitals checks it, and says what is wrong.
-fn App.set_setting(mut a: App, name: str, value: str) {
-    try { a.calls.push(.SetConfig { line: vitals.config.line_for(name, value)? }) } catch { vitals.config.Refused { message } => a.say(message, true) }
+fn App.set_setting(mut a: App, name: str, value: str) -> bool {
+    try {
+        a.calls.push(.SetConfig { line: vitals.config.line_for(name, value)? })
+        true
+    } catch {
+        vitals.config.Refused { message } => {
+            a.say(message, true)
+            false
+        }
+    }
 }
