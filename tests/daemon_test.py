@@ -1079,14 +1079,14 @@ wait
         repo = tempfile.mkdtemp(prefix="vitals-skills-")
         os.makedirs(f"{repo}/.claude/skills/twice")
         with open(f"{repo}/.claude/skills/twice/SKILL.md", "w") as f:
-            f.write("---\ndescription: Does it twice.\n---\n step step \n")
+            f.write("---\ndescription: Does it twice.\n---\nplease step now\n")
         listed = self.call("GET", "/api/skills?dir=" + urllib.parse.quote(repo))[1]
         self.assertIn({"name": "twice", "about": "Does it twice."}, listed)
         self.assertNotIn("twice", [s["name"] for s in self.call("GET", "/api/skills")[1]])
         self.assertEqual(self.call("GET", "/api/skills?dir=/nowhere")[0], 422)
-        id = self.in_project(repo, "/twice step")
-        self.assertEqual(self.wait(id, "idle")["steps"], 1)
-        self.assertEqual(self.events(id, "user")[0]["text"], "/twice step")  # as typed
+        id = self.in_project(repo, "/twice and step")
+        self.assertEqual(self.wait(id, "idle")["steps"], 2)  # one from the skill, one from what was typed after it
+        self.assertEqual(self.events(id, "user")[0]["text"], "/twice and step")  # as typed
         self.assertEqual(self.wait(self.in_project(repo, "/unknown step"), "idle")["steps"], 1)
 
     def plan(self, **wish):
