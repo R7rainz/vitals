@@ -37,3 +37,26 @@ test "every way to name a filter in a project is seen" {
         assert own_filters(dir)? == ["filter.a\tb.clean", "filter.C.process", "filter.far.smudge", "filter.near.smudge"]
     }
 }
+
+test "what a project tells Git LFS to start counts only for a person who has it" {
+    let own = """
+        local\tlfs.repositoryformatversion
+        local\tlfs.https://a.example/x.access
+        local\tlfs.standalonetransferagent
+        local\tcredential.https://a.example.username
+        local\tcore.sshcommand
+        worktree\tcore.askpass
+        local\tcredential.helper
+        local\tcredential.https://a.example.helper
+        local\tlfs.extension.x.smudge
+        local\tlfs.CustomTransfer.x.path
+        local\ta.lfs.customtransfer.x.path
+        """
+    assert filters_in("global\tfilter.mine.smudge\nglobal\tcore.sshcommand\n$own").is_empty()
+    for scope in ["global", "system", "unknown"] {
+        assert filters_in("$scope\tfilter.lfs.process\n$scope\tcredential.helper\n$own") == [
+            "core.sshcommand", "core.askpass", "credential.helper", "credential.https://a.example.helper",
+            "lfs.extension.x.smudge", "lfs.CustomTransfer.x.path", "a.lfs.customtransfer.x.path",
+        ]
+    }
+}

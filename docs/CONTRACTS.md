@@ -256,7 +256,8 @@ that, and nothing else does. The runner asks it before every start of Claude Cod
   original knows that copy. A project inside a project is one of its own.
 - An answer holds for the settings as they were. `seen` is their fingerprint, `none` without a file. `on` tells whether they count from
   the next turn on, `open` that the person has not answered for them, `changed` that they trusted the project with other ones.
-- The same yes lets file filters run that the project's own Git settings name, or could name through an `includeIf`.
+- The same yes lets file filters run that the project's own Git settings name, or could name through an `includeIf`,
+  and what those settings tell the Git LFS of the person to start.
   `make_copy` in `daemon/copy.blood` asks for it, and without it that turn ends with an `error` that names `/trust`. It holds for all of
   them, because a clone or a pull does not write those settings.
 - While it is `open`, a `note` says so once in each chat, with the fingerprint as `detail`. It holds nothing up. Helpers do not say it.

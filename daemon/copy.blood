@@ -28,19 +28,32 @@ pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.
     (if inside.is_empty() { path } else { "$path/$inside" }, branch)
 }
 
-/// Filters that the Git settings in the project name, and not those of the person. Git runs their programs whenever it fills a copy or
-/// compares its files. Settings that count only under a condition are named too: they can hold filters that show up only in the copy.
-/// So can those that `config.worktree` includes, because Git copies that file, and a relative path in it then leads elsewhere.
+/// Settings in the project, and not those of the person, that can start programs when Git fills a copy or compares its files.
 priv fn own_filters(dir: str) -> Vec<str> needs { std.sys.Process } fails { CopyError } {
+    filters_in(git(dir, ["config", "--list", "--show-scope", "--name-only"])?)
+}
+
+/// Filters, first of all. Settings that count only under a condition are named too: they can hold filters that show up only in the copy.
+/// So can those that `config.worktree` includes, because Git copies that file, and a relative path in it then leads elsewhere.
+priv fn filters_in(list: str) -> Vec<str> {
     let out: Vec<str> = []
-    for line in git(dir, ["config", "--list", "--show-scope", "--name-only"])?.lines() {
-        for scope in ["local\t", "worktree\t"] {
-            if !line.starts_with(scope) { continue }
-            let key = line[scope.len()..]
-            if key.starts_with("filter.") || key.starts_with("includeif.") || (scope == "worktree\t" && key.starts_with("include.")) { out.push(key.clone()) }
-        }
+    let has_lfs = list.lines().any({ l => !is_own(l) && l.contains("\tfilter.lfs.") })
+    for line in list.lines() {
+        if !is_own(line) { continue }
+        let key = line[(line.find("\t") ?? 0) + 1..]
+        if key.starts_with("filter.") || key.starts_with("includeif.") || line.starts_with("worktree\tinclude.") || (has_lfs && starts_from_lfs(key)) { out.push(key.clone()) }
     }
     out
+}
+
+/// The scope comes first. The others are those of the person and the computer.
+priv fn is_own(line: str) -> bool { line.starts_with("local\t") || line.starts_with("worktree\t") }
+
+/// Git LFS is a filter of the person, but it starts what these settings name: for the files themselves, or to log in for a download.
+/// `lfs.standalonetransferagent` only chooses among them. Its releases look for `customtransfer` anywhere in a name.
+priv fn starts_from_lfs(key: str) -> bool {
+    let k = key.lower()
+    k.starts_with("lfs.extension.") || k.contains("customtransfer") || k == "core.sshcommand" || k == "core.askpass" || (k.starts_with("credential.") && k.ends_with(".helper"))
 }
 
 /// Vitals can die after Git made the copy and before that was written down. Then the copy is there, but its agent does not

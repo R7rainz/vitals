@@ -27,7 +27,7 @@ fixed in 0.1.0.
 - Who may open the data folder and the files in it.
 
 **Only read, or covered by our usual tests:** which addresses the web tools may open, notifications, panes, undo and copies with links in
-them, the way of an API key to its provider, the update and the installer.
+them, the way of an API key to its provider, the update, the installer, and what a project's Git settings can make Git LFS start.
 
 **Not checked:**
 
