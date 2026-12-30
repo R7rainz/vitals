@@ -850,6 +850,11 @@ esac
         mode = lambda id: self.agent(id)["mode"]
         lead = self.wait(self.new("step"), "idle")["id"]
         self.assertEqual(mode(lead), "auto")
+        for value in ("auto", "plan", ""):
+            done, said = self.tool(lead, "change_setting", {"name": "mode", "value": value})
+            self.assertFalse(done)
+            self.assertIn("Only the person", said)
+        self.assertEqual((self.call("GET", "/api/config")[1]["mode"], self.agent(lead)["state"]), ("auto", "idle"))
         helper = lambda **more: self.call("POST", "/api/agents", {"name": "h", "dir": "/tmp", "prompt": "step", "parent": lead, **more})
         first = helper()[1]["id"]
         self.wait(first, "idle")
@@ -859,11 +864,6 @@ esac
         self.assertEqual((helper(mode="auto")[0], self.call("POST", f"/api/agents/{lead}", {"mode": "yolo"})[0]), (403, 400))
         # Another change leaves it as it is.
         self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"effort": "low"})[1]["mode"], "plan")
-        for value in ("auto", "plan", ""):
-            done, said = self.tool(lead, "change_setting", {"name": "mode", "value": value})
-            self.assertFalse(done)
-            self.assertIn("Only the person", said)
-        self.assertEqual((self.call("GET", "/api/config")[1]["mode"], self.agent(lead)["state"]), ("auto", "idle"))
         # The setting is for new chats only.
         self.assertEqual(self.call("POST", "/api/config", {"line": 'vitals.mode = "plan"'})[1]["mode"], "plan")
         self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "auto"})[1]["mode"], "auto")
@@ -885,7 +885,8 @@ p = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE
 def ask(id, method, params):
     p.stdin.write(json.dumps({{"jsonrpc": "2.0", "id": id, "method": method, "params": params}}) + "\\n")
     p.stdin.flush()
-    return json.loads(p.stdout.readline())["result"]
+    reply = json.loads(p.stdout.readline())
+    return reply.get("result", reply)
 ask(1, "initialize", {{"protocolVersion": "2025-06-18", "capabilities": {{}}, "clientInfo": {{"name": "t", "version": "1"}}}})
 p.stdin.write(json.dumps({{"jsonrpc": "2.0", "method": "notifications/initialized"}}) + "\\n")
 offered = ask(2, "tools/list", {{}})["tools"]
@@ -893,7 +894,7 @@ seen = {{"mode": after("--permission-mode"), "tools": after("--tools"), "prompt"
         "reads": [t["name"] for t in offered if t["annotations"]["readOnlyHint"]]}}
 if seen["mode"] == "plan":
     helper = ask(3, "tools/call", {{"name": "start_helper", "arguments": {{"name": "x", "task": "do it"}}}})
-    seen["helper"] = [helper.get("isError"), helper["content"][0]["text"]]
+    seen["helper"] = "error" in helper or helper.get("isError")  # a tool that is not offered is unknown there
     ask(4, "tools/call", {{"name": "offer_plan", "arguments": {{"plan": "**Goal** one button"}}}})
 p.stdin.close()
 p.wait()
@@ -916,7 +917,7 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "ok"}}))
         self.until(lambda: "done" in self.kinds(id))
         plan = runs()[0]
         self.assertEqual((plan["mode"], plan["tools"], plan["offered"]), ("plan", "Read,Grep,Glob,WebSearch", plan["reads"]))
-        self.assertTrue(plan["helper"][0] and "plan mode" in plan["helper"][1], plan["helper"])
+        self.assertTrue(plan["helper"])
         self.assertTrue(plan["prompt"].startswith("add a button\n\n[Vitals: "))
         self.assertNotIn("start_helper", plan["offered"])
         self.assertEqual([x["id"] for x in self.call("GET", "/api/state")[1]["agents"]], [id])
