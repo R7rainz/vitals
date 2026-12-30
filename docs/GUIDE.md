@@ -419,14 +419,22 @@ their name. Press Enter on one: Vitals makes a copy with all of its history and 
   what it knew there. Claude Code keeps what comes from then on as a new conversation beside the old one, so the original is not touched.
 - Any other chat comes as a record. The agent gets the newest messages word for word, the summary that the other program wrote about the older
   ones when there is one, and a tool to search the rest. What its steps brought it only sees when it looks for it, so that a web page it read long
-  ago cannot give it orders. The same happens when Claude Code has cleaned the original away.
+  ago cannot give it orders. The same happens when Claude Code has cleaned the original away, or when you went back to an earlier message there after
+  you brought the chat here. The chat then says "Claude Code cannot go on with this conversation, so the agent works from a record of it and can look up
+  the rest".
+- **Not every text in an old chat is yours.** Some came from another agent or a program, and the files do not always say so. Above such a message
+  stands "Another agent", "Through another program" or "Not certain who". The agent does not take it for your wish, and asks you first when it came
+  through another program. When an agent does not go on with something you did want, write it once more.
+- What you took back in Claude Code, with Esc Esc, does not come along. The chat says how many messages that were.
+- **A chat that jcode had taken over from Claude Code** has only the newest part of it, because jcode leaves the older messages out. The list then says
+  "(newest part)", and how many are missing. The whole one stands in the list too, with `Claude` behind its name. Take that one if it is still there.
 - Of what a step brought, such as a long file, the copy keeps the first 4,000 bytes. The rest is only in the original. When a message is too large
   or broken, the chat says how many are missing.
 - Vitals only reads the files of the other program: to show this list, to find a chat you ask for, and on the first screen, to offer you one. It
   never changes them. The chat can stay open there: what you do in one of the two after you pressed Enter does not come to the other. Both work in
   the same folder though, so do not let them change the same files at once.
 - Chats of helpers in jcode show in grey when you search for them, also by the name jcode gave them, such as `owl`. Two chats with the same title also show what you wrote last. The list leaves out runs that a
-  program started, side agents of Claude Code, and empty chats. A chat you took over is there once, as the one in Vitals.
+  program started, side agents of Claude Code, and empty chats. A chat you took over is there once, as the one in Vitals. When the original changed since, Vitals says so as you open it.
 - The copy starts with your usual mode and model. Pictures do not show in it, and `/undo` does not reach what was done in the other program.
 - jcode keeps its files in `~/.jcode`, and Claude Code in `~/.claude`. For another place start Vitals with `JCODE_HOME` or `CLAUDE_CONFIG_DIR`
   set. The folders of your Claude accounts in Vitals count too.

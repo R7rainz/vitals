@@ -107,6 +107,10 @@ test "a copy holds the whole history, and its agent knows it" {
         let again = vitals.core.load_agents(home, mut bad)?
         assert bad.is_empty() && again.len() == 1 && again[0].origin == "jcode:s1" && again[0].last_seq == 11
         assert !(std.sys.Fs.exists("$home/coming/agents/a1")?)
+        // Its last line is one that no text can know: another in each copy.
+        let _ = copy_chat(home, new_chat("a2"), f, "")?
+        let word = before.split_once("## The end of the record: END-")?.after[0..12].clone()
+        assert before.contains("the word END-$word in it") && !std.sys.Fs.read_text(vitals.core.before_file(home, "a2"))?.contains(word)
         std.sys.Fs.remove_tree(home) ?? ()
     }
 }

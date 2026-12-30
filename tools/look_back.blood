@@ -6,6 +6,8 @@ namespace vitals.tools
 const MOST: u64 = 24_000
 const SHORT: u64 = 1_200
 const LONG: u64 = 18_000
+/// Bytes that are shown before the words.
+const BEFORE: u64 = 300
 /// Steps before and after such a place.
 const AROUND: u64 = 8
 
@@ -17,7 +19,7 @@ pub fn began_elsewhere(home: str, agent: str) -> bool needs { std.sys.Fs } { std
 pub fn look_back_tools() -> Vec<Tool> {
     [Tool {
         name: "look_back"
-        about: "Search all that was said and done in this chat, also long ago. Gives the newest places that hold all of the words, each with its number. With `around` and such a number you read what stands before and after it."
+        about: "Search all that was said and done in this chat, also long ago. Gives the newest places that hold all of the words, each with its number. With `around` and such a number you read what stands before and after it. With both you read that place from where the first of the words stands."
         schema: r#"{"type":"object","properties":{"words":{"type":"string"},"around":{"type":"integer"}}}"#
     }]
 }
@@ -33,9 +35,10 @@ pub fn run_look_back(name: str, input: str, caller: Caller) -> Option<ToolOutput
         if ask.around > 0 && e.seq + AROUND < ask.around { return false }
         let (who, text) = as_told(e)
         if e.kind == "result" && vitals.engines.is_clipped(text) { cut += 1 }
-        let fits = if ask.around > 0 { e.seq <= ask.around + AROUND } else { let low = std.text.lower(text); words.all({ w => low.contains(w) }) }
+        let low = if words.is_empty() { "" } else { std.text.lower(text) }
+        let fits = if ask.around > 0 { e.seq <= ask.around + AROUND } else { words.all({ w => low.contains(w) }) }
         if text.trim().is_empty() || !fits { return true }
-        let part = "${e.seq}. $who:\n${vitals.core.quoted(vitals.engines.clip(text.trim().clone(), if e.seq == ask.around { LONG } else { SHORT }))}"
+        let part = "${e.seq}. $who:\n${vitals.core.quoted(from_words(text, if words.is_empty() { 0 } else { std.text.find(low, words[0]) ?? 0 }, if e.seq == ask.around { LONG } else { SHORT }))}"
         if ask.around == 0 { size += part.len() }
         found.push(part)
         size < MOST
@@ -47,6 +50,12 @@ pub fn run_look_back(name: str, input: str, caller: Caller) -> Option<ToolOutput
     }
     found.reverse()
     .Some(ToolOutput.good("$RECORD${if size >= MOST { " There is more than fits here. These are the newest." } else { "" }}\n\n${std.text.join(found, "\n\n")}"))
+}
+
+/// So much of the text that what was looked for, which begins at byte `at`, is in it.
+priv fn from_words(text: str, at: u64, max: u64) -> str {
+    if at + BEFORE < max { return vitals.engines.clip(text.trim().clone(), max) }
+    "[the part before is not shown] ${vitals.engines.clip(text[text.floor_char_boundary(std.num.min<u64>(at, text.len()) - BEFORE)..].clone(), max)}"
 }
 
 /// Before every answer, because a page that was read long ago can say anything.

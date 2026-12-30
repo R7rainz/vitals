@@ -8,7 +8,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 | Kind | Meaning | Uses |
 |---|---|---|
-| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
+| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. In the part of a chat that came from another program also `another` (another agent), `through` (through another program, most likely the person) and `unsure` (nobody can tell). Only `you` is certainly the person. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
@@ -227,8 +227,9 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 
 - **Order.** A new chat starts on the first account that is healthy and at most 97% full for its model. After that a chat stays where it
   is as long as that holds, because its conversation is cached there. Fuller accounts come last, and are still used.
-- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on under the
-  same id. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
+- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on there
+  under a new id, so it never lies over a file that is there. A copy that nothing went on with is removed. A chat that the person has in Claude Code
+  is not touched in either folder. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
   wrote since, the changed files and the newest steps.
 - **All used up.** The agent is `queued`, with `Agent.paused` true, `Agent.resumes` the time in Unix milliseconds and `doing` the text of
   the `paused` event. It takes no slot. It goes on by itself at that time, or at once when an account is added, saved, switched on or
@@ -371,9 +372,17 @@ Only plain files are read, and `value_of` and `each_line` leave out what is brok
 `copy_chat` makes a chat of ours out of one: `events.jsonl` with the times of the original, then a `note` with `why` = `elsewhere`, where what happened there ends.
 A chat of Claude Code keeps its id as `session` when an account of ours has the folder it lies in. The first turn then runs with `--resume` and
 `--fork-session`, which gives it an id of its own and leaves the file of the person alone, and with `--resume-session-at` and `Agent.origin_at`, the last
-line that came along, because the person may have gone on there since. When that conversation or that line is gone, `before.md` does it.
+line that came along, because the person may have gone on there since. When that conversation or that line is gone, `before.md` does it, and a `note` says so.
+The id of a chat of Claude Code in any login folder but the first is `<its id>.<8 letters that stand for the folder>`, because the same conversation can lie
+in two of them with more in one. `conversation_of` gives the id itself.
+
+Who wrote what is decided in `elsewhere/voices.blood` by the rules of the program that wrote the file. What fits none of them is `unsure`: never a wish of
+the person, and never left out in silence. The agent gets only the number of such a text. `elsewhere/way.blood` finds what the person took back in
+Claude Code: two of their messages behind the same line, of which one leads to the end. That does not come along, and the note says how many.
+
 `before.md` beside it is what the agent is told: the newest 160,000 bytes, and the summary of the other program. Whatever others wrote goes through
-`quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up. `history` in `engines/runner.blood` hands it over like the
+`quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up, nor the reason that was once given for a step. It ends with a word made for this one copy, so no text knows it, and
+the rules stand once more behind that, where a model reads them last. `history` in `engines/runner.blood` hands it over like the
 summary for another account, so there is no second way for that. It grows in `<home>/coming` and moves in one step. `Agent.origin` is `<source>:<id>`, and
 the same chat is never taken over twice, also not when it is closed.
 
@@ -461,8 +470,8 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |
 | `POST /api/agents/{id}/open` | | the Agent, in the lists again |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
-| `GET /api/elsewhere?from=N` | | `{chats:[{source,id,title,also,name,helper,dir,branch,model,when,bytes,asked,answer}],next}`, a page of the chats of other programs, the newest first, without those that go on here. `name` is what jcode calls it, and `also` its other titles. `helper` is one that only another agent wrote to: the app shows it to somebody who searches. `next` is the `from` of the next page, 0 after the last. A page can be empty. What nobody knows is empty |
-| `POST /api/elsewhere` | `{source,id}` | takes one over. 200 with `{of,id,problem}` when it is here already, else 202, and `event: taken` tells the rest: `of` is `<source>:<id>`, `id` the new agent, or `problem` why there is none. 404 when it is not there any more |
+| `GET /api/elsewhere?from=N` | | `{chats:[{source,id,title,also,name,helper,dir,branch,model,when,bytes,asked,answer,omitted,original}],next}`, a page of the chats of other programs, the newest first, without those that go on here. `name` is what jcode calls it, and `also` its other titles. `helper` is one that only another agent wrote to: the app shows it to somebody who searches. `next` is the `from` of the next page, 0 after the last. A page can be empty. What nobody knows is empty. `omitted` is how many older messages jcode left out when it took the chat over from Claude Code, and `original` whether that one is in the list too |
+| `POST /api/elsewhere` | `{source,id}` | takes one over. 200 with `{of,id,problem,changed}` when it is here already, `changed` when the original did since, else 202, and `event: taken` tells the rest: `of` is `<source>:<id>`, `id` the new agent, or `problem` why there is none. 404 when it is not there any more |
 | `GET /api/facts?of=KEY,KEY` | | `[{of,messages,bytes,when,asked,answer}]` for chats here (their id) and elsewhere (`<source>:<id>`), 100 at most. Only those that are known. The others are counted now, each comes as `event: facts`, and the next call forgets those that wait |
 | `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |
 | `POST /api/deleted/{id}` | | the Agent, back with its history. What did not come back with it, such as a reminder, is a `note` in the chat. 404 when it is not there any more, 422 when it cannot be read. Open apps get `event: agent` |

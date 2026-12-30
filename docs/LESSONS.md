@@ -187,6 +187,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **What an agent is told to look up in a file it may not be able to read.** Outside of its folder `ask` wants a yes for every look, and our own
   engine reads nothing there. Give it a tool of ours, which every mode and engine lets through, such as `look_back`.
 
+- **A list of beginnings does not tell whose words a text holds.** 295 of 1,621 "messages of the person" in old chats were notes of a program and
+  words of other agents. Read how the program that wrote the file decides it, take that rule, and call the rest not certain.
+- **An id in a file is the person's, also in our copy of it.** Copying a conversation to a second login under its id wrote over a longer one that lay
+  there. Whoever puts a file into a folder of another program gives it a new id and makes it with `CreateNew`.
+- **A log of messages is not one line of events.** In Claude Code going back starts a second way from the same line, and both stay in the file. Follow
+  what each line names as the one before it.
+
 ## A new computer does not have `~/.local/bin` in its PATH
 
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look

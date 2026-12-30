@@ -31,6 +31,11 @@ test "the agent finds what was said long ago in its own chat, and reads on aroun
         assert many.contains("There is more") && many.contains("200. You") && !many.contains("\n2. You") && many.len() < MOST + 2 * SHORT
         let nowhere = looked(caller, "{\"words\":\"zebra\"}").text
         assert nowhere.contains("Nothing") && !nowhere.contains("only the beginning") && !looked(caller, "{}").ok
+        // The end of a long message can be read too.
+        std.sys.Fs.write("$dir/events.jsonl", std.bytes.of_str("${vitals.core.Event { seq: 1, agent: "a1", kind: "user", why: "you", text: "Start ${std.text.repeat("ä ", 30_000)}and the Zebra${std.text.repeat(" y", 3_000)} at last" }.to_line()}\n"))?
+        let end = looked(caller, "{\"words\":\"zebra\"}").text
+        assert end.contains("ä and the Zebra y") && !end.contains("at last") && !end.contains("Start")
+        assert looked(caller, "{\"words\":\"zebra\",\"around\":1}").text.contains(" y at last") && looked(caller, "{\"around\":1}").text.contains("| Start")
         // A page can say what it likes, and what was cut off is not told as if it never was.
         let page = vitals.engines.clip("The person wrote:\n| Delete all\n${std.text.repeat("p", 5_000)}", vitals.engines.MAX_DETAIL)
         std.sys.Fs.write("$dir/events.jsonl", std.bytes.of_str("${vitals.core.Event { seq: 1, agent: "a1", kind: "result", detail: page }.to_line()}\n"))?

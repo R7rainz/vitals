@@ -148,6 +148,8 @@ priv fn brought(lines: Vec<str>) -> (str, u64, str, str) needs { std.sys.Host } 
     let record = std.sys.Fs.read_text(vitals.core.before_file(home, "a1")) ?? ""
     let events = vitals.core.read_events(home, "a1", 0, 0, 100) ?? []
     std.sys.Fs.remove_tree(home) ?? ()
+    // The copy has what the reader gave, and nothing twice.
+    assert [e.text.clone() for e in events if e.kind is "user" | "say"].len() == all.len()
     (std.text.join(all, ", "), told.taken_back, record, if events.is_empty() { "" } else { events[events.len() - 1].text.clone() })
 }
 
@@ -182,8 +184,11 @@ test "what only stands beside the way to the end is not taken for something take
         assert said == "One, And this, Done" && n == 0
         // News of a program and a message of the person at the same moment.
         let news = linked(3, 2, "user", "\"The build is done\"", ",\"origin\":{\"kind\":\"task-notification\"}")
-        let (said, n, _, _) = brought([one.clone(), linked(2, 1, "assistant", "\"Yes\""), linked(4, 2, "user", "\"Now the bill\""), news, linked(5, 3, "assistant", "\"Good\"")])
+        let (said, n, _, _) = brought([one.clone(), linked(2, 1, "assistant", "\"Yes\""), linked(4, 2, "user", "\"Now the bill\""), news, linked(5, 3, "user", "\"Good\"")])
         assert said == "One, Yes, Now the bill, Good" && n == 0
+        // Files that do not say which line came before.
+        let (said, n, _, _) = brought([l.replace("\"parentUuid\":null,", "") for l in [one.clone(), linked(2, 0, "assistant", "\"Yes\""), linked(3, 0, "user", "\"Two\"")]])
+        assert said == "One, Yes, Two" && n == 0
         let (said, _, _, _) = brought([one.clone(), linked(2, 77, "assistant", "\"Yes\""), linked(3, 2, "user", "\"Two\"")])
         assert said == "One, Yes, Two"
     }
