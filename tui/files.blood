@@ -100,7 +100,7 @@ fn save_picture(home: str, remote: bool) -> str needs { std.sys.Fs, std.sys.Proc
     if !(std.sys.Fs.exists("/usr/bin/osascript") ?? false) { fail vitals.tools.DaemonError { message: "Pictures can be pasted only on a Mac. Drop the file on the window instead" } }
     let path = "$home/pictures/${vitals.core.now_ms()}.png"
     try {
-        if !std.sys.Fs.exists("$home/pictures")? { std.sys.Fs.create_dir_mode("$home/pictures", 448)? } // 0700: only the owner
+        make_folder(home)?
         let cmd = std.sys.command("/usr/bin/osascript")
         cmd.args = ["-e", "on run argv", "-e", "set d to the clipboard as «class PNGf»", "-e", "set f to open for access POSIX file (item 1 of argv) with write permission", "-e", "write d to f", "-e", "close access f", "-e", "end run", path.clone()]
         let _ = std.sys.Process.run(cmd)?

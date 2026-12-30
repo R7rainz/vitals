@@ -54,6 +54,9 @@ pub enum Call {
     Copy { text: str }
     /// The picture on the clipboard, for the message to agent `of`.
     Picture { of: str }
+    /// What there is to know about a picture in the chat.
+    Look { key: str, path: str }
+    OpenFile { path: str }
     Accounts
     SaveAccount { body: str }
     OrderAccounts { body: str }
@@ -197,6 +200,8 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .Start => start_daemon(at)?
         .Copy { text } => copy(to, text)
         .Picture { .. } => save_picture(at.home, to.remote)?
+        .Look { path, .. } => look_at(at.home, path)?
+        .OpenFile { path } => open_file(path, to)?
         .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
         .Part { id, before, limit } => vitals.tools.get(at, "/api/agents/$id/events?before=$before&limit=$limit")?
         .Search { words } => {

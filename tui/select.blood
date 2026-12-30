@@ -238,7 +238,12 @@ fn App.mouse_up(mut a: App) -> bool {
         if code_in(a.reader.story.items[at].text).get_cloned(block - 1) is .Some(text) { a.to_clipboard(text) }
         return true
     }
-    if !a.reader.can_pick(at) { return false }
+    let lines = a.lines_in(a.reader, at, a.story_width())
+    if p.spot.line < lines.len() && !lines[p.spot.line].opens.is_empty() {
+        a.calls.push(.OpenFile { path: lines[p.spot.line].opens.clone() })
+        return true
+    }
+    if !a.reader.can_pick(at) || a.reader.story.items[at].kind is .Say { return false }
     let _ = a.on_click(.Item { column: a.focus, at })
     true
 }
