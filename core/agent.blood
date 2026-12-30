@@ -29,6 +29,8 @@ pub struct Agent {
     pub reported: u64 = 0
     /// Turns in a row that agents asked for, with no word from the person.
     pub unattended: u64 = 0
+    /// Helpers it waits for before it starts.
+    pub after: Vec<str> = []
     /// When its next reminder comes, in Unix milliseconds, 0 for none. Until then its work is not finished.
     pub wakes: u64 = 0
     /// Whether its turn ended because Vitals or the computer did, so it can go on.
@@ -79,6 +81,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             // The person asked for every run of an automation, so its count starts anew.
             a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
             a.state = "queued"
+            a.after = []
             a.cut_off = false
             // Work that failed its check stays so until something is changed and checked again.
             if a.proof != "not_proved" { a.proof = "" }
@@ -111,6 +114,11 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.name = now.name.clone()
             a.model = now.model.clone()
             a.effort = now.effort.clone()
+        }
+        "waits" => {
+            a.state = "queued"
+            a.doing = e.text.clone()
+            a.after = e.call.split(" ")
         }
         "wake" => a.wakes = std.num.parse_u64(e.detail) ?? 0
         "copy" => {
@@ -151,6 +159,7 @@ pub fn headline(text: str) -> str {
 }
 
 priv fn Agent.finish(mut a: Agent, state: str, e: Event) {
+    a.after = []
     if a.is_busy() && a.turn_started > 0 && e.ts > a.turn_started { a.worked_ms += e.ts - a.turn_started }
     a.state = state.clone()
     a.doing = e.text.clone()

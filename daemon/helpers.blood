@@ -10,8 +10,10 @@ pub fn report_to_lead(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
     if vitals.core.Hub.find(id) is .Some(helper) { report_helpers(helper.parent) }
 }
 
-/// Tells the agent `id` what its helpers did. Does nothing while one of them is still busy.
+/// Starts the helpers of `id` that waited for one that is done now. When nothing is left to do for any of them, tells `id`
+/// what they did.
 pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    start_waiting(id)
     let .Some(lead) = vitals.core.Hub.find(id) else { return }
     // The person stopped the lead. Only the person starts it again.
     if lead.state == "stopped" { return }
@@ -27,6 +29,58 @@ pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
     send(id, std.text.join(parts, "\n\n"), "helpers") catch {
         No { message, .. } => std.sys.Stdio.eprintln("vitals: $id could not be told that its helpers are done: $message")
     }
+}
+
+/// One that cannot start can be what another waits for, so this looks again until nothing changes.
+priv fn start_waiting(lead: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    loop {
+        let over = vitals.core.Hub.take_ready(lead)
+        if over.is_empty() { return }
+        for (h, problem) in over {
+            if !problem.is_empty() {
+                call_off(h, "Did not start, because $problem")
+                continue
+            }
+            let parts: Vec<str> = ["The helpers this work had to wait for are done. Their results:"]
+            for id in h.after { if vitals.core.Hub.find(id) is .Some(d) { parts.push("## ${d.name} ($id): ${outcome(d)}\n${last_answer(d)}") } }
+            parts.push("## Your task\n${task_of(h.id)}")
+            let prompt = std.text.join(parts, "\n\n")
+            must_save(vitals.core.Event { kind: "user", agent: h.id.clone(), text: prompt.clone(), why: lead.clone() }) catch {
+                No { message, .. } => {
+                    tell(h.id, "error", message)
+                    continue
+                }
+            }
+            let _ = Queue.submit(Job { agent: h.id.clone(), prompt, from: lead.clone() })
+        }
+    }
+}
+
+/// Ends a helper that was still waiting. Its task goes on record first, so its lead hears of it as of any other.
+pub fn call_off(h: vitals.core.Agent, why: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    publish(vitals.core.Event { kind: "user", agent: h.id.clone(), text: task_of(h.id), why: h.parent.clone() })
+    tell(h.id, "stopped", why)
+}
+
+priv fn task_of(id: str) -> str needs { vitals.core.Hub, std.sys.Fs } {
+    let task = ""
+    for e in vitals.core.read_events(vitals.core.Hub.home(), id, 0, 0, 200) ?? [] { if e.kind == "waits" { task = e.detail.clone() } }
+    task
+}
+
+/// Lets a new helper wait for others of the same lead. Only helpers that exist can be named, so they never wait in a circle.
+pub fn wait_for(h: vitals.core.Agent, ids: Vec<str>, task: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    let names: Vec<str> = []
+    let known: Vec<str> = []
+    for id in ids {
+        let .Some(other) = vitals.core.Hub.find(id) else { fail No { status: 422, message: "There is no helper with the id $id to wait for" } }
+        if h.parent.is_empty() || other.parent != h.parent || id == h.id { fail No { status: 422, message: "$id is not a helper of the same agent, so nobody can wait for it" } }
+        if known.contains(id) { continue }
+        known.push(id.clone())
+        names.push(other.name.clone())
+    }
+    if task.trim().is_empty() { fail No { status: 422, message: "A helper that waits needs a task" } }
+    must_save(vitals.core.Event { kind: "waits", agent: h.id.clone(), text: "Waits for ${std.text.join(names, " and ")}", detail: task.clone(), call: std.text.join(known, " ") })?
 }
 
 priv fn outcome(h: vitals.core.Agent) -> str {

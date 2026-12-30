@@ -119,6 +119,84 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.call("POST", f"/api/agents/{bad}/prompt", {"text": "step"})[0], 200)
         self.wait(bad, "idle")
 
+    def writer(self, repo):
+        """Scripts for an engine that writes without end. The second one's writer has a group of its own and soon no parent,
+        as when Claude Code is gone and its command is not: only what was noted while it had one can find it."""
+        with open(f"{repo}/write.sh", "w") as f:
+            f.write("echo $$ >> pids\nwhile :; do echo $$ >> beat; sleep 0.1; done\n")
+        return "sh exec sh write.sh", "sh (perl -e 'setpgrp(0,0); exec \"sh\",\"write.sh\"' & sleep 2); touch alone; sleep 60"
+
+    def writers(self, repo):
+        with open(f"{repo}/pids") as f:
+            return f.read().split()
+
+    def kill_runner(self, repo, script, count):
+        """Once the writer runs, and without a parent if it is to be that way."""
+        self.until(lambda: os.path.exists(f"{repo}/pids") and len(self.writers(repo)) == count)
+        self.until(lambda: os.path.exists(f"{repo}/alone")) if "alone" in script else time.sleep(1)
+        self.assertEqual(alive(self.writers(repo)), self.writers(repo)[-1:])
+        for pid in running("vitals runner", self.proc.pid):
+            os.kill(int(pid), signal.SIGKILL)
+
+    def test_an_engine_does_not_outlive_its_killed_runner(self):
+        for which in (0, 1):
+            repo, _ = self.project()
+            script = self.writer(repo)[which]
+            with self.subTest(script):
+                id = self.in_project(repo, script)
+                self.kill_runner(repo, script, 1)
+                self.assertIn("unexpectedly", self.wait(id, "failed")["doing"])
+                self.assertEqual(alive(self.writers(repo)), [])
+                self.assertLessEqual(os.stat(f"{repo}/beat").st_mtime * 1000, self.events(id, "error")[-1]["ts"], "it still wrote after the failure was shown")
+                self.assertEqual(os.listdir(f"{self.home}/running"), [])
+                self.call("POST", f"/api/agents/{id}/prompt", {"text": script})
+                self.until(lambda: len(self.writers(repo)) == 2)
+                self.assertEqual(alive(self.writers(repo)), self.writers(repo)[1:])
+                self.call("POST", f"/api/agents/{id}/stop")
+                self.wait(id, "stopped")
+                self.assertEqual(alive(self.writers(repo)), [])
+
+    def test_an_engine_does_not_outlive_its_runner_and_vitals(self):
+        for which in (0, 1):
+            repo, _ = self.project()
+            script = self.writer(repo)[which]
+            with self.subTest(script):
+                id = self.in_project(repo, script)
+                self.until(lambda: os.path.exists(f"{repo}/beat"))
+                self.until(lambda: self.noted(id, self.writers(repo)[0]))
+                self.until(lambda: os.path.exists(f"{repo}/alone")) if which else None
+                self.proc.send_signal(signal.SIGSTOP)  # so that it cannot end anything itself
+                self.kill_runner(repo, script, 1)
+                self.proc.kill(), self.proc.wait()
+                self.assertEqual(alive(self.writers(repo)), self.writers(repo))
+                self.start()
+                self.assertTrue(self.agent(id)["cut_off"])
+                self.assertEqual(alive(self.writers(repo)), [])
+                self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": script})[0], 200)
+                self.until(lambda: len(self.writers(repo)) == 2)
+                self.assertEqual(alive(self.writers(repo)), self.writers(repo)[1:])
+                self.call("POST", f"/api/agents/{id}/stop")
+                self.wait(id, "stopped")
+
+    def noted(self, id, pid):
+        try:
+            with open(f"{self.home}/running/{id}.json") as f:
+                return int(pid) in [s["pid"] for s in json.load(f)["seen"]]
+        except OSError:
+            return False
+
+    def test_a_process_with_a_number_of_an_old_turn_is_left_alone(self):
+        self.wait(self.new("step"), "idle")
+        self.proc.kill(), self.proc.wait()
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        os.makedirs(f"{self.home}/running", exist_ok=True)
+        with open(f"{self.home}/running/a0.json", "w") as f:
+            json.dump({"agent": "a0", "dir": "/tmp", "seen": [{"pid": stranger.pid, "start": "Fri Dec 25 13:20:45 2020"}, {"pid": 1, "start": ""}]}, f)
+        self.start()
+        self.assertIsNone(stranger.poll())
+        self.assertEqual(os.listdir(f"{self.home}/running"), [])
+        stranger.kill(), stranger.wait()
+
     def test_stop_ends_everything_the_turn_started(self):
         id = self.new("spawn")
         self.until(lambda: len(running("sleep 6[12]", self.proc.pid)) == 3)
@@ -174,6 +252,86 @@ class Daemon(unittest.TestCase):
         self.call("POST", f"/api/agents/{lead}/continue")
         self.until(lambda: self.agent(lead)["turns"] == 3)
         self.assertIn(helper, self.events(lead, "user")[-1]["text"])
+
+    def helper(self, lead, prompt, **more):
+        status, a = self.call("POST", "/api/agents", {"name": prompt.split()[0], "dir": "/tmp", "prompt": prompt, "parent": lead, **more})
+        self.assertEqual(status, 200, a)
+        return a["id"]
+
+    def test_a_helper_waits_for_others_and_gets_their_results(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        one, two = self.helper(lead, "slow step"), self.helper(lead, "step step")
+        last = self.helper(lead, "edit", after=[one, two], dir=tempfile.mkdtemp())
+        chained = self.helper(lead, "step", after=[last])
+        a = self.agent(last)
+        self.assertEqual((a["state"], a["doing"], a["after"], a["turns"]), ("queued", "Waits for slow and step", [one, two], 0))
+        self.assertEqual(self.call("POST", f"/api/agents/{last}/prompt", {"text": "step"})[0], 409)
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2))
+        self.wait(lead, "idle")
+        text = self.events(last, "user")[0]["text"]
+        for part in (f"## slow ({one}): finished\nTest answer from one", f"## step ({two}): finished", "## Your task\nedit"):
+            self.assertIn(part, text)
+        self.assertEqual((self.agent(last)["after"], self.agent(last)["state"], self.agent(chained)["state"]), ([], "idle", "idle"))
+        time.sleep(0.5)
+        self.assertEqual(self.agent(lead)["turns"], 2)  # woken once, with all four
+        for id in (one, two, last, chained):
+            self.assertIn(id, self.events(lead, "user")[1]["text"])
+        for wrong in ({"after": [lead]}, {"after": ["nobody"]}, {"after": [one], "parent": ""}, {"after": [one], "prompt": ""}):
+            self.assertEqual(self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", "parent": lead, **wrong})[0], 422, wrong)
+        self.assertEqual(len(self.call("GET", "/api/state")[1]["agents"]), 5)
+
+    def test_a_helper_whose_wait_cannot_end_wakes_the_lead(self):
+        for end in ("fail", "stop", "delete"):
+            lead = self.wait(self.new("step"), "idle")["id"]
+            first = self.helper(lead, "slow fail" if end == "fail" else "ask" if end == "delete" else "slow slow slow slow slow slow")
+            waits = self.helper(lead, "step", after=[first])
+            after_that = self.helper(lead, "step", after=[waits])
+            if end == "stop":
+                self.wait(first, "working")
+                self.call("POST", f"/api/agents/{first}/stop")
+            if end == "delete":
+                self.wait(first, "needs_you")
+                self.assertEqual(self.agent(waits)["state"], "queued")  # an answer could still come
+                self.call("DELETE", f"/api/agents/{first}")
+            self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2), end)
+            why = {"fail": "slow failed", "stop": "slow was stopped", "delete": "a helper it waited for was deleted"}[end]
+            self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"], self.agent(waits)["steps"]), ("stopped", f"Did not start, because {why}", 0))
+            self.assertEqual(self.agent(after_that)["doing"], "Did not start, because step was stopped")
+            for id in (waits, after_that):
+                self.assertIn(id, self.events(lead, "user")[1]["text"])
+
+    def test_a_waiting_helper_survives_a_crash(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        first = self.helper(lead, "slow slow slow slow")
+        waits, called_off = self.helper(lead, "step", after=[first]), self.helper(lead, "step", after=[first])
+        self.wait(first, "working")
+        self.proc.kill(), self.proc.wait(), self.start()
+        a = self.agent(waits)
+        self.assertEqual((a["state"], a["after"], a["cut_off"], self.agent(first)["cut_off"]), ("queued", [first], False, True))
+        self.call("POST", f"/api/agents/{called_off}/stop")
+        self.assertEqual(self.agent(called_off)["state"], "stopped")
+        self.assertEqual(self.agent(lead)["turns"], 1)
+        self.call("POST", "/api/continue")
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2))
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["steps"]), ("idle", 1))
+        self.assertIn("Stopped before it started", self.agent(called_off)["doing"])
+        self.assertIn(called_off, self.events(lead, "user")[1]["text"])
+
+    def test_a_lead_stops_a_helper_and_is_not_woken_for_it(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        ok, text = self.tool(lead, "start_helper", {"name": "Long", "task": "slow slow slow slow slow slow slow slow"})
+        id = re.search(r"a[0-9a-f]{12}", text)[0]
+        self.wait(id, "working")
+        ok, text = self.tool(lead, "start_helper", {"name": "Then", "task": "step", "after": [id]})
+        self.assertIn("waits for its turn", text)
+        stranger = self.new("slow slow slow")
+        self.assertFalse(self.tool(lead, "stop_helper", {"id": stranger})[0])
+        then = re.search(r"a[0-9a-f]{12}", text)[0]
+        self.assertTrue(self.tool(lead, "stop_helper", {"id": then})[0])
+        self.assertTrue(self.tool(lead, "stop_helper", {"id": id})[0])
+        self.wait(id, "stopped", seconds=5), self.wait(then, "stopped")
+        time.sleep(0.5)
+        self.assertEqual(self.agent(lead)["turns"], 1)
 
     def test_stopping_a_lead_stops_its_helpers_and_it_stays_stopped(self):
         for lead_prompt, state in (("step", "idle"), ("slow slow slow slow slow slow", "working")):
@@ -999,14 +1157,14 @@ wait
         repo = tempfile.mkdtemp(prefix="vitals-skills-")
         os.makedirs(f"{repo}/.claude/skills/twice")
         with open(f"{repo}/.claude/skills/twice/SKILL.md", "w") as f:
-            f.write("---\ndescription: Does it twice.\n---\n step step \n")
+            f.write("---\ndescription: Does it twice.\n---\nplease step now\n")
         listed = self.call("GET", "/api/skills?dir=" + urllib.parse.quote(repo))[1]
         self.assertIn({"name": "twice", "about": "Does it twice."}, listed)
         self.assertNotIn("twice", [s["name"] for s in self.call("GET", "/api/skills")[1]])
         self.assertEqual(self.call("GET", "/api/skills?dir=/nowhere")[0], 422)
-        id = self.in_project(repo, "/twice step")
-        self.assertEqual(self.wait(id, "idle")["steps"], 1)
-        self.assertEqual(self.events(id, "user")[0]["text"], "/twice step")  # as typed
+        id = self.in_project(repo, "/twice and step")
+        self.assertEqual(self.wait(id, "idle")["steps"], 2)  # one from the skill, one from what was typed after it
+        self.assertEqual(self.events(id, "user")[0]["text"], "/twice and step")  # as typed
         self.assertEqual(self.wait(self.in_project(repo, "/unknown step"), "idle")["steps"], 1)
 
     def plan(self, **wish):

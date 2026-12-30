@@ -14,21 +14,37 @@ test "a file without a header, description or end is not a skill" {
     }
 }
 
-test "the person's skill wins over the project's, and unsafe or broken folders are ignored" {
+/// Writes a skill, or an old command when `path` ends with `.md`.
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = if path.ends_with(".md") { path.clone() } else { "$path/SKILL.md" }
+    std.sys.Fs.make_dir_all(std.path.parent_view(file) ?? "/")?
+    std.sys.write_text(file, text)?
+}
+
+priv fn names(all: Vec<Skill>) -> str { std.text.join([s.name.clone() for s in all], " ") }
+
+test "skills are found where people keep them, each once, the project's first and the person's own before any other" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
-        let home = "${tmp.path()}/home"
-        let project = "${tmp.path()}/project"
-        for (dir, about) in [("$project/.claude/skills/deploy", "project"), ("$home/skills/deploy", "mine"), ("$home/skills/Bad Name", "bad")] {
-            std.sys.Fs.make_dir_all(dir)?
-            std.sys.write_text("$dir/SKILL.md", "---\ndescription: $about\n---\nbody")?
-        }
+        let (home, user, project) = ("${tmp.path()}/home", "${tmp.path()}/user", "${tmp.path()}/project")
+        for (path, about) in [
+            ("$project/.claude/skills/deploy", "project"), ("$project/.agents/skills/lint", "agents"), ("$project/.claude/skills/both", "claude"), ("$project/.agents/skills/both", "agents")
+            ("$user/.claude/skills/deploy", "claude"), ("$home/skills/deploy", "mine"), ("$user/.agents/skills/notes", "notes"), ("$user/.agents/skills/plan", "my plan"), ("$home/skills/Bad Name", "bad")
+        ] { put(path, "---\ndescription: $about\n---\nbody")? }
+        put("$project/.claude/commands/fix.md", "Fix issue $$ARGUMENTS now.\nThen stop.")?
+        put("$project/.claude/commands/lint.md", "older than the skill")?
+        put("$user/.claude/commands/say.md", "---\nallowed-tools: Bash\n---\nSay it.")?
+        put("$user/.claude/commands/empty.md", " \n")?
         std.sys.Fs.make_dir_all("$home/skills/empty")?
-        let all = load_skills(home, project)
-        assert all.len() == built_in().len() + 1
-        assert all[all.len() - 1].about == "mine"
-        assert all[all.len() - 1].dir == "$home/skills/deploy"
+        let all = load_skills(home, user, project)
+        assert names(all).starts_with("both lint fix deploy notes plan say reading-the-web ")
+        assert all.len() == 7 + built_in().len() - 1 // the person has a plan of their own
+        assert all[0].about == "claude" && all[3].about == "mine" && all[5].about == "my plan"
+        assert all[2].typed && all[2].about == "Fix issue $$ARGUMENTS now." && all[6].about == "Say it."
+        assert names(all) == names(load_skills(home, user, project))
+        assert with_skill("/fix 12", home, user, project) == "Use the skill fix now.\n\nFix issue 12 now.\nThen stop."
+        assert with_skill("/fix a\nb", home, user, project).contains("Fix issue a\nb now.")
     }
 }
 
@@ -37,13 +53,17 @@ test "a prompt that names a skill gets its text, and any other word with a slash
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
         let home = tmp.path()
-        std.sys.Fs.make_dir_all("$home/skills/deploy")?
-        std.sys.write_text("$home/skills/deploy/SKILL.md", "---\ndescription: d\n---\nShip it.")?
+        put("$home/skills/deploy", "---\ndescription: d\n---\nShip it.")?
         let full = "Use the skill deploy now.\n\nFiles of this skill are in $home/skills/deploy\n\nShip it."
-        assert with_skill("/deploy", home, "/none") == full
-        assert with_skill("/deploy to staging\nand wait", home, "/none") == "$full\n\nThe request:\nto staging\nand wait"
+        assert with_skill("/deploy", home, "/none", "/none") == full
+        assert with_skill("/deploy to staging\nand wait", home, "/none", "/none") == "$full\n\nThe request:\nto staging\nand wait"
         for plain in ["/deploys now", "/", "/ deploy", "/etc/hosts is wrong", " /deploy", "deploy", "/déploy", ""] {
-            assert with_skill(plain, home, "/none") == plain
+            assert with_skill(plain, home, "/none", "/none") == plain
         }
     }
+}
+
+test "agents hear only of the skills they can choose themselves" {
+    let told = vitals.tools.skill_tools(built_in())[0].about
+    for s in built_in() { assert told.contains("- ${s.name}:") != s.typed }
 }

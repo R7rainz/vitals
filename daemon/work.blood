@@ -5,6 +5,10 @@ namespace vitals.daemon
 const MAX_LINE: u64 = 16 * 1024 * 1024
 /// How often a silent runner is checked for a stop request.
 const POLL_NS: u64 = 200_000_000
+/// When to note what a turn has started: soon after each step, because a command starts then, and after that ever more
+/// rarely. One look takes about 20 ms of work.
+const FIRST_LOOK_MS: u64 = 200
+const LAST_LOOK_MS: u64 = 60_000
 
 /// Saves `e` and sends it, with the updated agent, to every open page.
 pub fn publish(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
@@ -46,12 +50,12 @@ pub fn publish_agent(id: str) needs { vitals.core.Hub, Notices, http.SseHub } {
     }
 }
 
-/// One thread's life: take a job, run it and any prompt that waited behind it, repeat.
-pub fn work_loop(port: u64) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+/// `user` is the person's own folder. One thread's life: take a job, run it and any prompt that waited behind it, repeat.
+pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     while Queue.take() is .Some(first) {
         let next: Option<Job> = .Some(move first)
         while next is .Some(job) {
-            run_job(job, port)
+            run_job(job, port, user)
             if Queue.is_closed() {
                 close_job(job)
                 break
@@ -89,7 +93,7 @@ pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.s
     if vitals.core.Hub.find(id) is .Some(a) && a.state != "stopped" { tell(id, "stopped", "Stopped before it started") }
 }
 
-priv fn run_job(job: Job, port: u64) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn run_job(job: Job, port: u64, user: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     if job.agent.starts_with(AUTOMATION) { return run_condition(job.agent[AUTOMATION.len()..job.agent.len()], port) }
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
@@ -107,8 +111,9 @@ priv fn run_job(job: Job, port: u64) needs { Schedule, Queue, vitals.core.Hub, N
     }
     let home = vitals.core.Hub.home()
     let root = project_root(agent.dir) ?? ""
+    let blocked = clear_place(home, agent.dir)
+    if !blocked.is_empty() { return tell(agent.id, "error", blocked) }
     if job.undo > 0 { return undo_change(agent, job.undo, root) }
-    while Queue.is_held(root) { std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 }) }
     let unsure = ""
     let before = save_files(home, agent, true) catch {
         CopyError { message } => {
@@ -124,7 +129,7 @@ priv fn run_job(job: Job, port: u64) needs { Schedule, Queue, vitals.core.Hub, N
     let recent = vitals.core.read_events(home, agent.id, 0, 0, 500) ?? []
     // The messages left behind may be further back, before a long turn.
     if recent.any({ e => e.why == CUT_OFF }) { recent = vitals.core.read_events(home, agent.id, 0, 0, std.u64.MAX) ?? recent.clone() }
-    let prompt = with_undo_note(with_unread(vitals.skills.with_skill(job.prompt, home, agent.dir), recent), recent)
+    let prompt = with_undo_note(with_unread(vitals.skills.with_skill(job.prompt, home, user, agent.dir), recent), recent)
     // Pressed while the files were being saved.
     let late = vitals.core.Hub.take_stop(agent.id)
     if late || Queue.is_closed() { note_turn(home, agent, "") }
@@ -187,10 +192,13 @@ priv fn run_part(turn: vitals.engines.Turn) -> vitals.core.Event
     needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
     match (try run_runner(turn)) {
-        .Ok(end) => match end {
-            .Clean(e) => e.clone()
-            .Stopped => vitals.core.Event.of("stopped", "Stopped")
-            .Crashed(why) => failed_with("The turn ended unexpectedly ($why). Send the prompt again to continue.")
+        .Ok((end, stuck)) => {
+            let e = match end {
+                .Clean(e) => e.clone()
+                .Stopped => vitals.core.Event.of("stopped", "Stopped")
+                .Crashed(why) => failed_with("The turn ended unexpectedly ($why).${if stuck.is_empty() { " Send the prompt again to continue." } else { "" }}")
+            }
+            if stuck.is_empty() { e } else { vitals.core.Event { text: "${e.text}${if e.text.ends_with(".") { "" } else { "." }} $stuck", ..e } }
         }
         .Err(e) => failed_with("The turn could not start: $e")
     }
@@ -230,7 +238,7 @@ pub fn mixed_change(id: str, seq: u64) -> str needs { vitals.core.Hub, std.sys.F
 priv fn undo_change(agent: vitals.core.Agent, seq: u64, root: str)
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
 {
-    if !Queue.hold(root) { return tell(agent.id, "error", "Another undo is running in this folder. Try again in a moment") }
+    if !Queue.hold(root) { return tell(agent.id, "error", "Files are being put back in this folder, or a turn is being ended. Try again in a moment") }
     defer Queue.let_go(root)
     // Asked again here: someone may have started since the person pressed undo. Whoever starts now waits for us.
     if worker_in(root, agent.id) is .Some(name) { return tell(agent.id, "error", "Nothing was undone: $name started working in this folder") }
@@ -268,7 +276,8 @@ priv fn picked(own: str, usual: str) -> str { if own.is_empty() { usual.clone() 
 
 priv enum RunnerEnd { Clean(vitals.core.Event), Stopped, Crashed(str) }
 
-priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
+/// How the turn ended, and what is to be said about something it started that could not be ended.
+priv fn run_runner(turn: vitals.engines.Turn) -> (RunnerEnd, str)
     needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
     let cmd = std.sys.command(std.sys.Process.self_path()?)
@@ -282,13 +291,25 @@ priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
     let sent = try child.write_all("${std.json.encode(turn)}\n")
     let ended: Option<vitals.core.Event> = .None
     let pending = std.bytes.Bytes.new()
+    let home = vitals.core.Hub.home()
+    let (runner, now) = (child.pid().to_u64(), Running { agent: turn.agent.clone(), dir: turn.dir.clone() })
+    let (pause, next_look) = (FIRST_LOOK_MS, vitals.core.now_ms() + FIRST_LOOK_MS)
     if sent is .Ok(_) {
         loop {
             // The command that decides about an automation has no agent anyone could stop.
             if vitals.core.Hub.take_stop(turn.agent) || Queue.is_closed() {
-                vitals.core.stop_tree(child.pid().to_u64())
+                let stuck = end_running(home, now, runner)
                 child.abort()
-                return RunnerEnd.Stopped
+                return (RunnerEnd.Stopped, stuck)
+            }
+            if vitals.core.now_ms() >= next_look {
+                let seen = vitals.core.look(runner, now.seen)
+                if seen != now.seen {
+                    now.seen = seen
+                    keep_running(home, now)
+                }
+                pause = std.num.min(pause * 2, LAST_LOOK_MS)
+                next_look = vitals.core.now_ms() + pause
             }
             let got = try child.read_stdout_within(mut pending, POLL_NS)
             if got is .Err(e) {
@@ -298,14 +319,22 @@ priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
             if got is .Ok(n) && n == 0 { break }
             for line in vitals.core.take_lines(mut pending, MAX_LINE) {
                 let e = vitals.core.Event.from_line(line) ?? continue
+                if e.kind == "tool" {
+                    pause = FIRST_LOOK_MS
+                    next_look = std.num.min(next_look, vitals.core.now_ms() + pause)
+                }
                 if e.kind == "done" || e.kind == "error" || e.kind == "check" { ended = .Some(move e) } else {
                     publish(vitals.core.Event { agent: turn.agent.clone(), ..e })
                 }
             }
         }
     }
+    // After a failure the person sends again, and what is left would then work beside the new engine. An engine that was
+    // killed leaves its commands behind in the same way as a killed runner. Before `wait`, which gives its number free.
+    let stuck = ""
+    if ended is .Some(e) && e.kind != "error" { forget_running(home, now.agent) } else { stuck = end_running(home, now, runner) }
     let exit = child.wait()?
-    if ended is .Some(e) { RunnerEnd.Clean(e.clone()) } else { RunnerEnd.Crashed(exit_text(exit)) }
+    (if ended is .Some(e) { RunnerEnd.Clean(e.clone()) } else { RunnerEnd.Crashed(exit_text(exit)) }, stuck)
 }
 
 priv fn exit_text(e: std.sys.Exit) -> str {

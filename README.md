@@ -29,10 +29,20 @@ vitals
 ```
 
 This needs a published release: `./release.sh` builds its two files. From source you need a Mac or Linux, Blood 0.0.26,
-`git` and `curl`: run `./build.sh && ./vitals`. Either way, log in to Claude Code or add an API key.
+`git` and `curl`: run `./build.sh && ./vitals`. Either way, log in to Claude Code or add an API key. `vitals help` lists what the command can do.
 
-Press `n` to start a chat with an agent. `vitals help` lists the other commands. Colours, keys and notifications are yours to
-change: tell an agent what you want, or edit `~/.vitals/vitals.lua`.
+Type what you want and press Enter. `/` lists the commands: `/team` works with several agents, `/plan` plans before anything
+changes, `/automate` and `/remind` run things later, `/model` and `/effort` set up the chat, and your own Claude Code skills and
+commands are there too. Colours, keys and notifications are yours to change: use `/settings`, tell an agent what you want, or
+edit `~/.vitals/vitals.lua`.
+
+## Safety
+
+- An agent works with your rights, in your folders. Vitals is not a sandbox. Use one for code you do not trust.
+- An agent needs your yes to save, change or delete something that runs later without you. That guards Vitals' own tools. An
+  agent with a shell can still edit files, those of Vitals too.
+- Vitals listens on this computer only, behind a key. It never reads your Claude Code login, and it hides your API keys in
+  everything it saves or shows.
 
 ## Read next
 

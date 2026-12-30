@@ -36,6 +36,8 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 `vitals runner` reads one line with a JSON object on stdin, then prints one event per line on stdout and exits.
 Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
+While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,
+a failure or a killed Vitals, `daemon/leftovers.blood` ends those before anything else starts in that folder.
 Status 0 means it printed `done` or `error` itself. Anything else, and the daemon records an `error`.
 
 | Field | Meaning |
@@ -43,6 +45,7 @@ Status 0 means it printed `done` or `error` itself. Anything else, and the daemo
 | `agent`, `dir`, `prompt` | who, where, what |
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
+| `role` | extra instructions of its kind, empty for none |
 | `handoff` | what happened so far. Used when the turn cannot continue `session` |
 | `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
 | `home`, `port` | data folder and daemon port |
@@ -73,11 +76,40 @@ short as it can be and still be used right.
 ## A skill
 
 A folder with a `SKILL.md`: a header with `description` (what it does and when to use it), then instructions. This is
-Claude's own format, so skills work in both. The folder's name is the skill's name. Skills are read from the project's
-`.claude/skills`, then `<home>/skills`, and are loaded with the tool `use_skill`. Built-in ones are in `skills/built_in.blood`.
+Claude's own format, so skills work in both. The folder's name is the skill's name. Skills are read from `.claude/skills` and
+`.agents/skills` of the project and of the person's own folder, and from `<home>/skills`. Old commands count too:
+`.claude/commands/NAME.md` in both. Each name comes once. The person's own wins over the project's, because a cloned project must
+not replace what they wrote, and a built-in one (`skills/built_in.blood`) never replaces any. Agents load them with the tool
+`use_skill`. Its text goes along with every request, so it leaves out old commands and `team`, `plan`, `automate` and `remind`,
+which are for people to type.
 
 A prompt that starts with `/skill-name` runs that skill, with the rest as its input. The daemon puts the skill's text in when the
-turn starts, for every engine. The history keeps what was typed. An unknown `/word` stays plain text.
+turn starts, for every engine. A skill that has `$ARGUMENTS` in its text gets the input there. The history keeps what was typed. An unknown `/word` stays plain text.
+
+## Kinds of agents
+
+A kind is a named way to work: which model, how much effort, which extra instructions. Helpers and chats can be started as one.
+
+`vitals.agents.tester = { about = "runs and repairs tests", model = "claude-sonnet-5-6", effort = "medium", prompt = "..." }`
+
+| Part | Meaning |
+|---|---|
+| `about` | what it is for, one line of 80 characters at most. A lead chooses by it, and it goes along with every request. The only part a new kind must have |
+| `model`, `effort` | as in `vitals.model` and `vitals.effort`. Empty: those of the lead, or else the usual ones |
+| `prompt` | added to the agent's instructions, 4,000 characters at most |
+| `own_copy` | true: always in its own Git copy |
+
+- A name is a small letter, then small letters, digits or `_`, 24 at most. There are 20 kinds at most.
+- Built in: `quick` for lookups and mechanical work (`claude-haiku-5-5`, `low`) and `reviewer` for checking finished work
+  (`claude-opus-5-6`, `xhigh`). A part that is not given keeps its built-in value. `vitals.agents.quick = false` switches one off,
+  and `= {}` puts it back.
+- As a setting, a part is `agents.NAME.PART`, such as `agents.reviewer.effort`, and a whole kind is `agents.NAME` with `false` or
+  empty. `line_for` in `config/catalog.blood` writes the line for `POST /api/config`, also for a kind that does not exist yet.
+- `model` and `effort` are read when an agent starts and are then its own, so a change counts for new agents. `prompt` is read
+  at each turn.
+- What the caller asks for, such as `model` in `POST /api/agents`, wins over the kind.
+- When an account does not have the model, its usual one is used, and a `note` or `status` says so. It is never a failure.
+- `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
 
 ## Automations and reminders
 
@@ -136,16 +168,16 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
-| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...]}` | Agent. `after` only with a `parent` |
+| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`. 422 for a `kind` that does not exist, with the names of those that do |
 | `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
-| `GET /api/skills?dir=FOLDER` | | `[{"name","about"}]`, one line each: built in, the project's and the person's own |
+| `GET /api/skills?dir=FOLDER` | | `[{"name","about"}]`, one line each: the project's, then the person's own, then the built-in ones |
 | `GET /api/automations` | | `[Automation]`, reminders too |
 | `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. 422 with a sentence when something is wrong with it, 403 when that agent may not |
 | `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |
 | `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay |
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
-| `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
+| `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it | Agent. Its helpers stop too, and its reminders are gone |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
@@ -161,12 +193,12 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | `{slots,model,effort,awake,hints,rail,notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `GET /api/config` | | `{slots,model,effort,awake,hints,rail,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua` | the settings. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
 
-`Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none.
+`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none.
 
 `Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be listed, or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
