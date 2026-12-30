@@ -44,6 +44,17 @@ pub fn Event.is_saved(e: Event) -> bool { e.kind != "delta" }
 /// Whether a `user` event only lets work go on that was cut off, or that waited for an account, which it then names.
 pub fn is_go_on(e: Event) -> bool { e.kind == "user" && (e.text == GO_ON || !e.account.is_empty()) }
 
+/// Starts the text of a `message` that its agent reads after the turn, or after the person's answer.
+pub const WAITS: str = "Will read this after the current turn: "
+pub const WAITS_FOR_ANSWER: str = "Will read this after your answer: "
+
+/// What was written in a `message` event, without those words. Once its own turn starts, a `user` event says the same again.
+pub fn Event.mail(e: Event) -> Option<str> {
+    if e.kind != "message" { return .None }
+    for start in [WAITS, WAITS_FOR_ANSWER] { if e.text.starts_with(start) { return .Some(e.text[start.len()..].clone()) } }
+    .None
+}
+
 /// The `why` of a question that only a working account can settle.
 pub const NO_ACCOUNT: str = "accounts"
 

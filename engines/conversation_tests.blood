@@ -43,3 +43,13 @@ test "a summary keeps the first request and the person's words, however much hap
     assert !s.contains("Goes on with") && !s.contains(vitals.core.GO_ON)
     assert summary_of([]).is_empty()
 }
+
+test "a summary has what was written while the agent worked or waited, and each of it once" {
+    let s = summary_of([
+        ev("user", "Paint the room", "you"), ev("message", "${vitals.core.WAITS}In blue please", "you"),
+        ev("message", "${vitals.core.WAITS}The door too", "you"), ev("message", "${vitals.core.WAITS_FOR_ANSWER}Tests are done", "a2"),
+        vitals.core.Event { account: "main", ..ev("user", "Goes on with main", "you") }, ev("say", "Done", ""), ev("user", "The door too", "you"),
+    ])
+    assert s.contains("## What was written since\nFrom the person: In blue please\nFrom a2: Tests are done\nFrom the person: The door too\n")
+    assert s.split("The door too").len() == 2
+}
