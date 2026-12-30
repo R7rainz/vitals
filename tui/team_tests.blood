@@ -115,6 +115,25 @@ test "Tab gives the keys to a helper, what is typed goes there, and Esc goes bac
     assert app.read == "a"
 }
 
+test "Tab goes to the helper that asks, also while another is in the light, and never away from it while the person types" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000), helper("h3", "working", 4000)], 142, 43)
+    turn(mut app, "h1", "needs_you", 11)
+    // Too soon for the light.
+    assert app.team.shown == "h3"
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    assert app.cursor == "h1" && app.is_writing()
+    press(mut app, "White")
+    turn(mut app, "h2", "needs_you", 12)
+    turn(mut app, "h1", "working", 20)
+    press(mut app, " bread")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.calls.any({ c => c is .Prompt { id: "h1", text: "White bread", .. } })
+    // Also when the person had chosen another one before.
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    assert app.cursor == "h2"
+}
+
 test "a click lights a helper, the next one opens it, and one on the chat goes back" {
     let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
     let _ = app.on_msg(.Click { on: .Score { at: 1 } })

@@ -43,6 +43,8 @@ pub struct App {
     pub link: Link = .Connecting
     /// When the link last changed.
     pub link_since: u64 = 0
+    /// When the daemon went away. 0 while it is there. What the agents did since then nobody here knows.
+    pub lost_at: u64 = 0
     pub slots: u64 = 0
     pub agents: Vec<vitals.core.Agent> = []
     /// Those that were closed. They are in no list, see closed.blood.
@@ -383,9 +385,13 @@ priv fn App.dress(mut a: App, settings: str) {
 }
 
 priv fn App.set_link(mut a: App, link: Link) {
+    if link is .Online { a.lost_at = 0 } else if a.link is .Online { a.lost_at = a.now }
     a.link = link
     a.link_since = a.now
 }
+
+/// The time up to which the records of the agents count. It stands still while the daemon is away.
+fn App.known_at(a: App) -> u64 { if a.lost_at > 0 { a.lost_at } else { a.now } }
 
 priv fn App.start_from(mut a: App, state: str) {
     let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
@@ -446,6 +452,7 @@ fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
     if a.find(new.id) is .Some(i) {
         if new.last_seq < a.agents[i].last_seq { return false }
         a.agents[i] = new.clone()
+        if new.state == "stopped" && a.note == "${a.name_of(new.id)} is being stopped" { a.note = "" }
     } else {
         a.agents.push(new.clone())
     }
@@ -459,12 +466,16 @@ priv fn App.forget(mut a: App, id: str) {
     a.list_changed(before)
 }
 
-/// The rows of the list. While the keys are in it they keep their order. On the screen with all agents who needs the person goes to the top
-/// at once.
-fn App.lay_rows(mut a: App) {
+/// Every agent in the order of the list, also those that their lead hides. While the keys are in it they keep their order. On the screen with
+/// all agents who needs the person goes to the top at once.
+fn App.all_rows(a: App) -> Vec<Row> {
     let held: Map<str, u64> = Map.new()
     if a.pane is .List && !a.overview { for i in 0..a.row_ids.len() { held.insert(a.row_ids[i].clone(), i) } }
-    a.rows = fold(a.agents, arrange(a.agents, held), a.folded)
+    arrange(a.agents, held)
+}
+
+fn App.lay_rows(mut a: App) {
+    a.rows = fold(a.agents, a.all_rows(), a.folded)
     a.row_ids = [a.agents[r.at].id.clone() for r in a.rows]
 }
 

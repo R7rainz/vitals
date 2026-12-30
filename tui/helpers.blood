@@ -34,7 +34,7 @@ priv fn App.draw_results(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64)
         let x = a.agents[all[n]]
         let more = if n + 1 == shown && all.len() > shown { "  +${all.len() - shown}" } else { "" }
         let name = ui.tokens.fit(clean(x.name, false), each / 2, .Right)
-        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+        let (word, doing) = sentence(x, a.helpers_of(x.id), a.known_at())
         let result = a.results.get_cloned(x.id) ?? ""
         let said = if result.is_empty() || x.state != "idle" { "$word $doing" } else { result }
         parts.push(Piece { text: "${a.sign_of(x)} ", ink: if x.state == "idle" { .Live } else { ink_of(state_of(x)) } })
@@ -97,7 +97,7 @@ fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ma
         let left = std.u64.saturating_sub(room, names + line + number + side.text.str_width() + 1)
         // Its answer says more than that it is finished.
         let result = if !over { "" } else if a.column_of(x.id) is .Some(i) { if i == a.focus { a.reader.story.result() } else { a.columns[i].story.result() } } else { a.results.get_cloned(x.id) ?? "" }
-        parts.push(Piece { text: "${pad(if result.is_empty() { row_words(x, a.helpers_of(x.id), a.now) } else { result }, left)} ", ink: if x.state == "needs_you" { .Need } else if over { .Soft } else { .Quiet } })
+        parts.push(Piece { text: "${pad(if result.is_empty() { row_words(x, a.helpers_of(x.id), a.known_at()) } else { result }, left)} ", ink: if x.state == "needs_you" { .Need } else if over { .Soft } else { .Quiet } })
         parts.push(side)
         a.line(mut v, t, width, false, parts)
         v.on_click(Msg.Click { on: .Score { at: n + 1 } })
