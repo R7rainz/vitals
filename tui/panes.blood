@@ -18,7 +18,13 @@ fn App.sign_of(a: App, x: vitals.core.Agent) -> str {
 fn App.draw_fresh(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     a.line(mut v, t, width, false, [Piece { text: " New chat", ink: .Strong }])
     a.line(mut v, t, width, false, [Piece { text: std.text.repeat("─", width), ink: .Soft }])
-    v.col(width: wide(width), height: wide(a.talk_rows())) { mut _v => }
+    let rows = a.talk_rows()
+    let tips = [("/", "commands and skills"), ("Esc, then Space", "every key"), ("Ctrl+F", "find another chat")]
+    v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
+        if rows < tips.len() + 2 { return }
+        for _ in 0..(rows - tips.len()) / 2 { a.line(mut v, t, width, false, []) }
+        for (key, does) in tips { a.line(mut v, t, width, false, [Piece { text: "   ${fill(key, 17)}", ink: .Mark }, Piece { text: does.clone(), ink: .Soft }]) }
+    }
     a.draw_box(mut v, t, width)
 }
 
@@ -60,6 +66,11 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
     // The timeline below says what it does, asks or stumbled over.
     if x.state is "working" | "needs_you" | "failed" { detail = silence(x, a.now) }
     let time = time_of(x, a.now)
+    // At rest the last line of the conversation says it.
+    if word == "Finished" {
+        word = ""
+        time = ""
+    }
     // Side by side, a mark shows which one the keys work on.
     let lit = here && a.is_split()
     let sign = "${if lit { a.look.cursor } else { " " }}${a.sign_of(x)}"

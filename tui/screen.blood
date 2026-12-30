@@ -88,6 +88,7 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
         a.draw_bottom(mut v, t)
     }
     if a.form is .Some(f) { a.draw_form(mut v, t, f) }
+    a.draw_offer(mut v, t)
     if a.picker is .Some(p) { a.draw_picker(mut v, t, p) }
     if a.typing is .Some(q) { a.draw_typing(mut v, t, q) }
     a.draw_question(mut v, t)
@@ -244,7 +245,10 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         return out
     }
     if a.picker is .Some(p) {
-        out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else { "open" }))
+        if p.seek is .Settings {
+            out.push(hint("Enter", terminal.KEY_ENTER, if p.editing.is_empty() { "change" } else { "save" }))
+            if p.editing.is_empty() { out.push(hint("Backspace", terminal.KEY_BACKSPACE, "default")) }
+        } else { out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else { "open" })) }
         out.push(hint("↑↓", 0, "choose"))
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
         return out
@@ -261,8 +265,10 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
         return out
     }
+    if !a.offered().is_empty() { return [hint("Enter", terminal.KEY_ENTER, "run"), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
     if a.is_writing() {
         out.push(hint("Enter", terminal.KEY_ENTER, "send"))
+        out.push(hint("/", '/', "commands"))
         if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { out.push(hint("Ctrl+C", 0, "stop")) }
         out.push(hint("Alt+Enter", 0, "new line"))
         out.push(hint("Esc", terminal.KEY_ESCAPE, "keys"))

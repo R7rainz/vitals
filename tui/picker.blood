@@ -9,6 +9,8 @@ pub enum Seek {
     Folders
     /// Words in every history. The daemon does the searching.
     Histories
+    /// Every setting. Taking one changes it, and the list stays.
+    Settings
 }
 
 pub struct Choice {
@@ -31,6 +33,9 @@ pub struct Picker {
     /// Places in `all` that fit what was typed, best first.
     pub shown: Vec<u64> = []
     pub at: u64 = 0
+    /// The setting whose value is typed now, and what was searched before.
+    pub editing: str = ""
+    pub query: str = ""
 }
 
 pub fn Picker.open(seek: Seek, title: str, move all: Vec<Choice>) -> Picker {
@@ -39,9 +44,22 @@ pub fn Picker.open(seek: Seek, title: str, move all: Vec<Choice>) -> Picker {
     p
 }
 
+/// Lets the person type a value for `name` where the search was.
+pub fn Picker.edit(mut p: Picker, name: str, value: str) {
+    p.query = p.input.text()
+    p.editing = name.clone()
+    p.input.set_text(value.clone())
+}
+
+pub fn Picker.end_edit(mut p: Picker) {
+    if p.editing.is_empty() { return }
+    p.editing = ""
+    p.input.set_text(std.mem.take(mut p.query))
+}
+
 /// Keeps what fits the typed words. With nothing typed everything stays in the order it came.
 pub fn Picker.filter(mut p: Picker) {
-    let query = p.input.text()
+    let query = if p.editing.is_empty() { p.input.text() } else { p.query.clone() }
     if query.trim().is_empty() || p.seek is .Histories {
         p.shown = [i for i in 0..p.all.len()]
     } else {
@@ -94,7 +112,7 @@ pub fn Picker.on_key(mut p: Picker, code: u32, mods: u8, page: u64) -> PickAct {
         return .Stay
     }
     if !(p.input.handle_key(tui.KeyEvent { code, mods }) is .Changed) { return .Stay }
-    p.typed()
+    if p.editing.is_empty() { p.typed() }
     .Typed
 }
 

@@ -50,9 +50,11 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
             out.append_move(move body)
         }
         .Note | .Warning => {
-            let sign = if item.output.is_empty() { "" } else if item.open { "▾ " } else { "▸ " }
+            // A small change is what people want to see. A long list folds.
+            let small = item.can_undo && item.output.lines().len() <= DIFF
+            let sign = if item.output.is_empty() || small { "" } else if item.open { "▾ " } else { "▸ " }
             wrap([Piece { text: "$sign${unmarked(item.text)}", ink: if item.kind is .Note { .Soft } else { .Bad } }], width, 0, 2, mut out)
-            if item.open { plain(item.output, .Text, width, 4, mut out) }
+            if item.open || small { plain(item.output, if small { .Soft } else { .Text }, width, 2, mut out) }
         }
         .Ended | .Failed => {
             let bad = item.kind is .Failed

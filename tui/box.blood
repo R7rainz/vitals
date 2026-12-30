@@ -4,6 +4,7 @@ namespace vitals.tui
 /// Most lines of the text in sight, and of messages that wait.
 const BOX_ROWS: u64 = 8
 const WAITING_ROWS: u64 = 3
+const OFFER_ROWS: u64 = 12
 
 /// Messages the agent has not read yet: those on their way, then those that wait for the turn to end.
 priv fn App.unread(a: App) -> Vec<(str, str)> {
@@ -51,6 +52,28 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     a.draw_facts(mut v, t, width)
 }
 
+/// The list of commands, right above the box.
+fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let all = a.offered()
+    if all.is_empty() { return }
+    let rows = std.num.min<u64>(std.num.min<u64>(all.len(), a.talk_rows()), OFFER_ROWS)
+    let at = std.num.min<u64>(a.offer_at, all.len() - 1)
+    let width = a.story_width()
+    let top = std.u64.saturating_sub(at + 1, rows)
+    v.overlay("offer", anchor: .Absolute, offset_x: a.story_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, 1 + a.box_height() + rows).to_i16(), width: wide(width), height: wide(rows), background: t.overlay, backdrop: false) { mut v =>
+        for i in top..top + rows {
+            let here = i == at
+            let name = clean(all[i].name, false)
+            a.line(mut v, t, width, here, [
+                Piece { text: if here { a.look.cursor.clone() } else { " " }, ink: .Mark }
+                Piece { text: "/${fill(name, 14)} ", ink: if here { .Strong } else { .Text } }
+                Piece { text: ui.tokens.fit(clean(all[i].about, false), std.u64.saturating_sub(width, std.num.max<u64>(name.str_width(), 14) + 4), .Right), ink: .Soft }
+            ])
+            v.on_click(Msg.Click { on: .Offer { at: i } })
+        }
+    }
+}
+
 /// What stands in an empty box.
 priv fn App.invitation(a: App, on: bool) -> str {
     let width = a.story_width() - 4
@@ -73,7 +96,9 @@ priv fn App.draw_facts(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         let used = x.tokens_in + x.tokens_out
         if used > 0 { parts.push("${short(used)} tokens") }
         if x.state is "working" { right = "${a.look.working} ${span(since(x.turn_started, a.now))}" }
-    }
+    } else { for p in [a.fresh_model.clone(), a.fresh_effort.clone()] { if !p.is_empty() { parts.push(clean(p, false)) } } }
+    // Vitals keeps the Mac from sleeping while anyone works.
+    if a.settings.awake && a.agents.any({ x => x.state == "working" }) { parts.push("awake") }
     if branch.is_empty() { branch = a.branches.get_cloned(dir) ?? "" }
     let on = if branch.is_empty() { "" } else { " (${clean(branch, false)})" }
     let start = std.text.join(parts, "  ")
