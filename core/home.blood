@@ -21,6 +21,10 @@ pub fn now_ms() -> u64 needs { std.sys.Clock } {
     if ns < 0 { 0 } else { (ns / 1_000_000).to_u64() }
 }
 
+/// Whether `ms` have gone by since `ts`. Yes too when the clock was set back since, or everything that waits would wait until it has caught up.
+/// Up to a second ahead is no such clock: another thread noted `ts` a moment after `now` was read.
+pub fn has_passed(ts: u64, now: u64, ms: u64) -> bool { ts > now + 1000 || now >= ts + ms }
+
 /// `ms` as people here read it: `2026-12-30 09:00`.
 pub fn clock_text(ms: u64) -> str needs { std.sys.Clock } {
     let t = std.time.local(std.time.Timestamp { ns: (ms * 1_000_000).to_i64() }) ?? return "an unknown time"

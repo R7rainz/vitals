@@ -24,7 +24,8 @@ priv fn App.is_in_sight(a: App, seq: u64, first: i64, last: i64) -> bool { a.sig
 /// Before each drawing: notes since when those rows are there.
 fn App.watch_question(mut a: App) {
     let (seq, first, last) = a.question_in_sight()
-    if a.is_in_sight(seq, first, last) { return }
+    // When the clock was set back, the moment they need begins again.
+    if a.is_in_sight(seq, first, last) && a.sight.since <= a.now { return }
     // Something that lies over it hides it. When that came later, the person has seen the question before.
     let hidden = a.too_small || a.has_layer() || a.picker is .Some(_) || a.confirm is .Some(_) || a.form is .Some(_)
     a.sight = Sight { id: a.cursor.clone(), seq: if hidden { 0 } else { seq }, first, last, since: a.now }
@@ -35,7 +36,7 @@ fn App.watch_question(mut a: App) {
 fn App.takes_yes(mut a: App) -> bool {
     let (seq, first, last) = a.question_in_sight()
     if a.held || seq != 0 && (!a.is_in_sight(seq, first, last) || since(a.sight.since, a.now) < PAUSE_MS) {
-        a.say("This came up just now. Read it, then say yes again", false)
+        a.say(if a.held { "Let go of the key for a moment, then say yes" } else { "This came up just now. Read it, then say yes again" }, false)
         return false
     }
     a.has_read_question()

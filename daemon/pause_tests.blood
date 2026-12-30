@@ -67,6 +67,33 @@ test "agents without an account wait, go on when the first is free, and the pers
     }
 }
 
+test "an agent goes on when an account is free, also when the clock was set back since it last did" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                vitals.core.Hub.add(chat("a1"))?
+                send("a1", "Paint", "you")?
+                let _ = Queue.take()
+                pause("a1")
+                Queue.finish_paused("a1")
+                let now = NOON + 660_000
+                let s = Standing { told: false }
+                // A moment ago is too soon. An hour from now can only be a clock that was set back.
+                s.went.insert("a1", now - 1_000)
+                provide { At(now) } { look_at_paused("", mut s) }
+                assert state_of("a1").1 && !Queue.is_busy("a1")
+                s.went.insert("a1", now + 3_600_000)
+                provide { At(now) } { look_at_paused("", mut s) }
+                assert state_of("a1") == ("queued", false, 0) && s.went.get_cloned("a1") == .Some(now)
+            }
+        }
+    }
+}
+
 test "when only a login helps the person is asked, and a fixed login is enough" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
