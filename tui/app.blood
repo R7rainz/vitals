@@ -72,6 +72,16 @@ pub struct App {
     pub outbox: Vec<Outgoing> = []
     /// An empty chat is open. Its first message starts an agent.
     pub fresh: bool = false
+    /// Model and effort for that agent.
+    pub fresh_model: str = ""
+    pub fresh_effort: str = ""
+    /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
+    pub offer_at: u64 = 0
+    pub offer_off: bool = false
+    /// Skills of the folder `skills_of`.
+    pub skills: Vec<Command> = []
+    pub skills_of: str = ""
+    pub settings: vitals.config.Settings = vitals.config.Settings {}
     /// Choose the chat to begin with when the first list of agents comes.
     pub opening: bool = false
     /// When Ctrl+C was pressed without anything to stop.
@@ -205,6 +215,12 @@ priv fn App.dress(mut a: App, settings: str) {
     let s = std.json.decode<vitals.config.Settings>(settings) ?? return
     let (look, wrong) = Look.of(s)
     a.look = look
+    a.settings = s.clone()
+    if a.picker is .Some(p) && p.seek is .Settings {
+        let next = p.clone()
+        next.renew(a.setting_choices())
+        a.picker = .Some(next)
+    }
     if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
     else if !wrong.is_empty() { a.say("$wrong must be a colour such as #8cb4e2 or rgb(140, 180, 226)", true) }
 }
@@ -348,9 +364,18 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         // How it went is an event of the agent.
         .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
         .GoOnAll => a.say("All that were cut off go on", false)
-        .Settings => {
+        .Settings => a.dress(text)
+        .SetConfig { .. } => {
+            if a.picker is .Some(p) && p.seek is .Settings {
+                let next = p.clone()
+                next.end_edit()
+                a.picker = .Some(next)
+            }
             a.dress(text)
         }
+        .Skills { .. } => a.skills = std.json.decode<Vec<Command>>(text) ?? []
+        // What changed is an event of the agent.
+        .SetUp { .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
             if call is .SaveAccount { .. } { a.was_sent(call) }
@@ -376,6 +401,8 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
     if call is .Load { id, .. } | .Part { id, .. } && a.not_loaded(call, id) && !(a.link is .Online) { return }
     if call is .Search { .. } { a.searching = "" }
     if a.message_done(call, false) { return a.say(why, true) }
+    // An older Vitals knows no skills. The other commands still work.
+    if call is .Skills { .. } { return }
     if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
         return

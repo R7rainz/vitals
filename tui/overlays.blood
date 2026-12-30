@@ -8,14 +8,14 @@ fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
     let width = if a.width < 100 { a.width } else { a.width * 78 / 100 }
     let inner = width - 4
     let rows = a.picker_rows()
-    let query = p.input.text()
+    let query = if p.editing.is_empty() { p.input.text() } else { p.query.clone() }
     v.overlay("picker", anchor: .Center, width: wide(width), height: wide(rows + 4), background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
         let count = if p.seek is .Histories { plural(p.shown.len(), "hit") } else { "${p.shown.len()} of ${p.all.len()}" }
         a.line(mut v, t, inner, false, [
             Piece { text: pad(p.title, std.u64.saturating_sub(inner, count.str_width())), ink: .Strong }
             Piece { text: count, ink: .Soft }
         ])
-        a.draw_line_input(mut v, t, "> ", p.input, inner)
+        a.draw_line_input(mut v, t, if p.editing.is_empty() { "> " } else { "${p.editing} = " }, p.input, inner)
         if p.shown.is_empty() { a.line(mut v, t, inner, false, [Piece { text: "  ${a.why_empty(p)}", ink: .Soft }]) }
         let top = std.u64.saturating_sub(p.at + 1, rows)
         for i in top..std.num.min<u64>(top + rows, p.shown.len()) {
