@@ -23,8 +23,9 @@ pub struct Agent {
     pub effort: str = ""
     /// Whether it gets its own Git worktree, so it cannot collide with other agents.
     pub own_copy: bool = false
-    /// Branch of that worktree once it exists. `dir` then points into it.
+    /// Branch of that worktree once it exists. `dir` then points into it, and `project` is the folder it was made from.
     pub branch: str = ""
+    pub project: str = ""
     /// Who sent the prompt of the current turn: an agent id, or `you`.
     pub asked_by: str = ""
     /// How many of its turns were already reported to its parent.
@@ -42,6 +43,8 @@ pub struct Agent {
     /// Whether it waits for an account. `resumes` is when one is free again, in Unix milliseconds, 0 when only the person can help.
     pub paused: bool = false
     pub resumes: u64 = 0
+    /// Whether its turn, or its command, waits because the computer is busy.
+    pub held: bool = false
     /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be
     /// listed, or empty when no file changed.
     pub proof: str = ""
@@ -79,6 +82,8 @@ pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "que
 pub fn Agent.takes(a: Agent, e: Event) -> bool {
     if e.kind == "paused" || (e.kind == "need" && e.why == NO_ACCOUNT) { return a.is_busy() || a.paused }
     if e.kind == "user" && !e.account.is_empty() { return a.paused }
+    // A command may ask in the moment in which its turn ends.
+    if e.kind == "busy" { return a.is_busy() || a.state == "needs_you" }
     true
 }
 
@@ -95,6 +100,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     if !e.account.is_empty() { a.account = e.account.clone() }
     if !e.model.is_empty() { a.ran_on = e.model.clone() }
     let was_paused = a.paused
+    // Also with the end of a step: another one that still waits says so again.
+    if e.kind == "busy" { a.held = !e.ok } else if e.kind == "status" || e.kind == "result" || e.is_landmark() { a.held = false }
     if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && a.state != "needs_you") {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT
         a.resumes = 0
@@ -157,6 +164,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         }
         "wake" => a.wakes = std.num.parse_u64(e.detail) ?? 0
         "copy" => {
+            a.project = a.dir.clone()
             a.dir = e.detail.clone()
             a.branch = e.text.clone()
         }

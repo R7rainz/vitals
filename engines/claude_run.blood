@@ -23,15 +23,30 @@ pub fn claude_program(vars: Vec<(str, str)>) -> str needs { std.sys.Fs } {
 
 /// One turn. Without the wanted model, which may be the choice of a kind of agent, the account's usual one does the work.
 pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    let ending = run_once(turn, account)
+    let trusted = vitals.core.trust_of(turn.home, turn.dir).on
+    let notes = if trusted { Notes {} } else { read_notes(turn.dir) }
+    if !notes.left_out.is_empty() && turn.session.is_empty() {
+        emit(vitals.core.Event.of("note", "The agent does not get these notes of the project: ${std.text.join(notes.left_out, ", ")}. After /trust Claude Code reads the notes itself"))
+    }
+    // In a file, because everybody on this computer can see what a program is started with, and because that has a limit.
+    let rules = "${vitals.core.agent_dir(turn.home, turn.agent)}/rules.md"
+    std.sys.Fs.write_atomic(rules, rules_text(turn, notes.text)) catch {
+        std.sys.IoError { kind, .. } => return Ending.Failed("The instructions for Claude Code could not be saved ($kind)")
+    }
+    let ending = run_once(turn, account, trusted, rules)
     if turn.model.is_empty() || !(ending is .Failed(why) && why.starts_with(NO_MODEL)) { return ending }
     emit(vitals.core.Event.of("note", "${account.shown()} does not have ${turn.model}, so it uses its usual model"))
-    run_once(Turn { model: "", ..turn.clone() }, account)
+    run_once(Turn { model: "", ..turn.clone() }, account, trusted, rules)
 }
 
-priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, rules: str) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command(claude_program(std.sys.Env.vars()))
-    cmd.args = claude_args(turn, account.id, mcp_config(turn))
+    cmd.args = claude_args(turn, account.id, mcp_config(turn), trusted, rules)
+    let key = std.sys.Fs.read_text("${turn.home}/key") ?? ""
+    if !key.is_empty() {
+        cmd.args.push("--settings")
+        cmd.args.push(room_hook(turn, key.trim()))
+    }
     cmd.cwd = turn.dir.clone()
     cmd.env = .Some(claude_env(std.sys.Env.vars(), account.config_dir))
     let options = std.sys.SpawnOptions.piped()
@@ -58,6 +73,13 @@ priv fn mcp_config(turn: Turn) -> str needs { std.sys.Process } {
     let program = vitals.core.own_program() ?? return ""
     let args = std.json.encode<Vec<str>>(["mcp", turn.agent.clone(), turn.home.clone(), "${turn.port}"])
     "{\"mcpServers\":{\"vitals\":{\"command\":${std.json.encode(program)},\"args\":$args,\"alwaysLoad\":true}}}"
+}
+
+/// Settings that make Claude Code ask the daemon before each command. The answer comes when there is room for it, and any other
+/// end lets the command run. It starts no program, which would cost every command 20 ms, and gets no key: see `room_pass`.
+fn room_hook(turn: Turn, key: str) -> str {
+    let url = std.json.encode("http://127.0.0.1:${turn.port}/room/${turn.agent}/${vitals.core.room_pass(key, turn.agent)}")
+    "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"http\",\"url\":$url,\"timeout\":600}]}]}}"
 }
 
 /// The prompt, led by what already happened when this account does not know the conversation.

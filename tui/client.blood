@@ -28,6 +28,10 @@ pub enum Call {
     Prompt { id: str, text: str, question: u64 }
     Stop { id: str }
     Delete { id: str }
+    /// The chats that were deleted, bringing one back, and deleting one for good. The last comes only from the question for it.
+    Deleted
+    BringBack { id: str }
+    Erase { id: str, name: str }
     GoOn { id: str }
     GoOnAll
     /// Takes back the change that event `seq` lists. `sure` only after the person read why the daemon asks again.
@@ -36,6 +40,9 @@ pub enum Call {
     /// The command that proves work in the project of agent `id`.
     Check { id: str }
     SetCheck { id: str, command: str }
+    /// Whether the own Claude settings of the project count. `off` when the person wants to take that back.
+    Trust { id: str, off: bool }
+    SetTrust { id: str, trust: bool, seen: str }
     Settings
     /// One line of `vitals.lua`.
     SetConfig { line: str }
@@ -222,12 +229,17 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .Prompt { id, text, question } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone(), question: if question > 0 { .Some(question) } else { .None } }))?
         .Stop { id } => vitals.tools.post(at, "/api/agents/$id/stop", "{}")?
         .Delete { id } => vitals.tools.delete(at, "/api/agents/$id")?
+        .Deleted => vitals.tools.get(at, "/api/deleted")?
+        .BringBack { id } => vitals.tools.post(at, "/api/deleted/$id", "{}")?
+        .Erase { id, .. } => vitals.tools.delete(at, "/api/deleted/$id")?
         .GoOn { id } => vitals.tools.post(at, "/api/agents/$id/continue", "{}")?
         .GoOnAll => vitals.tools.post(at, "/api/continue", "{}")?
         .Undo { id, seq, sure } => vitals.tools.post(at, "/api/agents/$id/undo", if sure { "{\"seq\":$seq,\"sure\":true}" } else { "{\"seq\":$seq}" })?
         .Review { id } => vitals.tools.post(at, "/api/agents/$id/review", "{}")?
         .Check { id } => vitals.tools.get(at, "/api/agents/$id/check")?
         .SetCheck { id, command } => vitals.tools.post(at, "/api/agents/$id/check", std.json.encode(NewCheck { command: command.clone() }))?
+        .Trust { id, .. } => vitals.tools.get(at, "/api/agents/$id/trust")?
+        .SetTrust { id, trust, seen } => vitals.tools.post(at, "/api/agents/$id/trust", "{\"trust\":$trust,\"seen\":${std.json.encode(seen)}}")?
         .Settings => vitals.tools.get(at, "/api/config")?
         .Models => vitals.tools.get(at, "/api/models")?
         .Automations => vitals.tools.get(at, "/api/automations")?

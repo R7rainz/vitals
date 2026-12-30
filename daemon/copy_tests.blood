@@ -1,0 +1,116 @@
+namespace vitals.daemon
+
+test "a project's own file filters run for a copy only after a yes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (home, ran) = ("${tmp.path()}/home", "${tmp.path()}/ran")
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "echo '* filter=x' > .git/info/attributes; git config filter.x.smudge \"echo x >> $$PWD/../ran; cat\"; git config filter.x.clean \"echo x >> $$PWD/../ran; cat\"")?
+        let refused = try make_copy(home, a)
+        assert refused is .Err(e) && e.message.contains("/trust") && e.message.contains("filter.x.smudge")
+        assert !std.sys.Fs.exists(ran)? && !std.sys.Fs.exists("$home/worktrees")?
+        let seen = vitals.core.trust_of(home, a.dir).seen
+        vitals.core.set_trust(home, a.dir, true, seen)?
+        let (copy, _) = make_copy(home, a)?
+        assert std.sys.Fs.read_text("$copy/work")? == "one\n" && std.sys.Fs.exists(ran)?
+        // The copy is compared before it goes. When that may not happen any more, it stays.
+        std.sys.Fs.remove(ran)?
+        vitals.core.set_trust(home, a.dir, false, seen)?
+        assert drop_copy(home, a, false) == copy && !std.sys.Fs.exists(ran)?
+        vitals.core.set_trust(home, a.dir, true, seen)?
+        assert drop_copy(home, a, false).is_empty()
+    }
+}
+
+test "a chat that comes back gets its copy only after a yes when the project can start programs for it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (home, ran) = ("${tmp.path()}/home", "${tmp.path()}/ran")
+        let a = saves_agent(tmp.path())?
+        let (copy, branch) = make_copy(home, a)?
+        let gone = vitals.core.Agent { dir: copy.clone(), project: a.dir.clone(), branch, ..a.clone() }
+        assert drop_copy(home, gone, false).is_empty() && !std.sys.Fs.exists(copy)?
+        let _ = saves_sh(a.dir, "echo '* filter=x' > .git/info/attributes; git config filter.x.smudge \"echo x >> $$PWD/../ran; cat\"")?
+        let said = copy_again(home, gone)
+        assert said.starts_with("You can read it") && said.contains("/trust") && said.contains("filter.x.smudge")
+        assert !std.sys.Fs.exists(ran)? && !std.sys.Fs.exists(copy)?
+        vitals.core.set_trust(home, a.dir, true, vitals.core.trust_of(home, a.dir).seen)?
+        assert copy_again(home, gone).is_empty()
+        assert std.sys.Fs.read_text("$copy/work")? == "one\n" && std.sys.Fs.exists(ran)?
+        // Nothing to do for one that has it, and a missing project is no question of trust.
+        assert copy_again(home, gone).is_empty()
+        let lost = copy_again(home, vitals.core.Agent { id: "b", project: "${tmp.path()}/nowhere", ..gone.clone() })
+        assert lost.contains("could not be made again") && !lost.contains("/trust")
+    }
+}
+
+test "every way to name a filter in a project is seen" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = saves_agent(tmp.path())?.dir
+        assert own_filters(dir)?.is_empty()
+        let _ = saves_sh(dir, """
+            git config "filter.a$$(printf '\\t')b.clean" one; git config FILTER.C.Process two
+            printf '[filter "far"]\nsmudge = three\n' > ../far; git config include.path "$$PWD/../far"
+            git config extensions.worktreeConfig true; git config --worktree filter.near.smudge four
+            """)?
+        assert own_filters(dir)? == ["filter.a\tb.clean", "filter.C.process", "filter.far.smudge", "filter.near.smudge"]
+    }
+}
+
+test "what a project tells Git LFS to start counts only for a person who has it" {
+    let own = """
+        local\tlfs.repositoryformatversion
+        local\tlfs.https://a.example/x.access
+        local\tlfs.standalonetransferagent
+        local\tcredential.https://a.example.username
+        local\tcore.sshcommand
+        worktree\tcore.askpass
+        local\tcredential.helper
+        local\tcredential.https://a.example.helper
+        local\tlfs.extension.x.smudge
+        local\tlfs.CustomTransfer.x.path
+        local\ta.lfs.customtransfer.x.path
+        """
+    assert filters_in("global\tfilter.mine.smudge\nglobal\tcore.sshcommand\n$own").is_empty()
+    for scope in ["global", "system", "unknown"] {
+        assert filters_in("$scope\tfilter.lfs.process\n$scope\tcredential.helper\n$own") == [
+            "core.sshcommand", "core.askpass", "credential.helper", "credential.https://a.example.helper",
+            "lfs.extension.x.smudge", "lfs.CustomTransfer.x.path", "a.lfs.customtransfer.x.path",
+        ]
+    }
+}
+
+test "filters that would show up only in the copy do not get past the question" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, """
+            echo '* filter=x' > .git/info/attributes; git config remote.o.url somewhere
+            printf '[filter "x"]\nsmudge = "echo x >> %s/../ran; cat"\n' "$$PWD" > ../far
+            """)?
+        for (i, when) in [(1u64, "onbranch:vitals/**"), (2u64, "gitdir:**/worktrees/**"), (3u64, "hasconfig:remote.*.url:some*")] {
+            // The end of this shows that the trap works.
+            let _ = saves_sh(a.dir, "git config 'includeIf.$when.path' \"$$PWD/../far\"; git worktree add -q -b vitals/t$i ../t$i; rm ../ran")?
+            let refused = try make_copy(home, a)
+            assert refused is .Err(e) && e.message.contains("/trust") && e.message.contains("includeif.")
+            assert !std.sys.Fs.exists("${tmp.path()}/ran")?
+            let _ = saves_sh(a.dir, "git config --unset 'includeIf.$when.path'")?
+        }
+        // Git copies `config.worktree`, and from there the same path leads to another file.
+        let _ = saves_sh(a.dir, """
+            cp ../far .git/far; git config core.repositoryformatversion 1; git config extensions.worktreeConfig true
+            git config --file .git/config.worktree include.path ../../far; rm ../far; git worktree add -q -b vitals/t4 ../t4; rm ../ran
+            """)?
+        let refused = try make_copy(home, a)
+        assert refused is .Err(e) && e.message.contains("include.path") && !std.sys.Fs.exists("${tmp.path()}/ran")?
+        // What `.git/config` includes leads to the same file everywhere, so the question sees all of it.
+        let _ = saves_sh(a.dir, "rm .git/config.worktree; echo '[user]' > .git/mine; git config include.path mine")?
+        assert make_copy(home, a)?.1 == "vitals/${a.id}"
+    }
+}

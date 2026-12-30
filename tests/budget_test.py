@@ -142,9 +142,14 @@ class Measure(tui_test.Tui):
 
 class Budget(Measure):
     def sizes(self, app, what):
-        """Of the app and the background part, once both have settled."""
-        app.read(5)
-        return {f"{who} {what}, MB": memory(pid) for who, pid in (("app", app.pid), ("background", self.daemon()[0]))}
+        """Of the app and the background part. Some versions of macOS take back freed memory only after a minute or two, so what is
+        over its limit gets that long."""
+        pids, end = {f"app {what}, MB": app.pid, f"background {what}, MB": self.daemon()[0]}, time.time() + 120
+        while True:
+            app.read(5)
+            now = {name: memory(pid) for name, pid in pids.items()}
+            if time.time() > end or all(mb <= LIMITS[name][0 if MAC else 1] for name, mb in now.items()):
+                return now
 
     def test_at_rest(self):
         app = self.open(width=120, height=40)

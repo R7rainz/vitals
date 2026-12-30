@@ -1,0 +1,36 @@
+namespace vitals.daemon
+
+test "a check counts in every copy of its project, and nowhere else" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (top, home) = (std.sys.Fs.resolve(tmp.path())?, "${tmp.path()}/home")
+        let p = saves_agent(tmp.path())?.dir
+        let _ = saves_sh(p, "mkdir sub; git worktree add -q ../copy; mkdir ../other; cd ../other; git init -q; cd ..; git clone -q --bare p bare.git; git -C bare.git worktree add -q ../left; git -C bare.git worktree add -q ../right")?
+        set_check(home, "$p/sub", "sh prove.sh")?
+        set_check(home, "$top/left", "make")?
+        for (dir, command, project) in [("p", "sh prove.sh", "p"), ("p/sub", "sh prove.sh", "p"), ("copy", "sh prove.sh", "p"), ("other", "", "other"), ("right", "make", "bare.git"), ("", "", "")] {
+            let v = view_check(home, "$top/$dir")
+            assert v.command == command && v.project == (if project.is_empty() { "" } else { "$top/$project" })
+        }
+        let refused: Option<()> = try set_check(home, top, "make")
+        assert refused is .None
+    }
+}
+
+test "a folder that only says it belongs to a project gets none of its checks" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let p = saves_agent(tmp.path())?.dir
+        // With any of these, Git itself says that the folder belongs to `p`.
+        let _ = saves_sh(p, "git worktree add -q ../copy; cd ..; mkdir whole near link record common; echo \"gitdir: $$PWD/p/.git\" > whole/.git; echo 'gitdir: ../p/.git' > near/.git; ln -s ../p/.git link/.git; cp copy/.git record/.git; git init -q common; echo \"$$PWD/p/.git\" > common/.git/commondir")?
+        set_check(home, p, "sh prove.sh")?
+        for name in ["whole", "near", "link", "record", "common"] {
+            assert saves_sh("${tmp.path()}/$name", "git rev-parse --path-format=absolute --git-common-dir")? == std.sys.Fs.resolve("$p/.git")?
+            assert check_of(home, "${tmp.path()}/$name").is_empty()
+        }
+        assert check_of(home, "${tmp.path()}/copy") == "sh prove.sh"
+    }
+}

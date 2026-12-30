@@ -17,6 +17,7 @@ priv fn prepare(home: str) -> (str, Vec<vitals.core.Agent>, u64)
         std.sys.Fs.write(key_file, std.bytes.of_str(vitals.core.random_hex(32)?))? // new files are 0600
     }
     let bad: Vec<str> = []
+    std.sys.Fs.make_dir_all(vitals.core.deleted_dir(home)) ?? ()
     let agents = vitals.core.load_agents(home, mut bad)?
     for id in bad { std.sys.Stdio.eprintln("vitals: agent $id could not be read and was left out") }
     for a in agents { vitals.core.repair_events(home, a.id)? }
@@ -30,6 +31,8 @@ const ANSWERS_MS: u64 = 1_000
 
 priv fn only_one(home: str, port: u16) -> std.sys.Fs.Lock needs { std.sys.Host, std.tasks.Tasks } fails { CannotStart, std.sys.IoError } {
     if !std.sys.Fs.exists(home)? { std.sys.Fs.create_dir_mode(home, 448)? } // 0700: only the owner
+    // Most files in it can be read by whoever gets in. A disk without such rights is left as it is. It may be a link to the real folder.
+    let _: Option<bool> = try private_dir(std.sys.Fs.resolve(home) ?? home.clone())
     let began = vitals.core.now_ms()
     let asked = false
     loop {
@@ -62,6 +65,9 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
     if !damage.is_empty() { std.sys.Stdio.eprintln("vitals: damaged files: $damage") }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
+    // For the web server, which ends when `agents_loop` says so. With no signal to watch, it would run on another kind of loop on Linux.
+    let unused = std.sys.Signals.open([.Usr1])?
+    defer unused.close() ?? ()
     let slots = vitals.config.load(home).slots
     let user = vitals.core.user_dir()
     // Read here, because threads cannot.
@@ -86,27 +92,21 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
         }
         end_runs()
         std.sys.Stdio.eprintln("Vitals is ready on port $at. Open it with: vitals --port $at")
-        scope {
-            let workers = fork { let _ = std.tasks.for_n_bounded(slots, slots) { _ => work_loop(at, user) } }
-            let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(at) } }
+        provide { Room.Live(handle) } { scope {
+            let agents = fork { agents_loop(at, user, slots, handle) }
             let notices = fork { notice_loop(home, at) }
             let machine = fork { machine_loop() }
             let logins = fork { login_loop(vars) }
-            let planner = fork { schedule_loop(user) }
             let updates = fork { update_loop(releases) }
             let teller = fork { tell_damage(damage) }
             provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, slots, user) } {
-                try { server.run_on_signals(signals)? } catch {
+                try { server.run_on_signals(unused)? } catch {
                     _ => std.sys.Stdio.eprintln("vitals: the web server stopped")
                 }
             }
-            Schedule.close()
-            planner.join_ok()
-            // Before the stops, so a prompt waiting behind a stopped turn does not start a new one.
-            Queue.close()
-            for a in vitals.core.Hub.all() { if a.is_busy() || Queue.is_busy(a.id) { vitals.core.Hub.ask_stop(a.id) } }
-            workers.join_ok()
-            commands.join_ok()
+            // Without it Vitals is of no use, so it closes as if the system had asked.
+            if !Queue.is_closed() { let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM) }
+            agents.join_ok()
             Logins.close()
             logins.join_ok()
             Monitor.close()
@@ -116,6 +116,36 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
             Notices.end()
             notices.join_ok()
             teller.join_ok()
-        }
+        } }
     }
+}
+
+/// The threads that run turns, until the system asks Vitals to close. They end before the web server, which then would let go of
+/// the answers on which commands wait, and those would start.
+priv fn agents_loop(port: u64, user: str, slots: u64, server: http.ServerHandle)
+    needs { Room, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
+{
+    scope {
+        // One more than the slots, for a message of the person that finds none free. See `QueueState.next`.
+        Queue.limit(slots)
+        let workers = fork { let _ = std.tasks.for_n_bounded(slots + 1, slots + 1) { _ => work_loop(port, user) } }
+        let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(port) } }
+        let planner = fork { schedule_loop(user) }
+        provide { std.sys.Signals.Live } {
+            // `serve` holds these signals back already, for all threads. It does not read them.
+            try {
+                let asked = std.sys.Signals.open([.Int, .Term])?
+                defer asked.close() ?? ()
+                while std.sys.Signals.wait(asked, .None)? is .None {}
+            } catch { _ => std.sys.Stdio.eprintln("vitals: the system's wish to close cannot be heard, so Vitals closes now") }
+        }
+        Schedule.close()
+        planner.join_ok()
+        // Before the stops, so a prompt waiting behind a stopped turn does not start a new one.
+        Queue.close()
+        for a in vitals.core.Hub.all() { if a.is_busy() || Queue.is_busy(a.id) { vitals.core.Hub.ask_stop(a.id) } }
+        workers.join_ok()
+        commands.join_ok()
+    }
+    server.shutdown()
 }

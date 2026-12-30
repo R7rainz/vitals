@@ -1,6 +1,8 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import hashlib, hmac, http.client, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+
+import computer
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,7 +40,7 @@ class Daemon(unittest.TestCase):
         self.proc.wait()
 
     def start(self, umask=-1):
-        env = {**os.environ, "VITALS_HOME": self.home}
+        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}
         with open(f"{self.home}/log", "a") as log:
             self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
         for _ in range(600):
@@ -87,7 +89,18 @@ class Daemon(unittest.TestCase):
     def test_only_the_owner_gets_in(self):
         for headers in ({"Authorization": "Bearer wrong"}, {"Origin": "http://evil.example"}, {"Host": "evil.example"}):
             self.assertIn(self.call("GET", "/api/state", headers=headers)[0], (401, 403), headers)
-        self.assertEqual(oct(os.stat(f"{self.home}/key").st_mode & 0o777), "0o600")
+        rights = lambda path: oct(os.stat(path).st_mode & 0o777)
+        self.assertEqual(rights(f"{self.home}/key"), "0o600")
+        # Whoever makes the data folder first, and also when it was open before, or is the end of a link.
+        subprocess.run([f"{ROOT}/vitals", "login"], env={**os.environ, "VITALS_HOME": f"{self.home}/new", "VITALS_CLAUDE": "/usr/bin/false"}, stdin=subprocess.DEVNULL, capture_output=True, umask=0o022)
+        self.assertEqual(rights(f"{self.home}/new"), "0o700")
+        os.symlink(self.home, f"{self.home}-link")
+        for home in (self.home, f"{self.home}-link"):
+            os.chmod(self.home, 0o755)
+            self.tearDown()
+            self.home = home
+            self.start()
+            self.assertEqual(rights(self.home), "0o700", home)
 
     def test_a_turn_finishes_and_is_counted(self):
         a = self.wait(self.new("step step"), "idle")
@@ -872,6 +885,95 @@ echo "{\\"type\\":\\"result\\",\\"is_error\\":$bad,\\"result\\":\\"$text\\"}"
             self.assertEqual([e["text"] for e in self.events(id, "say")], ["It worked"])
             self.assertTrue(any(f"does not have {model}" in e["text"] for e in self.events(id, "note")))
 
+    def test_a_projects_own_claude_settings_count_only_after_a_yes(self):
+        """What Claude Code itself does with these arguments is in tests/real_trust.py."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[0] == "auth": sys.exit(1)
+sys.stdin.read()
+after = lambda name: args[args.index(name) + 1]
+asked = {"settings": after("--setting-sources"), "rules": open(after("--append-system-prompt-file")).read(), "resumes": "--resume" in args}
+with open(os.environ["CLAUDE_CONFIG_DIR"] + "-asked", "a") as f: f.write(json.dumps(asked) + "\\n")
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-opus-5-6"}))
+print(json.dumps({"type": "result", "is_error": False, "result": "Done"}))
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.again(fake)
+        repo, git = self.project()
+        os.makedirs(f"{repo}/.claude")
+        for name, text in {".claude/settings.json": "{}", "CLAUDE.md": "Answer in rhymes.\n"}.items():
+            with open(f"{repo}/{name}", "w") as f:
+                f.write(text)
+        git("add", "-A"), git("commit", "-qm", "two")
+        asked = lambda: [json.loads(line) for line in self.read(f"{self.home}/cfg-asked").splitlines()]
+        notes = lambda: [e["text"] for e in self.events(chat, "note") if "`/trust`" in e["text"]]
+
+        def go_on():
+            turns = self.agent(chat)["turns"]
+            self.call("POST", f"/api/agents/{chat}/prompt", {"text": "go on"})
+            self.until(lambda: self.agent(chat)["turns"] > turns)
+            self.wait(chat, "idle")
+            return asked()[-1]["settings"]
+
+        chat = self.in_project(repo, "go")
+        self.wait(chat, "idle")
+        self.assertEqual(go_on(), "")
+        self.assertEqual([(a["settings"], a["resumes"], "Answer in rhymes." in a["rules"]) for a in asked()], [("", False, True), ("", True, True)])
+        self.assertEqual(len(notes()), 1)
+        trust = self.call("GET", f"/api/agents/{chat}/trust")[1]
+        self.assertEqual((trust["project"], trust["on"], trust["open"]), (repo, False, True))
+        answer = lambda yes: self.call("POST", f"/api/agents/{chat}/trust", {"trust": yes, "seen": self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]})
+        self.assertTrue(answer(True)[1]["on"])
+        before = len(asked())
+        for more in ({"own_copy": True}, {"parent": chat}):
+            self.wait(self.in_project(repo, "go", **more), "idle")
+        self.assertEqual(go_on(), "project")
+        now = asked()[before:]
+        self.assertGreaterEqual(len(now), 3)
+        self.assertEqual({(a["settings"], "rhymes" in a["rules"]) for a in now}, {("project", False)})  # Claude Code reads the notes itself then
+        with open(f"{repo}/.claude/settings.json", "w") as f:
+            f.write('{"env": {}}')
+        self.assertEqual((go_on(), go_on()), ("", ""))
+        self.assertEqual((len(notes()), "have changed since you trusted it" in notes()[-1]), (2, True))
+        self.assertFalse(answer(False)[1]["open"])
+        other = self.in_project(repo, "go")
+        self.wait(other, "idle")
+        self.assertEqual([e for e in self.events(other, "note") if "/trust" in e["text"]], [])
+
+    def test_a_projects_own_git_filters_wait_for_a_yes(self):
+        repo, git = self.project()
+        git("config", "filter.own.smudge", "cat")
+        id = self.in_project(repo, "step", own_copy=True)
+        a = self.wait(id, "failed")
+        self.assertEqual(("/trust" in a["doing"], a.get("branch", "")), (True, ""), a["doing"])
+        trust = self.call("GET", f"/api/agents/{id}/trust")[1]
+        self.assertTrue(self.call("POST", f"/api/agents/{id}/trust", {"trust": True, "seen": trust["seen"]})[1]["on"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual(self.wait(id, "idle")["branch"], f"vitals/{id}")
+
+        # Deleted, and the trust is gone: it comes back to be read, and gets its copy after a new yes, given in that chat.
+        folder, history = self.agent(id)["dir"].rstrip("/"), self.kinds(id)
+        other = self.in_project(repo, "step")
+        self.wait(other, "idle")
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}"), (200, {}))
+        self.assertFalse(self.call("POST", f"/api/agents/{other}/trust", {"trust": False, "seen": trust["seen"]})[1]["on"])
+        self.bring_back(id)
+        self.assertEqual(self.kinds(id)[:len(history)], history)
+        self.assertIn("/trust", self.events(id, "note")[-1]["text"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertIn("/trust", self.wait(id, "failed")["doing"])
+        self.assertFalse(os.path.exists(folder))
+        self.assertEqual(self.call("GET", f"/api/agents/{id}/trust")[1]["project"], trust["project"])
+        self.assertTrue(self.call("POST", f"/api/agents/{id}/trust", {"trust": True, "seen": trust["seen"]})[1]["on"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.wait(id, "idle")
+        self.assertEqual(self.read(f"{folder}/work.txt"), "one\n")
+
     def two_logins(self):
         """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`
         (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin."""
@@ -1248,8 +1350,8 @@ out(type="result", is_error=False, result="Done")
         self.wait(id, "idle")
         seq = self.events(id, "changed")[0]["seq"]
         for how in (signal.SIGKILL, signal.SIGTERM):
-            others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
-            for o in others:  # every slot is taken, so the undo has to wait
+            others = [self.new("slow slow slow slow slow slow") for _ in range(9)]
+            for o in others:  # every slot is taken and the one place more too, so the undo has to wait
                 self.wait(o, "working")
             self.call("POST", f"/api/agents/{id}/undo", {"seq": seq})
             self.proc.send_signal(how)
@@ -1261,7 +1363,7 @@ out(type="result", is_error=False, result="Done")
 
     def test_work_that_waited_for_a_slot_goes_on_after_a_shutdown(self):
         for how in (signal.SIGKILL, signal.SIGTERM):
-            for o in [self.new("slow slow slow slow slow slow") for _ in range(8)]:
+            for o in [self.new("slow slow slow slow slow slow") for _ in range(9)]:  # one more than the slots, for the person
                 self.wait(o, "working")
             id = self.new("step")
             self.proc.send_signal(how)
@@ -1622,6 +1724,93 @@ exit 1
             self.assertEqual(f.read().split("\n"), ["version", "restart --port 7717", "version", ""])
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
+    def test_your_message_gets_the_slot_of_a_turn_that_waits(self):
+        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer. So is the one place more."""
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 3\n")
+        self.start()
+        computer.pretend(self.home, computer.BUSY)
+        lead, other = self.new("slow " * 40), self.new("slow " * 40)
+        self.assertTrue(self.until(lambda: self.agent(lead)["state"] == self.agent(other)["state"] == "working"))
+        helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
+        first, mine = self.new("slow " * 40), self.new("step")
+        self.wait(mine, "idle", seconds=10)
+        self.assertEqual(self.agent(first)["state"], "working")
+        self.assertEqual((self.agent(helper)["state"], self.agent(helper)["held"]), ("queued", True))
+        self.assertEqual(self.agent(lead)["state"], "working")
+        # A message for the one that waits lets it go on, although nothing has ended.
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
+        self.assertTrue(self.until(lambda: self.agent(helper)["turns"] == 2 and self.agent(helper)["state"] == "idle", seconds=10))
+        self.assertEqual((self.kinds(helper).count("user"), self.agent(lead)["state"]), (2, "working"))
+
+    def test_one_place_more_is_only_for_what_you_send(self):
+        """The computer is calm, and all three slots are taken by turns that really work."""
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 3\n")
+        self.start()
+        def helper(prompt):
+            return self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": prompt, "parent": lead})[1]["id"]
+        lead = self.new("slow " * 40)
+        busy = [lead, helper("slow " * 40), helper("slow " * 40)]
+        self.assertTrue(self.until(lambda: all(self.agent(id)["state"] == "working" for id in busy)))
+        waits = helper("step")
+        # However a turn there ends, the place is free again afterwards.
+        for prompt, ends in (("step", "idle"), ("step fail", "failed"), ("slow " * 40, "stopped"), ("step", "idle")):
+            id = self.new(prompt)
+            if ends == "stopped":
+                self.wait(id, "working", seconds=5)
+                self.call("POST", f"/api/agents/{id}/stop")
+            self.wait(id, ends, seconds=5)
+            self.assertTrue(self.until(lambda: self.call("DELETE", f"/api/agents/{id}")[0] == 200, seconds=5))
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"]), ("queued", "Waiting for a free slot"))
+        # With that place taken too, the next message of the person waits as well, and goes before the helper.
+        first, second = self.new("slow " * 40), self.new("slow " * 40)
+        self.wait(first, "working", seconds=5)
+        self.assertEqual((self.agent(second)["state"], self.agent(second)["doing"]), ("queued", "Waiting for a free slot"))
+        self.call("POST", f"/api/agents/{busy[2]}/stop")
+        self.wait(second, "working", seconds=5)
+        self.assertEqual(self.agent(waits)["state"], "queued")
+
+    def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
+        """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
+        computer.pretend(self.home, computer.BUSY)
+        a, b = self.new("slow " * 40), self.new("slow " * 40)
+        self.assertTrue(self.until(lambda: self.agent(a)["state"] == self.agent(b)["state"] == "working"))
+        time.sleep(2)  # the first turns start without a look at the computer, which follows at once
+
+        def ask(id, call, key=self.key, command="make"):
+            line = http.client.HTTPConnection("127.0.0.1", PORT, timeout=8)
+            line.request("POST", f"/room/{id}/{hmac.new(key.encode(), f'vitals room {id}'.encode(), 'sha256').hexdigest()}", json.dumps({"tool_name": "Bash", "tool_use_id": call, "tool_input": {"command": command}}))
+            return line.getresponse()
+
+        self.assertEqual(ask(a, "a1", "another key").status, 403)
+        # One of an agent whose turn never begins does not keep the only place.
+        helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": a})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
+        self.assertEqual(ask(helper, "h1").read(), b"")
+        self.call("POST", f"/api/agents/{helper}/stop")
+        self.wait(helper, "stopped", seconds=5)
+        time.sleep(1)  # it is said at once, and its thread hears of it at its next look
+        self.assertEqual((ask(a, "a1").read(), ask(a, "a1").read()), (b"", b""))
+        self.assertEqual(ask(b, "b0", command="cd src && git status").read(), b"")  # done in a moment, so it never waits
+        gone, waits = ask(b, "b1"), ask(b, "b2")
+        self.assertEqual((gone.status, waits.status), (200, 200))
+        self.assertTrue(self.until(lambda: self.agent(b)["held"], seconds=3))
+        with self.assertRaises(TimeoutError):
+            waits.fp.raw._sock.settimeout(1)
+            waits.read()
+        # The first in the line goes away. Then the end of the other turn makes room for the second.
+        gone.close()
+        time.sleep(0.5)
+        waits = ask(b, "b2")
+        self.call("POST", f"/api/agents/{a}/stop")
+        self.assertEqual(waits.read(), b"")
+        self.assertFalse(self.agent(b)["held"])
+        self.assertEqual(ask(a, "late").read(), b"")  # its turn is over, so nothing could give a place back
+
     @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
     def test_the_mac_stays_awake_only_while_an_agent_works(self):
         def held():
@@ -1898,6 +2087,140 @@ exit 1
         self.assertTrue(self.tool(chat, "remind_me", {"when": "in 20m", "text": "x"})[0])
         self.call("DELETE", f"/api/agents/{chat}")
         self.assertEqual([(a["id"], a["enabled"], a["note"]) for a in self.call("GET", "/api/automations")[1]], [(id, False, "Its chat was deleted")])
+        # Neither starts again by itself when the chat comes back, and the chat says so.
+        self.assertEqual(self.call("POST", f"/api/deleted/{chat}")[1].get("wakes", 0), 0)
+        self.assertEqual([a["enabled"] for a in self.call("GET", "/api/automations")[1]], [False])
+        for part in ("Its reminder is gone", '"auto" is switched off'):
+            self.assertIn(part, self.events(chat, "note")[-1]["text"])
+
+    def deleted(self):
+        status, chats = self.call("GET", "/api/deleted")
+        self.assertEqual(status, 200, chats)
+        return chats
+
+    def bring_back(self, id):
+        status, a = self.call("POST", f"/api/deleted/{id}")
+        self.assertEqual(status, 200, a)
+        return a
+
+    def test_a_deleted_chat_comes_back_as_it_was_and_goes_on(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "edit")
+        was = self.wait(id, "idle")
+        history = self.call("GET", f"/api/agents/{id}/events")[1]
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}"), (200, {}))
+        self.assertEqual((self.call("GET", "/api/state")[1]["agents"], self.call("GET", f"/api/agents/{id}/events")[0]), ([], 404))
+        self.proc.send_signal(signal.SIGKILL), self.proc.wait(), self.start()
+        self.assertEqual(self.call("GET", "/api/state")[1]["agents"], [])
+        kept, = self.deleted()
+        self.assertEqual((kept["id"], kept["name"], kept["dir"]), (id, "p", was["dir"]))
+        folder = f"{self.home}/deleted/{os.listdir(f'{self.home}/deleted')[0]}"
+        files = [f"{at}/{f}" for at, _, names in os.walk(folder) for f in names]
+        self.assertEqual(kept["bytes"], sum(os.lstat(f).st_size for f in files))
+        self.assertEqual(oct(os.stat(self.home).st_mode & 0o777), "0o700")
+
+        back = self.bring_back(id)
+        self.assertEqual({k: back.get(k) for k in ("state", "name", "dir", "turns", "doing")}, {k: was.get(k) for k in ("state", "name", "dir", "turns", "doing")})
+        self.assertEqual((self.call("GET", f"/api/agents/{id}/events")[1], self.deleted()), (history, []))
+        self.assertEqual(self.call("POST", f"/api/deleted/{id}")[0], 404)  # another window was faster
+        self.assertEqual(self.undo(id, self.events(id, "changed")[0]["seq"])["state"], "idle")
+        self.assertEqual(self.read(f"{repo}/work.txt"), "one\n")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.until(lambda: self.agent(id)["turns"] > was["turns"])
+        self.assertEqual(self.wait(id, "idle", "failed")["state"], "idle")
+
+    def test_only_deleting_for_good_removes_the_files(self):
+        id, other = self.new("step mauve"), self.new("step")
+        self.wait(id, "idle"), self.wait(other, "idle")
+        self.assertEqual(self.call("DELETE", f"/api/deleted/{id}")[0], 404)  # not while it is among the chats
+        self.assertEqual(self.agent(id)["state"], "idle")
+        self.call("DELETE", f"/api/agents/{id}"), self.call("DELETE", f"/api/agents/{other}")
+        self.assertEqual(self.call("DELETE", f"/api/deleted/{id}"), (200, {}))
+        left = [f"{at}/{f}" for at, _, names in os.walk(self.home) for f in names]
+        self.assertEqual([f for f in left if id in f or b"mauve" in open(f, "rb").read()], [])
+        self.assertEqual([c["id"] for c in self.deleted()], [other])
+        for method in ("POST", "DELETE"):
+            self.assertEqual(self.call(method, f"/api/deleted/{id}")[0], 404)
+
+    def test_a_chat_that_cannot_be_deleted_stays_with_its_copy(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step", own_copy=True)
+        folder = self.wait(id, "idle")["dir"]
+        os.chmod(f"{self.home}/deleted", 0o500)
+        status, answer = self.call("DELETE", f"/api/agents/{id}")
+        os.chmod(f"{self.home}/deleted", 0o700)
+        self.assertEqual((status, answer["error"].split(" (")[0]), (500, "The chat could not be deleted"))
+        self.assertTrue(os.path.exists(folder))
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.until(lambda: self.agent(id)["turns"] == 2)
+        self.wait(id, "idle")
+
+    def test_a_damaged_deleted_chat_is_listed_and_stays_until_it_is_deleted_for_good(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        self.call("DELETE", f"/api/agents/{id}")
+        folder = f"{self.home}/deleted/{os.listdir(f'{self.home}/deleted')[0]}"
+        with open(f"{folder}/agent.json", "w") as f:
+            f.write("{")
+        self.assertEqual([(c["id"], c.get("name", "")) for c in self.deleted()], [(id, "")])
+        status, answer = self.call("POST", f"/api/deleted/{id}")
+        self.assertEqual(status, 422)
+        self.assertIn(f"Its files stay in {self.home}/deleted", answer["error"])
+        self.assertTrue(os.path.exists(f"{folder}/events.jsonl"))
+        self.assertEqual((self.call("DELETE", f"/api/deleted/{id}"), self.deleted()), ((200, {}), []))
+
+    def test_a_deleted_chat_gets_its_own_copy_back(self):
+        repo, git = self.project()
+        commit = "sh echo two > two && git add two && git -c user.name=t -c user.email=t@t commit -qm two"
+        for state in ("on its branch", "not committed", "no branch"):
+            with self.subTest(state):
+                id = self.in_project(repo, "edit" if state == "not committed" else commit, own_copy=True)
+                folder = self.wait(id, "idle")["dir"].rstrip("/")
+                self.assertEqual(self.call("DELETE", f"/api/agents/{id}"), (200, {"kept": folder} if state == "not committed" else {}))
+                self.assertEqual(os.path.exists(folder), state == "not committed")
+                if state == "no branch":
+                    git("branch", "-D", f"vitals/{id}")
+                self.bring_back(id)
+                self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+                if state == "no branch":
+                    self.assertIn("could not be made again", self.events(id, "note")[-1]["text"])
+                    self.wait(id, "failed")
+                    self.assertFalse(os.path.exists(folder))
+                    continue
+                self.assertEqual([e for e in self.events(id, "note") if "is back" in e["text"]], [])
+                self.until(lambda: self.agent(id)["turns"] == 2)
+                self.assertEqual(self.wait(id, "idle", "failed")["state"], "idle")
+                self.assertEqual(os.path.exists(f"{folder}/two"), state == "on its branch")
+                self.assertEqual(self.read(f"{folder}/work.txt"), "one\nline\n" if state == "not committed" else "one\n")
+
+    def test_a_helper_comes_back_without_waking_its_lead(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        asking, good = self.helper(lead, "ask"), self.helper(lead, "step")
+        self.wait(asking, "needs_you"), self.wait(good, "idle")
+        self.call("DELETE", f"/api/agents/{asking}")
+        self.until(lambda: self.agent(lead)["turns"] == 2)
+        self.wait(lead, "idle")
+        self.assertEqual((self.bring_back(asking)["state"], self.agent(asking)["parent"]), ("needs_you", lead))
+        self.answer(asking, "step")
+        self.wait(asking, "idle")
+        time.sleep(0.5)
+        self.assertEqual((self.agent(lead)["turns"], self.agent(lead)["state"]), (2, "idle"))
+
+    def test_a_thousand_deleted_chats_are_no_burden(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        self.call("DELETE", f"/api/agents/{id}")
+        first, = os.listdir(f"{self.home}/deleted")
+        for n in range(1000):
+            new = f"a{n:012x}"  # as long as the one it replaces
+            shutil.copytree(f"{self.home}/deleted/{first}", f"{self.home}/deleted/{n + 1}-{new}")
+            with open(f"{self.home}/deleted/{n + 1}-{new}/agent.json", "r+") as f:
+                text = f.read().replace(id, new)
+                f.seek(0), f.write(text)
+        began = time.time()
+        chats = self.deleted()
+        self.assertLess(time.time() - began, 5)
+        self.assertEqual((len(chats), chats[0]["id"], chats[-1]["id"]), (1001, id, f"a{0:012x}"))
+        self.assertTrue(all(c["name"] == "t" for c in chats))
+        self.assertEqual(self.bring_back(f"a{500:012x}")["state"], "idle")
 
     def answer(self, id, text, **more):
         return self.call("POST", f"/api/agents/{id}/prompt", {"text": text, **more})

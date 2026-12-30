@@ -295,7 +295,8 @@ Each chat is an agent of its own. One that waits for you is a file on disk witho
 |---|---|
 | 8 agents | 0 |
 
-More agents than that wait for their turn. The setting is `slots`.
+More agents than that wait for their turn. The setting is `slots`. One place more is only for what you send yourself, so a message of yours
+starts at once although 8 agents work.
 
 ### See all of them
 
@@ -348,6 +349,20 @@ it. The third shows all of them.
 
 They could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It then works on a Git branch of its
 own, `vitals/` and its id. The branch stays when you delete the chat. This needs a Git project.
+
+### Delete a chat, and bring it back
+
+Press Esc, then `x`. Vitals asks first. **`/deleted` brings it back**, with every message, its changes to undo and what you had typed. It goes on
+as if nothing had happened. Deleted chats stay there until you delete them for good. Nothing removes them by itself, and they do not slow Vitals
+down.
+
+- Type to find one. Enter brings it back and opens it.
+- The line at the top says how much room they take on your disk.
+- Ctrl+X deletes one for good, after a question. Only you can do that in Vitals. There is no tool for agents, but one with a shell can still
+  delete files.
+- What ran by itself in the chat does not start again. Switch an automation on with `/automations`. A reminder is gone.
+- A chat with a copy of its own gets the copy back from its branch. If you deleted the branch, you can still read the chat, but it cannot work
+  there.
 
 ## Teams of agents
 
@@ -587,6 +602,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
+| `/trust` | Lets the project's own Claude settings and Git filters run. `/trust off` takes it back |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
 
@@ -595,6 +611,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
 | `/usage` | Limits, tokens, money, and this computer. `/cost` and `/stats` are the same |
@@ -693,7 +710,7 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | `m` | Name, model and effort | `agent` |
 | `y` | Copy the last answer, or what you picked | `copy` |
 | `Y` | Copy only the code in it | `copy_code` |
-| `x` | Delete the agent | `delete` |
+| `x` | Delete the agent. `/deleted` brings it back | `delete` |
 | `c` | Open the accounts | `accounts` |
 | `S` | Start Vitals again when it is gone | `start_again` |
 | `q` | Close the app | `quit` |
@@ -756,6 +773,7 @@ fixed.
 | `model` | The model for new agents | the account's own |
 | `effort` | The effort for new agents | the account's own |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
+| `calm` | Your own programs go before the agents, and while the computer is busy the agents take turns. No command waits longer than 4 minutes | true |
 | `updates` | New versions of Vitals: `tell` asks GitHub once a day and says so in the app, `off` asks only when you open `/update` | tell |
 
 ### Screen
@@ -832,6 +850,20 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 ## Safety
 
 - An agent works with your rights in your folders. Vitals is not a sandbox. Use one for code you do not trust.
+- A project can bring its own Claude settings, in `.claude/settings.json`. They can run commands on your computer, so they are off until you
+  say yes with `/trust`. A note in the chat tells you when a project has some. Until then its hooks and permissions do not count, and
+  Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
+  such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
+- Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
+  not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
+- The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
+  So a project's Git hooks do not run when an agent gets a copy of its own, and Git downloads nothing for it. In a project that you
+  cloned without all its files, a copy may therefore fail.
+- File filters change files when Git fills a copy, as Git LFS does. Yours run as always. When the settings inside the project's `.git` folder
+  name some, or include other settings under a condition, an agent gets a copy of its own only after `/trust`. A clone never brings such
+  settings, but tools such as `git-crypt` write them there.
+- If you have Git LFS, it fetches missing files for a copy by itself. So the same `/trust` is needed when the project's own settings name a
+  program for that: `core.sshCommand`, `core.askPass`, `credential.helper`, or an extension or transfer program of LFS.
 - Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
   shell can still edit files, those of Vitals too.
 - Such a question shows everything to the letter. A character you could not see is written as its code, such as `\u{200d}`.
@@ -852,11 +884,13 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | The installer says a file "could not be downloaded" | There is no release for your computer yet. [Build it yourself](../README.md#start) |
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
-| An agent waits "for a free slot" | 8 agents work already. It starts when one is done. `/settings slots 12` and then `vitals restart` allow more |
+| An agent waits "for a free slot" | 8 agents work already, and the one place more for your own messages is taken too. It starts when one is done, yours first. `/settings slots 12` and then `vitals restart` allow more |
+| An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. `/settings calm false` switches it off |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
 | "Port ... belongs to another program, or to a Vitals with other data" | Start with `vitals --port 7900` or another free number |
+| The hooks or permissions of a project do nothing | They wait for your yes: `/trust`, see [Safety](#safety) |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
 | Alt+Enter does not make a new line | Your terminal keeps that key. Type `\` at the end of the line, then Enter |
 | Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |
