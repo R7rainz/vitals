@@ -1,6 +1,6 @@
 # Contracts
 
-What the parts agree on. Only the coordinator changes this file.
+What the parts agree on. Change it together with every part it touches, and tell whoever builds on it.
 
 ## Event kinds
 
@@ -8,7 +8,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 | Kind | Meaning | Uses |
 |---|---|---|
-| `user` | a person or another agent sent a prompt | `text`, `why` = who sent it |
+| `user` | a prompt starts a turn | `text`, `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>` |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
@@ -21,6 +21,10 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | one agent wrote to another | `text`, `why` = the other agent |
 | `need` | a question for the person | `text` |
+| `note` | something the person should know. Changes nothing | `text` |
+| `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
+| `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between. A `user` event follows when it starts |
+| `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. `why` = `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
@@ -59,16 +63,60 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
   when the name is not in this group
 
 Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
-`show_settings` and `change_setting`, which only a turn the person started may use, and no helper can). The coordinator joins them in
+`show_settings` and `change_setting`, which only a turn the person started may use, and no helper can), `automations`
+(`list_automations`, `save_automation`, `delete_automation` under the same rule, and `remind_me` for everyone). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
-New tools also get a plain sentence in `engines/describe.blood`: send the coordinator the wording.
+New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
+short as it can be and still be used right.
 
 ## A skill
 
 A folder with a `SKILL.md`: a header with `description` (what it does and when to use it), then instructions. This is
 Claude's own format, so skills work in both. The folder's name is the skill's name. Skills are read from the project's
 `.claude/skills`, then `<home>/skills`, and are loaded with the tool `use_skill`. Built-in ones are in `skills/built_in.blood`.
+
+A prompt that starts with `/skill-name` runs that skill, with the rest as its input. The daemon puts the skill's text in when the
+turn starts, for every engine. The history keeps what was typed. An unknown `/word` stays plain text.
+
+## Automations and reminders
+
+An automation is a prompt that runs by itself. A reminder is one that an agent sets to wake its own chat once. Both are in
+`<home>/automations.json`, in one list, and run only while Vitals is running.
+
+| Field | Meaning |
+|---|---|
+| `id`, `name`, `prompt` | |
+| `when` | `every 30m`, `every 2h`, `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30`. Once, then removed: `in 20m`, `at 18:30`. In the computer's own time zone. `every` is at least 5 minutes and at most 7 days, `in` at least 1 minute |
+| `only_if` | a shell command that runs first, without any AI, for 60 seconds at most. Exit status 0 starts the agent and gives it the output. Anything else skips the run. Empty: always run |
+| `agent` | empty: a fresh chat for each run. An id: that chat goes on, in its own folder |
+| `dir`, `model`, `effort`, `own_copy` | for a fresh chat, as in `POST /api/agents` |
+| `enabled` | |
+| `by` | the agent that made it, empty for the person |
+| `next`, `last` | Unix milliseconds of the next run and of the last start. 0: none |
+| `last_agent` | the chat of the last run |
+| `failures` | failed runs in a row. At 3 it switches itself off and notifies |
+| `note` | the last thing to know about it, as a sentence: why a run was skipped, or why it is off. Show it |
+
+- One run at a time. While the last one works, waits for its helpers or a reminder, or waits for the person, the next is
+  skipped, and `note` says so.
+- What was missed while Vitals was off or the computer slept gives one run afterwards.
+- A daily time that a change of summer time leaves out runs as much later as the clock jumped. One that comes twice runs once.
+- Runs wait for a free slot like any other turn. A run that was cut off does not go on by itself.
+- When its chat is deleted, an automation switches itself off and a reminder is removed. Stopping an agent removes its reminders.
+- An agent may save or delete automations only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper.
+  If that chat has ever read a web page or a message from another agent, the automation is saved switched off and waits
+  for the person, because a page could have asked for it.
+- A reminder may be set in any turn, also by a helper: 5 open ones per agent at most. Its turn counts as one without the
+  person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet.
+
+## Helpers that wait for others
+
+`after` in `POST /api/agents` names helpers of the same lead that must finish first. The new one is `queued`, `Agent.after`
+holds their ids, and `doing` says for whom it waits. It takes no slot. Then it starts, with their final answers before its task.
+If one of them fails, is stopped or is deleted, it does not start: it is `stopped` with the reason, and the lead hears of it
+with the other results. One that was cut off, asks the person or has a reminder is not finished yet. An id that is not such a
+helper is refused, and because only existing helpers can be named, there are no circles.
 
 ## HTTP API
 
@@ -81,10 +129,16 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: config` the settings after a change made through the API |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: config` the settings after a change made through the API, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
-| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?}` | Agent |
+| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...]}` | Agent. `after` only with a `parent` |
+| `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
+| `GET /api/skills?dir=FOLDER` | | `[{"name","about"}]`, one line each: built in, the project's and the person's own |
+| `GET /api/automations` | | `[Automation]`, reminders too |
+| `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. 422 with a sentence when something is wrong with it, 403 when that agent may not |
+| `POST /api/automations/{id}/run` | | Automation. Runs now, also when it is off and without `only_if`. `next` stays. 409 while the last run is still going |
+| `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay |
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
@@ -106,6 +160,8 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/config` | `{line}`, one line of `vitals.lua` | the settings. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
+
+`Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none.
 
 `Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be listed, or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
