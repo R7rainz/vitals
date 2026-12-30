@@ -723,6 +723,13 @@ esac
         self.see(app, "Test answer")
         self.assertNotIn("\x1b]0;hacked", app.out)
 
+    def test_the_caret_stays_in_the_text_field_while_commands_are_offered(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("/")
+        self.see(app, "/plan")
+        self.until(lambda: app.screen() and re.findall(r"\x1b\[\?25([hl])", app.out)[-1:] == ["h"])
+
     def test_the_caret_has_the_colour_of_the_theme_until_the_app_ends(self):
         with open(f"{self.home}/data/vitals.lua", "w") as f:
             f.write('vitals.theme.name = "light"')
