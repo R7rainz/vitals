@@ -9,9 +9,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  mac:
+  build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,21 +22,32 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood check
       - run: ./build.sh
-        id: build
-      # So a change can be tried without building it.
+      # For the jobs below, and so a change can be tried without building it.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vitals-macos-arm64
-          path: vitals
+          path: |
+            vitals
+            bgrep
           if-no-files-found: error
           retention-days: 7
       - run: blood test
-        if: success() || failure()
-      - run: python3 tests/daemon_test.py
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - run: python3 tests/api_test.py
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - run: python3 tests/tui_test.py
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - run: python3 tests/install_test.py
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+  mac:
+    needs: build
+    # Also when `blood test` failed, because these still tell something. Without a program the download ends them at once.
+    if: ${{ !cancelled() }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [daemon, api, tui, install]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vitals-macos-arm64
+      - run: chmod 755 vitals bgrep
+      - run: python3 tests/${{ matrix.suite }}_test.py
