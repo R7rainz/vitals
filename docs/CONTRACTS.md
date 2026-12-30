@@ -305,6 +305,13 @@ says what it shows with a shared lock on `<home>/agents/<id>/.shown.lock`, so a 
 The person can close every chat in which nothing works right now. An open question stays in it. A lead no longer waits for a helper that
 the person closed, and hears how far it came. One that waits for the result of that helper does not start.
 
+## Slots
+
+At most `vitals.slots` turns run at once, the others wait in one line. What the person sent goes first in it, and when no slot is free, one
+turn more may run for that. So one message of theirs starts at once also when all slots are taken by turns of agents. What agents,
+helpers, reminders and automations send never gets that place. When an agent had a turn from others in the line and the person writes to it, both run there, in
+their order. The thread for it always waits, which costs about 0.05 MB.
+
 ## While the computer is busy
 
 So that many agents do not choke it. `vitals.calm = false` switches all of this off.

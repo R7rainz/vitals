@@ -122,6 +122,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Never list all processes with their environment (`ps -E`).** It shows other programs' tokens. Look at one named process,
   and never print what a secret check saw.
 
+- **`git rerere` can solve a clash with lines from a third branch.** Worktrees share what it remembers, and a merge of two branches got code
+  that was in neither. Read every file it says it resolved, and compare it with both sides before you commit.
+
 ## macOS
 
 - **macOS `grep` compares `--exclude-dir` with `./name`,** so `--exclude-dir='.*'` skips everything.

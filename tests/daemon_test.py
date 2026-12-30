@@ -1350,8 +1350,8 @@ out(type="result", is_error=False, result="Done")
         self.wait(id, "idle")
         seq = self.events(id, "changed")[0]["seq"]
         for how in (signal.SIGKILL, signal.SIGTERM):
-            others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
-            for o in others:  # every slot is taken, so the undo has to wait
+            others = [self.new("slow slow slow slow slow slow") for _ in range(9)]
+            for o in others:  # every slot is taken and the one place more too, so the undo has to wait
                 self.wait(o, "working")
             self.call("POST", f"/api/agents/{id}/undo", {"seq": seq})
             self.proc.send_signal(how)
@@ -1363,7 +1363,7 @@ out(type="result", is_error=False, result="Done")
 
     def test_work_that_waited_for_a_slot_goes_on_after_a_shutdown(self):
         for how in (signal.SIGKILL, signal.SIGTERM):
-            for o in [self.new("slow slow slow slow slow slow") for _ in range(8)]:
+            for o in [self.new("slow slow slow slow slow slow") for _ in range(9)]:  # one more than the slots, for the person
                 self.wait(o, "working")
             id = self.new("step")
             self.proc.send_signal(how)
@@ -1725,7 +1725,7 @@ exit 1
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
     def test_your_message_gets_the_slot_of_a_turn_that_waits(self):
-        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer."""
+        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer. So is the one place more."""
         self.proc.terminate(), self.proc.wait(20)
         with open(f"{self.home}/vitals.lua", "a") as f:
             f.write("\nvitals.slots = 3\n")
@@ -1735,14 +1735,44 @@ exit 1
         self.assertTrue(self.until(lambda: self.agent(lead)["state"] == self.agent(other)["state"] == "working"))
         helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
         self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
-        mine = self.new("step")
+        first, mine = self.new("slow " * 40), self.new("step")
         self.wait(mine, "idle", seconds=10)
+        self.assertEqual(self.agent(first)["state"], "working")
         self.assertEqual((self.agent(helper)["state"], self.agent(helper)["held"]), ("queued", True))
         self.assertEqual(self.agent(lead)["state"], "working")
         # A message for the one that waits lets it go on, although nothing has ended.
         self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
         self.assertTrue(self.until(lambda: self.agent(helper)["turns"] == 2 and self.agent(helper)["state"] == "idle", seconds=10))
         self.assertEqual((self.kinds(helper).count("user"), self.agent(lead)["state"]), (2, "working"))
+
+    def test_one_place_more_is_only_for_what_you_send(self):
+        """The computer is calm, and all three slots are taken by turns that really work."""
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 3\n")
+        self.start()
+        def helper(prompt):
+            return self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": prompt, "parent": lead})[1]["id"]
+        lead = self.new("slow " * 40)
+        busy = [lead, helper("slow " * 40), helper("slow " * 40)]
+        self.assertTrue(self.until(lambda: all(self.agent(id)["state"] == "working" for id in busy)))
+        waits = helper("step")
+        # However a turn there ends, the place is free again afterwards.
+        for prompt, ends in (("step", "idle"), ("step fail", "failed"), ("slow " * 40, "stopped"), ("step", "idle")):
+            id = self.new(prompt)
+            if ends == "stopped":
+                self.wait(id, "working", seconds=5)
+                self.call("POST", f"/api/agents/{id}/stop")
+            self.wait(id, ends, seconds=5)
+            self.assertTrue(self.until(lambda: self.call("DELETE", f"/api/agents/{id}")[0] == 200, seconds=5))
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"]), ("queued", "Waiting for a free slot"))
+        # With that place taken too, the next message of the person waits as well, and goes before the helper.
+        first, second = self.new("slow " * 40), self.new("slow " * 40)
+        self.wait(first, "working", seconds=5)
+        self.assertEqual((self.agent(second)["state"], self.agent(second)["doing"]), ("queued", "Waiting for a free slot"))
+        self.call("POST", f"/api/agents/{busy[2]}/stop")
+        self.wait(second, "working", seconds=5)
+        self.assertEqual(self.agent(waits)["state"], "queued")
 
     def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
         """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
@@ -1757,6 +1787,13 @@ exit 1
             return line.getresponse()
 
         self.assertEqual(ask(a, "a1", "another key").status, 403)
+        # One of an agent whose turn never begins does not keep the only place.
+        helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": a})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
+        self.assertEqual(ask(helper, "h1").read(), b"")
+        self.call("POST", f"/api/agents/{helper}/stop")
+        self.wait(helper, "stopped", seconds=5)
+        time.sleep(1)  # it is said at once, and its thread hears of it at its next look
         self.assertEqual((ask(a, "a1").read(), ask(a, "a1").read()), (b"", b""))
         self.assertEqual(ask(b, "b0", command="cd src && git status").read(), b"")  # done in a moment, so it never waits
         gone, waits = ask(b, "b1"), ask(b, "b2")

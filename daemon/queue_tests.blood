@@ -19,6 +19,33 @@ test "what the person waits for is taken first, and a turn that waits for the co
     }
 }
 
+priv fn sent(agent: str, from: str) -> Job { Job { agent: agent.clone(), prompt: "", from: from.clone() } }
+
+test "one place more is only for the person, and only when no slot is free" {
+    let s = QueueState { slots: 2, ready: [sent("a", "lead"), sent("b", "lead"), sent("c", "lead"), sent("mine", "you")] }
+    // A slot is free, so the person's first chat takes one and leaves only one for the others.
+    assert s.next() is .Some(j) && j.agent == "mine"
+    assert s.next() is .Some(j) && j.agent == "a"
+    assert s.next() is .None && s.running == 2
+    s.ready.push(sent("mine too", "you"))
+    s.ready.push(sent("my third", "you"))
+    assert s.next() is .Some(j) && j.agent == "mine too"
+    assert s.next() is .None && s.running == 3
+    // A turn of others that follows waits for a slot again. One of the person goes on.
+    assert !s.give_back(sent("mine too", "you")) && s.give_back(sent("more", "lead"))
+    s.running -= 1
+    assert s.next() is .Some(j) && j.agent == "my third"
+    s.running -= 1
+    assert !s.give_back(sent("a", "lead")) && s.next() is .None
+    s.running -= 1
+    assert s.next() is .Some(j) && j.agent == "more"
+    // While Vitals closes every one is taken, to be told that it did not start. Nothing goes back.
+    s.closed = true
+    assert s.next() is .Some(j) && j.agent == "b" && !s.give_back(j)
+    assert s.next() is .Some(j) && j.agent == "c"
+    assert s.next() is .None
+}
+
 test "a job for a busy agent waits, and the commands of automations have a line of their own" {
     provide { Queue.Live } {
         assert Queue.submit(Job { agent: "h", prompt: "one", from: "you" })
