@@ -3,7 +3,8 @@ namespace vitals.daemon
 /// Runs `script` in `dir` and returns what it printed.
 priv fn saves_sh(dir: str, script: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-ec", "git() { command git -c user.name=t -c user.email=t@t \"$$@\"; }\n$script"]
+    // Linux and the Mac ask for the rights of a file in their own ways.
+    cmd.args = ["-ec", "git() { command git -c user.name=t -c user.email=t@t \"$$@\"; }\nmode() { stat -c %a \"$$@\" 2>/dev/null || stat -f %Lp \"$$@\"; }\n$script"]
     cmd.cwd = dir.clone()
     std.sys.Process.run(cmd)?.stdout.trim()
 }
@@ -142,7 +143,7 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
         // The first time there is no folder yet.
         let first = said(try take_back(home, a, before, after, after))
         assert first == "$home/undone/a0123456789ab-${after[0..12]}"
-        let private = "stat -f %Lp ../home/undone \"$first\" \"$first/odd dir/-se\\\"cret\" \"$first/work\" ../home/agents/a0123456789ab/saves"
+        let private = "mode ../home/undone \"$first\" \"$first/odd dir/-se\\\"cret\" \"$first/work\" ../home/agents/a0123456789ab/saves"
         assert saves_sh(a.dir, private)? == "700\n700\n640\n755\n700"
         assert saves_sh(first, "cat odd*/* work ?line; readlink link")? == "s\ntwo\nx\n/nowhere"
         assert saves_sh(first, "cat x ._x ._alone nnn* \"$(printf 'e\\314\\201')\" \"$(printf '\\303\\274')\" | tr -d '\\n'; ls -Aq | wc -l")?.replace(" ", "") == "abcdef10"
@@ -164,13 +165,13 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
             "-000000000006", ".a0123456789ab-000000000008", "a0123456789a-000000000001", "a0123456789ab-000000000001-02", "a0123456789ab-000000000001-1", "a0123456789ab-000000000004-x", "a0123456789ab-000000000005 kept", "a0123456789ab-000000000009", "a0123456789ab-00000000000a"
             "a0123456789ab-00000000000b", "a0123456789ab-00000000000c", "a0123456789ab-00000000000d", "a0123456789ab-20261130120A", "a0123456789ab-important", "a0123456789ab-importantone", "backup-202611301200", "my notes", "... 28 more bytes", "my-000000000007-1-2", "new"
         ]
-        assert saves_sh("${tmp.path()}/outside/dir", "ls; cat f; stat -f %Lp ../../home/undone")? == "f\nmine\n700"
+        assert saves_sh("${tmp.path()}/outside/dir", "ls; cat f; mode ../../home/undone")? == "f\nmine\n700"
 
         // The folder itself is a link to where the person keeps more: used, but never cleaned. Names that are taken stay.
         let name = "a0123456789ab-${after[0..12]}"
         let _ = saves_sh(home, "mv undone ../moved; ln -s ../moved undone; cd ../moved; mkdir a0123456789ab-000000000001; ln -s /nowhere $name; $AGE a0123456789ab-000000000001; chmod 755 .")?
         assert said(try take_back(home, a, before, after, after)) == "$home/undone/$name-2"
-        assert saves_sh(home, "cat undone/$name-2/work; readlink undone/$name; ls -d undone/a0123456789ab-000000000001; stat -f %Lp ../moved undone/$name-2")? == "two\n/nowhere\nundone/a0123456789ab-000000000001\n755\n700"
+        assert saves_sh(home, "cat undone/$name-2/work; readlink undone/$name; ls -d undone/a0123456789ab-000000000001; mode ../moved undone/$name-2")? == "two\n/nowhere\nundone/a0123456789ab-000000000001\n755\n700"
 
         // Nowhere to copy to: the undo does not happen.
         let _ = saves_sh(home, "rm undone; echo > undone")?
