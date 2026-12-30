@@ -119,8 +119,8 @@ pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.state == "needs_you
 
 /// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends, and for one that asks the
 /// person something, together with the answer. Refuses, and asks the person, when agents have kept this one going for too
-/// long. Refuses too when it cannot be saved.
-pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+/// long. Refuses too when it cannot be saved. Only the agent reads `note`, beside the text.
+pub fn send(id: str, text: str, from: str, note: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let who = if from.is_empty() { "you" } else { from.clone() }
     if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
         if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
@@ -134,15 +134,15 @@ pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, Notic
         (occupied(a) || asks || a.paused, asks || a.paused, asks)
     } else { (false, false, false) }
     must_save(vitals.core.Event {
-        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
+        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(), detail: note.clone(),
         text: if asks { "${vitals.core.WAITS_FOR_ANSWER}$text" } else if busy { "${vitals.core.WAITS}$text" } else { text.clone() },
     })?
     if holds {
         // The answer may have come in the same moment and gone on without it.
         let still = if vitals.core.Hub.find(id) is .Some(a) { must_wait(a, who) || a.paused } else { true }
-        if still || !waiting_mail(id).any({ w => w.0 == text }) { return }
+        if still || !waiting_mail(id).any({ w => w.0 == vitals.core.told(text, note) }) { return }
     }
-    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), from: who, late: busy })
+    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), note: note.clone(), from: who, late: busy })
 }
 
 /// Starts a turn for what waited for an answer, when the answer itself needed none. If that fails, it comes with the next one.
@@ -153,7 +153,7 @@ pub fn read_on(id: str) needs { vitals.core.Hub, Queue, Notices, http.SseHub, st
 }
 
 priv fn waiting_mail(id: str) -> Vec<(str, str)> needs { vitals.core.Hub, std.sys.Fs } {
-    sort_mail(vitals.core.read_events(vitals.core.Hub.home(), id, 0, 0, std.u64.MAX) ?? []).waiting
+    sort_mail(mail_events(vitals.core.Hub.home(), id, std.u64.MAX)).waiting
 }
 
 /// Whether a turn of this agent is running or lined up. Its state alone cannot tell: an agent that asked the

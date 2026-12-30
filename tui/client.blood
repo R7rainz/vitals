@@ -4,7 +4,9 @@ namespace vitals.tui
 
 /// Shortest time between two batches of news, so a busy daemon costs at most 10 redraws a second.
 const BATCH: std.time.Duration = std.time.millis(100)
-/// Wait before looking for the daemon again.
+/// Wait before looking for the daemon again: a moment at first, because one that was just started answers soon.
+const SOON: std.time.Duration = std.time.millis(50)
+const SOON_TRIES: u64 = 40
 const RETRY: std.time.Duration = std.time.millis(500)
 /// Most news handed over at once.
 const MAX_BATCH: u64 = 4096
@@ -46,6 +48,11 @@ pub enum Call {
     RunAutomation { id: str }
     /// Limits, what was used, and how busy the computer is.
     Widgets
+    /// Whether there is a newer Vitals: what is known, and looking again.
+    Updates
+    LookForUpdate
+    /// The newest one over this one. Comes only from the question for it.
+    Install
     /// What Vitals would change, learned from how it is used.
     Tips
     TakeTip { id: str, accept: bool }
@@ -124,13 +131,15 @@ pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
     needs { http.Client, std.sys.Random, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
 {
     defer std.sync.Sink.release(move news)
+    let tries: u64 = 0
     while !std.tasks.scope_cancelled() {
-        let foreign = try { follow(at, news)?; false } catch {
+        tries += 1
+        let foreign = try { follow(at, news)?; tries = 0; false } catch {
             vitals.tools.DaemonError { status, .. } => status > 0
             _ => false
         }
         if news.send(Signal.Offline { foreign }) is .Err(_) { return }
-        let _ = try std.tasks.sleep(RETRY)
+        let _ = try std.tasks.sleep(if tries < SOON_TRIES { SOON } else { RETRY })
     }
 }
 
@@ -225,6 +234,9 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .SetAutomation { body } => vitals.tools.post(at, "/api/automations", body)?
         .RunAutomation { id } => vitals.tools.post(at, "/api/automations/$id/run", "{}")?
         .Widgets => vitals.tools.get(at, "/api/widgets")?
+        .Updates => vitals.tools.get(at, "/api/updates")?
+        .LookForUpdate => vitals.tools.post(at, "/api/updates", "{}")?
+        .Install => install_update(at.port, vars)?
         .Tips => vitals.tools.get(at, "/api/insights")?
         .TakeTip { id, accept } => vitals.tools.post(at, "/api/insights/$id", "{\"accept\":$accept}")?
         .DeleteAutomation { id } => vitals.tools.delete(at, "/api/automations/$id")?
@@ -247,6 +259,18 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         // Those go to `keep_panes`.
         .OpenPane { .. } | .Leave | .GoToTmux { .. } => ""
     }
+}
+
+/// Puts the newest Vitals where this one is, and answers which version lies there now. The background part is started again by install.sh,
+/// when no agent works.
+priv fn install_update(port: u64, vars: Vec<(str, str)>) -> str needs { std.sys.Process } fails { vitals.tools.DaemonError } {
+    if vars.any({ v => v.0 == vitals.updates.AGENT_MARK }) { fail vitals.tools.DaemonError { message: "an agent started this app. Open Vitals yourself to update it", status: 0 } }
+    let program = vitals.core.own_program() catch { _ => fail vitals.tools.DaemonError { message: "it is not clear where this program lies", status: 0 } }
+    let other = if vars.find({ v => v.0 == "VITALS_RELEASE_URL" }) is .Some(v) { v.1.clone() } else { "" }
+    let dir = std.path.parent(program) ?? "/"
+    let why = vitals.updates.install(dir, port, other)
+    if !why.is_empty() { fail vitals.tools.DaemonError { message: why, status: 0 } }
+    vitals.updates.version_in(dir)
 }
 
 /// What this computer has for a clipboard. Read once at the start, because the task that makes the calls cannot.

@@ -106,7 +106,7 @@ class Tui(unittest.TestCase):
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
         with open(f"{self.home}/data/vitals.lua", "w") as f:
-            f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
+            f.write('vitals.updates = "off"\nvitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
         with open(f"{self.home}/data/view.json", "w") as f:
             json.dump({"told": ["welcome", "steps", "agents"]}, f)  # a tip would hide the keys in the last row until the next key
         self.apps = []
@@ -324,6 +324,44 @@ class Tui(unittest.TestCase):
         self.see(app, "Change this setting?")
         app.keys("step", ENTER)
         self.see(app, "Nothing was changed")
+
+    def test_an_answer_before_the_turn_has_ended_stays_as_written_and_the_agent_hears_what_it_did(self):
+        fake, read, busy = (f"{self.home}/{name}" for name in ("fake-claude", "read", "busy"))
+        with open(fake, "w") as f:  # Claude Code that keeps what it was sent, and works as long as the file `busy` is there
+            f.write(f"""#!/bin/sh
+[ "$1" = auth ] && exit 1
+cat > '{read}'
+while [ -e '{busy}' ]; do sleep 0.1; done
+echo '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Understood"}}]}}}}'
+echo '{{"type":"result","is_error":false,"result":"Understood"}}'
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/data/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        app = self.open(height=40, env={"VITALS_CLAUDE": fake})
+        self.see(app, "No agents yet")
+        for name, answer, reads in (("Cook", "no", "no"), ("Baker", "yes", "yes\n\nVitals has already done it: notify.helpers is changed")):
+            with self.subTest(answer=answer):
+                open(busy, "w").close()
+                id = self.new(name, "bake")
+                self.chat(app, name)
+                self.until(lambda: os.path.exists(read) and open(read).read().endswith("bake"))
+                self.call("POST", "/api/config", {"by": id, "name": "notify.helpers", "value": "true"})
+                self.see(app, "Change this setting?")
+                app.keys(answer, ENTER)
+                self.until(lambda: any(e["kind"] == "message" for e in self.call("GET", f"/api/agents/{id}/events")))
+                self.assertEqual(self.agent(id)["turns"], 1)
+                os.remove(busy)
+                self.until(lambda: self.agent(id)["turns"] == 2 and self.agent(id)["state"] == "idle")
+                with open(read) as f:
+                    self.assertTrue(f.read().endswith(reads))
+                self.assertEqual(self.said(id), ["bake", answer])
+                with open(f"{self.home}/data/vitals.lua") as f:
+                    self.assertEqual(f.read().count("notify.helpers"), int(answer == "yes"))
+                shown = self.see(app, "Understood")
+                self.assertIn(squeeze("Change this setting?"), shown)
+                self.assertEqual("Nothingwaschanged" in shown, answer == "no", shown)
+                self.assertNotIn(squeeze("already done it"), shown)
 
     def test_undo_takes_back_changed_files(self):
         repo = self.project()

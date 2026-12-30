@@ -24,7 +24,9 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             if now != before { publish_own_change(a, before, now, last_start(home, a.id), CUT_OFF) }
             note_turn(home, a, "")
         }
-        let events = vitals.core.read_events(home, a.id, 0, 0, 200) ?? []
+        // Nothing it could have been cut off from.
+        if !a.is_busy() && a.state != "needs_you" { continue }
+        let events = mail_events(home, a.id, 200)
         let waiting = unread(events)
         if a.is_busy() && a.doing == UNDOING {
             let how = if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
@@ -41,7 +43,10 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
 /// When the newest turn of this agent began.
 priv fn last_start(home: str, id: str) -> u64 needs { std.sys.Fs } {
     let at: u64 = 0
-    for e in vitals.core.read_events(home, id, 0, 0, std.u64.MAX) ?? [] { if e.kind == "user" { at = e.ts } }
+    let _ = try vitals.core.walk_back(home, id, { e =>
+        if e.kind == "user" { at = e.ts }
+        at == 0
+    })
     at
 }
 
@@ -62,9 +67,7 @@ pub fn let_go_on(a: vitals.core.Agent, user: str, text: str, account: Option<vit
     let given = if account is .Some(x) { x.id.clone() } else { "" }
     must_save(vitals.core.Event { kind: "user", agent: a.id.clone(), text: text.clone(), why: who.clone(), account: given })?
     let home = vitals.core.Hub.home()
-    let events = vitals.core.read_events(home, a.id, 0, 0, std.u64.MAX) ?? []
-    // What is written from now on waits for its next turn.
-    while !events.is_empty() { if vitals.core.is_go_on(events.pop() ?? break) { break } }
+    let events = resume_events(home, a.id)
     // The request may name a skill. Another account that takes over has never seen its text.
     for i in 0..events.len() { if events[i].kind == "user" { events[i].text = vitals.skills.with_skill(events[i].text, home, user, a.dir) } }
     let _ = Queue.submit(Job { agent: a.id.clone(), prompt: resume_prompt(events), from: who })
@@ -82,7 +85,7 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
         match e.kind {
             // Cut off twice: the request is still the first one, and the steps add up.
             "user" => if !vitals.core.is_go_on(e) {
-                request = e.text.clone()
+                request = vitals.core.told(e.text, e.detail)
                 asked = seen
                 steps = []
             }
@@ -143,6 +146,45 @@ pub fn with_unread(prompt: str, events: Vec<vitals.core.Event>) -> str {
     "${why}You have not read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
 }
 
+/// What the newest `limit` saved events say about messages and turns, which is all that `sort_mail` looks at.
+pub fn mail_events(home: str, id: str, limit: u64) -> Vec<vitals.core.Event> needs { std.sys.Fs } {
+    let works = false
+    vitals.core.kept_events(home, id, limit, { e => mail_part(e, mut works) }) ?? []
+}
+
+/// `works` is whether the event before this one was a step as well. Many in a row say no more than one: the engine is at work.
+priv fn mail_part(e: vitals.core.Event, mut works: bool) -> Option<vitals.core.Event> {
+    if e.kind is "session" | "say" | "tool" {
+        if works { return .None }
+        works = true
+        return .Some(vitals.core.Event { kind: "session", seq: e.seq })
+    }
+    if !(e.kind is "user" | "message" | "need" | "paused" | "done" | "stopped" | "error") { return .None }
+    works = false
+    .Some(e.clone())
+}
+
+/// The history as `resume_prompt` needs it, up to where the work was let go on: the steps since the newest request, and of
+/// everything older only the messages.
+priv fn resume_events(home: str, id: str) -> Vec<vitals.core.Event> needs { std.sys.Fs } {
+    // What is written from now on waits for its next turn.
+    let (begun, old, works) = (false, false, false)
+    vitals.core.kept_events(home, id, std.u64.MAX, { e =>
+        if !begun {
+            begun = vitals.core.is_go_on(e)
+            return .None
+        }
+        if old { return mail_part(e, mut works) }
+        old = e.kind == "done" || (e.kind == "user" && !vitals.core.is_go_on(e)) || (e.kind == "status" && e.text == UNDOING)
+        match e.kind {
+            "result" => .None
+            // Its input can be a whole file.
+            "tool" => .Some(vitals.core.Event { kind: "tool", seq: e.seq, text: e.text.clone(), why: e.why.clone() })
+            _ => .Some(e.clone())
+        }
+    }) ?? []
+}
+
 /// Whether something of the person's is among what the agent has not read.
 pub fn has_unread_words(events: Vec<vitals.core.Event>) -> bool {
     let m = sort_mail(events)
@@ -200,7 +242,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         }
         match e.kind {
             "need" => asks = !pauses
-            "message" => if e.mail() is .Some(text) { m.waiting.push((text.clone(), e.why.clone())) }
+            "message" => if e.mail() is .Some(text) { m.waiting.push((vitals.core.told(text, e.detail), e.why.clone())) }
             "stopped" => {
                 if m.cut { m.left.append_move(std.mem.take(mut m.waiting)) } else {
                     // As `Queue.forget` does.
@@ -211,10 +253,11 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
             }
             "user" => {
                 // One of them can be this very prompt.
-                for i in 0..m.left.len() { if m.left[i].0 == e.text { let _ = try m.left.remove(i); break } }
+                let said = vitals.core.told(e.text, e.detail)
+                for i in 0..m.left.len() { if m.left[i].0 == said { let _ = try m.left.remove(i); break } }
                 m.due = if vitals.core.is_go_on(e) { [] } else { m.left.clone() }
                 m.given = std.mem.take(mut m.left)
-                for i in 0..m.waiting.len() { if m.waiting[i].0 == e.text { let _ = try m.waiting.remove(i); break } }
+                for i in 0..m.waiting.len() { if m.waiting[i].0 == said { let _ = try m.waiting.remove(i); break } }
                 m.held = if asks { m.waiting.filter { w => w.1 != "you" } } else { [] }
                 if asks { m.waiting = m.waiting.filter { w => w.1 == "you" } }
                 m.given.append_cloned(m.held)

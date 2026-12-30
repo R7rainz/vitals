@@ -9,18 +9,13 @@ pub fn web_tools() -> Vec<Tool> {
     [
         Tool {
             name: "fetch_page",
-            about: "Read a public web page as clean text with its links. Long pages come in parts. It does not run JavaScript: for a page that stays empty, use open_page.",
-            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"},"part":{"type":"integer","description":"Which part of a long page, starting at 1"}},"required":["url"]}"#,
-        },
-        Tool {
-            name: "find_links",
-            about: "List the links on a public web page, with full addresses. Give filter to keep only links whose text or address contains it.",
-            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"},"filter":{"type":"string","description":"Keep links containing this, ignoring case"}},"required":["url"]}"#,
+            about: "Read a public web page as text with links, without JavaScript.",
+            schema: r#"{"type":"object","properties":{"url":{"type":"string"},"part":{"type":"integer","description":"Of a long page, from 1"},"links":{"type":"string","description":"List only the links that contain this, or * for all"}},"required":["url"]}"#,
         },
         Tool {
             name: "extract",
-            about: "Pull matching elements out of a public web page, such as every title in a list. For several values per item, select the item and name the values in fields: that keeps them together. Selectors: tag, .class, #id, [attr], and spaces for inside.",
-            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"},"selector":{"type":"string","description":"For example: ul.results li a"},"attribute":{"type":"string","description":"Return this attribute, such as href, instead of the text"},"fields":{"type":"array","items":{"type":"string"},"description":"Selectors inside each match, one row per match. Add @name for an attribute. For example: [\"h3 a@title\", \".price\"]"}},"required":["url","selector"]}"#,
+            about: "Pull elements out of a web page. For several values per item, select it and name them in fields. Selectors: tag, .class, #id, [attr], a space for inside.",
+            schema: r#"{"type":"object","properties":{"url":{"type":"string"},"selector":{"type":"string"},"attribute":{"type":"string","description":"Return this instead of the text, such as href"},"fields":{"type":"array","items":{"type":"string"},"description":"Selectors inside each match, @ for an attribute: [\"h3 a@title\", \".price\"]"}},"required":["url","selector"]}"#,
         },
     ]
 }
@@ -29,7 +24,6 @@ pub fn run_web(name: str, raw: str, dir: str) -> Option<ToolOutput> needs { std.
     let input = std.json.Value.parse(raw) ?? std.json.Value.Null
     match name {
         "fetch_page" => .Some(fetch_page(input))
-        "find_links" => .Some(find_links(input))
         "extract" => .Some(extract(input))
         _ => .None
     }
@@ -40,6 +34,8 @@ priv fn fetch_page(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std
     if url.is_empty() { return ToolOutput.bad("Give the page's address in \"url\".") }
     let got = try fetch(url)
     let .Ok(page) = got else { return refused(got) }
+    let wanted = text_field(input, "links")
+    if !wanted.is_empty() { return list_links(page, if wanted == "*" { "" } else { std.text.ascii_lower_str(wanted) }) }
     let body = if is_html(page.content_type, page.text) {
         page_text(parse_page(page.text), page.url)
     } else {
@@ -58,13 +54,9 @@ pub fn render_page(asked: str, url: str, status: u64, body: str, part: u64) -> T
     if status >= 400 { ToolOutput.bad(out) } else { ToolOutput.good(out) }
 }
 
-priv fn find_links(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process } {
-    let url = text_field(input, "url")
-    if url.is_empty() { return ToolOutput.bad("Give the page's address in \"url\".") }
-    let got = try fetch(url)
-    let .Ok(page) = got else { return refused(got) }
-    if !is_html(page.content_type, page.text) { return ToolOutput.bad("That is not an HTML page, so it has no links. Use fetch_page.") }
-    let wanted = std.text.ascii_lower_str(text_field(input, "filter"))
+/// Those with `wanted`, in small letters, in their words or address.
+priv fn list_links(page: Fetched, wanted: str) -> ToolOutput {
+    if !is_html(page.content_type, page.text) { return ToolOutput.bad("That is not an HTML page, so it has no links. Read it without \"links\".") }
     let lines = ""
     let shown: u64 = 0
     let total: u64 = 0
@@ -80,7 +72,7 @@ priv fn find_links(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std
     let head = if total == 0 {
         return ToolOutput.good("No links found. Server answer: ${page.status}.")
     } else if shown < total {
-        "$total links, the first $shown shown. Use filter to narrow them."
+        "$total links, the first $shown shown. Say in \"links\" what they must contain."
     } else {
         "$total links."
     }

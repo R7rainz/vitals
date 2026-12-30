@@ -102,8 +102,7 @@ priv fn outcome(h: vitals.core.Agent) -> str {
 }
 
 priv fn last_answer(h: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys.Fs } {
-    let events = vitals.core.read_events(vitals.core.Hub.home(), h.id, 0, 0, 200) ?? []
-    let answer = "(no written answer)"
-    for e in events { if e.kind == "say" { answer = e.text.clone() } }
+    let said = vitals.core.kept_events(vitals.core.Hub.home(), h.id, 200, { e => if e.kind == "say" { .Some(e.clone()) } else { .None } }) ?? []
+    let answer = if said.is_empty() { "(no written answer)" } else { said[said.len() - 1].text.clone() }
     vitals.engines.clip(answer, MAX_ANSWER)
 }

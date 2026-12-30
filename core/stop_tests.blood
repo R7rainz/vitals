@@ -46,11 +46,17 @@ priv fn start(script: str) -> std.sys.IoChild needs { std.sys.Process } fails { 
 
 test "what was seen is ended later, also without its parent, and nobody else" {
     provide { std.sys.Host } {
-        // The inner shell is alone in its group, and its parent ends after a moment.
-        let child = start("perl -e 'setpgrp(0,0); exec \"sleep\",\"60\"' & sleep 1")?
-        std.sys.Clock.sleep(std.time.Duration { ns: 500_000_000 })
+        // The inner one is alone in its group, and its parent ends when its input does.
+        let child = start("perl -e 'setpgrp(0,0); exec \"sleep\",\"60\"' & read x")?
         let seen = look(child.pid().to_u64(), [])
-        assert seen.len() == 3
+        // On a busy computer it takes a while until both are there.
+        for _ in 0..200 {
+            if seen.len() == 2 { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            seen = look(child.pid().to_u64(), [])
+        }
+        assert seen.len() == 2
+        child.close_stdin()
         let _ = child.wait()?
         let left = look(0, seen)
         assert left.len() == 1 && seen.contains(left[0])

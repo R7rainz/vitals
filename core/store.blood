@@ -32,10 +32,16 @@ pub fn load_agents(home: str, mut bad: Vec<str>) -> Vec<Agent> needs { std.sys.F
     out
 }
 
-/// The record with every event that came after it was last saved.
+/// The record with every event that came after it was last saved. After a crash that can be a whole turn.
 priv fn caught_up(home: str, a: Agent) -> Agent needs { std.sys.Fs } fails { std.sys.IoError } {
+    let newest: Vec<Event> = []
+    let _ = walk_back(home, a.id, { e =>
+        if e.seq <= a.last_seq { return false }
+        newest.push(e.for_record())
+        true
+    })?
     let now = a.clone()
-    for e in read_events(home, a.id, a.last_seq, 0, std.u64.MAX)? { now.apply(e) }
+    for i in 0..newest.len() { now.apply(newest[newest.len() - 1 - i]) }
     now
 }
 
@@ -117,6 +123,20 @@ pub fn walk_back(home: str, id: str, more: Event -> bool) -> u64 needs { std.sys
         end = start
     }
     size
+}
+
+/// What `keep` makes of each of the newest `limit` events, oldest first. It gets the newest first, and leaves one out with
+/// `.None`. For whoever needs something of a whole history: what the steps brought is most of it, and nobody has to hold that.
+pub fn kept_events(home: str, id: str, limit: u64, keep: Event -> Option<Event>) -> Vec<Event> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let newest: Vec<Event> = []
+    let seen: u64 = 0
+    let _ = walk_back(home, id, { e =>
+        if seen == limit { return false }
+        seen += 1
+        if keep(e) is .Some(part) { newest.push(part) }
+        true
+    })?
+    oldest_first(newest)
 }
 
 /// `(first line, rest)`, or everything in the rest when the piece starts the file.

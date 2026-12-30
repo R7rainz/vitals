@@ -11,6 +11,7 @@ const WHEEL: i64 = 3
 /// One event from the terminal. `raw` holds pasted text.
 pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
     a.by_key = ev is .Key { .. }
+    if a.by_key { a.typed_at = a.now }
     if ev is .Key { .. } | .Paste { .. } || ev is .Mouse { kind, .. } && kind != terminal.MOUSE_MOVE { a.beside.touched = true }
     match ev {
         // A key held down is never an answer to a question.
@@ -78,7 +79,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         let sure = c.clone()
         a.confirm = .None
         if code == 'y' || code == 'Y' {
-            a.calls.push(call_for(sure))
+            if sure is .Update { version } { a.install_when_free(version) } else { a.calls.push(call_for(sure)) }
             if a.form is .Some(f) { a.form = .Some(Form { sent: true, problem: "", ..f.clone() }) }
         } else if sure is .Tmux { install } { a.say(by_hand(install), false) }
         return .Redraw
@@ -155,8 +156,8 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.menu_top = 0
         return .Redraw
     }
-    if a.usage is .Some(top) {
-        a.usage_key(code, top)
+    if a.page is .Some(top) {
+        a.page_key(code, top)
         return .Redraw
     }
     if a.accounts is .Some(list) && code != k.answer {
@@ -226,6 +227,7 @@ priv fn call_for(c: Confirm) -> Call {
         .DeleteAutomation { id, .. } => .DeleteAutomation { id: id.clone() }
         .Tmux { install } => .GoToTmux { install: install.clone() }
         .Review { id } => .Review { id: id.clone() }
+        .Update { .. } => .Install
         .Check { id, command, .. } => .SetCheck { id: id.clone(), command: command.clone() }
         // Sure only when the warning was on the screen.
         .Undo { id, seq, why, .. } => .Undo { id: id.clone(), seq, sure: !why.is_empty() }

@@ -19,6 +19,9 @@ test "events come back in order, after a cursor, and a torn last line is skipped
         assert got.len() == 3
         assert got[0].text == "n3"
         assert read_events(home, "a1", 0, 0, 2)?[0].text == "n4"
+        // Of the newest four, without one.
+        let kept = kept_events(home, "a1", 4, { e => if e.text == "n4" { .None } else { .Some(e.clone()) } })?
+        assert [e.seq for e in kept] == [2, 3, 5]
         repair_events(home, "a1")?
         append_event(home, Event { kind: "say", agent: "a1", seq: 6, text: "after the crash" })?
         assert read_events(home, "a1", 5, 0, 9)?[0].text == "after the crash"
@@ -68,4 +71,57 @@ test "ids that could leave the folder are refused" {
     assert !is_safe_id("../x")
     assert !is_safe_id("")
     assert !is_safe_id("A")
+}
+
+/// Any mix of events, the same one for the same `seed`. Some are so long that a history has more than one piece.
+priv fn mixed(seed: u64, count: u64) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let n = seed
+    for i in 1..=count {
+        n = (n * 1_103_515_245 + 12_345) % 2_147_483_648
+        let (word, ok, long) = ("Word $i", n % 3 > 0, "é".repeat(if n / 512 % 9 == 0 { 40_000 } else { 9 }))
+        let e = match n / 65_536 % 22 {
+            0 => Event { why: if ok { "you" } else { "b1" }, ..Event.of("user", word) }
+            1 => Event { account: "main", ..Event.of("user", "Goes on with main") }
+            2 | 3 | 4 => Event { tool: if ok { "Bash" } else { "Edit" }, detail: long, ..Event.of("tool", word) }
+            5 | 6 | 7 => Event { ok, detail: long, ..Event.of("result", word) }
+            8 => Event { detail: word, ..Event.of("think", long) }
+            9 => Event.of("say", "\n$word\n$long")
+            10 => Event { detail: word, account: "main", model: "opus", ..Event.of("session", "") }
+            11 => Event { detail: std.json.encode(Setup { name: word, model: "opus", effort: "high" }), ..Event.of("setup", "Renamed") }
+            12 => Event { tokens_in: n, tokens_out: 5, cost_micros: 7, kind: "usage" }
+            13 => Event { call: "h1 h2", ..Event.of("waits", word) }
+            14 => Event { detail: "$n", ..Event.of("wake", word) }
+            15 => Event { detail: "/copy/$i", ..Event.of("copy", word) }
+            16 => Event { ok, detail: long, ..Event.of(if n % 2 == 0 { "changed" } else { "check" }, word) }
+            17 => Event { why: if ok { "" } else { NO_ACCOUNT }, ..Event.of("need", word) }
+            18 => Event { detail: "$n", ..Event.of("paused", word) }
+            19 => Event { why: if ok { "" } else { "cut_off" }, ..Event.of("stopped", word) }
+            20 => Event.of(if ok { "done" } else { "error" }, word)
+            _ => Event.of("status", word)
+        }
+        out.push(Event { seq: i, ts: i * 1_000 + n % 1_000, agent: "a1", ..e })
+    }
+    out
+}
+
+test "after a crash the record is what every event says, wherever it was saved last" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        for seed in 1..=50 {
+            let all = mixed(seed, seed % 50)
+            let whole = Agent { id: "a1", name: "One", dir: "/", state: "working" }
+            save_agent(home, whole)?
+            for e in all {
+                whole.apply(e)
+                if e.seq == seed * 7 % 50 { save_agent(home, whole)? }
+            }
+            std.sys.Fs.write("$home/agents/a1/events.jsonl", std.bytes.of_str(std.text.join(["${e.to_line()}\n" for e in all], "")))?
+            if seed % 2 == 0 { tear(home)? }
+            let bad: Vec<str> = []
+            assert std.json.encode(load_agents(home, mut bad)?[0]) == std.json.encode(whole)
+        }
+    }
 }

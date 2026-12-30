@@ -8,7 +8,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 | Kind | Meaning | Uses |
 |---|---|---|
-| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>` |
+| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
@@ -20,7 +20,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
-| `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` as for `user` |
+| `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it. `detail`: what a yes would do, for Vitals itself |
 | `note` | something the person should know. Changes nothing | `text` |
 | `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
@@ -67,8 +67,8 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
   when the name is not in this group
 
 Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
-`show_settings` and `change_setting`, which only a turn the person started may use, and no helper can), `automations`
-(`list_automations`, `save_automation`, `delete_automation` under the same rule, and `remind_me` for everyone). They are joined in
+`change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
+`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
@@ -245,7 +245,8 @@ A look costs about 46 ms of processor time and one at the battery 11 ms more, me
 `Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
 `question` that was on the person's screen. When another one has taken its place, the answer is refused with 409, so nobody says
 yes to what they have not seen. `yes`, `y` or `ok` to a question about an automation does it at once, without a turn and without
-tokens. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
+tokens. While the turn that asked still runs, the agent reads the yes after it, and in `detail` what was done, so it does not ask
+again. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
 goes to the agent as a prompt, and the question is closed.
 
 Only the person closes a question, or the lead when its helper asks. The word of a lead is an answer like any other, never a yes
@@ -302,6 +303,8 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
 | `GET /api/widgets` | | `{limits,spend,machine?}`, all that the widgets and the usage page show. See "Widgets and usage" |
+| `GET /api/updates` | | `{now,releases:[{version,date,text}],source,reached}`. `releases` are the versions after this one, the newest first, `text` as CHANGELOG.md has it, so clean it before you show it. `source` is the folder this Vitals was built in, or empty. `reached` tells whether the last look found a changelog. Answers at once with what is known, and looks again when that is a day old. News comes on the stream as `updates` |
+| `POST /api/updates` | `{}` | the same, and looks again now, because a person asks. Nothing here installs: the app and `vitals update` do that themselves, and both refuse when `VITALS_AGENT` is set, as it is in everything an agent starts. That prevents accidents, an agent could unset it |
 | `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |
 | `POST /api/accounts/order` | `["id",...]` | same list |
 | `DELETE /api/accounts/{id}` | | same list |
@@ -325,10 +328,10 @@ folder during a turn counts as that turn's, so agents that edit side by side sho
 `vitals.slots = 8`, `vitals.theme.accent = "#0a7"`. A missing file means the defaults. A broken one means the defaults
 plus `error` in `GET /api/config`, which the page shows.
 
-The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
+The full list, with what each one does and its default, is `config/catalog.blood`. It is what `change_setting` lists.
 
 - `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.hints`, `vitals.work`, `vitals.panes`,
-  `vitals.panes_most`, `vitals.notify.{need,failed,done,helpers}`.
+  `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
   `rgb(r, g, b)`. Empty is the app's own colour.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the

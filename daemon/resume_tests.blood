@@ -157,3 +157,76 @@ test "a stop while it waits for an account leaves the person's words for the nex
     let again: Vec<vitals.core.Event> = [past("user", "Paint"), rest.clone(), waits("Milk", "you"), ended(""), past("user", "Milk")]
     assert with_unread("Milk", again) == "Milk"
 }
+
+/// Any mix of events, the same one for the same `seed`. Few different texts, so that a prompt often is one that waited.
+priv fn mixed(seed: u64, count: u64) -> Vec<vitals.core.Event> {
+    let out: Vec<vitals.core.Event> = []
+    let n = seed
+    for i in 1..=count {
+        n = (n * 1_103_515_245 + 12_345) % 2_147_483_648
+        let word = match n / 4_096 % 3 { 0 => "Milk", 1 => "Eggs", _ => "Bread" }
+        let e = match n / 65_536 % 24 {
+            0 | 1 => past("user", word)
+            2 => past("user", vitals.core.GO_ON)
+            3 => vitals.core.Event { account: "main", ..past("user", "Goes on with main") }
+            4 | 5 => waits(word, "you")
+            6 | 7 => waits(word, "b1")
+            8 => held(word, "b1")
+            9 => held(word, "you")
+            10 => past("session", "")
+            11 => past("say", "Said $i")
+            12 | 13 => vitals.core.Event { detail: "input", ..past("tool", "Step $i") }
+            14 => vitals.core.Event { detail: "brought", ..past("result", "") }
+            15 => vitals.core.Event { ok: false, detail: "Broken $i", ..past("check", "") }
+            16 => past("need", "Which one?")
+            17 => vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "No account") }
+            18 => past("paused", "Waits")
+            19 => past("done", "$UNDONE$word")
+            20 => vitals.core.Event { why: "yes", ..past("done", "Done") }
+            21 => ended(if n % 2 == 0 { CUT_OFF } else { "" })
+            22 => past("error", "Failed")
+            _ => past("status", if n % 2 == 0 { UNDOING } else { "Thinking" })
+        }
+        out.push(vitals.core.Event { seq: i, agent: "a1", ..e })
+    }
+    out
+}
+
+test "what is kept of a history says the same as all of it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        vitals.core.save_agent(home, vitals.core.Agent { id: "a1", name: "One", dir: "/" })?
+        for seed in 1..=400 {
+            let all = mixed(seed, seed % 60)
+            let file = std.text.join(["${e.to_line()}\n" for e in all], "")
+            std.sys.Fs.write("$home/agents/a1/events.jsonl", std.bytes.of_str(file))?
+            let mail = mail_events(home, "a1", std.u64.MAX)
+            assert unread(mail) == unread(all) && has_unread_words(mail) == has_unread_words(all)
+            assert sort_mail(mail).waiting == sort_mail(all).waiting
+            assert with_undo_note(with_unread("Milk", mail), mail) == with_undo_note(with_unread("Milk", all), all)
+            // As it was before anybody cut it down: everything before the newest time it was let go on.
+            while !all.is_empty() { if vitals.core.is_go_on(all.pop() ?? break) { break } }
+            assert resume_prompt(resume_events(home, "a1")) == resume_prompt(all)
+        }
+    }
+}
+
+test "what a yes did reaches the agent with it, once, also after a cut or on another account" {
+    let both = "yes\n\nx is changed"
+    let written = vitals.core.Event { detail: "x is changed", ..waits("yes", "you") }
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("need", "Change x?"), written]
+    assert unread(events) == [both.clone()]
+    let cut = events.clone()
+    cut.push(ended(CUT_OFF))
+    assert resume_prompt(cut).contains(both)
+    // Its turn began.
+    events.push(past("done", ""))
+    events.push(vitals.core.Event { detail: "x is changed", ..past("user", "yes") })
+    assert unread(events).is_empty() && with_unread(both, events) == both
+    let summary = vitals.engines.summary_of(events)
+    assert summary.contains(both) && summary.replace(both, "").len() == summary.len() - both.len()
+    events.push(ended(CUT_OFF))
+    assert resume_prompt(events).contains(both)
+}

@@ -43,6 +43,8 @@ const R_LOGIN_END: u32 = 39
 const R_LOGIN_CODE: u32 = 40
 const R_LOGIN_NEW: u32 = 42
 const R_CLOSE: u32 = 43
+const R_UPDATES: u32 = 44
+const R_UPDATES_LOOK: u32 = 45
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -93,6 +95,8 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Get, "/api/search", R_SEARCH)?
     b.add(.Get, "/api/agents/{id}/events", R_EVENTS)?
     b.add(.Get, "/api/widgets", R_WIDGETS)?
+    b.add(.Get, "/api/updates", R_UPDATES)?
+    b.add(.Post, "/api/updates", R_UPDATES_LOOK)?
     b.add(.Get, "/api/accounts", R_ACCOUNTS)?
     b.add(.Post, "/api/accounts", R_ACCOUNT_PUT)?
     b.add(.Post, "/api/accounts/order", R_ACCOUNT_ORDER)?
@@ -131,7 +135,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 
 /// `user` is the person's own folder.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchange
-    needs { Logins, Monitor, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
 
@@ -147,7 +151,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchang
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str) -> http.Response
-    needs { Logins, Monitor, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
         // No web page: a browser would send its key to other programs on this machine.
@@ -169,6 +173,8 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         }
         R_LOGIN | R_LOGIN_NEW | R_LOGIN_VIEW | R_LOGIN_END | R_LOGIN_CODE => login(meta.route_id, req)
         R_WIDGETS => http.Response.json(200, widgets())
+        R_UPDATES => http.Response.json(200, Updates.news())
+        R_UPDATES_LOOK => http.Response.json(200, Updates.look())
         R_SEARCH => {
             let query = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "q") ?? ""
             let found = search_histories(vitals.core.Hub.home(), query) catch {
@@ -394,7 +400,7 @@ priv fn review(agent: vitals.core.Agent) -> http.Response
 {
     settle(agent)
     if occupied(agent) { return problem(409, "${agent.name} is still working. Review it when it is done") }
-    let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 0, MAX_EVENTS) ?? []
+    let events = vitals.core.kept_events(vitals.core.Hub.home(), agent.id, MAX_EVENTS, { e => if e.kind is "user" | "changed" { .Some(e.clone()) } else { .None } }) ?? []
     let .Some(text) = review_prompt(events, "${vitals.core.agent_dir(vitals.core.Hub.home(), agent.id)}/saves") else { return problem(422, "${agent.name} has changed no files, so there is nothing to review") }
     let wish = NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), kind: "reviewer" }
     if !vitals.config.load(vitals.core.Hub.home()).agents.any({ k => k.name == wish.kind }) {
