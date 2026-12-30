@@ -170,6 +170,9 @@ vitals.keys.next = "l"
 - An agent works with your rights in your folders. Vitals is not a sandbox. Use one for code you do not trust.
 - Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
   shell can still edit files, those of Vitals too.
+- Such a question shows everything to the letter. A character you could not see is written as its code, such as `\u{200d}`.
+- Stop ends what an agent started. A program that cuts itself loose on purpose, as some servers do, can go on after a crash of
+  Vitals. Look for it before you send the prompt again.
 - Vitals listens on this computer only, and every request needs a key.
 - Your API keys are replaced by a stand-in in everything Vitals saves or shows.
 
