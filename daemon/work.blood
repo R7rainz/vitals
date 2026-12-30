@@ -187,7 +187,7 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
         if ending.kind != "done" || asks || command.is_empty() { break }
         // Nothing new since the last check would only end the same way again.
         if unsure.is_empty() && after == last { break }
-        tell(agent.id, "status", "Checking the work with `$command`")
+        tell(agent.id, "status", "$CHECKING`$command`")
         let result = run_part(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, 0) })
         if result.kind != "check" {
             ending = result
@@ -215,6 +215,9 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
     if ending.kind == "paused" { return pause(agent.id) }
     publish(vitals.core.Event { agent: agent.id.clone(), ..ending })
 }
+
+/// Starts the `status` text while the project's check runs. It can change files as well.
+pub const CHECKING: str = "Checking the work with "
 
 /// How often failed work goes back to the agent before the person hears `not proved`.
 const MAX_SENT_BACK: u64 = 3

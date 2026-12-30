@@ -91,7 +91,7 @@ priv fn after_steps(home: str, events: Vec<vitals.core.Event>) -> Touched needs 
     vitals.core.save_agent(home, vitals.core.Agent { id: "a1", name: "One", dir: "/p" })?
     if std.sys.Fs.exists("$home/agents/a1/events.jsonl")? { std.sys.Fs.remove("$home/agents/a1/events.jsonl")? }
     for e in events { vitals.core.append_event(home, vitals.core.Event { agent: "a1", ..e.clone() })? }
-    touched(home, "a1", 10, "/p")?
+    touched(home, "a1", 10, "/p", "/p")?
 }
 
 priv fn step(ts: u64, tool: str, call: str) -> vitals.core.Event { vitals.core.Event { kind: "tool", ts, tool: tool.clone(), call: call.clone(), detail: "{\"file_path\":\"/p/$call\"}" } }
@@ -114,6 +114,8 @@ test "only steps from the time of the turn count, and only those that can have c
         // A command that failed may have changed files. One from a turn that was cut off long ago is over.
         assert after_steps(home, [step(11, "Bash", "a"), step_end(12, "Bash", "a", false)])?.runs
         assert !after_steps(home, [step(1, "Bash", "a"), vitals.core.Event { kind: "stopped", ts: 2 }])?.runs
+        // The project's check can write files too.
+        assert after_steps(home, [vitals.core.Event { kind: "status", ts: 11, text: "$CHECKING`make`" }])?.runs
         // Without a name it can be any file.
         assert after_steps(home, [vitals.core.Event { kind: "tool", ts: 11, tool: "Write", detail: "{}" }])?.runs
     }
@@ -130,7 +132,7 @@ test "of a history of many megabytes only the end is read" {
         let old = vitals.core.Event { kind: "result", agent: "a1", ts: 1, tool: "Read", detail: "x".repeat(100_000) }
         for _ in 0..200 { vitals.core.append_event(home, old)? }
         for e in [step(2, "Write", "old"), vitals.core.Event { kind: "done", ts: 3 }, step(11, "Write", "new")] { vitals.core.append_event(home, vitals.core.Event { agent: "a1", ..e.clone() })? }
-        let t = touched(home, "a1", 10, "/p")?
+        let t = touched(home, "a1", 10, "/p", "/p")?
         assert t.files.len() == 1 && t.files.contains("/p/new")
         // Of 20 MB.
         assert t.read > 0 && t.read < 1_000_000
@@ -190,5 +192,52 @@ test "what an agent did that was deleted meanwhile is in doubt" {
                 assert change_of(a.id) == ("A\tone.txt", "")
             }
         }
+    }
+}
+
+/// Whether an undo of `a` asks first, when only `b` changed `work` and `a` ran a command too. `b` works in `dir` and did `steps` there.
+priv fn asks_beside(tmp: str, dir: str, steps: Vec<(str, str)>) -> bool needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero } {
+    let home = "$tmp/home"
+    let (a, b) = (vitals.core.Agent { id: "a0123456789ab", name: "One", dir: "$tmp/shop" }, vitals.core.Agent { id: "b1", name: "Two", dir: dir.clone() })
+    let asks = false
+    provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+        provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live } {
+            vitals.core.Hub.add(a)?
+            vitals.core.Hub.add(b)?
+            let before = said(try save_files(home, a, true))
+            let _ = saves_sh(a.dir, "echo more >> work")?
+            let after = said(try save_files(home, a, false))
+            did(a.id, "Bash", "{\"command\":\"ls\"}", "")
+            for (tool, input) in steps { did(b.id, tool, input, "") }
+            publish_own_change(a, before, after, NOON, "")
+            assert change_of(a.id).0 == "M\twork"
+            asks = change_of(a.id).1 == SHARED
+            vitals.core.Hub.remove(b.id)?
+            vitals.core.Hub.remove(a.id)?
+        }
+    }
+    asks
+}
+
+priv fn run(command: str) -> Vec<(str, str)> { [("Bash", "{\"command\":${std.json.encode(command)}}")] }
+
+test "a command from elsewhere counts when it can reach the project" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let tmp = dir.path()
+        let _ = saves_sh(tmp, "mkdir -p shop/part other; cd shop; git init -q; echo one > work; git add .; git commit -qm one; git worktree add -qb ada ../copy; cd ../other; git init -q; cd ../shop/part; git init -q")?
+        // The folder above, a copy of the same project, and a project inside it.
+        assert asks_beside(tmp, tmp, run("make"))?
+        assert asks_beside(tmp, "$tmp/copy", run("make"))?
+        assert asks_beside(tmp, "$tmp/shop/part", run("make"))?
+        // Another project, with and without a word about this one.
+        assert !asks_beside(tmp, "$tmp/other", run("make"))?
+        for command in ["cd ../shop && make", "git -C ~/Shop merge ada", "touch ../sh\\op/work"] { assert asks_beside(tmp, "$tmp/other", run(command))? }
+        // Nobody can read the rest of these.
+        assert asks_beside(tmp, "$tmp/other", [("Bash", "{\"command\":\"cd .. && cut in the mid")])?
+        assert asks_beside(tmp, "$tmp/other", [("Write", "{}")])?
+        // Reading from elsewhere changes nothing, wherever that is.
+        assert !asks_beside(tmp, tmp, [("Read", "{\"file_path\":\"$tmp/shop/work\"}")])?
     }
 }
