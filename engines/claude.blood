@@ -30,6 +30,8 @@ pub struct ClaudeRead {
     pub ending: Option<Ending> = .None
     /// Tool names by call id, because results only carry the id.
     pub tools: Map<str, str> = Map.new()
+    /// The calls that Claude Code did not let through. Their results only say that something went wrong.
+    pub refused: Vec<str> = []
 }
 
 /// The command for one turn. Lean on purpose: see "Claude Code as an engine" in docs/LESSONS.md.
@@ -69,6 +71,7 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                     account: read.account.clone(), model: text_at(v, "model"),
                 })
             }
+            if text_at(v, "subtype") == "permission_denied" { read.refused.push(text_at(v, "tool_use_id")) }
         }
         "stream_event" => {
             if v.get_view("event") is .Some(ev) && ev.get_view("delta") is .Some(d) {
@@ -110,10 +113,10 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
             }
             "tool_result" => {
                 let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
-                let name = read.tools.get_cloned(text_at(block, "tool_use_id")) ?? ""
+                let id = text_at(block, "tool_use_id")
                 out.push(vitals.core.Event {
-                    kind: "result", tool: name, ok: !bad, detail: clip(result_text(block), MAX_DETAIL),
-                    call: text_at(block, "tool_use_id"),
+                    kind: "result", tool: read.tools.get_cloned(id) ?? "", ok: !bad, detail: clip(result_text(block), MAX_DETAIL),
+                    call: id, why: if bad && read.refused.contains(id) { vitals.core.REFUSED } else { "" },
                 })
             }
             _ => {}

@@ -14,7 +14,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `say` | the full answer text | `text` |
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
-| `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters |
+| `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters, `why` = `refused` when Claude Code did not let it through |
 | `usage` | tokens and cost | token fields, `account`, `model`, `detail` = `paid` when an API key is charged |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |

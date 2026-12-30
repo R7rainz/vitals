@@ -20,7 +20,7 @@ pub struct Item {
     pub seq: u64 = 0
     pub ts: u64 = 0
     pub text: str = ""
-    /// Who asked, what a turn took, or `yes` in a question that got one.
+    /// Who asked, what a turn took, `yes` in a question that got one, or why a step came to nothing.
     pub why: str = ""
     /// Which call a result belongs to.
     pub call: str = ""
@@ -306,6 +306,7 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
         let mine = if e.call.is_empty() { s.items[i].tool == e.tool } else { s.items[i].call == e.call }
         if s.items[i].kind is .Step && s.items[i].state is .Running && mine {
             s.items[i].state = if e.ok { .Ok } else { .Failed }
+            s.items[i].why = e.why.clone()
             s.items[i].output = clean(e.detail, true)
             s.items[i].took = since(s.items[i].ts, e.ts)
             s.items[i].pictures = pictures_of_step(s.items[i], s.dir)

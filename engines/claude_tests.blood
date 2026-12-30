@@ -5,6 +5,7 @@ const INIT: str = r#"{"type":"system","subtype":"init","session_id":"s-1","model
 const DELTA: str = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"po"}}}"#
 const TOOL: str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"wc -w notes.txt","description":"Count words"}}]}}"#
 const RESULT: str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"no such file"}]}]}}"#
+const DENIED: str = r#"{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"t1","decision_reason_type":"classifier","message":"Not run"}"#
 const LIMIT: str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":100,"unifiedWindows":{"five_hour":{"utilization":0.02,"resetsAt":100},"seven_day":{"utilization":0.34,"resetsAt":200}}}}"#
 const END: str = r#"{"type":"result","is_error":false,"result":"pong","total_cost_usd":0.001,"usage":{"input_tokens":2,"cache_creation_input_tokens":8,"cache_read_input_tokens":90,"output_tokens":4}}"#
 
@@ -23,6 +24,13 @@ test "each kind of Claude Code line becomes the right event" {
     assert usage[0].tokens_in == 100
     assert usage[0].cost_micros == 1000
     assert read.ending is .Some(.Done)
+}
+
+test "a step that Claude Code refused is told apart from one that failed" {
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, TOOL)
+    assert translate(mut read, DENIED).is_empty() && translate(mut read, RESULT)[0].why == vitals.core.REFUSED
+    assert translate(mut read, RESULT.replace("t1", "t2"))[0].why.is_empty()
 }
 
 test "the fullest limit window is the one reported" {
