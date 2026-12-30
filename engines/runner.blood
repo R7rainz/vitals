@@ -189,20 +189,32 @@ priv fn told_about(turn: Turn, account: str, steps: Vec<str>, told: u64) -> Turn
     next
 }
 
-/// Read only when an account needs it, because a long history takes a while.
+/// Read only when an account needs it, because a long history takes a while. What happened in another program before the chat came here was
+/// written down then.
 pub fn history(turn: Turn) -> str needs { std.sys.Fs } {
     if turn.before == 0 { return turn.handoff.clone() }
-    summary_of(vitals.core.kept_events(turn.home, turn.agent, std.u64.MAX, { e =>
-        if e.seq >= turn.before { return .None }
-        match e.kind {
-            "user" | "message" | "say" | "changed" => .Some(e.clone())
-            // Whoever carries it out has to know it.
-            "need" => if e.why == vitals.core.PLAN { .Some(e.clone()) } else { .None }
-            // Its input can be a whole file.
-            "tool" => .Some(vitals.core.Event { kind: "tool", text: e.text.clone(), why: e.why.clone() })
-            _ => .None
+    let newest: Vec<vitals.core.Event> = []
+    let elsewhere = ""
+    let _ = try vitals.core.walk_back(turn.home, turn.agent, { e =>
+        if e.seq >= turn.before { return true }
+        if e.kind == "note" && e.why == vitals.core.ELSEWHERE {
+            elsewhere = std.sys.Fs.read_text(vitals.core.before_file(turn.home, turn.agent)) ?? ""
+            // Without that file the events are all there is.
+            return elsewhere.is_empty()
         }
-    }) ?? [])
+        match e.kind {
+            "user" | "message" | "say" | "changed" => newest.push(e.clone())
+            // Whoever carries it out has to know it.
+            "need" => if e.why == vitals.core.PLAN { newest.push(e.clone()) }
+            // Its input can be a whole file.
+            "tool" => newest.push(vitals.core.Event { kind: "tool", text: e.text.clone(), why: e.why.clone() })
+            _ => {}
+        }
+        true
+    })
+    newest.reverse()
+    let since = summary_of(newest)
+    if elsewhere.is_empty() || since.is_empty() { "$elsewhere$since" } else { "$elsewhere\n\n# What happened since it came here\n\n$since" }
 }
 
 priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
