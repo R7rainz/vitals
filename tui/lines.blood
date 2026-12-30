@@ -21,6 +21,8 @@ pub struct Line {
     pub whole: str = ""
     /// Which code block of the text it belongs to, from 1.
     pub block: u64 = 0
+    /// The picture a click on it opens.
+    pub opens: str = ""
 }
 
 /// Who wrote something, in the colour of that agent.
@@ -50,7 +52,10 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         // What stands in it needs the clock, so `App.pulse_lines` puts it there.
         .Pulse => out.push(Line { mute: true })
         .Fold => if !item.text.is_empty() { out.push(headline(item, "", width)) }
-        .Step => step_lines(item, width, mut out)
+        .Step => {
+            step_lines(item, width, mut out)
+            item.picture_lines(look, width, item.picture_indent(width), mut out)
+        }
         .Think => if item.open {
             out.push(Line { pieces: tagged("thought", .Tag { of: .Quiet }) })
             out.append_move(formatted(item.text, width, if width < SLIM { 2 } else { TOOL }))
@@ -66,12 +71,13 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
             let body: Vec<Line> = []
             if named { body.push(Line { mute: true, pieces: [Piece { text: ui.tokens.fit(if who.text.is_empty() { item.why } else { who.text }, width, .Right), ink: who.ink }] }) }
             let text: Vec<Line> = []
-            plain(item.text, if named { .Text } else { .You }, width, 0, mut text)
+            plain(item.said(), if named { .Text } else { .You }, width, 0, mut text)
             folded(move text, FOLDED, item.open, 0, mut body)
             // A band as high as its text. The air around it is black.
             for l in body { out.push(Line { ground, ..l.clone() }) }
+            item.picture_lines(look, width, 0, mut out)
         }
-        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0))
+        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures]))
         .Question => {
             let body: Vec<Line> = []
             // What a yes does is shown to the letter, so no text in it can hide or dress up as another part.
@@ -262,8 +268,8 @@ priv fn to_the_letter(text: str, width: u64, mut out: Vec<Line>) {
     }
 }
 
-/// Markdown as lines: headings, lists, tables, code, bold and links.
-pub fn formatted(text: str, width: u64, indent: u64) -> Vec<Line> {
+/// Markdown as lines: headings, lists, tables, code, bold and links. `pictures` go under the line that has their path.
+pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Line>)> = []) -> Vec<Line> {
     let out: Vec<Line> = []
     let lines = text.lines()
     let code = false
@@ -317,6 +323,13 @@ pub fn formatted(text: str, width: u64, indent: u64) -> Vec<Line> {
         let from = out.len()
         wrap(pieces, width, deep, deep + mark.str_width(), mut out)
         out[from].own = deep - indent
+        for (path, shown) in pictures {
+            if !bare.contains("![") || !bare.contains("]($path)") { continue }
+            if !out[out.len() - 1].pieces.is_empty() { out.push(Line {}) }
+            for l in shown { out.push(l.clone()) }
+            out.push(Line {})
+            blank = true
+        }
     }
     while out.len() > 0 && out[out.len() - 1].pieces.is_empty() { let _ = out.pop() ?? break }
     out
@@ -458,6 +471,20 @@ priv fn inline(text: str) -> Vec<Piece> {
             }
             at = from
             continue
+        }
+        if text.byte(at) == '!' && at + 1 < text.len() && text.byte(at + 1) == '[' {
+            let middle = text.find_from("](", at) ?? text.len()
+            let end = if middle < text.len() { text.find_from(")", middle) ?? text.len() } else { text.len() }
+            if end < text.len() {
+                // Its picture stands under the line. An address in the web shows like that of a link.
+                if at > start { out.push(Piece { text: text[start..at].clone() }) }
+                let (name, path) = (text[at + 2..middle].clone(), text[middle + 2..end].clone())
+                out.push(Piece { text: if name.trim().is_empty() { last_part(path) } else { name }, ink: .Strong })
+                if path.contains("://") { out.push(Piece { text: " ($path)", ink: .Soft }) }
+                at = end + 1
+                start = at
+                continue
+            }
         }
         if text.byte(at) == '[' {
             let middle = text.find_from("](http", at) ?? text.len()
