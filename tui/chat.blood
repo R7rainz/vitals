@@ -137,7 +137,10 @@ fn App.send(mut a: App) {
     if a.obey(text) { return }
     text = text.trim()
     if text.is_empty() {
-        if a.needs_login() { a.login_again() }
+        if a.needs_login() { a.login_again() } else if a.rows_unread() > 0 && !a.has_read_question() && !a.is_lit() {
+            // The row over the box says how much is left.
+            a.note = ""
+        }
         return
     }
     // The first message makes the agent. A second one before that would make another.
@@ -171,6 +174,15 @@ priv fn App.question_top(mut a: App, seq: u64) {
     a.read_from_start = seq
     a.reader.heights.set_follow_tail(false, a.reader.page)
     a.reader.place = .Some(Place { seq, row: 0, open: [key_of(x) for x in a.reader.story.items if x.open] })
+}
+
+/// Rows of the open question that are still below the screen. No yes counts before they were seen.
+fn App.rows_unread(a: App) -> u64 {
+    if !a.asks_yes() { return 0 }
+    let i = a.reader.story.question() ?? return 0
+    if i >= a.reader.heights.len() { return 0 }
+    let end = a.reader.heights.visible_range(a.reader.page, 0).offset_y + a.reader.page
+    std.num.max<i64>(a.reader.heights.top(i) + a.reader.heights.height(i) - end, 0).to_u64()
 }
 
 /// Whether all of the open question has been on the screen. Otherwise it goes on to the next part.

@@ -37,7 +37,7 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let on = a.is_writing()
     let to = a.recipient()
     let inner = width - a.before() - a.margin() - to.str_width()
-    if a.is_roomy() { a.line(mut v, t, width, false, []) }
+    if a.is_roomy() { a.line(mut v, t, width, false, [Piece { text: ui.tokens.fit("${a.edge()}${a.goes_on()}", width, .Right), ink: .Ask }]) }
     a.draw_helpers(mut v, t, width)
     let unread = a.unread()
     for i in 0..a.unread_rows() {
@@ -127,8 +127,23 @@ priv fn at_a_word(text: str, width: u64) -> str {
     if i * 2 < end { cut } else { "${cut[0..i].trim_end()}…" }
 }
 
+/// Over the box: that a question goes on below, because where the screen ends it looks complete. Empty when all of it was in sight.
+priv fn App.goes_on(a: App) -> str {
+    let i = a.reader.story.question() ?? return ""
+    let n = a.rows_unread()
+    if n == 0 || a.is_overview() { "" } else { "↓ ${plural(n, "more line")} of this ${if a.reader.story.items[i].name == "plan" { "plan" } else { "question" }}. ${if a.is_writing() { "Enter" } else { "y" }} reads on" }
+}
+
 /// What stands in an empty box.
 priv fn App.invitation(a: App, width: u64) -> str {
+    let more = a.goes_on()
+    // Without a row over the box it stands here.
+    if !more.is_empty() && !a.is_roomy() { return ui.tokens.fit(more, width - 1, .Right) }
+    // The last row of the question says how to answer, and it is not in sight yet.
+    if !more.is_empty() && a.is_writing() && a.reader.story.question() is .Some(i) {
+        let rows = a.reader.story.items[i].text.trim().split("\n")
+        return ui.tokens.fit(rows[rows.len() - 1], width - 1, .Right)
+    }
     let asks = if a.find(a.cursor) is .Some(i) { a.agents[i].state == "needs_you" } else { false }
     let text = if a.is_overview() && !a.fresh { if !a.is_writing() { "Press ${key_name(a.look.keys.write)} to write" } else if asks { "Your answer. Enter alone opens the chat" } else { "What next? Enter alone opens the chat" } } else if !a.is_writing() { "Press ${key_name(a.look.keys.write)} or Enter to write" } else if a.needs_login() { "Press Enter to log in" } else if asks { "Your answer" } else if a.fresh { "What should be done in ${short_dir(a.dir_now(), a.user_home)}?" } else { "What next?" }
     ui.tokens.fit(text, width - 1, .Right)
