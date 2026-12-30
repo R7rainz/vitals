@@ -9,7 +9,12 @@ pub shareable service Hub {
     fn find(id: str) -> Option<Agent>;
     /// Registers a new agent and saves it.
     fn add(a: Agent) fails { std.sys.IoError };
+    /// Forgets an agent that never did anything, with its files.
     fn remove(id: str) fails { std.sys.IoError };
+    /// The person deletes it. Its files go to the deleted chats.
+    fn put_aside(id: str) fails { std.sys.IoError };
+    /// Takes it back from there, with all it said and did. `.None` when it is not there or cannot be read.
+    fn take_back(id: str) -> Option<Agent> fails { std.sys.IoError };
     /// Whether an agent was removed that had still done something after `since`. Nobody can look up any more what that was.
     fn gone_since(since: u64) -> bool;
     /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent and for an event that no
@@ -61,6 +66,24 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
         std.sync.Shared.with_mutex(state, { mut s =>
             std.sys.Fs.remove_tree(agent_dir(home, id))?
             if s.agents.remove(id) is .Some(a) { s.gone = std.num.max(s.gone, a.updated) }
+        })
+    }
+
+    fn put_aside(id: str) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            put_aside_chat(home, id, now_ms())?
+            if s.agents.remove(id) is .Some(a) { s.gone = std.num.max(s.gone, a.updated) }
+        })
+    }
+
+    fn take_back(id: str) -> Option<Agent> fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let a = take_back_chat(home, id)? ?? return Option<Agent>.None
+            // Its lead went on without it. From now on it is the person's: the lead neither waits for it nor hears of what it did back then.
+            if !a.parent.is_empty() && a.asked_by == a.parent { a.asked_by = "you" }
+            s.agents.insert(id.clone(), a.clone())
+            save_agent(home, a) ?? ()
+            Option<Agent>.Some(a)
         })
     }
 

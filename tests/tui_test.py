@@ -188,6 +188,29 @@ class Tui(unittest.TestCase):
         self.see(app, "No agents yet")
         self.see(app, "New chat")
 
+    def test_a_deleted_chat_comes_back_in_every_window(self):
+        app = self.open()
+        app.keys("step mauve", ENTER)
+        self.see(app, "Test answer from one", 15)
+        other = self.open()
+        self.see(other, "1 agent")
+        app.keys(ESC, "x")
+        self.see(app, 'Delete "step mauve"? /deleted brings it back')
+        app.keys("y")
+        self.see(app, "step mauve is deleted. /deleted brings it back")
+        self.gone(other, "1 agent")
+        app.keys("i")
+        self.see(app, "/ commands")
+        app.keys("/deleted", ENTER)
+        self.see(app, "Deleted chats,")
+        app.keys("\x18")  # Ctrl+X, and then no
+        self.see(app, 'Delete "step mauve" for good?')
+        app.keys("n", ENTER)
+        self.see(app, "Test answer from one")
+        self.see(other, "1 agent")
+        app.keys("step again", ENTER)
+        self.until(lambda: self.said(self.call("GET", "/api/state")["agents"][0]["id"]) == ["step mauve", "step again"])
+
     def test_find_an_agent_and_search_every_history(self):
         app = self.open()
         self.see(app, "No agents yet")

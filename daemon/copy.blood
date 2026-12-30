@@ -59,6 +59,20 @@ pub fn drop_copy(home: str, a: vitals.core.Agent, in_use: bool) -> str needs { s
     ""
 }
 
+/// Makes the copy of a chat that came back again, from the branch that was kept. Returns what the person has to know when that
+/// fails. Without force: the person may have the branch open somewhere else.
+fn copy_again(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sys.Process } {
+    let path = "$home/worktrees/${a.id}"
+    if a.branch.is_empty() || (std.sys.Fs.exists(path) ?? true) { return "" }
+    let why = if a.project.is_empty() { "Vitals did not keep where its project is" } else {
+        match (try git(a.project, ["worktree", "add", path.clone(), a.branch.clone()])) {
+            .Ok(_) => return ""
+            .Err(e) => e.message.clone()
+        }
+    }
+    "Its own copy of the project could not be made again, so it cannot work here: $why. Start a new chat for more work. What it did is on the branch ${a.branch}, unless you deleted that."
+}
+
 priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { git_from("git", dir, args)? }
 
 priv fn git_from(program: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } {

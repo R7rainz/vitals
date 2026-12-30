@@ -45,6 +45,9 @@ const R_LOGIN_NEW: u32 = 42
 const R_CLOSE: u32 = 43
 const R_UPDATES: u32 = 44
 const R_UPDATES_LOOK: u32 = 45
+const R_DELETED: u32 = 47
+const R_BRING_BACK: u32 = 48
+const R_DELETE_FOR_GOOD: u32 = 49
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -131,6 +134,9 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/close", R_CLOSE)?
     b.add(.Post, "/api/agents/{id}/show", R_SHOW)?
     b.add(.Delete, "/api/agents/{id}", R_DELETE)?
+    b.add(.Get, "/api/deleted", R_DELETED)?
+    b.add(.Post, "/api/deleted/{id}", R_BRING_BACK)?
+    b.add(.Delete, "/api/deleted/{id}", R_DELETE_FOR_GOOD)?
 }
 
 /// `user` is the person's own folder.
@@ -198,6 +204,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         }
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
+        R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
         R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {

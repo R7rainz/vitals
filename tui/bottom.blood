@@ -5,12 +5,15 @@ namespace vitals.tui
 fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let edge = a.edge()
     if a.confirm is .Some(c) {
+        let choice = if a.hides_command() { "Make this window bigger to read all of it" } else { "y yes, any other key no" }
+        let room = std.u64.saturating_sub(width, edge.len() + choice.len() + 3)
         let text = match c {
             .Stop { id } => {
                 let (busy, _) = a.helpers_of(id)
                 "Stop ${a.name_of(id)}${if busy > 0 { " and its helpers" } else { "" }}?"
             }
-            .Delete { id } => "Delete ${a.name_of(id)} and its history?"
+            .Delete { id } => "Delete \"${ui.tokens.fit(a.name_of(id), name_room(room, 34), .Right)}\"? /deleted brings it back"
+            .Erase { name, .. } => "Delete \"${ui.tokens.fit(name, name_room(room, 19), .Right)}\" for good?"
             .DeleteAccount { id } => "Remove the account $id?"
             .DeleteAutomation { name, .. } => "Delete \"$name\"?"
             .Tmux { install } => if install.is_empty() { "Go on in tmux?" } else { "Run ${std.text.join(install, " ")}?" }
@@ -19,9 +22,8 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             .Check { command, project, .. } => if command.is_empty() { "Work in $project is no longer checked. Save that?" } else { "Save this command?" }
             .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
         }
-        let choice = if a.hides_command() { "Make this window bigger to read all of it" } else { "y yes, any other key no" }
         // A long name gives way, never the keys for the answer.
-        let asks = ui.tokens.fit(text, std.u64.saturating_sub(width, edge.len() + choice.len() + 3), .Right)
+        let asks = ui.tokens.fit(text, room, .Right)
         return a.line(mut v, t, width, false, [Piece { text: pad("$edge$asks  $choice", width), ink: .Need }])
     }
     if !a.note.is_empty() {
@@ -97,6 +99,9 @@ priv fn App.place(a: App, width: u64) -> str {
 /// Cells between two keys.
 const KEYS_APART: u64 = 4
 
+/// What is left for a name in a question of `room` cells whose other words take `rest`.
+priv fn name_room(room: u64, rest: u64) -> u64 { std.num.max<u64>(std.u64.saturating_sub(room, rest), 8) }
+
 /// Cells that `hints` take beside each other.
 priv fn cells_of(hints: Vec<Hint>) -> u64 {
     let n: u64 = 0
@@ -129,6 +134,8 @@ pub fn App.hints(a: App) -> Vec<Hint> {
     }
     if a.login is .Some(l) { return login_hints(l) }
     if a.picker is .Some(p) {
+        // Only two, so that a narrow window shows both.
+        if p.seek is .Deleted { return [hint("Enter", terminal.KEY_ENTER, "bring back"), hint("Ctrl+X", 0, "delete for good")] }
         out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else if p.seek is .Messages { "stay there" } else { "open" }))
         if p.seek is .Messages { return [out[0].clone(), hint("Ctrl+E", 0, "write it again"), hint("Ctrl+Y", 0, "copy"), hint("Ctrl+Z", 0, "undo its files"), hint("Esc", terminal.KEY_ESCAPE, "back")] }
         out.push(hint("↑↓", 0, "choose"))

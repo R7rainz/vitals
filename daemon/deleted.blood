@@ -1,0 +1,51 @@
+/// What the person can do with a chat they deleted: see it, bring it back, or delete it for good. No tool of an agent comes here.
+namespace vitals.daemon
+
+fn deleted(route: u32, id: str) -> http.Response
+    needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+{
+    try {
+        match route {
+            R_BRING_BACK => http.Response.json(200, bring_back(id)?)
+            R_DELETE_FOR_GOOD => http.Response.json(200, Deleted { kept: delete_for_good(id)? })
+            _ => http.Response.json(200, listed()?)
+        }
+    } catch { No { status, message } => problem(status, message) }
+}
+
+priv fn listed() -> Vec<vitals.core.DeletedChat> needs { vitals.core.Hub, std.sys.Fs } fails { No } {
+    vitals.core.deleted_chats(vitals.core.Hub.home()) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The deleted chats cannot be read ($kind)" } }
+}
+
+priv fn find_deleted(id: str) -> vitals.core.DeletedChat needs { vitals.core.Hub, std.sys.Fs } fails { No } {
+    listed()?.find({ c => c.id == id }) ?? fail No { status: 404, message: "This chat is not among the deleted ones any more" }
+}
+
+/// Puts the chat back among the others with its whole history. What did not come back with it is said in the chat.
+priv fn bring_back(id: str) -> vitals.core.Agent
+    needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { No }
+{
+    let home = vitals.core.Hub.home()
+    if find_deleted(id)?.name.is_empty() { fail No { status: 422, message: "This chat cannot be read, so it cannot come back. Its files stay in ${vitals.core.deleted_dir(home)}" } }
+    let back = vitals.core.Hub.take_back(id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The chat could not be brought back ($kind)" } }
+    let .Some(a) = back else { fail No { status: 409, message: "The chat could not be brought back. Is it open already?" } }
+    let missing: Vec<str> = []
+    let copy = copy_again(home, a)
+    if !copy.is_empty() { missing.push(copy) }
+    if a.wakes > 0 { missing.push("Its reminder is gone.") }
+    for x in Schedule.all() { if x.agent == id && !x.enabled { missing.push("\"${x.name}\" is switched off. /automations switches it on again.") } }
+    // The record still knows the reminder.
+    tell_wakes(id)
+    if !missing.is_empty() { tell(id, "note", "This chat was deleted and is back. ${std.text.join(missing, " ")}") }
+    publish_agent(id)
+    vitals.core.Hub.find(id) ?? a
+}
+
+/// Returns the folder of its own copy when that still holds something that exists nowhere else, as `delete_agent` does.
+priv fn delete_for_good(id: str) -> str needs { vitals.core.Hub, std.sys.Fs, std.sys.Process } fails { No } {
+    let home = vitals.core.Hub.home()
+    let _ = find_deleted(id)?
+    let record = vitals.core.deleted_chat(home, id)
+    vitals.core.erase_chat(home, id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The chat could not be deleted for good ($kind)" } }
+    if record is .Some(a) { drop_own_copy(a) } else { "" }
+}

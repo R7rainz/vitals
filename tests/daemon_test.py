@@ -1898,6 +1898,141 @@ exit 1
         self.assertTrue(self.tool(chat, "remind_me", {"when": "in 20m", "text": "x"})[0])
         self.call("DELETE", f"/api/agents/{chat}")
         self.assertEqual([(a["id"], a["enabled"], a["note"]) for a in self.call("GET", "/api/automations")[1]], [(id, False, "Its chat was deleted")])
+        # Neither starts again by itself when the chat comes back, and the chat says so.
+        self.assertEqual(self.call("POST", f"/api/deleted/{chat}")[1].get("wakes", 0), 0)
+        self.assertEqual([a["enabled"] for a in self.call("GET", "/api/automations")[1]], [False])
+        for part in ("Its reminder is gone", '"auto" is switched off'):
+            self.assertIn(part, self.events(chat, "note")[-1]["text"])
+
+    def deleted(self):
+        status, chats = self.call("GET", "/api/deleted")
+        self.assertEqual(status, 200, chats)
+        return chats
+
+    def bring_back(self, id):
+        status, a = self.call("POST", f"/api/deleted/{id}")
+        self.assertEqual(status, 200, a)
+        return a
+
+    def test_a_deleted_chat_comes_back_as_it_was_and_goes_on(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "edit")
+        was = self.wait(id, "idle")
+        history = self.call("GET", f"/api/agents/{id}/events")[1]
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}"), (200, {}))
+        self.assertEqual((self.call("GET", "/api/state")[1]["agents"], self.call("GET", f"/api/agents/{id}/events")[0]), ([], 404))
+        self.proc.send_signal(signal.SIGKILL), self.proc.wait(), self.start()
+        self.assertEqual(self.call("GET", "/api/state")[1]["agents"], [])
+        kept, = self.deleted()
+        self.assertEqual((kept["id"], kept["name"], kept["dir"]), (id, "p", was["dir"]))
+        folder = f"{self.home}/deleted/{os.listdir(f'{self.home}/deleted')[0]}"
+        files = [f"{at}/{f}" for at, _, names in os.walk(folder) for f in names]
+        self.assertEqual(kept["bytes"], sum(os.lstat(f).st_size for f in files))
+        self.assertEqual(oct(os.stat(self.home).st_mode & 0o777), "0o700")
+
+        back = self.bring_back(id)
+        self.assertEqual({k: back.get(k) for k in ("state", "name", "dir", "turns", "doing")}, {k: was.get(k) for k in ("state", "name", "dir", "turns", "doing")})
+        self.assertEqual((self.call("GET", f"/api/agents/{id}/events")[1], self.deleted()), (history, []))
+        self.assertEqual(self.call("POST", f"/api/deleted/{id}")[0], 404)  # another window was faster
+        self.assertEqual(self.undo(id, self.events(id, "changed")[0]["seq"])["state"], "idle")
+        self.assertEqual(self.read(f"{repo}/work.txt"), "one\n")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.until(lambda: self.agent(id)["turns"] > was["turns"])
+        self.assertEqual(self.wait(id, "idle", "failed")["state"], "idle")
+
+    def test_only_deleting_for_good_removes_the_files(self):
+        id, other = self.new("step mauve"), self.new("step")
+        self.wait(id, "idle"), self.wait(other, "idle")
+        self.assertEqual(self.call("DELETE", f"/api/deleted/{id}")[0], 404)  # not while it is among the chats
+        self.assertEqual(self.agent(id)["state"], "idle")
+        self.call("DELETE", f"/api/agents/{id}"), self.call("DELETE", f"/api/agents/{other}")
+        self.assertEqual(self.call("DELETE", f"/api/deleted/{id}"), (200, {}))
+        left = [f"{at}/{f}" for at, _, names in os.walk(self.home) for f in names]
+        self.assertEqual([f for f in left if id in f or b"mauve" in open(f, "rb").read()], [])
+        self.assertEqual([c["id"] for c in self.deleted()], [other])
+        for method in ("POST", "DELETE"):
+            self.assertEqual(self.call(method, f"/api/deleted/{id}")[0], 404)
+            self.assertEqual(self.call(method, "/api/deleted/..%2Fagents")[0], 404)
+
+    def test_a_chat_that_cannot_be_deleted_stays_with_its_copy(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step", own_copy=True)
+        folder = self.wait(id, "idle")["dir"]
+        os.chmod(f"{self.home}/deleted", 0o500)
+        status, answer = self.call("DELETE", f"/api/agents/{id}")
+        os.chmod(f"{self.home}/deleted", 0o700)
+        self.assertEqual((status, answer["error"].split(" (")[0]), (500, "The chat could not be deleted"))
+        self.assertTrue(os.path.exists(folder))
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.until(lambda: self.agent(id)["turns"] == 2)
+        self.wait(id, "idle")
+
+    def test_a_damaged_deleted_chat_is_listed_and_stays_until_it_is_deleted_for_good(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        self.call("DELETE", f"/api/agents/{id}")
+        folder = f"{self.home}/deleted/{os.listdir(f'{self.home}/deleted')[0]}"
+        with open(f"{folder}/agent.json", "w") as f:
+            f.write("{")
+        self.assertEqual([(c["id"], c.get("name", "")) for c in self.deleted()], [(id, "")])
+        status, answer = self.call("POST", f"/api/deleted/{id}")
+        self.assertEqual(status, 422)
+        self.assertIn(f"Its files stay in {self.home}/deleted", answer["error"])
+        self.assertTrue(os.path.exists(f"{folder}/events.jsonl"))
+        self.assertEqual((self.call("DELETE", f"/api/deleted/{id}"), self.deleted()), ((200, {}), []))
+
+    def test_a_deleted_chat_gets_its_own_copy_back(self):
+        repo, git = self.project()
+        commit = "sh echo two > two && git add two && git -c user.name=t -c user.email=t@t commit -qm two"
+        for state in ("on its branch", "not committed", "no branch"):
+            with self.subTest(state):
+                id = self.in_project(repo, "edit" if state == "not committed" else commit, own_copy=True)
+                folder = self.wait(id, "idle")["dir"].rstrip("/")
+                self.assertEqual(self.call("DELETE", f"/api/agents/{id}"), (200, {"kept": folder} if state == "not committed" else {}))
+                self.assertEqual(os.path.exists(folder), state == "not committed")
+                if state == "no branch":
+                    git("branch", "-D", f"vitals/{id}")
+                self.bring_back(id)
+                self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+                if state == "no branch":
+                    self.assertIn("could not be made again", self.events(id, "note")[-1]["text"])
+                    self.wait(id, "failed")
+                    self.assertFalse(os.path.exists(folder))
+                    continue
+                self.assertEqual([e for e in self.events(id, "note") if "is back" in e["text"]], [])
+                self.until(lambda: self.agent(id)["turns"] == 2)
+                self.assertEqual(self.wait(id, "idle", "failed")["state"], "idle")
+                self.assertEqual(os.path.exists(f"{folder}/two"), state == "on its branch")
+                self.assertEqual(self.read(f"{folder}/work.txt"), "one\nline\n" if state == "not committed" else "one\n")
+
+    def test_a_helper_comes_back_without_waking_its_lead(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        asking, good = self.helper(lead, "ask"), self.helper(lead, "step")
+        self.wait(asking, "needs_you"), self.wait(good, "idle")
+        self.call("DELETE", f"/api/agents/{asking}")
+        self.until(lambda: self.agent(lead)["turns"] == 2)
+        self.wait(lead, "idle")
+        self.assertEqual((self.bring_back(asking)["state"], self.agent(asking)["parent"]), ("needs_you", lead))
+        self.answer(asking, "step")
+        self.wait(asking, "idle")
+        time.sleep(0.5)
+        self.assertEqual((self.agent(lead)["turns"], self.agent(lead)["state"]), (2, "idle"))
+
+    def test_a_thousand_deleted_chats_are_no_burden(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        self.call("DELETE", f"/api/agents/{id}")
+        first, = os.listdir(f"{self.home}/deleted")
+        for n in range(1000):
+            new = f"{n:012x}"
+            shutil.copytree(f"{self.home}/deleted/{first}", f"{self.home}/deleted/{n + 1}-{new}")
+            with open(f"{self.home}/deleted/{n + 1}-{new}/agent.json", "r+") as f:
+                text = f.read().replace(id, new)
+                f.seek(0), f.write(text)
+        began = time.time()
+        chats = self.deleted()
+        self.assertLess(time.time() - began, 5)
+        self.assertEqual((len(chats), chats[0]["id"], chats[-1]["id"]), (1001, id, f"{0:012x}"))
+        self.assertTrue(all(c["name"] == "t" for c in chats))
+        self.assertEqual(self.bring_back(f"{500:012x}")["state"], "idle")
 
     def answer(self, id, text, **more):
         return self.call("POST", f"/api/agents/{id}/prompt", {"text": text, **more})

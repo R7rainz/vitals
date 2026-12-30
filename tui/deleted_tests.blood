@@ -1,0 +1,75 @@
+namespace vitals.tui
+
+fn deleted_two() -> str {
+    std.json.encode([
+        vitals.core.DeletedChat { id: "a7", name: "Login page", dir: "/Users/me/shop", when: 4_000, bytes: 45_200_000 }
+        vitals.core.DeletedChat { id: "a5", when: 1_000, bytes: 3_000 }
+    ].to_vec())
+}
+
+fn listing(width: u64) -> App {
+    let app = ready(width)
+    app.go("c")
+    app.write()
+    press(mut app, "/deleted")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.calls.contains(Call.Deleted)
+    let _ = app.on_msg(.Answer { call: .Deleted, text: deleted_two() })
+    app.calls.clear()
+    app
+}
+
+test "the deleted chats show their name, size and what they take together" {
+    let app = listing(80)
+    let text = picture(mut app, 80, false)
+    assert text.contains("Deleted chats, 45.2 MB on the disk") && text.contains("Login page") && text.contains("~/shop") && text.contains("A chat that cannot be read")
+    assert text.contains("Enter bring back") && text.contains("Ctrl+X delete for good")
+    press(mut app, "login")
+    assert (app.picker ?? { assert false; return }).shown.len() == 1
+}
+
+test "Enter brings a deleted chat back and opens it with what was typed there" {
+    let app = listing(80)
+    app.set_draft("a7", "half a thought")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.calls == [Call.BringBack { id: "a7" }] && app.picker is .None
+    let _ = app.on_msg(.Answer { call: .BringBack { id: "a7" }, text: std.json.encode(vitals.core.Agent { name: "Login page", ..some_agent("a7", "idle") }) })
+    assert app.cursor == "a7" && app.is_writing() && app.note == "Login page is back"
+    app.load_box()
+    assert app.box.input.text() == "half a thought"
+}
+
+fn ctrl_x(mut a: App) { let _ = a.on_key('x', terminal.MOD_CTRL) }
+
+test "deleting for good asks first, and only a yes does it" {
+    let app = listing(80)
+    app.set_draft("a7", "half a thought")
+    ctrl_x(mut app)
+    assert picture(mut app, 80, false).contains("Delete \"Login page\" for good?  y yes, any other key no")
+    // Neither Enter nor a click on a row is a yes, and none of them brings the chat back by mistake.
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    ctrl_x(mut app)
+    let _ = app.on_msg(.Click { on: .Choice { at: 0 } })
+    assert app.calls.is_empty() && app.confirm is .None && app.picker is .Some(_)
+    ctrl_x(mut app)
+    press(mut app, "y")
+    let erase = Call.Erase { id: "a7", name: "Login page" }
+    assert app.calls == [erase.clone()]
+    app.calls.clear()
+    let _ = app.on_msg(.Answer { call: erase, text: "{}" })
+    assert app.note == "Login page is deleted for good" && app.calls == [Call.Deleted] && app.drafts.get_cloned("a7") is .None
+}
+
+test "a deleted chat keeps what was typed in it, and the note tells how it comes back" {
+    let app = ready(80)
+    app.set_draft("c", "half a thought")
+    let _ = app.on_msg(.Answer { call: .Delete { id: "c" }, text: "{}" })
+    assert app.find("c") is .None && app.drafts.get_cloned("c") == .Some("half a thought")
+    assert app.note == "Agent c is deleted. /deleted brings it back"
+}
+
+test "the list says what it is for when nothing was deleted" {
+    let app = listing(80)
+    let _ = app.on_msg(.Answer { call: .Deleted, text: "[]" })
+    assert picture(mut app, 80, false).contains("A chat you delete comes here. It stays until you delete it for good")
+}
