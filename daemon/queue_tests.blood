@@ -95,3 +95,39 @@ test "a thread that waits for work hears of a question" {
         }
     }
 }
+
+priv fn in_mode(id: str, mode: str) -> vitals.core.Agent { vitals.core.Agent { id: id.clone(), name: id.clone(), dir: "/tmp", mode: mode.clone() } }
+
+priv fn set_mode_of(id: str, mode: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    set_up(vitals.core.Hub.find(id) ?? in_mode(id, ""), NewSetup { mode: .Some(mode.clone()) })?
+}
+
+test "a turn never allows more than the person saw when they wrote, and neither does a helper it starts" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            vitals.core.Hub.add(in_mode("a", "plan"))?
+            vitals.core.Hub.add(in_mode("b", "auto"))?
+            // The one behind the turn that runs was written in `plan` as well. What another agent sent has no such limit.
+            for from in ["you", "you", "b"] { send("a", "look", from)? }
+            set_mode_of("a", "auto")?
+            assert Queue.take() is .Some(j) && j.mode == "plan"
+            assert Queue.finish("a") is .Some(j) && j.late && j.mode == "plan"
+            assert Queue.finish("a") is .Some(j) && j.mode == ""
+            assert Queue.finish("a") is .None
+            // The change to `ask` never arrived, so the message brings it. The chat itself stays as it is.
+            send("b", "go", "you", "", "ask")?
+            assert Queue.take() is .Some(j) && j.agent == "b" && j.mode == "ask"
+            assert vitals.core.Hub.find("b") is .Some(b) && b.mode == "auto" && b.turn_mode == "ask"
+            assert start_agent(NewAgent { dir: "/tmp", parent: "b" })?.mode == "ask"
+            assert Queue.finish("b") is .None
+            publish(vitals.core.Event { kind: "done", agent: "b" })
+            assert start_agent(NewAgent { dir: "/tmp", parent: "b" })?.mode == "auto"
+            // Seen as freer than it is: that loosens nothing.
+            set_mode_of("b", "plan")?
+            send("b", "go", "you", "", "auto")?
+            assert Queue.take() is .Some(j) && j.mode == "plan"
+        }
+    }
+}

@@ -294,6 +294,25 @@ class Tui(unittest.TestCase):
         self.see(app, "step typed meanwhile")
         self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
 
+    def test_a_mode_picked_without_a_connection_counts_for_the_message_that_waits(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Survivor", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Survivor")
+        self.see(app, "Test answer")
+        self.kill_daemon()
+        self.see(app, "Vitals is not running", 12)
+        app.keys("\x1b[Z")
+        self.see(app, "plan default model")
+        app.keys("step typed meanwhile", ENTER)
+        self.see(app, "waits for Vitals: step typed meanwhile")
+        app.read(1)  # longer than the app waits before it sends a picked mode
+        app.keys(ESC, "S")
+        self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
+        a = self.agent(id)
+        self.assertEqual((a["mode"], a["turn_mode"]), ("plan", "plan"))
+
     def project(self):
         # Longer than one line of the window, as on some build machines.
         repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-")) + "/a-folder-with-quite-a-long-name-as-people-have-them"

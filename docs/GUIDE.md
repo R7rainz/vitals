@@ -251,6 +251,9 @@ Under a plan the agent asks whether to carry it out. Type `yes`, or press Esc an
 plan. Whatever else you write is what you want changed in it.
 
 - **It counts from your next message.** A turn that runs now ends as it began, and the app says so.
+- **A message never gets more freedom than the mode you saw when you sent it.** That holds also when it waits for a running turn, for an account or
+  for the connection, and when you pick another mode meanwhile. After a stop or a crash you start the work again yourself, with a message or with
+  `o`. Then the mode of that moment counts, also for what the agent had not read yet.
 - **Each chat has its own mode**, and its helpers work in the same one. New chats start as `/settings mode` says.
 - **In `plan` the tools that change something are taken away**: writing files, running commands, starting helpers, settings, automations and
   reminders. So the agent cannot run your tests or look into the history of Git either.
