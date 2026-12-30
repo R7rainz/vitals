@@ -3,7 +3,7 @@ Usage: python3 tests/install_test.py"""
 import hashlib, os, platform, subprocess, tarfile, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TARGET = {("Darwin", "arm64"): "macos-arm64", ("Linux", "aarch64"): "linux-arm64"}.get((platform.system(), platform.machine()))
+TARGET = {("Darwin", "arm64"): "macos-arm64", ("Linux", "aarch64"): "linux-arm64", ("Linux", "x86_64"): "linux-x64"}.get((platform.system(), platform.machine()))
 
 
 def write(path, text):
@@ -22,10 +22,10 @@ class Install(unittest.TestCase):
         self.archive = f"{self.release}/vitals-{TARGET}.tar.gz"
         self.publish("one")
 
-    def publish(self, version):
+    def publish(self, version, ends=0):
         with tarfile.open(self.archive, "w:gz") as tar:
             for name in ("vitals", "bgrep"):
-                write(f"{self.dir}/{name}", f"#!/bin/sh\n# VITALS_HOME\necho {name} {version}\n")
+                write(f"{self.dir}/{name}", f"#!/bin/sh\n# VITALS_HOME\necho {name} {version}\nexit {ends}\n")
                 tar.add(f"{self.dir}/{name}", name)
         with open(self.archive, "rb") as f:
             write(self.archive + ".sha256", f"{hashlib.sha256(f.read()).hexdigest()}  {os.path.basename(self.archive)}\n")
@@ -59,6 +59,14 @@ class Install(unittest.TestCase):
         r = self.install()
         self.assertEqual(r.returncode, 1)
         self.assertIn("checksum", r.stderr)
+        self.assertEqual(self.says(".local/bin/vitals"), "vitals one")
+
+    def test_a_program_that_does_not_run_here_changes_nothing(self):
+        self.install()
+        self.publish("two", ends=1)
+        r = self.install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not run on this computer", r.stderr)
         self.assertEqual(self.says(".local/bin/vitals"), "vitals one")
 
     def test_a_missing_release_is_explained(self):

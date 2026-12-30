@@ -21,6 +21,7 @@ main() {
     case "$(uname -s)-$(uname -m)" in
         Darwin-arm64) target=macos-arm64 ;;
         Linux-aarch64) target=linux-arm64 ;;
+        Linux-x86_64) target=linux-x64 ;;
         *) fail "there is no download for this computer yet. See https://github.com/R7rainz/vitals to build it" ;;
     esac
     name="vitals-$target.tar.gz"
@@ -37,6 +38,8 @@ main() {
     [ "$found" = "$(cut -d' ' -f1 "$tmp/$name.sha256")" ] || fail "the download is damaged (its checksum does not match)"
     tar -xzf "$tmp/$name" -C "$tmp" || fail "the download could not be unpacked"
     [ -f "$tmp/vitals" ] && [ -f "$tmp/bgrep" ] || fail "the download is incomplete"
+    # Such as a Linux with an older or another C library.
+    "$tmp/vitals" version >/dev/null 2>&1 || fail "the download does not run on this computer. See https://github.com/R7rainz/vitals to build it"
 
     # Copy both beside the old ones, then rename, so a running Vitals is never written into and a full disk changes nothing.
     mkdir -p "$dir" || fail "$dir could not be made"
