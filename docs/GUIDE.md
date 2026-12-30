@@ -276,8 +276,7 @@ ask in your own words:
       Runs the export tests                       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▄▆▄█▆███
 ```
 
-- Every helper is a chat of its own. While it works it has a row above the line you type in: its steps as bars, what it does now and how long. Click
-  the row, or use `/helpers`, to open its chat, read along and write to it.
+- Every helper is a chat of its own, and you see them all [inside the chat of their lead](#watch-the-helpers-and-talk-to-them).
 - A helper can wait for others, for example a reviewer that starts when the page and the tests are done.
 - The first agent leads. It is woken when its helpers are done, and only it notifies you.
 - Stopping the lead stops its helpers. One lead has 8 of them at work at most, and a helper starts none of its own.
@@ -295,6 +294,36 @@ vitals.agents.quick = false
 
 The second line switches one off. A kind can also have a `prompt` with extra instructions, and `own_copy = true` for a Git branch of its
 own.
+
+### Watch the helpers and talk to them
+
+While helpers work, they stand at the right of the chat that started them. Each has one row, on the same time from left to right, so you see
+who works at the same moment, who waits and who is stuck. Under the rows is the live work of one of them.
+
+```text
+ ●  Export page     ·▁▃▁▅▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁   4m
+ ●  Page               ·▁▃▃▁▅▅▁▂▁▆▆▆▁▃▁▅▅▅▅   3m
+ ?  Tests              ·▁▃▁▁▅▅▅▅▁?▁▁▁▁▁▁▁▁   1m
+
+ Tests   Asks you
+
+  RAN       npm test export                 12s
+
+ Two tests expect the old file name. Shall I change them?
+```
+
+- A bar is a step in the colour of its kind, as long as it ran. Red went wrong, and pink waits for you.
+- **Tab** goes to the helper you see, and back to the chat. The arrows go to the next one. What you type goes to that helper, and its name
+  stands before your text.
+- **Enter** in the empty line gives it the whole column, and Esc makes it small again. A click on a row picks that helper, a second click
+  makes it large.
+- After Esc, `s` stops the helper and `a` answers it, as in every chat.
+- By itself the live work changes to whoever asks you something, then to one that failed, then to one that works. It never leaves a helper
+  that you picked.
+- When all are done, the rows go away after a few seconds and one line with what each came to stays. Tab or `/helpers` brings them back.
+
+In a window with less than 120 columns the rows stand above the line you type in, and Enter opens the helper's chat. `/settings team rows`
+puts them there in every window.
 
 ### See them work in panes of the terminal
 
@@ -443,7 +472,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/plan add a discount` | A plan first. Nothing changes until you say yes |
 | `/review` | A second agent looks for faults in the changes |
 | `/agents` | All agents on one screen, and what each one does. Ctrl+G too |
-| `/helpers` | Go to a helper of this chat |
+| `/helpers` | The helpers of this chat, and what each one did. Tab too. With a name behind it, that helper |
 | `/pane` | A helper or another chat in a [pane of the terminal](#see-them-work-in-panes-of-the-terminal) |
 | `/chats` | Go to another chat. `/resume` is the same |
 
@@ -535,7 +564,7 @@ names.
 | `Alt+Enter` | A new line. `\` and then Enter does the same in every terminal |
 | `Up` | Brings back your messages and commands, one by one |
 | `Shift+Tab` | The next effort |
-| `Tab` | Completes a command |
+| `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
 | `Ctrl+C` | Stops the agent. When it does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+G` | All agents on one screen |
@@ -578,7 +607,7 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | Key | What it does | Name |
 |---|---|---|
 | `f` | Find an agent by name, task, folder or state | `find` |
-| `tab` | The next agent that asks or failed | `waiting` |
+| `tab` | The next agent that asks or failed. While helpers show in the chat, it goes to them | `waiting` |
 | `]` | The next agent | `next` |
 | `[` | The agent before it | `previous` |
 | `` ` `` | Where you were before | `last` |
@@ -640,10 +669,11 @@ fixed.
 | `hints` | The line of keys at the bottom | true |
 | `widgets` | The numbers at the top, in your order. `none` is none | asks working failed queued limits spend tokens computer |
 
-### Panes
+### Helpers
 
 | Setting | What it does | Default |
 |---|---|---|
+| `team` | The helpers of the open chat: `beside` it, or as `rows` above the line you type in | beside |
 | `panes` | Helpers in panes of the terminal: `auto` opens them, `ask` only tells you, `off` does neither | off |
 | `panes_most` | How many such panes at once, 1 to 6 | 2 |
 
