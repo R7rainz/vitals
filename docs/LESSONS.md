@@ -74,6 +74,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   holds a file from it, then file by file, and refuses to exclude what it ignores anyway. Fill the index first, then list.
 - **Whether a turn could be undone after `git gc` depended on timing.** `git write-tree` does not look for versions of files
   it thinks are unchanged, so what the clean-up had removed was missed only later. Check with `git rev-list --objects`.
+- **The daemon tests failed in 2 of 5 runs on a busy Mac.** They gave up after 10 seconds, and the computer had paused them
+  for longer. Tests now count how often they looked, not the time. Real bugs hid among those failures, so read each one.
+- **`clip` is for people: it adds a line break and `... 28 more bytes`.** It named folders that way. Cut names with `[0..n]`.
 
 ## Working in lanes
 

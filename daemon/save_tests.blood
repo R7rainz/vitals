@@ -135,6 +135,7 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
         let _ = saves_sh(a.dir, """
             mkdir -p 'odd dir'; echo s > 'odd dir/-se"cret'; chmod 640 'odd dir/-se"cret'; echo x > '
             line'; ln -s /nowhere link; echo two > work; chmod 755 work
+            echo a > x; echo b > ._x; echo c > ._alone; echo d > "$$(printf 'n%.0s' $$(seq 255))"; echo e > "$$(printf 'e\\314\\201')"; echo f > "$$(printf '\\303\\274')"
             """)?
         let after = said(try save_files(home, a, false))
 
@@ -144,6 +145,7 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
         let private = "stat -f %Lp ../home/undone \"$first\" \"$first/odd dir/-se\\\"cret\" \"$first/work\" ../home/agents/a1/saves"
         assert saves_sh(a.dir, private)? == "700\n700\n640\n755\n700"
         assert saves_sh(first, "cat odd*/* work ?line; readlink link")? == "s\ntwo\nx\n/nowhere"
+        assert saves_sh(first, "cat x ._x ._alone nnn* \"$(printf 'e\\314\\201')\" \"$(printf '\\303\\274')\" | tr -d '\\n'; ls -Aq | wc -l")?.replace(" ", "") == "abcdef10"
 
         // Everybody could look inside, and it holds all sorts of things.
         let _ = saves_sh("$home/undone", """

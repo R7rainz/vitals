@@ -36,11 +36,11 @@ class Daemon(unittest.TestCase):
         self.proc.kill()
         self.proc.wait()
 
-    def start(self):
+    def start(self, umask=-1):
         env = {**os.environ, "VITALS_HOME": self.home}
         with open(f"{self.home}/log", "a") as log:
-            self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log)
-        for _ in range(50):
+            self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
+        for _ in range(600):
             try:
                 urllib.request.urlopen(URL, timeout=1).read()
                 break
@@ -53,7 +53,7 @@ class Daemon(unittest.TestCase):
         h = {"Authorization": f"Bearer {self.key}", **(headers or {})}
         data = None if body is None else json.dumps(body).encode()
         try:
-            with urllib.request.urlopen(urllib.request.Request(URL + path, data, h, method=method), timeout=5) as r:
+            with urllib.request.urlopen(urllib.request.Request(URL + path, data, h, method=method), timeout=60) as r:
                 return r.status, json.loads(r.read() or b"null")
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"null")
@@ -66,14 +66,19 @@ class Daemon(unittest.TestCase):
     def agent(self, id):
         return next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)
 
-    def wait(self, id, *states, seconds=10):
-        end = time.time() + seconds
-        while time.time() < end:
-            a = self.agent(id)
-            if a["state"] in states:
-                return a
+    def until(self, happened, seconds=60):
+        """Looks until `happened()` is true, and returns that. It counts looks, not time: a busy computer may need long,
+        or hold these tests for minutes. A short `seconds` is a promise of Vitals, such as how fast it stops."""
+        for _ in range(int(seconds * 20)):
+            if got := happened():
+                return got
             time.sleep(0.05)
-        self.fail(f"still {a['state']}: {a['doing']}")
+
+    def wait(self, id, *states, seconds=60):
+        there = lambda: next((a for a in [self.agent(id)] if a["state"] in states), None)
+        a = self.until(there, seconds) or self.agent(id)
+        self.assertIn(a["state"], states, a["doing"])
+        return a
 
     def kinds(self, id):
         return [e["kind"] for e in self.call("GET", f"/api/agents/{id}/events")[1]]
@@ -116,9 +121,7 @@ class Daemon(unittest.TestCase):
 
     def test_stop_ends_everything_the_turn_started(self):
         id = self.new("spawn")
-        end = time.time() + 5
-        while len(running("sleep 6[12]", self.proc.pid)) < 3 and time.time() < end:
-            time.sleep(0.05)
+        self.until(lambda: len(running("sleep 6[12]", self.proc.pid)) == 3)
         started = running("sleep 6[12]", self.proc.pid)
         self.assertEqual(len(started), 3)  # the shell and both sleeps
         started += running("vitals runner", self.proc.pid)
@@ -132,9 +135,7 @@ class Daemon(unittest.TestCase):
         self.assertTrue(started)
         self.proc.kill()
         self.proc.wait()
-        end = time.time() + 6
-        while alive(started) and time.time() < end:
-            time.sleep(0.1)
+        self.until(lambda: not alive(started), seconds=6)
         self.assertEqual(alive(started), [])
 
     def test_a_lead_is_woken_once_when_all_its_helpers_are_done(self):
@@ -143,9 +144,7 @@ class Daemon(unittest.TestCase):
         for prompt in ("step", "slow step", "fail"):
             self.assertEqual(self.call("POST", "/api/agents", {
                 "name": prompt, "dir": "/tmp", "prompt": prompt, "parent": lead})[0], 200)
-        end = time.time() + 8
-        while self.agent(lead)["turns"] < 2 and time.time() < end:
-            time.sleep(0.05)
+        self.until(lambda: self.agent(lead)["turns"] == 2)
         self.wait(lead, "idle", "failed")
         time.sleep(0.5)
         self.assertEqual(self.agent(lead)["turns"], 2)
@@ -186,9 +185,7 @@ class Daemon(unittest.TestCase):
         time.sleep(3)
         self.assertEqual((self.agent(helper)["state"], self.agent(lead)["turns"]), ("needs_you", 1))
         self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
-        end = time.time() + 5
-        while self.agent(lead)["turns"] < 2 and time.time() < end:
-            time.sleep(0.05)
+        self.until(lambda: self.agent(lead)["turns"] == 2)
         self.assertEqual(self.agent(lead)["turns"], 2)
 
     def test_an_early_answer_counts_once_and_stop_works_while_asking(self):
@@ -198,9 +195,7 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 409)
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow"})
         self.assertEqual(self.agent(id)["turns"], 1)
-        end = time.time() + 6
-        while self.agent(id)["turns"] < 2 and time.time() < end:
-            time.sleep(0.05)
+        self.until(lambda: self.agent(id)["turns"] == 2)
         self.wait(id, "working")
         self.assertEqual(self.agent(id)["turns"], 2)
         self.call("POST", f"/api/agents/{id}/need", {"text": "And now?"})
@@ -400,9 +395,7 @@ class Daemon(unittest.TestCase):
         status, reviewer = self.call("POST", f"/api/agents/{id}/review")
         self.assertEqual((status, reviewer["parent"], reviewer["name"]), (200, id, "Review of p"))
         self.wait(reviewer["id"], "idle")
-        end = time.time() + 5
-        while self.agent(id)["turns"] < 3 and time.time() < end:
-            time.sleep(0.05)
+        self.until(lambda: self.agent(id)["turns"] == 3)
         self.wait(id, "idle")
         self.assertIn("Review of p", self.events(id, "user")[-1]["text"])
 
@@ -422,10 +415,7 @@ class Daemon(unittest.TestCase):
         self.wait(id, "idle")
         self.call("POST", f"/api/agents/{id}/check", {"command": "sleep 63"})
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
-        end = time.time() + 5
-        while not running("sleep 6[3]", self.proc.pid) and time.time() < end:
-            time.sleep(0.05)
-        started = running("sleep 6[3]", self.proc.pid)
+        started = self.until(lambda: running("sleep 6[3]", self.proc.pid))
         self.assertTrue(started)
         self.call("POST", f"/api/agents/{id}/stop")
         self.assertEqual(self.wait(id, "stopped", seconds=3)["proof"], "no_check")
@@ -449,9 +439,7 @@ class Daemon(unittest.TestCase):
         id = self.new("slow step")
         self.wait(id, "working")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
-        end = time.time() + 8
-        while self.agent(id)["turns"] < 2 and time.time() < end:
-            time.sleep(0.05)
+        self.until(lambda: self.agent(id)["turns"] == 2)
         self.wait(id, "idle")
         kinds = self.kinds(id)
         self.assertEqual(kinds.count("done"), 2)
@@ -460,7 +448,7 @@ class Daemon(unittest.TestCase):
     def test_more_agents_than_slots_all_finish(self):
         ids = [self.new("slow step") for _ in range(20)]
         for id in ids:
-            self.wait(id, "idle", seconds=20)
+            self.wait(id, "idle")
 
     def test_a_restart_keeps_history_and_marks_cut_off_turns(self):
         done, cut = self.new("step"), self.new("slow slow slow slow slow slow")
@@ -498,12 +486,10 @@ class Daemon(unittest.TestCase):
                 id = self.in_project(repo, "Paint the roof")
                 self.wait(id, "idle")
                 self.call("POST", f"/api/agents/{id}/prompt", {"text": "sh echo half > half.txt; sleep 7; echo late > late.txt"})
-                end = time.time() + 5
-                while not os.path.exists(f"{repo}/half.txt") and time.time() < end:
-                    time.sleep(0.05)
+                self.until(lambda: os.path.exists(f"{repo}/half.txt"))
                 self.call("POST", f"/api/agents/{id}/prompt", {"text": "and remember the milk"})
                 self.proc.send_signal(how)
-                self.proc.wait(10)
+                self.proc.wait(60)
                 self.start()
                 a = self.agent(id)
                 self.assertEqual((a["state"], a["cut_off"]), ("stopped", True))
@@ -602,6 +588,9 @@ class Daemon(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(f"{repo}/app")), [".git", "draft", "one", "two"])
 
     def test_what_an_undo_removes_is_kept_even_after_the_agent_is_gone(self):
+        self.proc.kill()
+        self.proc.wait()
+        self.start(umask=0)  # new files and folders are open to everybody, unless Vitals says otherwise
         repo, _ = self.project()
         os.chmod(f"{repo}/secret", 0o600)
         id = self.in_project(repo, "sh mv secret moved")
@@ -611,6 +600,7 @@ class Daemon(unittest.TestCase):
         folder = self.events(id, "note")[-1]["text"].split(" kept in ")[1]
         self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 200)
         self.assertEqual((self.read(f"{folder}/moved"), os.stat(f"{folder}/moved").st_mode & 0o777), ("s", 0o600))
+        self.assertEqual([oct(os.stat(f).st_mode & 0o777) for f in (folder, os.path.dirname(folder))], ["0o700", "0o700"])
 
     def test_an_undo_that_vitals_did_not_get_to_is_not_turned_into_more_work(self):
         repo, _ = self.project()
@@ -623,7 +613,7 @@ class Daemon(unittest.TestCase):
                 self.wait(o, "working")
             self.call("POST", f"/api/agents/{id}/undo", {"seq": seq})
             self.proc.send_signal(how)
-            self.proc.wait(20)
+            self.proc.wait(60)
             self.start()
             a = self.agent(id)
             self.assertEqual((a["state"], a["cut_off"]), ("failed", False), a["doing"])
@@ -635,7 +625,7 @@ class Daemon(unittest.TestCase):
                 self.wait(o, "working")
             id = self.new("step")
             self.proc.send_signal(how)
-            self.proc.wait(20)
+            self.proc.wait(60)
             self.start()
             self.assertEqual((self.agent(id)["state"], self.agent(id)["cut_off"]), ("stopped", True))
             self.call("POST", f"/api/agents/{id}/continue")
@@ -648,7 +638,7 @@ class Daemon(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/check", {"command": "false"})
         git("reset", "-q", "staged"), git("reflog", "expire", "--expire=now", "--all"), git("gc", "-q", "--prune=now")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
-        self.assertEqual(self.wait(id, "idle", seconds=30)["proof"], "not_proved")
+        self.assertEqual(self.wait(id, "idle")["proof"], "not_proved")
         self.undo(id, self.events(id, "changed")[-1]["seq"])
         self.assertEqual(self.read(f"{repo}/work.txt"), "one\nline\n")
 
@@ -669,9 +659,7 @@ class Daemon(unittest.TestCase):
             self.wait(id, "working")
             self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow slow slow slow slow remember the milk"})
             self.proc.send_signal(how)
-            began = time.time()
-            self.proc.wait(10)
-            self.assertLess(time.time() - began, 3)
+            self.assertTrue(self.until(lambda: self.proc.poll() is not None, seconds=3))
             self.start()
             self.assertEqual(self.agent(id)["state"], "stopped")
             self.assertTrue(self.agent(id)["cut_off"])
@@ -712,7 +700,7 @@ class Daemon(unittest.TestCase):
     def test_an_agent_changes_settings_and_open_apps_hear_of_it(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         stream = urllib.request.urlopen(urllib.request.Request(
-            URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+            URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=60)
         ok, text = self.tool(lead, "change_setting", {"name": "theme.accent", "value": "#ff69b4"})
         self.assertTrue(ok, text)
         self.assertIn('value ""', text)  # how to undo it
@@ -752,7 +740,7 @@ class Daemon(unittest.TestCase):
 
     def test_a_second_daemon_on_the_same_data_refuses(self):
         r = subprocess.run([f"{ROOT}/vitals", "serve", "--port", "7802"], env={**os.environ, "VITALS_HOME": self.home},
-                           capture_output=True, text=True, timeout=5)
+                           capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 1)
         self.assertIn("already running", r.stderr)
 
@@ -763,7 +751,7 @@ class Daemon(unittest.TestCase):
 
     def test_pages_see_events_live(self):
         r = urllib.request.urlopen(urllib.request.Request(
-            URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+            URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=60)
         self.new("step")
         seen = ""
         while "Finished" not in seen:
