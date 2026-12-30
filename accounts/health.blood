@@ -32,7 +32,13 @@ pub struct Health {
 }
 
 @derive(std.Json)
-priv struct DownDetail { reason: str = "error", until: u64 = 0, window: str = "" }
+priv struct DownDetail {
+    reason: str = "error"
+    until: u64 = 0
+    window: str = ""
+    /// The model that was asked for, in the words of the asker.
+    model: str = ""
+}
 
 @derive(std.Json)
 priv struct LimitDetail { used: f64 = 0.0, resets: u64 = 0, windows: Vec<Window> = [] }
@@ -65,6 +71,9 @@ pub fn Health.free_at(h: Health, now: u64, model: str) -> Option<u64> {
 
 pub fn Health.is_nearly_full(h: Health, now: u64, model: str) -> bool { h.windows.any({ w => w.used > NEARLY_FULL && w.resets > now && w.counts_for(model) }) }
 
+/// Whether it only did not answer, now or a moment ago. Nobody waits for that, and nobody stops waiting for it.
+pub fn Health.is_shaky(h: Health, now: u64) -> bool { h.down == "error" && h.until + UNKNOWN_RESET_S > now }
+
 /// The fullest window that counts for every model.
 pub fn Health.fullest(h: Health, now: u64) -> Window {
     let out = Window { name: "" }
@@ -80,6 +89,8 @@ pub fn Health.apply(mut h: Health, e: vitals.core.Event, now: u64) {
             if d.reason != "limit" || !h.windows[i].scoped || h.windows[i].name != d.window { continue }
             h.windows[i].resets = later(if d.until > now { d.until } else { h.windows[i].resets }, now, UNKNOWN_RESET_S)
             h.windows[i].used = 1.0
+            // Otherwise whoever asks in those words would be sent here again.
+            if !d.model.is_empty() && !h.windows[i].counts_for(d.model) { h.windows[i].models.push(d.model.clone()) }
             return
         }
         // A full window says when, also when the refusal did not.

@@ -91,3 +91,11 @@ test "an unreadable detail never makes an account look fine" {
     h.apply(told("limit", "{oops"), NOW)
     assert h.is_down(NOW, "") && h.windows.is_empty()
 }
+
+test "a model that was refused stays refused in the words of whoever asked" {
+    let h = Health { id: "a" }
+    h.apply(told("limit", detail(0.1, 0.2, 0.3)), NOW)
+    // A name that stands for several models, which nobody can match with the one that answered.
+    h.apply(told("account", "{\"reason\":\"limit\",\"until\":${NOW + 90},\"window\":\"x1\",\"model\":\"opusplan\"}"), NOW)
+    assert h.is_down(NOW, "opusplan") && h.is_down(NOW, "opus") && !h.is_down(NOW, "sonnet")
+}

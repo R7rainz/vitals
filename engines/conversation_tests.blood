@@ -1,0 +1,45 @@
+namespace vitals.engines
+
+test "a conversation is copied to the other login, and only that one" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (from, to) = ("${tmp.path()}/a", "${tmp.path()}/b")
+        std.sys.Fs.make_dir_all("$from/projects/-other")?
+        std.sys.Fs.make_dir_all("$from/projects/-my-app")?
+        std.sys.Fs.write("$from/projects/-my-app/s-1.jsonl", std.bytes.of_str("one\n"))?
+        std.sys.Fs.write("$from/projects/-my-app/s-2.jsonl", std.bytes.of_str("private\n"))?
+        std.sys.Fs.write("$from/.credentials.json", std.bytes.of_str("secret"))?
+        assert copy_conversation(from, to, "s-1")
+        assert std.sys.Fs.read_text("$to/projects/-my-app/s-1.jsonl")? == "one\n"
+        assert std.sys.Fs.list("$to/projects/-my-app")?.len() == 1 && std.sys.Fs.list(to)?.len() == 1 && std.sys.Fs.list("$to/projects")?.len() == 1
+        assert std.sys.Fs.stat("$to/projects/-my-app/s-1.jsonl")?.mode & 511 == std.sys.Fs.stat("$from/projects/-my-app/s-1.jsonl")?.mode & 511
+        // It went on there, and comes back with more.
+        std.sys.Fs.write("$to/projects/-my-app/s-1.jsonl", std.bytes.of_str("one\ntwo\n"))?
+        assert copy_conversation(to, from, "s-1")
+        assert std.sys.Fs.read_text("$from/projects/-my-app/s-1.jsonl")? == "one\ntwo\n"
+        assert std.sys.Fs.read_text("$to/projects/-my-app/s-1.jsonl")? == "one\ntwo\n"
+        // Nothing to copy, no folder, or a name that leads somewhere else.
+        assert !copy_conversation(from, to, "s-3") && !copy_conversation("$from/none", to, "s-1") && !copy_conversation(from, to, "../-my-app/s-2")
+        assert copy_conversation(from, from, "s-3")
+    }
+}
+
+priv fn ev(kind: str, text: str, why: str) -> vitals.core.Event { vitals.core.Event { kind: kind.clone(), text: text.clone(), why: why.clone() } }
+
+test "a summary keeps the first request and the person's words, however much happened since" {
+    let events: Vec<vitals.core.Event> = [ev("user", "Build the shop. ${"x".repeat(5_000)} Never touch the logo.", "you")]
+    for n in 0..500 { events.push(ev("tool", "Reading file $n", "To see it")) }
+    events.push(vitals.core.Event { kind: "changed", detail: "M\ta.txt\nA\tnew file.txt\n" })
+    events.push(ev("user", "Use blue, not red", "you"))
+    events.push(vitals.core.Event { account: "work", ..ev("user", "Goes on with work", "you") })
+    events.push(vitals.core.Event { kind: "changed", detail: "D\ta.txt\n" })
+    events.push(ev("user", vitals.core.GO_ON, "you"))
+    events.push(ev("say", "The shop is up. ${"y".repeat(1_000)} Shall I add a cart?", ""))
+    let s = summary_of(events)
+    assert s.contains("Never touch the logo.") && s.contains("From the person: Use blue, not red")
+    assert s.contains("D a.txt\nA new file.txt") && s.contains("Shall I add a cart?")
+    assert !s.contains("Reading file 439 ") && s.contains("Reading file 441 (To see it)")
+    assert !s.contains("Goes on with") && !s.contains(vitals.core.GO_ON)
+    assert summary_of([]).is_empty()
+}

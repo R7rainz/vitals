@@ -1,5 +1,6 @@
 """Real, cheap Claude Code runs through the daemon. They cost a little, so they are run by hand.
-Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|settings]..."""
+Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|settings|switch]...
+`switch` needs a second login: VITALS_SECOND_LOGIN=<its folder>, such as ~/.vitals/logins/work"""
 import json, os, re, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -156,6 +157,24 @@ def cut():
     print("log:", open(f"{work}/log.txt").read().split())
 
 
+def switch():
+    """Answers whether another login may go on with a conversation. If not, the summary has to do, and the word is still known."""
+    second = os.path.expanduser(os.environ["VITALS_SECOND_LOGIN"])
+    first = call("/api/accounts")[0]["id"]
+    call("/api/accounts", {"id": "second", "kind": "claude", "config_dir": second})
+    id = start("Switch", "Remember the word plum. Think about which fruit it is, then answer with ok.")
+    settle()
+    before = agents()[-1]
+    call("/api/accounts", {"id": first, "kind": "claude", "enabled": False})
+    call(f"/api/agents/{id}/prompt", {"text": "Which word did I tell you to remember? One word."})
+    settle()
+    show(id)
+    after = agents()[-1]
+    said = [e["text"] for e in call(f"/api/agents/{id}/events") if e["kind"] == "say"][-1]
+    print("took the conversation over:", after["session"] == before["session"], "| account:", after["session_account"], "| said:", said)
+    assert after["session_account"] == "second" and "plum" in said.lower()
+
+
 def serve():
     started = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", PORT], env={**os.environ, "VITALS_HOME": home},
                                stderr=subprocess.DEVNULL)
@@ -168,7 +187,7 @@ try:
     for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review", "cut", "settings"]:
         print(f"\n== {name}")
         {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review, "cut": cut,
-         "settings": settings}[name]()
+         "settings": settings, "switch": switch}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()
