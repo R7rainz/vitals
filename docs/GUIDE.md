@@ -757,6 +757,7 @@ fixed.
 | `effort` | The effort for new agents | the account's own |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
 | `updates` | New versions of Vitals: `tell` asks GitHub once a day and says so in the app, `off` asks only when you open `/update` | tell |
+| `calm` | Your own programs go before the agents, and while the computer is busy the agents take turns. No command waits longer than 4 minutes | true |
 
 ### Screen
 

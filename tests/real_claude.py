@@ -1,7 +1,9 @@
 """Real, cheap Claude Code runs through the daemon. They cost a little, so they are run by hand.
-Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|settings|switch]...
+Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|busy|settings|switch]...
 `switch` needs a second login: VITALS_SECOND_LOGIN=<its folder>, such as ~/.vitals/logins/work"""
-import json, os, re, subprocess, sys, tempfile, time, urllib.request
+import json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
+
+import computer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = os.environ.get("VITALS_TEST_MODEL", "claude-haiku-5-5")
@@ -162,6 +164,60 @@ def cut():
     print("log:", open(f"{work}/log.txt").read().split())
 
 
+def busy():
+    """Commands take turns while the computer is busy. One that waits never runs after a Stop or without its runner, and the
+    end of a runner makes room for the next."""
+    def until(true, what, seconds=90):
+        end = time.time() + seconds
+        while not true():
+            assert time.time() < end, f"not in time: {what}"
+            time.sleep(0.2)
+    def order(name, command):
+        return start(name, f"Run this one shell command in the foreground, exactly as it is, then say done: {command}")
+    def runners():
+        return set(subprocess.run(["pgrep", "-P", str(daemon.pid), "-f", "runner"], capture_output=True, text=True).stdout.split())
+    def pair(name, seconds):
+        """The first has the only place, the second waits for it. Returns both ids and the process of each runner."""
+        first = order(f"{name} 1", f"sleep {seconds}; touch {name}-1")
+        until(lambda: subprocess.run(["pgrep", "-f", f"^sleep {seconds}$"], capture_output=True).stdout, "the first command")
+        one = runners()
+        second = order(f"{name} 2", f"touch {name}-2")
+        until(lambda: next(a for a in agents() if a["id"] == second)["held"], "the second waits")
+        assert not there(f"{name}-2")
+        two = runners() - one
+        assert len(one) == len(two) == 1, (one, two)
+        return first, second, *one, *two
+    there = lambda name: os.path.exists(f"{work}/{name}")
+    computer.pretend(home, computer.BUSY)
+    time.sleep(6)
+
+    pair("turns", 12.31)
+    settle()
+    assert os.stat(f"{work}/turns-1").st_mtime <= os.stat(f"{work}/turns-2").st_mtime
+    print("turns: ok")
+
+    _, second, _, _ = pair("stop", 12.32)
+    call(f"/api/agents/{second}/stop", {})
+    until(lambda: next(a for a in agents() if a["id"] == second)["state"] == "stopped", "it stops", 5)
+    settle()
+    assert there("stop-1") and not there("stop-2"), "a stopped command ran"
+    print("stop: ok")
+
+    _, _, _, waits = pair("waiting-killed", 12.33)
+    os.kill(int(waits), signal.SIGKILL)
+    settle()
+    assert there("waiting-killed-1") and not there("waiting-killed-2"), "a command ran without its runner"
+    print("waiting runner killed: ok")
+
+    _, _, goes, _ = pair("going-killed", 90.34)
+    os.kill(int(goes), signal.SIGKILL)
+    until(lambda: there("going-killed-2"), "its place comes back", 20)
+    assert not there("going-killed-1")
+    computer.pretend(home)
+    settle()
+    print("going runner killed: ok")
+
+
 def switch():
     """Answers whether another login may go on with a conversation. If not, the summary has to do, and the word is still known."""
     second = os.path.expanduser(os.environ["VITALS_SECOND_LOGIN"])
@@ -181,7 +237,7 @@ def switch():
 
 
 def serve():
-    started = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", PORT], env={**os.environ, "VITALS_HOME": home},
+    started = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", PORT], env={**os.environ, "VITALS_HOME": home, "PATH": computer.pretend(home)},
                                stderr=subprocess.DEVNULL)
     time.sleep(1)
     return started
@@ -189,9 +245,9 @@ def serve():
 
 daemon = serve()
 try:
-    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review", "cut", "settings"]:
+    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review", "cut", "busy", "settings"]:
         print(f"\n== {name}")
-        {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review, "cut": cut,
+        {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review, "cut": cut, "busy": busy,
          "settings": settings, "switch": switch}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:

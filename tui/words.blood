@@ -104,9 +104,13 @@ pub fn first_words(text: str, max: u64) -> str {
     ui.tokens.fit(std.text.join(std.text.split_whitespace(near), " "), max, .Right)
 }
 
+/// What follows "Waiting" for a turn or a command that has to wait.
+pub const TOO_BUSY: str = "while the computer is busy"
+
 /// `(state, details)` in plain words. `helpers` is how many of the helpers it started are busy, and of how many.
 pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, str) {
     let doing = clean(a.doing, false)
+    if a.held && a.is_busy() { return ("Waiting", TOO_BUSY.clone()) }
     match a.state {
         "needs_you" => ("Asks you", unmarked(doing))
         "failed" => ("Failed", doing)
@@ -127,7 +131,7 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
 /// The same for a row whose sign shows the state already: the details alone, where they say enough without the word before them.
 pub fn row_words(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> str {
     let (word, doing) = sentence(a, helpers, now)
-    if doing.is_empty() || a.state == "idle" || a.state == "queued" { "$word $doing".trim().clone() } else { doing }
+    if doing.is_empty() || a.state == "idle" || word == "Waiting" { "$word $doing".trim().clone() } else { doing }
 }
 
 /// How long a working agent gave no sign of life, once that is worth saying.

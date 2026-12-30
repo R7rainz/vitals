@@ -1,8 +1,8 @@
 """Runs the real ./vitals against a fake model server on this machine: switching accounts, tools, both API styles,
 and above all that a key never shows up anywhere. Usage: ./build.sh && python3 tests/api_test.py"""
-import http.server, json, os, re, signal, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.request, warnings
+import http.server, json, os, re, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request, warnings
 
-import daemon_test  # for its ways to look at processes
+import computer, daemon_test  # the second for its ways to look at processes
 
 warnings.simplefilter("ignore", ResourceWarning)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -92,7 +92,7 @@ class Api(unittest.TestCase):
             f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         self.log = f"{self.home}/daemon.log"
         self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)],
-                                     env={**os.environ, "VITALS_HOME": self.home}, stderr=open(self.log, "a"))
+                                     env={**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}, stderr=open(self.log, "a"))
         for _ in range(50):
             try:
                 urllib.request.urlopen(URL, timeout=1).read()
@@ -324,6 +324,52 @@ class Api(unittest.TestCase):
         self.wait(id, "failed", seconds=5)
         time.sleep(0.5)
         self.assertEqual(self.running(f"sleep {re.escape(mark)}"), [])
+
+    def test_commands_take_turns_while_the_computer_is_busy(self):
+        """Two agents want to run something heavy, and there is room for one. The other goes on when the first one crashes."""
+        computer.pretend(self.home, computer.BUSY)
+        self.accounts("first")
+        began = f"{self.dir}/began"
+        heavy = f"echo $$ $(ps -o nice= -p $$) >> {began}; while [ ! -e {self.dir}/go ]; do sleep 0.1; done; echo ran"
+        order = ("run_command", {"command": heavy, "description": "Heavy"})
+        Model.script = {"first": [anthropic(order), anthropic(order), anthropic("Ready")]}
+        lines = lambda: open(began).read().splitlines() if os.path.exists(began) else []
+        one = self.start()
+        self.until(lambda: len(lines()) == 1)
+        two = self.start()
+        agent = lambda id: next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)
+        self.until(lambda: agent(two)["held"])
+        self.assertEqual((agent(two)["state"], agent(two)["doing"], agent(one)["held"], len(lines())), ("working", agent(one)["doing"], False, 1))
+        # A third turn does not even begin, and Stop does not wait for its place.
+        three = self.start()
+        self.until(lambda: agent(three)["held"])
+        self.assertEqual((agent(three)["state"], len(Model.seen)), ("queued", 2))
+        self.call("POST", f"/api/agents/{three}/stop")
+        self.wait(three, "stopped", seconds=3)
+        # All of it runs behind what the person does.
+        shell, nice = lines()[0].split()
+        self.assertEqual(int(nice), min(os.nice(0) + 10, 20 if sys.platform == "darwin" else 19))
+        runners = subprocess.check_output(["pgrep", "-P", str(self.proc.pid)], text=True).split()
+        os.kill(int(next(r for r in runners if shell in daemon_test.running(".", r))), signal.SIGKILL)
+        self.wait(one, "failed", seconds=5)
+        self.until(lambda: len(lines()) == 2, seconds=4)
+        self.assertFalse(agent(two)["held"])
+        open(f"{self.dir}/go", "w").close()
+        self.wait(two, "idle")
+        self.assertEqual([e["ok"] for e in self.events(two) if e["kind"] == "busy"], [False, True])
+
+    def test_nobody_waits_on_a_calm_computer_or_with_the_brake_off(self):
+        self.accounts("first")
+        nice = ("run_command", {"command": "ps -o nice= -p $$", "description": "Look"})
+        for load, line, more in ((computer.CALM, "vitals.calm = true", 10), (computer.BUSY, "vitals.calm = false", 0)):
+            computer.pretend(self.home, load)
+            self.assertEqual(self.call("POST", "/api/config", {"line": line})[1]["calm"], more > 0)
+            Model.script = {"first": [anthropic(nice, pause=1) for _ in range(3)] + [anthropic("Ready") for _ in range(3)]}
+            for id in [self.start() for _ in range(3)]:
+                self.wait(id, "idle")
+                events = self.events(id)
+                self.assertNotIn("busy", [e["kind"] for e in events])
+                self.assertEqual([int(e["detail"]) for e in events if e["kind"] == "result"], [os.nice(0) + more])
 
 
 if __name__ == "__main__":

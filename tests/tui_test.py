@@ -2,6 +2,8 @@
 Usage: ./build.sh && python3 tests/tui_test.py"""
 import base64, ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
 
+import computer
+
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -52,7 +54,7 @@ class App:
             os.chdir("/tmp")
             as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
-                      {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+                      {"PATH": computer.pretend(home), "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
 
     def resize(self, height):

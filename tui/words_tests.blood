@@ -40,6 +40,14 @@ test "one that waits counts from when it began to, not from a turn that never wa
     assert row_words(vitals.core.Agent { state: "stopped", doing: "Stopped", ..asked.clone() }, (0, 0), now) == "Stopped"
 }
 
+test "one that waits for the computer says so, whatever it does and however long" {
+    for state in ["queued", "working"] {
+        let a = vitals.core.Agent { id: "a", name: "A", dir: "/", state: state.clone(), doing: "Runs tests", held: true, updated: 1 }
+        assert sentence(a, (0, 0), 90_001) == ("Waiting", TOO_BUSY) && row_words(a, (0, 0), 90_001) == "Waiting while the computer is busy"
+        assert state_of(a) == "queued"
+    }
+}
+
 test "a silent agent says how long it has been silent" {
     let a = vitals.core.Agent { id: "a", name: "A", dir: "/", state: "working", doing: "Runs tests", updated: 1 }
     assert sentence(a, (0, 0), 90_001) == ("Working", "Runs tests (no news for 1m 30s)")

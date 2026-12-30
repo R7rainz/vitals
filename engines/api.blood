@@ -142,6 +142,7 @@ priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
     emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_INPUT), call: call.id.clone() })
     let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port }
     let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
+    if call.name == "run_command" { vitals.tools.wait_for_room(caller, call.id) }
     // The daemon's own API is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     let out = provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) }
