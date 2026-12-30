@@ -4,7 +4,11 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-Nothing yet.
+- A new look: black, quiet, and one line that beats while an agent works. What an agent says stands out, and what it did is one row that `Ctrl+O` opens.
+- When an agent leads helpers, they stand under the name of the chat: who they are, how far they are and what they do now. `/settings team beside` puts them back at the side.
+- `Ctrl+L` opens and closes the list of your agents, also while you type.
+- Five themes, `mint`, `blue`, `orange`, `rose` and `light`: `/settings theme.name` shows each on the whole app while you choose. Your own colours still win.
+- The numbers moved from the top to the foot of the list, and show only your limit until you choose more with `/widgets`.
 
 ## 0.1.0 (2026-12-30)
 
