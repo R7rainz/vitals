@@ -53,3 +53,58 @@ test "the model a turn ran on never replaces the one the person picked" {
     assert a.model == "picked"
     assert a.ran_on == "ran"
 }
+
+test "an agent record that cannot be written changes nothing about what is known" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let record = "$home/agents/h1/agent.json"
+        let before = ""
+        provide { Hub.Live(home, []) } {
+            Hub.add(Agent { id: "h1", name: "One", dir: "/", parent: "lead" })?
+            before = std.sys.Fs.read_text(record)?
+            // A folder in its place, so nothing can take the name.
+            std.sys.Fs.remove(record)?
+            std.sys.Fs.make_dir_all("$record/in the way")?
+            for kind in ["user", "status", "done"] {
+                assert Hub.record(Event { kind: kind.clone(), agent: "h1", why: "lead" })? is .Some(_)
+            }
+            let .Some(a) = Hub.find("h1") else { assert false; return }
+            assert (a.state, a.last_seq) == ("idle", 3)
+            assert Hub.collect("lead")?.len() == 1
+            assert Hub.collect("lead")?.is_empty()
+        }
+        assert [e.seq for e in read_events(home, "h1", 0, 0, 10)?] == [1, 2, 3]
+        std.sys.Fs.remove_tree(record)?
+        std.sys.write_text(record, before)?
+        let bad: Vec<str> = []
+        let again = load_agents(home, mut bad)?
+        assert again[0].state == "idle" && again[0].last_seq == 3
+    }
+}
+
+test "a parent does not hear from a helper that was cut off until it went on and finished" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { Hub.Live(tmp.path(), []) } {
+            for id in ["h1", "h2"] {
+                Hub.add(Agent { id: id.clone(), name: id.clone(), dir: "/", parent: "lead" })?
+                let _ = Hub.record(Event { kind: "user", agent: id.clone(), why: "lead" })?
+            }
+            let _ = Hub.record(Event { kind: "stopped", agent: "h1", why: "cut_off" })?
+            let _ = Hub.record(Event { kind: "done", agent: "h2" })?
+            assert Hub.collect("lead")?.is_empty()
+            // The person lets it go on. The result still belongs to the parent.
+            let _ = Hub.record(Event { kind: "user", agent: "h1", why: "you" })?
+            assert Hub.collect("lead")?.is_empty()
+            let _ = Hub.record(Event { kind: "done", agent: "h1" })?
+            assert Hub.collect("lead")?.len() == 2
+            // One that a person cut off for good says so at once.
+            let _ = Hub.record(Event { kind: "user", agent: "h1", why: "lead" })?
+            let _ = Hub.record(Event { kind: "stopped", agent: "h1" })?
+            assert Hub.collect("lead")?.len() == 1
+        }
+    }
+}
