@@ -94,3 +94,6 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **macOS `grep` compares `--exclude-dir` with `./name`,** so `--exclude-dir='.*'` skips everything.
 - **`osascript` reads an argument that starts with a dash as its own option** unless `--` comes first.
+- **A kill left the terminal broken, but only when some programs had started the app.** A parent that catches a signal leaves
+  a flag on it in its children, and the terminal package then adds no handler. `tui/run.blood` clears it. A test that
+  passes in one shell and fails in another is telling you what the shell hands down.

@@ -66,7 +66,8 @@ test "the question can be answered from the accounts screen too" {
 test "state shows as a word without colour too" {
     let app = ready(80)
     let text = picture(mut app, 80, true)
-    assert text.contains("Working") && text.contains("Asks you") && text.contains("Finished")
+    // The list has a sign for each, and the open one says it in words.
+    assert text.contains("● Agent a") && text.contains("? Agent b") && text.contains("✓ Agent c") && text.contains("Asks you")
 }
 
 test "a refused message stays, and a closed one is kept for later" {
@@ -80,6 +81,32 @@ test "a refused message stays, and a closed one is kept for later" {
     assert app.form is .Some(f) && f.value("text") == "Hello"
 }
 
+test "the answer to an old message does not touch what was typed since" {
+    let app = ready(80)
+    app.cursor = "a"
+    press(mut app, "rFirst")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let first = Call.Prompt { id: "a", text: "First" }
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "r and more")
+    let _ = app.on_msg(.Refused { call: first.clone(), why: "No room" })
+    assert app.form is .Some(f) && f.problem.is_empty() && app.note == "No room"
+    let _ = app.on_msg(.Answer { call: first.clone(), text: "{}" })
+    assert app.form is .Some(f) && f.value("text") == "First and more" && app.drafts.get_cloned("a") == .Some("First and more")
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    // A new agent that starts late neither closes this message nor takes the person away from it.
+    press(mut app, "nBuild")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let create = app.calls[app.calls.len() - 1].clone()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "r")
+    let _ = app.on_msg(.Answer { call: create, text: std.json.encode(some_agent("n", "queued")) })
+    assert app.cursor == "a" && app.form is .Some(_) && app.drafts.get_cloned("") is .None
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let _ = app.on_msg(.Answer { call: .Prompt { id: "a", text: "First and more" }, text: "{}" })
+    assert app.form is .None && app.drafts.is_empty()
+}
+
 test "stopping and deleting ask first" {
     let app = ready(80)
     app.cursor = "a"
@@ -87,6 +114,11 @@ test "stopping and deleting ask first" {
     assert !app.calls.contains(Call.Stop { id: "a" })
     press(mut app, "sy")
     assert app.calls.contains(Call.Stop { id: "a" })
+    // One that asks may still work.
+    app.cursor = "b"
+    press(mut app, "sy")
+    assert app.calls.contains(Call.Stop { id: "b" })
+    app.cursor = "a"
     press(mut app, "x")
     assert app.confirm is .None && app.note.contains("Stop Agent a first")
     app.cursor = "c"
@@ -94,13 +126,58 @@ test "stopping and deleting ask first" {
     assert app.calls.contains(Call.Delete { id: "c" })
 }
 
-test "a wide screen shows the agent under the cursor beside the list" {
-    let app = ready(140)
-    assert app.reader.story.id == app.cursor
+test "the list opens and closes, and the timeline gets its room" {
+    let app = ready(80)
+    // Nothing was open before: the list shows, and what the cursor is on beside it.
+    assert app.shows_list() && app.pane is .List && app.reader.story.id == app.cursor && app.story_width() == 47
     let _ = app.on_key(terminal.KEY_DOWN, 0)
     assert app.reader.story.id == app.cursor
-    app.fit(80, 24, 10_000)
-    assert !app.reader.is_open()
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert !app.shows_list() && app.pane is .Story && app.story_width() == 80
+    press(mut app, "e")
+    assert app.shows_list() && app.pane is .List
+    // Opened by the person, it stays.
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.shows_list() && app.pane is .Story
+    press(mut app, "e")
+    assert !app.shows_list() && app.pane is .Story && !app.list_open
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert app.shows_list()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert !app.shows_list()
+}
+
+test "in a small window the list takes all of it, and says what each agent does" {
+    let app = ready(60)
+    let text = picture(mut app, 60, false)
+    assert app.list_width() == 60 && !app.reader.is_open() && text.contains("Doing a") && text.contains("Doing b") && text.contains("Finished")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.reader.is_open() && !app.shows_list() && app.story_width() == 60
+    press(mut app, "e")
+    assert app.list_width() == 60 && !app.reader.is_open()
+}
+
+test "the app opens where it was left, and on the list when that agent is gone" {
+    for (last, is_there) in [("a", true), ("gone", false), ("", false)] {
+        let app = App { last_open: last.clone(), list_open: false }
+        app.fit(80, 24, 10_000)
+        let _ = app.on_msg(online([some_agent("a", "working"), some_agent("b", "needs_you")]))
+        assert app.shows_list() != is_there && app.reader.is_open() && (!is_there || app.reader.story.id == "a")
+    }
+}
+
+test "no window is too small to survive" {
+    for keys in ["", "e", "v", "?", "n", "r", "/", "f", "c", "ee"] {
+        let app = ready(140)
+        press(mut app, keys)
+        for w in [140u16, 1, 2, 3, 4, 5, 39, 40, 76, 77, 120] {
+            for h in [24u16, 1, 2, 5, 9, 10, 12] {
+                let t = tui.TestApp.new<Msg>(w, h)
+                app.fit(w.to_u64(), h.to_u64(), 10_000)
+                t.draw { mut v => app.draw(mut v) }
+            }
+        }
+    }
 }
 
 test "events missed while loading are asked for again" {
@@ -119,6 +196,7 @@ test "events missed while loading are asked for again" {
 
 test "older news about an agent does not undo newer news" {
     let app = ready(80)
+    app.go("a")
     let new = vitals.core.Agent { last_seq: 9, doing: "New", ..some_agent("a", "working") }
     let _ = app.on_msg(frame("agent", std.json.encode(new)))
     let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 8, doing: "Old", ..new.clone() })))
@@ -166,7 +244,9 @@ test "settings changed while the app is open count at once, and removed ones go 
     let app = ready(80)
     let _ = app.on_msg(frame("config", "{\"keys\":{\"quit\":\"Z\"},\"theme\":{\"text\":\"#ff0000\"}}"))
     assert app.on_key('Z', 0) is .Quit && !(app.on_key('q', 0) is .Quit)
-    assert picture(mut app, 80, false).contains("Z quit")
+    press(mut app, "?")
+    assert picture(mut app, 80, false).contains("Z         close")
+    press(mut app, "?")
     let _ = app.on_msg(frame("config", "{}"))
     assert app.on_key('q', 0) is .Quit && app.look.text == Look {}.text
 }
@@ -178,11 +258,13 @@ test "agents that were cut off are offered to go on, one or all, and look differ
     let _ = app.on_msg(online(cut.to_vec()))
     app.calls.clear()
     let text = picture(mut app, 80, false)
-    assert text.contains("2 agents were cut off. Press C to continue them") && text.contains("Cut off") && text.contains("Stopped")
+    assert text.contains("2 agents were cut off. Press C to continue them") && text.contains("↻ Agent a") && text.contains("■ Agent c") && text.contains("Cut off")
     app.go("c")
+    app.calls.clear()
     press(mut app, "o")
     assert app.calls.is_empty() && app.note.contains("was not cut off")
     app.go("a")
+    app.calls.clear()
     press(mut app, "oC")
     assert app.calls == [Call.GoOn { id: "a" }, Call.GoOnAll]
     let _ = app.on_key(terminal.KEY_ESCAPE, 0)

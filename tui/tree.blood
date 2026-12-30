@@ -1,17 +1,20 @@
-/// The order of the agent list: leads with their helpers under them, teams at work on top. Pure.
+/// The order of the agent list: leads with their helpers under them, teams that ask or work on top. Pure.
 namespace vitals.tui
 
 /// One line of the list: which agent, and how deep under its lead.
 @derive(Copy, std.Eq, std.Show)
 pub struct Row { pub at: u64, pub depth: u64 }
 
-priv struct Team { priv at: u64, priv live: bool, priv updated: u64 }
+/// `rank` is 0 when somebody in it asks the person, 1 when somebody works, 2 when they only wait for a slot, 3 at rest.
+@derive(Copy)
+priv struct Team { priv at: u64, priv rank: u64, priv updated: u64 }
 
 /// Deeper than this, helpers are still listed but no longer indented.
 const MAX_DEPTH: u64 = 6
 
-/// Every agent once. Running teams come first, newest first, so rows stay put while they work. The rest follow
-/// by when they last did something.
+/// Every agent once. What needs the person comes first, then what works, then what waits for a slot, or a long queue
+/// would push the others off the screen. The newest is on top there, so rows stay put while they work. The rest follow by
+/// when they last did something.
 pub fn arrange(agents: Vec<vitals.core.Agent>) -> Vec<Row> {
     let place: Map<str, u64> = Map.new()
     for i in 0..agents.len() { place.insert(agents[i].id.clone(), i) }
@@ -26,7 +29,7 @@ pub fn arrange(agents: Vec<vitals.core.Agent>) -> Vec<Row> {
                 under.push(i)
                 helpers.insert(lead, move under)
             }
-            _ => teams.push(Team { at: i, live: false, updated: 0 })
+            _ => teams.push(Team { at: i, rank: 3, updated: 0 })
         }
     }
     let out: Vec<Row> = []
@@ -36,7 +39,8 @@ pub fn arrange(agents: Vec<vitals.core.Agent>) -> Vec<Row> {
         collect(agents, helpers, t.at, 0, mut rows)
         for r in rows {
             let a = agents[r.at]
-            if a.is_busy() || a.state == "needs_you" { t.live = true }
+            let rank: u64 = match a.state { "needs_you" => 0, "working" => 1, "queued" => 2, _ => 3 }
+            t.rank = std.num.min<u64>(t.rank, rank)
             t.updated = std.num.max<u64>(t.updated, a.updated)
         }
         members.push(move rows)
@@ -48,8 +52,8 @@ pub fn arrange(agents: Vec<vitals.core.Agent>) -> Vec<Row> {
 }
 
 priv fn compare(agents: Vec<vitals.core.Agent>, x: Team, y: Team) -> std.Ordering {
-    if x.live != y.live { return if x.live { .Less } else { .Greater } }
-    if x.live { return agents[y.at].created.cmp(agents[x.at].created) }
+    if x.rank != y.rank { return x.rank.cmp(y.rank) }
+    if x.rank < 3 { return agents[y.at].created.cmp(agents[x.at].created) }
     y.updated.cmp(x.updated)
 }
 

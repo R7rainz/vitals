@@ -2,6 +2,15 @@
 /// draws. Sizes are worked out once in `App.fit`, and the panes are in panes.blood.
 namespace vitals.tui
 
+/// Width of the list beside a timeline.
+const PANEL: u64 = 32
+/// In a window narrower than this, the list takes all of it.
+const BOTH: u64 = 77
+
+/// The smallest window the app draws in.
+const LEAST_WIDTH: u64 = 40
+const LEAST_HEIGHT: u64 = 10
+
 /// A daemon that does not answer within this time has a problem worth explaining.
 const START_MS: u64 = 5000
 
@@ -10,17 +19,23 @@ pub struct Hint { pub key: str, pub code: u32, pub label: str }
 
 /// Takes the size of the screen and brings everything that depends on it up to date. Runs before every frame.
 pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
-    let was_wide = a.is_wide()
-    a.width = width
-    a.height = height
+    let had_both = a.has_both()
+    a.too_small = width < LEAST_WIDTH || height < LEAST_HEIGHT
+    // Nothing is drawn below that, but sizes are still worked out, so they never go below it.
+    let next = std.num.max<u64>(width, LEAST_WIDTH)
+    let same = a.width == next
+    a.width = next
+    a.height = std.num.max<u64>(height, LEAST_HEIGHT)
     a.now = now
-    if a.is_wide() != was_wide {
-        if a.is_wide() { a.show_beside() } else if a.pane is .List { a.reader = Reader.none() }
+    if a.split { if !same { a.fill_columns() } } else if a.has_both() != had_both {
+        if a.has_both() { a.show_beside() } else if a.pane is .List { a.leave_reader() }
     }
     // While a message is typed the timeline ends above it, so the question stays in sight.
     let covered = if a.form is .Some(f) && f.goal is .Reply { .. } { form_height(f, height) } else { 0 }
-    if a.reader.is_open() { a.reader.measure(a.look, a.story_width() - 2, std.u64.saturating_sub(a.body_rows(), STORY_HEAD + covered)) }
-    let page = std.num.max<u64>(a.list_rows(), 1)
+    let rows = std.u64.saturating_sub(a.body_rows(), STORY_HEAD)
+    if a.reader.is_open() { a.reader.measure(a.look, a.story_width() - 2, std.u64.saturating_sub(rows, covered)) }
+    for i in 0..a.columns.len() { if a.columns[i].is_open() { a.columns[i].measure(a.look, a.column_width(i) - 2, rows) } }
+    let page = a.body_rows()
     if !a.free_top {
         let at = a.row_at()
         if at < a.top { a.top = at }
@@ -34,16 +49,26 @@ pub fn App.body_rows(a: App) -> u64 {
     std.num.max<u64>(std.u64.saturating_sub(a.height, used), 1)
 }
 
-/// Rows for agents, below the names of the columns.
-pub fn App.list_rows(a: App) -> u64 { std.u64.saturating_sub(a.body_rows(), 1) }
+/// Whether the list and a timeline fit beside each other.
+pub fn App.has_both(a: App) -> bool { a.width >= BOTH }
 
-pub fn App.list_width(a: App) -> u64 { if a.is_wide() { std.num.clamp<u64>(a.width * 45 / 100, 56, 90) } else { a.width } }
+/// The list shows while the keys work on it, and beside the timeline when the person opened it to stay.
+pub fn App.shows_list(a: App) -> bool { !a.rows.is_empty() && (a.pane is .List || a.list_open && a.has_both()) }
 
-pub fn App.story_width(a: App) -> u64 { if a.is_wide() { a.width - a.list_width() - 1 } else { a.width } }
+pub fn App.list_width(a: App) -> u64 { if !a.shows_list() { 0 } else if a.has_both() { PANEL } else { a.width } }
+
+/// Where the timelines start: behind the list and the line beside it.
+pub fn App.body_left(a: App) -> u64 { if a.shows_list() && a.has_both() { PANEL + 1 } else { 0 } }
+
+/// Width of the timeline in focus.
+pub fn App.story_width(a: App) -> u64 { if a.is_split() { a.column_width(a.focus) } else { a.width - a.body_left() } }
+
+/// Where the timeline in focus starts.
+pub fn App.story_left(a: App) -> u64 { a.body_left() + if a.is_split() { a.focus * (a.column_width(0) + 1) } else { 0 } }
 
 pub fn App.draw(a: App, mut v: tui.View<Msg>) {
     let t = a.look.theme(v.color_depth())
-    if a.width < 40 || a.height < 10 {
+    if a.too_small {
         v.text("Make this window bigger", .{ wrap: true })
         return
     }
@@ -69,21 +94,37 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
 
 priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.accounts is .Some(list) { return a.draw_accounts(mut v, t, list) }
-    if !a.is_wide() {
-        return if a.pane is .Story && a.reader.is_open() { a.draw_story(mut v, t) } else { a.draw_list(mut v, t) }
-    }
+    if a.rows.is_empty() { return a.draw_empty(mut v, t) }
     v.row(width: .Fill, height: .Fill) { mut v =>
-        v.col(width: wide(a.list_width()), height: .Fill) { mut v => a.draw_list(mut v, t) }
-        v.divider(axis: .Vertical, foreground: t.border)
-        v.col(width: wide(a.story_width()), height: .Fill) { mut v => if a.reader.is_open() { a.draw_story(mut v, t) } }
+        if a.shows_list() {
+            v.col(width: wide(a.list_width()), height: .Fill) { mut v => a.draw_list(mut v, t) }
+            if !a.has_both() { return }
+            v.divider(axis: .Vertical, foreground: t.border)
+        }
+        if a.is_split() { a.draw_columns(mut v, t) } else {
+            v.col(width: wide(a.story_width()), height: .Fill) { mut v => if a.reader.is_open() { a.draw_story(mut v, t, a.reader, a.story_width(), a.focus) } }
+        }
+    }
+}
+
+/// Timelines side by side. A click on one brings it into focus.
+priv fn App.draw_columns(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    v.row(width: wide(a.width - a.body_left()), height: .Fill) { mut v =>
+        for i in 0..a.columns.len() {
+            if i > 0 { v.divider(axis: .Vertical, foreground: t.border) }
+            let width = a.column_width(i)
+            v.col(width: wide(width), height: .Fill) { mut v => a.draw_story(mut v, t, if i == a.focus { a.reader } else { a.columns[i] }, width, i) }
+            v.on_click(Msg.Click { on: .Column { at: i } })
+        }
     }
 }
 
 /// How many agents are in which state.
 priv fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    let (working, queued, failed): (u64, u64, u64) = (0, 0, 0)
+    let (asks, working, queued, failed): (u64, u64, u64, u64) = (0, 0, 0, 0)
     for x in a.agents {
         match x.state {
+            "needs_you" => asks += 1
             "working" => working += 1
             "queued" => queued += 1
             "failed" => failed += 1
@@ -91,8 +132,9 @@ priv fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
         }
     }
     let parts: Vec<Piece> = [Piece { text: " Vitals  ", ink: .Strong }]
+    if asks > 0 { parts.push(Piece { text: "${a.look.needs_you} $asks ${if asks == 1 { "asks" } else { "ask" }} you  ", ink: .Mark }) }
     if working > 0 { parts.push(Piece { text: "${a.look.working} $working working  ", ink: .Live }) }
-    if queued > 0 { parts.push(Piece { text: "${a.look.queued} $queued waiting for a free slot  ", ink: .Soft }) }
+    if queued > 0 { parts.push(Piece { text: "${a.look.queued} $queued waiting  ", ink: .Soft }) }
     if failed > 0 { parts.push(Piece { text: "${a.look.failed} $failed failed  ", ink: .Bad }) }
     let cut = a.cut_count()
     if cut > 0 { parts.push(Piece { text: "${a.look.cut_off} $cut cut off  ", ink: .Mark }) }
@@ -136,24 +178,24 @@ pub fn App.trouble(a: App) -> str {
 priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.confirm is .Some(c) {
         let text = match c {
-            .Stop { id } => "Stop ${a.name_of(id)}?"
+            .Stop { id } => {
+                let (busy, _) = a.helpers_of(id)
+                "Stop ${a.name_of(id)}${if busy > 0 { " and its helpers" } else { "" }}?"
+            }
             .Delete { id } => "Delete ${a.name_of(id)} and its history?"
             .DeleteAccount { id } => "Remove the account $id?"
             .Review { id } => "Start a second agent that reviews the changes of ${a.name_of(id)}?"
             .Check { command, project, .. } => if command.is_empty() { "Work in $project is no longer checked. Save that?" } else { "Save this command?" }
             .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
         }
-        return a.line(mut v, t, a.width, false, [Piece { text: pad(" $text  y yes, any other key no", a.width), ink: .Need }])
+        let choice = if a.hides_command() { "Make this window bigger to read all of it" } else { "y yes, any other key no" }
+        return a.line(mut v, t, a.width, false, [Piece { text: pad(" $text  $choice", a.width), ink: .Need }])
     }
     if !a.note.is_empty() {
         return a.line(mut v, t, a.width, false, [Piece { text: " ${ui.tokens.fit(a.note, a.width - 2, .Right)}", ink: if a.note_is_bad { .Bad } else { .Strong } }])
     }
     v.row(width: .Fill, height: .fixed(1), gap: 2, padding: .x(1)) { mut v =>
-        let left = a.width - 1
-        for h in a.hints() {
-            let needs = h.key.str_width() + h.label.str_width() + 3
-            if needs > left { break }
-            left -= needs
+        for h in a.hints_that_fit() {
             v.rich(width: .Hug, height: .fixed(1)) { mut v =>
                 v.span(h.key, a.look.pen(.Mark, t))
                 v.span(" ${h.label}", a.look.pen(.Soft, t))
@@ -163,11 +205,26 @@ priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     }
 }
 
+/// As many of the keys as the bottom line has room for. The one that shows all keys always stays.
+priv fn App.hints_that_fit(a: App) -> Vec<Hint> {
+    let out = a.hints()
+    loop {
+        let needs: u64 = 0
+        for h in out { needs += h.key.str_width() + h.label.str_width() + 3 }
+        if needs < a.width || out.len() < 2 { return out }
+        let last = out.len() - 1
+        let _ = try out.remove(if out[last].code == a.look.keys.help { last - 1 } else { last })
+    }
+}
+
 /// The keys that do something right now, most useful first.
 pub fn App.hints(a: App) -> Vec<Hint> {
     let k = a.look.keys
     let out: Vec<Hint> = []
-    if a.help { return [hint("any key", terminal.KEY_ESCAPE, "close")] }
+    if a.help {
+        let (_, seen, rows) = a.help_size()
+        return if rows > seen { [hint("↑↓", 0, "more"), hint("any other key", terminal.KEY_ESCAPE, "close")] } else { [hint("any key", terminal.KEY_ESCAPE, "close")] }
+    }
     if a.picker is .Some(p) {
         out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else { "open" }))
         out.push(hint("↑↓", 0, "choose"))
@@ -208,15 +265,18 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         return out
     }
     if reading { out.push(hint("Esc", terminal.KEY_ESCAPE, "back")) }
+    if reading && a.is_split() { out.push(hint("← →", 0, "other agent")) }
     if a.find(a.cursor) is .Some(i) {
         if reading { if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) } } else { out.push(hint("Enter", terminal.KEY_ENTER, "open")) }
         if a.agents[i].cut_off { out.push(letter(k.go_on, "go on")) }
         out.push(letter(k.reply, if a.agents[i].state == "needs_you" { "answer" } else { "message" }))
-        if a.agents[i].is_busy() { out.push(letter(k.stop, "stop")) } else { out.push(letter(k.delete, "delete")) }
+        out.push(if a.can_stop(a.cursor) { letter(k.stop, "stop") } else { letter(k.delete, "delete") })
     }
     if reading && a.reader.change() is .Some(_) { out.push(letter(k.undo, "undo")) }
     if reading { out.push(letter(k.search, "search")) } else { out.push(letter(k.new, "new agent")) }
+    if !a.rows.is_empty() { out.push(letter(k.list, if a.shows_list() { "close list" } else { "list" })) }
     out.push(letter(k.find, "find"))
+    if a.is_wide() && a.agents.len() > 1 { out.push(letter(k.split, if a.split { "one agent" } else { "side by side" })) }
     out.push(letter(k.help, "all keys"))
     out.push(letter(k.quit, "quit"))
     out

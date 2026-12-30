@@ -1,5 +1,6 @@
-/// Messages that were typed and not sent. They are kept in `drafts.json` in the Vitals home, so closing the app or a
-/// crash does not lose them. Only messages come here, never a key typed for an account.
+/// What the app keeps between starts, in the Vitals home. `drafts.json` has messages that were typed and not sent, so
+/// closing the app or a crash does not lose them. Only messages come here, never a key typed for an account. `view.json`
+/// has how the person left the app.
 namespace vitals.tui
 
 /// Longest time a typed word is only in memory.
@@ -23,16 +24,37 @@ pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
     let all = load_drafts(home)
     for id in a.unsaved.items_view() { if a.drafts.get_cloned(id) is .Some(text) { all.insert(id.clone(), text) } else { let _ = all.remove(id) } }
     try {
-        let file = std.sys.AtomicFile.create("$home/drafts.json", 384)? // 0600: only the owner
-        match try file.write_all(std.bytes.of_str(std.json.encode(all))) {
-            .Ok(_) => std.sys.AtomicFile.commit_durable(move file, .Ordered)?
-            .Err(e) => {
-                std.sys.AtomicFile.abort(move file)
-                fail e
-            }
-        }
+        write_own("$home/drafts.json", std.json.encode(all))?
         a.unsaved.clear()
     } catch {
         std.sys.IoError { kind, .. } => a.say("Unsent messages cannot be saved ($kind)", true)
     }
+}
+
+/// Writes a file only the owner can read. It is either all there or as it was.
+priv fn write_own(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 384)? // 0600
+    match try file.write_all(std.bytes.of_str(text)) {
+        .Ok(_) => std.sys.AtomicFile.commit_durable(move file, .Ordered)?
+        .Err(e) => {
+            std.sys.AtomicFile.abort(move file)
+            fail e
+        }
+    }
+}
+
+/// How the person left the app: the agent they read last, and whether they keep the list open.
+@derive(std.Json, std.Eq)
+pub struct LastView { pub agent: str = "", pub list: bool = false }
+
+pub fn load_view(home: str) -> LastView needs { std.sys.Fs } {
+    std.json.decode<LastView>(std.sys.Fs.read_text("$home/view.json") ?? "{}") ?? LastView {}
+}
+
+/// Writes it when it changed. A failure costs one key press at the next start, so it is not worth a message.
+pub fn App.save_view(mut a: App, home: str) needs { std.sys.Fs } {
+    let now = LastView { agent: if a.read.is_empty() { a.view_saved.agent.clone() } else { a.read.clone() }, list: a.list_open }
+    if now == a.view_saved { return }
+    let _ = try write_own("$home/view.json", std.json.encode(now))
+    a.view_saved = now
 }

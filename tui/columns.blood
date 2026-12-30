@@ -1,0 +1,226 @@
+/// Which timelines are open: one, or several side by side. Opens them, keeps them loaded and lets them go. The one the
+/// keys work on is always `App.reader`. How they look is in panes.blood.
+namespace vitals.tui
+
+/// Cells for each timeline. Two and the line between them fit from `WIDE` on. With the list open they share what is left,
+/// which is still enough to read, so opening it does not take one away.
+const COLUMN: u64 = 59
+
+/// Whether timelines are side by side right now. A window that became too small shows only the one in focus.
+pub fn App.is_split(a: App) -> bool { a.columns.len() > 1 }
+
+/// Where the timeline of agent `id` is, when it is open.
+priv fn App.column_of(a: App, id: str) -> Option<u64> {
+    if a.reader.story.id == id { return .Some(a.focus) }
+    for i in 0..a.columns.len() { if a.columns[i].story.id == id { return .Some(i) } }
+    .None
+}
+
+/// Makes `reader` the timeline in column `i`. Only the place of the one in focus is empty in `columns`.
+pub fn App.turn_to(mut a: App, i: u64) {
+    if i >= a.columns.len() || i == a.focus { return }
+    std.mem.swap(mut a.columns[a.focus], mut a.reader)
+    a.focus = i
+    std.mem.swap(mut a.columns[i], mut a.reader)
+}
+
+/// Does `what` for each open timeline, with that one as `reader`.
+fn App.in_each(mut a: App, what: (mut App) -> ()) {
+    let back = a.focus
+    for i in 0..std.num.max<u64>(a.columns.len(), 1) {
+        a.turn_to(i)
+        if a.reader.is_open() { what(mut a) }
+    }
+    a.turn_to(back)
+}
+
+/// Several agents side by side, or only the one in focus again.
+pub fn App.toggle_split(mut a: App) {
+    if a.split { return a.end_split() }
+    if !a.is_wide() { return a.say("Side by side needs a window $WIDE wide. This one is ${a.width}", false) }
+    if a.agents.len() < 2 { return a.say("Side by side needs a second agent", false) }
+    a.start_reading()
+    a.split = true
+    a.columns = [Reader.none()]
+    a.fill_columns()
+}
+
+pub fn App.end_split(mut a: App) {
+    for r in a.columns { keep_place(mut a.places, r) }
+    a.split = false
+    a.columns.clear()
+    a.focus = 0
+}
+
+/// Goes to the column beside the one in focus, going round at the ends.
+pub fn App.step_column(mut a: App, right: bool) {
+    let n = a.columns.len()
+    a.go(a.id_in((a.focus + if right { 1 } else { n - 1 }) % n))
+}
+
+/// The agent in column `i`.
+pub fn App.id_in(a: App, i: u64) -> str { if i == a.focus { a.reader.story.id.clone() } else { a.columns[i].story.id.clone() } }
+
+/// Cells for column `i`, without the line beside it. The last one also gets what is left over.
+pub fn App.column_width(a: App, i: u64) -> u64 {
+    let n = a.columns.len()
+    let room = a.width - a.body_left()
+    let each = (room + 1) / n - 1
+    if i + 1 == n { room - (each + 1) * (n - 1) } else { each }
+}
+
+/// As many columns as fit, each with another agent. Those that are there stay, so nothing moves away under the
+/// person's eyes. Free ones get an agent that needs the person or works, before one that is finished.
+pub fn App.fill_columns(mut a: App) {
+    if !a.split { return }
+    let fit: u64 = if a.is_wide() { (a.width + 1) / (COLUMN + 1) } else { 1 }
+    std.mem.swap(mut a.columns[a.focus], mut a.reader)
+    let focused = a.columns[a.focus].story.id.clone()
+    let old = std.mem.take(mut a.columns)
+    for r in move old { if a.find(r.story.id) is .Some(_) { a.columns.push(move r) } }
+    while a.columns.len() > fit {
+        let last = a.columns.len() - 1
+        if a.columns[last].story.id == focused { last -= 1 }
+        keep_place(mut a.places, a.columns[last])
+        let _ = try a.columns.remove(last)
+    }
+    for busy in [true, false] {
+        for at in [r.at for r in a.rows] {
+            let x = a.agents[at]
+            if a.columns.len() >= fit || busy != (x.is_busy() || x.state is "needs_you" | "failed") { continue }
+            let id = x.id.clone()
+            if a.column_of(id) is .None { a.columns.push(a.reader_for(id)) }
+        }
+    }
+    if a.columns.is_empty() {
+        a.end_split()
+        a.pane = .List
+        return
+    }
+    let to = std.num.min<u64>(a.focus, a.columns.len() - 1)
+    for i in 0..a.columns.len() { if a.columns[i].story.id == focused { to = i } }
+    a.focus = to
+    std.mem.swap(mut a.columns[to], mut a.reader)
+    a.cursor = a.reader.story.id.clone()
+}
+
+// Opening and loading
+
+/// The agent under the cursor is always open, unless the list takes the whole window.
+pub fn App.show_beside(mut a: App) { if (a.pane is .Story || a.has_both()) && !a.cursor.is_empty() { a.open_agent() } }
+
+/// Opens the list and puts the keys there, or closes it and goes on with the agent.
+pub fn App.toggle_list(mut a: App) {
+    a.list_open = !a.shows_list()
+    if a.list_open { a.go_to_list() } else { a.start_reading() }
+}
+
+/// Puts the keys on the list. It closes again with Enter, unless the person opened it to stay.
+pub fn App.go_to_list(mut a: App) {
+    a.pane = .List
+    // Where the list hides the timeline, its memory is given back.
+    if !a.has_both() { a.leave_reader() }
+}
+
+/// Opens the agent under the cursor: in the column that has it, else in place of the timeline in focus.
+pub fn App.open_agent(mut a: App) {
+    if a.column_of(a.cursor) is .Some(i) { return a.turn_to(i) }
+    if a.find(a.cursor) is .None { return }
+    a.leave_reader()
+    let r = a.reader_for(a.cursor.clone())
+    a.reader = move r
+}
+
+/// Agent `id` where the person left it, else at its newest events.
+priv fn App.reader_for(mut a: App, id: str) -> Reader {
+    let last: u64 = if a.find(id) is .Some(i) { a.agents[i].last_seq } else { 0 }
+    let r = if a.places.remove(id) is .Some(p) { Reader.around(id, p.seq, last, p) } else { Reader.open(id, last) }
+    r.ask(mut a.calls)
+    r
+}
+
+/// Closes the open timeline and remembers the place. Its events are let go.
+pub fn App.leave_reader(mut a: App) {
+    keep_place(mut a.places, a.reader)
+    a.reader = Reader.none()
+}
+
+priv fn keep_place(mut places: Map<str, Place>, r: Reader) {
+    if r.is_open() && r.here() is .Some(p) { places.insert(r.story.id.clone(), p) }
+}
+
+/// Jumps to agent `id`, in the list and in the open timeline.
+pub fn App.go(mut a: App, id: str) {
+    if a.find(id) is .None { return }
+    if id != a.cursor { a.before = a.cursor.clone() }
+    a.cursor = id.clone()
+    a.read = id.clone()
+    a.free_top = false
+    a.show_beside()
+}
+
+/// Starts reading the agent under the cursor.
+pub fn App.start_reading(mut a: App) {
+    if a.cursor.is_empty() { return }
+    if !a.read.is_empty() && a.read != a.cursor { a.before = a.read.clone() }
+    a.read = a.cursor.clone()
+    a.open_agent()
+    a.pane = .Story
+}
+
+pub fn App.load(mut a: App) { a.reader.ask(mut a.calls) }
+
+/// The number of the open agent's last event.
+pub fn App.last_event(a: App) -> u64 { if a.find(a.reader.story.id) is .Some(i) { a.agents[i].last_seq } else { a.reader.story.last } }
+
+/// Adds a live event to the timeline that shows its agent. Returns whether it shows.
+fn App.follow(mut a: App, data: str) -> bool {
+    // Every agent's events pass here. Only those of open ones are worth reading.
+    let known = a.reader.is_open() && data.contains("\"${a.reader.story.id}\"")
+    for r in a.columns { if r.is_open() && data.contains("\"${r.story.id}\"") { known = true } }
+    if !known { return false }
+    let e = std.json.decode<vitals.core.Event>(data) ?? return false
+    let i = a.column_of(e.agent) ?? return false
+    let back = a.focus
+    a.turn_to(i)
+    let taken = a.reader.story.take(e)
+    if taken is .Added && a.reader.is_heavy() { a.reader = Reader.open(e.agent, a.reader.story.last) }
+    if taken is .Missing || !a.reader.story.loaded { a.load() }
+    a.turn_to(back)
+    taken is .Added
+}
+
+/// Events that were asked for have come.
+fn App.loaded(mut a: App, call: Call, id: str, text: str) {
+    let i = a.column_of(id) ?? return
+    let back = a.focus
+    a.turn_to(i)
+    a.take_events(call, id, text)
+    a.turn_to(back)
+}
+
+priv fn App.take_events(mut a: App, call: Call, id: str, text: str) {
+    if a.reader.waiting != .Some(call.clone()) { return }
+    a.reader.waiting = .None
+    let events = std.json.decode<Vec<vitals.core.Event>>(text) ?? return a.say("The history of this agent cannot be read", true)
+    let again = a.reader.behind
+    if !a.reader.story.fill(events) {
+        // Too much was missed to join up: begin at the newest events again.
+        let last: u64 = if events.get_view(events.len() - 1) is .Some(e) { e.seq } else { 0 }
+        a.reader = Reader.open(id, last)
+        again = true
+    }
+    if again { a.load() }
+    a.hunt_on()
+}
+
+/// Events that were asked for did not come. Returns whether a timeline still waited for them.
+fn App.not_loaded(mut a: App, call: Call, id: str) -> bool {
+    let i = a.column_of(id) ?? return false
+    let back = a.focus
+    a.turn_to(i)
+    let waited = a.reader.waiting == .Some(call.clone())
+    if waited { a.reader.waiting = .None }
+    a.turn_to(back)
+    waited
+}

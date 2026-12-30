@@ -1,6 +1,6 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import fcntl, json, os, pty, re, select, signal, socket, struct, subprocess, tempfile, termios, time, unittest, urllib.request, warnings
+import ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings
 
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
@@ -14,17 +14,32 @@ MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": 
 
 
 def squeeze(text):
-    """Without control sequences and blanks, because the app jumps over blanks instead of printing them."""
+    """Without control sequences and blanks, because the app jumps over blanks instead of printing them. Without upright
+    lines too, so a text that goes on in the next line of a box is still one text."""
     text = re.sub(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[P_^][^\x1b]*\x1b\\|\x1b\[[0-9;:?<>=]*[ -/]*[@-~]|\x1b.", "", text)
-    return re.sub(r"\s", "", text)
+    return re.sub(r"[\s│]", "", text)
+
+
+class Sigaction(ctypes.Structure):  # as on a Mac
+    _fields_ = [("handler", ctypes.c_void_p), ("mask", ctypes.c_uint32), ("flags", ctypes.c_int)]
+
+
+def as_if_caught(caught):
+    """Leaves the signals the way a parent leaves them that caught them, or that never did. The next program keeps the flag."""
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None)
+        handler = ctypes.cast(libc.abs, ctypes.c_void_p).value  # never called: exec puts the default back
+        for s in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGTSTP, signal.SIGCONT, signal.SIGWINCH):
+            libc.sigaction(s, ctypes.byref(Sigaction(handler if caught else None, 0, 0x42 if caught else 0)), None)
 
 
 class App:
-    def __init__(self, home, width=80, height=24, env=None):
+    def __init__(self, home, width=80, height=24, env=None, caught=False):
         self.size, self.out = (height, width), ""
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
+            as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", "--port", str(PORT)],
                       {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
@@ -186,7 +201,9 @@ class Tui(unittest.TestCase):
         self.assertEqual(shown.count("stepafterthecrash"), 1)
 
     def project(self):
-        repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-"))
+        # Longer than one line of the window, as on some build machines.
+        repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-")) + "/a-folder-with-quite-a-long-name-as-people-have-them"
+        os.mkdir(repo)
         with open(f"{repo}/work.txt", "w") as f:
             f.write("mine\n")
         for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "one"]):
@@ -212,6 +229,7 @@ class Tui(unittest.TestCase):
         self.assertIn(squeeze("edits you made yourself"), shown)
         self.assertIn(squeeze("new half.txt"), shown)
         self.assertTrue(os.path.exists(f"{repo}/half.txt"))
+        app.read(0.6)  # the warning takes no answer in its first half second
         app.keys("y")
         self.see(app, "Undone")
         self.see(app, f"{self.home}/data/undone")
@@ -307,9 +325,9 @@ class Tui(unittest.TestCase):
             "kill": lambda a: os.kill(a.pid, signal.SIGTERM), "closed window": lambda a: os.kill(a.pid, signal.SIGHUP),
             "crash": lambda a: os.kill(a.pid, signal.SIGSEGV), "trap": lambda a: os.kill(a.pid, signal.SIGABRT),
         }
-        for name, leave in ways.items():
-            with self.subTest(name):
-                app = self.open()
+        for (name, leave), caught in itertools.product(ways.items(), (False, True)):
+            with self.subTest(name, parent_caught_signals=caught):
+                app = self.open(caught=caught)
                 self.see(app, "Vitals")
                 leave(app)
                 app.end()
@@ -317,6 +335,38 @@ class Tui(unittest.TestCase):
                 for mode, off in MODES.items():
                     found = re.findall(rf"\x1b\[\?(?:\d+;)*{mode}(?:;\d+)*([hl])", app.out)
                     self.assertEqual(found[-1:], [off], f"mode {mode}")
+
+    def test_side_by_side(self):
+        app = self.open(width=120)
+        self.see(app, "No agents yet")
+        slow = "slow " * 30
+        ids = {n: self.new(n, f"step {n.lower()} {slow}") for n in ("Painter", "Baker")}
+        self.see(app, "2 working")
+        app.keys("v")
+        shown = self.see(app, "one agent")
+        for word in ("step painter", "step baker"):
+            self.assertIn(squeeze(word), shown)
+        self.call("POST", f"/api/agents/{ids['Painter']}/need", {"text": "Which mauve?"})
+        self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
+        shown = self.see(app, "Which bread?")
+        self.assertIn(squeeze("Which mauve?"), shown)
+        app.keys("[" if "▌?AsksyouBaker" in shown else "]")  # whichever was in focus, now the other one
+        first = "Baker" if "▌?AsksyouBaker" in shown else "Painter"
+        other = "Painter" if first == "Baker" else "Baker"
+        self.see(app, f"▌? Asks you {other}")
+        app.keys("\x1b[D")
+        self.see(app, f"▌? Asks you {first}")
+        app.keys("s", "y")
+        end = time.time() + 5
+        while self.agent(ids[first])["state"] == "working" and time.time() < end:
+            app.read(0.05)
+        self.assertEqual(self.agent(ids[first])["state"], "stopped")
+        self.assertNotEqual(self.agent(ids[other])["state"], "stopped")
+        app.size = (24, 80)
+        shown = self.see(app, first)
+        self.assertNotIn(other.lower(), shown)
+        app.size = (24, 120)
+        self.see(app, f"step {other.lower()}")
 
     def test_agent_text_cannot_steer_the_terminal(self):
         app = self.open()
