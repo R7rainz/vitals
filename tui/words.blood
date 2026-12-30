@@ -21,6 +21,22 @@ pub fn clean(text: str, lines: bool) -> str {
     std.bytes.Bytes.into_str_lossy(move out)
 }
 
+/// `text` with everything in it to be seen, also what would move the cursor or hide. For what a yes acts on.
+pub fn bare(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let one = std.text.from_scalar(c)
+        if c == '\n' || c != '\t' && !terminal.has_term_hazard(one) { out.push(one) } else { out.push(if c == '\t' { "\\t" } else { "\\u{${hex(c)}}" }) }
+    }
+    out
+}
+
+priv fn hex(c: u32) -> str {
+    let digits = "0123456789abcdef"
+    let at = (c % 16).to_u64()
+    "${if c < 16 { "" } else { hex(c / 16) }}${digits[at..at + 1]}"
+}
+
 /// `8s`, `4m 12s`, `2h 5m`, `3d 4h`
 pub fn span(ms: u64) -> str {
     let s = ms / 1000

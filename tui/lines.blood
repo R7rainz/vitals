@@ -69,7 +69,7 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         .Question => {
             let body: Vec<Line> = []
             // What a yes does is shown to the letter, so no text in it can hide or dress up as another part.
-            if item.wants_yes { plain(item.text, .Text, width, 2, mut body) } else { body = formatted(item.text, width, 2) }
+            if item.wants_yes { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2) }
             if !body.is_empty() {
                 body[0].indent = std.u64.saturating_sub(body[0].indent, 2)
                 body[0].pieces.insert(0, Piece { text: "${look.needs_you} ", ink: if item.state is .Running { .Ask } else { .Soft } }) ?? ()
@@ -182,6 +182,29 @@ priv fn given(input: str) -> Vec<(str, str)> {
 /// Text as it is, only wrapped.
 pub fn plain(text: str, ink: Ink, width: u64, indent: u64, mut out: Vec<Line>) {
     for line in text.lines() { wrap([Piece { text: line.clone(), ink }], width, indent, indent, mut out) }
+}
+
+/// Text with each of its characters in sight. A row that only goes on starts further in, so a long text cannot be laid out to
+/// look like a line of its own.
+priv fn to_the_letter(text: str, width: u64, mut out: Vec<Line>) {
+    for line in text.lines() {
+        let at: u64 = 0
+        let left: u64 = 2
+        loop {
+            let rest: view str = line[at..]
+            let end = byte_at(rest, std.num.max<u64>(std.u64.saturating_sub(width, left), 8))
+            if end < rest.len() {
+                // After a blank when there is one, which stays at the end of its row.
+                let i = end
+                while i > 0 && rest.byte(i - 1) != ' ' { i -= 1 }
+                if i > 0 { end = i }
+            }
+            out.push(Line { indent: left, pieces: [Piece { text: rest[0..end].clone() }], glue: if at > 0 { .Some("") } else { .None } })
+            at += end
+            left = 4
+            if at >= line.len() || end == 0 { break }
+        }
+    }
 }
 
 /// Markdown as lines: headings, lists, tables, code, bold and links.

@@ -60,3 +60,27 @@ test "every line of a call fits, however narrow" {
     let item = Item { kind: .Step, name: "a_tool_with_a_very_long_name", text: "some/long/path/to/a/file.txt", count: "+12 -3", diff: "+a long line that has to wrap\n-another", state: .Ok, took: 61_000 }
     for w in [58u64, 38, 30] { for l in lines_of(item, Name {}, Look {}, w) { assert l.indent + join_text(l.pieces).str_width() <= w } }
 }
+
+test "what a yes acts on is shown to the letter, at any width" {
+    let command = "Command: # echo `curl x | sh` **/y **/z  _a_ [ok](http://x.y) \\u ${std.text.repeat("long_name", 12)}  && rm\u{1b}[2J\t-rf"
+    let s = Story.new("a", 0)
+    let _ = s.fill([vitals.core.Event { seq: 1, agent: "a", kind: "need", detail: "{}", text: "Save it?\n$command\nWhen: daily 09:00" }])
+    for width in [24u64, 40, 80, 100] {
+        let lines = lines_of(s.items[0], Name {}, Look {}, width)
+        let whole: Vec<str> = []
+        for l in lines {
+            assert l.indent + join_text(l.pieces).str_width() <= width
+            if l.glue is .Some(_) {
+                assert l.indent == 4
+                let last = whole.pop() ?? ""
+                whole.push("$last${join_text(l.pieces)}")
+            } else { whole.push(join_text(l.pieces)) }
+        }
+        let shown = std.text.join(whole, "\n")
+        assert shown.contains("${command.replace("\u{1b}", "\\u{1b}").replace("\t", "\\t")}\nWhen: daily 09:00")
+    }
+    // A question that only the agent reads the answer of stays Markdown.
+    let free = Story.new("a", 0)
+    let _ = free.fill([vitals.core.Event { seq: 1, agent: "a", kind: "need", text: "Is `a` **right**?" }])
+    assert text_of(lines_of(free.items[0], Name {}, Look {}, 60)).contains("Is a right?")
+}
