@@ -600,6 +600,41 @@ if os.fork() == 0:
         with open(f"{self.home}/{name}", "w"):
             pass
 
+    def test_the_helpers_of_a_chat_show_inside_it(self):
+        app = self.open(width=142, height=43)
+        self.see(app, "No agents yet")
+        lead = self.new("Lead", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Lead")
+        ids = {name: self.helper(lead, name) for name in ("Baker", "Miller")}
+        self.see(app, "Tab helpers")
+        # The one that asks comes into the light, and the keys stay with the chat.
+        self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
+        shown = self.see(app, "Which bread?")
+        self.assertIn(squeeze("Baker  Asks you"), shown)
+        self.assertIn("Testanswer", shown)  # the chat is still there
+        app.keys("\t")
+        self.see(app, "Baker  Your answer")
+        app.keys("Rye", ENTER)
+        # The arrow goes to the next one, and what is typed there is for that one.
+        app.keys(DOWN)
+        self.see(app, "› ● Miller")
+        app.keys("More flour", ENTER)
+        app.keys("\t")
+        self.see(app, "Tab helpers")
+        app.size = (24, 80)  # no room beside the chat, so the rows stand above the message line
+        shown = self.see(app, "● Miller")
+        self.assertIn("Testanswer", shown)
+        app.size = (43, 142)
+        self.finish("Baker")
+        self.finish("Miller")
+        self.until(lambda: self.said(ids["Baker"])[-1] == "Rye" and self.said(ids["Miller"])[-1] == "More flour", 20)
+        self.assertEqual(len(self.said(lead)), 1)
+        # All are done: the team goes by itself, and one row with what they came to stays.
+        self.see(app, "✓ Baker", 20)
+        app.keys("\t")
+        self.see(app, "Enter open")
+
     def test_helpers_get_panes_beside_their_lead(self):
         self.fake_panes("rex", "REX_BLOCK")
         with open(f"{self.home}/data/vitals.lua", "w") as f:
