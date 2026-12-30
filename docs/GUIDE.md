@@ -2,7 +2,7 @@
 
 Talk to coding agents in your terminal, see what each one does, and let them work in teams or by themselves.
 
-Vitals is early. What works today is in [STATUS.md](STATUS.md), and how it is built in [ARCHITECTURE.md](ARCHITECTURE.md).
+Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITECTURE.md).
 
 **Use it**
 
@@ -217,7 +217,7 @@ something is always on top. The arrows choose one, Enter opens it.
     Reads the date format                         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▄█
 
  ✓  Free shipping from 5                                              ▄  ▆   shop            1h ago
-    Finished Its check passed                     ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▆▄█▄▆█
+    Finished                                      ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▆▄█▄▆█
 ```
 
 ### Go from one to another
@@ -526,9 +526,9 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | Key | What it does | Name |
 |---|---|---|
 | `i` | Write in the message box | `write` |
-| `r` | The same | `reply` |
+| `r` | The same as `i` | `reply` |
 | `space` | Every key that works right now | `menu` |
-| `?` | The same | `help` |
+| `?` | The same as `space` | `help` |
 | `n` | Start a new agent | `new` |
 | `a` | Answer the agent that asks | `answer` |
 | `s` | Stop the agent | `stop` |
