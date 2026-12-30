@@ -1,0 +1,13 @@
+namespace vitals.daemon
+
+test "a job for a busy agent waits, and the commands of automations have a line of their own" {
+    provide { Queue.Live } {
+        assert Queue.submit(Job { agent: "h", prompt: "one", from: "you" })
+        assert !Queue.submit(Job { agent: "h", prompt: "two", from: "you" })
+        assert Queue.submit(Job { agent: "${AUTOMATION}m1", prompt: "", from: "" })
+        assert Queue.take() is .Some(j) && j.prompt == "one"
+        assert Queue.take_command() is .Some(j) && j.agent == "${AUTOMATION}m1"
+        assert Queue.finish("h") is .Some(j) && j.prompt == "two"
+        assert Queue.finish("h") is .None && !Queue.is_busy("h")
+    }
+}
