@@ -47,6 +47,14 @@ Your messages have a ground of their own, so you can tell them from the agent's 
 right edge, one for each of your messages. Point at one to read the message and the start of its answer, click it to go there.
 Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them.
 
+To copy, drag over the text with the mouse and let go. You get the text itself, without line breaks that only came from the width
+of the window. Two clicks take a word, three a paragraph. Point at a block of code and click `copy` to get just that. Without a mouse:
+`/copy` takes the last answer, `/copy code` its last block of code, `/copy chat` the whole chat. To select as your terminal does it, hold
+Option while you drag (Shift on Linux).
+
+A long text you paste shows as `[pasted 312 lines]` and is sent whole. Press Backspace to take it out, or move onto it and press Enter to
+see all of it.
+
 When the agent needs you, it asks in the chat, and a Mac notification tells you. Where a yes does something at once, such as
 saving an automation, the question shows all of it. Answer `yes`, or press Esc and then `y`. Click the notification to open that chat.
 
@@ -65,6 +73,7 @@ Type `/` in an empty box. The list shrinks while you type, Tab completes, Enter 
 | `/name Invoice bug` | Another name for this chat |
 | `/timeline` | Your messages, to read again or go back to |
 | `/team`, `/plan`, `/automate`, `/remind` | See below |
+| `/copy` | Copies the last answer. `/copy code` and `/copy chat` too |
 | `/review`, `/check`, `/undo` | See [Check, review, undo](#check-review-undo) |
 | `/account` | Your accounts |
 | `/settings` | Every setting, to read and to change |

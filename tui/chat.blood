@@ -12,6 +12,8 @@ pub struct Outgoing { pub id: str, pub text: str, pub question: u64 = 0, pub sen
 
 pub struct Box {
     pub input: tui.TextInputState = tui.TextInputState.multiline()
+    /// Long texts that stand in it as one word.
+    pub pastes: Vec<str> = []
     /// Whose message it holds. Another agent's is loaded when the person goes there.
     pub of: Option<str> = .None
     /// How many of the person's own messages up from the newest one is shown, and what was typed before that.
@@ -31,7 +33,7 @@ pub fn App.has_box(a: App) -> bool { a.accounts is .None && (a.fresh || a.reader
 pub fn App.load_box(mut a: App) {
     if a.box.of == .Some(a.cursor.clone()) { return }
     a.box = Box { of: .Some(a.cursor.clone()) }
-    a.box.input.set_text(a.unsent(a.cursor))
+    a.box.fill(a.unsent(a.cursor))
 }
 
 /// What was typed for agent `id` and is not on its way.
@@ -45,13 +47,13 @@ priv fn App.unsent(a: App, id: str) -> str {
 fn App.keep_box(mut a: App) {
     let id = a.box.of ?? return
     let parts = [o.text.clone() for o in a.outbox if o.id == id]
-    let now = a.box.input.text()
+    let now = a.box.text()
     if !now.is_empty() { parts.push(now) }
     a.set_draft(id, std.text.join(parts, "\n"))
 }
 
 fn App.put_in_box(mut a: App, text: str) {
-    a.box.input.set_text(text.clone())
+    a.box.fill(text)
     a.keep_box()
 }
 
@@ -105,7 +107,11 @@ fn App.box_key(mut a: App, code: u32, mods: u8) {
         .Enter => if plain {
             let text = a.box.input.text()
             // Works in every terminal, also in those that send the same for Enter and Shift+Enter.
-            if text.ends_with("\\") && a.box.input.caret() == text.len() { return a.put_in_box("${text[0..text.len() - 1]}\n") }
+            if text.ends_with("\\") && a.box.input.caret() == text.len() {
+                let _ = a.box.input.replace_range(text.len() - 1, text.len(), "\n")
+                return a.keep_box()
+            }
+            if a.box.unfold() { return a.keep_box() }
             return a.send()
         }
         .Up => if code == terminal.KEY_UP && plain && a.caret_row().0 == 0 { return a.recall(true) }
@@ -121,7 +127,8 @@ fn App.box_key(mut a: App, code: u32, mods: u8) {
 
 /// `(row of the caret, whether that is the last one)`
 priv fn App.caret_row(a: App) -> (u64, bool) {
-    let (lines, row, _) = laid_out(a.box.input.text(), a.box.input.caret(), a.text_width())
+    let (text, caret) = a.box.shown()
+    let (lines, row, _) = laid_out(text, caret, a.text_width())
     (row, row + 1 >= lines.len())
 }
 
@@ -130,14 +137,15 @@ priv fn App.recall(mut a: App, up: bool) {
     let mine = [i.text.clone() for i in a.reader.story.items if i.kind is .Asked && i.why is "" | "you"]
     let to = if up { a.box.back + 1 } else { a.box.back - 1 }
     if to > mine.len() { return }
-    if a.box.back == 0 { a.box.typed = a.box.input.text() }
+    if a.box.back == 0 { a.box.typed = a.box.text() }
     a.box.back = to
     a.put_in_box(if to == 0 { a.box.typed.clone() } else { mine[mine.len() - to].clone() })
 }
 
 fn App.send(mut a: App) {
-    if a.obey(a.box.input.text()) { return }
-    let text = a.box.input.text().trim()
+    let text = a.box.text()
+    if a.obey(text) { return }
+    text = text.trim()
     if text.is_empty() { return }
     // The first message makes the agent. A second one before that would make another.
     if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
@@ -210,7 +218,7 @@ fn App.message_done(mut a: App, call: Call, taken: bool) -> bool {
     if at == a.outbox.len() { return false }
     let here = a.box.of == .Some(id.clone())
     // Before it leaves the outbox, because the draft still has it.
-    let now = if here { a.box.input.text() } else { a.unsent(id) }
+    let now = if here { a.box.text() } else { a.unsent(id) }
     let _ = try a.outbox.remove(at)
     let next = if taken { now } else if now.is_empty() { text } else { "$text\n$now" }
     if !here { a.set_draft(id, next) } else if taken { a.keep_box() } else { a.put_in_box(next) }

@@ -65,13 +65,15 @@ pub enum Msg {
     Refused { call: Call, why: str }
     /// The daemon wants a yes from the person first.
     Unsure { call: Call, why: str }
+    /// A moment later, asked for while the mouse rests behind the edge.
+    Beat
     /// A click on something.
     Click { on: Target }
 }
 
 /// What can be clicked.
 @derive(Copy, std.Eq, std.Show)
-pub enum Target { Agent { row: u64 }, Item { column: u64, at: u64 }, Column { at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Model, Effort, Dot { at: u64 }, Offer { at: u64 }, Key { code: u32 } }
+pub enum Target { Agent { row: u64 }, Item { column: u64, at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Model, Effort, Dot { at: u64 }, Offer { at: u64 }, Key { code: u32 } }
 
 @derive(std.Json)
 struct Ask {
@@ -146,13 +148,13 @@ pub fn hand_over(news: std.sync.Channel<Signal>, move inbox: std.sync.Sink<Msg>,
 }
 
 /// Makes the calls the app asks for, one after the other.
-pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
+pub fn make_calls(at: vitals.tools.Caller, to: Clipboard, calls: std.sync.Channel<Call>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
     needs { http.Client, terminal.TermWakeSys, std.sys.Random, std.sys.Fs, std.sys.Process }
 {
     defer std.sync.Sink.release(move inbox)
     loop {
         let call = calls.recv() ?? return
-        let msg = try { Msg.Answer { call: call.clone(), text: make(at, call)? } } catch {
+        let msg = try { Msg.Answer { call: call.clone(), text: make(at, to, call)? } } catch {
             vitals.tools.DaemonError { message, status } => {
                 if status == ASKS { Msg.Unsure { call: call.clone(), why: clean(with_file_words(message), true) } } else { Msg.Refused { call: call.clone(), why: clean(message, false) } }
             }
@@ -162,10 +164,10 @@ pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move i
     }
 }
 
-priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Process } fails { vitals.tools.DaemonError } {
+priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Process } fails { vitals.tools.DaemonError } {
     match call {
         .Start => start_daemon(at)?
-        .Copy { text } => copy(text)?
+        .Copy { text } => copy(to, text)
         .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
         .Part { id, before, limit } => vitals.tools.get(at, "/api/agents/$id/events?before=$before&limit=$limit")?
         .Search { words } => {
@@ -198,24 +200,47 @@ priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, st
     }
 }
 
-/// Starts a daemon in a session of its own, so it and its agents keep running when the app or the terminal closes.
-priv fn copy(text: str) -> str needs { std.sys.Process } fails { vitals.tools.DaemonError } {
-    // shortcut: a Mac only, use the terminal's own clipboard sequence when Vitals runs elsewhere
+/// What this computer has for a clipboard. Read once at the start, because the task that makes the calls cannot.
+pub struct Clipboard { pub remote: bool, pub wayland: bool, pub x11: bool }
+
+pub fn Clipboard.here() -> Clipboard needs { std.sys.Env } {
+    Clipboard { remote: std.sys.Env.var("SSH_TTY") is .Some(_), wayland: std.sys.Env.var("WAYLAND_DISPLAY") is .Some(_), x11: std.sys.Env.var("DISPLAY") is .Some(_) }
+}
+
+/// Puts `text` on the clipboard of this computer. Answers with a word when only the terminal can do it: over ssh, where
+/// this computer is not the one with the keyboard, or when it has no tool for it.
+priv fn copy(to: Clipboard, text: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    if to.remote { return "terminal" }
+    let tools: Vec<Vec<str>> = []
+    // Without it letters outside English are garbled where no language is set.
+    if std.sys.Fs.exists("/usr/bin/pbcopy") ?? false { tools.push(["LC_CTYPE=UTF-8", "/usr/bin/pbcopy"]) }
+    if to.wayland { tools.push(["wl-copy"]) }
+    if to.x11 { tools.push(["xclip", "-selection", "clipboard", "-in"]) }
+    for args in tools { if feed(args, text) { return "" } }
+    "terminal"
+}
+
+/// Runs a program with `text` as its input. Whether that went well.
+priv fn feed(args: Vec<str>, text: str) -> bool needs { std.sys.Process } {
     try {
         let cmd = std.sys.command("/usr/bin/env")
-        // Without it letters outside English are garbled where no language is set.
-        cmd.args = ["LC_CTYPE=UTF-8", "/usr/bin/pbcopy"]
-        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        cmd.args = args.clone()
+        let options = std.sys.SpawnOptions.piped()
+        // Those on Linux stay in the background and would keep a pipe open.
+        options.stdout = .Null
+        options.stderr = .Null
+        let child = std.sys.spawn_io(cmd, options)?
         let sent = try child.write_all(std.bytes.of_str(text).view_of())
         child.close_stdin()
-        let _ = std.sys.IoChild.close(move child)?
+        let exit = std.sys.IoChild.wait(move child)?
         sent?
-        ""
+        exit == std.sys.Exit.Code { code: 0 }
     } catch {
-        std.sys.IoError { .. } => fail vitals.tools.DaemonError { message: "The text could not be copied" }
+        std.sys.IoError { .. } => false
     }
 }
 
+/// Starts a daemon in a session of its own, so it and its agents keep running when the app or the terminal closes.
 priv fn start_daemon(at: vitals.tools.Caller) -> str needs { std.sys.Process } fails { vitals.tools.DaemonError } {
     try {
         let cmd = std.sys.command(std.sys.Process.self_path()?)

@@ -17,7 +17,7 @@ priv fn App.unread(a: App) -> Vec<(str, str)> {
 
 /// Rows of the ground: what waits, the text and the line about the agent, with air between where there is room.
 priv fn App.ground_rows(a: App) -> u64 {
-    let (lines, _, _) = laid_out(a.box.input.text(), 0, a.text_width())
+    let (lines, _, _) = laid_out(a.box.shown().0, 0, a.text_width())
     let waits = std.num.min<u64>(a.unread().len(), WAITING_ROWS)
     let air: u64 = if !a.is_roomy() { 0 } else if waits > 0 { 4 } else { 3 }
     1 + air + waits + std.num.min<u64>(lines.len(), a.most_rows())
@@ -44,8 +44,8 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             a.line(mut v, t, width, false, [Piece { text: "$edge$state: ", ink: .Soft }, Piece { text: first_words(text, std.u64.saturating_sub(inner, state.str_width() + more.str_width() + 2)), ink: .You }, Piece { text: more, ink: .Soft }])
         }
         if a.is_roomy() && !unread.is_empty() { a.line(mut v, t, width, false, []) }
-        let text = a.box.input.text()
-        let (lines, row, col) = laid_out(text, a.box.input.caret(), inner)
+        let (text, caret) = a.box.shown()
+        let (lines, row, col) = laid_out(text, caret, inner)
         let rows = std.num.min<u64>(lines.len(), a.most_rows())
         let from = std.num.min<u64>(std.u64.saturating_sub(row + 1, rows), lines.len() - rows)
         let ink = a.look.pen(if text.is_empty() || !on { .Soft } else { .Text }, t)
