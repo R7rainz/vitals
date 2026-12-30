@@ -4,7 +4,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-Nothing yet.
+- Stop pressed right after you sent a message no longer says "Stopped" while a command still runs for a moment.
 
 ## 0.1.0 (2026-12-30)
 

@@ -319,6 +319,18 @@ class Api(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(self.running(f"sleep {re.escape(mark)}"), [])
 
+        # The same while Vitals is slow to hear that the turn has begun, as on a busy computer.
+        computer.pretend(self.home, seconds=2)
+        time.sleep(5)  # until the next look at the computer is due
+        Model.script = {"first": [anthropic(("run_command", {"command": f"sleep {mark} & sleep {mark}", "description": "Wait"}))]}
+        id = self.start()
+        self.until(lambda: self.running(f"sleep {re.escape(mark)}"))
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped", seconds=15)
+        self.assertEqual(self.running(f"sleep {re.escape(mark)}"), [])
+        self.assertEqual([e["kind"] for e in self.events(id)].count("stopped"), 1)
+        computer.pretend(self.home)
+
         Model.script = {"first": [anthropic("slow", pause=3)]}
         id = self.start()
         self.until(lambda: daemon_test.running("^curl -q --config -", self.proc.pid))
