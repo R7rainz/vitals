@@ -199,6 +199,26 @@ class Tui(unittest.TestCase):
         self.see(app, "searching: mauve")
         self.see(app, "step mauve")
 
+    def test_work_from_the_overview(self):
+        app = self.open(width=110)
+        self.see(app, "No agents yet")
+        ids = {}
+        for name in ("Painter", "Baker"):
+            ids[name] = self.new(name, "step")
+            self.until(lambda: self.agent(ids[name])["state"] == "idle")
+        app.keys("\x07", "@painter step red", ENTER)  # Ctrl+G
+        self.until(lambda: self.said(ids["Painter"]) == ["step", "step red"])
+        self.see(app, "Your agents")  # no chat was opened for it
+        picture = f"{self.home}/My shop.png"
+        open(picture, "w").close()
+        self.chat(app, "Baker")
+        app.keys("\x1b[200~" + picture.replace(" ", "\\ ") + " \x1b[201~")  # as a terminal pastes a dropped file
+        self.see(app, "[picture My shop.png]")
+        app.keys("step this", ENTER)
+        self.until(lambda: self.said(ids["Baker"])[-1] == f'"{picture}" step this')
+        app.keys("\x1b9")  # Alt+9
+        self.see(app, "There is no agent 9")
+
     def test_answer_a_question(self):
         app = self.open()
         self.see(app, "No agents yet")
