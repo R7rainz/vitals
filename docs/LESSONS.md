@@ -56,6 +56,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   `ANTHROPIC_API_KEY` in the environment wins over all of them, so an account with a folder of its own does not get it.
 - **`--resume` finds a conversation by its file** `projects/<folder>/<id>.jsonl`, also when it was copied from another config folder.
   Without it the turn ends with `No conversation found` in `errors`, and `result` is missing.
+- **A PreToolUse hook can hold a command, and the `http` kind costs nothing we could measure** (2.1.358, 2026-12-30). A program
+  as a hook cost each command 23 ms, a tool of an MCP server 10 ms. The wait does not count against the command's own time, the
+  project's hooks still run, and any failure lets the command run. An MCP tool that answers without text refuses it.
 
 ## Prompts for models
 
