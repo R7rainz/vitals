@@ -31,8 +31,8 @@ At rest, on the same Mac, on the same afternoon. The lowest number wins.
 | Claude Code 2.1.358 | 440 ms | 50 MB | 249 MB |
 
 <sub>Middle of three runs on a busy computer, 2026-12-30, with nothing asked of a model. Vitals and jcode with empty profiles, their
-background part already running. With a Claude login, Vitals runs Claude Code underneath while an agent answers, and that memory
-comes on top. <a href="docs/STATUS.md">What else was measured, and what was not</a>.</sub>
+background part already running. With a Claude login, Vitals runs Claude Code underneath while an agent answers or waits for your
+yes, and that memory comes on top. <a href="docs/STATUS.md">What else was measured, and what was not</a>.</sub>
 
 ## What it does about the usual trouble
 
@@ -48,8 +48,8 @@ comes on top. <a href="docs/STATUS.md">What else was measured, and what was not<
 
 ## Start
 
-You need a Mac with Apple silicon, or Linux with glibc 2.34 or newer (such as Ubuntu 22.04 or Debian 12), and a login to Claude Code or
-an API key.
+You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer (such as Ubuntu 22.04 or Debian 12), and a
+login to Claude Code or an API key.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
@@ -85,7 +85,7 @@ flowchart LR
     you([you]) --> app[the app<br/>in your terminal]
     app <-->|this computer only,<br/>behind a key| daemon[Vitals<br/>keeps running]
     daemon --> disk[(every step,<br/>on your disk)]
-    daemon -->|one short process<br/>for each turn| a[Claude Code]
+    daemon -->|one process<br/>for each turn| a[Claude Code]
     daemon --> b[an API]
 ```
 

@@ -27,8 +27,8 @@ Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITE
 
 ## Start
 
-You need a Mac with Apple silicon, or Linux with glibc 2.34 or newer (such as Ubuntu 22.04 or Debian 12), `git`, and one of these: Claude
-Code, installed and logged in, or an API key. Nobody has used it on Linux for long.
+You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer (such as Ubuntu 22.04 or Debian 12), `git`, and
+one of these: Claude Code, installed and logged in, or an API key. Nobody has used it on Linux by hand yet.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
@@ -348,9 +348,10 @@ see all of it.
 
 ## Many chats at once
 
-Each chat is an agent of its own. One that waits for you is a file on disk without a process, so having many open costs little.
+Each chat is an agent of its own. One that is done is a file on disk without a process, so having many open costs little. In `ask`, a chat
+that waits for your yes keeps its process.
 
-| At work at the same time | Processes of a chat that waits |
+| At work at the same time | Processes of a chat that is done |
 |---|---|
 | 8 agents | 0 |
 
