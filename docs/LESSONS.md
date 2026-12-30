@@ -134,6 +134,15 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
 
+## Measuring
+
+- **Times from `blood test` are not times of the app.** A key under a 1 MB table took 303 ms in a test and 67 in the real program, and the
+  wrong one stood in a pull request. Tests compare before and after. Numbers for people come from `tests/compare.py`.
+- **A program may still be settling when you look.** jcode halves its memory after 30 seconds, a terminal echoes a letter before the
+  program has started, and `ps` leaves out what a busy Mac squeezed. Rest a minute, switch the echo off, read the footprint.
+- **Many small programs are not free.** Each window asked for the computer's numbers at its own moment, so five of them used more processor
+  time at rest than jcode. The time was in what Vitals started, not in Vitals: count the children too.
+
 ## A new computer does not have `~/.local/bin` in its PATH
 
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look

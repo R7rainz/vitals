@@ -1,4 +1,4 @@
-# Measures Vitals, jcode and Claude Code at rest on a computer nobody here owns. Started by hand, needs no secrets and no login.
+# Measures Vitals, jcode and Claude Code at rest on computers nobody here owns. Started by hand, needs no secrets and no login.
 # The result stands on the page of the run. What is measured, and how: docs/PROOF.md
 name: numbers
 on:
@@ -13,7 +13,12 @@ permissions:
   contents: read
 jobs:
   numbers:
-    runs-on: macos-15
+    name: numbers (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
       RUNS: ${{ inputs.runs || '1' }}
@@ -30,7 +35,7 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build Vitals the way a release is built
-        run: ./release.sh && tar xzf dist/vitals-macos-arm64.tar.gz vitals
+        run: ./release.sh && tar xzf dist/vitals-*.tar.gz vitals
       - name: Install the other two
         run: |
           curl -fsSL "https://raw.githubusercontent.com/1jehuang/jcode/v$JCODE/scripts/install.sh" | bash -s -- --version "v$JCODE"

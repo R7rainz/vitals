@@ -14,8 +14,8 @@ python3 tests/compare.py first work     # a real task, with your Claude Code log
 It needs a Mac or Linux with Python 3.9. jcode and Claude Code are measured when they are installed. Close what you can, because a busy
 computer makes every number worse. The script prints the load, and says so when it is above 3.
 
-No computer at hand? The workflow [`numbers`](https://github.com/R7rainz/vitals/actions/workflows/numbers.yml) does the first part on one of
-GitHub's Macs, in your own fork too.
+No computer at hand? The workflow [`numbers`](https://github.com/R7rainz/vitals/actions/workflows/numbers.yml) does the first part on a Mac and a Linux
+computer of GitHub, in your own fork too.
 
 ## How it is measured
 
