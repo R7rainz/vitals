@@ -26,7 +26,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
 | `note` | something the person should know. Changes nothing | `text` |
 | `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
-| `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between. A `user` event follows when it starts |
+| `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What surely is another agent's work in the same folder is left out: a new file that still is as that one wrote it, and everything this one did not name when it ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
@@ -125,17 +125,22 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 - Only the person changes it: with `POST /api/agents/{id}`, as `vitals.mode` for new chats, or with a yes to a plan. No tool sends a
   mode, a helper with one is refused, and so is the setting when `by` names an agent. This keeps agents to their tools. It is no wall
   against one with a shell, which can read the key.
-- A helper starts in the mode of its lead, and a change goes on to all helpers below.
+- A helper starts in the mode of its lead, and a change goes on to all helpers below. One that comes back from the deleted chats missed such
+  a change, so it gets the stricter one of its own mode and that of its lead, and so do those below it.
 - It is read when a turn starts and stays for that turn, also when failed work is sent back.
 - **A turn never allows more than the person saw when they wrote its prompt.** The app sends that mode along, because a change of it may never have
   arrived. It is `Event.mode` of their `user` and `message`, and the turn gets the stricter one of it and `Agent.mode`: `plan`, then `ask`, then
   `auto`. It does not change the chat. `Agent.turn_mode` is what came out for the last turn. While that runs, a new helper gets no more either, and
   work that waited for an account goes on in it.
+- **What an agent writes carries the mode of the turn that wrote it**, by the same rule and in the same field, also on the `waits` of a helper that
+  starts later. An answer that brings along what others wrote meanwhile gets the strictest of all. The results of helpers and a reminder carry
+  none: they wake a chat in the mode it has then.
 - In `plan` only the tools in `READS` in `tools/all.blood` are offered, and only those run. A new tool is not in it until somebody adds it.
   Claude Code runs with `--permission-mode plan` and without its shell and editors. Our tools say `readOnlyHint` there, or it would refuse them.
 - In `ask` a step waits inside its own turn. `needs_you` with `asks_step` true means that, and `Agent.is_running` covers it. `is_asking` is a
   question whose answer starts the next turn. Our own tools ask in `tools/ask.blood`. Claude Code runs with `--permission-mode manual` and calls our
-  `allow_step`, and `ASK_ALWAYS` as its `--settings` makes it ask also for what the project allows. One question at a time, `Agent.takes`
+  `allow_step`, and `ASK_ALWAYS` as its `--settings` makes it ask also for what the project allows. It switches the project's hooks off too, because Claude Code takes
+  the first answer, and a `PermissionRequest` hook is faster than a person. One question at a time, `Agent.takes`
   decides. No answer, an error or a stop counts as a no.
 - What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache.
 

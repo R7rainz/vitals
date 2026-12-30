@@ -255,6 +255,8 @@ plan. Whatever else you write is what you want changed in it.
   for the connection, and when you pick another mode meanwhile. After a stop or a crash you start the work again yourself, with a message or with
   `o`. Then the mode of that moment counts, also for what the agent had not read yet.
 - **Each chat has its own mode**, and its helpers work in the same one. New chats start as `/settings mode` says.
+- **What one agent asks of another gets no more freedom than the agent that asks.** While a turn runs in `ask`, whoever it writes to asks you too.
+  A reminder and the results of helpers wake a chat in the mode it has then.
 - **In `plan` the tools that change something are taken away**: writing files, running commands, starting helpers, settings, automations and
   reminders. So the agent cannot run your tests or look into the history of Git either.
 - **Only you change the mode.** No tool of an agent can. An agent in `auto` works with your rights though, so Vitals cannot stop one that
@@ -264,8 +266,9 @@ In `ask` the question shows the command, or the file and the text that changes. 
 of it. Answer `yes`, or press Esc and then `y`, and the same turn goes on. Anything else is a no: that step does not run, and the agent
 reads what you wrote.
 
-- **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow. The hooks in those settings do
-  not ask: Claude Code runs them by itself.
+- **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow.
+- **The hooks of a project do not run in `ask`**, also when you trust it, because a hook can say yes in your place. So a formatter that the
+  project starts after each change does not run there either. In `auto` and `plan` the hooks of a project you trust run by themselves.
 - **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.
 - **While it waits for your answer other agents go on.** It does not count as one of the agents at work, unless more questions are open than
   `slots` allows agents. Its turn is still running, so the Mac stays awake for it, and Ctrl+C stops it.
@@ -396,6 +399,7 @@ down.
 - Ctrl+X deletes one for good, after a question. Only you can do that in Vitals. There is no tool for agents, but one with a shell can still
   delete files.
 - What ran by itself in the chat does not start again. Switch an automation on with `/automations`. A reminder is gone.
+- A helper gets no more freedom than its lead has by then. If you put the lead into `ask` meanwhile, the helper asks too.
 - A chat with a copy of its own gets the copy back from its branch. If you deleted the branch, you can still read the chat, but it cannot work
   there.
 
@@ -891,6 +895,7 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
   say yes with `/trust`. A note in the chat tells you when a project has some. Until then its hooks and permissions do not count, and
   Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
+- Your own Claude Code settings, in `~/.claude/settings.json`, do not count in Vitals, in any mode: neither what they allow nor their hooks.
 - Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
   not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
 - The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
