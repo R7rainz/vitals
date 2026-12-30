@@ -1,0 +1,25 @@
+namespace vitals.accounts
+
+test "a login is only what Claude Code says plainly" {
+    assert read_login(r#"{"loggedIn":true,"authMethod":"claude.ai","email":"a@example.com","orgId":"o1","loginExpiresAt":null}"#) == Login { works: true, email: "a@example.com", org: "o1" }
+    for no in ["", "not json", "{}", "[]", r#"{"loggedIn":false,"email":null}"#, r#"{"loggedIn":"true"}"#] { assert !read_login(no).works }
+}
+
+test "the same address in another team is another login" {
+    let one = Login { works: true, email: "a@example.com", org: "o1" }
+    assert one.is_same(one)
+    for other in [Login { org: "o2", ..one.clone() }, Login { email: "b@example.com", ..one.clone() }, Login { works: false, ..one.clone() }] { assert !one.is_same(other) }
+    // An answer without an address proves nothing.
+    assert !Login { works: true }.is_same(Login { works: true })
+}
+
+test "a new login gets a free name and a folder nobody else can read" {
+    assert free_name([]) == "claude-2"
+    assert free_name([Account { id: "claude-2", kind: "claude" }, Account { id: "claude-3", kind: "claude" }]) == "claude-4"
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        for _ in 0..2 { assert login_dir(tmp.path(), "work") ? == "${tmp.path()}/logins/work" }
+        for dir in ["logins", "logins/work"] { assert std.sys.Fs.stat("${tmp.path()}/$dir")?.mode & 511 == 448 }
+    }
+}

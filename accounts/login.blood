@@ -1,0 +1,40 @@
+/// Several Claude Code logins side by side. Each is a config folder of its own under `<home>/logins`, and Claude Code keeps what
+/// it holds. All we ever see is what `claude auth status` says, never a token.
+namespace vitals.accounts
+
+/// What `claude auth status` says, as far as it matters here.
+@derive(std.Eq, std.Show)
+pub struct Login { pub works: bool, pub email: str = "", pub org: str = "" }
+
+pub fn read_login(status: str) -> Login {
+    let v = std.json.Value.parse(status) ?? return Login { works: false }
+    let works = if v.get_view("loggedIn") is .Some(x) { x.as_bool() ?? false } else { false }
+    Login { works, email: word_at(v, "email"), org: word_at(v, "orgId") }
+}
+
+priv fn word_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// Whether both use up the same limit. One address can belong to several teams, each with its own.
+pub fn Login.is_same(a: Login, b: Login) -> bool { a.works && b.works && !a.email.is_empty() && a.email == b.email && a.org == b.org }
+
+/// `claude-2`, or the next number that is free.
+pub fn free_name(all: Vec<Account>) -> str {
+    let n: u64 = 2
+    while all.any({ a => a.id == "claude-$n" }) { n += 1 }
+    "claude-$n"
+}
+
+/// The folder for the login `name`, made when it is missing. Only the owner may look inside.
+pub fn login_dir(home: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = "$home/logins"
+    for dir in [all.clone(), "$all/$name"] { if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? } } // 0700
+    "$all/$name"
+}
+
+/// `a` as something to save again, which also says that it works.
+pub fn Account.again(a: Account) -> NewAccount {
+    NewAccount {
+        id: a.id.clone(), kind: a.kind.clone(), label: a.label.clone(), enabled: true, config_dir: a.config_dir.clone(),
+        api: a.api.clone(), base_url: a.base_url.clone(), model: a.model.clone(),
+    }
+}

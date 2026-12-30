@@ -192,11 +192,12 @@ const MAX_SENT_BACK: u64 = 3
 /// `is_new` when the newest `user` event is this very prompt, which must not be told twice.
 priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, is_new: bool) -> vitals.engines.Turn needs { std.sys.Fs, std.sys.Clock, vitals.core.Hub } {
     let settings = vitals.config.load(vitals.core.Hub.home())
+    let model = picked(agent.model, settings.model)
     vitals.engines.Turn {
         agent: agent.id.clone(), dir: agent.dir.clone(), prompt: prompt.clone(),
-        accounts: vitals.accounts.ready(vitals.core.Hub.home(), vitals.core.now_ms() / 1000) ?? [],
+        accounts: vitals.accounts.ready(vitals.core.Hub.home(), vitals.core.now_ms() / 1000, picked(model, agent.ran_on), agent.session_account) ?? [],
         session: agent.session.clone(), session_account: agent.session_account.clone(),
-        handoff: handoff_for(agent, is_new), model: picked(agent.model, settings.model), effort: picked(agent.effort, settings.effort),
+        handoff: handoff_for(agent, is_new), model, effort: picked(agent.effort, settings.effort),
         home: vitals.core.Hub.home(), port, role: if settings.agents.find({ k => k.name == agent.kind }) is .Some(k) { k.prompt.clone() } else { "" },
     }
 }

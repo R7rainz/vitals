@@ -29,7 +29,42 @@ test "the fullest limit window is the one reported" {
     let read = ClaudeRead { account: "main" }
     let e = translate(mut read, LIMIT)
     assert e[0].text == "34% of the limit used"
-    assert e[0].detail == r#"{"used":0.34,"resets":200}"#
+    let h = vitals.accounts.Health { id: "main" }
+    h.apply(e[0], 50)
+    assert std.text.join(["${w.name} ${w.used} ${w.resets}" for w in h.windows], ", ") == "five_hour 0.02 100, seven_day 0.34 200"
+}
+
+/// Shortened from a real line, with what the request counted for filled in as the program describes it.
+priv fn scoped(status: str, kind: str, own: str) -> str {
+    "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"$status\",\"resetsAt\":100,\"rateLimitType\":\"$kind\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.5,\"resetsAt\":100,\"status\":\"allowed\"},\"seven_day_sonnet\":{\"utilization\":0.9,\"resetsAt\":300}},\"usageScopes\":{$own\"others\":{\"264d05e766ec\":{\"utilization\":0,\"resets_at\":200,\"at_limit\":false}}}}}"
+}
+
+test "a limit of one model stops only that model" {
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, INIT.replace("claude-haiku-5-5", "claude-opus-5-6"))
+    let own = r#""claimed":{"usage_scope":"77aa","utilization":0.97,"resets_at":200,"at_limit":true},"#
+    let e = translate(mut read, scoped("rejected", "some_new_kind", own))
+    assert e[0].text == "100% of the limit used"
+    assert read.ending is .Some(.AccountDown { reason: "limit", until: 200, window: "77aa" })
+    let h = vitals.accounts.Health { id: "main" }
+    h.apply(e[0], 50)
+    assert h.is_down(50, "opus") && !h.is_down(50, "sonnet") && !h.is_down(50, "haiku")
+    assert h.windows.any({ w => w.name == "264d05e766ec" && w.scoped && w.models.is_empty() })
+    assert h.windows.any({ w => w.name == "seven_day_sonnet" && w.models == ["sonnet"] })
+}
+
+test "a limit that counts for all stops all, also when it has a new name" {
+    for kind in ["five_hour", "brand_new", ""] {
+        let read = ClaudeRead { account: "main" }
+        let _ = translate(mut read, scoped("rejected", kind, ""))
+        assert read.ending is .Some(.AccountDown { reason: "limit", until: 100, window: "" })
+    }
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":7}}"#)
+    assert read.ending is .Some(.AccountDown { reason: "limit", until: 7, window: "" })
+    let fine = ClaudeRead { account: "main" }
+    let _ = translate(mut fine, scoped("allowed_warning", "five_hour", ""))
+    assert fine.ending is .None
 }
 
 test "unknown and broken lines are ignored" {
@@ -68,9 +103,9 @@ test "a model the account does not have is no answer, and the ending says so" {
 }
 
 test "an account's own folder replaces the inherited one, and background traffic is off" {
-    let ours: Vec<(str, str)> = [("PATH", "/bin"), ("CLAUDE_CONFIG_DIR", "/old")]
+    let ours: Vec<(str, str)> = [("PATH", "/bin"), ("CLAUDE_CONFIG_DIR", "/old"), ("ANTHROPIC_API_KEY", "k")]
     let own = claude_env(ours, "/new")
-    assert own.contains("PATH=/bin") && own.contains("CLAUDE_CONFIG_DIR=/new") && !own.contains("CLAUDE_CONFIG_DIR=/old")
+    assert own.contains("PATH=/bin") && own.contains("CLAUDE_CONFIG_DIR=/new") && !own.contains("CLAUDE_CONFIG_DIR=/old") && !own.contains("ANTHROPIC_API_KEY=k")
     let shared = claude_env(ours, "")
-    assert shared.contains("CLAUDE_CONFIG_DIR=/old") && shared.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+    assert shared.contains("ANTHROPIC_API_KEY=k") && shared.contains("CLAUDE_CONFIG_DIR=/old") && shared.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 }
