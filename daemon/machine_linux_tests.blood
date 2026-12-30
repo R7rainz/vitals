@@ -1,0 +1,21 @@
+namespace vitals.daemon
+
+/// One process as /proc tells it.
+priv fn proc_line(pid: u64, name: str, parent: u64, group: u64, ticks: u64) -> str { "$pid ($name) S $parent $group 1 0 -1 4194560 9 9 9 9 $ticks 5 7 7 20 0 3 0 100 900000 256 184467 1 1\n" }
+
+priv fn proc_look(all: u64, idle: u64, tasks: str) -> str { "cpu  $all 0 0 $idle 0 0 0 0 50 0\ncpu0 1 0 0 1 0 0 0 0 0 0\ncpu1 1 0 0 1 0 0 0 0 0 0\nintr 9 9 9\nctxt 5\nbtime 17\n$tasks" }
+
+test "a Linux computer is read from two looks at its counters" {
+    let before = proc_look(1000, 5000, "${proc_line(10, "vitals", 1, 10, 100)}${proc_line(20, "vitals", 10, 20, 50)}${proc_line(21, "odd ) (name", 20, 20, 0)}")
+    let after = proc_look(1050, 5150, "${proc_line(10, "vitals", 1, 10, 110)}${proc_line(20, "vitals", 10, 20, 50)}${proc_line(21, "odd ) (name", 20, 20, 40)}${proc_line(30, "other", 1, 30, 90)}")
+    let m = linux_machine("4096\nMemTotal:       8000 kB\nMemFree:        1 kB\nMemAvailable:   6000 kB\n\n$before\n$after", 10, 7)
+    assert m.at == 7 && m.cores == .Some(2) && m.cpu == .Some(0.25) && m.memory == .Some(0.25) && m.memory_total == .Some(8_192_000)
+    let (own, agents) = (m.vitals ?? Load {}, m.agents ?? Load {})
+    assert own.memory == 256 * 4096 && (own.cpu - 0.05).abs() < 0.0001
+    assert agents.memory == 2 * 256 * 4096 && (agents.cpu - 0.2).abs() < 0.0001
+    assert m.battery is .None && m.heat is .None
+}
+
+test "what Linux does not tell stays unknown" {
+    for text in ["", "4096\n\n\n", "4096\nMemTotal: 5 kB\n\ncpu 1\n\ncpu 2\n", "\n\n\n\n\n\n"] { assert linux_machine(text, 1, 7).cpu is .None && linux_machine(text, 1, 7).memory is .None }
+}

@@ -1,6 +1,6 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1510,6 +1510,58 @@ wait
         self.assertEqual(stream.readline().decode().strip(), f"data: {id}")
         self.assertFalse(os.path.exists(f"{self.home}/open.command"))
         self.assertEqual(self.call("POST", "/api/agents/nobody/show")[0], 404)
+
+    def test_restart_waits_for_the_agents_and_starts_nothing_by_itself(self):
+        port = ("--port", str(PORT))
+        id = self.new("slow slow slow")
+        self.wait(id, "working")
+        code, text = self.vitals("restart", *port)
+        self.assertEqual((code, "An agent is working" in text), (1, True), text)
+        self.wait(id, "idle")
+        self.assertEqual(self.vitals("restart", *port), (0, "Vitals has restarted.\n"))
+        self.proc.wait(timeout=10)  # the old one is gone, the new one has the chat and works
+        new = running(f"vitals serve --port {PORT}")
+        try:
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+            self.wait(id, "idle")
+        finally:
+            for pid in new:
+                os.kill(int(pid), signal.SIGTERM)
+        self.assertEqual(len(new), 1)
+        self.until(lambda: not alive(new), 15)
+        self.assertEqual(self.vitals("restart", *port), (0, "Vitals is not running.\n"))
+
+    def test_update_installs_over_this_copy_and_restarts_what_runs(self):
+        """A copy of the program in a folder of its own, a made-up release, and a `curl` that has both. No network."""
+        bin, fakes, release = (f"{self.home}/{d}" for d in ("own bin", "fakes", "release"))
+        for d in (bin, fakes, release):
+            os.mkdir(d)
+        for name in ("vitals", "bgrep"):
+            shutil.copy(f"{ROOT}/{name}", bin)
+        target = {"Darwin arm64": "macos-arm64", "Linux aarch64": "linux-arm64", "Linux x86_64": "linux-x64"}[f"{os.uname().sysname} {os.uname().machine}"]
+        archive = f"vitals-{target}.tar.gz"
+        with open(f"{release}/vitals", "w") as f:  # what it installs only tells what it was asked
+            f.write(f"#!/bin/sh\n# VITALS_HOME\necho \"$@\" >> '{self.home}/asked'\n")
+        os.chmod(f"{release}/vitals", 0o755)
+        shutil.copy(f"{ROOT}/bgrep", release)
+        subprocess.run(["tar", "-czf", archive, "vitals", "bgrep"], cwd=release, check=True)
+        with open(f"{release}/{archive}", "rb") as f, open(f"{release}/{archive}.sha256", "w") as to:
+            to.write(hashlib.sha256(f.read()).hexdigest())
+        curl = f"{fakes}/curl"
+        env = {**os.environ, "HOME": self.home, "PATH": f"{fakes}:{os.environ['PATH']}", "VITALS_RELEASE_URL": f"file://{release}"}
+        update = lambda: subprocess.run([f"{bin}/vitals", "update"], env=env, capture_output=True, text=True, timeout=60)
+        with open(curl, "w") as f:
+            f.write("#!/bin/sh\nexit 6\n")
+        os.chmod(curl, 0o755)
+        failed = update()
+        self.assertEqual((failed.returncode, "Nothing was changed" in failed.stderr), (1, True), failed.stderr)
+        with open(curl, "w") as f:
+            f.write(f"#!/bin/sh\ncase \"$*\" in *vitals/main/install.sh) cat '{ROOT}/install.sh' ;; *) exec '{shutil.which('curl')}' \"$@\" ;; esac\n")
+        done = update()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with open(f"{self.home}/asked") as f:
+            self.assertEqual(f.read().split("\n"), ["version", "restart", ""])
+        self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
     @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
     def test_the_mac_stays_awake_only_while_an_agent_works(self):

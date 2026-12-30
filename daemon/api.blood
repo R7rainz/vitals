@@ -42,6 +42,7 @@ const R_LOGIN_VIEW: u32 = 38
 const R_LOGIN_END: u32 = 39
 const R_LOGIN_CODE: u32 = 40
 const R_LOGIN_NEW: u32 = 42
+const R_CLOSE: u32 = 43
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -123,6 +124,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/agents/{id}/review", R_REVIEW)?
     b.add(.Post, "/api/agents/{id}/continue", R_CONTINUE)?
     b.add(.Post, "/api/continue", R_CONTINUE_ALL)?
+    b.add(.Post, "/api/close", R_CLOSE)?
     b.add(.Post, "/api/agents/{id}/show", R_SHOW)?
     b.add(.Delete, "/api/agents/{id}", R_DELETE)?
 }
@@ -157,6 +159,13 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
                 if a.cut_off { go_on(a, user) catch { No { status, message } => return problem(status, message) } }
             }
             http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
+        }
+        R_CLOSE => {
+            let busy = vitals.core.Hub.all().filter { a => a.is_busy() || Queue.is_busy(a.id) }.len()
+            if busy > 0 { return problem(409, "${if busy == 1 { "An agent is" } else { "$busy agents are" }} working, so Vitals goes on as it is. Run vitals restart when that is done") }
+            // As if the system had asked. This answer still goes out. A turn that starts in this moment is cut off and can go on afterwards.
+            let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM)
+            http.Response.json(200, Nothing {})
         }
         R_LOGIN | R_LOGIN_NEW | R_LOGIN_VIEW | R_LOGIN_END | R_LOGIN_CODE => login(meta.route_id, req)
         R_WIDGETS => http.Response.json(200, widgets())

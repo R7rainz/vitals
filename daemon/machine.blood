@@ -1,5 +1,5 @@
 /// How busy the computer is. Looks only while an app asks, never by itself, and on a thread of its own, because a look takes a
-/// second. What the system does not tell stays unknown. Only a Mac answers all of it.
+/// second. What the system does not tell stays unknown. Only a Mac answers all of it, see `machine_linux.blood` for Linux.
 namespace vitals.daemon
 
 /// Shortest time between two looks, and between two looks at the battery, which changes slowly.
@@ -76,11 +76,11 @@ pub fn machine_loop() needs { Monitor, http.SseHub, std.sys.Process, std.sys.Clo
     let (battery, battery_at): (Option<Battery>, u64) = (.None, 0)
     while Monitor.wanted() {
         let now = vitals.core.now_ms()
-        if battery_at + BATTERY_MS <= now {
+        if !std.os.linux() && battery_at + BATTERY_MS <= now {
             battery = battery_in(said_by(["pmset", "-g", "batt"]))
             battery_at = now
         }
-        let m = look_at_machine(battery)
+        let m = if std.os.linux() { linux_machine(said_by(["/bin/sh", "-c", LINUX_LOOK]), std.sys.Process.pid().to_u64(), vitals.core.now_ms()) } else { look_at_machine(battery) }
         Monitor.seen(m)
         let _ = http.SseHub.publish("all", http.SseFrame { event: "machine", data: std.json.encode(m) })
     }
