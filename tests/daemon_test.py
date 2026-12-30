@@ -932,6 +932,17 @@ print(json.dumps({"type": "result", "is_error": False, "result": "Done"}))
         self.wait(other, "idle")
         self.assertEqual([e for e in self.events(other, "note") if "/trust" in e["text"]], [])
 
+    def test_a_projects_own_git_filters_wait_for_a_yes(self):
+        repo, git = self.project()
+        git("config", "filter.own.smudge", "cat")
+        id = self.in_project(repo, "step", own_copy=True)
+        a = self.wait(id, "failed")
+        self.assertEqual(("/trust" in a["doing"], a.get("branch", "")), (True, ""), a["doing"])
+        trust = self.call("GET", f"/api/agents/{id}/trust")[1]
+        self.assertTrue(self.call("POST", f"/api/agents/{id}/trust", {"trust": True, "seen": trust["seen"]})[1]["on"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual(self.wait(id, "idle")["branch"], f"vitals/{id}")
+
     def two_logins(self):
         """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`
         (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin."""
