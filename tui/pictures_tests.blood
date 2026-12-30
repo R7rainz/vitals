@@ -103,6 +103,25 @@ test "the terminal's own answer decides, and nothing an agent writes" {
     assert !app.look.pictures
 }
 
+fn refused(home: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        let _ = look_at(home, path)?
+        ""
+    } catch { vitals.tools.DaemonError { message, .. } => message.clone() }
+}
+
+test "the size of other kinds is in the last two lines, whatever the name says" {
+    assert told_size("/p/a.jpg\n  pixelWidth: 640\n  pixelHeight: 480\n") == .Some((640u64, 480u64))
+    assert told_size("/p/a\n  pixelWidth: 5\n  pixelHeight: 5\n  pixelWidth: 30000\n  pixelHeight: 20000\n") == .Some((30_000u64, 20_000u64))
+    assert told_size("/p/a.jpg\n  pixelWidth: <nil>\n  pixelHeight: <nil>\n") is .None && told_size("") is .None
+}
+
+test "new settings keep what the terminal told about pictures" {
+    let app = with_picture()
+    let _ = app.on_msg(.Answer { call: .Settings, text: std.json.encode(vitals.config.Settings { work: "open" }) })
+    assert app.look.pictures && app.look.cell_wide == 10 && app.look.cell_high == 20 && app.look.work_open
+}
+
 test "a file is looked at with care, and made into a PNG where it is none" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
@@ -113,7 +132,12 @@ test "a file is looked at with care, and made into a PNG where it is none" {
         std.sys.Fs.write("$home/fake.png", std.bytes.of_str("no picture at all"))?
         for path in ["$home/none.png", home.clone(), "$home/fake.png"] { assert (try look_at(home, path)) is .Err(_) }
         assert png_size(b"\x89PNG\r\n\x1a\n") is .None
+        // Only the first bytes of a picture of 30,000 by 30,000, so whoever opens it further finds nothing.
+        std.sys.Fs.write("$home/giant.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x75\x30\x00\x00\x75\x30\x01\x00\x00\x00\x00")?
+        assert refused(home, "$home/giant.png") == "has more than 50 million pixels"
         if std.sys.Fs.exists(SIPS)? {
+            std.sys.Fs.write("$home/giant.bmp", b"\x42\x4d\x46\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00\x30\x75\x00\x00\x30\x75\x00\x00\x01\x00\x18\x00\x00\x00\x00\x00\x10\x00\x00\x00\x13\x0b\x00\x00\x13\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")?
+            assert refused(home, "$home/giant.bmp") == "has more than 50 million pixels" && refused(home, "$home/fake.png") == "is no picture"
             let cmd = std.sys.command(SIPS)
             cmd.args = ["-s", "format", "jpeg", dot.clone(), "--out", "$home/one.jpg"]
             let _ = std.sys.Process.run(cmd)?

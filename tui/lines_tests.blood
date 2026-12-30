@@ -105,3 +105,26 @@ test "what a yes acts on is shown to the letter, at any width" {
     let _ = free.fill([vitals.core.Event { seq: 1, agent: "a", kind: "need", text: "Is `a` **right**?" }])
     assert text_of(lines_of(free.items[0], Name {}, Look {}, 60)).contains("Is a right?")
 }
+
+test "only the words in front of an address are its link" {
+    assert text_of(formatted("[1] see [docs](https://a.b/c) [x]", 80, 0)) == "[1] see docs (https://a.b/c) [x]"
+}
+
+test "a picture before a link that is still being written stays a picture" {
+    let pieces = inline("[b ![x](/p/y.png) [c](http")
+    assert pieces.any({ p => p.text == "x" && p.ink is .Strong }) && join_text(pieces) == "[b x [c](http"
+}
+
+test "a very long line with many marks is laid out at once, and whole" {
+    provide { std.sys.Host } {
+        let text = std.text.repeat("a `point` that is **long** [1] ", 32_000)
+        let from = std.sys.Clock.now().to_i64()
+        let lines = formatted(text, 100, 0)
+        // It took more than 20 seconds, and takes a tenth of one.
+        assert std.sys.Clock.now().to_i64() - from < 2_000_000_000
+        assert join_text(lines[0].pieces).starts_with("a point that is long [1] a point") && lines[0].pieces[1] == Piece { text: "point", ink: .Code }
+        let letters: u64 = 0
+        for l in lines { letters += join_text(l.pieces).replace(" ", "").len() }
+        assert letters == 32_000 * "apointthatislong[1]".len()
+    }
+}
