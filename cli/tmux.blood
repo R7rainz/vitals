@@ -1,0 +1,38 @@
+/// Going on in tmux, after the app was left for it: installs it with the words the person said yes to, and opens the same chat
+/// there. It runs in the plain terminal, so an installer can show what it does and ask for a password.
+namespace vitals
+
+/// Returns when the person has left tmux, or the app they went back to.
+priv fn go_to_tmux(t: vitals.tui.Tmux, port: u16) -> u8 needs { std.sys.Host } {
+    let dir = std.sys.Fs.resolve(".") ?? "/"
+    let app: Vec<str> = ["/usr/bin/env", "VITALS_HOME=${vitals.core.home_dir()}", "PATH=${std.sys.Env.var("PATH") ?? ""}", std.sys.Process.self_path() ?? "vitals"]
+    app.append_move(if t.id.is_empty() { ["new"].to_vec() } else { ["resume", t.id.clone()].to_vec() })
+    app.append_move(["--port", "$port"])
+    if !t.install.is_empty() {
+        let line = std.text.join(t.install, " ")
+        say("Vitals runs: $line\n")
+        let _ = try with_terminal(command_of(t.install))
+        if std.sys.which("tmux", .BinaryOnly) is .None {
+            say("\ntmux is not installed. To try again yourself: $line\nEnter goes back to your chat.")
+            let _ = answered_no()
+            return run_here(app)
+        }
+        say("\ntmux is installed. Go on in it with your chat open? Enter for yes, n for no:")
+        if answered_no() { return run_here(app) }
+    }
+    run_here(vitals.panes.words_to_start(dir, app))
+}
+
+priv fn run_here(words: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    try {
+        with_terminal(command_of(words))?
+        0
+    } catch { std.sys.IoError { kind, .. } => no("${words[0]} could not be started ($kind)") }
+}
+
+/// Reads one line. Nobody there to answer is a no.
+priv fn answered_no() -> bool needs { std.sys.Stdio } {
+    let typed = std.bytes.Bytes.new()
+    if (std.sys.Stdio.read_in(mut typed) ?? 0) == 0 { return true }
+    std.text.ascii_lower_str((typed.to_str() ?? "n").trim()).starts_with("n")
+}

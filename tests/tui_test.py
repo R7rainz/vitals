@@ -104,6 +104,8 @@ class Tui(unittest.TestCase):
         os.mkdir(f"{self.home}/data", 0o700)
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
         self.apps = []
 
     def tearDown(self):
@@ -405,7 +407,9 @@ class Tui(unittest.TestCase):
         app = self.open(words=["step from outside"])
         self.see(app, "Test answer from one", 15)
         self.new("Painter", "step mauve")
-        self.new("Paint shop", "step teal")
+        self.until(lambda: all(a["state"] == "idle" for a in self.call("GET", "/api/state")["agents"]))
+        id = self.new("Paint shop", "step teal")
+        self.until(lambda: self.agent(id)["state"] == "idle")
         self.see(self.open(words=["-c"]), "step teal")
         self.see(self.open(words=["resume", "painter"]), "step mauve")
         app = self.open(words=["resume", "paint"])
@@ -526,6 +530,121 @@ esac
         app.keys("step", ENTER)
         self.see(app, "Test answer")
         self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:3[0-8]|4[0-8]|9[0-7])[;m]", app.out), "colour was used")
+
+    def fake(self, name, then=""):
+        """A program of that name that only writes down its words, and then does `then`. Nothing real is opened or installed."""
+        os.makedirs(f"{self.home}/bin", exist_ok=True)
+        with open(f"{self.home}/bin/{name}", "w") as f:
+            f.write(f"#!{sys.executable}\nimport json, os, pty, sys\nHOME = {self.home!r}\n"
+                    f"with open(f'{{HOME}}/ran', 'a') as f: f.write(json.dumps([{name!r}, *sys.argv[1:]]) + '\\n')\n{then}")
+        os.chmod(f"{self.home}/bin/{name}", 0o755)
+
+    def fake_panes(self, name, mark):
+        """A terminal whose panes nobody sees: it runs the words after `--` in a pretend terminal, and calls the pane `pane:N` in `mark`."""
+        self.fake(name, f"""
+if os.fork() == 0:
+    for fd in (0, 1, 2): os.dup2(os.open(os.devnull, os.O_RDWR), fd)
+    os.environ[{mark!r}] = "pane:%d" % len(open(f"{{HOME}}/ran").readlines())
+    words = sys.argv[sys.argv.index("--") + 1:]
+    pid, fd = pty.fork()
+    if pid == 0: os.execv(words[0], words)
+    with open(f"{{HOME}}/pids", "a") as f: f.write(str(pid) + "\\n")
+    try:
+        while os.read(fd, 65536): pass
+    except OSError: pass
+    os._exit(0)
+""")
+        self.addCleanup(self.end_panes)
+
+    def end_panes(self):
+        if os.path.exists(f"{self.home}/pids"):
+            with open(f"{self.home}/pids") as f:
+                for pid in f.read().split():
+                    try:
+                        os.kill(int(pid), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def ran(self):
+        if not os.path.exists(f"{self.home}/ran"):
+            return []
+        with open(f"{self.home}/ran") as f:
+            return [json.loads(line) for line in f]
+
+    def helper(self, lead, name):
+        """One that works until `finish` is called with its name."""
+        prompt = f"sh while [ ! -e {self.home}/{name} ]; do sleep 0.1; done"
+        return self.call("POST", "/api/agents", {"name": name, "dir": "/tmp", "prompt": prompt, "parent": lead})["id"]
+
+    def finish(self, name):
+        with open(f"{self.home}/{name}", "w"):
+            pass
+
+    def test_helpers_get_panes_beside_their_lead(self):
+        self.fake_panes("rex", "REX_BLOCK")
+        app = self.open(env={"REX_BLOCK": "block:me", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
+        self.see(app, "No agents yet")
+        lead = self.new("Lead", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Lead")
+        ids = [self.helper(lead, name) for name in ("One", "Two", "Three")]
+        self.until(lambda: app.read(0.1) is not None and len(self.ran()) == 2, 30)
+        first, second = self.ran()
+        self.assertEqual(first[:12], ["rex", "split", "-b", "block:me", "--split=right", "--ratio=60", "--focus=false", "--shell=none", "-c", os.path.realpath("/tmp"), "--", "/usr/bin/env"])
+        self.assertIn(f"VITALS_HOME={os.path.realpath(self.home)}/data", first)
+        self.assertEqual(first[-4:], ["resume", ids[0], "--port", str(PORT)])
+        self.assertEqual((second[3], second[-3]), ("pane:1", ids[1]))  # beside the first pane
+        # The third has no place, and nobody gets a second pane.
+        app.keys("/pane One", ENTER)
+        self.see(app, "One has a pane already")
+        app.read(3)
+        self.assertEqual(len(self.ran()), 2)
+        self.finish("One")  # its pane closes by itself, which makes a place
+        self.until(lambda: app.read(0.1) is not None and len(self.ran()) == 3, 40)
+        self.assertEqual(self.ran()[2][-3], ids[2])
+
+    def test_a_pane_by_hand_opens_in_the_innermost_terminal(self):
+        self.fake_panes("rex", "REX_BLOCK")
+        self.fake_panes("tmux", "TMUX_PANE")
+        app = self.open(env={"REX_BLOCK": "block:me", "TMUX": "/tmp/none,1,0", "TMUX_PANE": "%7", "TERM_PROGRAM": "tmux", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
+        self.see(app, "No agents yet")
+        id = self.new("$(touch x); Baker", "step")
+        self.see(app, "1 agent")
+        app.keys("\x07", "P")  # Ctrl+G
+        self.see(app, "is beside this chat now", 20)
+        (words,) = self.ran()
+        self.assertEqual(words[:8], ["tmux", "split-window", "-d", "-h", "-l", "60%", "-t", "%7"])
+        self.assertEqual(words[-4:], ["resume", id, "--port", str(PORT)])
+        app.read(7)  # one that was asked for stays, also when its chat is done
+        app.keys("P")
+        self.see(app, "has a pane already")
+
+    def test_tmux_is_installed_only_after_a_yes(self):
+        self.fake("tmux")
+        os.rename(f"{self.home}/bin/tmux", f"{self.home}/tmux")
+        self.fake("brew", "os.rename(f'{HOME}/tmux', f'{HOME}/bin/tmux')\n")
+        app = self.open(env={"PATH": f"{self.home}/bin"})
+        self.see(app, "No agents yet")
+        id = self.new("Baker", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Baker")
+        app.keys("/pane", ENTER)
+        self.see(app, "This terminal has no panes")
+        self.see(app, "brew install tmux")
+        app.keys("n")
+        self.see(app, "Run brew install tmux, then start tmux")
+        self.assertEqual(self.ran(), [])
+        app.keys("/pane", ENTER)
+        self.see(app, "y run it")
+        app.keys("y")
+        self.until(lambda: app.read(0.1) is not None and squeeze("tmux is installed. Go on in it") in squeeze(app.out), 15)
+        self.assertIn(squeeze("Vitals runs: brew install tmux"), squeeze(app.out))
+        self.assertEqual(self.ran(), [["brew", "install", "tmux"]])
+        app.keys("\n")
+        self.assertEqual(app.end(), 0)
+        words = self.ran()[1]
+        self.assertEqual(words[:5], ["tmux", "new-session", "-c", os.path.realpath("/tmp"), "--"])
+        self.assertEqual(words[-8:], ["resume", id, "--port", str(PORT), ";", "set-option", "mouse", "on"])
 
 
 if __name__ == "__main__":

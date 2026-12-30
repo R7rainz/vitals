@@ -45,6 +45,9 @@ pub struct Settings {
     pub work: str = "closed"
     /// Which numbers stand at the top of the app, as names with blanks between. Empty is the usual choice, `none` is none.
     pub widgets: str = ""
+    /// Whether helpers get a pane of the terminal: `auto`, `ask` or `off`, and how many at once beside their lead.
+    pub panes: str = "auto"
+    pub panes_most: u64 = 2
     /// Ways to work that an agent can be started as.
     pub agents: Vec<Kind> = built_in_kinds()
     pub notify: Notify = Notify {}
@@ -74,6 +77,8 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "rail" => { let _ = yes_no(e.value, "vitals.rail")? }
             "work" => out.work = work_name(e.value)?
             "widgets" => out.widgets = widget_words(e.value)?
+            "panes" => out.panes = panes_name(e.value)?
+            "panes_most" => out.panes_most = whole(e.value, 1, 6, "vitals.panes_most")?
             "agents" => out.agents = kinds_of(e.value)?
             "notify" => out.notify = notify_of(e.value)?
             "theme" => out.theme = theme_of(e.value)?
@@ -210,6 +215,16 @@ priv fn widget_words(value: lua.Value) -> str fails { Wrong } {
     // Beside others `none` means nothing.
     if out.len() > 1 { out = [w.clone() for w in out if w != "none"] }
     std.text.join(out, " ")
+}
+
+priv fn panes_name(value: lua.Value) -> str fails { Wrong } {
+    match text_of(value) ?? "?" {
+        "" => "auto"
+        "auto" => "auto"
+        "ask" => "ask"
+        "off" => "off"
+        _ => fail Wrong { why: "vitals.panes must be \"auto\", \"ask\" or \"off\"" }
+    }
 }
 
 /// Only what the terminal app can read: `#rgb`, `#rrggbb`, `rgb(r, g, b)` or empty.
