@@ -1,4 +1,4 @@
-/// What happens when an automation or a reminder is due, and who may make one. All runs start on one thread, so an
+/// What happens when an automation or a reminder is due, and what of this agents may do. All runs start on one thread, so an
 /// automation cannot start twice. The list itself is in `schedule.blood`.
 namespace vitals.daemon
 
@@ -123,9 +123,32 @@ priv fn begin(a: vitals.automations.Automation, output: str)
     } catch {
         No { message, .. } => {
             update(a.id, .Ended { state: "failed", doing: message.clone() })
-            if a.is_once() { update(a.id, .Off(message)) }
+            update(a.id, if a.is_once() { vitals.automations.Change.Off(message.clone()) } else { vitals.automations.Change.Passed })
         }
     }
+}
+
+/// After a start of Vitals. A run that was noted, but whose prompt is not on record, never began, so it comes now. One that is
+/// on record never comes again, also when Vitals was killed before it could take it off the list.
+pub fn repair_runs() needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let now = vitals.core.now_ms()
+    for a in Schedule.all() {
+        if a.is_reminder() {
+            if a.next <= now && on_record(a.agent, "$REMINDER${a.id}", 0) { drop_automation(a.id) }
+        } else if a.going {
+            if !on_record(a.last_agent, "$AUTOMATION${a.id}", a.last) {
+                update(a.id, .Ended { state: "stopped", doing: "" })
+                update(a.id, .Later { until: now, note: "" })
+            } else if a.is_once() { drop_automation(a.id) }
+        }
+    }
+}
+
+/// Whether this chat got a prompt from `why` since then. In doubt it did: twice is worse than not at all.
+priv fn on_record(chat: str, why: str, since: u64) -> bool needs { vitals.core.Hub, std.sys.Fs } {
+    if vitals.core.Hub.find(chat) is .None { return true }
+    let all = vitals.core.read_events(vitals.core.Hub.home(), chat, 0, 0, std.u64.MAX) ?? return true
+    all.any({ e => (e.kind == "user" || e.kind == "message") && e.why == why && e.ts >= since })
 }
 
 /// Whether nothing goes on in a chat: neither it nor a helper works, waits for the person or has a reminder.
@@ -150,13 +173,12 @@ pub fn end_runs() needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub
     }
 }
 
-/// Saves what the person or an agent asked for.
-pub fn save_automation(wish: vitals.automations.Ask) -> vitals.automations.Automation
-    needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { No }
-{
+/// The wish with an id and a real folder, or why it cannot be.
+pub fn prepared(wish: vitals.automations.Ask) -> vitals.automations.Ask needs { Schedule, vitals.core.Hub, std.sys.Fs, std.sys.Random } fails { No } {
     let ask = wish.clone()
     let old = Schedule.find(ask.id)
-    if old is .None {
+    let is_new = old is .None
+    if is_new {
         if !ask.id.is_empty() { fail No { status: 404, message: "There is no such automation" } }
         ask.id = "m${vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }}"
     }
@@ -164,101 +186,89 @@ pub fn save_automation(wish: vitals.automations.Ask) -> vitals.automations.Autom
     let dir = ask.dir ?? (if old is .Some(a) { a.dir.clone() } else { "" })
     if !chat.is_empty() {
         if vitals.core.Hub.find(chat) is .None { fail No { status: 422, message: "The chat it should go on in does not exist" } }
-    } else {
+    } else if is_new || ask.dir is .Some(_) || ask.agent is .Some(_) {
         ask.dir = .Some(real_folder(dir) ?? fail No { status: 422, message: "This folder does not exist: $dir" })
     }
-    let unsure = if ask.by.is_empty() { false } else { check_wish(ask, old)? }
-    if unsure { ask.enabled = .Some(false) }
+    ask
+}
+
+/// The automation as it would be with `ask`.
+pub fn edited_by(ask: vitals.automations.Ask) -> vitals.automations.Automation needs { Schedule, std.sys.Clock } fails { No } {
+    let old = Schedule.find(ask.id) ?? vitals.automations.Automation { id: ask.id.clone(), by: ask.by.clone() }
+    vitals.automations.edited(old, ask, vitals.core.now_ms()) catch {
+        vitals.automations.Refused { message } => fail No { status: 422, message }
+        std.sys.IoError { kind, .. } => fail No { status: 500, message: "The time zone of this computer cannot be read ($kind)" }
+    }
+}
+
+/// Keeps what `prepared` returned.
+pub fn store_automation(ask: vitals.automations.Ask) -> vitals.automations.Automation
+    needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No }
+{
+    let old = Schedule.find(ask.id)
     let made = Schedule.edit(ask) catch {
         vitals.automations.Refused { message } => fail No { status: 422, message }
         std.sys.IoError { kind, .. } => fail No { status: 507, message: "The automation could not be saved ($kind)" }
     }
+    let who = if vitals.core.Hub.find(ask.by) is .Some(chat) { " by the chat ${chat.name}" } else { "" }
+    if old is .Some(o) && o.enabled && !made.enabled && !who.is_empty() { made = Schedule.change(made.id, .Off("Switched off$who")) ?? made }
     show_automation(made)
-    if made.is_reminder() { settle_reminders(made.agent) }
-    if unsure { must_save(vitals.core.Event { kind: "need", agent: ask.by.clone(), text: question_for(made) })? }
+    if made.is_reminder() { settle_reminders(made.agent) } else {
+        let what = changes_of(old ?? vitals.automations.Automation { id: "" }, made)
+        if !what.is_empty() { announce(if old is .None { "New automation: ${made.name}" } else { "Automation changed: ${made.name}" }, "$what$who", ask.by) }
+    }
     made
 }
 
-/// Refuses what this agent may not do. Otherwise says whether the person has to look at it first.
-priv fn check_wish(ask: vitals.automations.Ask, old: Option<vitals.automations.Automation>) -> bool needs { Schedule, vitals.core.Hub, std.sys.Fs } fails { No } {
+/// What is different, in a few words. The most dangerous comes first, because a notification may cut the rest.
+fn changes_of(old: vitals.automations.Automation, now: vitals.automations.Automation) -> str {
+    let out: Vec<str> = []
+    if !old.id.is_empty() && now.enabled != old.enabled { out.push(if now.enabled { "switched on" } else { "switched off" }) }
+    if now.only_if != old.only_if { out.push("command: ${if now.only_if.is_empty() { "none" } else { vitals.core.headline(now.only_if) }}") }
+    if now.prompt != old.prompt { out.push("prompt: ${vitals.core.headline(now.prompt)}") }
+    if now.when != old.when { out.push("when: ${now.when}") }
+    if now.name != old.name && !old.id.is_empty() { out.push("name, before: ${old.name}") }
+    if now.agent != old.agent || now.dir != old.dir { out.push("place: ${if now.agent.is_empty() { now.dir.clone() } else { "another chat" }}") }
+    if now.model != old.model || now.effort != old.effort { out.push("model") }
+    std.text.join(out, ", ")
+}
+
+/// Whether an agent may save this without asking the person. Refuses what it may not even ask for.
+pub fn is_free(ask: vitals.automations.Ask) -> bool needs { Schedule, vitals.core.Hub, std.sys.Clock } fails { No } {
     let .Some(me) = vitals.core.Hub.find(ask.by) else { fail No { status: 403, message: "There is no such agent" } }
-    let new = vitals.automations.Automation { id: "", by: me.id.clone(), agent: ask.agent.clone() ?? "", when: ask.when.clone() ?? "" }
-    if old is .None && new.is_reminder() {
+    let old = Schedule.find(ask.id)
+    let now = edited_by(ask)?
+    if old is .Some(a) && a.is_reminder() {
+        if a.by != me.id { fail No { status: 403, message: "That is the reminder of another chat" } }
+        if !now.is_reminder() { fail No { status: 422, message: "A reminder comes once, in its own chat and without a command. Make an automation instead" } }
+        return true
+    }
+    if old is .None && now.is_reminder() {
         let open: u64 = 0
         for a in Schedule.all() { if a.agent == me.id && a.is_reminder() { open += 1 } }
         if open >= MAX_REMINDERS { fail No { status: 409, message: "You already have $MAX_REMINDERS open reminders" } }
-        return false
+        return true
     }
-    only_for_the_person(me)?
+    only_for_the_person(me, "automations")?
     if ask.agent is .Some(chat) && !chat.is_empty() && chat != me.id { fail No { status: 403, message: "An automation you make runs in a fresh chat or in your own" } }
-    // Switching off harms nobody.
-    if ask.enabled == .Some(false) { return false }
-    if !heard_others(me.id) { return false }
-    for a in Schedule.all() {
-        if me.state == "needs_you" && me.doing == question_for(a) && a.id != ask.id { fail No { status: 409, message: "The person was just asked about \"${a.name}\". End your turn and wait for the answer first" } }
-    }
-    true
+    // Switching off harms nobody, as long as nothing else comes with it.
+    ask == vitals.automations.Ask { id: ask.id.clone(), by: ask.by.clone(), enabled: .Some(false) }
 }
 
-priv fn only_for_the_person(me: vitals.core.Agent) fails { No } {
-    if !me.parent.is_empty() { fail No { status: 403, message: "A helper cannot change automations. If the person asked for it, tell your lead" } }
-    if me.asked_by != "you" { fail No { status: 403, message: "The person did not start this turn. Only they can ask for this, in a message of their own" } }
-}
-
-/// Tools whose answers were written by somebody else.
-const OUTSIDE: Vec<str> = ["fetch_page", "find_links", "extract", "open_page", "screenshot", "webfetch", "websearch"]
-
-/// Whether anybody but the person had a word in this chat. Then a page may have asked for the automation, not they.
-priv fn heard_others(id: str) -> bool needs { vitals.core.Hub, std.sys.Fs } {
-    for e in vitals.core.read_events(vitals.core.Hub.home(), id, 0, 0, std.u64.MAX) ?? return true {
-        let outside = match e.kind {
-            "user" | "message" => e.why != "you" && !e.why.is_empty() && !e.why.starts_with(REMINDER)
-            "tool" => OUTSIDE.contains(std.text.ascii_lower_str(e.tool).replace("mcp__vitals__", ""))
-            _ => false
-        }
-        if outside { return true }
-    }
+/// The same for deleting one.
+pub fn may_delete(id: str, by: str) -> bool needs { Schedule, vitals.core.Hub } fails { No } {
+    let .Some(a) = Schedule.find(id) else { fail No { status: 404, message: "There is no such automation" } }
+    if by.is_empty() || (a.is_reminder() && a.by == by) { return true }
+    if a.is_reminder() { fail No { status: 403, message: "That is the reminder of another chat" } }
+    only_for_the_person(vitals.core.Hub.find(by) ?? fail No { status: 403, message: "There is no such agent" }, "automations")?
     false
 }
 
-/// What the person has to see before they say yes. It is also how a yes is matched to its automation, so a yes to any
-/// other question switches nothing on.
-priv fn question_for(a: vitals.automations.Automation) -> str needs { vitals.core.Hub } {
-    let place = if vitals.core.Hub.find(a.agent) is .Some(chat) { "In the chat ${chat.name}" } else { "In a new chat each time, in ${a.dir}" }
-    let first = if a.only_if.is_empty() { "" } else { "\nOnly when this command succeeds: ${a.only_if}" }
-    "Switch on \"${a.name}\"? This chat has read text from somebody else, so please look at it first.\n\nWhen: ${a.when}\n$place$first\nPrompt: ${a.prompt}\n\nAnswer yes to switch it on."
-}
-
-const YES: Vec<str> = ["yes", "yes.", "y", "ok"]
-
-/// Switches on the automation the person was just asked about. `false` when `text` is not a yes to such a question.
-pub fn answered_yes(chat: vitals.core.Agent, text: str) -> bool
-    needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No }
-{
-    if chat.state != "needs_you" || !YES.contains(std.text.ascii_lower_str(text).trim()) { return false }
-    let .Some(a) = Schedule.all().find({ a => !a.enabled && chat.doing == question_for(a) }) else { return false }
-    let on = Schedule.edit(vitals.automations.Ask { id: a.id.clone(), enabled: .Some(true) }) catch {
-        vitals.automations.Refused { message } => fail No { status: 422, message }
-        std.sys.IoError { kind, .. } => fail No { status: 507, message: "The automation could not be saved ($kind)" }
-    }
-    show_automation(on)
-    settle(chat)
-    // Its turn still runs. It reads the yes afterwards, as any other message.
-    if occupied(chat) { return false }
-    publish(vitals.core.Event { kind: "user", agent: chat.id.clone(), text: text.clone(), why: "you" })
-    // No turn: there is nothing left to do for the agent, so this costs no tokens.
-    publish(vitals.core.Event { kind: "done", agent: chat.id.clone(), text: "\"${on.name}\" is on. Next run: ${vitals.automations.clock_text(on.next)}, if Vitals is running then", why: "yes" })
-    true
-}
-
-/// Removes one. `by` is the agent that asks, empty for the person.
-pub fn delete_automation(id: str, by: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+/// Removes one.
+pub fn delete_automation(id: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let .Some(a) = Schedule.find(id) else { fail No { status: 404, message: "There is no such automation" } }
-    if !by.is_empty() && !(a.is_reminder() && a.by == by) {
-        only_for_the_person(vitals.core.Hub.find(by) ?? fail No { status: 403, message: "There is no such agent" })?
-    }
     drop_automation(id)
-    if a.is_reminder() { settle_reminders(a.agent) }
+    if a.is_reminder() { settle_reminders(a.agent) } else { announce("Automation deleted: ${a.name}", "${a.when}. ${vitals.core.headline(a.prompt)}", "") }
 }
 
 /// After a change by hand. Without its last reminder a helper is finished, and its lead has to hear that.

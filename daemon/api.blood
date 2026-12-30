@@ -60,10 +60,21 @@ struct NewCheck { command: str }
 struct Undo { seq: u64, sure: bool = false }
 
 @derive(std.Json)
-struct NewPrompt { text: str, from: str = "" }
+struct NewPrompt {
+    text: str
+    from: str = ""
+    /// The question this answers, as `Agent.question` had it.
+    question: u64 = 0
+}
 
 @derive(std.Json)
-struct NewLine { line: str }
+struct NewLine {
+    line: str = ""
+    /// Or, from an agent: a setting, its new value, and who asks.
+    name: str = ""
+    value: str = ""
+    by: str = ""
+}
 
 /// `user` is the person's own folder.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchange
@@ -192,21 +203,26 @@ priv fn events(req: http.Request, id: str) -> http.Response needs { vitals.core.
 }
 
 @derive(std.Json)
-struct SkillView { name: str, about: str }
+struct SkillView { name: str, about: str, from: str }
 
 @derive(std.Json)
 struct Nothing {}
 
 priv fn automations(route: u32, req: http.Request) -> http.Response
-    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio }
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     let id = req.param(0) ?? ""
     try {
         match route {
-            R_AUTOMATION_PUT => http.Response.json(200, save_automation(req.json<vitals.automations.Ask>()?)?)
+            R_AUTOMATION_PUT => {
+                let ask = prepared(req.json<vitals.automations.Ask>()?)?
+                if ask.by.is_empty() || is_free(ask)? { http.Response.json(200, store_automation(ask)?) } else { http.Response.json(202, ask_first(ask.by, Wish { save: .Some(ask.clone()) })?) }
+            }
             R_AUTOMATION_RUN => http.Response.json(200, run_automation(id)?)
             R_AUTOMATION_DELETE => {
-                delete_automation(id, std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? "")?
+                let by = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? ""
+                if !may_delete(id, by)? { return http.Response.json(202, ask_first(by, Wish { delete: id.clone() })?) }
+                delete_automation(id)?
                 http.Response.json(200, Nothing {})
             }
             _ => http.Response.json(200, Schedule.all())
@@ -221,7 +237,7 @@ priv fn automations(route: u32, req: http.Request) -> http.Response
 priv fn skills(dir: str, user: str) -> http.Response needs { vitals.core.Hub, std.sys.Fs } {
     let project = if dir.is_empty() { "" } else { real_folder(dir) ?? return problem(422, "This folder does not exist: $dir") }
     let all = vitals.skills.load_skills(vitals.core.Hub.home(), user, project)
-    http.Response.json(200, [SkillView { name: s.name.clone(), about: vitals.core.headline(s.about) } for s in all])
+    http.Response.json(200, [SkillView { name: s.name.clone(), about: vitals.core.headline(s.about), from: s.from.clone() } for s in all])
 }
 
 priv fn create(req: http.Request) -> http.Response
@@ -251,19 +267,26 @@ priv fn accounts(route: u32, req: http.Request) -> http.Response needs { vitals.
     }
 }
 
-/// Adds one line to `vitals.lua`, as `change_setting` asks, and answers with the settings as they are then.
-priv fn change_config(req: http.Request) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Fs } {
+/// Changes one setting and answers with all of them as they are then, or asks the person first.
+priv fn change_config(req: http.Request) -> http.Response needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let ask = req.json<NewLine>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     let home = vitals.core.Hub.home()
-    vitals.config.add_line(home, ask.line) catch {
-        vitals.config.Refused { message } => return problem(422, message)
-        std.sys.IoError { kind, .. } => return problem(500, "vitals.lua cannot be saved ($kind)")
+    try {
+        if ask.by.is_empty() {
+            if ask.line.is_empty() { return problem(422, "The request is not in the expected form") }
+            return http.Response.json(200, change_setting(home, ask.line)?)
+        }
+        only_for_the_person(vitals.core.Hub.find(ask.by) ?? return problem(403, "There is no such agent"), "settings")?
+        if setting_needs_yes(ask.name) { return http.Response.json(202, ask_first(ask.by, Wish { setting: ask.name.clone(), value: ask.value.clone() })?) }
+        http.Response.json(200, change_setting(home, vitals.config.line_for(ask.name, ask.value)?)?)
+    } catch {
+        No { status, message } => problem(status, message)
+        vitals.config.Refused { message } => problem(422, message)
     }
-    http.Response.json(200, tell_config(home))
 }
 
 /// Tells every open app the settings, so a change shows at once.
-priv fn tell_config(home: str) -> vitals.config.Settings needs { http.SseHub, std.sys.Fs } {
+pub fn tell_config(home: str) -> vitals.config.Settings needs { http.SseHub, std.sys.Fs } {
     let now = vitals.config.load(home)
     let _ = http.SseHub.publish("all", http.SseFrame { event: "config", data: std.json.encode(now) })
     now
@@ -292,7 +315,7 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
     try {
-        if ask.from.is_empty() && answered_yes(agent, ask.text)? { return current(agent.id) }
+        if ask.from.is_empty() && answered(agent, ask.text, ask.question)? { return current(agent.id) }
         send(agent.id, ask.text, ask.from)?
     } catch { No { status, message } => return problem(status, message) }
     current(agent.id)

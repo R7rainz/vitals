@@ -142,9 +142,8 @@ pub fn stop_agent(agent: vitals.core.Agent, by: str) needs { Schedule, vitals.co
     // Its thread may be busy for a while: with another agent, or with a slow disk. Nothing has started, so say it now.
     let family: Vec<vitals.core.Agent> = [agent.clone()]
     family.append_cloned(helpers)
-    for a in family {
-        if !a.after.is_empty() { call_off(a, "Stopped before it started") } else if a.state == "queued" { say_stopped(a.id) }
-    }
+    for a in family { if a.after.is_empty() && a.state == "queued" { say_stopped(a.id) } }
+    call_off_waiting(family, "Stopped before it started")
     // Whoever stops a helper need not be woken to hear that it stopped.
     if !by.is_empty() && by == agent.parent { vitals.core.Hub.heard(agent.id) }
     drop_reminders(agent.id)
@@ -164,6 +163,8 @@ pub fn delete_agent(agent: vitals.core.Agent) -> str
     let home = vitals.core.Hub.home()
     let folder = "$home/worktrees/${agent.id}"
     let in_use = vitals.core.Hub.all().any({ a => a.id != agent.id && (a.dir == folder || a.dir.starts_with("$folder/")) })
+    // Nobody is left to hear from them.
+    call_off_waiting(below(agent.id), "Did not start, because its lead was deleted")
     let kept = if agent.branch.is_empty() { "" } else { drop_copy(home, agent, in_use) }
     vitals.core.Hub.remove(agent.id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The agent's files could not be deleted ($kind)" } }
     let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })

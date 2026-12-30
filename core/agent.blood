@@ -33,6 +33,8 @@ pub struct Agent {
     pub after: Vec<str> = []
     /// When its next reminder comes, in Unix milliseconds, 0 for none. Until then its work is not finished.
     pub wakes: u64 = 0
+    /// Number of the question the person has not answered yet, which is the `seq` of its `need` event. 0 for none.
+    pub question: u64 = 0
     /// Whether its turn ended because Vitals or the computer did, so it can go on.
     pub cut_off: bool = false
     /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be
@@ -82,6 +84,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
             a.state = "queued"
             a.after = []
+            a.question = 0
             a.cut_off = false
             // Work that failed its check stays so until something is changed and checked again.
             if a.proof != "not_proved" { a.proof = "" }
@@ -95,7 +98,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         }
         "tool" => {
             a.steps += 1
-            a.doing = e.text.clone()
+            // The question is what the person has to see.
+            if a.state != "needs_you" { a.doing = e.text.clone() }
         }
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
         "result" => { if !e.ok { a.failed_steps += 1 } }
@@ -127,7 +131,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         }
         "changed" => a.proof = if e.ok { "no_check" } else { "unknown" }
         "check" => a.proof = if e.ok { "proved" } else { "not_proved" }
-        "need" => a.finish("needs_you", e)
+        "need" => {
+            a.finish("needs_you", e)
+            a.question = e.seq
+        }
         "error" => a.finish("failed", e)
         "stopped" => {
             a.finish("stopped", e)
@@ -160,6 +167,7 @@ pub fn headline(text: str) -> str {
 
 priv fn Agent.finish(mut a: Agent, state: str, e: Event) {
     a.after = []
+    a.question = 0
     if a.is_busy() && a.turn_started > 0 && e.ts > a.turn_started { a.worked_ms += e.ts - a.turn_started }
     a.state = state.clone()
     a.doing = e.text.clone()

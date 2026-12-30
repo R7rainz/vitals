@@ -26,7 +26,7 @@ pub fn automation_tools() -> Vec<Tool> {
         Tool {
             name: "remind_me"
             about: "Wake this chat once, later, with a note to yourself. Use it instead of waiting or polling for anything slow, then end your turn."
-            schema: r#"{"type":"object","properties":{"when":{"type":"string","description":"in 20m, or at 18:30"},"text":{"type":"string"}},"required":["when","text"]}"#
+            schema: r#"{"type":"object","properties":{"when":{"type":"string","description":"in 20m, or at 18:30"},"text":{"type":"string","description":"Only the reminder itself. The person reads it too, and this chat still knows the rest"}},"required":["when","text"]}"#
         }
         Tool {
             name: "save_automation"
@@ -65,10 +65,12 @@ priv fn remind_me(input: str, caller: Caller) -> str needs { http.Client, std.sy
     let made = save_wish(caller, vitals.automations.Ask {
         name: .Some("Reminder"), when: .Some(want.when), prompt: .Some(want.text), agent: .Some(caller.agent.clone()), by: caller.agent.clone(),
     })?
-    "You are woken at ${vitals.automations.clock_text(made.next)}, if Vitals is running then. Finish what you can now and end your turn."
+    let (now, at) = (vitals.automations.clock_text(vitals.core.now_ms()), vitals.automations.clock_text(made.next))
+    // The day only when it is another one.
+    if now.len() == 16 && at.len() == 16 && now[0..10] == at[0..10] { "Set for ${at[11..16]}" } else { "Set for $at" }
 }
 
-priv fn save_plan(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } fails { DaemonError } {
+priv fn save_plan(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     let want = std.json.decode<Plan>(input) ?? fail DaemonError { message: "save_automation needs name, when and prompt, or the id of one to change" }
     let .Some(me) = team_of(caller)?.find({ a => a.id == caller.agent }) else { fail DaemonError { message: "Vitals does not know this chat" } }
     let ask = vitals.automations.Ask {
@@ -80,13 +82,19 @@ priv fn save_plan(input: str, caller: Caller) -> str needs { http.Client, std.sy
         ask.model = .Some(me.model.clone())
         ask.effort = .Some(me.effort.clone())
     }
-    let made = save_wish(caller, ask)?
-    if made.enabled {
-        return "Saved \"${made.name}\" as ${made.id}. Next run: ${vitals.automations.clock_text(made.next)}. Tell the person that it runs only while Vitals is running on this computer."
-    }
-    if want.enabled == .Some(false) { return "Saved \"${made.name}\" as ${made.id}. It is switched off." }
-    "Saved \"${made.name}\" as ${made.id}, but it is still off. This chat has read text from somebody else, so the person was asked to say yes to it. End your turn now."
+    let text = post(caller, "/api/automations", std.json.encode(ask))?
+    if was_asked(text) { return ASKED.clone() }
+    let made = std.json.decode<vitals.automations.Automation>(text) ?? fail DaemonError { message: "Vitals sent an answer this version cannot read" }
+    if made.enabled { "Saved \"${made.name}\"" } else { "\"${made.name}\" is switched off" }
 }
+
+/// What the daemon says when a wish waits for the person.
+@derive(std.Json)
+struct Waits { question: u64 }
+
+pub const ASKED: str = "The person was asked to say yes to this. Nothing has changed yet. End your turn now."
+
+pub fn was_asked(answer: str) -> bool { (try std.json.decode<Waits>(answer)).is_ok() }
 
 priv fn save_wish(caller: Caller, ask: vitals.automations.Ask) -> vitals.automations.Automation needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     let text = post(caller, "/api/automations", std.json.encode(ask))?
@@ -109,6 +117,5 @@ priv fn delete_plan(input: str, caller: Caller) -> str needs { http.Client, std.
     let want = std.json.decode<Which>(input) ?? fail DaemonError { message: "delete_automation needs an id" }
     // It becomes part of an address.
     if !vitals.core.is_safe_id(want.id) { fail DaemonError { message: "There is no such automation" } }
-    let _ = delete(caller, "/api/automations/${want.id}?by=${caller.agent}")?
-    "Deleted"
+    if was_asked(delete(caller, "/api/automations/${want.id}?by=${caller.agent}")?) { ASKED.clone() } else { "Deleted" }
 }

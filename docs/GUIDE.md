@@ -1,0 +1,171 @@
+# Vitals: the guide
+
+For people who use Vitals. How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md), and what works today in
+[STATUS.md](STATUS.md).
+
+- [Start](#start)
+- [Talk to an agent](#talk-to-an-agent)
+- [Commands](#commands)
+- [Many chats at once](#many-chats-at-once)
+- [Teams of agents](#teams-of-agents)
+- [Things that run later](#things-that-run-later)
+- [Check, review, undo](#check-review-undo)
+- [Accounts](#accounts)
+- [Settings](#settings)
+- [Safety](#safety)
+- [When something is wrong](#when-something-is-wrong)
+
+## Start
+
+You need a Mac with Apple silicon, `git`, and one of these (Linux on ARM is built too, but nobody has tested it yet): Claude Code, installed and logged in, or an API key.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
+cd your-project
+vitals
+```
+
+The agent works in the folder you start in. Type what you want done and press Enter:
+
+> The total on the invoice page is wrong when there is a discount. Fix it and show me that it works.
+
+The same command updates Vitals later. To build it yourself instead, see the [README](../README.md#start).
+
+## Talk to an agent
+
+| You want to | Do this |
+|---|---|
+| Send a message | Enter |
+| Start a new line | Alt+Enter |
+| Say more while it works | Type and send. Your message waits and starts right after the turn |
+| Stop it | Ctrl+C. What it did so far stays |
+| Close Vitals | Ctrl+C twice. Agents keep working, and the chat is there when you come back |
+| Use single keys instead of typing | Esc. Then Space shows every key that works right now |
+| Go back to typing | `i` or Enter |
+
+Your messages have a ground of their own, so you can tell them from the agent's words. In a longer chat, dots appear at the
+right edge, one for each of your messages. Point at one to read the message and the start of its answer, click it to go there.
+Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them.
+
+When the agent needs you, it asks in the chat, and a Mac notification tells you. Click the notification to open that chat.
+
+## Commands
+
+Type `/` in an empty box. The list shrinks while you type, Tab completes, Enter runs.
+
+| Command | What happens |
+|---|---|
+| `/new fix the login page` | A new chat. With text, it starts right away |
+| `/agents` | Find another chat |
+| `/model sonnet` | The model for this chat, from the next message |
+| `/effort high` | How hard it thinks: `low`, `medium`, `high`, `xhigh` or `max` |
+| `/name Invoice bug` | Another name for this chat |
+| `/timeline` | Your messages, to read again or go back to |
+| `/team`, `/plan`, `/automate`, `/remind` | See below |
+| `/review`, `/check`, `/undo` | See [Check, review, undo](#check-review-undo) |
+| `/account` | Your accounts |
+| `/settings` | Every setting, to read and to change |
+| `/help` | Every key |
+
+Skills and commands you already made for Claude Code are in the list too. Vitals looks in `.claude/skills`, `.agents/skills`
+and `.claude/commands`, in your home folder and in the project.
+
+**`/plan add a discount from 20 items on`** reads the code, writes a short plan with its risks, changes nothing and asks you to go
+ahead.
+
+## Many chats at once
+
+Each chat is an agent of its own. One that waits for you is a file on disk without a process, so having many open costs little.
+
+- `/new` starts another chat. `Ctrl+F` finds one by name, folder or what it is doing.
+- After Esc, `e` opens and closes the list of chats, and `v` shows several side by side in a wide window.
+- Up to 8 agents work at the same time, more wait for their turn. The setting is `slots`.
+- Two agents in one folder could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It
+  then works on its own Git branch. This needs a Git project.
+
+## Teams of agents
+
+**`/team build the export page with tests`** lets the agent plan the parts, start helpers for them and check the result. You can
+also just ask in your own words: "use two helpers, one for the page and one for the tests".
+
+- Every helper is a chat of its own. Open it, read what it does, and write to it.
+- A helper can wait for others, for example a reviewer that starts when the page and the tests are done.
+- The first agent leads. It is woken when its helpers are done, and only it notifies you.
+- Stopping the lead stops its helpers.
+
+## Things that run later
+
+They run only while Vitals is running. It keeps running when you close the app. What was missed while the computer slept is
+made up for with one run.
+
+**`/remind 20m check whether the build passed`** wakes this chat again once. An agent may have 5 reminders open.
+
+**`/automate every weekday at 9 look at new issues and sort them`** makes a job that comes back.
+
+| When | Example |
+|---|---|
+| Again and again | `every 30m`, `every 2h`. From 5 minutes to 7 days |
+| At a time | `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30` |
+| Once | `in 20m`, `at 18:30` |
+
+A job can have a check that runs first and costs nothing, such as "only when there are new commits". The agent starts only when
+the check says so. A job that fails 3 times in a row switches itself off and tells you.
+
+## Check, review, undo
+
+- **Check.** `/check` sets the command that proves work in this project, such as `npm test`. After each turn with changes Vitals
+  runs it. When it fails, the agent gets the output and tries again, up to 3 times.
+- **Review.** `/review` lets a second agent, which did not do the work, read the changes and look for faults.
+- **Undo.** `/undo` takes back the files the last turn changed. It never touches your branch or what you staged, and it stops
+  when you changed the same file since. It needs a Git project, and it cannot take back what a command did elsewhere.
+
+## Accounts
+
+Vitals works with your Claude Code login and with API keys, also of services that speak the OpenAI format. `/account` lists
+them, best first. When one reaches its limit or its login runs out, work goes on with the next one.
+
+Vitals runs your own Claude Code and never reads its login. An API key you add is kept in a file only your user can read.
+
+## Settings
+
+Three ways, all the same: `/settings`, asking an agent ("make the accent pink"), or the file `~/.vitals/vitals.lua`:
+
+```lua
+vitals.model = "sonnet"
+vitals.notify.done = false
+vitals.theme.accent = "#7aa2f7"
+vitals.keys.next = "l"
+```
+
+| Setting | What it does | Default |
+|---|---|---|
+| `slots` | How many agents work at once, 1 to 64. After a restart of Vitals | 8 |
+| `model`, `effort` | For new agents | the account's own |
+| `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
+| `hints` | The line of keys at the bottom | true |
+| `rail` | The dots beside the chat | true |
+| `notify.need`, `notify.failed`, `notify.done` | Notifications when an agent asks, fails or finishes | true |
+| `notify.helpers` | Helpers notify too, not only their lead | false |
+| `theme.*` | Colours, as `#RRGGBB` | see `/settings` |
+| `keys.*` | Keys, one character, `tab` or `space` | see `/settings` |
+
+## Safety
+
+- An agent works with your rights in your folders. Vitals is not a sandbox. Use one for code you do not trust.
+- Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
+  shell can still edit files, those of Vitals too.
+- Vitals listens on this computer only, and every request needs a key.
+- Your API keys are replaced by a stand-in in everything Vitals saves or shows.
+
+## When something is wrong
+
+| What you see | What to do |
+|---|---|
+| "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
+| "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
+| A login ran out | `/account` shows the command to log in again |
+| "Port ... belongs to a Vitals with another data folder" | Start with `vitals --port 7900` or another free number |
+| Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
+| Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |
+
+Everything Vitals keeps is in `~/.vitals`. Copy that folder to back it up, but share it with nobody: your API keys are in it.
