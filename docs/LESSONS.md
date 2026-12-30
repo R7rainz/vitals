@@ -106,6 +106,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   something, with a script, 30 times a second.
 - **The clock was set back an hour, and for an hour no yes counted and nobody looked how busy the computer was.** Each wait said "not yet", because
   the time it began lay ahead. Ask `vitals.core.has_passed`, never compare a noted time with `now` yourself, and test with a clock that jumps back.
+- **A new login got the limit of the old one, and every chat waited for days.** Limits were noted for an account, but a person logs in to the same
+  folder again as somebody else, and a turn that began before that still reported. Note with every fact whose it is, and compare when it is used.
+  Clearing it once, when the change is seen, is too early for what comes late and too late for what happened while Vitals was closed.
 - **Asked for what process 0 has started, the answer is every process on the computer.** `roots_of` in `core/stop.blood` never
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet

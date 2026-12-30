@@ -121,11 +121,12 @@ priv fn tell_login(id: str, state: str) needs { http.SseHub } {
 }
 
 /// `vars` is the environment of the daemon.
-pub fn login_loop(vars: Vec<(str, str)>) needs { Logins, Schedule, Notices, http.SseHub, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn login_loop(vars: Vec<(str, str)>) needs { Addresses, Logins, Schedule, Notices, http.SseHub, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     while Logins.take() is .Some(job) {
         let (state, text) = run_login(job, vars)
         if Logins.stands(job.number, state, "", text) { tell_login(job.id, state) }
         if state != "works" { continue }
+        Addresses.look(.Changed(job.id.clone()))
         // Work that waited for an account goes on. The person hears of it whoever did it, because an account reads their chats.
         Schedule.look()
         announce("Logged in", text, "")
