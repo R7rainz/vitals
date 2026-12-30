@@ -56,6 +56,11 @@ pub enum Call {
     SaveAccount { body: str }
     OrderAccounts { body: str }
     DeleteAccount { id: str }
+    /// Starts one. An empty `id` is a new login under the next free name.
+    Login { id: str }
+    LoginView { id: str }
+    LoginCode { id: str, code: str }
+    EndLogin { id: str }
 }
 
 /// News from the live stream, in order.
@@ -97,6 +102,9 @@ struct NewCheck { command: str }
 
 @derive(std.Json)
 struct NewLine { line: str }
+
+@derive(std.Json)
+struct TypedCode { code: str }
 
 /// Follows the live stream and connects again whenever it ends. Returns when the app closes.
 pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
@@ -215,6 +223,10 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { 
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?
         .OrderAccounts { body } => vitals.tools.post(at, "/api/accounts/order", body)?
         .DeleteAccount { id } => vitals.tools.delete(at, "/api/accounts/$id")?
+        .Login { id } => vitals.tools.post(at, if id.is_empty() { "/api/accounts/login" } else { "/api/accounts/$id/login" }, "{}")?
+        .LoginView { id } => vitals.tools.get(at, "/api/accounts/$id/login")?
+        .LoginCode { id, code } => vitals.tools.post(at, "/api/accounts/$id/login/code", std.json.encode(TypedCode { code: code.clone() }))?
+        .EndLogin { id } => vitals.tools.delete(at, "/api/accounts/$id/login")?
     }
 }
 

@@ -27,7 +27,7 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
         }
         .Paste { span } => {
             let text = std.bytes.to_str(raw[span.off..span.off + span.len]) ?? return .None
-            if a.picker is .Some(p) {
+            if a.login is .Some(_) { a.login_paste(text) } else if a.picker is .Some(p) {
                 let next = p.clone()
                 if next.input.paste(text) { next.typed() }
                 a.picker = .Some(next)
@@ -76,6 +76,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         return .Redraw
     }
     if a.menu && !a.menu_key(code) { return .Redraw }
+    if a.login is .Some(_) {
+        a.login_key(code, mods)
+        return .Redraw
+    }
     if a.picker is .Some(p) {
         a.picker_key(p.clone(), code, mods)
         return .Redraw
@@ -316,7 +320,7 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
         a.picker = .Some(next)
         return .Redraw
     }
-    if a.form is .Some(_) || a.accounts is .Some(_) || a.menu { return .None }
+    if a.form is .Some(_) || a.accounts is .Some(_) || a.has_layer() { return .None }
     if a.reader.is_open() && col >= a.list_width() {
         // The column under the mouse moves, whichever is in focus.
         let back = a.focus

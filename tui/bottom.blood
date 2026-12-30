@@ -24,7 +24,7 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         return a.line(mut v, t, width, false, [Piece { text: "$edge${ui.tokens.fit(a.note, width - edge.len() - 1, .Right)}", ink: if a.note_is_bad { .Bad } else { .Strong } }])
     }
     // The person can put away the keys, not those of something that opened.
-    let hints: Vec<Hint> = if !a.settings.hints && !(a.menu || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_)) { [] } else { a.hints() }
+    let hints: Vec<Hint> = if !a.settings.hints && !(a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_)) { [] } else { a.hints() }
     let left: Vec<(Piece, Option<Target>)> = if a.has_box() { a.tags() } else { [(Piece { text: edge.clone() }, .None)] }
     let taken = a.margin()
     for (p, _) in left { taken += p.text.str_width() }
@@ -123,6 +123,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
         return out
     }
+    if a.login is .Some(l) { return login_hints(l) }
     if a.picker is .Some(p) {
         out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else if p.seek is .Messages { "stay there" } else { "open" }))
         if p.seek is .Messages { return [out[0].clone(), hint("Ctrl+E", 0, "write it again"), hint("Ctrl+Y", 0, "copy"), hint("Ctrl+Z", 0, "undo its files"), hint("Esc", terminal.KEY_ESCAPE, "back")] }
@@ -151,7 +152,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         return out
     }
     if a.accounts is .Some(list) {
-        if list.get_view(a.account_at) is .Some(x) && (x.state is "login" | "limit" | "error") { out.push(letter(k.fixed, "it is fixed")) }
+        if list.get_view(a.account_at) is .Some(x) && (x.state is "login" | "limit" | "error") { out.push(letter(k.fixed, if x.state == "login" && x.kind == "claude" { "log in" } else { "it is fixed" })) }
         out.push(letter(k.new, "add"))
         if !list.is_empty() {
             out.push(letter(k.change, "change"))

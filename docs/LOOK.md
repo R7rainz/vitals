@@ -37,7 +37,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
  ›       What next?                                                                   (on a dark band)
 
-          opus 5.6   xhigh   shop  main                     / commands    Ctrl+F chats    Ctrl+O work
+          opus 5.6   xhigh   shop  main                     / commands    Ctrl+G agents   Ctrl+O work
 ```
 
 - **The monitor** is the first two rows: the name, the pulse of the whole chat two rows high, and the numbers. In a window under 30
@@ -83,7 +83,7 @@ vitals.widgets.bottom = { "model", "effort", "place" }
 | Name | Shows |
 |---|---|
 | `model`, `effort`, `place` | what works here, and in which folder and branch |
-| `asks`, `working`, `failed`, `agents` | how many agents are in which state, and how many there are |
+| `asks`, `working`, `failed`, `cut_off`, `queued`, `agents` | how many agents are in which state, and how many there are |
 | `limits` | how much of each window of the account is used, and when it is free again from 80% on: `5H LIMIT` over `91%`, and `until 15:30` in place of the label |
 | `spend` | today's cost over all agents. With a subscription nothing is charged for it, so the label is `TODAY, WORTH`, and `TODAY` with an API key |
 | `tokens` | what this chat has used |

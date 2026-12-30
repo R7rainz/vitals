@@ -92,6 +92,7 @@ model or the effort under the box opens the same list.
 | `/automations` | What runs by itself: run it now, switch it off or on, delete it |
 | `/review`, `/check`, `/undo` | See [Check, review, undo](#check-review-undo) |
 | `/account` | Your accounts |
+| `/login work` | Logs that account in again, or adds a new one with this name. Alone it shows the logins you have |
 | `/settings awake false` | Every setting, to read and to change. `default` puts the usual value back |
 | `/help` | Every key |
 
@@ -160,6 +161,9 @@ In the browser, choose the account you want to add. The same command with a name
 that turns out to be one you have already is not added, because both would share one limit: log out of claude.ai in the browser
 first, then try again.
 
+In the app, `/login` does the same without a terminal. Mostly the page in the browser is all there is to do. When it did not open, `c`
+copies the link, and when the page shows a code, paste it into the card. A chat that waits for a login says so in its box: press Enter.
+
 `/account` shows the same list in the app, best first. When an account reaches its limit or its login runs out, work goes on with the
 next one.
 
@@ -205,7 +209,7 @@ vitals.keys.next = "l"
 |---|---|
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
-| A login ran out | `vitals accounts` names it, and `vitals login` with that name logs it in again |
+| A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
 | "Port ... belongs to a Vitals with another data folder" | Start with `vitals --port 7900` or another free number |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
 | Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |

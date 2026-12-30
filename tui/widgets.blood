@@ -3,7 +3,7 @@
 namespace vitals.tui
 
 /// Shown in this order from the left. Where it is narrow the last ones go first, so this is also the order of importance.
-const TOP: Vec<str> = ["asks", "working", "failed", "tokens", "agents"]
+const TOP: Vec<str> = ["asks", "working", "failed", "cut_off", "queued", "tokens", "agents"]
 
 pub struct Widget {
     pub name: str
@@ -45,6 +45,14 @@ priv fn App.widget(a: App, name: str) -> Option<Widget> {
         "failed" => {
             let n = a.count_of("failed")
             if n == 0 { .None } else { .Some(Widget { name: "failed", label: "FAILED", value: "$n", words: "$n failed", ink: .Bad }) }
+        }
+        "cut_off" => {
+            let n = a.cut_count()
+            if n == 0 { .None } else { .Some(Widget { name: "cut_off", label: "CUT OFF", value: "$n", words: "$n cut off", ink: .Mark }) }
+        }
+        "queued" => {
+            let n = a.count_of("queued")
+            if n == 0 { .None } else { .Some(Widget { name: "queued", label: "WAITING", value: "$n", words: "$n waiting", ink: .Soft }) }
         }
         "agents" => if a.agents.is_empty() { .None } else { .Some(Widget { name: "agents", label: "AGENTS", value: "${a.agents.len()}", words: plural(a.agents.len(), "agent"), ink: .Soft }) }
         // Of this chat, so without one there is nothing to say.
