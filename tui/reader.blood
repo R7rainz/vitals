@@ -18,8 +18,9 @@ pub struct Place {
     pub open: Vec<u64> = []
 }
 
-/// The line for files read in a row and the first of them come from the same event, so its number alone would not do.
-priv fn key_of(i: Item) -> u64 { i.seq * 2 + if i.kind is .Fold { 1 } else { 0 } }
+/// The line for files read in a row and the first of them come from the same event, and so do a message and the pulse under
+/// it, so its number alone would not do.
+fn key_of(i: Item) -> u64 { i.seq * 3 + if i.kind is .Fold { 1 } else if i.kind is .Pulse { 2 } else { 0 } }
 
 pub struct Reader {
     pub story: Story
@@ -90,6 +91,7 @@ pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
         r.tight = look.tight
         r.story.changed = 0
     }
+    if look.work_open != r.story.work_open { r.story.show_work(look.work_open) }
     let follow = r.heights.is_following_tail()
     r.page = std.num.max<u64>(page, 1).to_i64()
     if r.place is .Some(p) && r.story.loaded {
@@ -113,7 +115,7 @@ pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
 
 /// The first item made from event `seq` or a later one.
 pub fn Reader.item_of(r: Reader, seq: u64) -> u64 {
-    for i in 0..r.story.items.len() { if r.story.items[i].seq >= seq && !(r.story.items[i].kind is .Fold) { return i } }
+    for i in 0..r.story.items.len() { if r.story.items[i].seq >= seq && !(r.story.items[i].kind is .Fold | .Pulse) { return i } }
     r.story.items.len()
 }
 
@@ -135,7 +137,7 @@ priv fn Reader.top_place(r: Reader) -> Place {
 pub fn Reader.can_pick(r: Reader, i: u64) -> bool {
     if i >= r.story.items.len() || r.heights.height(i) == 0 { return false }
     let x = r.story.items[i]
-    if x.kind is .Fold { !x.text.is_empty() } else { x.kind is .Step | .Think | .Asked | .Wrote || !x.output.is_empty() }
+    if x.kind is .Fold { !x.text.is_empty() } else if x.kind is .Pulse { !x.beats.is_empty() } else { x.kind is .Step | .Think | .Asked | .Wrote || !x.output.is_empty() }
 }
 
 /// The line the person sees for item `i`: its first one with something of its own on it.
@@ -212,6 +214,24 @@ pub fn Reader.toggle(mut r: Reader) {
         r.heights.set_follow_tail(false, r.page)
         r.story.toggle(i)
     }
+}
+
+/// Opens or closes the work of the newest turn. `false` when it has none.
+pub fn Reader.toggle_work(mut r: Reader) -> bool {
+    let found: Option<u64> = .None
+    for i in 0..r.story.items.len() { if r.story.items[i].kind is .Pulse && !r.story.items[i].beats.is_empty() { found = .Some(i) } }
+    let i = found ?? return false
+    let seen = i < r.heights.len() && r.sees(r.title_of(i))
+    r.story.toggle(i)
+    r.spot = .None
+    // While it runs the newest step is what counts, and once it is closed the answer.
+    if !r.story.is_past && (!r.story.items[i].open || r.story.items[i].state is .Running) {
+        r.heights.set_follow_tail(true, r.page)
+    } else {
+        r.heights.set_follow_tail(false, r.page)
+        if !seen { r.place = .Some(Place { seq: r.story.items[i].seq, row: 0, open: [key_of(x) for x in r.story.items if x.open] }) }
+    }
+    true
 }
 
 /// Goes on `LOAD` events earlier, or later in a part from the past. `false` when there is nothing more, or the last

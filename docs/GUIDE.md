@@ -39,6 +39,7 @@ The same command updates Vitals later. To build it yourself instead, see the [RE
 | Start a new line | Alt+Enter |
 | Say more while it works | Type and send. Your message waits and starts right after the turn |
 | Stop it | Ctrl+C. What it did so far stays |
+| See what it did | Ctrl+O, or click the row of bars. The same closes it |
 | Close Vitals | Ctrl+C twice. Agents keep working, and the chat is there when you come back |
 | Use single keys instead of typing | Esc. Then Space shows every key that works right now |
 | Go back to typing | `i` or Enter |
@@ -46,6 +47,11 @@ The same command updates Vitals later. To build it yourself instead, see the [RE
 Your messages have a ground of their own, so you can tell them from the agent's words. In a longer chat, dots appear at the
 right edge, one for each of your messages. Point at one to read the message and the start of its answer, click it to go there.
 Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them.
+
+Everything an agent does for one message is one row of bars, its pulse: a bar for each step, higher when it took longer. Blue looked at
+something, green changed a file, violet ran a command, cyan is work with other agents, and red went wrong. Beside it stands what
+happens now, and afterwards what it came to. Questions and failures always stand open. If you would rather see every step all the time:
+`/settings work open`.
 
 To copy, drag over the text with the mouse and let go. You get the text itself, without line breaks that only came from the width
 of the window. Two clicks take a word, three a paragraph. Point at a block of code and click `copy` to get just that. Without a mouse:
@@ -160,6 +166,7 @@ vitals.keys.next = "l"
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
 | `hints` | The line of keys at the bottom | true |
 | `rail` | The dots beside the chat | true |
+| `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `notify.need`, `notify.failed`, `notify.done` | Notifications when an agent asks, fails or finishes | true |
 | `notify.helpers` | Helpers notify too, not only their lead | false |
 | `theme.*` | Colours, as `#RRGGBB` | see `/settings` |

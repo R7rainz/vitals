@@ -42,10 +42,12 @@ const SLIM: u64 = 50
 /// The lines of `item`. `who` is behind `item.why`, or the agent itself where its turn starts.
 pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
     let out: Vec<Line> = []
-    if item.hidden { return out }
+    if item.hidden || item.shut { return out }
     if item.gap { out.push(Line {}) }
     if item.starts { out.push(Line { mute: true, pieces: [Piece { text: ui.tokens.fit(who.text, width, .Right), ink: who.ink }] }) }
     match item.kind {
+        // What stands in it needs the clock, so `App.pulse_lines` puts it there.
+        .Pulse => out.push(Line { mute: true })
         .Fold => if !item.text.is_empty() { out.push(headline(item, "", width)) }
         .Step => step_lines(item, width, mut out)
         .Think => if item.open {
@@ -95,7 +97,7 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
 }
 
 /// What a tool does, by its name.
-priv fn ink_of_tool(name: str) -> Ink {
+fn ink_of_tool(name: str) -> Ink {
     match std.text.ascii_lower_str(name) {
         "read" | "read_file" | "ls" | "notebookread" => .Read
         "edit" | "multiedit" | "write" | "notebookedit" | "edit_file" | "write_file" => .Change

@@ -1,0 +1,178 @@
+/// What is folded away in a chat: the work of a turn behind its pulse, and files read in a row behind one line. Keeps the
+/// pulse up to date while events come. How the pulse looks is in pulse.blood.
+namespace vitals.tui
+
+/// Letters of the longest text that counts as a remark between two steps.
+const REMARK: u64 = 240
+
+/// Whether it folds behind the pulse. Questions, failures and what the agent wrote for the person never do.
+fn Item.is_work(i: Item) -> bool { i.kind is .Step | .Think | .Fold || i.aside }
+
+/// `ts` is when the turn was asked for, 0 when that is not loaded.
+fn Story.start_pulse(mut s: Story, seq: u64, ts: u64) {
+    s.looked = []
+    s.edited = []
+    s.push(Item { kind: .Pulse, seq, ts, text: "Starting", open: s.work_open })
+    s.pulse = .Some(s.items.len() - 1)
+}
+
+/// Adds a step to the pulse of its turn.
+priv fn Story.add_beat(mut s: Story, beat: Beat, now: str) {
+    if s.pulse is .None { s.start_pulse(beat.seq, 0) }
+    let p = s.pulse ?? return
+    s.items[p].state = .Running
+    s.items[p].text = now.clone()
+    s.items[p].beats.push(beat)
+}
+
+fn Story.now(mut s: Story, text: str) { if s.pulse is .Some(p) { s.items[p].text = text.clone() } }
+
+fn Story.add_thought(mut s: Story, e: vitals.core.Event) {
+    s.end_live()
+    // The event comes when the thought is done.
+    let took = if s.heard > 0 { since(s.heard, e.ts) } else { 0 }
+    s.add_beat(Beat { seq: e.seq, ink: .Soft, took, state: .Ok }, "Thinking")
+    s.push(Item { kind: .Think, seq: e.seq, ts: e.ts, text: clean(e.text, true), state: .Ok, took })
+}
+
+fn Story.count(mut s: Story, e: vitals.core.Event, name: str, on: str) {
+    let ink = ink_of_tool(name)
+    let said = first_words(clean(e.text, false), 200)
+    s.add_beat(Beat { seq: e.seq, ink, from: e.ts }, if said.is_empty() { "$name $on" } else { said })
+    let p = s.pulse ?? return
+    match ink {
+        .Read => if !s.looked.contains(on) {
+            s.looked.push(on.clone())
+            s.items[p].tally.looked += 1
+        }
+        .Search => s.items[p].tally.searched += 1
+        .Run => s.items[p].tally.ran += 1
+        // Counted once it is done.
+        .Change => {}
+        _ => if std.text.ascii_lower_str(name) is "start_helper" | "task" | "agent" { s.items[p].tally.helpers += 1 } else { s.items[p].tally.others += 1 }
+    }
+}
+
+/// The step in item `i` got its result.
+fn Story.end_beat(mut s: Story, i: u64, ok: bool) {
+    let p = s.pulse ?? return
+    let going = false
+    for b in mut s.items[p].beats {
+        if b.seq == s.items[i].seq {
+            b.took = s.items[i].took
+            b.state = s.items[i].state
+        } else if b.state is .Running { going = true }
+    }
+    if !ok && !s.items[i].quiet { s.items[p].tally.failed += 1 }
+    if ok && ink_of_tool(s.items[i].name) is .Change && !s.edited.contains(s.items[i].text) {
+        s.edited.push(s.items[i].text.clone())
+        s.items[p].tally.changed += 1
+    }
+    if !going { s.items[p].text = "Thinking" }
+}
+
+/// The turn is over. Returns whether its pulse shows. `ts` is 0 when nobody said when it ended.
+fn Story.rest(mut s: Story, ts: u64) -> bool {
+    let p = s.pulse ?? return false
+    if s.items[p].state is .Running && s.asked > 0 && ts > 0 { s.items[p].took = since(s.asked, ts) }
+    s.items[p].state = .Ok
+    for b in mut s.items[p].beats { if b.state is .Running { b.state = .Unknown } }
+    s.settle()
+    s.pulse = .None
+    !s.items[p].hidden
+}
+
+/// A turn that only answers needs no pulse. Until it does, the pulse shows that something goes on.
+fn Story.settle(mut s: Story) {
+    let p = s.pulse ?? return
+    s.hide(p, s.items[p].beats.is_empty() && (s.spoke || !(s.items[p].state is .Running)))
+}
+
+/// Called when the next text begins: the one before it was said between two steps, so it goes with them. One that is long
+/// was written to be read and stays.
+fn Story.fold_remark(mut s: Story) {
+    let p = s.pulse ?? return
+    let worked = false
+    loop (i: u64 = s.items.len()) {
+        if i <= p + 1 || s.items[i - 1].aside || s.items[i - 1].kind is .Question { return }
+        if s.items[i - 1].kind is .Step | .Think { worked = true }
+        if s.items[i - 1].kind is .Say && worked && is_remark(s.items[i - 1].text) {
+            s.items[i - 1].aside = true
+            s.items[i - 1].shut = !s.items[p].open
+            s.touch(i - 1)
+        }
+        continue(i - 1)
+    }
+}
+
+/// One short paragraph.
+priv fn is_remark(text: str) -> bool { text.char_count() <= REMARK && !text.trim().contains("\n\n") }
+
+/// Shows or hides what stands behind the pulse in item `p`.
+priv fn Story.fold_work(mut s: Story, p: u64) {
+    s.touch(p)
+    for i in p + 1..s.items.len() {
+        if s.items[i].kind is .Asked | .Pulse { return }
+        if s.items[i].is_work() { s.items[i].shut = !s.items[p].open }
+    }
+}
+
+/// Opens or closes the work of every turn, also of those to come.
+pub fn Story.show_work(mut s: Story, open: bool) {
+    s.work_open = open
+    for i in 0..s.items.len() { if s.items[i].kind is .Pulse && s.items[i].open != open { s.toggle(i) } }
+}
+
+// Files read in a row, and what the person opens
+
+/// Puts the files read in a row around item `at` on one line, once two are read. One that still runs or failed shows by
+/// itself, and so does one the person reads.
+fn Story.fold_reads(mut s: Story, at: u64) {
+    if s.items[at].file.is_empty() && !(s.items[at].kind is .Fold) { return }
+    let head = at
+    while head > 0 && !(s.items[head].kind is .Fold) { head -= 1 }
+    let end = head + 1
+    let files: Vec<str> = []
+    let done: u64 = 0
+    while end < s.items.len() && !s.items[end].file.is_empty() {
+        if s.items[end].state is .Ok {
+            done += 1
+            if !files.contains(s.items[end].file) { files.push(s.items[end].file.clone()) }
+        }
+        end += 1
+    }
+    let text = if done < 2 { "" } else { std.text.join(files, ", ") }
+    if s.items[head].text != text {
+        s.items[head].text = text
+        s.touch(head)
+    }
+    for i in head + 1..end { s.hide(i, done > 1 && !s.items[head].open && s.items[i].state is .Ok && !s.items[i].open) }
+}
+
+fn Story.hide(mut s: Story, at: u64, yes: bool) {
+    if s.items[at].hidden == yes { return }
+    s.items[at].hidden = yes
+    s.touch(at)
+}
+
+/// Folds or unfolds what the person points at.
+pub fn Story.toggle(mut s: Story, at: u64) {
+    if at >= s.items.len() { return }
+    s.items[at].open = !s.items[at].open
+    if s.items[at].kind is .Pulse { return s.fold_work(at) }
+    s.fold_reads(at)
+    s.touch(at)
+}
+
+/// Unfolds what hides an item.
+pub fn Story.reveal(mut s: Story, at: u64) {
+    if at < s.items.len() && s.items[at].shut {
+        let p = at
+        while p > 0 && !(s.items[p].kind is .Pulse) { p -= 1 }
+        s.toggle(p)
+    }
+    if at >= s.items.len() || !s.items[at].hidden || s.items[at].file.is_empty() { return }
+    let head = at
+    while head > 0 && !(s.items[head].kind is .Fold) { head -= 1 }
+    s.toggle(head)
+}

@@ -1,0 +1,123 @@
+/// The pulse of a turn: one bar for each step, and the one row that stands for all of the agent's work. How the row looks
+/// and what it says. Which items are folded behind it is in story.blood, the colours and signs are in look.blood.
+namespace vitals.tui
+
+/// More steps than this share bars.
+const MOST_BARS: u64 = 40
+/// A step up to this many milliseconds gets the bar at the same place, a longer one the highest.
+const TOOK: [u64; 7] = [100, 300, 1000, 3000, 10_000, 30_000, 100_000]
+
+/// One step of a turn: what kind it was and how long it took.
+@derive(Copy, std.Eq, std.Show)
+pub struct Beat {
+    /// The event of the step.
+    pub seq: u64
+    pub ink: Ink
+    pub from: u64 = 0
+    pub took: u64 = 0
+    pub state: StepState = .Running
+}
+
+/// What the steps of a turn did, to say it in words.
+@derive(Copy, std.Eq, std.Show)
+pub struct Tally { pub looked: u64 = 0, pub searched: u64 = 0, pub changed: u64 = 0, pub ran: u64 = 0, pub helpers: u64 = 0, pub others: u64 = 0, pub failed: u64 = 0 }
+
+/// Which of the eight bars, from 0.
+pub fn height_of(ms: u64) -> u64 {
+    for i in 0..TOOK.len() { if ms <= TOOK[i] { return i } }
+    TOOK.len()
+}
+
+/// The bars, at most `most`. Neighbours that share one give it the height of the longest, and a failure gives it the colour.
+/// `now` is the clock for a step that still runs.
+pub fn bars_of(beats: Vec<Beat>, most: u64, now: u64) -> Vec<Piece> {
+    let n = beats.len()
+    let wide = std.num.min<u64>(n, most)
+    let out: Vec<Piece> = []
+    for c in 0..wide {
+        let longest: u64 = 0
+        let ink: Ink = beats[c * n / wide].ink
+        let bad = false
+        for i in c * n / wide..(c + 1) * n / wide {
+            let b = beats[i]
+            let took = if b.state is .Running { since(b.from, now) } else { b.took }
+            if took > longest {
+                longest = took
+                ink = b.ink
+            }
+            if b.state is .Failed { bad = true }
+        }
+        if bad { ink = .Bad }
+        let bar = BARS[height_of(longest)]
+        let last = out.len()
+        if last > 0 && out[last - 1].ink == ink { out[last - 1].text.push(bar) } else { out.push(Piece { text: bar.clone(), ink }) }
+    }
+    out
+}
+
+priv fn many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
+
+/// `looked at 2 files`, `changed 1`, `ran 4 commands`: each part in the colour of its bars where the design gives it one.
+pub fn words_of(t: Tally) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    if t.looked > 0 { out.push(Piece { text: "looked at ${many(t.looked, "file", "files")}", ink: .Soft }) }
+    if t.searched > 0 { out.push(Piece { text: if t.searched == 1 { "searched once" } else { "searched ${t.searched} times" }, ink: .Soft }) }
+    // Files were named already.
+    if t.changed > 0 { out.push(Piece { text: if t.looked > 0 { "changed ${t.changed}" } else { "changed ${many(t.changed, "file", "files")}" }, ink: .Change }) }
+    if t.ran > 0 { out.push(Piece { text: "ran ${many(t.ran, "command", "commands")}", ink: .Run }) }
+    if t.helpers > 0 { out.push(Piece { text: "started ${many(t.helpers, "helper", "helpers")}", ink: .Team }) }
+    if t.others > 0 { out.push(Piece { text: "used ${many(t.others, "other tool", "other tools")}", ink: .Team }) }
+    if t.failed > 0 { out.push(Piece { text: "${t.failed} failed", ink: .Bad }) }
+    out
+}
+
+/// The row of a turn in `width` cells. While it runs, `doing` stands beside the bars, otherwise what it came to.
+pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64) -> Line {
+    let time = if live { span(since(item.ts, now)) } else if item.took > 0 { span(item.took) } else { "" }
+    // Without its start nobody knows how long it took.
+    if item.ts == 0 { time = "" }
+    let pieces = bars_of(item.beats, std.num.clamp<u64>(width / 3, 6, MOST_BARS), now)
+    let used = join_text(pieces).str_width()
+    let room = std.u64.saturating_sub(width, used + time.str_width() + 2)
+    if live {
+        let gap = if used == 0 { 0 } else { 3 }
+        if room > gap + 4 {
+            let text = ui.tokens.fit(doing, room - gap, .Right)
+            used += gap + text.str_width()
+            pieces.push(Piece { text: "${std.text.repeat(" ", gap)}$text", ink: .Strong })
+        }
+    } else {
+        let words = words_of(item.tally)
+        // What went wrong is said before anything else when not all of it fits.
+        let kept = if item.tally.failed > 0 { 3 + words[words.len() - 1].text.str_width() } else { 0 }
+        for i in 0..words.len() {
+            let last = i + 1 == words.len() && kept > 0
+            let need = 3 + words[i].text.str_width()
+            if need + (if last { 0 } else { kept }) > room { continue }
+            room -= need
+            used += need
+            pieces.push(Piece { text: "   ${words[i].text}", ink: words[i].ink })
+        }
+    }
+    if used + time.str_width() < width { pieces.push(Piece { text: "${std.text.repeat(" ", width - used - time.str_width())}$time", ink: if live { .Live } else { .Soft } }) }
+    Line { pieces, mute: true }
+}
+
+/// The lines of the pulse in item `i`, as many as `lines_of` counts for it.
+fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
+    let item = r.story.items[i]
+    let out = lines_of(item, Name {}, a.look, width)
+    if out.is_empty() { return out }
+    out.truncate(out.len() - 1)
+    let agent = a.find(r.story.id)
+    let live = item.state is .Running && !r.story.is_past && agent is .Some(k) && a.agents[k].is_busy()
+    // Before it has a place to work in, the daemon says what it waits for.
+    let doing = if agent is .Some(k) && a.agents[k].state == "queued" { first_words(clean(a.agents[k].doing, false), 200) } else { item.text.clone() }
+    out.push(pulse_row(item, live, doing, a.now, width))
+    out
+}
+
+/// Opens the work of the newest turn, or closes it again.
+fn App.toggle_work(mut a: App) {
+    if !a.reader.is_open() || !a.reader.toggle_work() { a.say("There is no work to show here yet", false) }
+}
