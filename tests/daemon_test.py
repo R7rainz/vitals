@@ -1593,7 +1593,7 @@ exit 1
         self.assertEqual(self.vitals("restart", *port), (0, "Vitals is not running.\n"))
 
     def test_update_installs_over_this_copy_and_restarts_what_runs(self):
-        """A copy of the program in a folder of its own, a made-up release, and a `curl` that has both. No network."""
+        """A copy of the program in a folder of its own, and a made-up release. No network."""
         bin, fakes, release = (f"{self.home}/{d}" for d in ("own bin", "fakes", "release"))
         for d in (bin, fakes, release):
             os.mkdir(d)
@@ -1605,6 +1605,7 @@ exit 1
             f.write(f"#!/bin/sh\n# VITALS_HOME\necho \"$@\" >> '{self.home}/asked'\n")
         os.chmod(f"{release}/vitals", 0o755)
         shutil.copy(f"{ROOT}/bgrep", release)
+        shutil.copy(f"{ROOT}/install.sh", release)
         subprocess.run(["tar", "-czf", archive, "vitals", "bgrep"], cwd=release, check=True)
         with open(f"{release}/{archive}", "rb") as f, open(f"{release}/{archive}.sha256", "w") as to:
             to.write(hashlib.sha256(f.read()).hexdigest())
@@ -1615,13 +1616,12 @@ exit 1
             f.write("#!/bin/sh\nexit 6\n")
         os.chmod(curl, 0o755)
         failed = update()
-        self.assertEqual((failed.returncode, "Nothing was changed" in failed.stderr), (1, True), failed.stderr)
-        with open(curl, "w") as f:
-            f.write(f"#!/bin/sh\ncase \"$*\" in *vitals/main/install.sh) cat '{ROOT}/install.sh' ;; *) exec '{shutil.which('curl')}' \"$@\" ;; esac\n")
+        self.assertEqual((failed.returncode, "Nothing was installed" in failed.stderr), (1, True), failed.stderr)
+        os.remove(curl)
         done = update()
         self.assertEqual(done.returncode, 0, done.stderr)
         with open(f"{self.home}/asked") as f:
-            self.assertEqual(f.read().split("\n"), ["version", "restart", ""])
+            self.assertEqual(f.read().split("\n"), ["version", "restart --port 7717", "version", ""])
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
     def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):

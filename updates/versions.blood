@@ -1,0 +1,56 @@
+/// The changelog as versions: which there are, and which are newer than this one. Pure. The text may come from the web, so whoever
+/// shows a part of it cleans it first.
+namespace vitals.updates
+
+/// One version, and what CHANGELOG.md says about it.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Release { pub version: str, pub date: str = "", pub text: str = "" }
+
+/// Nobody reads more.
+const MOST: u64 = 30
+
+/// `## 0.2.0 (2027-01-15)` begins one. Any other line with two `#`, such as `## Unreleased`, only ends the one before.
+pub fn releases(changelog: str) -> Vec<Release> {
+    let out: Vec<Release> = []
+    let texts: Vec<Vec<str>> = []
+    let open = false
+    for line in changelog.lines() {
+        if !line.starts_with("## ") {
+            if open { texts[out.len() - 1].push(line.clone()) }
+            continue
+        }
+        let words = std.text.split_whitespace(line[3..])
+        let version = (words.get(0) ?? "").clone()
+        open = numbers(version) is .Some(_) && out.len() < MOST
+        if open {
+            out.push(Release { version, date: (words.get(1) ?? "").replace("(", "").replace(")", "") })
+            texts.push([])
+        }
+    }
+    for i in 0..out.len() { out[i].text = std.text.join(texts[i], "\n").trim().clone() }
+    out
+}
+
+/// Those after `mine`, the newest first.
+pub fn newer_than(mine: str, changelog: str) -> Vec<Release> {
+    let out = [r.clone() for r in releases(changelog) if is_newer(r.version, mine)]
+    out.sort_by({ a, b => if is_newer(a.version, b.version) { .Less } else if is_newer(b.version, a.version) { .Greater } else { .Equal } })
+    out
+}
+
+/// By number: 0.10.0 comes after 0.9.0. `false` when one of them is no version.
+pub fn is_newer(a: str, than: str) -> bool {
+    let (x, y) = (numbers(a) ?? return false, numbers(than) ?? return false)
+    for i in 0..3 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+/// Three numbers. A version with more to it, such as `0.2.0-beta`, is not for everybody.
+priv fn numbers(version: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    for part in version.split(".") {
+        if part.is_empty() || part.len() > 9 { return .None }
+        out.push(std.num.parse_u64(part) ?? return .None)
+    }
+    if out.len() == 3 { .Some(out) } else { .None }
+}

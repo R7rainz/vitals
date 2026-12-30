@@ -54,3 +54,12 @@ test "the message line is a band as high as its text, and what waits stands over
     app.fit(120, 40, 10_000)
     assert app.box_height() == 5 && picture_of(mut app, 120, 40).lines()[35].contains("sending: Later")
 }
+
+test "a long name never hides the keys for the answer" {
+    let app = App { width: 80, height: 24 }
+    app.agents = [vitals.core.Agent { name: std.text.repeat("long name ", 20), ..some_agent("a", "idle") }]
+    for ask in [Confirm.Review { id: "a" }, Confirm.Delete { id: "a" }, Confirm.Undo { id: "a", seq: 1, what: std.text.repeat("what it did ", 20), why: "" }] {
+        app.confirm = .Some(ask.clone())
+        assert picture_of(mut app, 80, 24).contains("y yes, any other key no")
+    }
+}

@@ -54,7 +54,7 @@ priv fn write_own(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoE
 
 /// How the person left the app: the agent they read last, whether they keep the list open, and the commands they use.
 @derive(std.Json, std.Eq)
-pub struct LastView { pub agent: str = "", pub list: bool = false, pub used: Vec<Used> = [], pub told: Vec<str> = [] }
+pub struct LastView { pub agent: str = "", pub list: bool = false, pub used: Vec<Used> = [], pub told: Vec<str> = [], pub version: str = "" }
 
 pub fn load_view(home: str) -> LastView needs { std.sys.Fs } {
     std.json.decode<LastView>(std.sys.Fs.read_text("$home/view.json") ?? "{}") ?? LastView {}
@@ -62,7 +62,7 @@ pub fn load_view(home: str) -> LastView needs { std.sys.Fs } {
 
 /// Writes it when it changed. A failure costs one key press at the next start, so it is not worth a message.
 pub fn App.save_view(mut a: App, home: str) needs { std.sys.Fs } {
-    let now = LastView { agent: if a.read.is_empty() { a.view_saved.agent.clone() } else { a.read.clone() }, list: a.list_open, used: [Used { name: u.name.clone(), n: u.n } for u in a.used], told: a.told.clone() }
+    let now = LastView { agent: if a.read.is_empty() { a.view_saved.agent.clone() } else { a.read.clone() }, list: a.list_open, used: [Used { name: u.name.clone(), n: u.n } for u in a.used], told: a.told.clone(), version: a.version.clone() }
     if now == a.view_saved { return }
     let _ = try write_own("$home/view.json", std.json.encode(now))
     a.view_saved = now

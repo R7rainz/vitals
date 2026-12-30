@@ -1,0 +1,80 @@
+/// Finds out whether there is a newer Vitals. Looks at most once a day and only while an app is open, on a thread of its own, so nobody
+/// waits for it. When it cannot find out, it says nothing and tries again the next day.
+namespace vitals.daemon
+
+const DAY_MS: u64 = 86_400_000
+
+/// `releases` are the versions after this one, the newest first. `source` is the folder this one was built in, or empty. `reached` is
+/// whether the last look found a changelog.
+@derive(std.Json, std.Eq, std.Show)
+pub struct News { pub now: str, pub releases: Vec<vitals.updates.Release> = [], pub source: str = "", pub reached: bool = false }
+
+/// The file `updates.json`: when it was last looked, and the changelog found then or before.
+@derive(std.Json)
+struct Looked { at: u64 = 0, text: str = "", reached: bool = false }
+
+pub shareable service Updates {
+    /// What is known, and a wish for a new look when the last one is a day old and the person did not switch that off.
+    fn news() -> News;
+    /// The same, and a wish for a new look in any case, because the person asks.
+    fn look() -> News;
+    /// Waits until somebody wants a look. `false` once Vitals is closing.
+    fn wanted() -> bool;
+    fn found(text: str);
+    fn close();
+}
+
+pub layer Updates.Live(home: str, version: str, source: str): Updates needs { std.sys.Fs, std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<Looked>> = last_look(home)
+    let line: std.sync.Channel<u8> = new_bell()
+    defer release_bell(move line)
+
+    fn news() -> News {
+        let now = vitals.core.now_ms()
+        let asks = vitals.config.load(home).updates != "off" && std.sync.Shared.with_mutex(state, { mut s =>
+            let old = is_old(s.at, now)
+            if old { s.at = now }
+            old
+        })
+        if asks { let _ = line.try_send(1) }
+        known(state, version, source)
+    }
+    fn look() -> News {
+        let now = vitals.core.now_ms()
+        std.sync.Shared.with_mutex(state, { mut s => s.at = now })
+        let _ = line.try_send(1)
+        known(state, version, source)
+    }
+    fn wanted() -> bool { (try line.recv()).is_ok() }
+    fn found(text: str) {
+        // The login page of a hotel answers too.
+        let known = !vitals.updates.releases(text).is_empty()
+        let looked = std.sync.Shared.with_mutex(state, { mut s =>
+            if known { s.text = text.clone() }
+            s.reached = known
+            Looked { at: s.at, text: s.text.clone(), reached: known }
+        })
+        // Not saved only means that it looks again after the next start.
+        let _ = try std.sys.Fs.write_atomic("$home/updates.json", std.bytes.of_str(std.json.encode(looked)))
+    }
+    fn close() { std.sync.Channel.close(line) }
+}
+
+priv fn known(state: std.sync.Shared<std.sync.Mutex<Looked>>, version: str, source: str) -> News {
+    let (text, reached) = std.sync.Shared.with_mutex(state, { mut s => (s.text.clone(), s.reached) })
+    News { now: version.clone(), releases: vitals.updates.newer_than(version, text), source: source.clone(), reached }
+}
+
+priv fn last_look(home: str) -> std.sync.Shared<std.sync.Mutex<Looked>> needs { std.sys.Fs } {
+    std.sync.Shared.new_mutex(std.json.decode<Looked>(std.sys.Fs.read_text("$home/updates.json") ?? "{}") ?? Looked {})
+}
+
+/// A day later, or when the clock was set back since.
+fn is_old(at: u64, now: u64) -> bool { at > now || now - at >= DAY_MS }
+
+pub fn update_loop(other: str) needs { Updates, http.SseHub, std.sys.Process } {
+    while Updates.wanted() {
+        Updates.found(vitals.updates.newest_changelog(other))
+        let _ = http.SseHub.publish("all", http.SseFrame { event: "updates", data: std.json.encode(Updates.news()) })
+    }
+}

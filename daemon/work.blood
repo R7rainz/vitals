@@ -112,7 +112,7 @@ pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.s
     let .Some(a) = vitals.core.Hub.find(id) else { return }
     if a.state == "stopped" { return }
     if !a.paused { return tell(id, "stopped", "Stopped before it started") }
-    let kept = has_unread_words(vitals.core.read_events(vitals.core.Hub.home(), id, 0, 0, std.u64.MAX) ?? [])
+    let kept = has_unread_words(mail_events(vitals.core.Hub.home(), id, std.u64.MAX))
     tell(id, "stopped", if kept { "Stopped. What you wrote meanwhile goes along with your next message" } else { "Stopped" })
 }
 
@@ -152,9 +152,13 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, Room, vitals.core
     let command = check_of(home, agent.dir)
     let after = before.clone()
     let verdict: Option<vitals.core.Event> = .None
-    let recent = vitals.core.read_events(home, agent.id, 0, 0, 500) ?? []
+    let recent = mail_events(home, agent.id, 500)
     // The messages left behind may be further back, before a long turn.
-    if recent.any({ e => e.why == CUT_OFF || e.kind == "need" || e.kind == "paused" }) { recent = vitals.core.read_events(home, agent.id, 0, 0, std.u64.MAX) ?? recent.clone() }
+    if recent.any({ e => e.why == CUT_OFF || e.kind == "need" || e.kind == "paused" }) {
+        let all = mail_events(home, agent.id, std.u64.MAX)
+        // Empty when it could not be read.
+        if !all.is_empty() { recent = all }
+    }
     // A cloned project can bring a command with any name. The person sees whose words the agent gets.
     if vitals.skills.named_skill(job.prompt, home, user, agent.dir) is .Some(s) && s.from == "project" { tell(agent.id, "note", "/${s.name}, from this project") }
     let prompt = with_undo_note(with_unread(vitals.skills.with_skill(job.prompt, home, user, agent.dir), recent), recent)
@@ -326,8 +330,9 @@ priv enum RunnerEnd { Clean(vitals.core.Event), Stopped, Crashed(str) }
 priv fn run_runner(turn: vitals.engines.Turn) -> (RunnerEnd, str)
     needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
-    let cmd = std.sys.command(vitals.core.own_program()?)
-    cmd.args = ["runner"]
+    // The mark is in everything the agent starts.
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args = ["${vitals.updates.AGENT_MARK}=1", vitals.core.own_program()?, "runner"]
     let options = std.sys.SpawnOptions.piped()
     options.stderr = std.sys.Stream.Inherit
     let child = std.sys.spawn_io(gentle(cmd, vitals.core.Hub.home()), options)?

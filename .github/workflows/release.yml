@@ -16,11 +16,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The tag must be the version in cli/main.blood
+      - name: The tag must be the version in cli/main.blood, and CHANGELOG.md must say what is in it
         if: github.event_name == 'push'
         run: |
           version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' cli/main.blood)
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but cli/main.blood says $version"; exit 1; }
+          python3 tools/changelog.py notes "$version" >/dev/null || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
   test:
     needs: version
     uses: ./.github/workflows/test.yml
@@ -32,12 +33,19 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vitals-*
           merge-multiple: true
+          path: dist
+      # Every Vitals reads the CHANGELOG.md of the newest release to find out that there is one. See updates/look.blood.
       - name: Draft the release
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "Vitals $GITHUB_REF_NAME" vitals-*
+        run: |
+          python3 tools/changelog.py notes "${GITHUB_REF_NAME#v}" >notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --notes-file notes.md --title "Vitals $GITHUB_REF_NAME" dist/vitals-* CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

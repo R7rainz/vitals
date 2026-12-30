@@ -190,7 +190,15 @@ priv fn told_about(turn: Turn, account: str, steps: Vec<str>, told: u64) -> Turn
 /// Read only when an account needs it, because a long history takes a while.
 pub fn history(turn: Turn) -> str needs { std.sys.Fs } {
     if turn.before == 0 { return turn.handoff.clone() }
-    summary_of(vitals.core.read_events(turn.home, turn.agent, 0, turn.before, std.u64.MAX) ?? [])
+    summary_of(vitals.core.kept_events(turn.home, turn.agent, std.u64.MAX, { e =>
+        if e.seq >= turn.before { return .None }
+        match e.kind {
+            "user" | "message" | "say" | "changed" => .Some(e.clone())
+            // Its input can be a whole file.
+            "tool" => .Some(vitals.core.Event { kind: "tool", text: e.text.clone(), why: e.why.clone() })
+            _ => .None
+        }
+    }) ?? [])
 }
 
 priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {

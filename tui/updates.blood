@@ -1,0 +1,129 @@
+/// A newer Vitals, and what changed: the quiet line that tells of it, the page of /update and /changelog, and installing it. What is
+/// known comes from the background part, see daemon/updates.blood. Nothing but the person's own `y` in this app installs.
+namespace vitals.tui
+
+/// How far an update is. `waits` and `installs` are the version the person said yes to. `failed` is why the last one did not come.
+pub struct Updating { pub looks: bool = false, pub waits: str = "", pub installs: str = "", pub failed: str = "" }
+
+fn App.updates_came(mut a: App, text: str, looked: bool) {
+    if looked { a.updating.looks = false }
+    a.news = std.json.decode<vitals.daemon.News>(text) ?? return
+    a.tell_update()
+}
+
+/// The version that could be installed, or nothing.
+priv fn App.newest(a: App) -> str { if a.news.releases.is_empty() { "" } else { a.news.releases[0].version.clone() } }
+
+/// Once for each version, in the row of the tips. Not while an agent waits for an answer or the person types: then it comes later.
+fn App.tell_update(mut a: App) {
+    if !a.note.is_empty() || !a.beside.mark.is_empty() || !a.box.input.is_empty() || a.agents.any({ x => x.state == "needs_you" }) { return }
+    if a.confirm is .Some(_) || a.form is .Some(_) || a.picker is .Some(_) || a.typing is .Some(_) { return }
+    // An update that another app or a terminal began.
+    if vitals.updates.is_newer(a.news.now, a.version) { return a.tell_once("open ${a.news.now}", "Vitals ${a.news.now} runs now. Close this app with /quit and open it again") }
+    if vitals.updates.is_newer(a.version, a.news.now) { return a.tell_once("restart ${a.version}", "Agents still run in Vitals ${a.news.now}. When done: vitals restart") }
+    let version = a.newest()
+    if a.settings.updates == "tell" && !version.is_empty() && a.page is .None { a.tell_once("version $version", "Vitals $version is out  /update") }
+}
+
+/// After an update, once.
+fn App.tell_own_version(mut a: App) {
+    if a.beside.mark.is_empty() && vitals.updates.is_newer(a.version, a.last_version) { a.say("Now on ${a.version}  /changelog", false) }
+    a.last_version = a.version.clone()
+}
+
+fn App.open_update(mut a: App) {
+    a.open_page(.Update)
+    if !a.updating.installs.is_empty() { return }
+    a.updating.looks = true
+    a.calls.push(.LookForUpdate)
+}
+
+/// Whether Enter on this page installs something.
+fn App.can_install(a: App) -> bool { a.page is .Some(_) && a.sheet is .Update && !a.newest().is_empty() && a.news.source.is_empty() && a.updating.installs.is_empty() }
+
+fn App.ask_update(mut a: App) { a.confirm = .Some(.Update { version: a.newest() }) }
+
+/// Who works, and how many they are.
+priv fn App.at_work(a: App) -> (str, u64) {
+    let busy = a.agents.filter { x => x.is_busy() }
+    (if busy.len() == 1 { a.name_of(busy[0].id) } else { "${busy.len()} agents" }, busy.len())
+}
+
+/// Without names, because the keys for the answer must fit beside it. The page says who works.
+priv fn when_done(n: u64) -> str { if n == 1 { "when the agent is done" } else { "when all $n agents are done" } }
+
+fn App.update_question(a: App, version: str) -> str {
+    let n = a.at_work().1
+    if n == 0 { "Install Vitals $version?" } else { "Install Vitals $version ${when_done(n)}?" }
+}
+
+/// The person said yes. Nothing an agent does is cut off for it.
+fn App.install_when_free(mut a: App, version: str) {
+    let n = a.at_work().1
+    if n > 0 {
+        a.updating = Updating { waits: version.clone() }
+        return a.say("Vitals $version comes ${when_done(n)}. Keep this app open", false)
+    }
+    a.updating = Updating { installs: version.clone() }
+    a.say("Installing Vitals $version...", false)
+    a.calls.push(.Install)
+}
+
+/// The list of agents changed: the last one that worked may be done.
+fn App.go_on_updating(mut a: App) { if !a.updating.waits.is_empty() && a.at_work().1 == 0 { a.install_when_free(a.updating.waits.clone()) } }
+
+/// The installer ended well. `now` is the version that lies there after it.
+fn App.installed(mut a: App, now: str) {
+    if now == a.version { return a.not_installed("nothing new arrived") }
+    a.reopen = true
+    a.leaving = true
+}
+
+fn App.not_installed(mut a: App, why: str) {
+    let text = "Vitals ${a.updating.installs} was not installed"
+    a.say("$text  /update", true)
+    a.updating = Updating { failed: "$text: ${clean(why, false)}. ${a.version} goes on." }
+    // The reason is in the first line.
+    if a.page is .Some(_) && a.sheet is .Update { a.page = .Some(0) }
+}
+
+fn App.news_page(a: App) -> Vec<Line> {
+    let width = a.main_width() - 2 * a.margin()
+    let out: Vec<Line> = if a.bars() > 0 { [Line {}] } else { [] }
+    if a.sheet is .Changelog {
+        release_lines(vitals.updates.releases(vitals.updates.HISTORY), width, mut out)
+        return out
+    }
+    if !a.updating.failed.is_empty() {
+        wrap([Piece { text: a.updating.failed.clone(), ink: .Bad }], width, 0, 0, mut out)
+        out.push(Line {})
+    }
+    let newest = a.newest()
+    let (who, n) = a.at_work()
+    let state = if !a.updating.installs.is_empty() { "Installing Vitals ${a.updating.installs}... You can go on meanwhile." }
+        else if !a.updating.waits.is_empty() { "Vitals ${a.updating.waits} comes when $who ${if n == 1 { "is" } else { "are" }} done. Keep this app open." }
+        else if !newest.is_empty() && n > 0 && a.can_install() { "Vitals $newest is out. You have ${a.version}. $who ${if n == 1 { "works" } else { "work" }}, so it is installed after that." }
+        else if !newest.is_empty() { "Vitals $newest is out. You have ${a.version}." }
+        else if a.updating.looks { "Looking for a newer version..." }
+        else if a.news.reached { "Vitals ${a.version} is the newest version." }
+        else { "No answer from GitHub. You have Vitals ${a.version}. Try again later." }
+    wrap([Piece { text: state, ink: .Strong }], width, 0, 0, mut out)
+    if !newest.is_empty() && !a.news.source.is_empty() {
+        out.push(Line {})
+        wrap([Piece { text: "This one was built from source. To update it, run this in another terminal:" }], width, 0, 0, mut out)
+        wrap([Piece { text: clean(vitals.updates.from_source(a.news.source), false), ink: .Mark }], width, 2, 2, mut out)
+    }
+    if !newest.is_empty() { out.push(Line {}) }
+    release_lines(a.news.releases, width, mut out)
+    out
+}
+
+/// What each version says, as text only. It may come from the web.
+fn release_lines(all: Vec<vitals.updates.Release>, width: u64, mut out: Vec<Line>) {
+    for r in all {
+        out.push(Line { pieces: [Piece { text: r.version.clone(), ink: .Strong }, Piece { text: "   ${clean(r.date, false)}", ink: .Soft }] })
+        out.push(Line {})
+        out.append_move(formatted(clean(r.text, true), width, 2))
+        out.push(Line {})
+    }
+}
