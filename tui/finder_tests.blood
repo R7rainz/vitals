@@ -246,6 +246,7 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
 test "a check is saved only after the whole command and the project were on the screen" {
     let app = ready(80)
     app.go("c")
+    app.calls.clear()
     press(mut app, "p")
     assert app.calls == [Call.Check { id: "c" }]
     let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: "{\"command\":\"\",\"suggestion\":\"npm test\"}" })
@@ -261,6 +262,7 @@ test "a check is saved only after the whole command and the project were on the 
     press(mut app, "yY")
     assert app.calls.len() == 1 && app.confirm is .Some(_)
     app.fit(80, 24, 10_000)
+    app.calls.truncate(1)
     press(mut app, "y")
     assert app.calls[1] is .SetCheck { command, .. } && command.starts_with("npm test && echo") && command.ends_with("end")
     let _ = app.on_msg(.Refused { call: app.calls[1].clone(), why: "A check needs a Git project" })
@@ -270,6 +272,7 @@ test "a check is saved only after the whole command and the project were on the 
 test "a review starts only after a yes" {
     let app = ready(80)
     app.go("c")
+    app.calls.clear()
     press(mut app, "Rn")
     assert app.calls.is_empty()
     press(mut app, "Ry")

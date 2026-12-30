@@ -29,7 +29,8 @@ pub fn run(port: u16) -> u8
         let calls = std.sync.Channel.new<Call>(0)
         defer std.sync.Channel.release(move calls)
         let waker = wake.waker()
-        let app = App { port: port.to_u64(), here, user_home, drafts: load_drafts(at.home) }
+        let view = load_view(at.home)
+        let app = App { port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), view_saved: view }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
@@ -42,6 +43,7 @@ pub fn run(port: u16) -> u8
                     // A new size can open a timeline.
                     send_calls(mut a, calls)
                     a.save_drafts(at.home, false)
+                    a.save_view(at.home)
                 },
                 { mut a, move msg =>
                     a.now = vitals.core.now_ms()

@@ -2,11 +2,12 @@
 /// keys work on is always `App.reader`. How they look is in panes.blood.
 namespace vitals.tui
 
-/// Narrower than this, a timeline is hard to read. Two and the line between them fit from `WIDE` on.
+/// Cells for each timeline. Two and the line between them fit from `WIDE` on. With the list open they share what is left,
+/// which is still enough to read, so opening it does not take one away.
 const COLUMN: u64 = 59
 
 /// Whether timelines are side by side right now. A window that became too small shows only the one in focus.
-pub fn App.is_split(a: App) -> bool { a.split && a.is_wide() }
+pub fn App.is_split(a: App) -> bool { a.columns.len() > 1 }
 
 /// Where the timeline of agent `id` is, when it is open.
 priv fn App.column_of(a: App, id: str) -> Option<u64> {
@@ -63,8 +64,9 @@ pub fn App.id_in(a: App, i: u64) -> str { if i == a.focus { a.reader.story.id.cl
 /// Cells for column `i`, without the line beside it. The last one also gets what is left over.
 pub fn App.column_width(a: App, i: u64) -> u64 {
     let n = a.columns.len()
-    let each = (a.width + 1) / n - 1
-    if i + 1 == n { a.width - (each + 1) * (n - 1) } else { each }
+    let room = a.width - a.body_left()
+    let each = (room + 1) / n - 1
+    if i + 1 == n { room - (each + 1) * (n - 1) } else { each }
 }
 
 /// As many columns as fit, each with another agent. Those that are there stay, so nothing moves away under the
@@ -104,8 +106,21 @@ pub fn App.fill_columns(mut a: App) {
 
 // Opening and loading
 
-/// On a wide screen the agent under the cursor is always open.
-pub fn App.show_beside(mut a: App) { if a.is_wide() && !a.split && !a.cursor.is_empty() { a.open_agent() } }
+/// The agent under the cursor is always open, unless the list takes the whole window.
+pub fn App.show_beside(mut a: App) { if (a.pane is .Story || a.has_both()) && !a.cursor.is_empty() { a.open_agent() } }
+
+/// Opens the list and puts the keys there, or closes it and goes on with the agent.
+pub fn App.toggle_list(mut a: App) {
+    a.list_open = !a.shows_list()
+    if a.list_open { a.go_to_list() } else { a.start_reading() }
+}
+
+/// Puts the keys on the list. It closes again with Enter, unless the person opened it to stay.
+pub fn App.go_to_list(mut a: App) {
+    a.pane = .List
+    // Where the list hides the timeline, its memory is given back.
+    if !a.has_both() { a.leave_reader() }
+}
 
 /// Opens the agent under the cursor: in the column that has it, else in place of the timeline in focus.
 pub fn App.open_agent(mut a: App) {
@@ -141,7 +156,7 @@ pub fn App.go(mut a: App, id: str) {
     a.cursor = id.clone()
     a.read = id.clone()
     a.free_top = false
-    if a.pane is .Story || a.is_wide() { a.open_agent() }
+    a.show_beside()
 }
 
 /// Starts reading the agent under the cursor.

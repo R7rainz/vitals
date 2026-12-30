@@ -39,6 +39,10 @@ pub struct App {
     /// The wheel moved the list away from the cursor. The next key brings it back.
     pub free_top: bool = false
     pub pane: Pane = .List
+    /// The person wants the list beside the timeline. Without that it only shows while the keys work on it.
+    pub list_open: bool = false
+    /// The agent that was open when the app was last closed, until the first list of agents is there.
+    pub last_open: str = ""
     /// The open timeline that keys work on.
     pub reader: Reader = Reader.none()
     /// Several timelines side by side, from left to right. The place of the one in focus is empty: it is `reader`.
@@ -74,13 +78,17 @@ pub struct App {
     /// Whose drafts changed since they were last written to the disk, and when that was.
     pub unsaved: Set<str> = []
     pub saved_at: u64 = 0
+    /// What `view.json` holds.
+    pub view_saved: LastView = LastView {}
     pub calls: Vec<Call> = []
     pub now: u64 = 0
     pub width: u64 = 80
     pub height: u64 = 24
+    /// The window has less than the smallest size the app draws in. `width` and `height` are then that size.
+    pub too_small: bool = false
 }
 
-/// From this width on, the open agent sits beside the list.
+/// From this width on, timelines fit side by side.
 pub const WIDE: u64 = 120
 
 @derive(std.Json)
@@ -194,11 +202,15 @@ priv fn App.set_link(mut a: App, link: Link) {
 priv fn App.start_from(mut a: App, state: str) {
     let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
     let before = a.row_at()
+    let opens = !a.last_open.is_empty()
+    if opens { a.cursor = std.mem.take(mut a.last_open) }
     a.set_link(.Online)
     a.agents = now.agents.clone()
     a.slots = now.slots
     a.cut_seen = false
+    opens = opens && a.find(a.cursor) is .Some(_)
     a.list_changed(before)
+    if opens { a.start_reading() }
     a.calls.push(.Settings)
     a.searching = ""
     a.in_each { mut a =>
@@ -278,7 +290,10 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             let _ = a.put(new)
             a.list_changed(a.row_at())
             // Not while the person types something else.
-            if a.form is .None { a.go(new.id) }
+            if a.form is .None {
+                a.go(new.id)
+                a.start_reading()
+            }
         }
         .Prompt { id, .. } => {
             a.was_sent(call)

@@ -5,24 +5,8 @@ namespace vitals.tui
 /// Rows above the timeline: who, where, how much, and a line.
 pub const STORY_HEAD: u64 = 4
 
-/// The numbers 1 to 9 in front of the first agents.
-const NUMBER: u64 = 2
-
-/// Column widths of the list. Steps and tokens go first when there is no room: what an agent does matters more.
-@derive(Copy)
-priv struct Columns { priv name: u64, priv doing: u64, priv counts: bool }
-
-const WORD: u64 = 10
-const TIME: u64 = 9
-const COUNT: u64 = 7
-
-/// `longest` is the width of the longest name. It gets that when it can, and never more than half.
-priv fn columns(width: u64, longest: u64) -> Columns {
-    let counts = width >= 100
-    let left = width - 3 - NUMBER - WORD - 1 - TIME - (if counts { 2 * COUNT } else { 0 })
-    let name = std.num.clamp<u64>(longest, 10, std.num.max<u64>(std.num.min<u64>(left / 2, 28), 10))
-    Columns { name, doing: std.u64.saturating_sub(left, name + 2), counts }
-}
+/// Room for a time such as `12m` in the list.
+const TIME: u64 = 4
 
 /// The sign of its state. One that waits for its helpers does not get the one for finished.
 fn App.sign_of(a: App, x: vitals.core.Agent) -> str {
@@ -30,39 +14,37 @@ fn App.sign_of(a: App, x: vitals.core.Agent) -> str {
     a.look.sign(if x.state == "idle" && busy > 0 { "queued" } else { state_of(x) })
 }
 
+fn App.draw_empty(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    if !(a.link is .Online) { return }
+    a.line(mut v, t, a.width, false, [])
+    a.line(mut v, t, a.width, false, [Piece { text: "  No agents yet", ink: .Strong }])
+    a.line(mut v, t, a.width, false, [Piece { text: "  Press ", ink: .Soft }, Piece { text: key_name(a.look.keys.new), ink: .Mark }, Piece { text: " to give the first one a task", ink: .Soft }])
+}
+
+/// One line for each agent: its sign, its name and how long. What it does follows where the list has the whole window.
 fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let width = a.list_width()
+    // The mark, the sign, the time and the blanks between.
+    let room = std.u64.saturating_sub(width, 3 + TIME + 2)
     let longest: u64 = 0
     for r in a.rows { longest = std.num.max<u64>(longest, a.agents[r.at].name.str_width() + 2 * r.depth) }
-    let c = columns(width, longest)
-    if a.rows.is_empty() {
-        if a.link is .Online {
-            a.line(mut v, t, width, false, [])
-            a.line(mut v, t, width, false, [Piece { text: "  No agents yet", ink: .Strong }])
-            a.line(mut v, t, width, false, [Piece { text: "  Press ", ink: .Soft }, Piece { text: key_name(a.look.keys.new), ink: .Mark }, Piece { text: " to give the first one a task", ink: .Soft }])
-        }
-        return
-    }
-    let counts = if c.counts { "${pad_left("steps", COUNT)}${pad_left("tokens", COUNT)}" } else { "" }
-    a.line(mut v, t, width, false, [Piece { text: "     ${pad("state", WORD)}${pad("agent", c.name)} ${pad("doing", c.doing)} ${pad_left("time", TIME)}$counts", ink: .Soft }])
-    let end = std.num.min<u64>(a.rows.len(), a.top + a.list_rows())
-    for r in a.top..end {
+    let names = if a.has_both() { room } else { std.num.min<u64>(std.num.max<u64>(longest, 10), room / 2) }
+    for r in a.top..std.num.min<u64>(a.rows.len(), a.top + a.body_rows()) {
         let x = a.agents[a.rows[r].at]
         let here = x.id == a.cursor
-        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-        let ink = ink_of(state_of(x))
         let branch = if a.rows[r].depth == 0 { "" } else { "${std.text.repeat("  ", a.rows[r].depth - 1)}└ " }
+        let busy = x.state is "working" | "needs_you"
         let parts: Vec<Piece> = [
             Piece { text: if here { a.look.cursor.clone() } else { " " }, ink: .Mark }
-            Piece { text: if r < 9 { "${r + 1} " } else { "  " }, ink: .Soft }
-            Piece { text: "${a.sign_of(x)} ${pad(word, WORD - 1)}", ink }
-            Piece { text: " " }
-            Piece { text: branch.clone(), ink: .Soft }
-            Piece { text: pad(clean(x.name, false), std.u64.saturating_sub(c.name, branch.str_width())), ink: if here || x.state == "needs_you" { .Strong } else { .Text } }
-            Piece { text: " ${pad(doing, c.doing)} ", ink: if x.state is "failed" { .Bad } else if x.state is "working" | "needs_you" { .Text } else { .Soft } }
-            Piece { text: pad_left(time_of(x, a.now), TIME), ink: .Soft }
+            Piece { text: a.sign_of(x), ink: ink_of(state_of(x)) }
+            Piece { text: " $branch", ink: .Soft }
+            Piece { text: pad(clean(x.name, false), std.u64.saturating_sub(names, branch.str_width())), ink: if here { .Strong } else if busy { .Text } else { .Soft } }
         ]
-        if c.counts { parts.push(Piece { text: "${pad_left("${x.steps}", COUNT)}${pad_left(short(x.tokens_in + x.tokens_out), COUNT)}", ink: .Soft }) }
+        if names < room {
+            let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+            parts.push(Piece { text: "  ${pad(if doing.is_empty() { word } else if x.state is "idle" { "$word $doing" } else { doing }, room - names - 2)}", ink: if x.state is "failed" { .Bad } else if busy { .Text } else { .Soft } })
+        }
+        parts.push(Piece { text: " ${pad_left(brief(x, a.now), TIME)}", ink: .Soft })
         a.line(mut v, t, width, here && a.pane is .List, parts)
         v.on_click(Msg.Click { on: .Agent { row: r } })
     }

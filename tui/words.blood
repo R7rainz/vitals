@@ -125,3 +125,11 @@ pub fn with_file_words(text: str) -> str {
 pub fn time_of(a: vitals.core.Agent, now: u64) -> str {
     if a.is_busy() { span(since(a.turn_started, now)) } else { ago(if a.updated > 0 { a.updated } else { a.created }, now) }
 }
+
+/// The same in at most 4 cells: `8s`, `12m`, `3h`, `2d`, or `now`.
+pub fn brief(a: vitals.core.Agent, now: u64) -> str {
+    let s = since(if a.is_busy() { a.turn_started } else if a.updated > 0 { a.updated } else { a.created }, now) / 1000
+    if s < 60 { return if a.is_busy() { "${s}s" } else { "now" } }
+    if s < 3600 { return "${s / 60}m" }
+    if s < 86400 { "${s / 3600}h" } else { "${s / 86400}d" }
+}
