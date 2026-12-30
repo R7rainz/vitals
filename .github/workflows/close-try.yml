@@ -1,0 +1,29 @@
+# A try on one Linux computer, not for `main`. Builds once and runs what a closed chat can break.
+name: close-try
+on:
+  push:
+    branches: [close-try]
+permissions:
+  contents: read
+concurrency:
+  group: close-try
+  cancel-in-progress: true
+jobs:
+  try:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: ./build.sh
+      - run: python3 tests/daemon_test.py -k closes -k close_what -k question_is -k deleted
+      - if: ${{ !cancelled() }}
+        run: python3 tests/tui_test.py
+      - if: ${{ !cancelled() }}
+        run: python3 tests/daemon_test.py
+      - if: ${{ !cancelled() }}
+        run: python3 tests/budget_test.py
