@@ -1,0 +1,41 @@
+# Measures Vitals, jcode and Claude Code at rest on a computer nobody here owns. Started by hand, needs no secrets and no login.
+# The result stands on the page of the run. What is measured, and how: docs/NUMBERS.md
+name: numbers
+on:
+  workflow_dispatch:
+    inputs:
+      runs: { description: "How often everything is measured", default: "10" }
+      jcode: { description: "Version of jcode", default: "1.12.0" }
+      claude: { description: "Version of Claude Code", default: "2.1.358" }
+  push:
+    branches: [honest-numbers]
+permissions:
+  contents: read
+jobs:
+  numbers:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      RUNS: ${{ inputs.runs || '1' }}
+      JCODE: ${{ inputs.jcode || '1.12.0' }}
+      CLAUDE: ${{ inputs.claude || '2.1.358' }}
+      JCODE_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build Vitals the way a release is built
+        run: ./release.sh && tar xzf dist/vitals-macos-arm64.tar.gz vitals
+      - name: Install the other two
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/1jehuang/jcode/v$JCODE/scripts/install.sh" | bash -s -- --version "v$JCODE"
+          curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE"
+      - name: Let the computer settle
+        run: sleep 60
+      - name: Measure
+        run: VITALS_RUNS="$RUNS" python3 tests/compare.py rest typing | tee -a "$GITHUB_STEP_SUMMARY"

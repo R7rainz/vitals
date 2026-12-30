@@ -73,8 +73,18 @@ def start_installed(p):
 TOOLS = {"Vitals": start_vitals, "jcode": start_jcode, CLEAN: start_claude, INSTALLED: start_installed}
 
 
+def used_before():
+    """Whether the person has gone through the first questions of Claude Code. Without that there is no "as installed"."""
+    try:
+        with open(f"{os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~')}/.claude.json") as f:
+            return json.load(f).get("hasCompletedOnboarding", False)
+    except (OSError, ValueError):
+        return False
+
+
 def installed(names):
-    return [n for n in names if os.path.exists(VITALS) or n != "Vitals" if shutil.which(n.split()[0].lower()) or n == "Vitals"]
+    there = {"Vitals": os.path.exists(VITALS), "jcode": shutil.which("jcode"), CLEAN: shutil.which("claude"), INSTALLED: shutil.which("claude") and used_before()}
+    return [n for n in names if there[n]]
 
 
 def login():
@@ -84,17 +94,21 @@ def login():
 
 class Tool:
     """One program in a profile of its own."""
-    def __init__(self, name, **more):
+    def __init__(self, name, *words, **more):
         self.profile = Profile()
         project(self.profile)
         self.cmd, env = TOOLS[name](self.profile)
+        self.cmd += words
         if name == "Vitals" and not more:  # without a login, like the others
             more = {"CLAUDE_CONFIG_DIR": f"{self.profile.dir}/c"}
         self.env = self.profile.env(**env, **more)
 
+    def window(self):
+        return Window(self.profile, self.cmd, f"{self.profile.dir}/work", self.env)
+
     def open(self):
         """A new window, and `(first text, ready for typing)` in milliseconds."""
-        w = Window(self.profile, self.cmd, f"{self.profile.dir}/work", self.env)
+        w = self.window()
         return w, w.opens()
 
     def call(self, path, body=None):
@@ -108,7 +122,7 @@ class Tool:
 def cell(values, unit, digits=0):
     """The middle one, and the lowest and the highest."""
     low, middle, high = (f"{v:,.{digits}f}" for v in (min(values), statistics.median(values), max(values)))
-    return f"{middle} {unit} ({low} to {high})"
+    return f"{middle}{unit} ({low} to {high})"
 
 
 def table(title, heads, rows):
@@ -157,9 +171,9 @@ def at_rest():
                 t.profile.end()
     how = f"middle of {count} runs (lowest to highest)"
     table(f"Starting, {how}", ["First text, first start", "Ready for typing, first start", "First text, later", "Ready for typing, later"],
-          {n: [cell(v, "ms") for v in s[:4]] for n, s in seen.items()})
+          {n: [cell(v, " ms") for v in s[:4]] for n, s in seen.items()})
     table(f"At rest, all processes, {how}", ["Memory, 1 window", "Memory, 5 windows", "Processor time in a minute, 5 windows"],
-          {n: [cell(s[4], "MB", 1), cell(s[5], "MB", 1), cell(s[6], "ms")] for n, s in seen.items()})
+          {n: [cell(s[4], " MB", 1), cell(s[5], " MB", 1), cell(s[6], " ms")] for n, s in seen.items()})
 
 
 def write_history(t, turns, answer):
@@ -206,12 +220,12 @@ def typing():
     for run in range(count):
         for name, (tool, turns, answer) in chats.items():
             said(f"typing, run {run + 1} of {count}, {name}")
-            t = Tool(tool)
+            t = Tool(tool, *(['continue'] if turns else []))
             try:
                 if turns:
                     write_history(t, turns, answer)
-                w = t.open()[0]
-                rest([w], 5)
+                w = t.window()
+                rest([w], 8)  # nothing is typed before: Vitals would stay in a new chat
                 assert not turns or "anarrowwindow" in w.text(), f"the long talk is not open:\n{w.text()[-600:]}"
                 for i in range(letters):
                     rest([w], 0.03)  # so nothing drawn before can be taken for the answer
@@ -219,7 +233,7 @@ def typing():
             finally:
                 t.profile.end()
     table(f"A typed letter, until it shows: middle of {count * letters} letters (lowest to highest)", ["In a new chat, or as named", "19 of 20 within"],
-          {n: [cell(v, "ms", 1), f"{sorted(v)[len(v) * 19 // 20 - 1]:.1f} ms"] for n, v in seen.items()})
+          {n: [cell(v, " ms", 1), f"{sorted(v)[len(v) * 19 // 20 - 1]:.1f} ms"] for n, v in seen.items()})
 
 
 def with_vitals(t, works, prompt):
@@ -272,7 +286,7 @@ def at_work():
                 seen[name].append(asked(name, TASK, agents))
         table(f"One fault repaired and proven by each of {agents}, {MODEL}, middle of {count} runs (lowest to highest)",
               ["Right", "Time", "Memory, highest", "Memory, middle", "Tokens read", "Tokens written", "Price"],
-              {n: [f"{sum(s[6] for s in got)} of {agents * count}", *(cell([s[i] for s in got], unit, digits) for i, unit, digits in ((0, "s", 1), (1, "MB", 0), (2, "MB", 0), (3, "", 0), (4, "", 0), (5, "$", 4)))]
+              {n: [f"{sum(s[6] for s in got)} of {agents * count}", *(cell([s[i] for s in got], unit, digits) for i, unit, digits in ((0, " s", 1), (1, " MB", 0), (2, " MB", 0), (3, "", 0), (4, "", 0), (5, " $", 4)))]
                for n, got in seen.items()})
 
 
@@ -292,10 +306,12 @@ def version(cmd):
 
 if __name__ == "__main__":
     parts = {"rest": at_rest, "typing": typing, "work": at_work, "first": first_request}
+    programs = {"Vitals": VITALS, "jcode": "jcode", CLEAN: "claude"}
     began = time.time()
+    assert os.path.exists(VITALS), f"{VITALS} is not there. Build it first: ./build.sh"
     print(f"{datetime.date.today()}, {computer()}")
-    for name in installed(["Vitals", "jcode", "Claude Code"]):
-        print(f"- {version([VITALS if name == 'Vitals' else name.split()[0].lower(), '--version'])}")
+    for name in installed(programs):
+        print(f"- {version([programs[name], '--version'])}")
     print(f"- load {os.getloadavg()[0]:.1f} at the start" + (", so this computer is busy and the numbers are worse than they could be" if os.getloadavg()[0] > 3 else ""), flush=True)
     for part in sys.argv[1:] or ["rest", "typing"]:
         parts[part]()
