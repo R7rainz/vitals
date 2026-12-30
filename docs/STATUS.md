@@ -43,7 +43,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
    provider, a night of automations.
 4. **Memory and processor use** while agents work, with 0, 12 and 50 agents, on a quiet computer.
 5. **A last independent attack** on the merged version, then the whole product by hand.
-6. **A licence, then the first release.** `release.yml` builds and tests the downloads and only drafts it.
+6. **The first release.** `release.yml` builds and tests the downloads and only drafts it.
 
 `main` takes only pull requests whose tests passed on a Mac and on both kinds of Linux.
 

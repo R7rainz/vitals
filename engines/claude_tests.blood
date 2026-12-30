@@ -140,6 +140,14 @@ test "an account's own folder replaces the inherited one, and background traffic
     assert shared.contains("ANTHROPIC_API_KEY=k") && shared.contains("CLAUDE_CONFIG_DIR=/old") && shared.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 }
 
+test "without a reason of its own, the end of its errors is the reason" {
+    assert last_words("  node: not found\n") == "node: not found"
+    let long = last_words("${std.text.repeat("é", 700)}\nError: no space left\n")
+    assert long == "Error: no space left"
+    assert last_words(std.text.repeat("é", 700)).len() <= 601
+    assert classify("", 0, last_words("Invalid API key")) is .AccountDown { .. }
+}
+
 test "Claude Code is found where its installer puts it, also when the PATH does not say so" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
