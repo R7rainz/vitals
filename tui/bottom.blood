@@ -20,7 +20,9 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
         }
         let choice = if a.hides_command() { "Make this window bigger to read all of it" } else { "y yes, any other key no" }
-        return a.line(mut v, t, width, false, [Piece { text: pad("$edge$text  $choice", width), ink: .Need }])
+        // A long name gives way, never the keys for the answer.
+        let asks = ui.tokens.fit(text, std.u64.saturating_sub(width, edge.len() + choice.len() + 3), .Right)
+        return a.line(mut v, t, width, false, [Piece { text: pad("$edge$asks  $choice", width), ink: .Need }])
     }
     if !a.note.is_empty() {
         return a.line(mut v, t, width, false, [Piece { text: "$edge${ui.tokens.fit(a.note, width - edge.len() - 1, .Right)}", ink: if a.note_is_bad { .Bad } else { .Strong } }])
