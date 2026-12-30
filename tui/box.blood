@@ -33,7 +33,8 @@ priv fn App.most_rows(a: App) -> u64 { std.num.clamp<u64>(a.height / 5, 1, BOX_R
 
 fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let on = a.is_writing()
-    let inner = width - a.before() - a.margin()
+    let to = a.recipient()
+    let inner = width - a.before() - a.margin() - to.str_width()
     if a.is_roomy() { a.line(mut v, t, width, false, []) }
     a.draw_helpers(mut v, t, width)
     let unread = a.unread()
@@ -52,6 +53,7 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         // The sign says that this is where letters go.
         let sign = a.look.pen(.Live, t)
         v.text(if on { "${std.text.repeat(" ", if a.has_times() { a.margin() } else { 0 })}${a.look.cursor}" } else { "" }, foreground: sign.foreground, width: wide(a.before()), height: wide(rows))
+        if !to.is_empty() { a.line_on(mut v, t, to.str_width(), .Panel, [Piece { text: to, ink: if a.find(a.cursor) is .Some(i) { a.voice_of(a.agents[i]) } else { .Strong } }]) }
         if on {
             // What to write stands behind the caret until there is something.
             let ghost = if rows == 1 { a.ghost() } else { "" }
@@ -126,6 +128,6 @@ priv fn at_a_word(text: str, width: u64) -> str {
 /// What stands in an empty box.
 priv fn App.invitation(a: App, width: u64) -> str {
     let asks = if a.find(a.cursor) is .Some(i) { a.agents[i].state == "needs_you" } else { false }
-    let text = if !a.is_writing() { "Press ${key_name(a.look.keys.write)} or Enter to write" } else if a.needs_login() { "Press Enter to log in" } else if asks { "Your answer" } else if a.fresh { "What should be done in ${short_dir(a.dir_now(), a.user_home)}?" } else { "What next?" }
+    let text = if a.is_overview() && !a.fresh { if !a.is_writing() { "Press ${key_name(a.look.keys.write)} to write" } else if asks { "Your answer. Enter alone opens the chat" } else { "What next? Enter alone opens the chat" } } else if !a.is_writing() { "Press ${key_name(a.look.keys.write)} or Enter to write" } else if a.needs_login() { "Press Enter to log in" } else if asks { "Your answer" } else if a.fresh { "What should be done in ${short_dir(a.dir_now(), a.user_home)}?" } else { "What next?" }
     ui.tokens.fit(text, width - 1, .Right)
 }
