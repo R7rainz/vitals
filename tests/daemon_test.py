@@ -1373,6 +1373,24 @@ wait
         self.start()
         self.assertFalse(os.path.exists(f"{repo}/late"))
 
+    def test_an_engine_that_breaks_says_why(self):
+        """More errors than a pipe holds must not stop it, and the end of them is what the person reads."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/bin/sh
+cat > /dev/null
+i=0; while [ $i -lt 4000 ]; do echo "a warning that nobody needs, one of very many of them" >&2; i=$((i+1)); done
+echo "Error: no space left on device" >&2
+exit 1
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.again(fake)
+        a = self.wait(self.new("anything"), "failed")
+        self.assertTrue(a["doing"].endswith("Error: no space left on device"), a["doing"])
+        self.assertLess(len(a["doing"]), 700)
+
     def test_messages_that_waited_stay_messages_when_vitals_closes(self):
         id = self.new("slow slow slow slow slow slow")
         self.wait(id, "working")
