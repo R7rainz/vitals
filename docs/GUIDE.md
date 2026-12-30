@@ -46,13 +46,13 @@ vitals
 
 The agent works in the folder you start in. Type what you want done and press Enter:
 
-> The total on the invoice page is wrong when there is a discount. Fix it and show me that it works.
+> The total on the invoice page is wrong with a discount. Fix it and show me that it works.
 
 ```text scene pulse=bvgbvrgvbgvbbvgvv,bbvgvv
- Invoice total                  ▂  ▆    █  ▂ ▆     5H LIMIT   WEEK   TODAY, WORTH   TOKENS   COMPUTER
-                       ▁▁▁▁▁▁▁▄██▄▆██▂▄▆█▄▂█▄██    64%        45%    ~$4.20         38.6k    62%
+ Invoice total                  ▂  ▆    █  ▂ ▆   5H LIMIT   WEEK   TODAY, WORTH   TOKENS   COMPUTER
+                       ▁▁▁▁▁▁▁▄██▄▆██▂▄▆█▄▂█▄██  64%        45%    ~$4.20         38.6k    62%
 
- 12:03   The total on the invoice page is wrong when there is a discount. Fix it and show me that it works.
+ 12:03   The total on the invoice page is wrong with a discount. Fix it and show me that it works.
 
  12:03   ▂▁▅▂▇▄   looked at 2 files   changed 1   ran 3 commands                                38s
 
@@ -63,7 +63,7 @@ The agent works in the folder you start in. Type what you want done and press En
 
  ›       What next?
 
-          opus 5.6   high   shop  main                         / commands    Ctrl+G agents    Ctrl+O work
+          opus 5.6   high   shop  main                     / commands    Ctrl+G agents    Ctrl+O work
 ```
 
 1. **Watch it.** Each bar is one step of the agent. Ctrl+O opens them: every command, every changed line.
