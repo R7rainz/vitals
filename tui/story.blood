@@ -1,6 +1,6 @@
 /// One agent's conversation: turns its events into items in order, without losing or doubling any. Messages it has not read
-/// yet wait apart. Its open question is in question.blood, what a tool call shows in work.blood, what is folded away in
-/// fold.blood, how an item looks in lines.blood.
+/// yet wait apart. Its open question is in question.blood, the end of a turn in turn.blood, what a tool call shows in work.blood, what
+/// is folded away in fold.blood, how an item looks in lines.blood.
 namespace vitals.tui
 
 /// What the daemon puts before a message that its agent reads after the turn.
@@ -255,59 +255,6 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     // How long a turn without any work took is only of use to who points at its time.
     let _ = s.push(Item { hidden: kind is .Ended && text.is_empty(), pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts, count: if e.kind == "changed" { s.counts_of(output) } else { "" } })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
-}
-
-/// For each file in `list`, a line with how many lines its steps in this turn added and took away. Empty where no step says it, such as
-/// for a file that a command changed.
-priv fn Story.counts_of(s: Story, list: str) -> str {
-    let (added, gone): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
-    for i in s.first_waiting()..s.items.len() {
-        let x = s.items[i]
-        if !(x.kind is .Step) || !(x.state is .Ok) { continue }
-        for part in std.text.split(x.count, " ") {
-            let n = if part.len() > 1 { std.num.parse_u64(part[1..]) ?? 0 } else { 0 }
-            if part.starts_with("+") { added.insert(x.text.clone(), (added.get_cloned(x.text) ?? 0) + n) } else if part.starts_with("-") { gone.insert(x.text.clone(), (gone.get_cloned(x.text) ?? 0) + n) }
-        }
-    }
-    std.text.join([{
-        let name = l[std.num.min<u64>(l.len(), 9)..].clone()
-        let (a, b) = (added.get_cloned(name) ?? 0, gone.get_cloned(name) ?? 0)
-        "${if a > 0 { "+$a" } else { "" }} ${if b > 0 { "-$b" } else { "" }}".trim().clone()
-    } for l in list.lines()], "\n")
-}
-
-/// What the turn took and used, as words. Steps that never got a result will not get one any more.
-priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
-    for i in s.first_waiting()..s.items.len() {
-        if s.items[i].kind is .Step && s.items[i].state is .Running {
-            s.items[i].state = .Unknown
-            // It ran as long as nobody was asked about it.
-            if s.pulse is .Some(p) && !s.items[i].wants_yes && ink_of_tool(s.items[i].name) is .Run { s.items[p].tally.ran += 1 }
-            s.touch(i)
-        }
-    }
-    if s.pulse is .Some(p) { s.items[p].tally.asks = .None }
-    let facts: Vec<str> = []
-    // The pulse says how long it took, when there is one.
-    let row = s.pulse
-    let shows = s.rest(ts)
-    if !shows && s.asked > 0 { facts.push(span(since(s.asked, ts))) }
-    if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
-    s.asked = 0
-    if shows && row is .Some(p) {
-        s.items[p].why = std.text.join(facts, "   ")
-        return ""
-    }
-    std.text.join(facts, "   ")
-}
-
-/// Where the current turn starts.
-fn Story.first_waiting(s: Story) -> u64 {
-    loop (i: u64 = s.items.len()) {
-        if i == 0 { break 0 }
-        if s.items[i - 1].kind is .Asked { break i }
-        continue(i - 1)
-    }
 }
 
 /// What the chat runs on now. Only the newest such line stays, because the ones before it say nothing any more.
