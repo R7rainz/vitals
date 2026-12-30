@@ -24,8 +24,8 @@ pub enum Call {
     Part { id: str, before: u64, limit: u64 }
     Search { words: str }
     Create { body: str }
-    /// `question` is the one it answers, 0 for none.
-    Prompt { id: str, text: str, question: u64 }
+    /// `question` is the one it answers, 0 for none. `mode` is the one the person saw.
+    Prompt { id: str, text: str, question: u64, mode: str }
     Stop { id: str }
     Delete { id: str }
     /// The chats that were deleted, bringing one back, and deleting one for good. The last comes only from the question for it.
@@ -105,6 +105,8 @@ pub enum Msg {
     News { items: Vec<Signal> }
     Answer { call: Call, text: str }
     Refused { call: Call, why: str }
+    /// Vitals gave no answer at all.
+    Unheard { call: Call, why: str }
     /// The daemon wants a yes from the person first.
     Unsure { call: Call, why: str }
     /// A moment later, asked for while the mouse rests behind the edge.
@@ -122,6 +124,7 @@ struct Ask {
     text: str
     @std.Json(omit_empty: true)
     question: Option<u64> = .None
+    mode: str
 }
 
 @derive(std.Json)
@@ -203,7 +206,7 @@ pub fn make_calls(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>,
         let call = calls.recv() ?? return
         let msg = try { Msg.Answer { call: call.clone(), text: make(at, to, vars, call)? } } catch {
             vitals.tools.DaemonError { message, status } => {
-                if status == ASKS { Msg.Unsure { call: call.clone(), why: clean(with_file_words(message), true) } } else { Msg.Refused { call: call.clone(), why: clean(message, false) } }
+                if status == ASKS { Msg.Unsure { call: call.clone(), why: clean(with_file_words(message), true) } } else if status == 0 { Msg.Unheard { call: call.clone(), why: clean(message, false) } } else { Msg.Refused { call: call.clone(), why: clean(message, false) } }
             }
         }
         if inbox.send(msg) is .Err(_) { return }
@@ -226,7 +229,7 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
             vitals.tools.get(at, path)?
         }
         .Create { body } => vitals.tools.post(at, "/api/agents", body)?
-        .Prompt { id, text, question } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone(), question: if question > 0 { .Some(question) } else { .None } }))?
+        .Prompt { id, text, question, mode } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone(), question: if question > 0 { .Some(question) } else { .None }, mode: mode.clone() }))?
         .Stop { id } => vitals.tools.post(at, "/api/agents/$id/stop", "{}")?
         .Delete { id } => vitals.tools.delete(at, "/api/agents/$id")?
         .Deleted => vitals.tools.get(at, "/api/deleted")?

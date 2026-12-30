@@ -23,6 +23,8 @@ pub struct Agent {
     pub effort: str = ""
     /// How much it may do by itself, see `mode.blood`.
     pub mode: str = "auto"
+    /// The mode in which its last turn was asked for. The person may have picked another one since, for what comes after it.
+    pub turn_mode: str = ""
     /// Whether it gets its own Git worktree, so it cannot collide with other agents.
     pub own_copy: bool = false
     /// Branch of that worktree once it exists. `dir` then points into it, and `project` is the folder it was made from.
@@ -129,6 +131,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
+            a.turn_mode = stricter(a.mode, e.mode)
             // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
             // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
             let continues = a.state == "needs_you" || a.cut_off || was_paused || e.why.starts_with("reminder:")

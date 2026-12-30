@@ -978,12 +978,41 @@ for command in ("touch one", "touch two"):
         run = runs()[0]
         self.assertEqual((run["mode"], run["asks_with"]), ("manual", "mcp__vitals__allow_step"))
         self.assertGreater(run["limit"], 24 * 3600 * 1000)  # the person may answer tomorrow
-        # What a project allows by itself, or lets run in a sandbox, asks all the same.
-        self.assertEqual(run["settings"], [{"permissions": {"ask": ["Bash", "Edit", "Write"]}, "sandbox": {"autoAllowBashIfSandboxed": False}}])
+        # What a project allows by itself, lets run in a sandbox or answers with a hook, asks all the same.
+        self.assertEqual(run["settings"], [{"permissions": {"ask": ["Bash", "Edit", "Write"]}, "sandbox": {"autoAllowBashIfSandboxed": False}, "disableAllHooks": True}])
         self.assertEqual(run["answers"], [{"behavior": "allow", "updatedInput": {"command": "touch one"}},
                                           {"behavior": "deny", "message": "The person said no, and wrote: use make"}])
         # The answers were no prompts of their own: the one turn went on.
         self.assertEqual([e["text"] for e in self.events(id, "answer")], ["yes", "use make"])
+
+    def test_a_message_never_runs_in_a_freer_mode_than_the_person_saw(self):
+        runs = self.claude_that("""
+if prompt.startswith("hold "):
+    import os, time
+    while not os.path.exists(prompt.split()[1]): time.sleep(0.05)
+""")
+        first, second = f"{self.home}/first", f"{self.home}/second"
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": f"hold {first}"})[1]["id"]
+        self.wait(id, "working")
+        send = lambda text, **more: self.call("POST", f"/api/agents/{id}/prompt", {"text": text, **more})[0]
+        # The app showed `plan`, but that change never arrived. Its message brings it along, for itself alone.
+        self.assertEqual((send("look", mode="plan"), send("no", mode="yolo")), (200, 400))
+        open(first, "w").close()
+        self.until(lambda: len(runs()) == 2)
+        self.assertEqual(([r["mode"] for r in runs()], self.agent(id)["mode"]), (["auto", "plan"], "auto"))
+        self.wait(id, "idle")
+        # Written in `plan` while a turn runs. Then the person picks `auto`, which is for what they write after it.
+        self.call("POST", f"/api/agents/{id}", {"mode": "plan"})
+        send(f"hold {second}")
+        self.wait(id, "working")
+        send("look again")
+        self.call("POST", f"/api/agents/{id}", {"mode": "auto"})
+        open(second, "w").close()
+        self.until(lambda: len(runs()) == 4)
+        self.wait(id, "idle")
+        send("go")
+        self.until(lambda: len(runs()) == 5)
+        self.assertEqual([r["mode"] for r in runs()], ["auto", "plan", "plan", "plan", "auto"])
 
     def test_a_trusted_project_that_allows_everything_loosens_no_mode(self):
         runs = self.claude_that("""

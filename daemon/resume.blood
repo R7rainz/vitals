@@ -65,14 +65,23 @@ pub fn let_go_on(a: vitals.core.Agent, user: str, text: str, account: Option<vit
     // Whoever asked for the work still gets the result.
     let who = if a.asked_by.is_empty() { "you" } else { a.asked_by.clone() }
     let given = if account is .Some(x) { x.id.clone() } else { "" }
-    must_save(vitals.core.Event { kind: "user", agent: a.id.clone(), text: text.clone(), why: who.clone(), account: given })?
     let home = vitals.core.Hub.home()
+    // Nobody presses a key for this one, so it goes on as it was asked for, in whatever mode the chat is by now.
+    let mode = if account is .Some(_) { asked_in(a, mail_events(home, a.id, std.u64.MAX)) } else { "" }
+    must_save(vitals.core.Event { kind: "user", agent: a.id.clone(), text: text.clone(), why: who.clone(), account: given, mode: mode.clone() })?
     let events = resume_events(home, a.id)
     // The request may name a skill. Another account that takes over has never seen its text.
     for i in 0..events.len() { if events[i].kind == "user" { events[i].text = vitals.skills.with_skill(events[i].text, home, user, a.dir) } }
-    let _ = Queue.submit(Job { agent: a.id.clone(), prompt: resume_prompt(events), from: who })
+    let _ = Queue.submit(Job { agent: a.id.clone(), prompt: resume_prompt(events), from: who, mode })
     // Helpers that finished while it was cut off had nobody to tell.
     report_helpers(a.id)
+}
+
+/// The strictest mode of the last turn and of what the person wrote since it began.
+priv fn asked_in(a: vitals.core.Agent, events: Vec<vitals.core.Event>) -> str {
+    let mode = a.turn_mode.clone()
+    for e in events { mode = if e.kind == "user" && !vitals.core.is_go_on(e) { a.turn_mode.clone() } else { vitals.core.stricter(mode, e.mode) } }
+    mode
 }
 
 pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
@@ -131,8 +140,8 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
 pub fn unread(events: Vec<vitals.core.Event>) -> Vec<str> {
     let m = sort_mail(events)
     let out: Vec<str> = []
-    for (text, _) in m.left { out.push(text.clone()) }
-    for (text, _) in m.waiting { out.push(text.clone()) }
+    for (text, _, _) in m.left { out.push(text.clone()) }
+    for (text, _, _) in m.waiting { out.push(text.clone()) }
     out
 }
 
@@ -140,7 +149,7 @@ pub fn unread(events: Vec<vitals.core.Event>) -> Vec<str> {
 /// a cut, or a Stop while it waited for an account, what was left before it. Going on passes those on by itself.
 pub fn with_unread(prompt: str, events: Vec<vitals.core.Event>) -> str {
     let m = sort_mail(events)
-    let (due, told) = ([text.clone() for (text, _) in m.due], "$prompt${brought(m.held)}")
+    let (due, told) = ([text.clone() for (text, _, _) in m.due], "$prompt${brought(m.held)}")
     if due.is_empty() { return told }
     let why = if m.cut { "Before this you were cut off, because Vitals or the computer stopped. " } else { "" }
     "${why}You have not read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
@@ -192,24 +201,24 @@ pub fn has_unread_words(events: Vec<vitals.core.Event>) -> bool {
 }
 
 /// Added to an answer. It says who wrote what, so nobody's words pass for the person's.
-priv fn brought(mail: Vec<(str, str)>) -> str {
+priv fn brought(mail: Vec<(str, str, str)>) -> str {
     if mail.is_empty() { return "" }
     let out = "\n\nThe following came in while your question was open. It is not from the person."
-    for (text, from) in mail { out.push("\n\n## From $from\n$text") }
+    for (text, from, _) in mail { out.push("\n\n## From $from\n$text") }
     out
 }
 
 priv struct Mail {
-    /// Text and sender. Each becomes a turn of its own when the current one ends.
-    waiting: Vec<(str, str)>
+    /// Text, sender and `Event.mode`. Each becomes a turn of its own when the current one ends.
+    waiting: Vec<(str, str, str)>
     /// From other agents while it asked the person something. The newest turn is told them after its prompt.
-    held: Vec<(str, str)>
+    held: Vec<(str, str, str)>
     /// Were waiting when the agent was cut off or found no account, so no turn is lined up for them.
-    left: Vec<(str, str)>
+    left: Vec<(str, str, str)>
     /// What the newest turn has to be told besides its prompt.
-    due: Vec<(str, str)>
+    due: Vec<(str, str, str)>
     /// Given to the newest turn, whose engine has not shown a sign of life yet.
-    given: Vec<(str, str)>
+    given: Vec<(str, str, str)>
     /// The newest end of the work was one that nobody asked for.
     cut: bool
 }
@@ -242,7 +251,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         }
         match e.kind {
             "need" => asks = !pauses
-            "message" => if e.mail() is .Some(text) { m.waiting.push((vitals.core.told(text, e.detail), e.why.clone())) }
+            "message" => if e.mail() is .Some(text) { m.waiting.push((vitals.core.told(text, e.detail), e.why.clone(), e.mode.clone())) }
             "stopped" => {
                 if m.cut { m.left.append_move(std.mem.take(mut m.waiting)) } else {
                     // As `Queue.forget` does.

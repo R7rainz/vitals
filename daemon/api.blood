@@ -88,6 +88,8 @@ struct NewPrompt {
     from: str = ""
     /// The question this answers, as `Agent.question` had it.
     question: u64 = 0
+    /// The mode the person saw when they wrote this. A change of it may never have arrived.
+    mode: str = ""
 }
 
 @derive(std.Json)
@@ -388,8 +390,9 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
     try {
-        if ask.from.is_empty() && answered(agent, ask.text, ask.question)? { return current(agent.id) }
-        send(agent.id, ask.text, ask.from)?
+        let shown = if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? }
+        if ask.from.is_empty() && answered(agent, ask.text, ask.question, shown)? { return current(agent.id) }
+        send(agent.id, ask.text, ask.from, "", shown)?
         if agent.paused && ask.from.is_empty() {
             // Whatever they write, they are here, and may have fixed a login without telling Vitals.
             vitals.accounts.try_logins_again(vitals.core.Hub.home()) ?? ()

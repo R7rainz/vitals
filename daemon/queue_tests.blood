@@ -95,3 +95,101 @@ test "a thread that waits for work hears of a question" {
         }
     }
 }
+
+priv fn in_mode(id: str, mode: str) -> vitals.core.Agent { vitals.core.Agent { id: id.clone(), name: id.clone(), dir: "/tmp", mode: mode.clone() } }
+
+priv fn set_mode_of(id: str, mode: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    set_up(vitals.core.Hub.find(id) ?? in_mode(id, ""), NewSetup { mode: .Some(mode.clone()) })?
+}
+
+test "what an agent writes allows no more than the turn that wrote it, also when it waits" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            for (id, over, mode) in [("lead", "", "ask"), ("h", "lead", "ask"), ("other", "", "auto")] { vitals.core.Hub.add(vitals.core.Agent { parent: over.clone(), ..in_mode(id, mode) })? }
+            send("lead", "go", "you")?
+            assert Queue.take() is .Some(j) && j.agent == "lead"
+            send("h", "begin", "lead")?
+            assert Queue.take() is .Some(j) && j.agent == "h" && j.mode == "ask"
+            let after = start_agent(NewAgent { dir: "/tmp", parent: "lead", prompt: "then this", after: ["h"] })?.id
+            // Picked while that turn runs, for what comes after it. The helpers change at once.
+            set_mode_of("lead", "auto")?
+            send("h", "touch it", "lead")?
+            publish(vitals.core.Event { kind: "done", agent: "h" })
+            assert Queue.finish("h") is .Some(j) && j.late && j.mode == "ask"
+            assert vitals.core.Hub.find("h") is .Some(h) && h.mode == "auto"
+            // The one that waited for `h` got its task from the same turn.
+            assert Queue.finish("h") is .None
+            report_helpers("lead")
+            assert Queue.take() is .Some(j) && j.agent == after && j.mode == "ask"
+            // What waits behind a question goes along with the answer, or starts a turn when the answer needs none.
+            for needs_turn in [true, false] {
+                publish(vitals.core.Event { kind: "need", agent: "other", text: "Which one?" })
+                send("other", "touch it", "lead")?
+                if needs_turn { send("other", "the first", "you")? } else {
+                    // Who wrote it is done and free again by the time it is read.
+                    publish(vitals.core.Event { kind: "done", agent: "lead" })
+                    assert Queue.finish("lead") is .None
+                    publish(vitals.core.Event { kind: "user", agent: "other", text: "yes", why: "you" })
+                    publish(vitals.core.Event { kind: "done", agent: "other", why: "yes" })
+                    read_on("other")
+                }
+                assert Queue.take() is .Some(j) && j.agent == "other" && j.from == (if needs_turn { "you" } else { "lead" }) && j.mode == "ask"
+                publish(vitals.core.Event { kind: "done", agent: "other" })
+                assert Queue.finish("other") is .None
+            }
+            // What it writes from now on is as free as its chat.
+            send("h", "touch it", "lead")?
+            assert Queue.take() is .Some(j) && j.agent == "h" && j.mode == "auto"
+        }
+    }
+}
+
+test "a helper that comes back may do no more than its lead does by now, and neither may its own helpers" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, Schedule.Live(tmp.path(), []), http.SseHub.Memory(http.SseHubConfig {}) } {
+            vitals.core.Hub.add(in_mode("lead", "auto"))?
+            for (id, over) in [("h", "lead"), ("low", "h")] { vitals.core.Hub.add(vitals.core.Agent { parent: over.clone(), ..in_mode(id, "auto") })? }
+            // A freer lead frees nobody who was away. The person does that.
+            for (picked, then) in [("ask", "ask"), ("plan", "plan"), ("auto", "plan")] {
+                vitals.core.Hub.put_aside("h")?
+                set_mode_of("lead", picked)?
+                let _ = deleted(R_BRING_BACK, "h")
+                assert std.text.join([(vitals.core.Hub.find(id) ?? in_mode(id, "gone")).mode.clone() for id in ["lead", "h", "low"]], " ") == "$picked $then $then"
+            }
+        }
+    }
+}
+
+test "a turn never allows more than the person saw when they wrote, and neither does a helper it starts" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            vitals.core.Hub.add(in_mode("a", "plan"))?
+            vitals.core.Hub.add(in_mode("b", "auto"))?
+            // The one behind the turn that runs was written in `plan` as well. What another agent sent has the limit of that agent.
+            for from in ["you", "you", "b"] { send("a", "look", from)? }
+            set_mode_of("a", "auto")?
+            assert Queue.take() is .Some(j) && j.mode == "plan"
+            assert Queue.finish("a") is .Some(j) && j.late && j.mode == "plan"
+            assert Queue.finish("a") is .Some(j) && j.mode == "auto"
+            assert Queue.finish("a") is .None
+            // The change to `ask` never arrived, so the message brings it. The chat itself stays as it is.
+            send("b", "go", "you", "", "ask")?
+            assert Queue.take() is .Some(j) && j.agent == "b" && j.mode == "ask"
+            assert vitals.core.Hub.find("b") is .Some(b) && b.mode == "auto" && b.turn_mode == "ask"
+            assert start_agent(NewAgent { dir: "/tmp", parent: "b" })?.mode == "ask"
+            assert Queue.finish("b") is .None
+            publish(vitals.core.Event { kind: "done", agent: "b" })
+            assert start_agent(NewAgent { dir: "/tmp", parent: "b" })?.mode == "auto"
+            // Seen as freer than it is: that loosens nothing.
+            set_mode_of("b", "plan")?
+            send("b", "go", "you", "", "auto")?
+            assert Queue.take() is .Some(j) && j.mode == "plan"
+        }
+    }
+}

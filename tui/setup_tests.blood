@@ -12,7 +12,7 @@ test "Shift+Tab goes through the modes at once, and sends only where it stops" {
     app.fit(80, 24, 12_000)
     assert app.calls == [Call.SetUp { id: "a", body: "{\"mode\":\"plan\"}" }] && app.box.input.text() == "half a message"
     let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.core.Agent { mode: "plan", ..some_agent("a", "idle") }) })
-    assert app.wish is .None && app.mode_now() == "plan"
+    assert app.wishes.is_empty() && app.mode_now() == "plan"
     // A message right after it is answered in the new mode already.
     app.calls.clear()
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
@@ -53,7 +53,7 @@ test "a plan is shown as text with its marks turned into looks, and one key says
     assert seen.contains("Goal one button") && !seen.contains("**")
     app.calls.clear()
     press(mut app, "y")
-    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
+    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
 }
 
 test "model without a word lists what there is, with the current one marked, and Enter takes the lit one" {
@@ -148,7 +148,7 @@ test "an answer names the question it is for, and one key says yes to what was r
     assert text.contains("> look at **new** issues")
     app.calls.clear()
     press(mut app, "y")
-    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
+    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
     // A plain question has no such key.
     let other = ready(80)
     other.go("b")
@@ -158,7 +158,7 @@ test "an answer names the question it is for, and one key says yes to what was r
     assert other.calls.is_empty()
     press(mut other, "ared")
     enter(mut other)
-    assert other.calls.contains(Call.Prompt { id: "b", text: "red", question: 5 })
+    assert other.calls.contains(Call.Prompt { id: "b", text: "red", question: 5, mode: "auto" })
 }
 
 test "a question longer than the screen starts at its top, Enter reads on, and only the end lets a yes through" {
@@ -176,9 +176,125 @@ test "a question longer than the screen starts at its top, Enter reads on, and o
         enter(mut app)
         tries += 1
     }
-    assert tries < 5 && app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
+    assert tries < 5 && app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
 }
 
 test "a chat is named after what is asked, not after the command" {
     assert chat_name("/team Build the shop") == "Build the shop" && chat_name("/plan") == "plan" && chat_name("Fix /tmp/a") == "Fix /tmp/a"
+}
+
+/// What left the app, in short.
+fn sent_by(app: App) -> str {
+    let out: Vec<str> = []
+    for c in app.calls { match c { .SetUp { id, body } => out.push("$id $body"), .Prompt { id, text, mode, .. } => out.push("$id $text in $mode"), .GoOn { id } => out.push("$id goes on"), _ => {} } }
+    std.text.join(out, " | ")
+}
+
+fn without_link() -> App {
+    let app = writing_to("a")
+    app.agents[0].state = "idle"
+    app.link = .Lost
+    app
+}
+
+fn back(mut app: App) {
+    app.calls.clear()
+    let _ = app.on_msg(online(app.agents.clone()))
+}
+
+test "a mode picked without a connection waits, and goes before the message" {
+    for mode in ["plan", "ask"] {
+        let app = without_link()
+        while app.mode_now() != mode { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
+        press(mut app, "remove the old tables")
+        enter(mut app)
+        app.fit(80, 24, 12_000)
+        assert app.calls.is_empty() && app.outbox.len() == 1 && picture(mut app, 80, false).contains(" $mode ")
+        back(mut app)
+        assert app.mode_now() == mode && sent_by(app) == "a {\"mode\":\"$mode\"} | a remove the old tables in $mode"
+    }
+    // The same with the command, and each chat keeps its own.
+    let app = without_link()
+    press(mut app, "/mode plan")
+    enter(mut app)
+    press(mut app, "look")
+    enter(mut app)
+    app.go("b")
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    app.go("a")
+    assert app.mode_now() == "plan"
+    back(mut app)
+    assert sent_by(app) == "a {\"mode\":\"plan\"} | b {\"mode\":\"plan\"} | a look in plan"
+}
+
+test "a mode that nobody heard is sent again, and one that is refused does not let its message run freely" {
+    let app = without_link()
+    app.link = .Online
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    press(mut app, "look")
+    enter(mut app)
+    assert sent_by(app) == "a {\"mode\":\"plan\"} | a look in plan"
+    let (mode, prompt) = (app.calls[0].clone(), app.calls[1].clone())
+    let _ = app.on_msg(.Unheard { call: mode.clone(), why: "Vitals is not running" })
+    let _ = app.on_msg(.Unheard { call: prompt, why: "Vitals is not running" })
+    // The text is back in the box, and the tag still says what was picked.
+    assert app.box.input.text() == "look" && app.mode_now() == "plan"
+    back(mut app)
+    assert sent_by(app) == "a {\"mode\":\"plan\"}"
+    let _ = app.on_msg(.Refused { call: mode, why: "Not here" })
+    assert app.mode_now() == "auto" && app.note == "Not here"
+}
+
+test "a message keeps the mode it was written in, whatever is picked after it" {
+    let app = without_link()
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    press(mut app, "look")
+    enter(mut app)
+    for _ in 0..2 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
+    assert app.mode_now() == "auto"
+    back(mut app)
+    assert sent_by(app) == "a {\"mode\":\"auto\"} | a look in plan"
+}
+
+test "the first message of a new chat keeps its mode too, and a later pick is for the next one" {
+    let app = without_link()
+    press(mut app, "/new")
+    enter(mut app)
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    press(mut app, "look")
+    enter(mut app)
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    back(mut app)
+    let .Some(made) = app.calls.find({ c => c is .Create { .. } }) else { assert false; return }
+    let call = made.clone()
+    assert call is .Create { body } && body.contains("\"mode\":\"plan\"")
+    let _ = app.on_msg(.Answer { call, text: std.json.encode(vitals.core.Agent { mode: "plan", ..some_agent("n", "queued") }) })
+    assert app.cursor == "n" && app.mode_now() == "ask"
+    // A chat for which nothing was picked leaves it to the settings, unless those were seen to be stricter.
+    for (usual, body) in [("auto", "\"mode\":\"\""), ("ask", "\"mode\":\"ask\"")] {
+        let fresh = writing_to("a")
+        fresh.settings.mode = usual.clone()
+        press(mut fresh, "/new")
+        enter(mut fresh)
+        press(mut fresh, "go")
+        enter(mut fresh)
+        assert fresh.calls.any({ c => c is .Create { body: b } && b.contains(body) })
+    }
+}
+
+test "a yes with one key, a word to another chat and going on come after a mode picked just before" {
+    let app = ready(80)
+    app.go("b")
+    has_said(mut app, [asked(4, "Go on?", "{\"delete\":\"x\"}")])
+    let _ = picture(mut app, 80, false)
+    app.calls.clear()
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    press(mut app, "y")
+    assert sent_by(app) == "b {\"mode\":\"plan\"} | b yes in plan"
+    app.calls.clear()
+    app.agents[app.find("c") ?? 0].cut_off = true
+    app.go("c")
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    app.go_on()
+    assert sent_by(app) == "c {\"mode\":\"plan\"} | c goes on"
 }

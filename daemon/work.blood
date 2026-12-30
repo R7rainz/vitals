@@ -64,7 +64,7 @@ pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, Room, vitals.cor
         let follows = false
         loop {
             // It was shown as a message while it waited. Now it starts a turn of its own.
-            while next is .Some(waited) && waited.late && (try must_save(vitals.core.Event { kind: "user", agent: id.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone() })).is_err() {
+            while next is .Some(waited) && waited.late && (try must_save(vitals.core.Event { kind: "user", agent: id.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone(), mode: waited.mode.clone() })).is_err() {
                 tell(id, "error", "A message that waited could not be saved, so it was not started. Is the disk full? Make room, then send it again")
                 next = next_job(id)
             }
@@ -131,6 +131,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Ro
     defer Queue.goes_on(job.agent)
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
+    agent.mode = vitals.core.stricter(agent.mode, job.mode)
     // Read in this order: closing presses Stop for everyone, after it has closed the queue. So this tells who pressed it.
     let asked = vitals.core.Hub.take_stop(agent.id) || gave_up
     if Queue.is_closed() && job.undo > 0 { return tell(agent.id, "error", "The undo did not happen, because Vitals closed. Press it again.") }
