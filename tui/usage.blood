@@ -23,31 +23,42 @@ const BESIDE: u64 = 6
 const MOST_PARTS: u64 = 6
 
 fn App.open_usage(mut a: App) {
-    a.accounts = .None
-    a.usage = .Some(0)
+    a.open_page(.Usage)
     a.numbers_at = 0
+}
+
+/// Shows a whole page from its first line on.
+fn App.open_page(mut a: App, sheet: Sheet) {
+    a.accounts = .None
+    a.page = .Some(0)
+    a.sheet = sheet
     a.writing = false
 }
 
 /// Asks for new numbers when those on the screen are old. Runs before every frame.
 fn App.renew_numbers(mut a: App) {
-    if !(a.link is .Online) || !(a.usage is .Some(_) || a.widgets_need_numbers()) { return }
-    if since(a.numbers_at, a.now) < (if a.usage is .Some(_) { NUMBERS_MS } else { CALM_NUMBERS_MS }) { return }
+    if !(a.link is .Online) || !(a.shows_usage() || a.widgets_need_numbers()) { return }
+    if since(a.numbers_at, a.now) < (if a.shows_usage() { NUMBERS_MS } else { CALM_NUMBERS_MS }) { return }
     a.numbers_at = a.now
     a.calls.push(.Widgets)
 }
 
-/// Esc closes the page, the arrows move it.
-fn App.usage_key(mut a: App, code: u32, top: u64) {
+fn App.shows_usage(a: App) -> bool { a.page is .Some(_) && a.sheet is .Usage }
+
+priv fn App.page_lines(a: App) -> Vec<Line> { if a.sheet is .Usage { a.usage_page() } else { a.news_page() } }
+
+/// Esc closes the page, the arrows move it. Enter closes it too, unless there is something to install.
+fn App.page_key(mut a: App, code: u32, top: u64) {
     let page = std.num.max<u64>(a.body_rows(), 2) - 1
-    let last = std.u64.saturating_sub(a.usage_page().len(), a.body_rows())
+    let last = std.u64.saturating_sub(a.page_lines().len(), a.body_rows())
     match way_of(code) {
-        .Up => a.usage = .Some(std.u64.saturating_sub(top, 1))
-        .Down => a.usage = .Some(std.num.min<u64>(top + 1, last))
-        .PageUp => a.usage = .Some(std.u64.saturating_sub(top, page))
-        .PageDown => a.usage = .Some(std.num.min<u64>(top + page, last))
+        .Up => a.page = .Some(std.u64.saturating_sub(top, 1))
+        .Down => a.page = .Some(std.num.min<u64>(top + 1, last))
+        .PageUp => a.page = .Some(std.u64.saturating_sub(top, page))
+        .PageDown => a.page = .Some(std.num.min<u64>(top + page, last))
+        .Enter if a.can_install() => a.ask_update()
         .Back | .Enter => {
-            a.usage = .None
+            a.page = .None
             a.writing = a.has_box()
         }
         _ => {}
@@ -61,8 +72,8 @@ priv fn App.usage_page(a: App) -> Vec<Line> {
     out
 }
 
-fn App.draw_usage(a: App, mut v: tui.View<Msg>, t: tui.Theme, top: u64) {
-    let lines = a.usage_page()
+fn App.draw_page(a: App, mut v: tui.View<Msg>, t: tui.Theme, top: u64) {
+    let lines = a.page_lines()
     for i in top..std.num.min<u64>(lines.len(), top + a.body_rows()) {
         let pieces: Vec<Piece> = [Piece { text: std.text.repeat(" ", a.margin() + lines[i].indent) }]
         for p in lines[i].pieces { pieces.push(p.clone()) }

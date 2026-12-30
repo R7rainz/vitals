@@ -1,11 +1,12 @@
-"""Checks how Vitals finds out about a new version, with a made-up release server on this machine. No network and no AI account needed.
+"""Checks how Vitals finds out about a new version and installs it, with a made-up release server on this machine. No network and no AI
+account needed. The new version is this one with another number in it.
 Usage: ./build.sh && python3 tests/update_test.py"""
-import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.request, warnings
+import hashlib, http.server, json, os, shutil, socket, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, f"{ROOT}/tools")
-import changelog
+import changelog, install_test, tui_test
 
 
 def free_port():
@@ -92,7 +93,7 @@ class Updates(unittest.TestCase):
     def test_new_versions_are_found_once_a_day_and_nothing_personal_is_sent(self):
         self.answer = 200, "# Changelog\n\n## Unreleased\n\n- later\n\n" + section("99.10.0") + section("99.9.0") + section("0.0.1")
         self.assertEqual(self.after_a_look(), ["99.10.0", "99.9.0"])
-        self.assertFalse(self.news()["source"])
+        self.assertEqual(self.news()["source"], "")
         self.stop()
         self.assertEqual(len(self.asked), 1)
         path, headers = self.asked[0]
@@ -149,9 +150,9 @@ class Updates(unittest.TestCase):
         with open(f"{self.home}/updates.json", "w") as f:
             json.dump({"at": 1, "text": section("99.0.0")}, f)
         self.start()
-        self.assertEqual(self.news()["releases"], [])
+        self.news()
         time.sleep(1)
-        self.assertEqual((self.news()["releases"], self.asked), ([], []))
+        self.assertEqual(self.asked, [])
 
     def test_a_copy_built_from_source_is_never_written_over(self):
         source = f"{self.dir}/source"
@@ -163,8 +164,142 @@ class Updates(unittest.TestCase):
         for program in (f"{source}/vitals", f"{self.dir}/link"):
             r = subprocess.run([program, "update"], env={**os.environ, "VITALS_HOME": self.home, "PATH": "/nowhere"}, capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 1)
-            self.assertIn(f"built from source. Update it there: cd {source} && git pull && ./build.sh", r.stderr)
+            self.assertIn(f"built from source. Update it there: cd '{source}' && git pull && ./build.sh", r.stderr)
         self.assertEqual(sorted(os.listdir(source)), ["package.blood", "vitals"])
+
+
+NEW = b"0.9.0"
+
+
+@unittest.skipIf(install_test.TARGET is None, "there is no download for this computer")
+class Install(unittest.TestCase):
+    """The whole way in the real app."""
+    see, call, until, daemon, kill_daemon, agent = (getattr(tui_test.Tui, name) for name in ("see", "call", "until", "daemon", "kill_daemon", "agent"))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.new_one = f"{tempfile.mkdtemp(prefix='vitals-new-')}/vitals"
+        cls.old = subprocess.check_output([f"{ROOT}/vitals", "version"], text=True).split()[1]
+        with open(f"{ROOT}/vitals", "rb") as f:
+            program = f.read()
+        install_test.write(cls.new_one, "")
+        with open(cls.new_one, "wb") as f:
+            f.write(program.replace(cls.old.encode(), NEW))
+        if sys.platform == "darwin":  # it runs no program that was changed after it was signed
+            subprocess.run(["codesign", "-f", "-s", "-", cls.new_one], check=True, capture_output=True)
+        assert subprocess.check_output([cls.new_one, "version"]).split()[1] == NEW
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(os.path.dirname(cls.new_one))
+
+    def setUp(self):
+        self.home = os.path.realpath(tempfile.mkdtemp(prefix="vitals-install-"))
+        self.bin, release = f"{self.home}/bin", f"{self.home}/release"
+        for folder in (self.bin, release, f"{self.home}/data"):
+            os.mkdir(folder, 0o700)
+        shutil.copy(f"{ROOT}/vitals", self.bin)
+        shutil.copy(f"{ROOT}/install.sh", release)
+        with open(f"{self.home}/data/accounts.json", "w") as f:
+            json.dump([{"id": "one", "kind": "test"}], f)
+        with open(f"{release}/CHANGELOG.md", "w") as f:
+            f.write(section(NEW.decode(), "- Thing of the new one") + section("0.8.0", "- Thing between") + section(self.old, "- Old thing"))
+        self.archive = f"{release}/vitals-{install_test.TARGET}.tar.gz"
+        with tarfile.open(self.archive, "w:gz") as tar:
+            tar.add(self.new_one, "vitals")
+            tar.add("/bin/sh", "bgrep")
+        with open(self.archive, "rb") as f, open(f"{self.archive}.sha256", "w") as sums:
+            sums.write(f"{hashlib.sha256(f.read()).hexdigest()}  {os.path.basename(self.archive)}\n")
+        self.env = {"VITALS_RELEASE_URL": f"file://{release}"}
+        self.root, tui_test.ROOT = tui_test.ROOT, self.bin  # the app that is opened
+        self.app = None
+
+    def tearDown(self):
+        tui_test.ROOT = self.root
+        if self.app:
+            self.app.close()
+        self.kill_daemon()
+        shutil.rmtree(self.home)
+
+    def version(self):
+        return subprocess.check_output([f"{self.bin}/vitals", "version"], text=True).split()[1].encode()
+
+    def ask_for_it(self):
+        self.app.keys("/update", tui_test.ENTER)
+        shown = self.see(self.app, f"Vitals {NEW.decode()} is out. You have {self.old}.")
+        for text in ("Thing of the new one", "Thing between", "Enter install"):
+            self.assertIn(tui_test.squeeze(text), shown)
+        self.assertNotIn(tui_test.squeeze("Old thing"), shown)
+        self.app.keys(tui_test.ENTER)
+
+    def test_told_asked_installed_and_open_again(self):
+        self.app = tui_test.App(self.home, width=100, env=self.env)
+        self.see(self.app, f"Vitals {NEW.decode()} is out  /update", 15)
+        self.app.keys("step say", tui_test.ENTER)
+        self.see(self.app, "Test answer from one")
+        before = self.daemon()
+        self.ask_for_it()
+        self.see(self.app, f"Install Vitals {NEW.decode()}?")
+        self.assertEqual(self.version(), self.old.encode())
+        self.app.keys("y")
+        shown = self.see(self.app, f"Now on {NEW.decode()}  /changelog", 30)
+        self.assertIn(tui_test.squeeze("Test answer from one"), shown)
+        self.assertEqual(self.version(), NEW)
+        self.assertNotEqual(self.daemon(), before)
+        self.assertEqual(self.call("GET", "/api/updates")["now"], NEW.decode())
+        self.app.keys("/changelog", tui_test.ENTER)
+        self.see(self.app, "The first version")
+        self.app.keys(tui_test.ESC, "/quit", tui_test.ENTER)
+        self.assertEqual(self.app.end(), 0)
+
+    def test_it_waits_for_a_working_agent_and_keeps_what_is_typed(self):
+        self.app = tui_test.App(self.home, width=100, env=self.env)
+        self.see(self.app, "is out  /update", 15)
+        self.app.keys("slow slow slow slow slow slow slow slow slow slow say", tui_test.ENTER)
+        self.until(lambda: any(a["state"] == "working" for a in self.call("GET", "/api/state")["agents"]))
+        self.ask_for_it()
+        self.see(self.app, "when that is done?")
+        self.app.keys("y")
+        self.see(self.app, "if this app stays open")
+        self.app.keys(tui_test.ESC, "half a sen")
+        self.assertEqual(self.version(), self.old.encode())
+        self.see(self.app, f"Now on {NEW.decode()}", 40)
+        self.see(self.app, "half a sen")
+        agent = self.call("GET", "/api/state")["agents"][0]
+        self.assertEqual((agent["state"], agent["cut_off"]), ("idle", False))
+        self.see(self.app, "Test answer from one")
+
+    def test_a_damaged_download_changes_nothing_and_says_why(self):
+        with open(self.archive, "ab") as f:
+            f.write(b"x")
+        self.app = tui_test.App(self.home, width=120, env=self.env)
+        self.see(self.app, "is out  /update", 15)
+        self.ask_for_it()
+        self.app.keys("y")
+        self.see(self.app, "was not installed: the download is damaged", 20)
+        self.assertEqual(self.version(), self.old.encode())
+        self.assertEqual(self.call("GET", "/api/updates")["now"], self.old)
+
+    def test_in_a_terminal(self):
+        def vitals(*words, **more):
+            r = subprocess.run([f"{self.bin}/vitals", *words, "--port", str(tui_test.PORT)], env={**os.environ, "HOME": self.home, "VITALS_HOME": f"{self.home}/data", **self.env, **more}, capture_output=True, text=True, timeout=60)
+            return r.returncode, r.stdout + r.stderr
+        code, said = vitals("update", "--check")
+        self.assertEqual(code, 3, said)
+        self.assertIn("Thing between", said)
+        self.assertNotIn("Old thing", said)
+        code, said = vitals("update", "--check", VITALS_RELEASE_URL="file:///nowhere")
+        self.assertEqual(code, 1, said)
+        code, said = vitals("update", VITALS_AGENT="1")
+        self.assertEqual((code, self.version()), (1, self.old.encode()), said)
+        self.assertIn("an agent cannot update Vitals", said)
+        code, said = vitals("update")
+        self.assertEqual((code, self.version()), (0, NEW), said)
+        code, said = vitals("update", "--check")
+        self.assertEqual(code, 0, said)
+        code, said = vitals("changelog")
+        self.assertEqual(code, 0)
+        self.assertIn("The first version", said)
 
 
 class Changelog(unittest.TestCase):

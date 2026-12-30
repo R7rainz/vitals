@@ -1,31 +1,110 @@
 namespace vitals.tui
 
-priv fn news(version: str) -> str { std.json.encode(vitals.daemon.News { now: "0.1.0", releases: [vitals.updates.Release { version: version.clone() }] }) }
+priv fn news(versions: Vec<str>, source: str = "", reached: bool = true) -> str {
+    std.json.encode(vitals.daemon.News { now: "0.1.0", releases: [vitals.updates.Release { version: v.clone(), date: "2027-01-15", text: "### New\n\n- Thing of $v" } for v in versions], source: source.clone(), reached })
+}
 
-test "a new version is told once, and never while an agent waits for an answer" {
-    let app = App {}
-    app.fit(100, 30, 10_000)
-    let _ = app.on_msg(online([some_agent("a", "needs_you")]))
+/// As most of the time: a chat is open and letters go into its box.
+priv fn open_app(state: str) -> App {
+    let app = App { version: "0.1.0", last_version: "0.1.0", writing: true, fresh: true, pane: .Story }
+    app.fit(100, 40, 10_000)
+    let _ = app.on_msg(online([some_agent("a", state)]))
+    app.go("a")
+    app.writing = true
+    app.fit(100, 40, 10_000)
+    app
+}
+
+priv fn now_it(mut app: App, state: str) { let _ = app.on_msg(Msg.News { items: [Signal.Frame { name: "agent", data: std.json.encode(some_agent("a", state)) }] }) }
+
+test "a new version is told once, and never while an agent waits for an answer or the person types" {
+    let app = open_app("needs_you")
     assert app.calls.contains(Call.Updates)
-    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news("0.2.0") })
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news(["0.2.0"]) })
     assert app.note.is_empty()
-    // The question is answered.
-    let _ = app.on_msg(Msg.News { items: [Signal.Frame { name: "agent", data: std.json.encode(some_agent("a", "working")) }] })
+    app.box.input.insert("half a sen")
+    now_it(mut app, "working")
+    assert app.note.is_empty()
+    app.put_in_box("")
+    now_it(mut app, "working")
     assert app.note == "Vitals 0.2.0 is out  /update"
-    // Any key puts it away, and the same version does not come back. The next one does, also without being asked for.
+    // Any key puts it away, and the same version does not come back. The next one does.
     app.note = ""
-    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news("0.2.0") })
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news(["0.2.0"]) })
     assert app.note.is_empty() && app.told.contains("version 0.2.0")
-    let _ = app.on_msg(Msg.News { items: [Signal.Frame { name: "updates", data: news("0.3.0") }] })
+    let _ = app.on_msg(Msg.News { items: [Signal.Frame { name: "updates", data: news(["0.3.0", "0.2.0"]) }] })
     assert app.note == "Vitals 0.3.0 is out  /update"
 }
 
-test "nothing is told when there is nothing new, or the background part is older than the app" {
-    let app = App {}
-    app.fit(100, 30, 10_000)
-    let _ = app.on_msg(online([some_agent("a", "idle")]))
-    let _ = app.on_msg(Msg.Answer { call: .Updates, text: "{\"now\":\"0.1.0\",\"releases\":[],\"source\":false}" })
+test "nothing is told when there is nothing new, it is switched off, or the background part is older" {
+    let app = open_app("idle")
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news([]) })
     let _ = app.on_msg(Msg.Answer { call: .Updates, text: "nonsense" })
     let _ = app.on_msg(Msg.Refused { call: .Updates, why: "There is no such address" })
+    app.settings.updates = "off"
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news(["0.2.0"]) })
     assert app.note.is_empty()
+}
+
+test "only a yes installs, and it opens again afterwards" {
+    let app = open_app("idle")
+    app.put_in_box("/update")
+    app.send()
+    assert app.calls.contains(Call.LookForUpdate) && picture_of(mut app, 100, 40).contains("Looking for a newer version")
+    let _ = app.on_msg(Msg.News { items: [Signal.Frame { name: "updates", data: news(["0.3.0", "0.2.0"]) }] })
+    let shown = picture_of(mut app, 100, 40)
+    assert shown.contains("Vitals 0.3.0 is out. You have 0.1.0.") && shown.contains("Thing of 0.3.0") && shown.contains("Thing of 0.2.0") && shown.contains("Enter install")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert picture_of(mut app, 100, 40).contains("Install Vitals 0.3.0?") && !app.calls.contains(Call.Install)
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.confirm is .None && !app.calls.contains(Call.Install)
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let _ = app.on_key('y', 0)
+    assert app.calls.contains(Call.Install)
+    // A failure keeps everything as it is, and says why.
+    let _ = app.on_msg(Msg.Refused { call: .Install, why: "the download is damaged" })
+    assert app.note == "Vitals 0.3.0 was not installed: the download is damaged. 0.1.0 goes on" && !app.leaving
+    let _ = app.on_msg(Msg.Answer { call: .Install, text: "" })
+    assert app.leaving && app.reopen
+}
+
+test "while an agent works it waits, and nothing is cut off" {
+    let app = open_app("working")
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news(["0.2.0"]) })
+    app.put_in_box("/update")
+    app.send()
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert picture_of(mut app, 100, 40).contains("works. Install Vitals 0.2.0 when that is done?")
+    let _ = app.on_key('y', 0)
+    assert !app.calls.contains(Call.Install) && app.note.contains("if this app stays open")
+    now_it(mut app, "working")
+    assert !app.calls.contains(Call.Install)
+    now_it(mut app, "idle")
+    assert app.calls.contains(Call.Install)
+}
+
+test "a copy built from source is told how to update, and nothing can be installed" {
+    let app = open_app("idle")
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news(["0.2.0"], "/work/vitals") })
+    app.put_in_box("/update")
+    app.send()
+    assert picture_of(mut app, 100, 40).contains("cd '/work/vitals' && git pull && ./build.sh && ./vitals restart")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.confirm is .None && app.page is .None
+}
+
+test "after an update it says so once, and what comes from the web is only text" {
+    let app = App { version: "0.2.0", last_version: "0.1.0" }
+    app.fit(100, 40, 10_000)
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    assert app.note == "Now on 0.2.0  /changelog"
+    app.note = ""
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    assert app.note.is_empty()
+    let new = App { version: "0.2.0" }
+    let _ = new.on_msg(online([some_agent("a", "idle")]))
+    assert new.note.is_empty()
+    let lines: Vec<Line> = []
+    release_lines([vitals.updates.Release { version: "0.2.0", date: "\u{1b}[2J", text: "- a\u{1b}]0;hacked\u{7}b" }], 80, mut lines)
+    assert !std.text.join(plain_lines(lines), "\n").contains("\u{1b}")
 }

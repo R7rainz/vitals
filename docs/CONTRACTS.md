@@ -302,7 +302,8 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
 | `GET /api/widgets` | | `{limits,spend,machine?}`, all that the widgets and the usage page show. See "Widgets and usage" |
-| `GET /api/updates` | | `{now,releases:[{version,date,text}],source}`. `releases` are the versions after this one, the newest first, `text` as CHANGELOG.md has it, so clean it before you show it. `source` when this Vitals was built where it lies. Answers at once with what is known, and looks again when that is a day old. News comes on the stream as `updates` |
+| `GET /api/updates` | | `{now,releases:[{version,date,text}],source,reached}`. `releases` are the versions after this one, the newest first, `text` as CHANGELOG.md has it, so clean it before you show it. `source` is the folder this Vitals was built in, or empty. `reached` tells whether the last look found a changelog. Answers at once with what is known, and looks again when that is a day old. News comes on the stream as `updates` |
+| `POST /api/updates` | `{}` | the same, and looks again now, because a person asks. Nothing here installs: the app and `vitals update` do that themselves, and refuse when `VITALS_AGENT` is set, as it is in everything an agent starts |
 | `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |
 | `POST /api/accounts/order` | `["id",...]` | same list |
 | `DELETE /api/accounts/{id}` | | same list |

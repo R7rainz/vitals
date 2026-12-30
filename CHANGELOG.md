@@ -19,6 +19,7 @@ The first version.
 - Put your accounts in an order, and the work moves on to the next one when a limit is reached.
 - Every step is saved when it happens. After a crash an agent can go on from the last finished one.
 - Change colours, keys and the numbers at the top with `/settings`, or by asking an agent.
+- Vitals says when a new version is out. `/update` shows what is new and installs it when you say yes.
 
 ### Not proven yet
 

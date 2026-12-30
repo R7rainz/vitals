@@ -1,0 +1,40 @@
+/// Installs the newest release over this copy, with the same install.sh as the first time. It replaces the files in one step, so a
+/// failure leaves the old version as it was, and it restarts the background part only when no agent works.
+namespace vitals.updates
+
+const INSTALLER: str = "https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh"
+/// The whole file first. Half a download must run nothing, and none at all must not look like success.
+const RUN: str = "text=$$(curl -fsSL \"$$1\") || { echo 'vitals: the installer could not be downloaded. Nothing was changed.' >&2; exit 1; }; sh -c \"$$text\""
+/// A slow line may need this long. Then something hangs.
+const MOST_NS: u64 = 600_000_000_000
+
+/// The mark in the environment of everything an agent runs.
+pub const AGENT_MARK: str = "VITALS_AGENT"
+
+/// `dir` is where the program lies, `port` where its background part listens, `other` is VITALS_RELEASE_URL.
+pub fn words_to_install(dir: str, port: u64, other: str) -> Vec<str> {
+    ["/usr/bin/env", "VITALS_BIN_DIR=$dir", "VITALS_PORT=$port", "/bin/sh", "-c", RUN.clone(), "sh", if other.is_empty() { INSTALLER.clone() } else { "$other/install.sh" }]
+}
+
+/// Does it without showing anything. Empty when it is done, or else why not, in one sentence.
+pub fn install(dir: str, port: u64, other: str) -> str needs { std.sys.Process } {
+    let words = words_to_install(dir, port, other)
+    let cmd = std.sys.command(words[0])
+    for i in 1..words.len() { std.sys.arg(mut cmd, words[i]) }
+    cmd.timeout_ns = MOST_NS
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => return last_line(output.stderr)
+        std.sys.IoError { .. } => return "It took too long, or could not be started"
+    }
+    ""
+}
+
+/// What install.sh said last, without its name before it.
+fn last_line(text: str) -> str {
+    let out = "The installer failed"
+    for l in text.lines() { if !l.trim().is_empty() { out = l.trim().clone() } }
+    (std.text.strip_prefix(out, "vitals: ") ?? out).clone()
+}
+
+/// How to bring a copy up to date that was built from source in `dir`.
+pub fn from_source(dir: str) -> str { "cd '${dir.replace("'", "'\\''")}' && git pull && ./build.sh && ./vitals restart" }

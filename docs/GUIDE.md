@@ -84,14 +84,17 @@ Start `vitals`, type `/account` and press Enter twice, then press `n` and choose
 
 ### Update
 
-Until the first release: `git pull && ./build.sh` in the folder of Vitals, then `vitals restart`. After it:
+Vitals looks for a new version once a day while the app is open, and says so once: `Vitals 0.2.0 is out  /update`.
 
-```sh
-vitals update
-```
+`/update` shows what is new since your version. Enter and then `y` installs it. Only you can say yes, an agent cannot. While an agent
+works, Vitals waits until it is done, as long as the app stays open. Then the app opens again in the same chat, with what you had typed.
+If the download fails, your version goes on and Vitals says why. `/changelog` shows what changed in your version and before.
 
-It installs the newest version and restarts Vitals when no agent works. Otherwise it says so, and you run `vitals restart` when they are
-done. Then close the app and open it again.
+In a terminal, `vitals update` does the same and `vitals update --check` only looks. There, Vitals is not restarted while an agent works:
+run `vitals restart` when it is done, then close the app and open it again.
+
+Did you build Vitals from source? Then `/update` shows what is new and the line that updates it:
+`git pull && ./build.sh && ./vitals restart` in the folder of Vitals.
 
 ## Prompts to start with
 
@@ -560,6 +563,8 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/suggestions` | What Vitals would change, from how you use it. `/tips` is the same |
 | `/account` | Your logins and keys |
 | `/login work` | Logs that account in again, or adds a new one with this name. Alone it shows the logins you have |
+| `/update` | What is new in Vitals, and installing it |
+| `/changelog` | What changed in this version and before |
 | `/help` | Every key that works right now |
 | `/quit` | Close the app. Agents go on working. `/exit` is the same |
 
@@ -598,6 +603,8 @@ Skills and commands you already made for Claude Code are in the list too. Vitals
 | `vitals accounts` | Every account in its order, and whether it works |
 | `vitals usage` | How full each limit is, and what you used |
 | `vitals update` | Installs the newest version over this one |
+| `vitals update --check` | Only says whether there is one, and what is new in it |
+| `vitals changelog` | What changed in this version and before |
 | `vitals version` | Which version this is |
 | `vitals help` | All of these commands |
 

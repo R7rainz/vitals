@@ -1,0 +1,19 @@
+namespace vitals.updates
+
+test "the reason of a failure is the installer's last line, without its name" {
+    assert last_line("vitals: one\nvitals: the download is damaged\n\n") == "the download is damaged"
+    assert last_line("curl: (6) no such host") == "curl: (6) no such host"
+    assert last_line("") == "The installer failed"
+}
+
+test "a folder with odd signs in its name stays one word" {
+    assert from_source("/work/vitals-2") == "cd '/work/vitals-2' && git pull && ./build.sh && ./vitals restart"
+    assert from_source("/my work/it's") == "cd '/my work/it'\\''s' && git pull && ./build.sh && ./vitals restart"
+}
+
+test "the installer gets the folder, the port and the address" {
+    let words = words_to_install("/a b/bin", 7900, "")
+    assert words.contains("VITALS_BIN_DIR=/a b/bin") && words.contains("VITALS_PORT=7900") && words[words.len() - 1] == INSTALLER
+    let mirror = words_to_install("/bin", 7717, "https://example.com/v")
+    assert mirror[mirror.len() - 1] == "https://example.com/v/install.sh"
+}

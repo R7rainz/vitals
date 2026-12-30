@@ -9,11 +9,12 @@ const BEAT_MS: i64 = 50
 
 pub extern service Handlers { fn signal(signo: i32, handler: u64) -> u64 = "signal" }
 
-/// How the app ended: its exit status, and what the person wants done in the plain terminal next.
-pub struct Ended { pub status: u8, pub next: Option<Tmux> = .None }
+/// How the app ended: its exit status, and what the person wants done in the plain terminal next. `again` is the chat to open in the
+/// new version, after an update.
+pub struct Ended { pub status: u8, pub next: Option<Tmux> = .None, pub again: Option<str> = .None }
 
 /// Runs the app until the person quits. Call only from `main`, which has to open the terminal services itself.
-pub fn run(port: u16, move start: Start) -> Ended
+pub fn run(port: u16, move start: Start, version: str) -> Ended
     needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Handlers }
 {
     let beside = Beside.here()
@@ -21,12 +22,12 @@ pub fn run(port: u16, move start: Start) -> Ended
         // Its agent has a pane already, and never gets two.
         let .Some(lock) = vitals.panes.hold(vitals.core.home_dir(), word, beside.mark, beside.place.at) else { return Ended { status: 0 } }
         defer std.sys.Fs.Lock.release(move lock)
-        return run_app(port, start.clone(), move beside)
+        return run_app(port, start.clone(), move beside, version)
     }
-    run_app(port, move start, move beside)
+    run_app(port, move start, move beside, version)
 }
 
-priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
+priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str) -> Ended
     needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Handlers }
 {
     forget_parents_signals()
@@ -58,12 +59,12 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
         let vars = std.sys.Env.vars()
         let waker = wake.waker()
         let view = load_view(at.home)
-        let app = App { start, port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
+        let app = App { start, port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
             let caller = fork { make_calls(at, clipboard, vars, calls, inbox.sink(), waker) }
-            // Pictures have a queue of their own, so none of them holds up a message.
+            // Pictures and an update have a queue of their own, so none of them holds up a message.
             let filer = fork { make_calls(at, clipboard, vars, files, inbox.sink(), waker) }
             let pane_opener = fork { keep_panes(opener, panes, inbox.sink(), waker) }
             let clock = fork { keep_time(beats, inbox.sink(), waker) }
@@ -116,7 +117,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
         }
         // It never drew anything, which is so only without a terminal.
         if status != 0 && app.now == 0 { std.sys.Stdio.eprintln("vitals: the app needs a terminal. In a script, use: vitals run \"what you want done\"") }
-        Ended { status: if status == 0 { 0 } else { 1 }, next: app.beside.next }
+        Ended { status: if status == 0 { 0 } else { 1 }, next: app.beside.next, again: if app.reopen { .Some(app.cursor.clone()) } else { .None } }
     }
 }
 
@@ -170,7 +171,7 @@ priv fn App.learn_cells(mut a: App, home: str, size: (u64, u64), depth: std.sys.
 
 priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>, panes: std.sync.Channel<Call>, files: std.sync.Channel<Call>) {
     for c in a.calls {
-        if c is .OpenPane { .. } | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else if c is .Look { .. } | .OpenFile { .. } | .Picture { .. } { let _ = files.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
+        if c is .OpenPane { .. } | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else if c is .Look { .. } | .OpenFile { .. } | .Picture { .. } | .Install { let _ = files.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
     }
     a.calls.clear()
 }
