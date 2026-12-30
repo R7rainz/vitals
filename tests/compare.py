@@ -5,8 +5,9 @@ Usage: ./build.sh && python3 tests/compare.py [rest|typing|work|first]...
   work    a small real task by one and by five agents: memory, time, tokens, price. Needs a Claude Code login, and costs a little
   first   how much an agent reads before it does anything. Needs the login too
 Without words: `rest` and `typing`, which need no account and send nothing to a model. A program that is not installed is left out.
+Every single number goes to numbers-<date>-<time>.jsonl in this folder at once, with the load of the computer beside it.
 Settings: VITALS_RUNS (10 for rest, 3 for the others), VITALS_TEST_MODEL, VITALS_BIN (./vitals). How it is fair: docs/PROOF.md"""
-import datetime, json, os, select, shutil, socket, statistics, subprocess, sys, time, urllib.request, warnings
+import datetime, json, os, select, shutil, socket, statistics, subprocess, sys, time, traceback, urllib.request, warnings
 
 from meter import CODES, Profile, Watch, Window, computer, rest
 
@@ -19,6 +20,8 @@ REST = 60  # seconds. jcode gives half of its memory back after about 30, so a s
 TASK = "Shipping should be free from 5 items on, but 5 items still cost 49. Fix it in price.py and prove that it works."
 QUIET = "vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n"
 CLEAN, INSTALLED = "Claude Code, no add-ons", "Claude Code, as installed"
+RAW = f"numbers-{datetime.datetime.now():%Y%m%d-%H%M%S}.jsonl"
+loads = []  # since the last table
 
 
 def runs(usual):
@@ -125,11 +128,18 @@ def cell(values, unit, digits=0):
     return f"{middle}{unit} ({low} to {high})"
 
 
+def keep(part, name, **seen):
+    """On the disk at once, so that nothing is lost when a later part fails."""
+    loads.append(os.getloadavg()[0])
+    with open(RAW, "a") as f:
+        f.write(json.dumps({"at": f"{datetime.datetime.now():%H:%M:%S}", "load": round(loads[-1], 2), "part": part, "program": name, **seen}) + "\n")
+
+
 def table(title, heads, rows):
     print(f"\n### {title}\n\n| | {' | '.join(heads)} |\n|---{'|---:' * len(heads)}|")
     for name, cells in rows.items():
         print(f"| {name} | {' | '.join(cells)} |")
-    print(flush=True)
+    print(f"\nLoad of the computer meanwhile: {min(loads):.1f} to {max(loads):.1f}\n", flush=True)
 
 
 def said(text):
@@ -147,6 +157,7 @@ def at_rest():
                 t.first, took = t.open()
                 rest([t.first], 3)
                 seen[name][0].append(took[0]), seen[name][1].append(took[1])
+                keep("rest", name, first_start_ms=took)
             for name, t in tools.items():  # what stays in the background is running now
                 t.first.shut()
                 time.sleep(1)
@@ -154,18 +165,22 @@ def at_rest():
                 windows.append(w)
                 rest(windows, 3)
                 seen[name][2].append(took[0]), seen[name][3].append(took[1])
+                keep("rest", name, later_start_ms=took)
             rest(windows, REST)
             for name, t in tools.items():
                 seen[name][4].append(t.profile.memory())
+                keep("rest", name, memory_1_window_mb=seen[name][4][-1])
             for _ in range(4):
                 windows += [t.open()[0] for t in tools.values()]
             rest(windows, REST)
             for name, t in tools.items():
                 seen[name][5].append(t.profile.memory())
+                keep("rest", name, memory_5_windows_mb=seen[name][5][-1])
             before = {name: t.profile.seconds() for name, t in tools.items()}
             rest(windows, 60)
             for name, t in tools.items():
                 seen[name][6].append((t.profile.seconds() - before[name]) * 1000)
+                keep("rest", name, processor_ms_in_a_minute=seen[name][6][-1])
         finally:
             for t in tools.values():
                 t.profile.end()
@@ -231,6 +246,7 @@ def typing():
                 for i in range(letters):
                     rest([w], 0.03)  # so nothing drawn before can be taken for the answer
                     seen[name].append(shows_after(w, chr(0x4E00 + i)))  # each one only once, so an old one cannot be taken for it
+                keep("typing", name, letters_ms=seen[name][-letters:])
             finally:
                 t.profile.end()
     table(f"A typed letter, until it shows: middle of {count * letters} letters (lowest to highest)", ["In a new chat, or as named", "19 of 20 within"],
@@ -280,11 +296,13 @@ def asked(name, prompt, agents):
 def at_work():
     count, names = runs(3), installed(["Vitals", CLEAN, INSTALLED])
     for agents in (1, 5):
+        loads.clear()
         seen = {n: [] for n in names}
         for run in range(count):  # in turns, so a slow minute at the provider hits all of them
             for name in names:
                 said(f"work, {agents} at once, run {run + 1} of {count}, {name}")
                 seen[name].append(asked(name, TASK, agents))
+                keep("work", name, agents=agents, **dict(zip(("seconds", "memory_highest_mb", "memory_middle_mb", "tokens_read", "tokens_written", "dollars", "right"), seen[name][-1])))
         table(f"One fault repaired and proven by each of {agents}, {MODEL}, middle of {count} runs (lowest to highest)",
               ["Right", "Time", "Memory, highest", "Memory, middle", "Tokens read", "Tokens written", "Price"],
               {n: [f"{sum(s[6] for s in got)} of {agents * count}", *(cell([s[i] for s in got], unit, digits) for i, unit, digits in ((0, " s", 1), (1, " MB", 0), (2, " MB", 0), (3, "", 0), (4, "", 0), (5, " $", 4)))]
@@ -298,6 +316,7 @@ def first_request():
         for name in names:
             said(f"first request, run {run + 1} of {count}, {name}")
             seen[name].append(asked(name, "Say only: ok", 1)[3])
+            keep("first", name, tokens_read=seen[name][-1])
     table(f"What is read for the first answer, {MODEL}, middle of {count} runs (lowest to highest)", ["Tokens"], {n: [cell(v, "")] for n, v in seen.items()})
 
 
@@ -308,12 +327,19 @@ def version(cmd):
 if __name__ == "__main__":
     parts = {"rest": at_rest, "typing": typing, "work": at_work, "first": first_request}
     programs = {"Vitals": VITALS, "jcode": "jcode", CLEAN: "claude"}
-    began = time.time()
+    began, failed = time.time(), False
     assert os.path.exists(VITALS), f"{VITALS} is not there. Build it first: ./build.sh"
     print(f"{datetime.date.today()}, {computer()}")
     for name in installed(programs):
         print(f"- {version([programs[name], '--version'])}")
     print(f"- load {os.getloadavg()[0]:.1f} at the start" + (", so this computer is busy and the numbers are worse than they could be" if os.getloadavg()[0] > 3 else ""), flush=True)
     for part in sys.argv[1:] or ["rest", "typing"]:
-        parts[part]()
+        loads.clear()
+        try:
+            parts[part]()
+        except Exception:  # the other parts are worth having
+            failed = True
+            traceback.print_exc()
+            print(f"\n`{part}` broke off. What it had measured is in {RAW}", flush=True)
     print(f"Load {os.getloadavg()[0]:.1f} at the end, after {(time.time() - began) / 60:.0f} minutes")
+    sys.exit(failed)
