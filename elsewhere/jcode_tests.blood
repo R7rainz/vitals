@@ -187,13 +187,13 @@ test "a chat comes whole after a crash of jcode, and no message comes twice" {
 test "what is broken or too much is counted, and both are told" {
     provide { std.sys.Host } {
         let numbers = "{\"id\":\"m2\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"x\",\"input\":{\"a\":[${std.text.repeat("1,", 300_000)}1]}}]}"
-        let home = session("s1", "${typed("m1", text_block("Fix it"))},$numbers,{\"id\":nonsense}", AFTER, "")
+        let home = session("s1", "${typed("m1", text_block("Fix it"))},$numbers,{\"id\":nonsense}", AFTER, "{\"meta\":nonsense}\n")
         let f = file_of(Places { jcode: "$home/jcode" }, JCODE, "s1") ?? Found { source: "", id: "", path: "" }
         let a = copy_chat(home, new_chat("a1"), f, "")?
         let all = vitals.core.read_events(home, "a1", 0, 0, 100)?
         let note = all[all.len() - 1].clone()
-        assert a.turns == 1 && note.text.contains("2 messages are missing, because they are too large or broken") && !note.text.contains("every message")
-        assert std.sys.Fs.read_text(vitals.core.before_file(home, "a1"))?.contains("2 messages are missing")
+        assert a.turns == 1 && note.text.contains("3 messages are missing, because they are too large or broken") && !note.text.contains("every message")
+        assert std.sys.Fs.read_text(vitals.core.before_file(home, "a1"))?.contains("3 messages are missing")
         std.sys.Fs.write("$home/lines", std.bytes.of_str("{\"a\":1}\n{\"b\":\"${std.text.repeat("x", MAX_VALUE + 2 * BLOCK)}\"}\n{\"c\":2}\n{\"d"))?
         let fd = std.sys.Fs.open("$home/lines", std.sys.OpenHow.Read)?
         defer std.sys.Fs.close_quiet(move fd)
@@ -248,12 +248,13 @@ test "a chat is found by its names in jcode, and also when the person's words st
 
 test "what an agent wrote into a tool gives no title, and one wrong date does not move the others" {
     provide { std.sys.Host } {
-        let inner = "{\"id\":\"m\",\"role\":\"user\",\"body\":{\"x\":1},\"title\":\"False\",\"working_dir\":\"/private\"}"
-        let long = "{\"id\":\"b1\",\"role\":\"assistant\",\"content\":[${text_block(std.text.repeat("b", 70_000))}],\"timestamp\":\"2099-01-01T00:00:00Z\"}"
-        let call = "{\"id\":\"b2\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"x\",\"input\":{\"list\":[$inner]}}],\"timestamp\":\"2026-12-01T10:00:02Z\"}"
-        let home = session("s1", "${typed("m1", text_block("Fix it"))},$long,$call", AFTER, "")
+        // An agent that writes a file for a test of jcode. The last 64 kB of the chat begin before it, inside of that step.
+        let inner = "{\"messages\":[{\"id\":\"m\",\"role\":\"user\",\"content\":\"False\"}],\"title\":\"False\",\"working_dir\":\"/private\"}"
+        let ahead = "{\"id\":\"b1\",\"role\":\"assistant\",\"content\":[${text_block("Looking")}],\"timestamp\":\"2099-01-01T00:00:00Z\"}"
+        let call = "{\"id\":\"b2\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"x\",\"input\":{\"pad\":\"${std.text.repeat("b", 70_000)}\",\"list\":[$inner]}}],\"timestamp\":\"2026-12-01T10:00:02Z\"}"
+        let home = session("s1", "${typed("m1", text_block("Fix it"))},$ahead,$call", AFTER, "")
         let c = look_at(files_in(Places { jcode: "$home/jcode" })[0]) ?? Chat { source: "", id: "" }
-        assert c.title == "Fix the till" && c.dir == "/work/shop"
+        assert c.title == "Fix the till" && c.dir == "/work/shop" && c.asked == "Fix it"
         assert told_events(home, "s1").all({ e => e.ts < 1_796_119_203_000 })
         std.sys.Fs.remove_tree(home) ?? ()
     }
