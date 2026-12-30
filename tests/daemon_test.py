@@ -1484,7 +1484,7 @@ wait
 
 Name: News
 When: daily 09:00
-Where: a new chat each time, in .*/tmp
+Where: a new chat each time, in .*/tmp, on the files themselves
 Command before each run: test -e /tmp
 Prompt: Read the news
 
