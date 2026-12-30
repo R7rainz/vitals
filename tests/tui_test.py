@@ -104,6 +104,8 @@ class Tui(unittest.TestCase):
         os.mkdir(f"{self.home}/data", 0o700)
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
         self.apps = []
 
     def tearDown(self):
@@ -405,7 +407,9 @@ class Tui(unittest.TestCase):
         app = self.open(words=["step from outside"])
         self.see(app, "Test answer from one", 15)
         self.new("Painter", "step mauve")
-        self.new("Paint shop", "step teal")
+        self.until(lambda: all(a["state"] == "idle" for a in self.call("GET", "/api/state")["agents"]))
+        id = self.new("Paint shop", "step teal")
+        self.until(lambda: self.agent(id)["state"] == "idle")
         self.see(self.open(words=["-c"]), "step teal")
         self.see(self.open(words=["resume", "painter"]), "step mauve")
         app = self.open(words=["resume", "paint"])
