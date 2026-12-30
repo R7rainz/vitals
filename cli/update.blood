@@ -8,8 +8,10 @@ const UPDATE: str = "text=$$(curl -fsSL \"$$1\") || { echo 'vitals: the installe
 /// The same install.sh as the first time, for the folder this copy is in. It restarts Vitals itself.
 priv fn update() -> u8 needs { std.sys.Host } {
     try {
+        let dir = std.path.parent(vitals.core.own_program()?) ?? "/"
+        if vitals.updates.is_source(dir) { return no("this one was built from source. Update it there: cd $dir && git pull && ./build.sh && ./vitals restart") }
         let cmd = std.sys.command("/usr/bin/env")
-        cmd.args = ["VITALS_BIN_DIR=${std.path.parent(vitals.core.own_program()?) ?? "/"}", "/bin/sh", "-c", UPDATE.clone(), "sh", INSTALLER.clone()]
+        cmd.args = ["VITALS_BIN_DIR=$dir", "/bin/sh", "-c", UPDATE.clone(), "sh", INSTALLER.clone()]
         if with_terminal(cmd)? is .Code { code } && code == 0 { 0 } else { 1 }
     } catch { std.sys.IoError { kind, .. } => no("the update could not be started ($kind)") }
 }

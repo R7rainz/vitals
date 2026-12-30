@@ -1,0 +1,31 @@
+namespace vitals.tui
+
+priv fn news(version: str) -> str { std.json.encode(vitals.daemon.News { now: "0.1.0", releases: [vitals.updates.Release { version: version.clone() }] }) }
+
+test "a new version is told once, and never while an agent waits for an answer" {
+    let app = App {}
+    app.fit(100, 30, 10_000)
+    let _ = app.on_msg(online([some_agent("a", "needs_you")]))
+    assert app.calls.contains(Call.Updates)
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news("0.2.0") })
+    assert app.note.is_empty()
+    // The question is answered.
+    let _ = app.on_msg(Msg.News { items: [Signal.Frame { name: "agent", data: std.json.encode(some_agent("a", "working")) }] })
+    assert app.note == "Vitals 0.2.0 is out  /update"
+    // Any key puts it away, and the same version does not come back. The next one does, also without being asked for.
+    app.note = ""
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: news("0.2.0") })
+    assert app.note.is_empty() && app.told.contains("version 0.2.0")
+    let _ = app.on_msg(Msg.News { items: [Signal.Frame { name: "updates", data: news("0.3.0") }] })
+    assert app.note == "Vitals 0.3.0 is out  /update"
+}
+
+test "nothing is told when there is nothing new, or the background part is older than the app" {
+    let app = App {}
+    app.fit(100, 30, 10_000)
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: "{\"now\":\"0.1.0\",\"releases\":[],\"source\":false}" })
+    let _ = app.on_msg(Msg.Answer { call: .Updates, text: "nonsense" })
+    let _ = app.on_msg(Msg.Refused { call: .Updates, why: "There is no such address" })
+    assert app.note.is_empty()
+}

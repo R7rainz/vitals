@@ -1,0 +1,15 @@
+/// A newer Vitals: the one quiet line that tells of it. What is known comes from the background part, see daemon/updates.blood.
+namespace vitals.tui
+
+/// Taken as it is: a version is three numbers, or it would not be in the list.
+fn App.updates_came(mut a: App, text: str) {
+    a.news = std.json.decode<vitals.daemon.News>(text) ?? return
+    a.tell_update()
+}
+
+/// Once for each version, in the row of the tips, and never while an agent waits for an answer. Then it comes after that.
+fn App.tell_update(mut a: App) {
+    if a.news.releases.is_empty() || !a.note.is_empty() || a.is_asking() || !a.beside.mark.is_empty() || a.agents.any({ x => x.state == "needs_you" }) { return }
+    let version = a.news.releases[0].version.clone()
+    a.tell_once("version $version", "Vitals $version is out  /update")
+}

@@ -1,0 +1,18 @@
+/// Asks GitHub what the newest release says about itself. Nothing about the person or this computer goes along.
+namespace vitals.updates
+
+/// The same address install.sh downloads from. GitHub itself leaves out drafts and pre-releases there.
+const LATEST: str = "https://github.com/R7rainz/vitals/releases/latest/download"
+/// Silent about every failure. More than this many bytes is no changelog of ours.
+const LOOK: str = "curl -fsSL --proto \"$$2\" --proto-redir \"$$2\" --max-time 5 \"$$1/CHANGELOG.md\" 2>/dev/null | head -c 200000"
+
+/// Its CHANGELOG.md, or nothing when that cannot be had. `other` is VITALS_RELEASE_URL, for tests and mirrors.
+pub fn newest_changelog(other: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", LOOK.clone(), "sh", if other.is_empty() { LATEST.clone() } else { other.clone() }, if other.is_empty() { "=https" } else { "=https,http,file" }]
+    cmd.timeout_ns = 8_000_000_000
+    (std.sys.Process.run(cmd) catch { _ => return "" }).stdout
+}
+
+/// Whether the program in `dir` was built there from source. A download must never land among somebody's source files.
+pub fn is_source(dir: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("$dir/package.blood") ?? false }

@@ -710,6 +710,7 @@ fixed.
 | `model` | The model for new agents | the account's own |
 | `effort` | The effort for new agents | the account's own |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
+| `updates` | New versions of Vitals: `tell` asks GitHub once a day and says so in the app, `off` asks nobody | tell |
 
 ### Screen
 
@@ -790,6 +791,8 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 - Stop ends what an agent started. A program that cuts itself loose on purpose, as some servers do, can go on after a crash of
   Vitals. Look for it before you send the prompt again.
 - Vitals listens on this computer only, and every request needs a key.
+- Once a day, while the app is open, it asks GitHub for the newest version. That request says nothing about you or your work, but GitHub sees
+  your internet address, as with every page you open. `/settings updates off` ends it.
 - It runs your own Claude Code and never reads its login. Your API keys are replaced by a stand-in in everything Vitals saves or shows.
 - Everything Vitals keeps is in `~/.vitals`. Copy that folder to back it up, but share it with nobody: your API keys are in it.
 

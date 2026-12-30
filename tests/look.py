@@ -23,7 +23,7 @@ home, repo = tempfile.mkdtemp(prefix="vitals-look-"), tempfile.mkdtemp(prefix="v
 with open(f"{home}/accounts.json", "w") as f:
     json.dump([{"id": "one", "kind": "test", "label": "Test account"}, {"id": "last", "kind": "test"}], f)
 with open(f"{home}/vitals.lua", "w") as f:
-    f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
+    f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\nvitals.updates = \"off\"\n")
 with open(f"{repo}/work.txt", "w") as f:
     f.write("mine\n")
 for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "one"]):

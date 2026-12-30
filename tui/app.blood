@@ -98,6 +98,7 @@ pub struct App {
     /// The first minute, and the tips that were given. See welcome.blood.
     pub welcome: Welcome = Welcome {}
     pub told: Vec<str> = []
+    pub news: vitals.daemon.News = vitals.daemon.News { now: "" }
     /// The card of a login that goes on. See login.blood.
     pub login: Option<Login> = .None
     pub tips: Vec<vitals.insight.Suggestion> = []
@@ -274,6 +275,10 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 a.numbers = .Some(vitals.daemon.Widgets { machine: .Some(m.clone()), ..w.clone() })
                 changed = true
             }
+            .Frame { name: "updates", data } => {
+                a.updates_came(data)
+                changed = true
+            }
             .Frame { name: "config", data } => {
                 a.dress(data)
                 changed = true
@@ -336,6 +341,7 @@ priv fn App.start_from(mut a: App, state: str) {
     a.opening = false
     a.send_waiting()
     a.calls.push(.Settings)
+    a.calls.push(.Updates)
     a.look_at_start()
     a.searching = ""
     a.in_each { mut a =>
@@ -481,6 +487,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.calls.push(.Automations)
         }
         .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
+        .Updates => a.updates_came(text)
         .Tips => a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
         .TakeTip { accept, .. } => {
             a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
@@ -537,7 +544,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations | .Tips | .Widgets | .EndLogin { .. } | .ClaudeState { .. } { return }
+    if call is .Models | .Automations | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
     if call is .OpenPane { .. } { a.pane_refused() }
     if call is .Look { key, .. } { return a.looked_at(key, .None, why) }

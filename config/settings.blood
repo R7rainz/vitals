@@ -48,6 +48,8 @@ pub struct Settings {
     /// Whether helpers get a pane of the terminal: `auto`, `ask` or `off`, and how many at once beside their lead.
     pub panes: str = "auto"
     pub panes_most: u64 = 2
+    /// Whether Vitals asks GitHub once a day for a new version and the app says so: `tell` or `off`.
+    pub updates: str = "tell"
     /// Ways to work that an agent can be started as.
     pub agents: Vec<Kind> = built_in_kinds()
     pub notify: Notify = Notify {}
@@ -78,6 +80,7 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "work" => out.work = work_name(e.value)?
             "widgets" => out.widgets = widget_words(e.value)?
             "panes" => out.panes = panes_name(e.value)?
+            "updates" => out.updates = updates_name(e.value)?
             "panes_most" => out.panes_most = whole(e.value, 1, 6, "vitals.panes_most")?
             "agents" => out.agents = kinds_of(e.value)?
             "notify" => out.notify = notify_of(e.value)?
@@ -224,6 +227,15 @@ priv fn panes_name(value: lua.Value) -> str fails { Wrong } {
         "ask" => "ask"
         "off" => "off"
         _ => fail Wrong { why: "vitals.panes must be \"auto\", \"ask\" or \"off\"" }
+    }
+}
+
+priv fn updates_name(value: lua.Value) -> str fails { Wrong } {
+    match text_of(value) ?? "?" {
+        "" => "tell"
+        "tell" => "tell"
+        "off" => "off"
+        _ => fail Wrong { why: "vitals.updates must be \"tell\" or \"off\"" }
     }
 }
 
