@@ -15,7 +15,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    high, blue for the person's words, pink for what waits for them, dark for where they write. Code, changed lines and table rows end
    where they belong to.
 6. **Colour means a kind, never decoration.** Blue: looked at. Green: changed, alive, proved. Violet: ran, and the model. Cyan: other
-   agents, code in a text. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
+   agents, code in a text. Inside code they mean parts of the code. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
 7. **Tags.** One word in capitals on a dim ground of its colour, seven letters wide, says what a step was: `READ`, `CHANGED`, `RAN`,
    `RUNS`, `FOUND`, `THOUGHT`, `FAILED`. A tag on the full colour is a result: `PROVED` green, `FAILED` red, `ASKS YOU` pink.
 8. **Numbers** stand under a tiny label: the label soft and in capitals, the number bright and bold, its unit soft.
@@ -86,6 +86,22 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
   the middle as the table says, and numbers stand right when it says nothing.
 - Where a column would get less than 14 cells, each row becomes a few lines of `name: value`.
 - It is a table from its first letters on, so nothing jumps from marks to columns while an agent writes.
+
+## Graphics
+
+Numbers that people compare are drawn, and the number itself always stands beside it. All of it is text cells, so it costs what text costs.
+
+- **A share is a bar** on a thin flat line, like the pulse: half a row high, so bars below each other stay apart, and fine to half a cell. Green,
+  and red from 90% on. Parts of a week are bars in a darker green, without the line.
+- **Days are columns**, fine to an eighth of a row: today in full green, the days before darker, a day without use a flat line. `/usage` has
+  tokens and money for each of the 7 days, side by side from about 140 columns on, else one under the other.
+- **Changed lines** keep their sign and a faint green or red ground, the code in its colours. The words that differ are white on a stronger
+  ground. Lines are compared word by word, and only when at least a third is the same. While heights are
+  measured, and in lines that start folded, nothing gets a colour.
+- **Code** has the words of its language in violet, what is called in blue, text in green, numbers in cyan and comments soft. It goes by the
+  name after the three backticks or the ending of the file. `tui/code.blood` knows twelve families of languages. It looks at words, it does not
+  parse: what it cannot tell stays plain. Without a language only text, numbers and comments have a colour.
+- With 256 colours the grounds of changed lines are grey, and signs and lit words still tell them apart. Without colour lit words are underlined.
 
 ## Pictures
 

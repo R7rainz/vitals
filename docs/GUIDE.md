@@ -27,16 +27,20 @@ Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITE
 
 ## Start
 
-You need a Mac with Apple silicon, `git`, and one of these: Claude Code, installed and logged in, or an API key. It is built for
-Linux too, but nobody has used it there for long.
+You need a Mac with Apple silicon, or Linux with Clang 16 or newer, `git`, and one of these: Claude Code, installed and logged in, or an
+API key. Nobody has used it on Linux for long.
+
+There is no finished download yet, so for now you build it:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+git clone https://github.com/R7rainz/vitals && cd vitals
+./build.sh
+mkdir -p ~/.local/bin && ln -s "$PWD/vitals" ~/.local/bin/vitals
 ```
 
-It writes two programs into `~/.local/bin`, without root. When your terminal does not look for programs there, the installer prints
-the line to add. When it says that a file could not be downloaded, there is no release for your computer yet, and you can
-[build it yourself](../README.md#start).
+The first line installs Blood, the language it is written in. The last one lets you start `vitals` from any folder, if your terminal looks
+for programs in `~/.local/bin`. Once the first release is out, one line will do all of this.
 
 ### Your first chat
 
@@ -79,6 +83,8 @@ The agent works in the folder you start in. Type what you want done and press En
 Start `vitals`, type `/account` and press Enter twice, then press `n` and choose API key. More in [Add an API key](#add-an-api-key).
 
 ### Update
+
+Until the first release: `git pull && ./build.sh` in the folder of Vitals, then `vitals restart`. After it:
 
 ```sh
 vitals update
@@ -473,8 +479,8 @@ The key is kept in a file only your user can read, and is never shown again.
 vitals usage
 ```
 
-`/usage` shows the same in the app: how full each limit is and when it starts over, the tokens and the money of today and of 7 days, and how busy
-the computer is. A `~` before money means that nobody charges you for it. It is what your subscription would have cost with an API key.
+`/usage` shows the same in the app: how full each limit is and when it starts over, a chart of the tokens and the money of each of the last 7 days, which
+accounts, models and chats used them, and how busy the computer is. A `~` before money means that nobody charges you for it. It is what your subscription would have cost with an API key.
 
 `/account` lists the accounts in the order in which they are used: `-` moves one up, `+` moves it down. When all of them are
 used up, agents wait and go on by themselves as soon as one is free again.
@@ -797,6 +803,7 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
 | An agent waits "for a free slot" | 8 agents work already. It starts when one is done. `/settings slots 12` and then `vitals restart` allow more |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
+| "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
 | "Port ... belongs to another program, or to a Vitals with other data" | Start with `vitals --port 7900` or another free number |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |

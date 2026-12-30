@@ -6,14 +6,18 @@ priv fn numbers() -> vitals.daemon.Widgets {
         vitals.accounts.Window { name: "five_hour", used: 0.5, resets: 7200 }, vitals.accounts.Window { name: "seven_day", used: 1.2 }
     ] }
     let work = vitals.daemon.Limits { id: "work", label: "", kind: "claude", state: "login", resets: 0, windows: [] }
-    vitals.daemon.Widgets { limits: [main, work], spend: vitals.insight.Spend { since: "2026-12-30", today: sum.clone(), week: sum }, machine: .Some(vitals.daemon.Machine { at: 1, memory: .Some(0.6) }) }
+    let days: Vec<vitals.insight.Day> = [vitals.insight.Day { day: "2026-12-29", sum: vitals.insight.Sum { tokens_in: 19_300, worth: .Some(420_000_000) } }, vitals.insight.Day { day: "2026-12-30", sum: sum.clone() }]
+    let main_part = vitals.insight.Part { id: "main", name: "", today: sum.clone(), week: vitals.insight.Sum { worth: .Some(2_102_500), ..sum.clone() } }
+    vitals.daemon.Widgets { limits: [main, work], spend: vitals.insight.Spend { since: "2026-12-29", today: sum.clone(), week: sum, days, accounts: [main_part] }, machine: .Some(vitals.daemon.Machine { at: 1, memory: .Some(0.6) }) }
 }
 
 test "usage shows each limit as a bar, and says when money is only what it would have cost" {
-    let text = std.text.join(plain_lines(usage_lines(numbers(), 0)), "\n")
-    assert text.contains("main                    5 hours                 ███████████████░░░░░░░░░░░░░░░   50%  starts over in 2h")
-    assert text.contains("${std.text.repeat("█", 30)}  120%") && text.contains("needs a login: /login work")
+    let text = std.text.join(plain_lines(usage_lines(numbers(), 0, 90)), "\n")
+    assert text.contains("main                    5 hours       ▄▄▄▄▄▄▄▄▄▄▖▁▁▁▁▁▁▁▁▁▁   50%  starts over in 2h")
+    assert text.contains("${std.text.repeat("▄", 21)}  120%") && text.contains("needs a login: /login work")
     assert text.contains("38.6k  ~$$4.20") && text.contains("Nobody charges you") && text.contains("THIS COMPUTER\n  memory ")
+    // Half of the week is half of the bar, and only a page that is wide enough has it.
+    assert text.contains("main                    ▄▄▄▄▄▄▄▄          ") && !std.text.join(plain_lines(usage_lines(numbers(), 0, 83)), "\n").contains("main                    ▄▄▄▄▄▄▄▄          ")
     assert sum_text(vitals.insight.Sum { tokens_in: 10, paid: .Some(995_000) }) == "10  $$1.00" && sum_text(vitals.insight.Sum {}) == "-"
 }
 
@@ -44,4 +48,22 @@ test "sums of numbers that were saved without a cap do not overflow" {
     let one = vitals.core.Agent { id: "a1", name: "One", dir: "/", account: "main", tokens_in: most, tokens_out: most }
     let app = App { agents: [one.clone(), vitals.core.Agent { id: "a2", ..one }] }
     assert app.tokens_on("main") == most
+    let full = vitals.insight.Sum { tokens_in: most, tokens_out: most, worth: .Some(most), paid: .Some(most) }
+    let page = numbers()
+    page.spend.week = full.clone()
+    for i in 0..page.spend.days.len() { page.spend.days[i].sum = full.clone() }
+    for width in [40u64, 90, 200] { assert plain_lines(usage_lines(page, 0, width)).any({ l => l.contains("PER DAY") }) }
+}
+
+test "each day has a column of tokens and one of money, side by side where there is room" {
+    let wide = plain_lines(usage_lines(numbers(), 0, 90))
+    let at = wide.find_index({ l => l.starts_with("TOKENS PER DAY") }) ?? 99
+    assert wide[at].contains("WORTH PER DAY") && wide[at + 1].contains("38.6k") && wide[at + 1].contains("~$$420")
+    assert wide[at + 6].starts_with("  ███████  ███████") && wide[at + 7].trim_start().starts_with("Tue") && wide[at + 7].ends_with("today")
+    let slim = plain_lines(usage_lines(numbers(), 0, 40))
+    assert slim.contains("TOKENS PER DAY") && slim.contains("WORTH PER DAY")
+    // A Vitals that does not tell the days yet.
+    let old = numbers()
+    old.spend.days.clear()
+    assert !std.text.join(plain_lines(usage_lines(old, 0, 90)), "\n").contains("PER DAY")
 }

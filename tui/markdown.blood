@@ -2,11 +2,14 @@
 /// Pure, and called only for what is on the screen. Tables are in table.blood, what stands in a block of code in code.blood.
 namespace vitals.tui
 
-/// Markdown as lines: headings, lists, tables, code, bold and links. `pictures` go under the line that has their path.
-pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Line>)> = []) -> Vec<Line> {
+/// Markdown as lines: headings, lists, tables, code, bold and links. `pictures` go under the line that has their path. For `counting`
+/// code stays without colours.
+pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Line>)> = [], counting: bool = false) -> Vec<Line> {
     let out: Vec<Line> = []
     let lines = text.lines()
     let code = false
+    let inside = Code {}
+    let changes = false
     let block: u64 = 0
     let blank = true
     let i: u64 = 0
@@ -16,14 +19,19 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
         i += 1
         if bare.starts_with("```") {
             code = !code
-            if code { block += 1 }
+            if code {
+                block += 1
+                let name = std.text.split(bare.replace("`", "").trim(), " ")[0].clone()
+                changes = name is "diff" | "patch"
+                inside = Code { tongue: tongue_of(name) }
+            }
             continue
         }
         if code {
             let from = out.len()
-            wrap(in_code(line), width, indent, indent + 2, mut out)
+            if changes && (line.starts_with("+") || line.starts_with("-")) { changed_line(line, [], NO_TONGUE, width, indent, mut out) } else { wrap(if counting { [Piece { text: line.clone() }] } else { inside.line(line) }, width, indent, indent + 2, mut out) }
             for j in from..out.len() {
-                out[j].ground = .Code
+                if out[j].ground is .None { out[j].ground = .Code }
                 out[j].block = block
             }
             blank = false
