@@ -1,0 +1,208 @@
+namespace vitals.tui
+
+fn enter(mut a: App) { let _ = a.on_key(terminal.KEY_ENTER, 0) }
+
+/// The app as it starts in `/p`, before Vitals answered.
+fn starting() -> App {
+    let a = App { here: "/p", opening: true, fresh: true, writing: true, pane: .Story }
+    a.fit(80, 24, 10_000)
+    a
+}
+
+fn agent_in(id: str, dir: str, updated: u64) -> vitals.core.Agent { vitals.core.Agent { dir: dir.clone(), updated, ..some_agent(id, "idle") } }
+
+/// The history of the open agent comes.
+fn has_said(mut a: App, events: Vec<vitals.core.Event>) {
+    let call = (a.reader.waiting ?? Call.Settings).clone()
+    let _ = a.on_msg(.Answer { call, text: std.json.encode(events) })
+}
+
+test "keys pressed before Vitals answered keep their effect" {
+    let app = starting()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    assert !app.is_writing() && app.on_key('q', 0) is .Quit
+    let other = starting()
+    assert !(other.on_key('c', terminal.MOD_CTRL) is .Quit)
+    let _ = other.on_msg(online([some_agent("a", "idle")]))
+    assert other.is_writing() && other.on_key('c', terminal.MOD_CTRL) is .Quit
+}
+
+test "the first message starts an agent in this folder, named by its first words" {
+    let app = starting()
+    // Typed before Vitals is there: it waits, and is sent once.
+    press(mut app, "Fix the login")
+    enter(mut app)
+    assert app.calls.is_empty() && app.box.input.is_empty() && picture(mut app, 80, false).contains("waits for Vitals: Fix the login")
+    let _ = app.on_msg(online([agent_in("old", "/p", 5)]))
+    let made = [c.clone() for c in app.calls if c is .Create { .. }]
+    assert made.len() == 1 && app.fresh
+    let body = if made[0] is .Create { body } { body.clone() } else { "" }
+    assert body.contains("\"prompt\":\"Fix the login\"") && body.contains("\"name\":\"Fix the login\"") && body.contains("\"dir\":\"/p\"")
+    // Typed while it starts: that goes along to the new agent.
+    press(mut app, "and test")
+    let _ = app.on_msg(.Answer { call: made[0].clone(), text: std.json.encode(agent_in("new", "/p", 9)) })
+    assert app.cursor == "new" && !app.fresh && app.is_writing() && app.box.input.text() == "and test"
+    assert app.outbox.is_empty() && app.drafts.get_cloned("") is .None && app.drafts.get_cloned("new") == .Some("and test")
+}
+
+test "the app begins in the chat of this folder" {
+    for (last, want) in [("a", "a"), ("", "b"), ("other", "b")] {
+        let app = starting()
+        app.last_open = last.clone()
+        let _ = app.on_msg(online([agent_in("a", "/p", 1), agent_in("b", "/p", 2), agent_in("other", "/q", 3), vitals.core.Agent { parent: "a", ..agent_in("helper", "/p", 4) }]))
+        assert app.cursor == want && app.is_writing() && !app.shows_list()
+    }
+    let app = starting()
+    let _ = app.on_msg(online([agent_in("other", "/q", 3)]))
+    assert app.fresh && app.cursor.is_empty() && app.is_writing()
+    // The other chats are still one list away.
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "e")
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    assert app.cursor == "other" && !app.fresh
+}
+
+test "letters go into the box or are keys, and the screen says which" {
+    let app = ready(80)
+    app.go("a")
+    press(mut app, "i")
+    assert app.is_writing() && !picture(mut app, 80, false).contains("  keys  ")
+    press(mut app, "x q?")
+    assert app.box.input.text() == "x q?" && app.confirm is .None && !app.menu
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert !app.is_writing() && picture(mut app, 80, false).contains("  keys  ")
+    press(mut app, " ")
+    assert app.menu && app.box.input.text() == "x q?"
+}
+
+test "each agent keeps its own unsent words" {
+    let app = ready(80)
+    app.go("a")
+    press(mut app, "ifor a")
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    app.go("b")
+    press(mut app, "ifor b")
+    assert app.box.input.text() == "for b"
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    app.go("a")
+    app.fit(80, 24, 10_000)
+    assert app.box.input.text() == "for a"
+}
+
+test "a new line comes with Shift, Alt or Ctrl+J, and with a backslash where the terminal knows no other" {
+    let app = ready(80)
+    app.go("a")
+    press(mut app, "ia")
+    let _ = app.on_key(terminal.KEY_ENTER, terminal.MOD_SHIFT)
+    let _ = app.on_key(terminal.KEY_ENTER, terminal.MOD_ALT)
+    let _ = app.on_key('j', terminal.MOD_CTRL)
+    press(mut app, "b\\")
+    enter(mut app)
+    press(mut app, "c")
+    assert app.box.input.text() == "a\n\n\nb\nc" && app.outbox.is_empty()
+}
+
+test "a message that was refused comes back, before what was typed since" {
+    let app = ready(80)
+    app.go("a")
+    press(mut app, "ione")
+    enter(mut app)
+    let sent = Call.Prompt { id: "a", text: "one", question: 0 }
+    assert app.calls.contains(sent) && app.box.input.is_empty()
+    // The draft on the disk still has it until it arrived.
+    assert app.drafts.get_cloned("a") == .Some("one")
+    press(mut app, "two")
+    let _ = app.on_msg(.Refused { call: sent.clone(), why: "No" })
+    assert app.box.input.text() == "one\ntwo" && app.note == "No" && app.drafts.get_cloned("a") == .Some("one\ntwo")
+    let other = ready(80)
+    other.go("a")
+    press(mut other, "ione")
+    enter(mut other)
+    let _ = other.on_key(terminal.KEY_ESCAPE, 0)
+    other.go("b")
+    other.fit(80, 24, 10_000)
+    let _ = other.on_msg(.Refused { call: sent.clone(), why: "No" })
+    assert other.box.input.is_empty() && other.drafts.get_cloned("a") == .Some("one")
+}
+
+test "Up brings back earlier messages, and Down what was being typed" {
+    let app = ready(80)
+    app.go("a")
+    let said = [vitals.core.Event { seq: 1, agent: "a", kind: "user", text: "first", why: "you" }, vitals.core.Event { seq: 2, agent: "a", kind: "user", text: "from a helper", why: "b" }, vitals.core.Event { seq: 3, agent: "a", kind: "user", text: "second", why: "you" }].to_vec()
+    has_said(mut app, said)
+    press(mut app, "inew")
+    let seen: Vec<str> = []
+    for key in [terminal.KEY_UP, terminal.KEY_UP, terminal.KEY_UP, terminal.KEY_DOWN, terminal.KEY_DOWN] {
+        let _ = app.on_key(key, 0)
+        seen.push(app.box.input.text())
+    }
+    assert seen == ["second", "first", "first", "second", "new"]
+}
+
+test "Ctrl+C stops the turn, and leaves alone what waits and what is typed" {
+    let app = ready(80)
+    app.go("a")
+    let wait = vitals.core.Event { seq: 1, agent: "a", kind: "message", text: "${WAITS}And the docs", why: "you" }
+    has_said(mut app, [wait].to_vec())
+    assert picture(mut app, 80, false).contains("next: And the docs")
+    press(mut app, "ialso")
+    app.calls.clear()
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
+    assert app.calls == [Call.Stop { id: "a" }] && app.box.input.text() == "also" && picture(mut app, 80, false).contains("next: And the docs")
+}
+
+test "Ctrl+C never closes the app by surprise" {
+    let app = ready(80)
+    app.go("c")
+    press(mut app, "ihalf")
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw && app.box.input.is_empty()
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw && app.note.contains("again to close")
+    // Another key, or a long wait, and it starts over.
+    press(mut app, "x")
+    let _ = app.on_key(terminal.KEY_BACKSPACE, 0)
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
+    app.now += 5000
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
+    assert app.on_key('c', terminal.MOD_CTRL) is .Quit
+    // In a question it only means no.
+    let asked = ready(80)
+    asked.go("c")
+    press(mut asked, "x")
+    assert asked.confirm is .Some(_) && asked.on_key('c', terminal.MOD_CTRL) is .Redraw && asked.confirm is .None
+}
+
+test "the line under the box keeps the branch whole, however long the folder" {
+    for w in [80u16, 100] {
+        let app = ready(w.to_u64())
+        app.agents[app.find("a") ?? 0].dir = "/work/a-folder-with-a-long-name/and-another-one/shop"
+        app.go("a")
+        press(mut app, "i")
+        app.branches.insert("/work/a-folder-with-a-long-name/and-another-one/shop", "feature/login")
+        assert picture(mut app, w, false).contains("shop  feature/login")
+    }
+}
+
+test "the box grows with the text, and the conversation keeps its room" {
+    let app = ready(80)
+    app.go("a")
+    press(mut app, "i")
+    app.fit(80, 24, 10_000)
+    let before = app.talk_rows()
+    for i in 0..30 { press(mut app, "line\\"); enter(mut app) }
+    press(mut app, "end")
+    let text = picture(mut app, 80, false)
+    assert app.talk_rows() < before && app.talk_rows() >= 8 && text.contains("end")
+}
+
+test "what was typed is written in the first pause, however the keys and the clock fall" {
+    let app = writing_to("a")
+    app.saved_at = 10_000
+    app.by_key = true
+    press(mut app, "h")
+    app.now = 10_400
+    assert !app.saves_now()
+    // The next drawing comes from the clock, not from a key.
+    app.now = 10_900
+    assert app.saves_now()
+}

@@ -4,7 +4,7 @@
 
 A small daemon owns the state. The terminal app is its client. Each agent turn runs in a separate short-lived
 process, the **runner**, which prints one JSON event per line. The daemon appends every event to a
-file and forwards it to open browsers. Events are the only source of truth: the page, statistics,
+file and forwards it to open apps. Events are the only source of truth: the chat, statistics,
 notifications and habit suggestions are all read from them.
 
 ```mermaid
@@ -45,9 +45,9 @@ One flat record. Empty fields are left out. Defined in `core/event.blood`, and t
 | `ts` | Unix time in milliseconds |
 | `agent` | agent id |
 | `kind` | see below |
-| `text` | plain sentence for a person |
+| `text` | the words of the person or the agent. For a tool call a short sentence, for search and notifications only |
 | `why` | reason, when the agent gave one |
-| `tool`, `detail` | raw tool name and input or output, shown on demand |
+| `tool`, `detail` | real tool name and its input or output. This is what the chat shows |
 | `ok` | `false` when the step failed |
 | `account`, `model` | who answered |
 | `tokens_in`, `tokens_out`, `tokens_cached`, `cost_micros` | usage. One micro is a millionth of a dollar |
@@ -87,13 +87,20 @@ turn had already run tools, the next account is told what was done, so work is n
 | `daemon/` | HTTP API, live stream, process supervision, save points and undo, the project's check, reviews |
 | `insight/` | statistics, prompt check, habit suggestions |
 | `tui/` | the terminal app, the main interface |
+| `panes/` | which terminal the app runs in, and the words that open a pane there. Draws nothing |
 | `skills/` | instructions an agent loads when a task needs them |
-| `web/` | the page. Plain HTML, CSS and JavaScript, no build step |
 | `cli/` | command line entry points |
 | `config/` | reads `vitals.lua` |
 
 Dependencies point one way: `cli` and `daemon` may use everything, `engines` and `tools` may use
 `core` and `accounts`, and `core` uses nothing of ours.
+
+## Panes
+
+A pane of the terminal runs the whole app, `vitals resume <id>`, with the same data folder. While it runs it holds the lock of
+`panes/<id>` in there, whose content says which pane it is and which app opened it. That is how an app knows what is open, also after a
+crash of either side, and why an agent never has two. Nobody closes a pane from outside: the app in it ends, and the terminal takes it away.
+Only the app opens panes. There is no tool and no HTTP call for it, so an agent cannot.
 
 ## When Vitals or the computer dies
 

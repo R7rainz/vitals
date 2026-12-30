@@ -1,5 +1,5 @@
 /// The HTTP API from docs/CONTRACTS.md, and the page. Every `/api` call is checked by `guard` first.
-/// Handlers only read state or queue work. Anything slow belongs in a runner.
+/// Handlers only read state or queue work, mostly through `agents.blood`. Anything slow belongs in a runner.
 namespace vitals.daemon
 
 const R_PAGE: u32 = 1
@@ -26,6 +26,23 @@ const R_REVIEW: u32 = 23
 const R_SEARCH: u32 = 24
 const R_CONTINUE: u32 = 25
 const R_CONTINUE_ALL: u32 = 26
+const R_CONFIG_SET: u32 = 27
+const R_HELLO: u32 = 28
+const R_SETUP: u32 = 29
+const R_SKILLS: u32 = 30
+const R_MODELS: u32 = 41
+const R_AUTOMATIONS: u32 = 31
+const R_AUTOMATION_PUT: u32 = 32
+const R_AUTOMATION_RUN: u32 = 33
+const R_AUTOMATION_DELETE: u32 = 34
+const R_SHOW: u32 = 35
+const R_WIDGETS: u32 = 36
+const R_LOGIN: u32 = 37
+const R_LOGIN_VIEW: u32 = 38
+const R_LOGIN_END: u32 = 39
+const R_LOGIN_CODE: u32 = 40
+const R_LOGIN_NEW: u32 = 42
+const R_CLOSE: u32 = 43
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -34,22 +51,15 @@ const MAX_EVENTS: u64 = 2000
 struct StateView { agents: Vec<vitals.core.Agent>, slots: u64 }
 
 @derive(std.Json)
-struct NewAgent {
-    name: str = ""
-    dir: str
-    prompt: str = ""
-    parent: str = ""
-    model: str = ""
-    effort: str = ""
-    own_copy: bool = false
-}
-
-@derive(std.Json)
 struct InsightAnswer { accept: bool }
 
 /// `kept` is the folder of its own copy, when that still holds something that exists nowhere else.
 @derive(std.Json)
 struct Deleted { @std.Json(omit_empty: true) kept: str }
+
+/// How many open apps were told to go to the agent.
+@derive(std.Json)
+pub struct Shown { pub apps: u64 }
 
 @derive(std.Json)
 struct NewCheck { command: str }
@@ -58,60 +68,107 @@ struct NewCheck { command: str }
 struct Undo { seq: u64, sure: bool = false }
 
 @derive(std.Json)
-struct NewPrompt { text: str, from: str = "" }
+struct NewPrompt {
+    text: str
+    from: str = ""
+    /// The question this answers, as `Agent.question` had it.
+    question: u64 = 0
+}
 
-pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
-    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+@derive(std.Json)
+struct NewLine {
+    line: str = ""
+    /// Or, from an agent: a setting, its new value, and who asks.
+    name: str = ""
+    value: str = ""
+    by: str = ""
+}
+
+/// Every address. A number may stand here only once, or the web server does not start.
+fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add(.Get, "/", R_PAGE)?
+    b.add(.Get, "/hello/{nonce}", R_HELLO)?
+    b.add(.Get, "/api/state", R_STATE)?
+    b.add(.Get, "/api/stream", R_STREAM)?
+    b.add(.Get, "/api/search", R_SEARCH)?
+    b.add(.Get, "/api/agents/{id}/events", R_EVENTS)?
+    b.add(.Get, "/api/widgets", R_WIDGETS)?
+    b.add(.Get, "/api/accounts", R_ACCOUNTS)?
+    b.add(.Post, "/api/accounts", R_ACCOUNT_PUT)?
+    b.add(.Post, "/api/accounts/order", R_ACCOUNT_ORDER)?
+    b.add(.Delete, "/api/accounts/{id}", R_ACCOUNT_DELETE)?
+    b.add(.Post, "/api/accounts/login", R_LOGIN_NEW)?
+    b.add(.Post, "/api/accounts/{id}/login", R_LOGIN)?
+    b.add(.Get, "/api/accounts/{id}/login", R_LOGIN_VIEW)?
+    b.add(.Delete, "/api/accounts/{id}/login", R_LOGIN_END)?
+    b.add(.Post, "/api/accounts/{id}/login/code", R_LOGIN_CODE)?
+    b.add(.Post, "/api/check-prompt", R_CHECK_PROMPT)?
+    b.add(.Get, "/api/insights", R_INSIGHTS)?
+    b.add(.Post, "/api/insights/{id}", R_INSIGHT_ANSWER)?
+    b.add(.Get, "/api/skills", R_SKILLS)?
+    b.add(.Get, "/api/models", R_MODELS)?
+    b.add(.Get, "/api/automations", R_AUTOMATIONS)?
+    b.add(.Post, "/api/automations", R_AUTOMATION_PUT)?
+    b.add(.Post, "/api/automations/{id}/run", R_AUTOMATION_RUN)?
+    b.add(.Delete, "/api/automations/{id}", R_AUTOMATION_DELETE)?
+    b.add(.Get, "/api/config", R_CONFIG)?
+    b.add(.Post, "/api/config", R_CONFIG_SET)?
+    b.add(.Post, "/api/agents", R_CREATE)?
+    b.add(.Post, "/api/agents/{id}", R_SETUP)?
+    b.add(.Post, "/api/agents/{id}/prompt", R_PROMPT)?
+    b.add(.Post, "/api/agents/{id}/need", R_NEED)?
+    b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
+    b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
+    b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
+    b.add(.Post, "/api/agents/{id}/undo", R_UNDO)?
+    b.add(.Post, "/api/agents/{id}/review", R_REVIEW)?
+    b.add(.Post, "/api/agents/{id}/continue", R_CONTINUE)?
+    b.add(.Post, "/api/continue", R_CONTINUE_ALL)?
+    b.add(.Post, "/api/close", R_CLOSE)?
+    b.add(.Post, "/api/agents/{id}/show", R_SHOW)?
+    b.add(.Delete, "/api/agents/{id}", R_DELETE)?
+}
+
+/// `user` is the person's own folder.
+pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchange
+    needs { Logins, Monitor, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/", R_PAGE)?
-        b.add(.Get, "/api/state", R_STATE)?
-        b.add(.Get, "/api/stream", R_STREAM)?
-        b.add(.Get, "/api/search", R_SEARCH)?
-        b.add(.Get, "/api/agents/{id}/events", R_EVENTS)?
-        b.add(.Get, "/api/accounts", R_ACCOUNTS)?
-        b.add(.Post, "/api/accounts", R_ACCOUNT_PUT)?
-        b.add(.Post, "/api/accounts/order", R_ACCOUNT_ORDER)?
-        b.add(.Delete, "/api/accounts/{id}", R_ACCOUNT_DELETE)?
-        b.add(.Post, "/api/check-prompt", R_CHECK_PROMPT)?
-        b.add(.Get, "/api/insights", R_INSIGHTS)?
-        b.add(.Post, "/api/insights/{id}", R_INSIGHT_ANSWER)?
-        b.add(.Get, "/api/config", R_CONFIG)?
-        b.add(.Post, "/api/agents", R_CREATE)?
-        b.add(.Post, "/api/agents/{id}/prompt", R_PROMPT)?
-        b.add(.Post, "/api/agents/{id}/need", R_NEED)?
-        b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
-        b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
-        b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
-        b.add(.Post, "/api/agents/{id}/undo", R_UNDO)?
-        b.add(.Post, "/api/agents/{id}/review", R_REVIEW)?
-        b.add(.Post, "/api/agents/{id}/continue", R_CONTINUE)?
-        b.add(.Post, "/api/continue", R_CONTINUE_ALL)?
-        b.add(.Delete, "/api/agents/{id}", R_DELETE)?
-    }
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if guard(req, key, port) is .Some(refusal) { return .Reply(refusal) }
+        if meta.route_id == R_HELLO { return .Reply(http.Response.text(200, vitals.core.proof_of(key, req.param(0) ?? "", port))) }
         if meta.route_id == R_STREAM {
             if !http.SseHub.subscribe(meta.conn_id, "all") { return .Reply(problem(503, "Too many open pages")) }
             return .Sse { head: http.ResponseHead.sse() }
         }
-        .Reply(answer(meta, req, key, slots))
+        .Reply(answer(meta, req, slots, user))
     }
 }
 
-priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) -> http.Response
-    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str) -> http.Response
+    needs { Logins, Monitor, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
-        // The page in web/ is not served: it is unfinished, and a browser would send its key to other programs on this machine.
+        // No web page: a browser would send its key to other programs on this machine.
         R_PAGE => http.Response.text(200, "Vitals is running. Open it with the `vitals` command.\n")
         R_STATE => http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
         R_CREATE => create(req)
         R_CONTINUE_ALL => {
-            for a in vitals.core.Hub.all() { let _ = go_on(a) }
+            for a in vitals.core.Hub.all() {
+                if a.cut_off { go_on(a, user) catch { No { status, message } => return problem(status, message) } }
+            }
             http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
         }
+        R_CLOSE => {
+            let busy = vitals.core.Hub.all().filter { a => a.is_busy() || Queue.is_busy(a.id) }.len()
+            if busy > 0 { return problem(409, "${if busy == 1 { "An agent is" } else { "$busy agents are" }} working, so Vitals goes on as it is. Run vitals restart when that is done") }
+            // As if the system had asked. This answer still goes out. A turn that starts in this moment is cut off and can go on afterwards.
+            let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM)
+            http.Response.json(200, Nothing {})
+        }
+        R_LOGIN | R_LOGIN_NEW | R_LOGIN_VIEW | R_LOGIN_END | R_LOGIN_CODE => login(meta.route_id, req)
+        R_WIDGETS => http.Response.json(200, widgets())
         R_SEARCH => {
             let query = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "q") ?? ""
             let found = search_histories(vitals.core.Hub.home(), query) catch {
@@ -119,25 +176,51 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
             }
             http.Response.json(200, found)
         }
+        R_SKILLS => skills(std.url.query_param(std.bytes.to_str(req.query()) ?? "", "dir") ?? "", user)
+        R_MODELS => {
+            let agents = vitals.core.Hub.all()
+            agents.sort_by({ a, b => b.updated.cmp(a.updated) })
+            let all = vitals.accounts.load(vitals.core.Hub.home()) catch { _ => return problem(500, "The account list (accounts.json) is damaged. Fix or delete it.") }
+            http.Response.json(200, Offer { models: vitals.accounts.models_to_offer(all, [a.ran_on.clone() for a in agents]), efforts: vitals.accounts.EFFORTS.clone() })
+        }
+        R_AUTOMATIONS | R_AUTOMATION_PUT | R_AUTOMATION_RUN | R_AUTOMATION_DELETE => automations(meta.route_id, req)
         R_CONFIG => http.Response.json(200, vitals.config.load(vitals.core.Hub.home()))
+        R_CONFIG_SET => change_config(req)
         R_CHECK_PROMPT => {
             let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
             http.Response.json(200, vitals.insight.check_prompt(ask.text))
         }
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
-        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW | R_CONTINUE => {
+        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
                 R_PROMPT => prompt(req, agent)
                 R_NEED => need(req, agent)
-                R_STOP => stop(agent)
+                R_STOP => {
+                    stop_agent(agent, std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? "")
+                    current(agent.id)
+                }
+                R_SETUP => {
+                    let ask = req.json<NewSetup>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+                    set_up(agent, ask) catch { No { status, message } => return problem(status, message) }
+                    // Another account may serve the new model.
+                    if agent.paused { Schedule.look() }
+                    current(agent.id)
+                }
                 R_CHECK | R_CHECK_SET => check(meta.route_id, req, agent)
                 R_UNDO => undo(req, agent)
                 R_REVIEW => review(agent)
-                R_CONTINUE => if go_on(agent) { current(agent.id) } else { problem(409, "${agent.name} was not cut off. Send it a prompt instead") }
-                _ => delete(agent)
+                R_SHOW => http.Response.json(200, Shown { apps: http.SseHub.publish("all", http.SseFrame { event: "show", data: agent.id.clone() }) })
+                R_CONTINUE => {
+                    go_on(agent, user) catch { No { status, message } => return problem(status, message) }
+                    current(agent.id)
+                }
+                _ => {
+                    let kept = delete_agent(agent) catch { No { status, message } => return problem(status, message) }
+                    http.Response.json(200, Deleted { kept })
+                }
             }
         }
         _ => problem(meta.match_status, "There is nothing at this address")
@@ -155,54 +238,90 @@ priv fn events(req: http.Request, id: str) -> http.Response needs { vitals.core.
     http.Response.json(200, found)
 }
 
+@derive(std.Json)
+struct SkillView { name: str, about: str, from: str }
+
+@derive(std.Json)
+struct Offer { models: Vec<vitals.accounts.ModelView>, efforts: Vec<str> }
+
+@derive(std.Json)
+struct Nothing {}
+
+priv fn automations(route: u32, req: http.Request) -> http.Response
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    let id = req.param(0) ?? ""
+    try {
+        match route {
+            R_AUTOMATION_PUT => {
+                let ask = prepared(req.json<vitals.automations.Ask>()?)?
+                if ask.by.is_empty() || is_free(ask)? { http.Response.json(200, store_automation(ask)?) } else { http.Response.json(202, ask_first(ask.by, Wish { save: .Some(ask.clone()) })?) }
+            }
+            R_AUTOMATION_RUN => http.Response.json(200, run_automation(id)?)
+            R_AUTOMATION_DELETE => {
+                let by = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? ""
+                if !may_delete(id, by)? { return http.Response.json(202, ask_first(by, Wish { delete: id.clone() })?) }
+                delete_automation(id)?
+                http.Response.json(200, Nothing {})
+            }
+            _ => http.Response.json(200, Schedule.all())
+        }
+    } catch {
+        No { status, message } => problem(status, message)
+        http.Answered { .. } => problem(422, "The request is not in the expected form")
+    }
+}
+
+/// The skills an agent in `dir` has. Without a folder, those that every agent has.
+priv fn skills(dir: str, user: str) -> http.Response needs { vitals.core.Hub, std.sys.Fs } {
+    let project = if dir.is_empty() { "" } else { real_folder(dir) ?? return problem(422, "This folder does not exist: $dir") }
+    let all = vitals.skills.load_skills(vitals.core.Hub.home(), user, project)
+    http.Response.json(200, [SkillView { name: s.name.clone(), about: vitals.core.headline(s.about), from: s.from.clone() } for s in all])
+}
+
 priv fn create(req: http.Request) -> http.Response
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     let ask = req.json<NewAgent>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
-    start_agent(ask)
+    let made = start_agent(ask) catch { No { status, message } => return problem(status, message) }
+    http.Response.json(200, made)
 }
 
-priv fn start_agent(ask: NewAgent) -> http.Response
-    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
-{
-    let .Some(dir) = real_folder(ask.dir) else { return problem(422, "This folder does not exist: ${ask.dir}") }
-    let id = vitals.core.random_hex(6) ?? return problem(500, "No random id could be made")
-    let agent = vitals.core.Agent {
-        id: "a$id", name: if ask.name.is_empty() { "Agent" } else { ask.name.clone() },
-        dir, parent: ask.parent.clone(), model: ask.model.clone(), effort: ask.effort.clone(), own_copy: ask.own_copy,
-        created: vitals.core.now_ms(),
-    }
-    vitals.core.Hub.add(agent) catch { std.sys.IoError { kind, .. } => return problem(500, "The agent could not be saved ($kind)") }
-    if ask.prompt.trim().is_empty() { publish_agent(agent.id) } else { let _ = send(agent.id, ask.prompt, ask.parent) }
-    current(agent.id)
-}
-
-/// Changes the account list when asked to, then answers with the list as it is now.
-priv fn accounts(route: u32, req: http.Request) -> http.Response needs { vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
+/// Changes one setting and answers with all of them as they are then, or asks the person first.
+priv fn change_config(req: http.Request) -> http.Response needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let ask = req.json<NewLine>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     let home = vitals.core.Hub.home()
     try {
-        match route {
-            R_ACCOUNT_PUT => vitals.accounts.put(home, req.json<vitals.accounts.NewAccount>()?)?
-            R_ACCOUNT_ORDER => vitals.accounts.reorder(home, req.json<Vec<str>>()?)?
-            R_ACCOUNT_DELETE => vitals.accounts.remove(home, req.param(0) ?? "")?
-            _ => {}
+        if ask.by.is_empty() {
+            if ask.line.is_empty() { return problem(422, "The request is not in the expected form") }
+            return http.Response.json(200, change_setting(home, ask.line)?)
         }
-        http.Response.json(200, vitals.accounts.list(home, vitals.core.now_ms() / 1000)?)
+        only_for_the_person(vitals.core.Hub.find(ask.by) ?? return problem(403, "There is no such agent"), "settings")?
+        if setting_needs_yes(ask.name) { return http.Response.json(202, ask_first(ask.by, Wish { setting: ask.name.clone(), value: ask.value.clone() })?) }
+        http.Response.json(200, change_setting(home, vitals.config.line_for(ask.name, ask.value)?)?)
     } catch {
-        vitals.accounts.Refused { message } => problem(422, message)
-        http.Answered { .. } => problem(422, "The request is not in the expected form")
-        std.sys.IoError { kind, .. } => problem(500, "The account list cannot be read or saved ($kind)")
-        std.json.Bad { .. } | std.Malformed { .. } => problem(500, "The account list (accounts.json) is damaged. Fix or delete it.")
+        No { status, message } => problem(status, message)
+        vitals.config.Refused { message } => problem(422, message)
     }
 }
 
-priv fn insights(route: u32, req: http.Request) -> http.Response needs { vitals.core.Hub, std.sys.Fs } {
+/// Tells every open app the settings, so a change shows at once.
+pub fn tell_config(home: str) -> vitals.config.Settings needs { http.SseHub, std.sys.Fs } {
+    let now = vitals.config.load(home)
+    let _ = http.SseHub.publish("all", http.SseFrame { event: "config", data: std.json.encode(now) })
+    now
+}
+
+priv fn insights(route: u32, req: http.Request) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Fs } {
     let home = vitals.core.Hub.home()
     let agents = vitals.core.Hub.all()
     try {
-        http.Response.json(200, if route == R_INSIGHTS { vitals.insight.suggestions(home, agents)? } else {
+        let left = if route == R_INSIGHTS { vitals.insight.suggestions(home, agents)? } else {
             vitals.insight.answer(home, agents, req.param(0) ?? "", req.json<InsightAnswer>()?.accept)?
-        })
+        }
+        // Accepting a suggestion changes the settings too.
+        if route == R_INSIGHT_ANSWER { let _ = tell_config(home) }
+        http.Response.json(200, left)
     } catch {
         vitals.config.Refused { message } => problem(422, message)
         http.Answered { .. } => problem(422, "The request is not in the expected form")
@@ -210,80 +329,26 @@ priv fn insights(route: u32, req: http.Request) -> http.Response needs { vitals.
     }
 }
 
-/// The folder behind `path`, following shortcuts, because `stat` describes a shortcut and not its target.
-priv fn real_folder(path: str) -> Option<str> needs { std.sys.Fs } {
-    if !path.starts_with("/") { return .None }
-    let real = std.sys.Fs.resolve(path) ?? return .None
-    let info = std.sys.Fs.stat(real) ?? return .None
-    if info.kind is .Dir { .Some(real) } else { .None }
-}
-
 priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
-    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio }
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
 {
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
-    if !send(agent.id, ask.text, ask.from) { return problem(409, "${agent.name} is waiting for the person and takes no more messages from agents") }
+    try {
+        if ask.from.is_empty() && answered(agent, ask.text, ask.question)? { return current(agent.id) }
+        send(agent.id, ask.text, ask.from)?
+        if agent.paused && ask.from.is_empty() {
+            // Whatever they write, they are here, and may have fixed a login without telling Vitals.
+            vitals.accounts.try_logins_again(vitals.core.Hub.home()) ?? ()
+            Schedule.look()
+        }
+    } catch { No { status, message } => return problem(status, message) }
     current(agent.id)
 }
 
 priv fn need(req: http.Request, agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     tell(agent.id, "need", ask.text)
-    current(agent.id)
-}
-
-/// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
-const MAX_UNATTENDED: u64 = 25
-
-/// Starts the text of a message its agent has not read yet.
-const WAITS: str = "Will read this after the current turn: "
-
-/// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends. Returns `false`,
-/// and asks the person, when agents have kept this one going for too long.
-pub fn send(id: str, text: str, from: str) -> bool needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    let who = if from.is_empty() { "you" } else { from.clone() }
-    if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
-        if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
-        return false
-    }
-    let busy = if vitals.core.Hub.find(id) is .Some(a) { occupied(a) } else { false }
-    publish(vitals.core.Event {
-        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
-        text: if busy { "$WAITS$text" } else { text.clone() },
-    })
-    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), from: who })
-    true
-}
-
-/// Whether a turn of this agent is running or lined up. Its state alone cannot tell: an agent that asked the
-/// person something shows `needs_you` while the turn that asked is still ending.
-priv fn occupied(a: vitals.core.Agent) -> bool needs { Queue } { a.is_busy() || Queue.is_busy(a.id) }
-
-/// Its helpers, their helpers, and so on.
-priv fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
-    let all = vitals.core.Hub.all()
-    let family: Vec<str> = [id.clone()]
-    let out: Vec<vitals.core.Agent> = []
-    let at: u64 = 0
-    while at < family.len() {
-        for a in all {
-            if a.parent == family[at] && !family.contains(a.id) {
-                family.push(a.id.clone())
-                out.push(a.clone())
-            }
-        }
-        at += 1
-    }
-    out
-}
-
-/// Stops an agent and the helpers working for it.
-priv fn stop(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    let helpers = below(agent.id).filter { a => occupied(a) }
-    // The lead goes first, so a helper that ends now does not wake it.
-    if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
-    for h in helpers { vitals.core.Hub.ask_stop(h.id) }
     current(agent.id)
 }
 
@@ -308,8 +373,9 @@ priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
 
 /// Lines up an undo. A thread does it, since Git may need a moment.
 priv fn undo(req: http.Request, agent: vitals.core.Agent) -> http.Response
-    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process }
 {
+    settle(agent)
     let ask = req.json<Undo>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.seq == 0 || ask.seq > agent.last_seq { return problem(422, "There is no change with that number") }
     let root = project_root(agent.dir) catch { CopyError { message } => return problem(422, message) }
@@ -326,21 +392,18 @@ priv fn undo(req: http.Request, agent: vitals.core.Agent) -> http.Response
 priv fn review(agent: vitals.core.Agent) -> http.Response
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
+    settle(agent)
     if occupied(agent) { return problem(409, "${agent.name} is still working. Review it when it is done") }
     let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 0, MAX_EVENTS) ?? []
-    let .Some(text) = review_prompt(events) else { return problem(422, "${agent.name} has changed no files, so there is nothing to review") }
-    start_agent(NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), model: agent.model.clone(), effort: agent.effort.clone() })
-}
-
-priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Process } {
-    if occupied(agent) { return problem(409, "Stop this agent before deleting it") }
-    let home = vitals.core.Hub.home()
-    let folder = "$home/worktrees/${agent.id}"
-    let in_use = vitals.core.Hub.all().any({ a => a.id != agent.id && (a.dir == folder || a.dir.starts_with("$folder/")) })
-    let kept = if agent.branch.is_empty() { "" } else { drop_copy(home, agent, in_use) }
-    vitals.core.Hub.remove(agent.id) catch { std.sys.IoError { kind, .. } => return problem(500, "The agent's files could not be deleted ($kind)") }
-    let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
-    http.Response.json(200, Deleted { kept })
+    let .Some(text) = review_prompt(events, "${vitals.core.agent_dir(vitals.core.Hub.home(), agent.id)}/saves") else { return problem(422, "${agent.name} has changed no files, so there is nothing to review") }
+    let wish = NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), kind: "reviewer" }
+    if !vitals.config.load(vitals.core.Hub.home()).agents.any({ k => k.name == wish.kind }) {
+        wish = NewAgent { kind: "", model: agent.model.clone(), effort: agent.effort.clone(), ..wish }
+    }
+    let made = start_agent(wish) catch {
+        No { status, message } => return problem(status, message)
+    }
+    http.Response.json(200, made)
 }
 
 priv fn current(id: str) -> http.Response needs { vitals.core.Hub } {

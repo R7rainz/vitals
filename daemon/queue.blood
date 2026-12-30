@@ -9,6 +9,8 @@ pub struct Job {
     pub from: str
     /// Number of the `changed` event to take back. 0 for an ordinary turn.
     pub undo: u64 = 0
+    /// So far it was only shown as a message. The `user` event is still to come when its turn starts.
+    pub late: bool = false
 }
 
 pub shareable service Queue {
@@ -16,14 +18,24 @@ pub shareable service Queue {
     fn submit(job: Job) -> bool;
     /// Waits for the next job. `.None` once the daemon is closing.
     fn take() -> Option<Job>;
+    /// The same for the commands that decide about automations. They have a line of their own, so that they never hold up
+    /// what the person asked for.
+    fn take_command() -> Option<Job>;
     /// Says the agent's turn ended, and returns the prompt that was waiting for it, if any.
     fn finish(agent: str) -> Option<Job>;
+    /// The same for an agent that asks the person something. Only an answer goes on, from them or from `lead`. What other
+    /// agents sent leaves the line, because it comes with the answer: see `with_unread`.
+    fn finish_asking(agent: str, lead: str) -> Option<Job>;
+    /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`.
+    fn finish_paused(agent: str);
     /// Whether the agent has a turn running or handed over.
     fn is_busy(agent: str) -> bool;
     /// Forgets what other agents sent to `agent` and it has not read yet. The person's own prompts stay.
     fn forget(agent: str);
     /// Keeps turns from starting in `folder` while files are being put back there. `false` if it is held already.
     fn hold(folder: str) -> bool;
+    /// The same for whoever cannot wait. Then the folder is free when all have let go.
+    fn hold_too(folder: str);
     fn let_go(folder: str);
     fn is_held(folder: str) -> bool;
     /// No turn may start from now on.
@@ -34,14 +46,16 @@ pub shareable service Queue {
 priv struct QueueState {
     busy: Set<str>
     waiting: Vec<Job>
-    held: Set<str>
+    held: Vec<str>
     closed: bool
 }
 
 pub layer Queue.Live: Queue {
     let line: std.sync.Channel<Job> = new_line()
+    let commands: std.sync.Channel<Job> = new_line()
     let state: std.sync.Shared<std.sync.Mutex<QueueState>> = new_state()
     defer release_line(move line)
+    defer release_line(move commands)
 
     fn submit(job: Job) -> bool {
         let now = std.sync.Shared.with_mutex(state, { mut s =>
@@ -49,11 +63,13 @@ pub layer Queue.Live: Queue {
             s.waiting.push(job.clone())
             false
         })
-        if now { let _ = line.try_send(job.clone()) }
+        if now && job.agent.starts_with(AUTOMATION) { let _ = commands.try_send(job.clone()) }
+        if now && !job.agent.starts_with(AUTOMATION) { let _ = line.try_send(job.clone()) }
         now
     }
 
     fn take() -> Option<Job> { (try line.recv()).ok() }
+    fn take_command() -> Option<Job> { (try commands.recv()).ok() }
 
     fn finish(agent: str) -> Option<Job> {
         std.sync.Shared.with_mutex(state, { mut s =>
@@ -65,6 +81,28 @@ pub layer Queue.Live: Queue {
         })
     }
 
+    fn finish_asking(agent: str, lead: str) -> Option<Job> {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let next: Option<Job> = .None
+            for i in 0..s.waiting.len() {
+                if s.waiting[i].agent == agent && (s.waiting[i].from == "you" || s.waiting[i].from == lead) {
+                    next = (try s.waiting.remove(i)).ok()
+                    break
+                }
+            }
+            s.waiting = s.waiting.filter { j => j.agent != agent || j.from == "you" }
+            if next is .None { let _ = s.busy.remove(agent) }
+            next
+        })
+    }
+
+    fn finish_paused(agent: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.waiting = s.waiting.filter { j => j.agent != agent }
+            let _ = s.busy.remove(agent)
+        })
+    }
+
     fn is_busy(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.busy.contains(agent) }) }
 
     fn forget(agent: str) {
@@ -73,13 +111,25 @@ pub layer Queue.Live: Queue {
         })
     }
 
-    fn hold(folder: str) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.held.insert(folder.clone()) }) }
-    fn let_go(folder: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.held.remove(folder) }) }
+    fn hold(folder: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if s.held.contains(folder) { return false }
+            s.held.push(folder.clone())
+            true
+        })
+    }
+    fn hold_too(folder: str) { std.sync.Shared.with_mutex(state, { mut s => s.held.push(folder.clone()) }) }
+    fn let_go(folder: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            for i in 0..s.held.len() { if s.held[i] == folder { let _ = try s.held.remove(i); break } }
+        })
+    }
     fn is_held(folder: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.held.contains(folder) }) }
 
     fn close() {
         std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
         std.sync.Channel.close(line)
+        std.sync.Channel.close(commands)
     }
 
     fn is_closed() -> bool { std.sync.Shared.with_mutex(state, { s => s.closed }) }

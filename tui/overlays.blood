@@ -1,0 +1,102 @@
+/// What lies over the body for a moment: the finder, the line for a search, and a long question. Only draws.
+namespace vitals.tui
+
+/// Rows for choices in the finder.
+pub fn App.picker_rows(a: App) -> u64 {
+    // The chat has to stay in sight above the list of its messages.
+    let part: u64 = if a.picker is .Some(p) && p.seek is .Messages { 45 } else { 68 }
+    std.num.max<u64>(std.u64.saturating_sub(a.height * part / 100, 4), 3)
+}
+
+fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
+    let width = if a.width < 120 { a.width } else { a.width * 78 / 100 }
+    let inner = width - 4
+    let rows = a.picker_rows()
+    let query = p.input.text()
+    let low = p.seek is .Messages
+    v.overlay("picker", anchor: if low { .Absolute } else { .Center }, offset_x: if low { ((a.width - width) / 2).to_i16() } else { 0 }, offset_y: if low { std.u64.saturating_sub(a.height, rows + 5).to_i16() } else { 0 }, width: wide(width), height: wide(rows + 4), background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
+        let count = if p.seek is .Histories { plural(p.shown.len(), "hit") } else { "${p.shown.len()} of ${p.all.len()}" }
+        a.line(mut v, t, inner, false, [
+            Piece { text: pad(p.title, std.u64.saturating_sub(inner, count.str_width())), ink: .Strong }
+            Piece { text: count, ink: .Soft }
+        ])
+        a.draw_line_input(mut v, t, "> ", p.input, inner)
+        if p.shown.is_empty() { a.line(mut v, t, inner, false, [Piece { text: "  ${a.why_empty(p)}", ink: .Soft }]) }
+        let top = std.u64.saturating_sub(p.at + 1, rows)
+        for i in top..std.num.min<u64>(top + rows, p.shown.len()) {
+            let c = p.all[p.shown[i]]
+            let here = i == p.at
+            let room = std.u64.saturating_sub(inner, 5 + c.side.str_width())
+            let text = ui.tokens.fit(c.text, room, .Right)
+            let ink: Ink = if here { .Strong } else { .Text }
+            let parts: Vec<Piece> = [
+                Piece { text: if here { a.look.cursor.clone() } else { " " }, ink: .Mark }
+                Piece { text: c.sign.clone(), ink: c.ink }
+                Piece { text: " " }
+            ]
+            if p.seek is .Histories {
+                let pieces = [Piece { text: text.clone(), ink }].to_vec()
+                for word in std.text.split_whitespace(query) { pieces = light(pieces, word) }
+                parts.append_move(pieces)
+            } else {
+                // A cut text ends in a sign of its own, which must not light up.
+                let end = if text == c.text { text.len() } else { std.u64.saturating_sub(text.len(), "…".len()) }
+                let places = [x for x in matched(query, c.text) if x < end]
+                let quiet = if c.quiet == 0 { text.len() } else { text.floor_char_boundary(std.num.min<u64>(c.quiet, text.len())) }
+                parts.append_move(lit_up(text[0..quiet].clone(), [x for x in places if x < quiet], ink))
+                if quiet < text.len() { parts.append_move(lit_up(text[quiet..].clone(), [x - quiet for x in places if x >= quiet], .Soft)) }
+            }
+            parts.push(Piece { text: "${std.text.repeat(" ", std.u64.saturating_sub(room, text.str_width()) + 2)}${c.side}", ink: .Soft })
+            a.line(mut v, t, inner, here, parts)
+            v.on_click(Msg.Click { on: .Choice { at: i } })
+        }
+    }
+}
+
+priv fn App.why_empty(a: App, p: Picker) -> str {
+    let typed = p.input.text().trim().len()
+    if p.seek is .Histories && typed < LEAST { return "Type words that an agent wrote, was asked or did" }
+    if p.seek is .Histories && !a.searching.is_empty() { return "Searching..." }
+    if typed > 0 { "Nothing fits" } else if p.seek is .Folders { "No agent has worked in a folder yet" } else { "No agents yet" }
+}
+
+/// One line to type in, with the caret where the terminal shows its own.
+fn App.draw_line_input(a: App, mut v: tui.View<Msg>, t: tui.Theme, sign: str, input: tui.TextInputState, width: u64) {
+    let text = input.text()
+    let col = text[0..input.caret()].str_width()
+    let room = std.u64.saturating_sub(width, sign.str_width())
+    v.row(width: wide(width), height: .fixed(1)) { mut v =>
+        a.line(mut v, t, sign.str_width(), false, [Piece { text: sign.clone(), ink: .Mark }])
+        v.input_box("typing", text, foreground: a.look.pen(.Text, t).foreground, width: wide(room), height: .fixed(1),
+            cursor_col: col.to_u32(), scroll_x: std.u64.saturating_sub(col + 1, room).to_u32())
+    }
+}
+
+fn App.draw_typing(a: App, mut v: tui.View<Msg>, t: tui.Theme, q: tui.TextInputState) {
+    let up = 2
+    v.overlay("search", anchor: .Absolute, offset_x: a.story_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, up).to_i16(),
+        width: wide(a.story_width()), height: .fixed(1), background: t.selected, backdrop: false) { mut v =>
+        a.draw_line_input(mut v, t, " Search: ", q, a.story_width())
+    }
+}
+
+/// A question with too much to read for one line.
+fn App.draw_question(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let width = std.num.min<u64>(a.width, 80)
+    let inner = width - 4
+    if a.hides_command() { return }
+    if a.long_question(inner) is .Some(q) {
+        let (title, lines, yes) = q
+        v.overlay("question", anchor: .Center, width: wide(width), height: wide(lines.len() + QUESTION), background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
+            a.line(mut v, t, inner, false, [Piece { text: title, ink: .Strong }])
+            a.line(mut v, t, inner, false, [])
+            for l in lines {
+                let parts: Vec<Piece> = [Piece { text: std.text.repeat(" ", l.indent) }]
+                for p in l.pieces { parts.push(p.clone()) }
+                a.line(mut v, t, inner, false, parts)
+            }
+            a.line(mut v, t, inner, false, [])
+            a.line(mut v, t, inner, false, [Piece { text: "y", ink: .Mark }, Piece { text: " $yes   ", ink: .Soft }, Piece { text: "any other key", ink: .Mark }, Piece { text: " change nothing", ink: .Soft }])
+        }
+    }
+}

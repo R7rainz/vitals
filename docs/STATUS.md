@@ -4,19 +4,44 @@ What works, how it was checked, and what does not work yet. Update it with the c
 
 | Part | State | Checked by |
 |---|---|---|
-| Agents and their history | works | `tests/daemon_test.py` |
+| Agents and their history | works, also on a full disk: what fitted is kept, nothing is counted twice, and what cannot be saved is not started | `core/hub_tests.blood`, `tests/daemon_test.py`, once by hand on a full 6 MB disk |
 | Going on after a crash or shutdown | works for a killed Vitals and a normal shutdown. The power was never really cut | `tests/daemon_test.py`, `tests/real_claude.py cut`: a real agent finished the rest without repeating the first step |
 | Claude Code login as an account | works, one account tried | `tests/real_claude.py`, 2026-12-29 |
 | Moving to the next account | works with test accounts | `tests/daemon_test.py`. Not yet seen with a real expired login |
 | Account list, order and health | works | unit tests, `tests/daemon_test.py` |
+| Several Claude Code logins | adding, switching with the whole conversation, waiting until one is free, going on by itself. Not yet seen with two real logins | `accounts/*_tests.blood`, `tests/daemon_test.py` with stand-in logins |
+| Login from inside the app | the link and the code line show in the chat, and waiting work goes on. No real login was made with it yet | unit tests, `tests/daemon_test.py` |
+| Usage page and numbers at the top | limits, tokens, money and the computer, `/usage`, `vitals usage`, `/widgets`. API keys show tokens without a price | unit tests, `tests/daemon_test.py` |
+| Commands without the app | `continue`, `resume`, `run`, `list`, `stop`, `usage`, `update`, `restart` | unit tests, `tests/daemon_test.py`, tried by hand |
+| All agents on one screen | works | `tui/agents_tests.blood`, `tests/tui_test.py` |
+| Lean start | an agent's first request is 8,831 tokens on Opus 5.6, tools included. A plain Claude Code with many connectors: 42,472 on Haiku 5.5 | measured by hand, one run each, 2026-12-30 |
 | Stop ends everything the turn started | works | `tests/daemon_test.py`, and a real Claude Code command |
 | API key accounts | work against a fake server, both API styles, with file, shell and team tools | `tests/api_test.py`. Never tried with a real key or a real provider |
-| Web page | paused, not served | |
+| Terminal app | works on a Mac: list, timeline, side by side, fuzzy find, search, undo, review, check, accounts | `tests/tui_test.py` drives the real program |
+| Settings changed by asking an agent | works, only in a turn the person started | `tests/daemon_test.py`, `tests/real_claude.py settings` |
+| Installer, `vitals update` and `vitals restart` | work with a made-up release. There is no real release yet | `tests/install_test.py`, `tests/daemon_test.py` |
+| Linux, on ARM and on Intel or AMD | the daemon, accounts, tools and installer pass the same tests as on a Mac. Nobody has used it by hand. It needs a system with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12. Nothing keeps the computer awake there, and battery and heat stay unknown. Notifications go through `notify-send` and were never seen on a real desktop | GitHub, for every change |
 | Agents starting other agents | works | `tests/real_claude.py team`: a real lead, two helpers, one report |
+| Helpers that wait for other helpers | works with the test engine. Not yet tried with a real lead | `core/hub_tests.blood`, `tests/daemon_test.py` |
+| Automations and reminders | work with the test engine, only while Vitals is running. Not yet seen over a real night with a sleeping Mac | `automations/*_tests.blood` with a set clock, `tests/daemon_test.py` |
+| Skills run by name with `/name` | works | `skills/skill_tests.blood`, `tests/daemon_test.py` |
 | An agent in its own Git copy | works with the test engine | `tests/daemon_test.py` |
 | Work proved by the project's own check, sent back up to 3 times | works | `tests/daemon_test.py`, and `tests/real_claude.py proof`: a real agent broke a rule, was sent back and fixed it |
-| Undo of any turn, and of an undo | works in Git projects. Not for files Git ignores. Refuses when a file was changed again since | `tests/daemon_test.py`, `tests/real_claude.py proof` |
-| Review by a fresh agent | works with the test engine | `tests/daemon_test.py` |
+| Undo of any turn, and of an undo | works in Git projects. Not for files Git ignores. Refuses when a file was changed again since. Survives a clean-up of the project's Git, except for a committed file whose commit is thrown away and cleaned up within one turn. The copies it makes are private and go after 30 days | `daemon/save_tests.blood`, `tests/daemon_test.py`, `tests/real_claude.py proof` |
+| Review by a fresh agent | works | `tests/daemon_test.py`, `tests/real_claude.py review` |
 | Web reading, browser | works. Small models may still skip a row when they filter by eye | unit tests, `tests/real_claude.py skill`: right in 3 of 4 runs with rows, the 4th skipped one of 8 |
 | Prompt check, suggestions, Lua settings | works | unit tests, `tests/daemon_test.py` |
-| Mac notifications | sent. Nobody has yet confirmed seeing the banner | unit tests |
+| Keeping the Mac awake while an agent works | works with the lid open. A closed lid still puts it to sleep | `tests/daemon_test.py` |
+| Mac notifications | from the agent a person started, and for a helper's question in its lead's name. macOS asks once whether to allow them. A click runs `vitals show`, but nobody has tried it with a real banner yet, and the app does not follow it yet | unit tests, `tests/daemon_test.py` |
+
+## Next, in this order
+
+1. **Faults in account switching** from the last review (R1 to R4 in `tests/review/REPORT.md` on the review branch): Stop has to
+   win against going on, and no message may get lost.
+2. **Panes** in the terminal the person uses, the documentation page, and writing to agents from the overview.
+3. **Real runs:** two real logins, `/team` with a real lead, an API key with a real provider, a night of automations.
+4. **A last independent attack** on the merged version, then the whole product by hand on a quiet computer.
+5. **A licence, then the first release.** `release.yml` builds and tests the downloads and only drafts it.
+6. **Memory and processor use** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
+
+Known limit for now: a command that detaches itself completely survives Stop (finding 17).

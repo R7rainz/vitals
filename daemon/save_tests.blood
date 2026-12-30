@@ -1,0 +1,181 @@
+namespace vitals.daemon
+
+/// Runs `script` in `dir` and returns what it printed.
+priv fn saves_sh(dir: str, script: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/sh")
+    // Linux and the Mac ask for the rights of a file in their own ways.
+    cmd.args = ["-ec", "git() { command git -c user.name=t -c user.email=t@t \"$$@\"; }\nmode() { stat -c %a \"$$@\" 2>/dev/null || stat -f %Lp \"$$@\"; }\n$script"]
+    cmd.cwd = dir.clone()
+    std.sys.Process.run(cmd)?.stdout.trim()
+}
+
+/// An agent in a new project with one commit: `work` holds `one`.
+priv fn saves_agent(tmp: str) -> vitals.core.Agent needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = saves_sh(tmp, "mkdir -p home/agents/a0123456789ab p; cd p; git init -q; echo one > work; git add .; git commit -qm one")?
+    vitals.core.Agent { id: "a0123456789ab", name: "One", dir: "$tmp/p" }
+}
+
+/// The result, or a failed test that shows the reason.
+priv fn said(r: Result<str, CopyError>) -> str needs { std.sys.Stdio } {
+    match r {
+        .Ok(v) => v.clone()
+        .Err(e) => { std.sys.Stdio.eprintln(e.message); assert false; "" }
+    }
+}
+
+test "thousands of tracked files that a rule ignores are saved and come back" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        // More than a megabyte of names, which is the most a Mac passes to a program.
+        let _ = saves_sh(a.dir, """
+            mkdir out; long=$$(printf 'x%.0s' $$(seq 230))
+            seq 5000 | sed "s|^|out/$$long|" | xargs touch
+            echo a > "out/$${long}1234"; echo out > .gitignore; git add -f .; git commit -qm two
+            """)?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "for f in out/*x1234; do echo b > $$f; done; rm out/*x77; echo new > out/not-tracked")?
+        let after = said(try save_files(home, a, false))
+        let changed = said(try changed_files(home, a, before, after))
+        assert changed.lines().len() == 2
+        assert changed.contains("x1234\nD\tout/")
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "cat out/*x1234; ls out/*x77 | wc -l; cat out/not-tracked")?.replace(" ", "") == "a\n1\nnew"
+    }
+}
+
+test "ignored folders that hold tracked files, or become links, do not end the save points" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, """
+            printf 'out\nnm/\n*.log\n' > .gitignore; mkdir -p out/deep nm d v ../else
+            echo 1 > out/deep/kept; echo 1 > d/kept.log; echo 1 > v/kept.log; echo 1 > swap.log
+            git add -f .; git commit -qm two
+            echo secret > out/secret; echo secret > nm/secret; echo secret > d/secret.log
+            """)?
+        let before = said(try save_files(home, a, true))
+        assert said(try save_files(home, a, false)) == before
+        let _ = saves_sh(a.dir, "echo 2 > out/deep/kept; rm -r nm d; ln -s ../else nm; ln -s ../else d; echo x > ../else/a.log; rm swap.log; mkdir swap.log")?
+        let after = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, before, after)) == "A\td\nD\td/kept.log\nA\tnm\nM\tout/deep/kept\nD\tswap.log"
+        // The next turn starts from there, and the one after it from a project without the links.
+        assert said(try save_files(home, a, true)) == after
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "cat out/deep/kept d/kept.log out/secret swap.log; ls ../else; [ ! -e nm ]")? == "1\n1\nsecret\n1\na.log"
+        assert said(try save_files(home, a, true)) != after
+    }
+}
+
+/// Everything the project's Git no longer uses is really gone after this.
+const CLEAN_UP: str = "git reflog expire --expire=now --all; git gc -q --prune=now"
+
+test "changes can be undone after a clean-up of the project's Git, older ones too" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        // Old enough that Git trusts the times it noted and does not read the files again.
+        let _ = saves_sh(a.dir, "mkdir sub; echo 1 > sub/x; echo 1 > staged; git add .; git commit -qm two; echo 2 > staged; git add staged; touch -t 202001010000 work staged sub/x")?
+        let first = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "echo two > work")?
+        let second = said(try save_files(home, a, false))
+        // The person keeps the work under another commit, so the old versions are in no commit any more.
+        let _ = saves_sh(a.dir, "echo 2 > sub/x; git reset -q; git add work sub; git commit -q --amend -m all; git update-ref HEAD $(git commit-tree HEAD^{tree} -m alone); $CLEAN_UP")?
+        let third = said(try save_files(home, a, true))
+        // The agent cleans up itself, in the middle of its turn.
+        let _ = saves_sh(a.dir, "echo three > work; git add work; echo 3 > more; $CLEAN_UP")?
+        let fourth = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, third, fourth)) == "A\tmore\nM\twork"
+        let _ = said(try take_back(home, a, third, fourth, fourth))
+        assert saves_sh(a.dir, "cat work staged; [ ! -e more ]")? == "two\n2"
+        let _ = said(try take_back(home, a, first, second, said(try save_files(home, a, true))))
+        assert saves_sh(a.dir, "cat work sub/x staged")? == "one\n2\n2"
+    }
+}
+
+test "a file that was staged and never committed can come back after a clean-up, also after a failed save" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "echo three days > thesis; echo 1 > x; git add .; touch -t 202001010000 thesis x work")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "git rm -qf thesis; $CLEAN_UP; echo x > .gitignore")?
+        // The list of files is damaged. What was saved so far must not look deleted, although a new rule ignores it.
+        std.sys.write_text("$home/agents/a0123456789ab/saves/index", "broken")?
+        let after = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, before, after)) == "A\t.gitignore\nD\tthesis"
+        std.sys.write_text("$home/agents/a0123456789ab/saves/index", "broken")?
+        assert said(try save_files(home, a, false)) == after
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "cat thesis x; [ ! -e .gitignore ]")? == "three days\n1"
+        // Nothing is copied twice.
+        let count = saves_sh(home, "ls agents/a0123456789ab/saves/kept/pack | wc -l")?
+        for _ in 0..3 { let _ = said(try save_files(home, a, true)) }
+        assert saves_sh(home, "ls agents/a0123456789ab/saves/kept/pack | wc -l")? == count
+    }
+}
+
+/// Makes everything named after it 31 days old.
+const AGE: str = "perl -e 'utime time - 31 * 86400, time - 31 * 86400, $$_ for @ARGV'"
+
+test "copies made by an undo are private, and only old ones of ours are deleted" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, """
+            mkdir -p 'odd dir'; echo s > 'odd dir/-se"cret'; chmod 640 'odd dir/-se"cret'; echo x > '
+            line'; ln -s /nowhere link; echo two > work; chmod 755 work
+            echo a > x; echo b > ._x; echo c > ._alone; echo d > "$$(printf 'n%.0s' $$(seq 255))"; echo e > "$$(printf 'e\\314\\201')"; echo f > "$$(printf '\\303\\274')"
+            """)?
+        let after = said(try save_files(home, a, false))
+
+        // The first time there is no folder yet.
+        let first = said(try take_back(home, a, before, after, after))
+        assert first == "$home/undone/a0123456789ab-${after[0..12]}"
+        let private = "mode ../home/undone \"$first\" \"$first/odd dir/-se\\\"cret\" \"$first/work\" ../home/agents/a0123456789ab/saves"
+        assert saves_sh(a.dir, private)? == "700\n700\n640\n755\n700"
+        assert saves_sh(first, "cat odd*/* work ?line; readlink link")? == "s\ntwo\nx\n/nowhere"
+        assert saves_sh(first, "cat x ._x ._alone nnn* \"$(printf 'e\\314\\201')\" \"$(printf '\\303\\274')\" | tr -d '\\n'; ls -Aq | wc -l")?.replace(" ", "") == "abcdef10"
+
+        // Everybody could look inside, and it holds all sorts of things.
+        let _ = saves_sh("$home/undone", """
+            chmod 777 .; outside=../../outside; mkdir -p $$outside/dir; echo mine > $$outside/dir/f
+            mkdir a0123456789ab-000000000001 a0123456789ab-000000000002-7 a0123456789ab-000000000003 a0123456789ab-000000000004-x a0123456789ab-important a0123456789ab-importantone backup-202611301200 a0123456789a-000000000001 a0123456789ab-000000000001-1 a0123456789ab-000000000001-02 a0123456789ab-20261130120A 'a0123456789ab-000000000005 kept' ./-000000000006 my-000000000007-1-2 .a0123456789ab-000000000008
+            mkdir 'a0123456789ab-00000000000e
+            ... 28 more bytes' 'my notes
+            ... 28 more bytes'
+            echo old > a0123456789ab-000000000001/f; chmod 400 a0123456789ab-000000000001/f; ln -s ../$$outside/dir a0123456789ab-000000000001/away; ln $$outside/dir/f a0123456789ab-000000000001/hard
+            ln -s $$outside/dir a0123456789ab-000000000009; echo file > a0123456789ab-00000000000a; ln -s /nowhere a0123456789ab-00000000000b
+            """)?
+        let _ = saves_sh("$home/undone", "mkdir a0123456789ab-00000000000c; $AGE ./* ./.a0123456789ab*; mkdir a0123456789ab-00000000000d; perl -e 'utime time - 29 * 86400, time - 29 * 86400, \"a0123456789ab-00000000000d\"'; perl -e 'utime time + 90 * 86400, time + 90 * 86400, \"a0123456789ab-00000000000c\"'")?
+        let _ = said(try take_back(home, a, after, before, before))
+        let _ = saves_sh("$home/undone", "mv a0123456789ab-${before[0..12]} new")?
+        assert saves_sh("$home/undone", "LC_ALL=C ls -A")?.lines() == [
+            "-000000000006", ".a0123456789ab-000000000008", "a0123456789a-000000000001", "a0123456789ab-000000000001-02", "a0123456789ab-000000000001-1", "a0123456789ab-000000000004-x", "a0123456789ab-000000000005 kept", "a0123456789ab-000000000009", "a0123456789ab-00000000000a"
+            "a0123456789ab-00000000000b", "a0123456789ab-00000000000c", "a0123456789ab-00000000000d", "a0123456789ab-20261130120A", "a0123456789ab-important", "a0123456789ab-importantone", "backup-202611301200", "my notes", "... 28 more bytes", "my-000000000007-1-2", "new"
+        ]
+        assert saves_sh("${tmp.path()}/outside/dir", "ls; cat f; mode ../../home/undone")? == "f\nmine\n700"
+
+        // The folder itself is a link to where the person keeps more: used, but never cleaned. Names that are taken stay.
+        let name = "a0123456789ab-${after[0..12]}"
+        let _ = saves_sh(home, "mv undone ../moved; ln -s ../moved undone; cd ../moved; mkdir a0123456789ab-000000000001; ln -s /nowhere $name; $AGE a0123456789ab-000000000001; chmod 755 .")?
+        assert said(try take_back(home, a, before, after, after)) == "$home/undone/$name-2"
+        assert saves_sh(home, "cat undone/$name-2/work; readlink undone/$name; ls -d undone/a0123456789ab-000000000001; mode ../moved undone/$name-2")? == "two\n/nowhere\nundone/a0123456789ab-000000000001\n755\n700"
+
+        // Nowhere to copy to: the undo does not happen.
+        let _ = saves_sh(home, "rm undone; echo > undone")?
+        let refused = try take_back(home, a, after, before, before)
+        assert refused is .Err(e) && e.message.starts_with("Nothing was undone, because the files could not be copied to a safe place first: ")
+    }
+}

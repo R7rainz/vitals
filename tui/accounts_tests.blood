@@ -1,0 +1,17 @@
+namespace vitals.tui
+
+fn account(kind: str, state: str) -> vitals.accounts.AccountView {
+    vitals.accounts.AccountView { id: "work", kind: kind.clone(), label: "Work", enabled: true, state: state.clone(), used: 0.34, resets: 7200, api: "", base_url: "", model: "", config_dir: "" }
+}
+
+test "health is told in words, and a key shows its tokens instead of a limit" {
+    assert health_of(account("claude", "ready"), 0, 0) == "Ready, 34% used, resets in 2h 0m"
+    assert health_of(account("claude", "limit"), 0, 0) == "Limit reached, ready again in 2h 0m"
+    assert health_of(account("api", "ready"), 12_400, 0) == "Ready, 12.4k tokens used"
+    assert health_of(account("api", "login"), 0, 0).contains("key was refused")
+}
+
+test "ids are safe and unique" {
+    let list = [account("api", "ready")].to_vec()
+    assert new_id("Work", list) == "work-2" && new_id("My  Key!", list) == "my-key" && new_id("漢字", list) == "account"
+}

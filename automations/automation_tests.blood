@@ -1,0 +1,83 @@
+namespace vitals.automations
+
+const HOUR: u64 = 3_600_000
+
+test "a new one gets a name and a first time, and an edit changes only what it says" {
+    provide { std.sys.Clock.Fixed } {
+        let a = edited(Automation { id: "m1" }, Ask { prompt: .Some("Read the news\nand sum up"), when: .Some("every 1h"), dir: .Some("/p") }, HOUR)?
+        assert a.name == "Read the news"
+        assert a.next == 2 * HOUR
+        let b = edited(a, Ask { name: .Some("News"), model: .Some("big") }, HOUR + 5)?
+        assert b.name == "News" && b.model == "big" && b.dir == "/p"
+        assert b.next == a.next // a new name is no reason to wait longer
+        assert edited(b, Ask { when: .Some("every 2h") }, HOUR)?.next == 3 * HOUR
+        let off = edited(b, Ask { enabled: .Some(false) }, HOUR)?
+        assert off.next == 0
+        off.failures = 2
+        let on = edited(off, Ask { enabled: .Some(true) }, 10 * HOUR)?
+        assert on.next == 11 * HOUR
+        assert on.failures == 0
+        for bad in [Ask { prompt: .Some(" ") }, Ask { when: .Some("sometimes") }, Ask { name: .Some("two\nlines") }, Ask { model: .Some("a\0b") }] {
+            let done: Option<Automation> = try edited(b, bad, HOUR)
+            assert done is .None
+        }
+    }
+}
+
+test "missed runs become one, and the hours do not drift" {
+    provide { std.sys.Clock.Fixed } {
+        let a = Automation { id: "m1", when: "every 1h", next: 10 * HOUR }
+        a.advance(10 * HOUR + 40_000)
+        assert a.next == 11 * HOUR
+        a.advance(20 * HOUR + 1)
+        assert a.next == 21 * HOUR + 1
+        let once = Automation { id: "m2", when: "at 09:00", next: 9 * HOUR }
+        once.advance(9 * HOUR)
+        assert once.next == 0 && once.enabled
+    }
+}
+
+test "three failures in a row switch it off, a success in between starts the count again" {
+    let a = Automation { id: "m1", when: "daily 09:00", next: 5 }
+    let fail_once: Change = .Ended { state: "failed", doing: "No\nmoney" }
+    a.apply(.Started { chat: "c1", at: 3 })
+    assert a.going && a.last == 3 && a.last_agent == "c1"
+    a.apply(fail_once)
+    a.apply(fail_once)
+    assert !a.going && a.enabled && a.note == "The last run failed: No"
+    a.apply(.Ended { state: "idle", doing: "Finished" })
+    a.apply(fail_once)
+    a.apply(.Ended { state: "stopped", doing: "Stopped" })
+    a.apply(fail_once)
+    assert a.enabled && a.failures == 2
+    a.apply(fail_once)
+    assert !a.enabled && a.next == 0
+    assert a.note == "Switched off after 3 failed runs in a row. The last one: No"
+}
+
+test "a skipped run says why, and a one-time run that is skipped stays in the list switched off" {
+    let a = Automation { id: "m1", when: "daily 09:00", next: 5 }
+    a.apply(.Skipped("Nothing to do"))
+    assert a.enabled && a.next == 5 && a.note == "Nothing to do"
+    let once = Automation { id: "m2", when: "at 09:00" }
+    once.apply(.Later { until: 7, note: "Waits" })
+    assert once.enabled && once.next == 7
+    once.apply(.Skipped("Nothing to do"))
+    assert !once.enabled && once.next == 0
+}
+
+test "the list survives a restart, also in the middle of a one-time start, and a broken file is not taken for an empty one" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert load(home, 1)?.is_empty()
+        save(home, [Automation { id: "m1", when: "every 1h", next: 7, name: "é\"" }, Automation { id: "m2", when: "in 5m" }, Automation { id: "m3", when: "in 5m", enabled: false }])?
+        let all = load(home, 100)?
+        assert all[0].next == 7 && all[1].next == 100 && all[2].next == 0
+        assert all[0].name == "é\""
+        std.sys.write_text("$home/automations.json", "[{\"id\":")?
+        let broken: Option<Vec<Automation>> = try load(home, 1)
+        assert broken is .None
+    }
+}

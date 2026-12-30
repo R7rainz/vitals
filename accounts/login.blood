@@ -1,0 +1,64 @@
+/// Several Claude Code logins side by side. Each is a config folder of its own under `<home>/logins`, and Claude Code keeps what
+/// it holds. All we ever see is what `claude auth status` says, never a token.
+namespace vitals.accounts
+
+/// What `claude auth status` says, as far as it matters here.
+@derive(std.Eq, std.Show)
+pub struct Login { pub works: bool, pub email: str = "", pub org: str = "" }
+
+pub fn read_login(status: str) -> Login {
+    let v = std.json.Value.parse(status) ?? return Login { works: false }
+    let works = if v.get_view("loggedIn") is .Some(x) { x.as_bool() ?? false } else { false }
+    Login { works, email: word_at(v, "email"), org: word_at(v, "orgId") }
+}
+
+priv fn word_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// Whether both use up the same limit. One address can belong to several teams, each with its own.
+pub fn Login.is_same(a: Login, b: Login) -> bool { a.works && b.works && !a.email.is_empty() && a.email == b.email && a.org == b.org }
+
+/// `claude-2`, or the next number that is free.
+pub fn free_name(all: Vec<Account>) -> str {
+    let n: u64 = 2
+    while all.any({ a => a.id == "claude-$n" }) { n += 1 }
+    "claude-$n"
+}
+
+/// The folder for the login `name`, made when it is missing. Only the owner may look inside.
+pub fn login_dir(home: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = "$home/logins"
+    for dir in [all.clone(), "$all/$name"] { if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? } } // 0700
+    "$all/$name"
+}
+
+/// `a` as something to save again, which also says that it works.
+pub fn Account.again(a: Account) -> NewAccount {
+    NewAccount {
+        id: a.id.clone(), kind: a.kind.clone(), label: a.label.clone(), enabled: true, config_dir: a.config_dir.clone(),
+        api: a.api.clone(), base_url: a.base_url.clone(), model: a.model.clone(),
+    }
+}
+
+/// The `claude` of the login in `dir`. `vars` is our own environment, handed over because threads cannot read it.
+pub fn claude_command(words: Vec<str>, dir: str, vars: Vec<(str, str)>) -> std.sys.Command {
+    let program = vars.find({ v => v.0 == "VITALS_CLAUDE" })
+    let cmd = std.sys.command(if program is .Some(p) { p.1.clone() } else { "claude" })
+    cmd.args = words.clone()
+    cmd.env = .Some(vitals.engines.claude_env(vars, dir))
+    cmd
+}
+
+/// Who is logged in there, as Claude Code says it.
+pub fn login_of(dir: str, vars: Vec<(str, str)>) -> Login needs { std.sys.Process } {
+    let cmd = claude_command(["auth", "status"], dir, vars)
+    cmd.timeout_ns = 20_000_000_000
+    // It ends with 1 when nobody is logged in, and says so all the same.
+    let out = std.sys.Process.run_status(cmd) ?? return Login { works: false }
+    read_login(out.stdout)
+}
+
+/// The account that `new` is already, if there is one. Adding it again would only share one limit.
+pub fn same_login(all: Vec<Account>, new: Login, vars: Vec<(str, str)>) -> Option<Account> needs { std.sys.Process } {
+    for a in all { if a.kind == "claude" && login_of(a.config_dir, vars).is_same(new) { return .Some(a.clone()) } }
+    .None
+}

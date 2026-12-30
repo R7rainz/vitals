@@ -6,8 +6,8 @@ namespace vitals.daemon
 const REVIEW_REQUESTS: u64 = 10
 const REVIEW_REQUEST_LENGTH: u64 = 3000
 
-/// `.None` when these events changed no files.
-pub fn review_prompt(events: Vec<vitals.core.Event>) -> Option<str> {
+/// `.None` when these events changed no files. `store` holds the save points: the project's own Git does not know them.
+pub fn review_prompt(events: Vec<vitals.core.Event>, store: str) -> Option<str> {
     let first = ""
     let last = ""
     let asked: Vec<str> = []
@@ -28,7 +28,7 @@ pub fn review_prompt(events: Vec<vitals.core.Event>) -> Option<str> {
     ${std.text.join(asked.slice(from, asked.len()), "\n---\n")}
     </requests>
 
-    See what changed with `git diff $first $last`. Read the code around it where you need to. Check that every request is met, that the change is right in unusual cases, and that nothing that worked before is broken. Run the tests if that helps.
+    See what changed with `git --git-dir="$store" diff $first $last`. If that shows nothing or fails, say that you could not review it, never that you found no problems. Read the code around it where you need to. Check that every request is met, that the change is right in unusual cases, and that nothing that worked before is broken. Run the tests if that helps.
 
     Report only problems that affect whether it works, is safe, or does what was asked. Leave out style and extra ideas. For each: the file and line, what goes wrong, and an example that shows it. If you find none, say so in one line.
     """)

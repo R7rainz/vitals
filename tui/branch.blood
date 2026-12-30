@@ -1,0 +1,31 @@
+/// Which Git branch a folder is on, read from Git's own files, because starting Git for every look would be slow.
+namespace vitals.tui
+
+/// The branch may change under us, so it is read again after this long.
+const FRESH_MS: u64 = 3000
+
+/// Learns the branch of the open chat's folder.
+pub fn App.learn_branch(mut a: App) needs { std.sys.Fs } {
+    let dir = a.dir_now()
+    if dir.is_empty() || dir == a.branch_of && since(a.branch_at, a.now) < FRESH_MS { return }
+    a.branch_of = dir.clone()
+    a.branch_at = a.now
+    a.branches.insert(dir.clone(), branch_in(dir))
+}
+
+/// Empty outside a project, and when no branch is checked out.
+pub fn branch_in(dir: str) -> str needs { std.sys.Fs } {
+    loop (at: str = dir.clone()) {
+        if at.is_empty() { break "" }
+        let git = "$at/.git"
+        // A copy of its own has a file that says where its data is.
+        let link = std.sys.Fs.read_text(git) ?? ""
+        if link.starts_with("gitdir: ") {
+            let to = link[8..].trim()
+            git = if to.starts_with("/") { to } else { "$at/$to" }
+        }
+        let head = std.sys.Fs.read_text("$git/HEAD") ?? ""
+        if !head.is_empty() { break if head.starts_with("ref: refs/heads/") { head[16..].trim() } else { "" } }
+        continue(at[0..at.rfind("/") ?? 0].clone())
+    }
+}

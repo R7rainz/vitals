@@ -10,7 +10,18 @@ pub enum Pane { List, Story }
 
 /// Something that needs a yes first.
 @derive(std.Eq, std.Show)
-pub enum Confirm { Stop { id: str }, Delete { id: str }, DeleteAccount { id: str } }
+pub enum Confirm {
+    Stop { id: str }
+    Delete { id: str }
+    DeleteAccount { id: str }
+    DeleteAutomation { id: str, name: str }
+    /// `install` are the words that would run, empty when tmux is there.
+    Tmux { install: Vec<str> }
+    Review { id: str }
+    Check { id: str, project: str, command: str }
+    /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
+    Undo { id: str, seq: u64, what: str, why: str }
+}
 
 pub struct App {
     pub look: Look = Look {}
@@ -31,27 +42,153 @@ pub struct App {
     /// The wheel moved the list away from the cursor. The next key brings it back.
     pub free_top: bool = false
     pub pane: Pane = .List
+    /// The person wants the list beside the timeline. Without that it only shows while the keys work on it.
+    pub list_open: bool = false
+    /// The agent that was open when the app was last closed.
+    pub last_open: str = ""
+    /// The open timeline that keys work on.
     pub reader: Reader = Reader.none()
+    /// Several timelines side by side, from left to right. The place of the one in focus is empty: it is `reader`.
+    pub split: bool = false
+    pub columns: Vec<Reader> = []
+    pub focus: u64 = 0
+    /// Where the person was in the histories they left, by agent. One that follows the newest events has none.
+    pub places: Map<str, Place> = Map.new()
+    /// The agent that was open before the last jump, and the one read last.
+    pub before: str = ""
+    pub read: str = ""
+    pub picker: Option<Picker> = .None
+    /// Words of the last search in all histories that was sent, until its answer is there.
+    pub searching: str = ""
+    /// The words being typed for a search in the open timeline.
+    pub typing: Option<tui.TextInputState> = .None
+    /// The menu of keys is open, and its first row on the screen when the window is too small for all of it.
+    pub menu: bool = false
+    pub menu_top: u64 = 0
     /// The account list while its screen is open.
     pub accounts: Option<Vec<vitals.accounts.AccountView>> = .None
     pub account_at: u64 = 0
+    /// The message box, and whether letters go into it. Otherwise they are keys.
+    pub box: Box = Box {}
+    pub writing: bool = false
+    /// Messages the daemon has not taken yet.
+    pub outbox: Vec<Outgoing> = []
+    /// An empty chat is open. Its first message starts an agent.
+    pub fresh: bool = false
+    /// Model and effort for that agent.
+    /// The text selected with the mouse, the button, and how far behind the edge the mouse is while it is down.
+    pub selected: Option<Selection> = .None
+    pub press: Option<Press> = .None
+    pub drag_col: u64 = 0
+    pub drag_row: u64 = 0
+    pub pull: i64 = 0
+    /// Whether a `Beat` is wanted, and whether one is on its way.
+    pub beat: bool = false
+    pub beating: bool = false
+    /// The code block under the mouse: its item and its number.
+    pub over: Option<(u64, u64)> = .None
+    /// Text for the clipboard of the terminal, because this computer has no other.
+    pub to_terminal: Option<str> = .None
+    pub setup: Fresh = Fresh {}
+    pub wish: Option<Wish> = .None
+    /// What the list above the box can offer besides agents.
+    pub models: Vec<vitals.accounts.ModelView> = []
+    pub known_accounts: Vec<vitals.accounts.AccountView> = []
+    pub automations: Vec<vitals.automations.Automation> = []
+    /// The card of a login that goes on. See login.blood.
+    pub login: Option<Login> = .None
+    pub tips: Vec<vitals.insight.Suggestion> = []
+    /// Limits, use and the computer, and when they were asked for.
+    pub numbers: Option<vitals.daemon.Widgets> = .None
+    pub numbers_at: u64 = 0
+    /// The usage page is open, from this line on. See usage.blood.
+    pub usage: Option<u64> = .None
+    /// The line of a list that a click opened, while the box keeps what is in it.
+    pub asked: str = ""
+    /// Commands that ran in this window, and how often each was used at all.
+    pub ran: Vec<(u64, str)> = []
+    pub used: Vec<Used> = []
+    /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
+    pub offer_at: Option<u64> = .None
+    pub offer_off: bool = false
+    /// The dot under the mouse, and the message that is lit after a jump until a moment.
+    pub card: Option<u64> = .None
+    /// Minutes the person's clock is ahead of UTC.
+    pub zone: i64 = 0
+    pub zone_at: u64 = 0
+    pub glow: Option<(u64, u64)> = .None
+    /// Where the chat was before the list of messages opened. Nothing means at its end.
+    pub came_from: Option<Place> = .None
+    /// Skills of the folder `skills_of`.
+    pub skills: Vec<Skill> = []
+    pub skills_of: str = ""
+    /// Whether they have come.
+    pub skills_here: bool = false
+    /// The question that was shown from its start because it is longer than the screen.
+    pub read_from_start: u64 = 0
+    pub settings: vitals.config.Settings = vitals.config.Settings {}
+    /// Choose the chat to begin with when the first list of agents comes.
+    pub opening: bool = false
+    /// The list takes the whole window and shows how each agent works. See agents.blood.
+    pub overview: bool = false
+    /// What it opens with.
+    pub start: Start = .Last
+    /// The person typed `/quit`.
+    pub leaving: bool = false
+    /// When Ctrl+C was pressed without anything to stop.
+    pub pressed_at: u64 = 0
+    /// The Git branch of folders, and which one was read last.
+    pub branches: Map<str, str> = Map.new()
+    pub branch_of: str = ""
+    pub branch_at: u64 = 0
+    /// Panes of the terminal, see beside.blood.
+    pub beside: Beside = Beside {}
     pub form: Option<Form> = .None
     pub confirm: Option<Confirm> = .None
+    /// When a warning came up, or the last key that was pressed too soon to be an answer to it.
+    pub quiet_since: u64 = 0
     pub note: str = ""
     pub note_is_bad: bool = false
-    /// Messages that were typed and not sent, by agent.
+    /// The line about agents that were cut off was put away.
+    pub cut_seen: bool = false
+    /// The files that the text being pasted right now names.
+    pub dropped: Vec<Attached> = []
+    /// Messages that were typed and not sent, by agent. The one for a new agent has an empty name.
     pub drafts: Map<str, str> = Map.new()
+    /// Whether a key led to the drawing that comes next.
+    pub by_key: bool = false
+    /// Whose drafts changed since they were last written to the disk, and when that was.
+    pub unsaved: Set<str> = []
+    pub saved_at: u64 = 0
+    /// What `view.json` holds.
+    pub view_saved: LastView = LastView {}
     pub calls: Vec<Call> = []
     pub now: u64 = 0
     pub width: u64 = 80
     pub height: u64 = 24
+    /// The window has less than the smallest size the app draws in. `width` and `height` are then that size.
+    pub too_small: bool = false
 }
 
-/// From this width on, the open agent sits beside the list.
+/// From this width on, timelines fit side by side.
 pub const WIDE: u64 = 120
+
+/// What `GET /api/models` answers.
+@derive(std.Json)
+pub struct Offered { pub models: Vec<vitals.accounts.ModelView> = [] }
 
 @derive(std.Json)
 struct Overview { agents: Vec<vitals.core.Agent>, slots: u64 = 0 }
+
+@derive(std.Json)
+struct Deleted { kept: str = "" }
+
+/// How many agents were cut off and have not gone on.
+pub fn App.cut_count(a: App) -> u64 {
+    let n: u64 = 0
+    for x in a.agents { if x.cut_off { n += 1 } }
+    n
+}
 
 pub fn App.is_wide(a: App) -> bool { a.width >= WIDE }
 
@@ -92,13 +229,24 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
         .News { items } => if a.hear(items) { .Redraw } else { .None }
         .Answer { call, text } => {
             a.answered(call, text)
-            .Redraw
+            if a.leaving { .Quit } else { .Redraw }
         }
         .Refused { call, why } => {
             a.refused(call, why)
             .Redraw
         }
-        .Click { on } => a.on_click(on)
+        .Unsure { call, why } => {
+            a.unsure(call, why)
+            .Redraw
+        }
+        .Beat => {
+            a.on_beat()
+            .Redraw
+        }
+        .Click { on } => {
+            let act = a.on_click(on)
+            if a.leaving { .Quit } else { act }
+        }
     }
 }
 
@@ -118,13 +266,43 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 a.forget(data)
                 changed = true
             }
-            // Every agent's events pass here. Only the open one's are worth reading.
-            .Frame { name: "event", data } => { if a.reader.is_open() && data.contains("\"${a.reader.story.id}\"") && a.follow(data) { changed = true } }
+            .Frame { name: "machine", data } => if a.numbers is .Some(w) && (try std.json.decode<vitals.daemon.Machine>(data)) is .Ok(m) {
+                a.numbers = .Some(vitals.daemon.Widgets { machine: .Some(m.clone()), ..w.clone() })
+                changed = true
+            }
+            .Frame { name: "config", data } => {
+                a.dress(data)
+                changed = true
+            }
+            .Frame { name: "login", data } => a.login_news(data)
+            .Frame { name: "notice", data } => if (try std.json.decode<vitals.insight.Notice>(data)) is .Ok(n) {
+                a.say(clean("${n.title}: ${n.text}", false), false)
+                changed = true
+            }
+            // The person clicked a notification about this agent.
+            .Frame { name: "show", data } => if a.find(data) is .Some(_) {
+                a.go(data)
+                a.write()
+                changed = true
+            }
+            .Frame { name: "automation" | "automation_gone", .. } => if !a.calls.contains(Call.Automations) { a.calls.push(.Automations) }
+            .Frame { name: "event", data } => { if a.follow(data) { changed = true } }
             _ => {}
         }
     }
     if listed { a.list_changed(a.row_at()) }
     changed || listed
+}
+
+/// Takes over colours and keys from the settings.
+priv fn App.dress(mut a: App, settings: str) {
+    let s = std.json.decode<vitals.config.Settings>(settings) ?? return
+    let (look, wrong) = Look.of(s)
+    a.look = look
+    a.settings = s.clone()
+    a.beside.ready = true
+    if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
+    else if !wrong.is_empty() { a.say("$wrong must be a colour such as #8cb4e2 or rgb(140, 180, 226)", true) }
 }
 
 priv fn App.set_link(mut a: App, link: Link) {
@@ -138,9 +316,25 @@ priv fn App.start_from(mut a: App, state: str) {
     a.set_link(.Online)
     a.agents = now.agents.clone()
     a.slots = now.slots
+    a.cut_seen = false
     a.list_changed(before)
-    if a.reader.is_open() { a.load() }
+    // Not when the person already typed something for a new agent.
+    if a.opening && a.accounts is .None && a.outbox.is_empty() && a.box.input.is_empty() {
+        // Esc counts, also when it was pressed before the first answer.
+        let was = a.writing
+        a.open_first()
+        a.writing = was
+    }
+    a.opening = false
+    a.send_waiting()
+    a.calls.push(.Settings)
+    a.searching = ""
+    a.in_each { mut a =>
+        a.reader.waiting = .None
+        if !(a.reader.story.is_past && a.reader.story.loaded) { a.load() }
+    }
     if a.accounts is .Some(_) { a.calls.push(.Accounts) }
+    if a.login is .Some(l) && !l.id.is_empty() { a.calls.push(.LoginView { id: l.id.clone() }) }
 }
 
 /// Returns whether that is news.
@@ -152,14 +346,14 @@ priv fn App.lose(mut a: App, foreign: bool) -> bool {
         }
     }
     if a.link is .Connecting && next is .Starting { a.calls.push(.Start) }
-    a.reader.loading = false
+    a.in_each { mut a => a.reader.waiting = .None }
     if next == a.link { return false }
     a.set_link(next)
     true
 }
 
 /// Takes the newest record of one agent. Older ones than we have are skipped.
-priv fn App.update(mut a: App, data: str) -> bool {
+fn App.update(mut a: App, data: str) -> bool {
     let new = std.json.decode<vitals.core.Agent>(data) ?? return false
     a.put(new)
 }
@@ -177,7 +371,8 @@ priv fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
 priv fn App.forget(mut a: App, id: str) {
     let before = a.row_at()
     if a.find(id) is .Some(i) { let _ = try a.agents.remove(i) }
-    let _ = a.drafts.remove(id)
+    a.set_draft(id, "")
+    let _ = a.places.remove(id)
     a.list_changed(before)
 }
 
@@ -185,111 +380,159 @@ priv fn App.forget(mut a: App, id: str) {
 /// on. That has to be asked for before an agent goes, because `rows` points into `agents`.
 pub fn App.list_changed(mut a: App, before: u64) {
     a.rows = arrange(a.agents)
-    if a.find(a.cursor) is .None {
+    if a.rows.is_empty() && !a.fresh { return a.new_chat() }
+    if !a.fresh && a.find(a.cursor) is .None {
         let near = std.num.min<u64>(before, std.u64.saturating_sub(a.rows.len(), 1))
         a.cursor = if a.rows.is_empty() { "" } else { a.agents[a.rows[near].at].id.clone() }
     }
-    if a.reader.is_open() && a.find(a.reader.story.id) is .None {
+    if a.split { a.fill_columns() } else if a.reader.is_open() && a.find(a.reader.story.id) is .None {
         a.reader = Reader.none()
         a.pane = .List
     }
     a.show_beside()
-}
-
-/// On a wide screen the agent under the cursor is always open.
-pub fn App.show_beside(mut a: App) { if a.is_wide() && !a.cursor.is_empty() { a.open_agent() } }
-
-/// Opens the agent under the cursor.
-pub fn App.open_agent(mut a: App) {
-    if a.reader.story.id == a.cursor { return }
-    if a.find(a.cursor) is .Some(i) {
-        a.reader = Reader.open(a.cursor, a.agents[i].last_seq)
-        a.load()
-    }
-}
-
-/// Asks for the events after the last one seen. At most one such call is on its way.
-pub fn App.load(mut a: App) {
-    if a.reader.loading {
-        a.reader.behind = true
-        return
-    }
-    a.reader.loading = true
-    a.reader.behind = false
-    a.calls.push(.Load { id: a.reader.story.id.clone(), after: a.reader.story.last })
-}
-
-/// Adds one live event to the open timeline. Returns whether it shows.
-priv fn App.follow(mut a: App, data: str) -> bool {
-    let e = std.json.decode<vitals.core.Event>(data) ?? return false
-    if e.agent != a.reader.story.id { return false }
-    match a.reader.story.take(e) {
-        .Added => {
-            if a.reader.is_heavy() {
-                a.reader = Reader.open(e.agent, a.reader.story.last)
-                a.load()
-            }
-            true
-        }
-        .Known => false
-        .Missing => {
-            a.load()
-            false
-        }
+    a.look_at_accounts()
+    if a.picker is .Some(p) && p.seek is .Agents {
+        let next = p.clone()
+        next.renew(a.agent_choices())
+        a.picker = .Some(next)
     }
 }
 
 priv fn App.answered(mut a: App, call: Call, text: str) {
     match call {
         .Start => {}
-        .Load { id, .. } => {
-            if id != a.reader.story.id { return }
-            a.reader.loading = false
-            let events = std.json.decode<Vec<vitals.core.Event>>(text) ?? return a.say("The history of this agent cannot be read", true)
-            let again = a.reader.behind
-            if !a.reader.story.fill(events) {
-                // Too much was missed to join up: begin at the newest events again.
-                let last: u64 = if events.get_view(events.len() - 1) is .Some(e) { e.seq } else { 0 }
-                a.reader = Reader.open(id, last)
-                again = true
-            }
-            if again { a.load() }
-        }
+        .Load { id, .. } | .Part { id, .. } => a.loaded(call, id, text)
+        .Search { words } => a.found(words, std.json.decode<Vec<vitals.core.Event>>(text) ?? [])
         .Create => {
+            let from_box = a.message_done(call, true)
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
-            a.form = .None
-            a.cursor = new.id.clone()
+            if !from_box { a.was_sent(call) } else { a.setup = Fresh {} }
             let _ = a.put(new)
             a.list_changed(a.row_at())
-            if a.is_wide() { a.open_agent() }
+            // Not when the person went on to something else.
+            let away = if from_box { !a.fresh } else { a.is_writing() && !a.box.input.is_empty() }
+            if a.form is .Some(_) || away { return }
+            // What was typed while the agent started is for that agent.
+            let more = if from_box { a.box.text() } else { "" }
+            if !more.is_empty() { a.put_in_box("") }
+            a.go(new.id)
+            if !a.is_overview() { a.write() }
+            a.load_box()
+            if !more.is_empty() { a.put_in_box(more) }
         }
         .Prompt { id, .. } => {
-            let _ = a.drafts.remove(id)
-            a.form = .None
-            a.say("Sent to ${a.name_of(id)}", false)
+            let _ = a.message_done(call, true)
+            if a.is_overview() { a.say("Sent to ${a.name_of(id)}", false) }
             if a.update(text) { a.list_changed(a.row_at()) }
         }
-        .Stop { id } => a.say("${a.name_of(id)} is being stopped", false)
+        .Stop { id } => {
+            // One that asks may have ended its turn already. Only the daemon knows.
+            let asks = a.find(id) is .Some(i) && a.agents[i].state == "needs_you"
+            a.say(if asks { "${a.name_of(id)} stops, if it still works" } else { "${a.name_of(id)} is being stopped" }, false)
+        }
         .Delete { id } => {
-            a.say("${a.name_of(id)} is deleted", false)
+            let kept = (std.json.decode<Deleted>(text) ?? Deleted {}).kept
+            // The path comes first, so a small window does not cut it off.
+            a.say(if kept.is_empty() { "${a.name_of(id)} is deleted" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
             a.forget(id)
         }
+        .GoOn { id } => {
+            a.say("${a.name_of(id)} goes on", false)
+            if a.update(text) { a.list_changed(a.row_at()) }
+        }
+        .Review { id } => {
+            a.say("A second agent reviews the changes of ${a.name_of(id)}", false)
+            if a.update(text) { a.list_changed(a.row_at()) }
+        }
+        .Check { id } => a.check_came(id, text)
+        .SetCheck { command, .. } => {
+            a.was_sent(call)
+            a.say(if command.is_empty() { "This project has no check any more" } else { "Saved. Work in this project is checked from now on" }, false)
+        }
+        // How it went is an event of the agent.
+        .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
+        .OpenPane { id, most } => a.pane_came(id, most == 0, text)
+        .Leave => a.leave_pane()
+        .GoToTmux { install } => a.go_to_tmux(install)
+        .GoOnAll => a.say("All that were cut off go on", false)
+        .Settings => a.dress(text)
+        .SetConfig { line } => {
+            a.dress(text)
+            a.say("Saved: ${line.replace("vitals.", "")}", false)
+        }
+        .Skills { .. } => {
+            a.skills = std.json.decode<Vec<Skill>>(text) ?? []
+            a.skills_here = true
+        }
+        .Models => a.models = (std.json.decode<Offered>(text) ?? Offered {}).models.clone()
+        .Automations => a.automations = std.json.decode<Vec<vitals.automations.Automation>>(text) ?? []
+        .SetAutomation { .. } => {
+            let x = std.json.decode<vitals.automations.Automation>(text) ?? return
+            a.say("${first_words(clean(x.name, false), 40)} is ${if x.enabled { "on" } else { "off" }}", false)
+            a.calls.push(.Automations)
+        }
+        .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
+        .Tips => a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
+        .TakeTip { accept, .. } => {
+            a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
+            a.say(if accept { "Done. /settings shows it, and changes it back" } else { "Vitals will not suggest that again" }, false)
+            a.calls.push(.Settings)
+        }
+        .RunAutomation { .. } => a.say("It runs now, in a chat of its own", false)
+        .DeleteAutomation { .. } => {
+            a.say("Deleted. Its chats stay", false)
+            a.calls.push(.Automations)
+        }
+        // What changed is an event of the agent.
+        .Picture { of } => a.picture_came(of, text)
+        .Copy { text: what } => {
+            let by_terminal = !text.is_empty()
+            if by_terminal { a.to_terminal = .Some(what.clone()) }
+            a.say(copied(what, by_terminal), false)
+        }
+        .SetUp { id, .. } => a.set_up_done(call, id, text)
+        .Login { .. } | .LoginView { .. } | .LoginCode { .. } => a.login_came(text)
+        .EndLogin { .. } => {}
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
-            if call is .SaveAccount { .. } { a.form = .None }
+            if call is .SaveAccount { .. } { a.was_sent(call) }
             a.account_at = std.num.min<u64>(a.account_at, std.u64.saturating_sub(list.len(), 1))
+            a.known_accounts = [x.clone() for x in list]
             if a.accounts is .Some(_) { a.accounts = .Some(list) }
         }
     }
 }
 
+/// The daemon warns before it does this. A yes must never come from a key meant for something else.
+priv fn App.unsure(mut a: App, call: Call, why: str) {
+    let .Undo { id, seq, .. } = call else { return a.say(why, true) }
+    if a.is_asking() {
+        return a.say("Nothing was undone yet. Press ${key_name(a.look.keys.undo)} again to see why", true)
+    }
+    a.menu = false
+    a.quiet_since = a.now
+    a.confirm = .Some(.Undo { id: id.clone(), seq, what: "", why: why.clone() })
+}
+
 /// A form stays open with what was typed. A lost connection has its own line and reads everything again.
 priv fn App.refused(mut a: App, call: Call, why: str) {
-    if call is .Load { id, .. } {
-        if id == a.reader.story.id { a.reader.loading = false }
-        if !(a.link is .Online) { return }
+    if call is .Load { id, .. } | .Part { id, .. } && a.not_loaded(call, id) && !(a.link is .Online) { return }
+    if call is .Search { .. } { a.searching = "" }
+    if a.message_done(call, false) { return if !a.read_first(call) { a.say(why, true) } }
+    // An older Vitals knows no skills. The other commands still work.
+    if call is .Skills { .. } {
+        a.skills_here = true
+        return
     }
-    if call is .Create { .. } | .Prompt { .. } | .SaveAccount { .. } && a.form is .Some(f) {
+    if call is .Models | .Automations | .Tips | .Widgets | .EndLogin { .. } { return }
+    if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
+    if call is .OpenPane { .. } { a.pane_refused() }
+    // What was typed for it comes back.
+    if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
+    // What was shown at once was not taken.
+    if call is .SetUp { .. } { a.wish = .None }
+    if call is .SetConfig { .. } { a.calls.push(.Settings) }
+    if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
         return
     }

@@ -13,10 +13,10 @@ pub struct Caller {
 const MAX_HELPERS: u64 = 8
 
 @derive(std.Json)
-struct Start { name: str, task: str, own_copy: bool = false, model: str = "" }
+struct Start { name: str, task: str, own_copy: bool = false, kind: str = "", model: str = "", after: Vec<str> = [] }
 
 @derive(std.Json)
-struct StartRequest { name: str, dir: str, prompt: str, parent: str, model: str, own_copy: bool }
+struct StartRequest { name: str, dir: str, prompt: str, parent: str, kind: str, model: str, own_copy: bool, after: Vec<str> }
 
 @derive(std.Json)
 struct Say { agent: str, text: str }
@@ -33,12 +33,21 @@ struct AskRequest { text: str }
 @derive(std.Json)
 struct State { agents: Vec<vitals.core.Agent> }
 
-pub fn team_tools() -> Vec<Tool> {
+pub fn team_tools(kinds: Vec<vitals.config.Kind>) -> Vec<Tool> {
+    // Leads save the most by not giving simple work to an expensive model.
+    let choice = "The cheapest that can do it:"
+    for k in kinds { choice.push(" ${k.name} (${k.about}),") }
+    choice.push(" or none for one like you")
     [
         Tool {
             name: "start_helper"
-            about: "Start another agent on a separate part of the work. Returns at once. When all your helpers are done you are woken with their results, so do not wait or poll: finish what you can and end your turn. Use it only when parts are truly independent. Give own_copy when helpers will edit files, so they cannot collide."
-            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words the person will recognise"},"task":{"type":"string","description":"Everything the helper needs: goal, limits, and how to check it is done. It cannot see your conversation."},"own_copy":{"type":"boolean"},"model":{"type":"string","description":"Leave out to use yours"}},"required":["name","task"]}"#
+            about: "Start another agent on a part that stands alone: a module, research, an independent review. Returns at once. Start all you need, then end your turn, never wait or poll: you are woken once, with every result."
+            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words the person will recognise"},"task":{"type":"string","description":"Everything the helper needs: goal, limits, and how to check it is done. It cannot see your conversation."},"own_copy":{"type":"boolean","description":"Its own Git branch and folder. Use it when several edit files at the same time"},"after":{"type":"array","items":{"type":"string"},"description":"Ids of helpers that must finish first. It gets their results"},"kind":{"type":"string","description":"KINDS"}},"required":["name","task"]}"#.replace("\"KINDS\"", std.json.encode(choice))
+        }
+        Tool {
+            name: "stop_helper"
+            about: "Stop a helper you no longer need."
+            schema: r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#
         }
         Tool {
             name: "message_agent"
@@ -58,9 +67,10 @@ pub fn team_tools() -> Vec<Tool> {
     ]
 }
 
-pub fn run_team(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Fs } {
+pub fn run_team(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs } {
     .Some(match name {
         "start_helper" => start_helper(input, caller)
+        "stop_helper" => stop_helper(input, caller)
         "message_agent" => message_agent(input, caller)
         "list_agents" => list_agents(caller)
         "ask_person" => ask_person(input, caller)
@@ -68,7 +78,7 @@ pub fn run_team(name: str, input: str, caller: Caller) -> Option<ToolOutput> nee
     })
 }
 
-priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Start>(input) ?? return ToolOutput.bad("start_helper needs name and task")
     let team = team_of(caller) ?? return no_daemon()
     let .Some(me) = team.find({ a => a.id == caller.agent }) else { return no_daemon() }
@@ -78,14 +88,23 @@ priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Clie
     if running >= MAX_HELPERS { return ToolOutput.bad("You already have $MAX_HELPERS helpers running. End your turn. You are woken when they finish.") }
     let body = std.json.encode(StartRequest {
         name: want.name.clone(), dir: me.dir.clone(), prompt: want.task.clone(), parent: me.id.clone(),
-        model: if want.model.is_empty() { me.model.clone() } else { want.model.clone() }, own_copy: want.own_copy,
+        kind: want.kind.clone(), model: if want.model.is_empty() && want.kind.is_empty() { me.model.clone() } else { want.model.clone() }, own_copy: want.own_copy, after: want.after.clone(),
     })
     let made = post(caller, "/api/agents", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
     let id = (std.json.decode<vitals.core.Agent>(made) ?? me).id.clone()
-    ToolOutput.good("${want.name} started with id $id. You will be woken with its result.")
+    ToolOutput.good("${want.name} ${if want.after.is_empty() { "started" } else { "waits for its turn" }} with id $id. You will be woken with its result.")
 }
 
-priv fn message_agent(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn stop_helper(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
+    let want = std.json.decode<Which>(input) ?? return ToolOutput.bad("stop_helper needs an id")
+    let team = team_of(caller) ?? return no_daemon()
+    let .Some(h) = team.find({ a => a.id == want.id && a.parent == caller.agent }) else { return ToolOutput.bad("${want.id} is not one of your helpers") }
+    if !h.is_busy() && h.wakes == 0 { return ToolOutput.good("${h.name} was not working any more: ${h.state}, ${h.doing}") }
+    let _ = post(caller, "/api/agents/${h.id}/stop?by=${caller.agent}", "{}") catch { DaemonError { message } => return ToolOutput.bad(message) }
+    ToolOutput.good("${h.name} is stopped. You are not woken for it.")
+}
+
+priv fn message_agent(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Say>(input) ?? return ToolOutput.bad("message_agent needs agent and text")
     let team = team_of(caller) ?? return no_daemon()
     if want.agent == caller.agent || !team.any({ a => a.id == want.agent }) {
@@ -96,7 +115,7 @@ priv fn message_agent(input: str, caller: Caller) -> ToolOutput needs { http.Cli
     ToolOutput.good("Sent")
 }
 
-priv fn list_agents(caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn list_agents(caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let team = team_of(caller) ?? return no_daemon()
     let lines: Vec<str> = []
     for a in team {
@@ -106,7 +125,7 @@ priv fn list_agents(caller: Caller) -> ToolOutput needs { http.Client, std.sys.F
     ToolOutput.good(std.text.join(lines, "\n"))
 }
 
-priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Ask>(input) ?? return ToolOutput.bad("ask_person needs a question")
     let body = std.json.encode(AskRequest { text: want.question.clone() })
     let _ = post(caller, "/api/agents/${caller.agent}/need", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
@@ -114,7 +133,7 @@ priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client
 }
 
 /// The caller, its lead and everyone under the same lead. Other people's agents stay out of sight.
-priv fn team_of(caller: Caller) -> Vec<vitals.core.Agent> needs { http.Client, std.sys.Fs } fails { DaemonError } {
+priv fn team_of(caller: Caller) -> Vec<vitals.core.Agent> needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     let text = get(caller, "/api/state")?
     let state = std.json.decode<State>(text) catch {
         std.json.Bad { .. } => fail DaemonError { message: "Vitals sent an answer this version cannot read" }

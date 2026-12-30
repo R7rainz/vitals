@@ -10,11 +10,18 @@ pub shareable service Hub {
     /// Registers a new agent and saves it.
     fn add(a: Agent) fails { std.sys.IoError };
     fn remove(id: str) fails { std.sys.IoError };
-    /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent.
+    /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent and for an event that no
+    /// longer fits, see `Agent.takes`.
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError };
     /// Helpers whose work `parent` asked for and has not heard back about. Empty while any of its helpers
-    /// is still busy or waits for the person, so the parent hears once, with everything. Each finished turn is returned only once.
+    /// is still busy, waits for the person or a reminder, or was cut off, so the parent hears once, with everything. Each finished turn is
+    /// returned only once.
     fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError };
+    /// Helpers of `parent` that have nothing left to wait for, each with what keeps it from starting, or an empty reason when
+    /// it can start. Each is returned only once.
+    fn take_ready(parent: str) -> Vec<(Agent, str)>;
+    /// The parent knows how this helper ended, so `collect` does not repeat it.
+    fn heard(id: str);
     /// Asks a running turn to stop. The runner's reader notices within a moment.
     fn ask_stop(id: str);
     /// Whether a stop was asked for. Reading it clears it.
@@ -56,16 +63,32 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
             let a = s.agents.get_cloned(e.agent) ?? return Option<Event>.None
+            if !a.takes(e) { return Option<Event>.None }
+            // It would go on by itself, but Stop is pressed. A prompt from somebody is newer than that Stop, this is not.
+            if e.kind == "user" && !e.account.is_empty() && s.stops.contains(e.agent) { return Option<Event>.None }
+            let was = a.clone()
             let stored = e.clone()
             stored.ts = now_ms()
             stored.seq = if e.is_saved() { a.last_seq + 1 } else { a.last_seq }
             a.apply(stored)
+            // The event goes first, and memory follows it at once. Otherwise its number would be used again.
+            if stored.is_saved() {
+                append_event(home, stored) catch {
+                    err => {
+                        // The turn is over all the same. Its number stays free, because nothing of this is on disk.
+                        if unsaved_end(stored) is .Some(end) {
+                            was.apply(Event { seq: was.last_seq, ..end })
+                            s.agents.insert(e.agent.clone(), was.clone())
+                        }
+                        fail err
+                    }
+                }
+            }
+            s.agents.insert(e.agent.clone(), a.clone())
             // A stop that came just as the last turn ended must not stop this new one.
             if stored.kind == "user" { let _ = s.stops.remove(stored.agent) }
-            // The event goes first: if the record write fails, a restart still has the truth.
-            if stored.is_saved() { append_event(home, stored)? }
-            if stored.is_landmark() { save_agent(home, a)? }
-            s.agents.insert(e.agent.clone(), move a)
+            // Only a cache. When the disk is full, a restart rebuilds it from the events.
+            if stored.is_landmark() { save_agent(home, a) ?? () }
             Option<Event>.Some(move stored)
         })
     }
@@ -76,14 +99,39 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             for a in s.agents.values() {
                 if a.parent != parent { continue }
                 let asked = a.asked_by == parent
-                if a.is_busy() || (asked && a.state == "needs_you") { return Vec.new<Agent>() }
+                if a.is_busy() || (asked && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) { return Vec.new<Agent>() }
                 if asked && a.turns > a.reported { ready.push(Agent { reported: a.turns, ..a.clone() }) }
             }
             for a in ready {
-                save_agent(home, a)?
                 s.agents.insert(a.id.clone(), a.clone())
+                // With a full disk the parent may hear it again after a restart. That is better than never.
+                save_agent(home, a) ?? ()
             }
             ready
+        })
+    }
+
+    fn take_ready(parent: str) -> Vec<(Agent, str)> {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let ready: Vec<(Agent, str)> = []
+            let all = s.agents.values()
+            for a in all {
+                if a.parent != parent || a.after.is_empty() { continue }
+                let .Some(problem) = wait_over(a.after, all) else { continue }
+                ready.push((a.clone(), problem))
+                // Only here. On disk it still waits until its turn is saved, so a crash in between loses nothing.
+                s.agents.insert(a.id.clone(), Agent { after: [], ..a.clone() })
+            }
+            ready
+        })
+    }
+
+    fn heard(id: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let a = s.agents.get_cloned(id) ?? return
+            a.reported = a.turns
+            s.agents.insert(id.clone(), a.clone())
+            save_agent(home, a) ?? ()
         })
     }
 
@@ -93,6 +141,32 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
 
     fn take_stop(id: str) -> bool {
         std.sync.Shared.with_mutex(state, { mut s => s.stops.remove(id) })
+    }
+}
+
+/// Whether the wait for `ids` is over: `.None` while one of them still works or can go on, an empty text when all are
+/// done, or the reason why this can never be.
+priv fn wait_over(ids: Vec<str>, all: Vec<Agent>) -> Option<str> {
+    let open = false
+    for id in ids {
+        let .Some(a) = all.find({ a => a.id == id }) else { return .Some("a helper it waited for was deleted") }
+        if a.is_busy() || a.state == "needs_you" || a.cut_off || a.wakes > 0 {
+            open = true
+            continue
+        }
+        if a.state == "failed" { return .Some("${a.name} failed") }
+        if a.state == "stopped" { return .Some("${a.name} was stopped") }
+    }
+    if open { .None } else { .Some("") }
+}
+
+/// How the agent shows when `e` ended its turn and could not be saved. `.None` when `e` ended nothing.
+priv fn unsaved_end(e: Event) -> Option<Event> {
+    match e.kind {
+        "error" | "stopped" => .Some(e.clone())
+        "paused" => .Some(Event { kind: "error", ok: false, text: "${e.text}. That could not be saved, so it does not go on by itself. Is the disk full?", ..e.clone() })
+        "done" => .Some(Event { kind: "error", ok: false, text: "It finished, but that could not be saved. Is the disk full?", ..e.clone() })
+        _ => .None
     }
 }
 

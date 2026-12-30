@@ -17,14 +17,13 @@ pub fn save_files(home: str, a: vitals.core.Agent, starts: bool) -> str needs { 
     let s = open_saves(home, a)?
     // Left by a Git that was killed. Only one thread at a time works for an agent, so it is nobody's.
     std.sys.Fs.remove("${s.store}/index.lock") ?? ()
-    match (try s.save(starts)) {
-        .Ok(commit) => commit.clone()
-        .Err(e) => {
-            if !starts { fail e.clone() }
-            // A clean-up of the project's Git can remove objects we borrowed. Reading every file again brings them back.
+    s.save(starts) catch {
+        CopyError { .. } => {
+            // A clean-up of the project's Git can remove what we borrowed. Reading every file again brings it back. The
+            // list of files comes from the last save point, so nothing that was saved so far looks deleted.
             std.sys.Fs.remove("${s.store}/index") ?? ()
-            let _ = s.git(["update-ref", "-d", "refs/heads/saves"])?
-            s.save(true)?
+            let _ = s.git(["read-tree", "refs/heads/saves"]) ?? ""
+            s.save(starts)?
         }
     }
 }
@@ -33,38 +32,122 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     let list = "${s.store}/left-out"
     // Files the project tracks although a rule ignores them. Also fixed at the start: `git add -f` must not bring in more.
     let tracked = "${s.store}/tracked"
-    let ignored = s.files("ls-files -z -o -i --exclude-standard --directory")?
     if starts {
-        write_saved(list, "$ignored${s.nested()?}")?
         let theirs = std.sys.command("git")
         theirs.args = ["-C", s.root.clone(), "ls-files", "-z", "-c", "-i", "--exclude-standard"]
         write_saved(tracked, readable_names(run_git_exact(theirs)?)?)?
     }
+    // Before the list of ignored files is made. Without them Git names their whole folder as ignored, and later no more.
+    s.add_ignored(s.reachable(read_saved(tracked)?))?
+    let ignored = s.files("ls-files -z -o -i --exclude-standard --directory")?
+    if starts { write_saved(list, "$ignored${s.nested()?}")? }
     let specs = "."
     // Git takes care of what is still ignored, and refuses to hear about it.
     let now = [i.clone() for i in ignored.split("\0") if !i.is_empty()]
-    for path in "${read_saved(list)?}${s.nested()?}".split("\0") {
-        if !path.is_empty() && !now.any({ i => i == path || (i.ends_with("/") && path.starts_with(i)) }) {
+    for path in s.reachable("${read_saved(list)?}${s.nested()?}") {
+        if !now.any({ i => i == path || (i.ends_with("/") && path.starts_with(i)) }) {
             specs.push("\0:(top,exclude,literal)$path")
         }
     }
     write_saved("${s.store}/what", specs)?
     let _ = s.git(["add", "-A", "--pathspec-from-file=${s.store}/what", "--pathspec-file-nul"])?
-    let kept: Vec<str> = ["update-index", "--add", "--remove", "--"]
-    for path in read_saved(tracked)?.split("\0") { if !path.is_empty() { kept.push(path.clone()) } }
-    if kept.len() > 4 { let _ = s.git(kept)? }
-    let tree = s.git(["write-tree"])?
+    let tree = s.git(["write-tree", "--missing-ok"])?
+    // Git trusts what it noted about files that did not change. A clean-up of the project's Git may have removed the
+    // versions we borrowed. While the turn runs that only matters for files it changes, so then it is no failure.
+    if starts {
+        let _ = s.git(["rev-list", "--objects", "--quiet", tree.clone()])?
+        // Nothing in the project holds on to a file that was staged and never committed.
+        let head = git(s.root, ["rev-parse", "-q", "--verify", "HEAD^{tree}"]) ?? ""
+        if tree != head { s.own(s.objects(if head.is_empty() { tree.clone() } else { "$tree ^$head" })?) ?? () }
+    }
     let last = s.git(["rev-parse", "-q", "--verify", "refs/heads/saves"]) ?? ""
-    if !last.is_empty() && s.git(["rev-parse", "$last^{tree}"])? == tree {
+    let last_tree = if last.is_empty() { "" } else { s.git(["rev-parse", "-q", "--verify", "$last^{tree}"]) ?? "" }
+    if last_tree == tree {
         if starts { s.note_modes(last)? }
         return last
     }
-    let args: Vec<str> = ["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree, "-m", "Files saved by Vitals"]
-    if !last.is_empty() { args.push("-p"); args.push(last.clone()) }
+    let args: Vec<str> = ["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree.clone(), "-m", "Files saved by Vitals"]
+    if !last_tree.is_empty() { args.push("-p"); args.push(last.clone()) }
     let commit = s.git(args)?
     let _ = s.git(["update-ref", "refs/heads/saves", commit.clone()])?
+    // An undo of this change needs both versions of every changed file. All folders, because later save points are
+    // compared with this one. Only what comes after a clean-up depends on it, so a failure is no reason to stop.
+    let sides: Vec<str> = if last_tree.is_empty() { ["--filter=blob:none $tree"] } else { ["$tree ^$last_tree", "$last_tree ^$tree"] }
+    let needed = ""
+    for side in sides { needed.push(s.objects(side) ?? "") }
+    s.own(needed) ?? ()
     if starts { s.note_modes(commit)? }
     commit
+}
+
+/// Puts files that a rule ignores into the save point, or takes them out when they are gone.
+priv fn Saves.add_ignored(s: Saves, names: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let text = ""
+    for path in names {
+        // A folder here is another repository, or took the place of a file. `git add` deals with both.
+        if (try std.sys.Fs.lstat("${s.root}/$path")) is .Ok(info) && info.kind is .Dir { continue }
+        text.push("$path\0")
+    }
+    if !text.is_empty() { let _ = s.feed([], ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], text)? }
+}
+
+/// The ids of the files and folders that `what` names, one per line, as far as they still exist.
+priv fn Saves.objects(s: Saves, what: str) -> str needs { std.sys.Process } fails { CopyError } {
+    s.files("rev-list --objects --no-object-names --missing=allow-any $what")?
+}
+
+/// Copies these from the project's Git, where a clean-up may remove them, unless we have them already. Files that are
+/// committed and never change stay borrowed.
+priv fn Saves.own(s: Saves, ids: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let asked = ""
+    for id in ids.split("\n") {
+        if id.len() > 2 && !(std.sys.Fs.exists("${s.store}/objects/${id[0..2]}/${id[2..id.len()]}") ?? false) { asked.push("$id\n") }
+    }
+    if asked.is_empty() { return }
+    let borrowed = ""
+    // Looks only at what was copied before.
+    for line in s.feed(["GIT_OBJECT_DIRECTORY=${s.store}/kept"], ["cat-file", "--batch-check"], asked)?.lines() {
+        if line.ends_with(" missing") { borrowed.push("${line.replace(" missing", "")}\n") }
+    }
+    if !borrowed.is_empty() { let _ = s.feed([], ["pack-objects", "-q", "${s.store}/kept/pack/pack"], borrowed)? }
+}
+
+/// Runs Git with `text` as its input, from a file: thousands of names do not fit on a command line.
+priv fn Saves.feed(s: Saves, env: Vec<str>, args: Vec<str>, text: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let input = "${s.store}/input"
+    write_saved(input, text)?
+    let git = s.command(args)
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "exec /usr/bin/env \"$$@\" < \"$$0\"", input]
+    for x in env { cmd.args.push(x.clone()) }
+    cmd.args.push(git.program.clone())
+    for x in git.args { cmd.args.push(x.clone()) }
+    run_git(cmd)?
+}
+
+/// `names` without those behind a folder that is now a link. They are no longer part of the project, and Git gives up
+/// when it hears of one.
+priv fn Saves.reachable(s: Saves, names: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let folder = ""
+    let linked = false
+    for path in names.split("\0") {
+        if path.is_empty() { continue }
+        let parts = path.split("/")
+        let _ = parts.pop() ?? ""
+        let parent = std.text.join(parts, "/")
+        if parent != folder {
+            folder = parent
+            linked = false
+            let at = s.root.clone()
+            for part in parts {
+                at.push("/$part")
+                if (try std.sys.Fs.lstat(at)) is .Ok(info) && info.kind is .Symlink { linked = true }
+            }
+        }
+        if !linked { out.push(path.clone()) }
+    }
+    out
 }
 
 /// The files that differ between two save points, one `A`, `M` or `D`, a tab and a path per line.
@@ -83,11 +166,13 @@ pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: 
     if !clash.is_empty() {
         fail CopyError { message: "Nothing was undone, because these files were changed again since: ${vitals.engines.clip(std.text.join(clash, ", "), 500)}" }
     }
-    let kept = s.keep(files, "$home/undone/${a.id}-${vitals.engines.clip(now, 12)}") catch {
+    let kept = s.keep(files, "$home/undone", "${a.id}-${now[0..now.floor_char_boundary(12)]}") catch {
         CopyError { message } => fail CopyError { message: "Nothing was undone, because the files could not be copied to a safe place first: $message" }
     }
     let patch = "${s.store}/undo.patch"
-    let _ = s.git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()])?
+    let _ = s.git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()]) catch {
+        CopyError { message } => fail CopyError { message: "Nothing was undone, because an earlier version could not be read: $message" }
+    }
     let applied = try s.git(["apply", "--whitespace=nowarn", patch.clone()])
     let _ = try std.sys.Fs.remove(patch)
     if applied is .Err(e) {
@@ -97,32 +182,99 @@ pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: 
     let modes = (std.sys.Fs.read_text("${s.store}/modes-$before") ?? "").split("\0")
     for i in 0..modes.len() / 2 {
         if !files.contains(modes[i * 2 + 1]) { continue }
-        let cmd = std.sys.command("chmod")
-        cmd.args = [modes[i * 2].clone(), "${s.root}/${modes[i * 2 + 1]}"]
-        let _ = std.sys.Process.run(cmd) catch { _ => fail CopyError { message: "The files are back, but the permissions of ${modes[i * 2 + 1]} could not be" } }
+        set_mode("${s.root}/${modes[i * 2 + 1]}", modes[i * 2]) catch { _ => fail CopyError { message: "The files are back, but the permissions of ${modes[i * 2 + 1]} could not be" } }
     }
     kept
 }
 
-/// Copies `files` to `folder`, with their permissions. It is not deleted with the agent: something the agent moved here
-/// from a place Git ignores may exist nowhere else.
-/// shortcut: these copies are never cleaned up, add a limit when they take too much space.
-priv fn Saves.keep(s: Saves, files: Vec<str>, folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let names = ""
-    for f in files { if (try std.sys.Fs.lstat("${s.root}/$f")).is_ok() { names.push("./$f\0") } }
-    if names.is_empty() { return "" }
-    let list = "${s.store}/keep"
-    let pack = "${s.store}/keep.tar"
-    write_saved(list, names)?
-    defer std.sys.Fs.remove(pack) ?? ()
-    std.sys.Fs.make_dir_all(folder) catch { e => fail unsaved(e) }
-    let steps: [[str]; 2] = [["-C", s.root.clone(), "--null", "-T", list.clone(), "-cf", pack.clone()], ["-C", folder.clone(), "-xpf", pack.clone()]]
-    for args in steps {
-        let cmd = std.sys.command("tar")
-        for x in args { cmd.args.push(x.clone()) }
-        let _ = run_git_exact(cmd)?
+/// How long a copy made by an undo is kept.
+const KEPT_NS: i64 = 30 * 86_400_000_000_000
+
+/// Copies `files` to a new folder in `undone`, with their permissions, and returns it. It is not deleted with the agent:
+/// something the agent moved here from a place Git ignores may exist nowhere else. It may hold secrets too.
+/// Not with `tar`: on a Mac it leaves out files called `._x` without a word, and gives up on very long names.
+priv fn Saves.keep(s: Saves, files: Vec<str>, undone: str, name: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let folder = ""
+    for f in files {
+        let info = std.sys.Fs.lstat("${s.root}/$f") catch {
+            e => {
+                if e.kind is .NotFound || e.kind is .NotDir { continue }
+                fail uncopied(f, e)
+            }
+        }
+        // It took the place of a file. What it holds is on the list itself, or is not touched.
+        if info.kind is .Dir { continue }
+        if folder.is_empty() { folder = new_folder(undone, name)? }
+        let to = "$folder/$f"
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent_view(to) ?? folder)?
+            if info.kind is .Symlink { std.sys.Fs.symlink(std.sys.Fs.read_link("${s.root}/$f")?, to)? } else { let _ = std.sys.Fs.copy_file("${s.root}/$f", to)? }
+        } catch { e => fail uncopied(f, e) }
     }
-    folder.clone()
+    if !folder.is_empty() { drop_old_copies(undone, folder) }
+    folder
+}
+
+priv fn uncopied(file: str, e: std.sys.IoError) -> CopyError { CopyError { message: "${vitals.engines.clip(file, 300)} (${e.kind})" } }
+
+/// A new private folder in `undone`. Always a new one, so its time says when it was made.
+priv fn new_folder(undone: str, name: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let _ = private_dir(undone)?
+    let folder = "$undone/$name"
+    let n: u64 = 1
+    while !private_dir(folder)? {
+        n += 1
+        folder = "$undone/$name-$n"
+    }
+    folder
+}
+
+/// Deletes the copies made more than 30 days before `newest`. They may be the last trace of somebody's files, so
+/// anything that is not surely one of ours stays: a link, a file, a folder the person made or renamed.
+priv fn drop_old_copies(undone: str, newest: str) needs { std.sys.Fs } {
+    // Just made, so its time is now, by the clock of the same disk.
+    let made = std.sys.Fs.lstat(newest) ?? return
+    let here = std.sys.Fs.lstat(undone) ?? return
+    if !(here.kind is .Dir) { return }
+    for entry in std.sys.Fs.list(undone) ?? [] {
+        let path = "$undone/${entry.name}"
+        if path == newest || !is_undo_copy(entry.name) { continue }
+        let info = std.sys.Fs.lstat(path) ?? continue
+        if info.kind is .Dir && info.modified.ns < made.modified.ns - KEPT_NS { std.sys.Fs.remove_tree(path) ?? () }
+    }
+}
+
+/// Whether `Saves.keep` gives exactly such names: an agent's id, 12 digits of a save point, and a number from 2 when that
+/// was taken. The first ones also had a line break and `... 28 more bytes` at the end.
+priv fn is_undo_copy(name: str) -> bool {
+    let ours = if name.ends_with(" more bytes") { name.split("\n... ")[0].clone() } else { name.clone() }
+    let parts = ours.split("-")
+    if parts.len() < 2 || parts.len() > 3 || !parts[0].starts_with("a") || !is_hex12(parts[0][1..parts[0].len()]) || !is_hex12(parts[1]) { return false }
+    if parts.len() == 2 { return true }
+    let n = std.num.parse_u64(parts[2]) ?? 0
+    n >= 2 && "$n" == parts[2]
+}
+
+/// 12 digits as `random_hex` and Git write them.
+priv fn is_hex12(text: str) -> bool {
+    for c in text.chars() { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    text.len() == 12
+}
+
+/// Makes a folder that only its owner can open, whatever the umask is, and closes one of ours that others can open. A
+/// link is left alone. `false` when something had that name already.
+priv fn private_dir(path: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let made = try std.sys.Fs.create_dir_mode(path, 448) // 0700
+    if made is .Err(e) && !(e.kind is .Exists) { fail unsaved(e) }
+    let info = std.sys.Fs.lstat(path) catch { e => fail unsaved(e) }
+    if info.kind is .Dir && info.mode & 0o777 != 0o700 { set_mode(path, "700")? }
+    made.is_ok()
+}
+
+priv fn set_mode(path: str, mode: str) needs { std.sys.Process } fails { CopyError } {
+    let cmd = std.sys.command("chmod")
+    cmd.args = [mode.clone(), path.clone()]
+    let _ = run_git(cmd)?
 }
 
 /// Remembers where the running turn started, for the case that this program dies before the turn ends.
@@ -151,13 +303,16 @@ priv fn open_saves(home: str, a: vitals.core.Agent) -> Saves needs { std.sys.Fs,
         return s
     }
     let format = git(s.root, ["rev-parse", "--show-object-format"])?
+    // It holds all of the project, also files that only their owner may read.
+    let _ = private_dir(s.store)?
     let _ = s.git(["init", "-q", "--template=", "--object-format=$format"])?
     std.sys.Fs.make_dir_all("${s.store}/info") catch { e => fail unsaved(e) }
     std.sys.Fs.make_dir_all("${s.store}/objects/info") catch { e => fail unsaved(e) }
     write_saved("${s.store}/info/attributes", EXACT)?
     write_saved("${s.store}/info/exclude", std.sys.Fs.read_text(git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])?) ?? "")?
-    // What the project's own store already holds is not stored twice. Git keeps such objects for two weeks after last use.
-    write_saved("${s.store}/objects/info/alternates", "${git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])?}\n")?
+    // What the project's own store already holds is not stored twice, except what `Saves.own` copies to `kept`.
+    write_saved("${s.store}/objects/info/alternates", "../kept\n${git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])?}\n")?
+    std.sys.Fs.make_dir_all("${s.store}/kept/pack") catch { e => fail unsaved(e) }
     write_saved("${s.store}/ready", s.root)?
     s
 }

@@ -1,0 +1,19 @@
+namespace vitals.tui
+
+test "the branch is read from the folder, one above it, and a copy of its own" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all("$root/shop/.git/worktrees/copy")?
+        std.sys.Fs.make_dir_all("$root/shop/src/deep")?
+        std.sys.Fs.make_dir_all("$root/copy")?
+        std.sys.Fs.write("$root/shop/.git/HEAD", std.bytes.of_str("ref: refs/heads/feature/login\n"))?
+        std.sys.Fs.write("$root/shop/.git/worktrees/copy/HEAD", std.bytes.of_str("ref: refs/heads/other\n"))?
+        std.sys.Fs.write("$root/copy/.git", std.bytes.of_str("gitdir: $root/shop/.git/worktrees/copy\n"))?
+        assert branch_in("$root/shop") == "feature/login" && branch_in("$root/shop/src/deep") == "feature/login" && branch_in("$root/copy") == "other"
+        // In the middle of a rebase there is none.
+        std.sys.Fs.write("$root/shop/.git/HEAD", std.bytes.of_str("1f2e3d\n"))?
+        assert branch_in("$root/shop") == ""
+    }
+}

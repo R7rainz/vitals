@@ -1,10 +1,81 @@
 namespace vitals.core
 
 test "all descendants are found, and nothing else, even when the table has a loop" {
-    let table = "  1 0\n 10 1\n 11 10\n 12 11\n 20 1\n garbage\n 30 31\n 31 30\n"
-    let below = descendants(table, 10)
+    let rows = rows_of("  1 0 1\n 10 1 10\n 11 10 10\n 12 11 12\n 20 1 20\n garbage\n 30 31 30\n 31 30 30\n")
+    let groups: Vec<u64> = []
+    let below = family(rows, [10], mut groups, 20)
     below.sort()
     assert below == [11, 12]
-    assert descendants(table, 30) == [31]
-    assert descendants("", 10).is_empty()
+    let other: Vec<u64> = []
+    assert family(rows, [30], mut other, 20) == [31]
+    let none: Vec<u64> = []
+    assert family([], [10], mut none, 20).is_empty()
+}
+
+test "what lost its parent is found by its group, and the caller and its own group are left alone" {
+    let groups: Vec<u64> = []
+    let _ = family(rows_of("5 1 5\n10 5 10\n11 10 11\n12 11 5\n"), [10], mut groups, 5)
+    let left = family(rows_of("5 1 5\n6 1 5\n10 5 10\n13 1 11\n14 1 14\n"), [10], mut groups, 5)
+    assert left == [13]
+    // Vitals started again by an agent's own command.
+    let again: Vec<u64> = []
+    assert family(rows_of("11 1 11\n20 11 20\n21 20 20\n22 11 11\n"), [11], mut again, 20) == [22]
+}
+
+test "a number that was given to another process is not the one that was seen" {
+    let rows = rows_of("    1     0     1 Fri Dec 25 13:20:45 2026    \n 40 1 40 Wed Dec  2 12:14:55 2026\n 41 1 41 Wed Dec 30 12:14:55 2026\n")
+    let seen: Vec<Seen> = [Seen { pid: 40, start: "Wed Dec 2 12:14:55 2026" }, Seen { pid: 41, start: "Wed Dec 30 12:14:54 2026" }, Seen { pid: 1, start: "Fri Dec 25 13:20:45 2026" }]
+    assert roots_of(rows, 0, seen) == [40]
+    assert roots_of(rows, 41, seen) == [40, 41]
+}
+
+test "without a root nothing is found, instead of everything" {
+    let rows = rows_of("0 0 0 Mon\n1 0 1 Mon\n40 1 40 Mon\n")
+    let all: Vec<Seen> = [Seen { pid: 0, start: "Mon" }, Seen { pid: 1, start: "Mon" }]
+    for root in [0u64, 1] { assert roots_of(rows, root, all).is_empty() && group_of(root).is_empty() }
+    let groups: Vec<u64> = []
+    assert family(rows, [], mut groups, 7).is_empty()
+}
+
+/// Starts `script` in a group of its own.
+priv fn start(script: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", script.clone()]
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+}
+
+test "what was seen is ended later, also without its parent, and nobody else" {
+    provide { std.sys.Host } {
+        // The inner shell is alone in its group, and its parent ends after a moment.
+        let child = start("perl -e 'setpgrp(0,0); exec \"sleep\",\"60\"' & sleep 1")?
+        std.sys.Clock.sleep(std.time.Duration { ns: 500_000_000 })
+        let seen = look(child.pid().to_u64(), [])
+        assert seen.len() == 3
+        let _ = child.wait()?
+        let left = look(0, seen)
+        assert left.len() == 1 && seen.contains(left[0])
+        let wrong = Seen { pid: left[0].pid, start: "Fri Dec 25 13:20:45 2020" }
+        assert stop_tree(0, [wrong]).is_empty() && look(0, seen) == left
+        assert stop_tree(0, seen).is_empty() && look(0, seen).is_empty()
+    }
+}
+
+/// A computer where process 40 belongs to somebody else. With `broken`, `ps` cannot be started.
+priv layer Foreign(broken: bool): std.sys.Process needs { std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if broken { fail std.sys.io(std.sys.IoKind.NotFound, "ps") }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stderr: "", stdout: if cmd.program == "ps" { "S" } else { "40 1 40 Mon\n41 1 41 Mon\n" } }
+    }
+    fn pid() -> u32 { 7 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: if pid == 40 { std.os.EPERM } else { std.os.ESRCH } } }
+    ..
+}
+
+test "what cannot be ended is reported, also when the computer cannot say what runs" {
+    let seen: Vec<Seen> = [Seen { pid: 40, start: "Mon" }, Seen { pid: 41, start: "Mon" }]
+    for broken in [false, true] {
+        provide { std.sys.Process.Test, std.sys.Clock.Test } {
+            provide { Foreign(broken) } { assert stop_tree(0, seen) == [seen[0].clone()] }
+        }
+    }
 }

@@ -10,25 +10,36 @@ pub struct Turn {
     pub accounts: Vec<str> = []
     pub session: str = ""
     pub session_account: str = ""
+    /// The agent's events numbered below this are what happened before the prompt.
+    pub before: u64 = 0
+    /// Those in words, for an account that has not seen them. The runner fills it in when it needs to.
     pub handoff: str = ""
+    /// Extra instructions of its kind.
+    pub role: str = ""
     pub model: str = ""
     pub effort: str = ""
     pub home: str
     pub port: u64 = 0
     /// The project's check command. When set, the runner runs only this and prints one `check` event.
     pub check: str = ""
+    /// Longest that command may take.
+    pub check_seconds: u64 = 600
 }
 
 /// How one engine's attempt at a turn ended.
 pub enum Ending {
     Done
     Failed(str)
-    /// This account cannot serve now. `until` is Unix seconds, or 0 when only the person can fix it.
-    AccountDown { reason: str, until: u64 }
+    /// This account cannot serve now. `until` is Unix seconds, or 0 when unknown or when only the person can fix it. `window`
+    /// names the limit when it is one of single models.
+    AccountDown { reason: str, until: u64, window: str = "" }
 }
 
 /// Longest tool output kept in an event.
 pub const MAX_DETAIL: u64 = 4000
+
+/// Most of what a tool was given. More than of a result, because half an edit cannot be shown as a change.
+pub const MAX_INPUT: u64 = 32_000
 
 /// Prints one event line. A closed pipe means the daemon is gone, so there is nobody left to tell.
 pub fn emit(e: vitals.core.Event) needs { std.sys.Stdio } {

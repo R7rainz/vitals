@@ -1,0 +1,262 @@
+/// The message box and what is said through it: typing, earlier messages, sending, stopping, and the chat that starts a
+/// new agent. A message the daemon did not take comes back into the box. How it looks is in box.blood.
+namespace vitals.tui
+
+/// A second Ctrl+C within this time closes the app.
+const AGAIN_MS: u64 = 2000
+
+/// A message on its way. The one for an agent that does not exist yet has an empty `id`.
+@derive(std.Eq, std.Show)
+/// `question` is the one that was on the screen when it was written, so a yes never answers another one.
+pub struct Outgoing { pub id: str, pub text: str, pub question: u64 = 0, pub sent: bool = false }
+
+pub struct Box {
+    pub input: tui.TextInputState = tui.TextInputState.multiline()
+    /// Long texts and files that stand in it as one word: what is sent, and that word.
+    pub pastes: Vec<(str, str)> = []
+    /// Whose message it holds. Another agent's is loaded when the person goes there.
+    pub of: Option<str> = .None
+    /// How many of the person's own messages up from the newest one is shown, and what was typed before that.
+    pub back: u64 = 0
+    pub typed: str = ""
+}
+
+/// Whether letters go into the box.
+pub fn App.is_writing(a: App) -> bool {
+    a.writing && a.has_box() && a.form is .None && a.picker is .None && a.typing is .None && a.confirm is .None && !a.has_layer()
+}
+
+/// Whether the box is on the screen.
+pub fn App.has_box(a: App) -> bool { a.accounts is .None && a.usage is .None && (a.is_overview() || (a.fresh || a.reader.is_open()) && (a.pane is .Story || a.has_both())) }
+
+/// Puts the message for the open agent into the box, when another one was open before.
+pub fn App.load_box(mut a: App) {
+    if a.box.of == .Some(a.cursor.clone()) { return }
+    a.box = Box { of: .Some(a.cursor.clone()) }
+    a.box.fill(a.unsent(a.cursor))
+}
+
+/// What was typed for agent `id` and is not on its way.
+fn App.unsent(a: App, id: str) -> str {
+    let text = a.drafts.get_cloned(id) ?? ""
+    for o in a.outbox { if o.id == id && text.starts_with(o.text) { text = text[o.text.len()..].trim_start() } }
+    text
+}
+
+/// Runs after every change of the box. The draft has what is on its way too, until the daemon took it.
+fn App.keep_box(mut a: App) {
+    let id = a.box.of ?? return
+    let parts = [o.text.clone() for o in a.outbox if o.id == id]
+    let now = a.box.text()
+    if !now.is_empty() { parts.push(now) }
+    a.set_draft(id, std.text.join(parts, "\n"))
+}
+
+fn App.put_in_box(mut a: App, text: str) {
+    a.box.fill(text)
+    a.keep_box()
+}
+
+/// Goes to the box of the open agent.
+pub fn App.write(mut a: App) {
+    a.accounts = .None
+    a.start_reading()
+    a.writing = true
+}
+
+/// An empty chat for the folder the app was started in. The first message starts the agent.
+pub fn App.new_chat(mut a: App) {
+    if a.split { a.end_split() }
+    a.leave_reader()
+    if !a.cursor.is_empty() { a.before = a.cursor.clone() }
+    a.cursor = ""
+    a.fresh = true
+    // A folder picked for the last one was only for that one.
+    a.setup.dir = ""
+    a.pane = .Story
+    a.accounts = .None
+    a.writing = true
+}
+
+fn App.box_key(mut a: App, code: u32, mods: u8) {
+    if a.offer_key(code, mods) || a.overview_key(code, mods) { return }
+    let plain = mods & (terminal.MOD_SHIFT | terminal.MOD_ALT | terminal.MOD_CTRL) == 0
+    match way_of(code) {
+        .PageUp | .PageDown => return a.story_key(code)
+        .Back => if code == terminal.KEY_ESCAPE {
+            a.writing = false
+            return
+        }
+        .Enter => if plain {
+            let text = a.box.input.text()
+            // Works in every terminal, also in those that send the same for Enter and Shift+Enter.
+            if text.ends_with("\\") && a.box.input.caret() == text.len() {
+                let _ = a.box.input.replace_range(text.len() - 1, text.len(), "\n")
+                return a.keep_box()
+            }
+            if a.box.unfold() { return a.keep_box() }
+            return a.send()
+        }
+        .Up => if code == terminal.KEY_UP && plain && a.caret_row().0 == 0 { return a.recall(true) }
+        .Down => if code == terminal.KEY_DOWN && plain && a.caret_row().1 && a.box.back > 0 { return a.recall(false) }
+        _ => {}
+    }
+    let _ = a.box.input.handle_key(tui.KeyEvent { code, mods })
+    a.offer_at = .None
+    a.offer_off = false
+    if a.box.input.text().starts_with("/") { a.ask_skills() }
+    a.keep_box()
+}
+
+/// `(row of the caret, whether that is the last one)`
+fn App.caret_row(a: App) -> (u64, bool) {
+    let (text, caret) = a.box.shown()
+    let (lines, row, _) = laid_out(text, caret, a.text_width())
+    (row, row + 1 >= lines.len())
+}
+
+/// Shows an earlier message of the person, or a later one, and in the end what was typed.
+priv fn App.recall(mut a: App, up: bool) {
+    let all: Vec<(u64, str)> = [(i.ts, i.text.clone()) for i in a.reader.story.items if i.kind is .Asked && i.why is "" | "you"]
+    // Commands leave nothing in the chat, but are worth repeating too.
+    for (at, line) in a.ran { all.push((at, line.clone())) }
+    all.sort_by({ (x: (u64, str), y: (u64, str)) -> std.Ordering => x.0.cmp(y.0) })
+    let mine = [text.clone() for (_, text) in all]
+    let to = if up { a.box.back + 1 } else { a.box.back - 1 }
+    if to > mine.len() { return }
+    if a.box.back == 0 { a.box.typed = a.box.text() }
+    a.box.back = to
+    a.put_in_box(if to == 0 { a.box.typed.clone() } else { mine[mine.len() - to].clone() })
+}
+
+fn App.send(mut a: App) {
+    let text = a.box.text()
+    if a.is_overview() && text.starts_with("@") { return a.write_to(text[1..].clone()) }
+    if a.obey(text) { return }
+    text = text.trim()
+    if text.is_empty() {
+        if a.needs_login() { a.login_again() }
+        return
+    }
+    // The first message makes the agent. A second one before that would make another.
+    if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
+    if a.asks_yes() && std.text.ascii_lower_str(text) is "yes" | "yes." | "y" | "ok" && !a.has_read_question() { return }
+    a.send_wish()
+    let question = if a.is_overview() { a.question_of(a.cursor, text) } else { a.question_here() }
+    a.outbox.push(Outgoing { id: a.cursor.clone(), text, question })
+    a.box.back = 0
+    a.put_in_box("")
+    a.send_waiting()
+    if a.reader.is_open() { a.to_newest() }
+}
+
+/// The number of the open question in this chat, 0 when there is none.
+priv fn App.question_here(a: App) -> u64 { if a.reader.story.id == a.cursor && a.find(a.cursor) is .Some(k) && a.agents[k].state == "needs_you" && a.reader.story.question() is .Some(i) { a.reader.story.items[i].seq } else { 0 } }
+
+/// Whether one key can answer: the open question says what a yes does.
+fn App.asks_yes(a: App) -> bool { a.has_box() && a.find(a.cursor) is .Some(i) && a.agents[i].state == "needs_you" && a.reader.story.id == a.cursor && a.reader.story.question() is .Some(q) && a.reader.story.items[q].wants_yes }
+
+/// A question that does something at once and is longer than the screen starts at its top, not at its end.
+fn App.show_question(mut a: App) -> bool {
+    if !a.asks_yes() || !a.reader.heights.is_following_tail() { return false }
+    let i = a.reader.story.question() ?? return false
+    let seq = a.reader.story.items[i].seq
+    if a.read_from_start == seq || a.reader.heights.height(i) <= a.reader.page { return false }
+    a.question_top(seq)
+    true
+}
+
+priv fn App.question_top(mut a: App, seq: u64) {
+    a.read_from_start = seq
+    a.reader.heights.set_follow_tail(false, a.reader.page)
+    a.reader.place = .Some(Place { seq, row: 0, open: [key_of(x) for x in a.reader.story.items if x.open] })
+}
+
+/// Whether all of the open question has been on the screen. Otherwise it goes on to the next part.
+fn App.has_read_question(mut a: App) -> bool {
+    let i = a.reader.story.question() ?? return false
+    let (seq, top, tall) = (a.reader.story.items[i].seq, a.reader.heights.top(i), a.reader.heights.height(i))
+    let from = a.reader.heights.visible_range(a.reader.page, 0).offset_y
+    let began = from <= top || a.read_from_start == seq
+    if began && from + a.reader.page >= top + tall { return true }
+    let step = std.num.max<i64>(a.reader.page - 1, 1)
+    let parts = (std.num.max<i64>(tall - a.reader.page, 0) + step - 1) / step + 1
+    let part: i64 = 1
+    // So the keys that scroll move the question, not the list beside it.
+    a.start_reading()
+    if began {
+        a.reader.scroll(step)
+        part = std.num.min<i64>((from + step - top) / step + 1, parts)
+    } else { a.question_top(seq) }
+    let key = if a.is_writing() { "Enter" } else { "y" }
+    a.say(if part >= parts { "That is all of it. $key answers now" } else { "$key reads on ($part of $parts), then answers" }, false)
+    false
+}
+
+/// Yes, with one key, to a question that does something at once.
+fn App.say_yes(mut a: App) {
+    if !a.has_read_question() { return }
+    a.outbox.push(Outgoing { id: a.cursor.clone(), text: "yes", question: a.question_here() })
+    a.send_waiting()
+    a.to_newest()
+}
+
+/// Sends what waits for a connection.
+fn App.send_waiting(mut a: App) {
+    if !(a.link is .Online) { return }
+    for i in 0..a.outbox.len() {
+        if a.outbox[i].sent { continue }
+        a.outbox[i].sent = true
+        let (id, text, question) = (a.outbox[i].id.clone(), a.outbox[i].text.clone(), a.outbox[i].question)
+        a.calls.push(if id.is_empty() { Call.Create { body: std.json.encode(NewAgent { name: if a.setup.name.is_empty() { chat_name(text) } else { a.setup.name.clone() }, dir: a.dir_now(), prompt: text, own_copy: a.setup.own_copy, model: a.setup.model.clone(), effort: a.setup.effort.clone() }) } } else { Call.Prompt { id, text, question } })
+    }
+}
+
+/// `(agent, message)` of a call that carries one.
+fn message_of(call: Call) -> Option<(str, str)> {
+    match call {
+        .Prompt { id, text, .. } => .Some((id.clone(), text.clone()))
+        .Create { body } => {
+            let new = std.json.decode<NewAgent>(body) ?? return .None
+            .Some(("", new.prompt.clone()))
+        }
+        _ => .None
+    }
+}
+
+/// The daemon answered a message. One it did not take goes back into the box, before what was typed since.
+fn App.message_done(mut a: App, call: Call, taken: bool) -> bool {
+    let (id, text) = message_of(call) ?? return false
+    let at = a.outbox.len()
+    for i in 0..a.outbox.len() { if at == a.outbox.len() && a.outbox[i].sent && a.outbox[i].id == id && a.outbox[i].text == text { at = i } }
+    if at == a.outbox.len() { return false }
+    let here = a.box.of == .Some(id.clone())
+    // Before it leaves the outbox, because the draft still has it.
+    let now = if here { a.box.text() } else { a.unsent(id) }
+    let _ = try a.outbox.remove(at)
+    let next = if taken { now } else if now.is_empty() { text } else { "$text\n$now" }
+    if !here { a.set_draft(id, next) } else if taken { a.keep_box() } else { a.put_in_box(next) }
+    true
+}
+
+/// Ctrl+C stops the turn. Without one it empties the box, and closes the app only when pressed twice.
+fn App.interrupt(mut a: App) -> tui.Action {
+    if a.confirm is .Some(_) || a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_) { return a.on_key(terminal.KEY_ESCAPE, 0) }
+    if a.pressed_at > 0 && since(a.pressed_at, a.now) < AGAIN_MS { return .Quit }
+    // On the overview it is about the app: `s` stops the lit agent, and asks first.
+    let works = a.has_box() && !a.is_overview() && (if a.find(a.cursor) is .Some(i) { a.agents[i].is_busy() || a.helpers_of(a.cursor).0 > 0 } else { false })
+    if works {
+        // The person's own message that waits for the turn starts right after it.
+        a.calls.push(.Stop { id: a.cursor.clone() })
+        return .Redraw
+    }
+    if a.is_writing() && !a.box.input.is_empty() {
+        a.put_in_box("")
+        return .Redraw
+    }
+    // One that asked may still work.
+    if a.has_box() && !a.is_overview() && a.can_stop(a.cursor) { a.calls.push(.Stop { id: a.cursor.clone() }) }
+    a.pressed_at = a.now
+    a.say("Press Ctrl+C again to close. Agents keep working", false)
+    .Redraw
+}

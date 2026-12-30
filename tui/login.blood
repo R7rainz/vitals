@@ -1,0 +1,176 @@
+/// Logging in to Claude Code without a terminal: the card with the link and the line for a code. The login itself runs in the
+/// daemon. The code is in this card and in the call that sends it, and nowhere else.
+namespace vitals.tui
+
+pub struct Login {
+    /// Empty until the daemon has chosen a name for a new one.
+    pub id: str
+    pub view: vitals.daemon.LoginView
+    pub code: tui.TextInputState = tui.TextInputState.single_line()
+    /// Why the code was not taken.
+    pub problem: str = ""
+}
+
+const CODE: str = "Code, if the page shows one: "
+
+/// Something that lies over the screen and takes the keys.
+fn App.has_layer(a: App) -> bool { a.menu || a.login is .Some(_) }
+
+/// Work that stands still because every account needs a login.
+priv fn waits_for_login(x: vitals.core.Agent) -> bool { x.state == "needs_you" && x.paused && x.resumes == 0 }
+
+/// Whether the open chat waits for one, so Enter in the empty box starts it.
+fn App.needs_login(a: App) -> bool { a.find(a.cursor) is .Some(i) && waits_for_login(a.agents[i]) }
+
+/// Asks which account it is as soon as work stands still.
+fn App.look_at_accounts(mut a: App) {
+    if a.agents.any({ x => waits_for_login(x) }) && !a.known_accounts.any({ x => x.state == "login" }) && !a.calls.contains(Call.Accounts) { a.calls.push(.Accounts) }
+}
+
+/// Logs in the account that needs it first. Without a known one the list of logins opens.
+fn App.login_again(mut a: App) {
+    if a.known_accounts.find({ x => x.state == "login" && x.kind == "claude" }) is .Some(x) { a.start_login(x.id.clone()) } else { a.write_line("/login ", true) }
+}
+
+/// An empty `id` is a new login, for which the daemon picks a name.
+fn App.start_login(mut a: App, id: str) {
+    a.login = .Some(Login { id: id.clone(), view: vitals.daemon.LoginView { id: id.clone(), is_new: id.is_empty() } })
+    a.calls.push(.Login { id: id.clone() })
+}
+
+/// `/login work`: the account with that name again, or a new one.
+fn App.login_named(mut a: App, word: str) {
+    let low = std.text.ascii_lower_str(word)
+    let there = a.known_accounts.find({ x => x.id == low || std.text.ascii_lower_str(title_of(x)) == low })
+    if there is .Some(x) && x.kind != "claude" { return a.say("${title_of(x)} works with a key. /account changes it", true) }
+    a.start_login(if there is .Some(x) { x.id.clone() } else { new_id(word, []) })
+}
+
+/// The logins there are, those that need it first, and a new one.
+fn App.offer_logins(a: App, line: str, typed: str) -> Vec<Offer> {
+    let (first, rest): (Vec<Offer>, Vec<Offer>) = ([], [])
+    for x in a.known_accounts {
+        if x.kind != "claude" { continue }
+        let o = Offer { group: "Log in", text: title_of(x), about: health_of(x, 0, a.now), run: .Login { id: x.id.clone() }, fill: "$line${title_of(x)}" }
+        if x.state == "login" { first.push(o) } else { rest.push(o) }
+    }
+    first.append_move(move rest)
+    first.push(Offer { group: "Log in", text: "another", about: "one more login. Or type a name for it", run: .Login { id: "" }, fill: "${line}another" })
+    ranked(first, typed, 0)
+}
+
+/// An answer of the daemon about the open login.
+fn App.login_came(mut a: App, text: str) {
+    let .Some(l) = a.login else { return }
+    let view = std.json.decode<vitals.daemon.LoginView>(text) ?? return
+    if !l.id.is_empty() && l.id != view.id { return }
+    if view.state == "works" {
+        a.login = .None
+        a.say(clean(view.text, false), false)
+        return a.calls.push(.Accounts)
+    }
+    a.login = .Some(Login { id: view.id.clone(), view, code: l.code.clone(), problem: "" })
+}
+
+/// It went wrong before the daemon could say how the login is.
+fn App.login_refused(mut a: App, call: Call, why: str) {
+    let .Some(l) = a.login else { return }
+    a.login = .Some(if call is .LoginCode { .. } {
+        Login { problem: why.clone(), view: vitals.daemon.LoginView { state: "waiting", text: "The code was not taken", ..l.view.clone() }, ..l.clone() }
+    } else { Login { problem: "", view: vitals.daemon.LoginView { state: "failed", text: why.clone(), ..l.view.clone() }, ..l.clone() } })
+}
+
+@derive(std.Json)
+priv struct LoginNews { id: str, state: str }
+
+/// The stream says that a login changed. What it says now is only in the answer to a call.
+fn App.login_news(mut a: App, data: str) {
+    let news = std.json.decode<LoginNews>(data) ?? return
+    if a.login is .Some(l) && (l.id.is_empty() || l.id == news.id) { a.calls.push(.LoginView { id: news.id.clone() }) }
+    else if news.state == "works" { a.calls.push(.Accounts) }
+}
+
+fn App.login_key(mut a: App, code: u32, mods: u8) {
+    let .Some(open) = a.login else { return }
+    let l = open.clone()
+    if code == terminal.KEY_ESCAPE {
+        a.login = .None
+        if l.view.is_open() && !l.id.is_empty() {
+            a.calls.push(.EndLogin { id: l.id.clone() })
+            a.say("Given up. Nothing was changed", false)
+        }
+        return
+    }
+    if !l.view.is_open() {
+        if code == terminal.KEY_ENTER { a.start_login(l.id.clone()) }
+        return
+    }
+    if l.view.state != "waiting" { return }
+    if code == terminal.KEY_ENTER {
+        let typed = l.code.text().trim().clone()
+        if typed.is_empty() { return }
+        a.calls.push(.LoginCode { id: l.id.clone(), code: typed })
+        a.login = .Some(Login { id: l.id.clone(), view: vitals.daemon.LoginView { state: "checking", text: "Claude Code checks the code", ..l.view.clone() } })
+        return
+    }
+    // A code is pasted, so a single letter in the empty line can be a key.
+    if code == 'c' && mods == 0 && l.code.is_empty() { return a.to_clipboard(l.view.link) }
+    let _ = l.code.handle_key(tui.KeyEvent { code, mods })
+    a.login = .Some(l)
+}
+
+/// A code that was broken over lines on its way still is one word.
+fn App.login_paste(mut a: App, text: str) {
+    let .Some(open) = a.login else { return }
+    if open.view.state != "waiting" { return }
+    let l = open.clone()
+    let _ = l.code.paste(std.text.join(std.text.split_whitespace(text), ""))
+    a.login = .Some(l)
+}
+
+fn login_hints(l: Login) -> Vec<Hint> {
+    if !l.view.is_open() { return [hint("Enter", terminal.KEY_ENTER, "try again"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
+    let out: Vec<Hint> = []
+    if l.view.state == "waiting" { out.push(if l.code.is_empty() { hint("c", 'c', "copy the link") } else { hint("Enter", terminal.KEY_ENTER, "send the code") }) }
+    out.push(hint("Esc", terminal.KEY_ESCAPE, "give up"))
+    out
+}
+
+/// Over the lower part of the screen, with the keys in the last row as always.
+fn App.draw_login(a: App, mut v: tui.View<Msg>, t: tui.Theme, l: Login) {
+    let width = a.main_width()
+    let inner = width - a.before() - a.margin()
+    let waits = l.view.state == "waiting"
+    let head: Vec<Line> = [Line { pieces: [Piece { text: if l.id.is_empty() { "A new login" } else if l.view.is_new { "A new login: ${clean(l.id, false)}" } else { "Log in to ${clean(l.id, false)} again" }, ink: .Strong }] }]
+    wrap([Piece { text: clean(l.view.text, false), ink: if l.view.state == "failed" { .Bad } else { .Text } }], inner, 0, 0, mut head)
+    if !l.problem.is_empty() { wrap([Piece { text: clean(l.problem, false), ink: .Bad }], inner, 0, 0, mut head) }
+    // Two blank rows around it, one before the link and one after, the line for the code and the last row of the app.
+    let air: u64 = if a.is_roomy() { 2 } else { 0 }
+    let link: Vec<str> = []
+    if waits {
+        head.push(Line {})
+        head.push(Line { pieces: [Piece { text: "No page opened? Open this link in a browser:", ink: .Soft }] })
+        link = laid_out(clean(l.view.link, false), 0, inner + 1).0
+        let most = std.num.max<u64>(std.u64.saturating_sub(a.height, head.len() + air + 3), 1)
+        if link.len() > most {
+            link.truncate(most - 1)
+            link.push("… c copies all of it")
+        }
+    }
+    let rows = std.num.min<u64>(head.len() + link.len() + air + if waits { 2 } else { 0 }, a.height - 1)
+    let edge = std.text.repeat(" ", a.before())
+    v.overlay("login", anchor: .Absolute, offset_x: a.body_left().to_i16(), offset_y: (a.height - 1 - rows).to_i16(), width: wide(width), height: wide(rows), background: t.overlay, backdrop: false) { mut v =>
+        if air > 0 { a.line(mut v, t, width, false, []) }
+        for x in head {
+            let parts: Vec<Piece> = [Piece { text: edge.clone() }]
+            for p in x.pieces { parts.push(p.clone()) }
+            a.line(mut v, t, width, false, parts)
+        }
+        for x in link { a.line(mut v, t, width, false, [Piece { text: "$edge$x", ink: .Link }]) }
+        if waits {
+            a.line(mut v, t, width, false, [])
+            a.draw_line_input(mut v, t, "$edge$CODE", l.code, width - a.margin())
+        }
+        if air > 0 { a.line(mut v, t, width, false, []) }
+    }
+}

@@ -1,0 +1,219 @@
+namespace vitals.daemon
+
+/// At `NOON`, two accounts are used up: `main` until 12:10 and `work` until 12:20.
+priv fn used_up(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$home/accounts.json", std.bytes.of_str(r#"[{"id":"main","kind":"claude"},{"id":"work","kind":"claude","config_dir":"/x"}]"#))?
+    std.sys.Fs.write("$home/health.json", std.bytes.of_str(r#"[{"id":"main","down":"limit","until":43800},{"id":"work","down":"limit","until":44400}]"#))?
+}
+
+priv fn chat(id: str) -> vitals.core.Agent { vitals.core.Agent { id: id.clone(), name: id.clone(), dir: "/tmp", session: "s", session_account: "main" } }
+
+priv fn state_of(id: str) -> (str, bool, u64) needs { vitals.core.Hub } {
+    let a = vitals.core.Hub.find(id) ?? chat(id)
+    (a.state, a.paused, a.resumes)
+}
+
+test "agents without an account wait, go on when the first is free, and the person hears of it once each way" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        let (free, minute): (u64, u64) = (NOON + 600_000, 60_000)
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                for id in ["a1", "a2", "a3"] {
+                    vitals.core.Hub.add(chat(id))?
+                    send(id, "Paint $id", "you")?
+                    let _ = Queue.take()
+                    pause(id)
+                    assert state_of(id) == ("queued", true, free)
+                    // Written while its thread still ends, and after that.
+                    send(id, "Use blue", "you")?
+                    assert next_job(id) is .None && !Queue.is_busy(id)
+                    send(id, "And white", "you")?
+                    assert !Queue.is_busy(id)
+                }
+                let s = Standing { told: false }
+                vitals.core.Hub.add(vitals.core.Agent { state: "working", ..chat("b") })?
+                look_at_paused("", mut s)
+                // Nobody has to hear of it as long as others work.
+                assert !s.told
+                vitals.core.Hub.remove("b")?
+                look_at_paused("", mut s)
+                look_at_paused("", mut s)
+                assert state_of("a1") == ("queued", true, free)
+                say_stopped("a3")
+                assert state_of("a3") == ("stopped", false, 0)
+                // The computer slept, and wakes long after.
+                provide { At(free + 90 * minute) } { look_at_paused("", mut s) }
+                for id in ["a1", "a2"] {
+                    assert state_of(id) == ("queued", false, 0)
+                    assert Queue.take() is .Some(j) && j.agent == id && j.prompt.contains("Paint $id") && j.prompt.contains("Use blue") && j.prompt.contains("And white") && j.prompt.contains("no account was free")
+                    let events = vitals.core.read_events(home, id, 0, 0, 100)?
+                    assert events[events.len() - 1].text == "Goes on with main" && sort_mail(events).waiting.is_empty()
+                    // Refused at once, although its account looks fine. It does not ask again in the same moment.
+                    publish(vitals.core.Event { kind: "paused", agent: id.clone(), detail: "$free" })
+                    Queue.finish_paused(id)
+                }
+                provide { At(free + 90 * minute + 1_000) } { look_at_paused("", mut s) }
+                assert state_of("a1").1 && state_of("a2").1
+                Notices.end()
+                let told: Vec<str> = []
+                while Notices.next() is .Some(n) { told.push("${n.title}: ${n.text}") }
+                assert told == ["Work stands still: Waits for main, free again at 12:10", "Work goes on: An account is free again", "Work stands still: "]
+            }
+        }
+    }
+}
+
+test "when only a login helps the person is asked, and a fixed login is enough" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        std.sys.Fs.write("$home/health.json", std.bytes.of_str(r#"[{"id":"main","down":"login"},{"id":"work","down":"login"}]"#))?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                vitals.core.Hub.add(chat("a1"))?
+                send("a1", "Paint", "you")?
+                let _ = Queue.take()
+                pause("a1")
+                Queue.finish_paused("a1")
+                assert state_of("a1") == ("needs_you", true, 0)
+                assert (vitals.core.Hub.find("a1") ?? chat("")).doing.contains("run `vitals login main` in a terminal")
+                let s = Standing { told: true }
+                look_at_paused("", mut s)
+                send("a1", "I did it", "you")?
+                // Still a question, because words do not log anyone in.
+                assert state_of("a1") == ("needs_you", true, 0) && !Queue.is_busy("a1")
+                vitals.accounts.try_logins_again(home)?
+                look_at_paused("", mut s)
+                assert Queue.take() is .Some(j) && j.prompt.contains("Paint") && j.prompt.contains("I did it")
+                assert state_of("a1") == ("queued", false, 0)
+            }
+        }
+    }
+}
+
+test "the planner wakes for the time an account is free, and sleeps when nobody waits" {
+    provide { std.sys.Host } {
+        provide { At(NOON) } {
+            provide { Schedule.Live("/none", []) } {
+                Schedule.look_at(NOON)
+                assert Schedule.sleep()
+                Schedule.look_at(0)
+                Schedule.look()
+                assert Schedule.sleep()
+                Schedule.close()
+                assert !Schedule.sleep()
+            }
+        }
+    }
+    assert sooner(0, 5) == 5 && sooner(5, 0) == 5 && sooner(7, 5) == 5 && sooner(0, 0) == 0
+}
+
+test "whoever is stopped neither waits again nor goes on, also when that was decided just before" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                vitals.core.Hub.add(chat("a1"))?
+                send("a1", "Paint", "you")?
+                let _ = Queue.take()
+                pause("a1")
+                Queue.finish_paused("a1")
+                // What the planner has in hand when the person presses Stop.
+                let seen = vitals.core.Hub.find("a1") ?? chat("")
+                assert seen.paused
+                stop_agent(seen, "")
+                pause("a1")
+                publish(vitals.core.Event { kind: "paused", agent: "a1", detail: "1" })
+                publish(vitals.core.Event { kind: "need", agent: "a1", text: "Log in", why: vitals.core.NO_ACCOUNT })
+                assert (try let_go_on(seen, "", "Goes on with main", .Some(vitals.accounts.Account { id: "main", kind: "claude" }))).is_err()
+                assert state_of("a1") == ("stopped", false, 0) && !Queue.is_busy("a1")
+                let events = vitals.core.read_events(home, "a1", 0, 0, 100)?
+                assert events[events.len() - 1].kind == "stopped"
+                // The other way round: it had just gone on. Then its new turn ends before it begins.
+                send("a1", "Paint again", "you")?
+                let _ = Queue.take()
+                pause("a1")
+                Queue.finish_paused("a1")
+                let again = vitals.core.Hub.find("a1") ?? chat("")
+                let_go_on(again, "", "Goes on with main", .Some(vitals.accounts.Account { id: "main", kind: "claude" }))?
+                stop_agent(again, "")
+                assert state_of("a1") == ("stopped", false, 0) && vitals.core.Hub.take_stop("a1")
+            }
+        }
+    }
+}
+
+test "Stop holds for forty waiting agents while the planner lets them go on" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}), std.tasks.PoolTasks } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                for n in 0..40 {
+                    vitals.core.Hub.add(chat("a$n"))?
+                    send("a$n", "Paint", "you")?
+                    let _ = Queue.take()
+                    pause("a$n")
+                    Queue.finish_paused("a$n")
+                }
+                // An account is free, and the person stops them from the other end of the list.
+                provide { At(NOON + 3_600_000) } {
+                    scope {
+                        let planner = fork {
+                            let s = Standing { told: false }
+                            for _ in 0..3 { look_at_paused("", mut s) }
+                        }
+                        for n in 0..40 { if vitals.core.Hub.find("a${39 - n}") is .Some(a) { stop_agent(a, "") } }
+                        planner.join_ok()
+                    }
+                }
+                for n in 0..40 {
+                    assert state_of("a$n") == ("stopped", false, 0)
+                    // One that had just gone on ends before its turn begins.
+                    assert !Queue.is_busy("a$n") || vitals.core.Hub.take_stop("a$n")
+                }
+            }
+        }
+    }
+}
+
+test "Stop holds when it is pressed just as the last turn begins to wait" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                vitals.core.Hub.add(chat("a1"))?
+                send("a1", "Paint", "you")?
+                let _ = Queue.take()
+                // As the person saw it: still working.
+                tell("a1", "status", "Thinking")
+                let seen = vitals.core.Hub.find("a1") ?? chat("")
+                pause("a1")
+                stop_agent(seen, "")
+                Queue.finish_paused("a1")
+                let waits = vitals.core.Hub.find("a1") ?? chat("")
+                if waits.paused { assert (try let_go_on(waits, "", "Goes on with main", .Some(vitals.accounts.Account { id: "main", kind: "claude" }))).is_err() }
+                let s = Standing { told: false }
+                provide { At(NOON + 3_600_000) } { look_at_paused("", mut s) }
+                assert state_of("a1") == ("stopped", false, 0) && !Queue.is_busy("a1")
+                // A new prompt is newer than that Stop.
+                send("a1", "Paint again", "you")?
+                assert state_of("a1").0 == "queued" && Queue.is_busy("a1") && !vitals.core.Hub.take_stop("a1")
+            }
+        }
+    }
+}

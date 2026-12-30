@@ -5,7 +5,8 @@ Working on a lane? Also read [docs/PLAN.md](docs/PLAN.md) and [docs/CONTRACTS.md
 
 ## Goal
 
-A person running many agents can always see what each one is doing and why, on little memory.
+Vitals is a harness people talk to, like Claude Code or jcode: chat with an agent, let it lead others, let prompts run by
+themselves, on little memory. Show the agent's own words and its real commands, diffs and output. Never retell them.
 When a choice is unclear, pick what serves that.
 
 ## Loop
@@ -42,3 +43,5 @@ what happened, why, what to do instead. One entry, three lines at most.
 ## Commits
 
 Small, in the imperative, each one passing `blood check` and `blood test`. Never commit secrets.
+`main` only takes pull requests: work on a branch. The repository is public, so keep personal names, machine paths and
+session ids out of files and commit messages.

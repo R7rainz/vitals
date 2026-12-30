@@ -1,0 +1,119 @@
+/// Tools that let an agent plan: automations for the person, and reminders that wake its own chat. The daemon decides what is
+/// allowed. Descriptions go along with every request, so they are as short as they can be.
+namespace vitals.tools
+
+const WHEN: str = "every 30m, every 2h, daily 09:00, weekdays 09:00, mon,thu 18:30, or once: in 20m, at 18:30"
+
+@derive(std.Json)
+struct Plan {
+    id: str = ""
+    name: Option<str> = .None
+    when: Option<str> = .None
+    prompt: Option<str> = .None
+    only_if: Option<str> = .None
+    same_chat: Option<bool> = .None
+    enabled: Option<bool> = .None
+}
+
+@derive(std.Json)
+struct Remind { when: str, text: str }
+
+@derive(std.Json)
+struct Which { id: str }
+
+pub fn automation_tools() -> Vec<Tool> {
+    [
+        Tool {
+            name: "remind_me"
+            about: "Wake this chat once, later, with a note to yourself. Use it instead of waiting or polling for anything slow, then end your turn."
+            schema: r#"{"type":"object","properties":{"when":{"type":"string","description":"in 20m, or at 18:30"},"text":{"type":"string","description":"Only the reminder itself. The person reads it too, and this chat still knows the rest"}},"required":["when","text"]}"#
+        }
+        Tool {
+            name: "save_automation"
+            about: "Make a prompt run by itself, or change one by its id. Only when the person's own message asks for it."
+            schema: "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"when\":{\"type\":\"string\",\"description\":\"$WHEN\"},\"prompt\":{\"type\":\"string\",\"description\":\"The whole task in 5 plain lines at most: the person reads it before a yes. A run does not see this chat\"},\"only_if\":{\"type\":\"string\",\"description\":\"Shell command that runs first, without AI. Exit 0 starts the run with its output, anything else skips it. Give one whenever a command can tell that there is nothing to do\"},\"same_chat\":{\"type\":\"boolean\",\"description\":\"Go on in this chat instead of a fresh one each time\"},\"enabled\":{\"type\":\"boolean\"}}}"
+        }
+        Tool {
+            name: "list_automations"
+            about: "List all automations and reminders."
+            schema: r#"{"type":"object","properties":{}}"#
+        }
+        Tool {
+            name: "delete_automation"
+            about: "Delete an automation, when the person asks, or your own reminder."
+            schema: r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#
+        }
+    ]
+}
+
+pub fn run_automations(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } {
+    try {
+        .Some(ToolOutput.good(match name {
+            "remind_me" => remind_me(input, caller)?
+            "save_automation" => save_plan(input, caller)?
+            "list_automations" => list_plans(caller)?
+            "delete_automation" => delete_plan(input, caller)?
+            _ => return .None
+        }))
+    } catch { DaemonError { message, .. } => .Some(ToolOutput.bad(message)) }
+}
+
+priv fn remind_me(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } fails { DaemonError } {
+    let want = std.json.decode<Remind>(input) ?? fail DaemonError { message: "remind_me needs when and text" }
+    // Anything else would be an automation, which has other rules.
+    if !(vitals.automations.read_when(want.when) ?? vitals.automations.When.Every(1)).is_once() { fail DaemonError { message: "A reminder comes once: write when as \"in 20m\" or \"at 18:30\"" } }
+    let made = save_wish(caller, vitals.automations.Ask {
+        name: .Some("Reminder"), when: .Some(want.when), prompt: .Some(want.text), agent: .Some(caller.agent.clone()), by: caller.agent.clone(),
+    })?
+    "Set for ${vitals.core.time_text(made.next, vitals.core.now_ms())}"
+}
+
+priv fn save_plan(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
+    let want = std.json.decode<Plan>(input) ?? fail DaemonError { message: "save_automation needs name, when and prompt, or the id of one to change" }
+    let .Some(me) = team_of(caller)?.find({ a => a.id == caller.agent }) else { fail DaemonError { message: "Vitals does not know this chat" } }
+    let ask = vitals.automations.Ask {
+        id: want.id.clone(), name: want.name, when: want.when, prompt: want.prompt, only_if: want.only_if, enabled: want.enabled, by: me.id.clone(),
+        agent: if want.same_chat is .Some(same) { .Some(if same { me.id.clone() } else { "" }) } else { .None },
+    }
+    if want.id.is_empty() || ask.agent == .Some("") { ask.dir = .Some(me.dir.clone()) }
+    if want.id.is_empty() {
+        ask.model = .Some(me.model.clone())
+        ask.effort = .Some(me.effort.clone())
+    }
+    let text = post(caller, "/api/automations", std.json.encode(ask))?
+    if was_asked(text) { return ASKED.clone() }
+    let made = std.json.decode<vitals.automations.Automation>(text) ?? fail DaemonError { message: "Vitals sent an answer this version cannot read" }
+    if made.enabled { "Saved \"${made.name}\"" } else { "\"${made.name}\" is switched off" }
+}
+
+/// What the daemon says when a wish waits for the person.
+@derive(std.Json)
+struct Waits { question: u64 }
+
+pub const ASKED: str = "The person was asked to say yes to this. Nothing has changed yet. End your turn now."
+
+pub fn was_asked(answer: str) -> bool { (try std.json.decode<Waits>(answer)).is_ok() }
+
+priv fn save_wish(caller: Caller, ask: vitals.automations.Ask) -> vitals.automations.Automation needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
+    let text = post(caller, "/api/automations", std.json.encode(ask))?
+    std.json.decode<vitals.automations.Automation>(text) ?? fail DaemonError { message: "Vitals sent an answer this version cannot read" }
+}
+
+priv fn list_plans(caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } fails { DaemonError } {
+    let all = std.json.decode<Vec<vitals.automations.Automation>>(get(caller, "/api/automations")?) ?? fail DaemonError { message: "Vitals sent an answer this version cannot read" }
+    if all.is_empty() { return "There are none" }
+    let lines: Vec<str> = []
+    for a in all {
+        let state = if a.going { "running" } else if a.enabled { "next ${vitals.core.clock_text(a.next)}" } else { "off" }
+        let note = if a.note.is_empty() { "" } else { ". ${a.note}" }
+        lines.push("${a.id} ${a.name}${if a.is_reminder() { " of ${a.agent}" } else { "" }}: ${a.when}, $state$note")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn delete_plan(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
+    let want = std.json.decode<Which>(input) ?? fail DaemonError { message: "delete_automation needs an id" }
+    // It becomes part of an address.
+    if !vitals.core.is_safe_id(want.id) { fail DaemonError { message: "There is no such automation" } }
+    if was_asked(delete(caller, "/api/automations/${want.id}?by=${caller.agent}")?) { ASKED.clone() } else { "Deleted" }
+}

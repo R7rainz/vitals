@@ -1,0 +1,94 @@
+/// What a person can do with the changes an agent made: take them back, have them reviewed, and say which command
+/// proves that work in the project is done. That command runs on their computer, so they see all of it before a yes.
+namespace vitals.tui
+
+/// Longer commands would not fit on a small screen together with the question.
+const LONGEST: u64 = 400
+
+/// Rows a question needs besides what there is to read: title, blanks, the choice and the air around it.
+pub const QUESTION: u64 = 6
+
+/// `project` is the folder the check belongs to, when the daemon names it.
+@derive(std.Json)
+struct Check { command: str = "", suggestion: str = "", project: str = "" }
+
+/// Asks before taking back the picked change, or the newest one.
+pub fn App.undo(mut a: App) {
+    if a.cursor.is_empty() { return }
+    if a.reader.story.id != a.cursor || !a.reader.story.loaded {
+        a.start_reading()
+        return a.say("Press ${key_name(a.look.keys.undo)} again to undo its last change", false)
+    }
+    let at = a.reader.change() ?? return a.say("There are no changed files to undo here", false)
+    a.pane = .Story
+    a.reader.picked = .Some(at)
+    let i = a.reader.story.items[at]
+    a.confirm = .Some(.Undo { id: a.cursor.clone(), seq: i.seq, what: i.text.clone(), why: "" })
+}
+
+pub fn App.review(mut a: App) {
+    let i = a.find(a.cursor) ?? return
+    if a.agents[i].is_busy() { return a.say("${a.name_of(a.cursor)} is still working. Review it when it is done", false) }
+    a.confirm = .Some(.Review { id: a.cursor.clone() })
+}
+
+/// The check of agent `id`'s project has come. Opens its form, unless the person went on to something else.
+pub fn App.check_came(mut a: App, id: str, answer: str) {
+    let c = std.json.decode<Check>(answer) ?? return a.say("The check of this project cannot be read", true)
+    let i = a.find(id) ?? return
+    if a.cursor != id || a.is_asking() && !(a.is_writing() && a.box.input.is_empty()) { return }
+    let project = short_dir(if c.project.is_empty() { a.agents[i].dir } else { c.project }, a.user_home)
+    let hint = if !c.command.is_empty() { "Empty means no check" } else if !c.suggestion.is_empty() { "Suggested, because of the project's files" } else { "Such as: npm test" }
+    let command = clean(if c.command.is_empty() { c.suggestion } else { c.command }, false)
+    a.form = .Some(Form {
+        goal: .Check { id: id.clone(), project: project.clone() }, title: "Command that proves the work in $project", submit: "save",
+        fields: [text_field("command", "Command", hint, 3, command)],
+    })
+}
+
+/// Whether keys go to a form, a search or a question right now.
+pub fn App.is_asking(a: App) -> bool { a.form is .Some(_) || a.picker is .Some(_) || a.typing is .Some(_) || a.confirm is .Some(_) || a.is_writing() }
+
+/// Asks for a yes with the whole command in sight.
+pub fn App.confirm_check(mut a: App, f: Form) {
+    let .Check { id, project } = f.goal else { return }
+    // What is shown is exactly what is saved.
+    let command = clean(f.value("command"), false)
+    if command.len() > LONGEST {
+        a.form = .Some(Form { problem: "Put a command this long into a script of the project", ..f.clone() })
+        return
+    }
+    a.confirm = .Some(.Check { id: id.clone(), project: project.clone(), command })
+}
+
+/// Whether the window is too small for all of the command that a yes would save or run. Then a yes does not count.
+pub fn App.hides_command(a: App) -> bool {
+    if !(a.confirm is .Some(.Check { .. } | .Tmux { .. })) { return false }
+    if a.long_question(std.num.min<u64>(a.width, 80) - 4) is .Some(q) { q.1.len() + QUESTION > a.height - 1 } else { false }
+}
+
+/// The question on the screen as a title, what there is to read, and what a yes does. Short ones need only the bottom line.
+pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
+    let lines: Vec<Line> = []
+    match a.confirm {
+        .Some(.Undo { id, why, .. }) if !why.is_empty() => {
+            plain(why, .Text, width, 0, mut lines)
+            let room = std.num.max<u64>(std.u64.saturating_sub(a.height, QUESTION + 2), 3)
+            if lines.len() > room {
+                let more = lines.len() - room + 1
+                lines.truncate(room - 1)
+                lines.push(Line { pieces: [Piece { text: "and $more more. Enter on the change in the timeline shows all", ink: .Soft }] })
+            }
+            .Some(("Undo the changes of ${a.name_of(id)}?", lines, "undo anyway"))
+        }
+        .Some(.Check { command, project, .. }) if !command.is_empty() => {
+            wrap([Piece { text: "It runs on this computer after every turn that changed files in" }], width, 0, 0, mut lines)
+            wrap([Piece { text: project.clone(), ink: .Strong }], width, 2, 2, mut lines)
+            lines.push(Line {})
+            wrap([Piece { text: command.clone(), ink: .Mark }], width, 2, 2, mut lines)
+            .Some(("Save this command?", lines, "save it"))
+        }
+        .Some(.Tmux { install }) => .Some(tmux_question(install, width))
+        _ => .None
+    }
+}

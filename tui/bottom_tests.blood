@@ -1,0 +1,56 @@
+namespace vitals.tui
+
+fn at_work(width: u64, height: u64, state: str) -> App {
+    let app = App { user_home: "/Users/me", here: "/Users/me/shop", pane: .Story, writing: true, fresh: true }
+    app.fit(width, height, 10_000)
+    let _ = app.on_msg(online([vitals.core.Agent { dir: "/Users/me/shop", branch: "main", ran_on: "claude-opus-5-6", effort: "high", ..some_agent("a", state) }]))
+    app.go("a")
+    app.writing = true
+    app.fit(width, height, 10_000)
+    app
+}
+
+priv fn last_row(mut app: App, width: u64, height: u64) -> str { picture_of(mut app, width.to_u16(), height.to_u16()).lines()[height - 1].trim_end().clone() }
+
+test "the last row has the model, the effort and the place, and at the right the keys that matter" {
+    let app = at_work(120, 40, "idle")
+    let row = last_row(mut app, 120, 40)
+    assert row.starts_with("          opus 5.6   high   shop  main   ") && row.ends_with("/ commands    Ctrl+G agents    Ctrl+O work") && row.str_width() == 118
+    // While it works, the key that stops it.
+    let busy = at_work(120, 40, "working")
+    assert last_row(mut busy, 120, 40).ends_with("/ commands    Ctrl+C stop    Ctrl+O work")
+    // Where letters do not go into the box, a word says so.
+    app.writing = false
+    assert last_row(mut app, 120, 40).starts_with("  keys    opus 5.6   high ") && last_row(mut app, 120, 40).ends_with("Space all keys")
+    // Without the keys the facts stay.
+    app.settings.hints = false
+    assert last_row(mut app, 120, 40) == "  keys    opus 5.6   high   shop  main"
+}
+
+test "a narrow row drops keys first and cuts the branch, and is never wider than the window" {
+    for writing in [true, false] {
+        for width in 40u64..130 {
+            let app = at_work(width, 24, "idle")
+            app.writing = writing
+            app.agents[0].branch = "a-branch-with-a-long-name"
+            let row = last_row(mut app, width, 24)
+            assert row.str_width() <= width && (!writing || row.contains("opus 5.6") && row.contains("high"))
+            if width >= 42 { assert row.contains(if writing { "/ commands" } else { "Space all keys" }) }
+            if width >= 80 { assert row.contains("shop") }
+        }
+    }
+}
+
+test "the message line is a band as high as its text, and what waits stands over it" {
+    let app = at_work(120, 40, "working")
+    let rows = picture_of(mut app, 120, 40).lines()
+    assert rows[37].starts_with("  ›       What next?") && rows[36].trim().is_empty() && rows[38].trim().is_empty()
+    assert app.box_height() == 3
+    app.box.input.set_text("one\ntwo")
+    app.fit(120, 40, 10_000)
+    rows = picture_of(mut app, 120, 40).lines()
+    assert app.box_height() == 4 && rows[36].starts_with("  ›       one") && rows[37].starts_with("          two")
+    app.outbox.push(Outgoing { id: "a", text: "Later" })
+    app.fit(120, 40, 10_000)
+    assert app.box_height() == 5 && picture_of(mut app, 120, 40).lines()[35].contains("sending: Later")
+}

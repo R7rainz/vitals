@@ -1,0 +1,104 @@
+# How Vitals looks
+
+Vitals is a monitor for agents. Work is drawn as a pulse, time runs down the left, and the text has the whole window.
+Read this before you change anything in `tui/`. Colours and signs are in `tui/look.blood`, nowhere else.
+
+## Rules
+
+1. **Speed first.** Everything is text cells, worked out from what is in memory. No timer of its own, no animation, no reading of a
+   history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in.
+2. **The whole width.** Text starts at column 10 and ends 2 before the edge. Under 72 columns, and with chats side by side, the
+   time column goes away.
+3. **Three places in a row.** Left: the time, or the sign of a state. Middle: words. Right edge: numbers.
+4. **What the agent says is the brightest text.** What it did is one row, closed. Nobody has to read a command to follow a chat.
+5. **No borders, no boxes, no yellow.** The ground is black. A ground of its own means something: a band across the window is one row
+   high, blue for the person's words, pink for what waits for them, dark for where they write. Code, changed lines and table rows end
+   where they belong to.
+6. **Colour means a kind, never decoration.** Blue: looked at. Green: changed, alive, proved. Violet: ran, and the model. Cyan: other
+   agents, code in a text. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
+7. **Tags.** One word in capitals on a dim ground of its colour, seven letters wide, says what a step was: `READ`, `CHANGED`, `RAN`,
+   `RUNS`, `FOUND`, `THOUGHT`, `FAILED`. A tag on the full colour is a result: `PROVED` green, `FAILED` red, `ASKS YOU` pink.
+8. **Numbers** stand under a tiny label: the label soft and in capitals, the number bright and bold, its unit soft.
+9. **Plain words.** What a command is for comes before the command.
+
+## A chat
+
+```
+  Name of the chat        ▁▁▁▂▃▂▇▂▂▅▂▃▂▂▇▂▂▂▃▂▅▂▂▇▂▃▅█       5H LIMIT   WEEK   TODAY    TOKENS   MAC
+                                                             64%        45%    4.20 $   38.6k    62%
+
+ 12:03   What the person said, on a blue band
+
+ 12:03   ▂▃▂▄▂▇▅▂█   2 read   1 changed   4 ran                                                    38s
+
+         What the agent says.
+
+          PROVED   npm test    price.py  +1 −1                              u undo    R second opinion
+
+ ›       What next?                                                                   (on a dark band)
+
+          opus 5.6   xhigh   shop  main                     / commands    Ctrl+G agents   Ctrl+O work
+```
+
+- **The monitor** is the first two rows: the name, the pulse of the whole chat two rows high, and the numbers. In a window under 30
+  rows it is one row, without the pulse and the labels.
+- **The pulse** is one bar for each step, the newest at the right, on a flat line. Its colour is the kind of step, its height how
+  long it took (`vitals.core.height_of`). A failed step is red. `Agent.beats` has the newest 60 of every agent.
+- **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
+- **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
+- **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
+- **A helper** has one row in the chat of its lead, right above the message line so it never scrolls away: sign, name, pulse, what it
+  does now, how long. It stays until the lead's turn is over. A click or `/helpers` opens its chat. Five rows at most.
+
+## Your agents
+
+Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, without opening a chat.
+
+```
+  Your agents                                                5H LIMIT   WEEK   TODAY    TOKENS   MAC
+  4 work   1 asks you   2 done                               64%        45%    4.20 $   38.6k    62%
+
+ ?  Page and styles                                ▇▂▅▂▃▂▂▅▂▃▂▂▇▇    shop                    ASKS YOU     (on a pink band)
+    Which colour for the button, green or blue?
+
+ ●  Card payment                       ▂▃▅▂▇▅▇▂▅▅▂▂▇▅▇▃█▇▅▂▂▅▃▇▅▂    shop                      4m 12s
+    Runs the card tests
+
+ ›  Page and styles  Your answer. Enter alone opens the chat                                  (on a dark band)
+
+    Enter open   ↑↓ choose   @ write to   Esc stop, undo, delete
+```
+
+- Two rows for each: sign, name, pulse, folder, how long, and what it does now. Helpers stand under their lead, two columns in.
+- **Order:** who asks, who failed, who works, who waits, then the rest by time. Whoever needs the person is always on top.
+- **The message line** writes to the lit agent, and its name stands before the text. The arrows light another one. `@name` picks one, or
+  sends the whole line to it. Above the first agent nothing is lit, and a message starts a new chat. Every agent keeps its own draft.
+- **Numbers** stand before the first nine rows, here and in the list. Ctrl or Alt with one goes there from every screen.
+- **Esc** gives the letters back to the keys: stop, undo, review, delete, for the lit agent.
+- **A bare yes** to something Vitals would do at once opens the chat first, because only the first words of the question are in sight.
+- More than fit: first without the blank rows, then one row each.
+- It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
+
+## Widgets
+
+The numbers at the top are widgets. The person chooses which: with `/widgets` (Enter switches one on or off, the top row shows it at
+once), by asking an agent, or in `vitals.lua`, where the order is theirs too:
+
+```lua
+vitals.widgets = "asks working failed queued limits spend tokens computer"
+```
+
+| Name | Shows |
+|---|---|
+| `asks`, `working`, `failed`, `cut_off`, `queued`, `agents` | how many agents are in which state, and how many there are |
+| `limits` | how much of each limit is used, of the account this chat works with: `5H LIMIT` over `64%`, and `UNTIL 15:30` as the label from 80% on |
+| `spend` | today's cost over all agents. With a subscription nothing is charged for it, so the label is `TODAY, WORTH`, and `TODAY` with an API key |
+| `tokens` | what this chat has used |
+| `computer`, `vitals`, `load` | the processor of the whole computer, the memory of Vitals itself, and that of the agents with all they started |
+
+- A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown.
+- Where the row is too narrow, the last ones in the list go first. The list is the order of importance.
+- Each has two forms: a label over a number, and a few words for a low window. `/usage` has all the numbers.
+- A number is red from 90% on, limits from 80%.
+- What a widget needs is asked for only while it is on, at most every 15 s, and only when something is drawn anyway. There is no timer.
+- The names and what they show are in `config/catalog.blood`. An unknown one is refused with the list of those there are.

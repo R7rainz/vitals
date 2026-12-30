@@ -1,0 +1,164 @@
+/// The finder: a list that gets shorter while the person types. It knows nothing about agents. What the choices
+/// are and what taking one does is in finder.blood.
+namespace vitals.tui
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Seek {
+    Agents
+    /// Folders for the form that is open below.
+    Folders
+    /// Words in every history. The daemon does the searching.
+    Histories
+    /// What the person said in the open chat, which follows the choice.
+    Messages
+}
+
+pub struct Choice {
+    /// What makes it the same choice when the list is made again.
+    pub key: str
+    pub text: str
+    pub sign: str = " "
+    pub ink: Ink = .Soft
+    /// Shown at the right end, and not searched.
+    pub side: str = ""
+    /// From this byte on the text only explains, and is quiet.
+    pub quiet: u64 = 0
+    /// The event a hit in a history is about.
+    pub seq: u64 = 0
+}
+
+pub struct Picker {
+    pub seek: Seek
+    pub title: str
+    pub input: tui.TextInputState
+    pub all: Vec<Choice>
+    /// Places in `all` that fit what was typed, best first.
+    pub shown: Vec<u64> = []
+    pub at: u64 = 0
+}
+
+pub fn Picker.open(seek: Seek, title: str, move all: Vec<Choice>) -> Picker {
+    let p = Picker { seek, title: title.clone(), input: tui.TextInputState.single_line(), all }
+    p.filter()
+    p
+}
+
+/// Keeps what fits the typed words. With nothing typed everything stays in the order it came.
+pub fn Picker.filter(mut p: Picker) {
+    let query = p.input.text()
+    if query.trim().is_empty() || p.seek is .Histories {
+        p.shown = [i for i in 0..p.all.len()]
+    } else {
+        let lines = [c.text.clone() for c in p.all]
+        let m = fuzzy.Matcher.new(.Smart)
+        p.shown = [r.index for r in m.rank_lines(query, lines.view_of(), 0, .Fuzzy)]
+    }
+    p.at = std.num.min<u64>(p.at, std.u64.saturating_sub(p.shown.len(), 1))
+}
+
+/// Takes new contents. Choices keep their places and the highlighted one stays highlighted, so nothing moves under
+/// the person's hand. New ones go to the end. When the highlighted one is gone, its neighbour takes over.
+pub fn Picker.renew(mut p: Picker, fresh: Vec<Choice>) {
+    let held = p.held()
+    let place: Map<str, u64> = Map.new()
+    for i in 0..fresh.len() { place.insert(fresh[i].key.clone(), i) }
+    let next: Vec<Choice> = []
+    for old in p.all {
+        if place.remove(old.key) is .Some(i) { next.push(fresh[i].clone()) }
+    }
+    for c in fresh { if place.contains(c.key) { next.push(c.clone()) } }
+    p.all = next
+    p.filter()
+    if held is .Some(h) {
+        for i in 0..p.shown.len() { if p.all[p.shown[i]].key == h.key { p.at = i } }
+    }
+}
+
+/// The highlighted choice.
+pub fn Picker.held(p: Picker) -> Option<Choice> {
+    if p.at < p.shown.len() { .Some(p.all[p.shown[p.at]].clone()) } else { .None }
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum PickAct { Stay, Typed, Take, Close }
+
+/// Arrows, Ctrl+N and Ctrl+P move, Enter takes, Esc closes. Everything else is typing.
+pub fn Picker.on_key(mut p: Picker, code: u32, mods: u8, page: u64) -> PickAct {
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    let last = std.u64.saturating_sub(p.shown.len(), 1)
+    if code == terminal.KEY_ESCAPE { return .Close }
+    if code == terminal.KEY_ENTER { return if p.held() is .Some(_) { .Take } else { .Stay } }
+    let to: Option<u64> = if code == terminal.KEY_DOWN || (ctrl && code == 'n') { .Some(p.at + 1) }
+        else if code == terminal.KEY_UP || (ctrl && code == 'p') { .Some(std.u64.saturating_sub(p.at, 1)) }
+        else if code == terminal.KEY_PAGE_DOWN { .Some(p.at + page) }
+        else if code == terminal.KEY_PAGE_UP { .Some(std.u64.saturating_sub(p.at, page)) }
+        else { .None }
+    if to is .Some(at) {
+        p.at = std.num.min<u64>(at, last)
+        return .Stay
+    }
+    if !(p.input.handle_key(tui.KeyEvent { code, mods }) is .Changed) { return .Stay }
+    p.typed()
+    .Typed
+}
+
+/// After the typed words changed the best hit is highlighted.
+pub fn Picker.typed(mut p: Picker) {
+    p.at = 0
+    p.filter()
+}
+
+/// Byte places in `text` that `query` matched, in order.
+pub fn matched(query: str, text: str) -> Vec<u64> {
+    let m = fuzzy.Matcher.new(.Smart)
+    let out: Vec<u64> = []
+    for term in fuzzy.parse_terms(query, .Fuzzy) {
+        if term.negate { continue }
+        if m.match_indices(term.text, text) is .Some(hit) { out.append_move(hit.positions.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// `text` with the characters at `places` lit up.
+pub fn lit_up(text: str, places: Vec<u64>, ink: Ink) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let next: u64 = 0
+    let (start, was_hit): (u64, bool) = (0, false)
+    for i in 0..text.len() {
+        while next < places.len() && places[next] < i { next += 1 }
+        let hit = next < places.len() && places[next] == i
+        if hit == was_hit || !text.is_char_boundary(i) { continue }
+        if i > start { out.push(Piece { text: text[start..i].clone(), ink: if was_hit { .Hit } else { ink } }) }
+        start = i
+        was_hit = hit
+    }
+    if start < text.len() { out.push(Piece { text: text[start..].clone(), ink: if was_hit { .Hit } else { ink } }) }
+    out
+}
+
+/// `query` lit up wherever it stands in `pieces`. Used for the search in a timeline, which looks for the exact words.
+pub fn light(pieces: Vec<Piece>, query: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for p in pieces {
+        let places: Vec<u64> = []
+        for at in places_of(p.text, query) { for i in at..at + query.len() { places.push(i) } }
+        if places.is_empty() { out.push(p.clone()) } else { out.append_move(lit_up(p.text, places, p.ink)) }
+    }
+    out
+}
+
+/// Where `query` starts in `text`. Capitals only matter when the query has some.
+pub fn places_of(text: str, query: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if query.is_empty() { return out }
+    let low = text.lower()
+    // Some letters change their length in lower case, and places in one would be wrong in the other.
+    let hay: view str = if query.lower() == query && low.len() == text.len() { low } else { text }
+    let at: u64 = 0
+    loop {
+        let i = hay.find_from(query, at) ?? return out
+        out.push(i)
+        at = i + query.len()
+    }
+}

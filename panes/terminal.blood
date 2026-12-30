@@ -1,0 +1,61 @@
+/// Which terminal the app runs in, and the words that open a command beside it there. Pure: it reads and runs nothing, so each
+/// terminal is tested without having it. open.blood runs the words.
+namespace vitals.panes
+
+/// `Unknown` has no panes, or none that a program can open safely. iTerm2 and Ghostty only take one line for a shell.
+@derive(Copy, std.Eq, std.Show)
+pub enum Terminal { Unknown, Rex, Tmux, Wezterm, Kitty, Zellij }
+
+/// Where a program runs. `at` is the name its terminal has for that pane.
+@derive(std.Eq, std.Show)
+pub struct Place { pub terminal: Terminal = .Unknown, pub at: str = "" }
+
+pub fn Place.has_panes(p: Place) -> bool { !(p.terminal is .Unknown) }
+
+/// The same for every program in this pane, and for no other pane.
+pub fn Place.key(p: Place) -> str { "${p.terminal} ${p.at}" }
+
+/// Finds the place in the environment. A terminal hands its marks down to one that is started from it, so a mark counts only
+/// when nothing says that another terminal came after it. tmux and Zellij run inside the others and win over them.
+pub fn place_in(vars: Map<str, str>) -> Place {
+    let program = std.text.ascii_lower_str(var(vars, "TERM_PROGRAM"))
+    let term = var(vars, "TERM")
+    // Zellij inside tmux and tmux inside Zellij look the same. tmux opens the pane in sight in both.
+    if !var(vars, "TMUX").is_empty() && (program == "tmux" || term.starts_with("tmux") || term.starts_with("screen")) { return place(.Tmux, var(vars, "TMUX_PANE")) }
+    if !var(vars, "ZELLIJ").is_empty() { return place(.Zellij, var(vars, "ZELLIJ_PANE_ID")) }
+    // Kitty says so in TERM only. Without a socket to talk to, it cannot be asked for a pane.
+    if term == "xterm-kitty" { return if var(vars, "KITTY_LISTEN_ON").is_empty() { Place {} } else { place(.Kitty, var(vars, "KITTY_WINDOW_ID")) } }
+    let rex = var(vars, "REX_BLOCK")
+    if program is "rex" | "" && !rex.is_empty() { return place(.Rex, rex) }
+    if program is "wezterm" | "" { return place(.Wezterm, var(vars, "WEZTERM_PANE")) }
+    Place {}
+}
+
+priv fn var(vars: Map<str, str>, name: str) -> str { vars.get_cloned(name) ?? "" }
+
+priv fn place(terminal: Terminal, at: str) -> Place { if at.is_empty() { Place {} } else { Place { terminal, at: at.clone() } } }
+
+/// The words that run `command` in a new pane, in the folder `dir`. `beside` are the panes this app has open already: the first
+/// two stand beside it as columns, further ones go below those. Every word reaches the program as it is, no shell reads it.
+pub fn words_for(p: Place, beside: Vec<str>, dir: str, command: Vec<str>) -> Vec<str> {
+    let n = beside.len()
+    let next_to = if n == 0 { p.at.clone() } else { beside[n % 2 % n].clone() }
+    let below = n > 1
+    // Three columns of about the same width, once the second helper is there.
+    let share = if n == 0 { "60" } else { "50" }
+    let out: Vec<str> = match p.terminal {
+        .Unknown => return []
+        .Rex => ["rex", "split", "-b", next_to, "--split=${if below { "below" } else { "right" }}", "--ratio=$share", "--focus=false", "--shell=none", "-c", dir.clone(), "--"]
+        // tmux would run what stands in #( ) in the name of a folder.
+        .Tmux => ["tmux", "split-window", "-d", if below { "-v" } else { "-h" }, "-l", "$share%", "-t", next_to, "-c", dir.replace("#", "##"), "--"]
+        .Wezterm => ["wezterm", "cli", "split-pane", "--pane-id", next_to, if below { "--bottom" } else { "--right" }, "--percent", share, "--cwd", dir.clone(), "--"]
+        .Kitty => ["kitten", "@", "launch", "--self", "--type=window", "--next-to=id:$next_to", "--location=${if below { "hsplit" } else { "vsplit" }}", "--bias=$share", "--keep-focus", "--cwd=$dir"]
+        .Zellij => ["zellij", "action", "new-pane", "--no-focus", "--close-on-exit", "--direction", if below { "down" } else { "right" }, "--cwd", dir.clone(), "--"]
+    }
+    for c in command { out.push(c.clone()) }
+    out
+}
+
+/// What brings the focus back, for a terminal that always gives it to the new pane.
+/// shortcut: in WezTerm this also leaves another tab the person went to, ask `wezterm cli list-clients` when somebody minds.
+pub fn words_after(p: Place) -> Vec<str> { if p.terminal is .Wezterm { ["wezterm", "cli", "activate-pane", "--pane-id", p.at.clone()] } else { [] } }

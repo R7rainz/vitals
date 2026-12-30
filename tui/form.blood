@@ -1,13 +1,15 @@
-/// Questions the app asks the person: a message, a new agent, an account. Holds the fields and what was typed.
-/// Which call a finished form makes is in app.blood, how it looks in screen.blood.
+/// Questions the app asks the person: a new agent with all its choices, an account, a check. Holds the fields and what was typed.
+/// Knows which call a finished one makes. How it looks is in panes.blood.
 namespace vitals.tui
 
 /// What a form is for.
 @derive(std.Eq, std.Show)
 pub enum Goal {
-    /// A message to agent `id`, or the answer to its question.
-    Reply { id: str }
     NewAgent
+    /// The check of the project that agent `id` works in.
+    Check { id: str, project: str }
+    /// Everything about agent `id`. Empty for a chat that has none yet.
+    SetUp { id: str }
     /// `id` is empty for an account that does not exist yet.
     Account { id: str }
 }
@@ -118,4 +120,88 @@ pub fn laid_out(text: str, caret: u64, width: u64) -> (Vec<str>, u64, u64) {
         out.push(text[line.start..line.end].clone())
     }
     (out, row, col)
+}
+
+// In the app
+
+fn App.new_agent(a: App) -> Form {
+    Form {
+        goal: .NewAgent, title: "New agent", submit: "start",
+        fields: [
+            text_field("prompt", "What should it do?", "", 6, a.drafts.get_cloned("") ?? "")
+            text_field("dir", "Folder it works in", "Ctrl+F picks one that agents used before", 1, a.here)
+            text_field("name", "Name", "Made from the task when empty", 1, "")
+            choice_field("own_copy", "Works in", "A copy cannot collide with other agents. Needs a Git project.", ["the folder itself", "a copy of its own"], 0)
+        ],
+    }
+}
+
+fn App.after_form(mut a: App, act: FormAct) {
+    let f = (a.form ?? return).clone()
+    match act {
+        .Stay => {}
+        .Close => {
+            a.form = .None
+            // The box of an empty chat shares its draft with this form.
+            a.box.of = .None
+        }
+        .Changed { .. } => if f.goal is .Account { id } { a.form = .Some(account_form(id, f)) }
+        .Submit => if f.goal is .Check { .. } { a.confirm_check(f) } else if f.goal is .SetUp { .. } { a.save_setup(f) } else {
+            let sent = f.clone()
+            match a.call_of(f) {
+                .Ok(call) => {
+                    sent.sent = true
+                    sent.problem = ""
+                    a.calls.push(call)
+                }
+                .Err(why) => sent.problem = why
+            }
+            a.form = .Some(sent)
+        }
+    }
+}
+
+/// Whether form `f` holds just what `call` sent. The answer to an old call must not touch what was typed since.
+fn App.holds(a: App, f: Form, call: Call) -> bool {
+    if call is .SetCheck { id, command } { return f.goal is .Check { id: of, .. } && of == id && clean(f.value("command"), false) == command }
+    if call is .SetUp { id, body } { return f.goal is .SetUp { id: of } && of == id && setup_body(f) == body }
+    a.call_of(f) is .Ok(made) && made == call
+}
+
+/// `call` arrived: closes its form and drops its draft, unless something else was typed since.
+fn App.was_sent(mut a: App, call: Call) {
+    if a.form is .Some(f) && a.holds(f, call) { a.form = .None }
+    let (id, text) = message_of(call) ?? return
+    if (a.drafts.get_cloned(id) ?? "") == text { a.set_draft(id, "") }
+    a.box.of = .None
+}
+
+/// Runs with every key, so neither Esc nor a crash loses a long message.
+fn App.keep_draft(mut a: App, f: Form) {
+    match f.goal {
+        .NewAgent => a.set_draft("", f.value("prompt"))
+        .Account { .. } | .Check { .. } | .SetUp { .. } => {}
+    }
+}
+
+@derive(std.Json)
+struct NewAgent { name: str, dir: str, prompt: str, own_copy: bool, model: str = "", effort: str = "" }
+
+/// The call a filled-in form makes, or what is still missing.
+priv fn App.call_of(a: App, f: Form) -> Result<Call, str> {
+    match f.goal {
+        .NewAgent => {
+            let prompt = f.value("prompt")
+            if prompt.is_empty() { return .Err("Say what the agent should do") }
+            let dir = f.value("dir")
+            if dir == "~" || dir.starts_with("~/") { dir = "${a.user_home}${dir[1..]}" }
+            if !dir.starts_with("/") { return .Err("Give the whole path of the folder, starting with / or ~") }
+            let name = f.value("name")
+            if name.is_empty() { name = chat_name(prompt) }
+            .Ok(.Create { body: std.json.encode(NewAgent { name, dir, prompt, own_copy: f.value("own_copy") != "the folder itself" }) })
+        }
+        .Account { id } => account_call(id, f, a.accounts ?? [])
+        // These go through `confirm_check` and `save_setup`.
+        .Check { .. } | .SetUp { .. } => .Err("")
+    }
 }

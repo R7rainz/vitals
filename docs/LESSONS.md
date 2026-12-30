@@ -27,6 +27,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **`r#"..."#` ends at the first `"#`,** which a colour such as `"#0a7"` contains. Use `r##"..."##`.
 - **Lua errors at run time carry no line number.** `config/load.blood` finds the line by running the start of the file.
+- **`blood check` and `blood test` can pass while the build is refused.** `(if a { x } else { y }).try_send(..)` on two channels
+  of `Queue.Live` failed only when it was lowered, and no test used that layer. Call each resource by its own name, and give
+  every `.Live` layer a test that provides it.
 
 ## Claude Code as an engine
 
@@ -34,12 +37,22 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   `--setting-sources project` and `--disable-slash-commands`.
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
+- **A failed turn has a code: `error` on its `assistant` line, `api_error_status` on `result`.** We looked for words such as
+  "authentication" in the sentence instead, and a failure about `docs/authentication.md` stopped every chat.
 
 - **Usage reports and update checks held every turn open for 0.9 s after its answer.**
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` ends that. It also drops five tools we do not use (plugins, push messages).
 - **`"alwaysLoad": true` on our MCP server saves a round trip per turn** for 500 tokens. `ENABLE_TOOL_SEARCH=false` does the
   same for everything and costs 19,000 tokens, so it is not worth it.
+- **Built-in tools are most of the start.** `--tools Bash,Read,Edit,Write,WebSearch` took the first request from 23,360 to
+  8,831 tokens with our own tools included (Opus 5.6, 2026-12-30). A plain `claude` with many connectors took 42,472. The
+  removed ones hid helpers from the person, or set wake-ups that never come because our turns end.
 - **With both, two prompts that took 9.6 s took 4.8 s** (one run each, Haiku 5.5, 2026-12-29).
+- **Claude Code keeps the login of each config folder apart.** The usual one is `Claude Code-credentials` in the keychain, one of
+  its own folder `Claude Code-credentials-` and 8 letters (2.1.358). `claude auth status` in an empty folder says `loggedIn: false`.
+  `ANTHROPIC_API_KEY` in the environment wins over all of them, so an account with a folder of its own does not get it.
+- **`--resume` finds a conversation by its file** `projects/<folder>/<id>.jsonl`, also when it was copied from another config folder.
+  Without it the turn ends with `No conversation found` in `errors`, and `result` is missing.
 
 ## Prompts for models
 
@@ -56,6 +69,10 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   was a stop. Change plans with small updates, never a full replacement while workers run, and say what changed and why.
 - **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
 
+- **A killed runner left its engine writing, beside the next one.** What lost its parent cannot be found afterwards, and Apple's own
+  programs (`sh`, `sleep`) hide their environment, so a mark there does not help. Note number and start time while it runs.
+- **Asked for what process 0 has started, the answer is every process on the computer.** `roots_of` in `core/stop.blood` never
+  begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
   engine too. A child should watch something that closes when its parent dies.
 - **`pgrep` for a common command finds other people's.** A test waited for `sleep 20`, found a stranger's, and went on too
@@ -70,6 +87,19 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Closing Vitals looked like the person pressing Stop.** One signal with two meanings lost waiting work. Ask why
   something stopped before deciding what it means.
 
+- **One tracked file in an ignored folder ended every save point.** Git lists such a folder as one name until its index
+  holds a file from it, then file by file, and refuses to exclude what it ignores anyway. Fill the index first, then list.
+- **Whether a turn could be undone after `git gc` depended on timing.** `git write-tree` does not look for versions of files
+  it thinks are unchanged, so what the clean-up had removed was missed only later. Check with `git rev-list --objects`.
+- **The daemon tests failed in 2 of 5 runs on a busy Mac.** They gave up after 10 seconds, and the computer had paused them
+  for longer. Tests now count how often they looked, not the time. Real bugs hid among those failures, so read each one.
+- **`clip` is for people: it adds a line break and `... 28 more bytes`.** It named folders that way. Cut names with `[0..n]`.
+- **Leaving a program early spared what it was still stopping.** The runner ended with its engine, so a command that ignored
+  the polite request lived on. Whoever stops things must be the last to leave.
+
+- **Every review came back clean, because the reviewer could not see the change.** Save points had moved to another store and
+  the prompt still named the old place. Test a prompt by running the commands in it.
+
 ## Working in lanes
 
 - **Names are shared by a whole namespace, test files included.** Two lanes that each pass can clash after a merge. Give
@@ -77,11 +107,20 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Never list all processes with their environment (`ps -E`).** It shows other programs' tokens. Look at one named process,
   and never print what a secret check saw.
 
-## This Mac
+## macOS
 
 - **macOS `grep` compares `--exclude-dir` with `./name`,** so `--exclude-dir='.*'` skips everything.
 - **`osascript` reads an argument that starts with a dash as its own option** unless `--` comes first.
+- **A kill left the terminal broken, but only when some programs had started the app.** A parent that catches a signal leaves
+  a flag on it in its children, and the terminal package then adds no handler. `tui/run.blood` clears it. A test that
+  passes in one shell and fails in another is telling you what the shell hands down.
+- **Passing `blood check` and all unit tests does not prove that Vitals starts.** Two addresses with one route number got through
+  both, and the web server stopped at once. `daemon/api_tests.blood` checks the addresses now. Start the built program once
+  before anybody gets it.
+- **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
+  Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.
 
-- **`macwatch` can be switched off by another chat.** Check `macwatch status` before each worker, not once.
+## Starting and closing
 
-- **Run builds and full test runs through `~/.jcode/scratch/bin/heavy`.** It queues them so the laptop stays cool.
+- **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
+  only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.

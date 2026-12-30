@@ -1,0 +1,142 @@
+/// What the agents use: how full each account is, tokens and money of today and of a week, and how busy the computer is. One
+/// page of lines for `/usage` in the app and `vitals usage` outside it.
+namespace vitals.tui
+
+/// How old the numbers may be while something shows them.
+const NUMBERS_MS: u64 = 5000
+/// Cells of the bar for one limit.
+const GAUGE: u64 = 30
+const NAME_CELLS: u64 = 24
+const SUM_CELLS: u64 = 20
+/// Most models and chats that are listed.
+const MOST_PARTS: u64 = 6
+
+fn App.open_usage(mut a: App) {
+    a.accounts = .None
+    a.usage = .Some(0)
+    a.numbers_at = 0
+    a.writing = false
+}
+
+/// Asks for new numbers when those on the screen are old. Runs before every frame.
+fn App.renew_numbers(mut a: App) {
+    if !(a.link is .Online) || !(a.usage is .Some(_) || a.widgets_need_numbers()) { return }
+    if since(a.numbers_at, a.now) < (if a.usage is .Some(_) { NUMBERS_MS } else { CALM_NUMBERS_MS }) { return }
+    a.numbers_at = a.now
+    a.calls.push(.Widgets)
+}
+
+/// Esc closes the page, the arrows move it.
+fn App.usage_key(mut a: App, code: u32, top: u64) {
+    let page = std.num.max<u64>(a.body_rows(), 2) - 1
+    let last = std.u64.saturating_sub(a.usage_page().len(), a.body_rows())
+    match way_of(code) {
+        .Up => a.usage = .Some(std.u64.saturating_sub(top, 1))
+        .Down => a.usage = .Some(std.num.min<u64>(top + 1, last))
+        .PageUp => a.usage = .Some(std.u64.saturating_sub(top, page))
+        .PageDown => a.usage = .Some(std.num.min<u64>(top + page, last))
+        .Back | .Enter => {
+            a.usage = .None
+            a.writing = a.has_box()
+        }
+        _ => {}
+    }
+}
+
+priv fn App.usage_page(a: App) -> Vec<Line> { if a.numbers is .Some(w) { usage_lines(w, a.now) } else { [Line { pieces: [Piece { text: "Looking...", ink: .Soft }] }] } }
+
+fn App.draw_usage(a: App, mut v: tui.View<Msg>, t: tui.Theme, top: u64) {
+    let lines = a.usage_page()
+    for i in top..std.num.min<u64>(lines.len(), top + a.body_rows()) {
+        let pieces: Vec<Piece> = [Piece { text: std.text.repeat(" ", a.margin() + lines[i].indent) }]
+        for p in lines[i].pieces { pieces.push(p.clone()) }
+        a.line(mut v, t, a.main_width(), false, pieces)
+    }
+}
+
+priv fn title(text: str) -> Line { Line { pieces: [Piece { text: text.clone(), ink: .Soft }] } }
+
+pub fn usage_lines(w: vitals.daemon.Widgets, now: u64) -> Vec<Line> {
+    let out: Vec<Line> = [title("LIMITS")]
+    if w.limits.is_empty() { out.push(Line { indent: 2, pieces: [Piece { text: "No accounts yet. /login adds one" }] }) }
+    for a in w.limits { limit_lines(a, now, mut out) }
+    out.push(Line {})
+    out.push(title("${fill("USED", NAME_CELLS + 2)}${pad_left("TODAY", SUM_CELLS)}${pad_left("7 DAYS", SUM_CELLS)}"))
+    out.push(used_line("everything", w.spend.today, w.spend.week, .Strong))
+    for (name, parts) in [("BY ACCOUNT", w.spend.accounts.clone()), ("BY MODEL", w.spend.models.clone()), ("BY CHAT", w.spend.chats.clone())] {
+        if parts.is_empty() { continue }
+        out.push(Line {})
+        out.push(title(name))
+        for i in 0..std.num.min<u64>(parts.len(), MOST_PARTS) { out.push(used_line(if parts[i].name.is_empty() { parts[i].id } else { parts[i].name }, parts[i].today, parts[i].week, .Text)) }
+    }
+    if w.spend.week.worth is .Some(_) {
+        out.push(Line {})
+        out.push(Line { indent: 2, pieces: [Piece { text: "~ is what your subscription would have cost with an API key. Nobody charges you for that.", ink: .Soft }] })
+    }
+    if w.machine is .Some(m) {
+        out.push(Line {})
+        out.push(title("THIS COMPUTER"))
+        if m.cpu is .Some(x) { out.push(gauge("processor", x, "")) }
+        if m.memory is .Some(x) { out.push(gauge("memory", x, "")) }
+        if m.battery is .Some(b) { out.push(Line { indent: 2, pieces: [Piece { text: fill("battery", NAME_CELLS) }, Piece { text: percent(b.level), ink: .Strong }, Piece { text: if b.plugged { "  charging" } else { "" }, ink: .Soft }] }) }
+        if m.heat is .Some(h) { out.push(Line { indent: 2, pieces: [Piece { text: fill("heat", NAME_CELLS) }, Piece { text: h.clone(), ink: if h is "hot" | "critical" { .Bad } else { .Strong } }] }) }
+        for (name, load) in [("Vitals itself", m.vitals), ("your agents", m.agents)] {
+            if load is .Some(l) { out.push(Line { indent: 2, pieces: [Piece { text: fill(name, NAME_CELLS) }, Piece { text: "${l.memory / 1_048_576} MB", ink: .Strong }, Piece { text: "  ${percent(l.cpu)} of the processor", ink: .Soft }] }) }
+        }
+    }
+    out
+}
+
+/// The limits of one account, a bar for each, or why it does not work.
+priv fn limit_lines(a: vitals.daemon.Limits, now: u64, mut out: Vec<Line>) {
+    let name = clean(if a.label.is_empty() { a.id } else { a.label }, false)
+    let again = if a.resets * 1000 > now { ", again in ${span(a.resets * 1000 - now)}" } else { "" }
+    let (state, ink): (str, Ink) = match a.state {
+        "ready" => ("", .Soft)
+        "off" => ("switched off", .Soft)
+        "login" => (if a.kind == "claude" { "needs a login: /login ${a.id}, or vitals login ${a.id} in a terminal" } else { "needs a new key" }, .Ask)
+        "limit" => ("used up$again", .Bad)
+        _ => ("did not answer$again", .Bad)
+    }
+    let shown: u64 = 0
+    if !state.is_empty() { out.push(Line { indent: 2, pieces: [Piece { text: pad(name, NAME_CELLS), ink: .Strong }, Piece { text: state.clone(), ink }] }) }
+    for x in a.windows {
+        if x.scoped && x.models.is_empty() { continue }
+        let what = if x.scoped { std.text.join(x.models, " and ") } else { match x.name { "five_hour" => "5 hours", "seven_day" => "7 days", _ => x.name.replace("_", " ") } }
+        let first = shown == 0 && state.is_empty()
+        let line = gauge(what, x.used, if x.resets * 1000 > now { "  starts over in ${span(x.resets * 1000 - now)}" } else { "" })
+        line.pieces.insert(0, Piece { text: pad(if first { name } else { "" }, NAME_CELLS), ink: .Strong }) ?? ()
+        out.push(line)
+        shown += 1
+    }
+    if shown == 0 && state.is_empty() { out.push(Line { indent: 2, pieces: [Piece { text: pad(name, NAME_CELLS), ink: .Strong }, Piece { text: if a.kind == "claude" { "no limit known yet" } else { "works" }, ink: .Soft }] }) }
+}
+
+priv fn percent(share: f64) -> str { "${(share * 100.0).round().to_u64()}%" }
+
+/// `memory   ██████░░░░   62%`, red when little is left.
+priv fn gauge(name: str, share: f64, after: str) -> Line {
+    let full = std.num.min<u64>((share * GAUGE.to_f64()).round().to_u64(), GAUGE)
+    let ink: Ink = if share >= 0.9 { .Bad } else { .Live }
+    Line { indent: 2, pieces: [Piece { text: pad(name, NAME_CELLS) }, Piece { text: std.text.repeat("█", full), ink }, Piece { text: std.text.repeat("░", GAUGE - full), ink: .Faint }, Piece { text: "  ${pad_left(percent(share), 4)}", ink: if share >= 0.9 { .Bad } else { .Strong } }, Piece { text: after.clone(), ink: .Soft }] }
+}
+
+priv fn used_line(name: str, today: vitals.insight.Sum, week: vitals.insight.Sum, ink: Ink) -> Line {
+    Line { indent: 2, pieces: [Piece { text: pad(clean(name, false), NAME_CELLS), ink }, Piece { text: pad_left(sum_text(today), SUM_CELLS), ink: .Strong }, Piece { text: pad_left(sum_text(week), SUM_CELLS), ink } ] }
+}
+
+/// `38.6k   $4.20`, with `~` before money that nobody is charged.
+fn sum_text(s: vitals.insight.Sum) -> str {
+    let tokens = s.tokens_in + s.tokens_out
+    if tokens == 0 { return "-" }
+    let money = if s.paid is .Some(p) { "  ${dollars(p)}" } else if s.worth is .Some(p) { "  ~${dollars(p)}" } else { "" }
+    "${short(tokens)}$money"
+}
+
+fn dollars(micros: u64) -> str {
+    let cents = (micros + 5_000) / 10_000
+    "$$${cents / 100}.${cents % 100 / 10}${cents % 10}"
+}
+
+/// The lines as plain text, for a terminal without the app.
+pub fn plain_lines(lines: Vec<Line>) -> Vec<str> { ["${std.text.repeat(" ", l.indent)}${join_text(l.pieces)}".trim_end().clone() for l in lines] }

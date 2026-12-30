@@ -1,0 +1,205 @@
+/// Setting up the agent of a chat: its model, its effort and everything else a person can choose for it, from the box or
+/// on one screen. In a chat that has no agent yet the choices wait for its first message.
+namespace vitals.tui
+
+pub const EFFORTS: Vec<str> = ["low", "medium", "high", "xhigh", "max"]
+/// The word for leaving it to the account.
+const USUAL: str = "default"
+
+/// Going through the efforts is one change, not one for each step.
+const CALM_MS: u64 = 700
+
+/// An effort picked with a key. It is shown at once, sent when the person stops, and gone when the daemon has answered.
+pub struct Wish { pub id: str, pub effort: str, pub at: u64, pub sent: bool = false }
+
+/// What was chosen for a chat before it has an agent.
+pub struct Fresh { pub dir: str = "", pub name: str = "", pub model: str = "", pub effort: str = "", pub own_copy: bool = false }
+
+/// The model of the open chat. Empty means the account decides.
+fn App.model_now(a: App) -> str {
+    let i = a.find(a.cursor) ?? return if a.setup.model.is_empty() { a.settings.model.clone() } else { a.setup.model.clone() }
+    let x = a.agents[i]
+    // What it really ran on is more exact, until another one is chosen.
+    if x.model.is_empty() || x.ran_on.contains(x.model) { x.ran_on.clone() } else { x.model.clone() }
+}
+
+fn App.effort_now(a: App) -> str {
+    if a.wish is .Some(w) && w.id == a.cursor { return w.effort.clone() }
+    let i = a.find(a.cursor) ?? return if a.setup.effort.is_empty() { a.settings.effort.clone() } else { a.setup.effort.clone() }
+    a.agents[i].effort.clone()
+}
+
+/// The next effort, after the highest the lowest again.
+fn App.next_effort(mut a: App) {
+    let now = a.effort_now()
+    let next: u64 = 0
+    for i in 0..EFFORTS.len() { if EFFORTS[i] == now { next = (i + 1) % EFFORTS.len() } }
+    if a.find(a.cursor) is .None { a.setup.effort = EFFORTS[next].clone() } else {
+        a.settle_wish(true)
+        a.wish = .Some(Wish { id: a.cursor.clone(), effort: EFFORTS[next].clone(), at: a.now })
+    }
+}
+
+/// Sends the picked effort once the person has stopped, or right away before something that needs it.
+fn App.settle_wish(mut a: App, other: bool) {
+    let .Some(w) = a.wish else { return }
+    // Another step for the same agent takes the place of this one.
+    if other && w.id == a.cursor || !other && since(w.at, a.now) < CALM_MS { return }
+    a.send_wish()
+}
+
+/// Also before a message goes out, so it is already answered with the new effort.
+fn App.send_wish(mut a: App) {
+    let .Some(w) = a.wish else { return }
+    if w.sent { return }
+    let (id, effort, at) = (w.id.clone(), w.effort.clone(), w.at)
+    let same = a.find(id) is .Some(i) && a.agents[i].effort == effort
+    a.wish = if same { .None } else { .Some(Wish { id: id.clone(), effort: effort.clone(), at, sent: true }) }
+    if !same { a.calls.push(.SetUp { id, body: body_of([("effort", effort)]) }) }
+}
+
+priv fn body_of(parts: Vec<(str, str)>) -> str {
+    let body: Map<str, str> = Map.new()
+    for (what, value) in parts { body.insert(what.clone(), value.clone()) }
+    std.json.encode(body)
+}
+
+/// `what` is `model`, `effort` or `name`, the command that was used. The words decide: an effort after `/model` is an
+/// effort. A word that is neither changes nothing.
+/// Returns whether it was understood.
+fn App.choose(mut a: App, what: str, words: str) -> bool {
+    if what == "name" {
+        a.set_up([("name", words.clone())])
+        return true
+    }
+    let parts: Vec<(str, str)> = []
+    for word in words.split(" ") {
+        let w = std.text.ascii_lower_str(word)
+        if w.is_empty() { continue }
+        if w == USUAL { parts.push((what.clone(), "")) }
+        else if EFFORTS.contains(w) { parts.push(("effort", w)) }
+        else if a.model_called(w) is .Some(m) { parts.push(("model", m)) }
+        else {
+            a.say(a.unknown(what, word), true)
+            return false
+        }
+    }
+    a.set_up(parts)
+    true
+}
+
+/// A model the app knows by this name. A full Claude name is left to the daemon to judge, new ones come all the time.
+fn App.model_called(a: App, word: str) -> Option<str> {
+    let w = std.text.ascii_lower_str(word)
+    for m in a.model_names() { if std.text.ascii_lower_str(m) == w { return .Some(m.clone()) } }
+    if w.starts_with("claude-") && w.len() > 7 { .Some(w) } else { .None }
+}
+
+fn App.unknown(a: App, what: str, word: str) -> str {
+    let names = a.model_names()
+    for e in EFFORTS { names.push(e.clone()) }
+    "No $what called ${clean(word, false)}. ${if meant(word, names) is .Some(n) { "Did you mean $n?" } else { "Pick one of these" }}"
+}
+
+priv fn App.set_up(mut a: App, parts: Vec<(str, str)>) {
+    let .Some(i) = a.find(a.cursor) else {
+        let (model, effort) = (a.setup.model.clone(), a.setup.effort.clone())
+        for (what, value) in parts { match what { "model" => a.setup.model = value.clone(), "effort" => a.setup.effort = value.clone(), _ => a.setup.name = value.clone() } }
+        return a.say(changes(model != a.setup.model, effort != a.setup.effort, a.setup.model, a.setup.effort, "first"), false)
+    }
+    // An effort from the keys that was not sent yet comes first, so the newer choice wins.
+    a.send_wish()
+    a.wish = .None
+    a.calls.push(.SetUp { id: a.agents[i].id.clone(), body: body_of(parts) })
+}
+
+/// The daemon has answered. What it says counts, not what was asked for.
+fn App.set_up_done(mut a: App, call: Call, id: str, text: str) {
+    a.was_sent(call)
+    let was = if a.find(id) is .Some(i) { a.agents[i].clone() } else { return }
+    let by_key = a.wish is .Some(w) && w.sent && w.id == id
+    if by_key { a.wish = .None }
+    let now = std.json.decode<vitals.core.Agent>(text) ?? return
+    if a.update(text) { a.list_changed(a.row_at()) }
+    // With a key the line under the box has shown it already.
+    if by_key { return }
+    a.say(if was.name != now.name { "Name: ${clean(now.name, false)}" } else { changes(was.model != now.model, was.effort != now.effort, now.model, now.effort, "next") }, false)
+}
+
+/// One line for what is different now.
+priv fn changes(model: bool, effort: bool, m: str, e: str, turn: str) -> str {
+    let (m, e) = (if m.is_empty() { USUAL.clone() } else { clean(m, false) }, if e.is_empty() { USUAL.clone() } else { clean(e, false) })
+    if model && effort { "Model: $m, effort: $e, from your $turn message" }
+    else if model { "Model: $m, from your $turn message" }
+    else if effort { "Effort: $e, model stays $m" }
+    else { "Nothing to change: model $m, effort $e" }
+}
+
+/// What the daemon offers. Before it answered, and with an older one: the short names, and what agents here run on.
+fn App.model_names(a: App) -> Vec<str> {
+    if !a.models.is_empty() { return [m.name.clone() for m in a.models] }
+    let out: Vec<str> = ["opus", "sonnet", "haiku"]
+    for x in a.agents { for m in [x.model.clone(), x.ran_on.clone()] { if !m.is_empty() && !out.contains(m) { out.push(m.clone()) } } }
+    out
+}
+
+/// Where a model that is not one of the short names comes from.
+fn App.origin_of(a: App, name: str) -> str {
+    for m in a.models { if m.name == name { return if m.from == "account" { "of the account ${clean(m.account, false)}" } else { "used here before" } } }
+    "used here before"
+}
+
+// The screen with everything
+
+fn App.setup_form(a: App) -> Form {
+    let efforts = [USUAL.clone()].to_vec()
+    for e in EFFORTS { efforts.push(e.clone()) }
+    let at: u64 = 0
+    for i in 0..efforts.len() { if efforts[i] == a.effort_now() { at = i } }
+    let (name, model, facts) = if a.find(a.cursor) is .Some(i) {
+        let x = a.agents[i]
+        let account = if x.account.is_empty() { "No account yet" } else { "Account now: ${clean(x.account, false)}" }
+        (clean(x.name, false), x.model.clone(), "$account. ${if x.branch.is_empty() { "Works in the folder itself" } else { "Works in its own copy, ${clean(x.branch, false)}" }}")
+    } else { (a.setup.name.clone(), a.setup.model.clone(), "Made from your first message when empty") }
+    let fields = [
+        text_field("name", "Name", facts, 1, name)
+        text_field("model", "Model", "Such as opus, sonnet or haiku. Empty: the account decides", 1, model)
+        choice_field("effort", "Effort", "How long it thinks", efforts, at)
+    ].to_vec()
+    if a.find(a.cursor) is .None { fields.push(choice_field("own_copy", "Works in", "A copy cannot collide with other agents. Needs a Git project.", ["the folder itself", "a copy of its own"], if a.setup.own_copy { 1 } else { 0 })) }
+    fields.push(choice_field("also", "Model and effort are for", "", ["this chat", "this and all new chats"], 0))
+    Form { goal: .SetUp { id: a.cursor.clone() }, title: if a.fresh { "This new chat" } else { "This chat" }, submit: "save", fields }
+}
+
+/// What the filled-in form changes about its agent, as the daemon takes it.
+fn setup_body(f: Form) -> str { std.json.encode(vitals.core.Setup { name: f.value("name"), model: f.value("model"), effort: effort_of(f) }) }
+
+priv fn effort_of(f: Form) -> str { if f.value("effort") == USUAL { "" } else { f.value("effort") } }
+
+fn App.save_setup(mut a: App, move f: Form) {
+    let .SetUp { id: of } = f.goal else { return }
+    let id = of.clone()
+    if !id.is_empty() && f.value("name").is_empty() {
+        a.form = .Some(Form { problem: "An agent needs a name", ..f.clone() })
+        return
+    }
+    let model = f.value("model")
+    if !model.is_empty() {
+        let .Some(m) = a.model_called(model) else {
+            a.form = .Some(Form { problem: a.unknown("model", model), ..f.clone() })
+            return
+        }
+        for x in mut f.fields { if x.key == "model" { x.input.set_text(m.clone()) } }
+    }
+    if f.value("also") != "this chat" {
+        for (name, value) in [("model", f.value("model")), ("effort", effort_of(f))] { let _ = a.set_setting(name, value) }
+    }
+    a.wish = .None
+    if id.is_empty() {
+        a.setup = Fresh { dir: a.setup.dir.clone(), name: f.value("name"), model: f.value("model"), effort: effort_of(f), own_copy: f.value("own_copy") != "the folder itself" }
+        a.form = .None
+        return
+    }
+    a.form = .Some(Form { sent: true, problem: "", ..f.clone() })
+    a.calls.push(.SetUp { id, body: setup_body(f) })
+}

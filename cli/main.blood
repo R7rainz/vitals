@@ -6,32 +6,102 @@ pub const VERSION: str = "0.1.0"
 const DEFAULT_PORT: u16 = 7717
 
 const HELP: str = """
-Vitals: run many agents and see what each one is doing.
+Vitals runs many agents side by side and shows what each one does.
 
-  vitals [--port N]         open the app. Starts Vitals when it is not running yet
-  vitals serve [--port N]   run without the app
-  vitals help               show this
+  vitals                       open the app where you left it
+  vitals "fix the login"       open a new chat that starts with this
+  vitals continue              go on with the newest chat of this folder
+  vitals resume [name]         pick a chat, or open the one with this name
+  vitals new                   open an empty chat
 
-Data is kept in ~/.vitals, or in $$VITALS_HOME.
+Without the app
+  vitals run "what failed?"    print the answer here, for scripts. Ends with 0 when
+                               it is done, 1 when it failed, 3 when it asks something
+  vitals list                  every chat and what it does right now
+  vitals stop <name>           stop a chat
+  vitals serve                 run without the app
+  vitals restart               end it and start it again, when no agent works
+
+Accounts
+  vitals login [name]          add a Claude Code login, or log one in again
+  vitals accounts              every account in its order, and whether it works
+  vitals usage                 how full each limit is, and what you used
+
+  vitals update                install the newest version over this one
+  vitals version               which version this is
+  vitals help                  this page
+
+Short: -c for continue, -r for resume, -p for run.
+Add --port N to any of them for a Vitals on another port than 7717.
+In the app, / lists every command and ? every key.
+Your data is in ~/.vitals, or in $$VITALS_HOME.
+Guide: https://github.com/R7rainz/vitals/blob/main/docs/GUIDE.md
 """
+
+/// Every command a person can type, for the hint after a slip.
+const NAMES: Vec<str> = ["new", "continue", "resume", "run", "list", "stop", "serve", "restart", "login", "accounts", "usage", "update", "version", "help"]
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
-        match args.get_cloned(0) ?? "--port" {
-            "--port" => {
-                let port = port_from(args, 0) ?? return bad_port()
-                provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } { vitals.tui.run(port) }
-            }
-            "runner" => vitals.engines.run_turn()
-            "serve" => serve(args)
-            "mcp" => tools_for(args)
-            _ => {
-                std.sys.Stdio.eprintln(HELP)
+        // Vitals starts these itself.
+        match args.get_cloned(0) ?? "" {
+            "runner" => return vitals.engines.run_turn()
+            "mcp" => return tools_for(args)
+            _ => {}
+        }
+        let (words, port) = take_port(args) ?? return bad_port()
+        let first = words.get_cloned(0) ?? ""
+        let rest = std.text.join([words[i].clone() for i in 1..words.len()], " ").trim().clone()
+        let at = vitals.tools.Caller { agent: "", home: vitals.core.home_dir(), port: port.to_u64() }
+        let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
+        if start_of(words) is .Some(start) {
+            let end = provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, vitals.tui.Handlers } { vitals.tui.run(port, start.clone()) }
+            return if end.next is .Some(t) { go_to_tmux(t, port) } else { end.status }
+        }
+        match first {
+            "run" | "-p" | "--print" => provide { http.DnsLookup, http.ClientFetch(local) } { answer(at, rest) }
+            "list" | "ls" => provide { http.DnsLookup, http.ClientFetch(local) } { list(at) }
+            "stop" => provide { http.DnsLookup, http.ClientFetch(local) } { stop(at, rest) }
+            "usage" => provide { http.DnsLookup, http.ClientFetch(local) } { usage(at) }
+            "serve" => serve(port)
+            "restart" => provide { http.DnsLookup, http.ClientFetch(local) } { restart(at) }
+            "update" => update()
+            "show" => show(words, port)
+            "login" => login(words, port)
+            "accounts" => accounts()
+            "version" | "--version" | "-v" => {
+                say("vitals $VERSION")
                 0
+            }
+            "help" | "--help" | "-h" => {
+                say(HELP.trim())
+                0
+            }
+            _ => {
+                std.sys.Stdio.eprintln(unknown(first))
+                2
             }
         }
     }
+}
+
+/// What the app opens with, or `.None` when these words ask for something else.
+fn start_of(words: Vec<str>) -> Option<vitals.tui.Start> {
+    let rest = std.text.join([words[i].clone() for i in 1..words.len()], " ").trim().clone()
+    match words.get_cloned(0) ?? "" {
+        "" => .Some(.Last)
+        "new" => .Some(.New { text: rest })
+        "continue" | "-c" | "--continue" => .Some(.Newest)
+        "resume" | "-r" | "--resume" => .Some(if rest.is_empty() { .Choose } else { .Named { word: rest } })
+        // Several words are something to do. One alone is a slip more often.
+        first => if first.trim().contains(" ") { .Some(.New { text: std.text.join(words, " ") }) } else { .None }
+    }
+}
+
+fn unknown(word: str) -> str {
+    let near = if vitals.tui.meant(word, NAMES) is .Some(n) { " Did you mean vitals $n?" } else { "" }
+    "vitals: there is no command \"${vitals.tui.clean(word, false)}\".$near vitals help lists them all."
 }
 
 /// `mcp <agent> <home> <port>`
@@ -44,8 +114,7 @@ priv fn tools_for(args: Vec<str>) -> u8 needs { std.sys.Host } {
     provide { http.DnsLookup, http.ClientFetch(local) } { serve_tools(caller) }
 }
 
-priv fn serve(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
-    let port = port_from(args, 1) ?? return bad_port()
+priv fn serve(port: u16) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     try {
         vitals.daemon.serve(port)?
         0
@@ -61,11 +130,19 @@ priv fn serve(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     }
 }
 
-/// The number after `--port` at place `at`, or the usual port. `.None` when it is not a port.
-priv fn port_from(args: Vec<str>, at: u64) -> Option<u16> {
-    if args.get_cloned(at) != .Some("--port") { return .Some(DEFAULT_PORT) }
-    let port = std.num.parse_u64(args.get_cloned(at + 1) ?? "") ?? 0
-    if port == 0 || port > 65535 { .None } else { .Some(port.to_u16()) }
+/// The words without `--port N`, and that port or the usual one. `.None` when it is not a port.
+fn take_port(args: Vec<str>) -> Option<(Vec<str>, u16)> {
+    let words: Vec<str> = []
+    let port = DEFAULT_PORT.to_u64()
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--port" {
+            port = std.num.parse_u64(args.get_cloned(i + 1) ?? "") ?? 0
+            i += 1
+        } else { words.push(args[i].clone()) }
+        i += 1
+    }
+    if port == 0 || port > 65535 { .None } else { .Some((words, port.to_u16())) }
 }
 
 priv fn bad_port() -> u8 needs { std.sys.Host } {

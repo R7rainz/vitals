@@ -8,15 +8,53 @@ pub fn home_dir() -> str needs { std.sys.Env } {
     std.path.join(user, ".vitals")
 }
 
+/// The person's own folder, where other programs keep their things too.
+pub fn user_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/nowhere" }
+
+/// The file this program runs from, to start it again. Linux marks it as deleted once an update has put a new one in its place.
+pub fn own_program() -> str needs { std.sys.Process } fails { std.sys.IoError } { without_mark(std.sys.Process.self_path()?) }
+
+fn without_mark(path: str) -> str { (std.text.strip_suffix(path, " (deleted)") ?? path).clone() }
+
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
     let ns = std.sys.Clock.wall().ns
     if ns < 0 { 0 } else { (ns / 1_000_000).to_u64() }
+}
+
+/// `ms` as people here read it: `2026-12-30 09:00`.
+pub fn clock_text(ms: u64) -> str needs { std.sys.Clock } {
+    let t = std.time.local(std.time.Timestamp { ns: (ms * 1_000_000).to_i64() }) ?? return "an unknown time"
+    let out = "$t".replace("T", " ")
+    out[0..std.num.min(out.len(), 16)].clone()
+}
+
+/// The same in a sentence: `15:40` for today, else `3 Jan 15:40`.
+pub fn time_text(ms: u64, now: u64) -> str needs { std.sys.Clock } { short_time(clock_text(ms), clock_text(now)) }
+
+/// By its number in a date.
+const MONTHS: Vec<str> = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// The same from two texts of `clock_text`.
+pub fn short_time(at: str, now: str) -> str {
+    if at.len() != 16 || now.len() != 16 { return at.clone() }
+    if at[0..10] == now[0..10] { return at[11..16].clone() }
+    let month = MONTHS.get_cloned(std.num.parse_u64(at[5..7].clone()) ?? 0) ?? return at.clone()
+    "${std.num.parse_u64(at[8..10].clone()) ?? 0} $month ${at[11..16]}"
 }
 
 /// `n` random bytes as lowercase hex.
 pub fn random_hex(n: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
     let out = std.bytes.Bytes.new()
     for b in std.sys.Random.bytes(n)? { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// Shows that the daemon on `port` knows the key, without saying it. The port is part of it, so another program cannot
+/// pass the question on to the real one.
+pub fn proof_of(key: str, nonce: str, port: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    // This step of HKDF is exactly HMAC-SHA256(key, message).
+    for b in std.crypto.hkdf_sha256_extract(std.bytes.of_str(key), std.bytes.of_str("vitals $port $nonce")) { out.push_hex(b.to_u64(), 2, .Lower) }
     out.to_str() ?? ""
 }
 

@@ -5,6 +5,9 @@ namespace vitals.engines
 /// Most of an error page kept to explain a failure.
 const MAX_ERROR_BODY: u64 = 16 * 1024
 
+/// Longest wait believed from a provider. A larger number is a mistake, and could overflow later sums.
+const MAX_RETRY_AFTER_S: u64 = 30 * 24 * 3600
+
 priv struct Request {
     url: str
     /// Whole header lines. One of them holds the key.
@@ -12,6 +15,8 @@ priv struct Request {
     body: str
     /// Where the body waits for curl. It is private to the owner, like everything in the data folder.
     body_file: str
+    /// The key again, to keep it out of what is shown.
+    secret: str = ""
 }
 
 /// What came back besides the reply itself.
@@ -39,6 +44,7 @@ priv fn send_request(q: Request, mut reply: Reply) -> Answer needs { std.sys.Fs,
     let answer = Answer {}
     let in_head = true
     let pending = std.bytes.Bytes.new()
+    let held = ""
     loop {
         let got = child.read_stdout_some(mut pending) ?? 0
         let lines = vitals.core.take_lines(mut pending, MAX_LINE)
@@ -49,7 +55,14 @@ priv fn send_request(q: Request, mut reply: Reply) -> Answer needs { std.sys.Fs,
                 in_head = !read_head(mut answer, line)
             } else if answer.status == 200 {
                 if line.starts_with("data:") {
-                    for e in read_data(mut reply, line[5..line.len()]) { emit(e) }
+                    for e in read_data(mut reply, line[5..line.len()]) {
+                        if e.kind == "delta" {
+                            held.push(e.text)
+                            let (safe, rest) = hold_key(held, q.secret)
+                            held = rest
+                            if !safe.is_empty() { emit(vitals.core.Event.of("delta", safe)) }
+                        } else { emit(e) }
+                    }
                 }
             } else if answer.problem.len() < MAX_ERROR_BODY {
                 answer.problem.push(line)
@@ -57,12 +70,22 @@ priv fn send_request(q: Request, mut reply: Reply) -> Answer needs { std.sys.Fs,
         }
         if got == 0 { break }
     }
+    if !held.is_empty() { emit(vitals.core.Event.of("delta", held)) }
     let said = std.bytes.Bytes.new()
     while (child.read_stderr_some(mut said) ?? 0) > 0 {}
     let _ = child.wait() ?? std.sys.Exit.Unknown
     if answer.problem.is_empty() { answer.problem = (said.to_str() ?? "").trim() }
     if sent is .Err(_) && answer.problem.is_empty() { answer.problem = "curl ended early" }
     answer
+}
+
+/// Splits streamed text into what can be shown now, and an end that may be the start of the key and has to wait.
+priv fn hold_key(text: str, key: str) -> (str, str) {
+    let clean = without_key(text, key)
+    let n = if key.len() > clean.len() { clean.len() } else { key.len() }
+    while n > 0 && !(key.floor_char_boundary(n) == n && clean.ends_with(key[0..n])) { n -= 1 }
+    let at = clean.len() - n
+    (clean[0..at].clone(), clean[at..clean.len()].clone())
 }
 
 /// Reads one header line. True when the headers are over.
@@ -76,7 +99,10 @@ priv fn read_head(mut a: Answer, line: str) -> bool {
     // A 1xx answer is only an announcement. The real headers follow.
     if text.is_empty() { return a.status >= 200 }
     let lower = std.text.ascii_lower_str(text)
-    if lower.starts_with("retry-after:") { a.retry_after = std.num.parse_u64(lower[12..lower.len()].trim()) ?? 0 }
+    if lower.starts_with("retry-after:") {
+        let seconds = std.num.parse_u64(lower[12..lower.len()].trim()) ?? 0
+        a.retry_after = if seconds > MAX_RETRY_AFTER_S { MAX_RETRY_AFTER_S } else { seconds }
+    }
     false
 }
 

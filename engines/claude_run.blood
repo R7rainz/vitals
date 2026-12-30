@@ -4,7 +4,15 @@ namespace vitals.engines
 /// Lines longer than this are dropped instead of growing without end.
 const MAX_LINE: u64 = 16 * 1024 * 1024
 
+/// One turn. Without the wanted model, which may be the choice of a kind of agent, the account's usual one does the work.
 pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let ending = run_once(turn, account)
+    if turn.model.is_empty() || !(ending is .Failed(why) && why.starts_with(NO_MODEL)) { return ending }
+    emit(vitals.core.Event.of("note", "${account.shown()} does not have ${turn.model}, so it uses its usual model"))
+    run_once(Turn { model: "", ..turn.clone() }, account)
+}
+
+priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let cmd = std.sys.command(std.sys.Env.var("VITALS_CLAUDE") ?? "claude")
     cmd.args = claude_args(turn, account.id, mcp_config(turn))
     cmd.cwd = turn.dir.clone()
@@ -18,18 +26,20 @@ pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs 
     let child = std.sys.spawn_io(cmd, options) catch {
         std.sys.IoError { kind, .. } => return Ending.Failed("Claude Code could not be started ($kind). Install it, or add an API key account.")
     }
-    let sent = try child.write_all(prompt_for(turn, account.id))
+    let prompt = prompt_for(turn, account.id)
+    // Claude Code takes a first word such as `/cost` for a command of its own and asks no model. Not after a space.
+    let sent = try child.write_all(if prompt.starts_with("/") { " $prompt" } else { prompt.clone() })
     child.close_stdin()
     let read = ClaudeRead { account: account.id.clone() }
     if sent is .Ok(_) { pump_lines(mut child, mut read) }
     let _ = child.wait() ?? std.sys.Exit.Code { code: 1 }
-    std.mem.take(mut read.ending) ?? classify("")
+    std.mem.take(mut read.ending) ?? classify("", 0, "")
 }
 
 /// Points Claude Code at `vitals mcp`, which offers our own tools to it. They are few, so they are loaded at the
 /// start: looking them up later costs a whole extra round trip.
 priv fn mcp_config(turn: Turn) -> str needs { std.sys.Process } {
-    let program = std.sys.Process.self_path() ?? return ""
+    let program = vitals.core.own_program() ?? return ""
     let args = std.json.encode<Vec<str>>(["mcp", turn.agent.clone(), turn.home.clone(), "${turn.port}"])
     "{\"mcpServers\":{\"vitals\":{\"command\":${std.json.encode(program)},\"args\":$args,\"alwaysLoad\":true}}}"
 }
@@ -50,12 +60,16 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) needs { std
     }
 }
 
+/// These would win over any login, so every account with a folder of its own would really be the same one.
+const ONE_FOR_ALL: Vec<str> = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+
 /// The environment for Claude Code: ours, the account's own folder if it has one, and no usage reports or update
 /// checks. Those kept every turn open for almost a second after its answer (measured, see docs/LESSONS.md).
 pub fn claude_env(ours: Vec<(str, str)>, config_dir: str) -> Vec<str> {
     let out: Vec<str> = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"]
     for (key, value) in ours {
         if key == "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" || (key == "CLAUDE_CONFIG_DIR" && !config_dir.is_empty()) { continue }
+        if !config_dir.is_empty() && ONE_FOR_ALL.contains(key) { continue }
         out.push("$key=$value")
     }
     if !config_dir.is_empty() { out.push("CLAUDE_CONFIG_DIR=$config_dir") }

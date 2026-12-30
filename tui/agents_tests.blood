@@ -1,0 +1,154 @@
+namespace vitals.tui
+
+priv fn busy(id: str, state: str, created: u64) -> vitals.core.Agent {
+    vitals.core.Agent { id: id.clone(), name: "Agent $id", dir: "/p", state: state.clone(), doing: "Works", created, beats: "r1x5", updated: created }
+}
+
+test "the overview takes the window, and Enter goes to the chat" {
+    let app = App { here: "/p", agents: [busy("a", "working", 1), busy("b", "needs_you", 2), busy("c", "idle", 3)], link: .Online }
+    app.list_changed(0)
+    app.fit(120, 40, 10_000)
+    let _ = app.on_key('g', terminal.MOD_CTRL)
+    app.fit(120, 40, 10_000)
+    assert app.overview && app.shows_list() && !app.has_both() && app.agent_rows() == 3 && app.list_width() == 120
+    assert app.agents[app.rows[0].at].id == "b"
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    app.fit(120, 40, 10_000)
+    assert !app.overview && app.is_writing() && app.reader.is_open()
+    // Many of them get less room each, and none is lost.
+    for i in 0..40 { app.agents.push(busy("x$i", "idle", 10 + i)) }
+    app.list_changed(0)
+    let _ = app.on_key('g', terminal.MOD_CTRL)
+    app.fit(120, 40, 10_000)
+    assert app.agent_rows() == 1 && app.list_rows() == app.talk_rows()
+}
+
+/// The overview over `a` (works), `b` (asks question 7) and `c`, with `b` lit.
+fn over() -> App {
+    let app = App { here: "/p", user_home: "/Users/me" }
+    app.fit(120, 40, 10_000)
+    let _ = app.on_msg(online([busy("a", "working", 1), vitals.core.Agent { question: 7, doing: "Which colour?", ..busy("b", "needs_you", 2) }, busy("c", "idle", 3)]))
+    let _ = app.on_key('g', terminal.MOD_CTRL)
+    app.fit(120, 40, 10_000)
+    app.calls.clear()
+    app
+}
+
+test "what is typed on the overview goes to the lit agent, and the line says who that is" {
+    let app = over()
+    assert app.cursor == "b" && picture_of(mut app, 120, 40).contains("Agent b  Your answer")
+    press(mut app, "blue")
+    enter(mut app)
+    assert app.calls == [Call.Prompt { id: "b", text: "blue", question: 7 }] && app.is_overview() && app.box.input.is_empty()
+    app.calls.clear()
+    // A text stays with the agent it was typed for.
+    press(mut app, "half")
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    assert app.cursor == "a" && picture_of(mut app, 120, 40).contains("Agent a  What next?")
+    press(mut app, "go on")
+    enter(mut app)
+    assert app.calls == [Call.Prompt { id: "a", text: "go on", question: 0 }] && app.unsent("b") == "half"
+    // Enter without a text opens the chat.
+    enter(mut app)
+    app.fit(120, 40, 10_000)
+    assert !app.is_overview() && app.reader.story.id == "a" && app.is_writing()
+}
+
+test "a yes to a question that is not all in sight opens the chat, with the yes kept" {
+    let app = over()
+    press(mut app, "Yes")
+    enter(mut app)
+    let sent = app.calls[0].clone()
+    assert sent == Call.Prompt { id: "b", text: "Yes", question: 0 }
+    app.calls.clear()
+    let _ = app.on_msg(.Refused { call: sent, why: "A yes has to name its question, which is number 7" })
+    app.fit(120, 40, 10_000)
+    assert !app.is_overview() && app.cursor == "b" && app.box.input.text() == "Yes" && app.note.starts_with("Read all of it first")
+    assert !app.calls.any({ c => c is .Prompt { .. } })
+}
+
+test "above the first agent nothing is lit, and a message starts a new chat without leaving the overview" {
+    let app = over()
+    let _ = app.on_key(terminal.KEY_UP, 0)
+    assert app.cursor.is_empty() && picture_of(mut app, 120, 40).contains("New chat  What should be done in /p?")
+    let _ = app.on_key(terminal.KEY_UP, 0)
+    press(mut app, "build it")
+    enter(mut app)
+    assert app.calls.len() == 1 && app.calls[0] is .Create { .. }
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(busy("new", "working", 9)) })
+    app.fit(120, 40, 10_000)
+    assert app.is_overview() && app.cursor == "new" && app.is_writing() && app.box.input.is_empty()
+    for _ in 0..9 { let _ = app.on_key(terminal.KEY_UP, 0) }
+    assert app.cursor.is_empty()
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    assert app.cursor == app.agents[app.rows[0].at].id
+}
+
+test "@ lists the agents, picks one, or sends a whole line to it" {
+    let app = over()
+    press(mut app, "@")
+    assert [o.text.clone() for o in app.offered()].len() == 3
+    press(mut app, "agent c")
+    enter(mut app)
+    assert app.cursor == "c" && app.box.input.is_empty() && app.calls.is_empty()
+    app.load_box()
+    press(mut app, "@AGENT b the blue one")
+    assert app.offered().is_empty()
+    enter(mut app)
+    assert app.calls == [Call.Prompt { id: "b", text: "the blue one", question: 7 }] && app.cursor == "c"
+    // A longer name wins over one that it begins with. Nobody, or two of the same name, get nothing, and the text stays.
+    app.calls.clear()
+    app.outbox = []
+    app.agents[0].name = "Agent b two"
+    press(mut app, "@Agent b two now")
+    enter(mut app)
+    assert app.calls == [Call.Prompt { id: "a", text: "now", question: 0 }]
+    app.calls.clear()
+    app.agents[0].name = "Agent b"
+    for line in ["@nobody here at all", "@Agent b which"] {
+        app.put_in_box("")
+        press(mut app, line)
+        enter(mut app)
+        assert app.calls.is_empty() && app.note_is_bad && app.box.input.text() == line
+    }
+}
+
+test "Esc gives the keys back, which work on the lit agent, and Ctrl+C never stops it" {
+    let app = over()
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    assert app.cursor == "a" && app.on_key('c', terminal.MOD_CTRL) is .Redraw && app.calls.is_empty()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "s")
+    assert app.confirm is .Some(.Stop { id }) && id == "a" && app.is_overview()
+    press(mut app, "y")
+    assert app.calls == [Call.Stop { id: "a" }]
+    press(mut app, "i")
+    assert app.is_writing() && app.is_overview()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "a")
+    assert app.cursor == "b" && app.is_writing() && app.is_overview()
+    for (w, h) in [(40u16, 10u16), (60u16, 15u16), (80u16, 24u16), (200u16, 60u16)] {
+        let text = picture_of(mut app, w, h)
+        assert text.contains("Agent b") && text.contains("Your answer")
+    }
+}
+
+test "Ctrl or Alt with a number goes to the agent in that row, from everywhere" {
+    let app = over()
+    assert picture_of(mut app, 120, 40).contains("2 ")
+    let _ = app.on_key('2', terminal.MOD_CTRL)
+    assert app.is_overview() && app.cursor == app.agents[app.rows[1].at].id
+    enter(mut app)
+    // While something is typed, which stays with its agent.
+    press(mut app, "half")
+    let from = app.cursor.clone()
+    let _ = app.on_key('3', terminal.MOD_ALT)
+    app.fit(120, 40, 10_000)
+    assert app.cursor == app.agents[app.rows[2].at].id && app.reader.story.id == app.cursor && app.is_writing() && app.box.input.is_empty() && app.unsent(from) == "half"
+    app.accounts = .Some([])
+    let _ = app.on_key('1', terminal.MOD_CTRL)
+    app.fit(120, 40, 10_000)
+    assert app.accounts is .None && app.cursor == app.agents[app.rows[0].at].id && app.is_writing()
+    let _ = app.on_key('9', terminal.MOD_CTRL)
+    assert app.note == "There is no agent 9" && app.cursor == app.agents[app.rows[0].at].id
+}

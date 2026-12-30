@@ -1,0 +1,87 @@
+/// How work goes on under another account: moves the conversation of Claude Code from one login's folder to the other's, and
+/// writes the summary for an account that cannot take it over. Never touches anything else in those folders.
+namespace vitals.engines
+
+/// Copies one conversation to where the login in `to` looks for it. The old file stays. `false` when there is nothing to
+/// copy or it did not work. Then the account gets a summary.
+pub fn copy_conversation(from: str, to: str, session: str) -> bool needs { std.sys.Fs } {
+    if from == to || !vitals.core.is_safe_id(session) { return from == to }
+    // Claude Code makes the folder's name from the project's path. Finding it is safer than making the same one.
+    for project in std.sys.Fs.list("$from/projects") ?? return false {
+        let file = "$from/projects/${project.name}/$session.jsonl"
+        if !(std.sys.Fs.exists(file) ?? false) { continue }
+        let folder = "$to/projects/${project.name}"
+        // Half a conversation must never stand under the name of the whole one.
+        let half = "$folder/$session.vitals"
+        try {
+            std.sys.Fs.make_dir_all(folder)?
+            let _ = std.sys.Fs.copy_file(file, half)?
+            std.sys.Fs.rename(half, "$folder/$session.jsonl")?
+        } catch { std.sys.IoError { .. } => return false }
+        return true
+    }
+    false
+}
+
+/// The folder Claude Code uses for this account.
+pub fn login_folder(a: vitals.accounts.Account) -> str needs { std.sys.Env } {
+    if !a.config_dir.is_empty() { return a.config_dir.clone() }
+    std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.claude"
+}
+
+/// Longest first request, and longest other message of the person.
+const MAX_REQUEST: u64 = 16_000
+const MAX_WORDS: u64 = 4_000
+/// Newest messages, files and steps that are told.
+const MAX_MESSAGES: u64 = 30
+const MAX_FILES: u64 = 100
+const MAX_STEPS_SUMMED: u64 = 60
+
+/// What an account has to know that never saw the conversation: what was asked for, in the person's own words, and where the
+/// work stands. Empty when nothing happened yet.
+pub fn summary_of(events: Vec<vitals.core.Event>) -> str {
+    let first = ""
+    let words: Vec<str> = []
+    let files: std.OrderedMap<str, str> = std.OrderedMap.new()
+    let steps: Vec<str> = []
+    let answer = ""
+    for e in events {
+        match e.kind {
+            "user" => {
+                // The words of Vitals itself when it lets work go on.
+                if vitals.core.is_go_on(e) { continue }
+                let said = written(e.why, e.text)
+                // It waited as a message first.
+                if (try words.index_of(said)) is .Ok(i) { let _ = try words.remove(i) }
+                if first.is_empty() { first = clip(e.text, MAX_REQUEST) } else { words.push(said) }
+            }
+            "message" => if e.mail() is .Some(text) { words.push(written(e.why, text)) }
+            "say" => {
+                answer = clip(e.text, MAX_WORDS)
+                steps.push("Said: ${clip(e.text, 600)}")
+            }
+            "tool" => steps.push("Step: ${e.text}${if e.why.is_empty() { "" } else { " (${clip(e.why, 200)})" }}")
+            "changed" => for line in e.detail.lines() {
+                let p = line.split_once("\t") ?? continue
+                files.insert(p.after.clone(), p.before.clone())
+            }
+            _ => {}
+        }
+    }
+    let parts: Vec<str> = []
+    if !first.is_empty() { parts.push("## The first request\n$first") }
+    if !words.is_empty() { parts.push("## What was written since\n${newest(words, MAX_MESSAGES)}") }
+    let changed = ["${files.get_cloned(path) ?? ""} $path" for path in files.keys()]
+    if !changed.is_empty() { parts.push("## Files changed (A added, M changed, D deleted)\n${newest(changed, MAX_FILES)}") }
+    if !steps.is_empty() { parts.push("## Newest steps\n${newest(steps, MAX_STEPS_SUMMED)}") }
+    if answer.len() > 600 { parts.push("## The newest answer in full\n$answer") }
+    std.text.join(parts, "\n\n")
+}
+
+priv fn written(by: str, text: str) -> str { "From ${if by == "you" { "the person" } else { by.clone() }}: ${clip(text, if by == "you" { MAX_WORDS } else { 1_000 })}" }
+
+priv fn newest(lines: Vec<str>, max: u64) -> str {
+    let from = if lines.len() > max { lines.len() - max } else { 0 }
+    let left = if from > 0 { "($from older ones left out)\n" } else { "" }
+    "$left${std.text.join(lines.slice(from, lines.len()), "\n")}"
+}

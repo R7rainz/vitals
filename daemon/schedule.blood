@@ -1,0 +1,194 @@
+/// The automations while Vitals runs: one list that every thread shares, and one sleep until the next one is due. What a run
+/// does is in `automate.blood`.
+namespace vitals.daemon
+
+/// One whose time has come.
+pub struct Due {
+    pub automation: vitals.automations.Automation
+    /// The person pressed Run, so nothing decides against it.
+    pub by_hand: bool
+}
+
+pub shareable service Schedule {
+    fn all() -> Vec<vitals.automations.Automation>;
+    fn find(id: str) -> Option<vitals.automations.Automation>;
+    /// Edits the one with the id in `ask`, or adds it with that id.
+    fn edit(ask: vitals.automations.Ask) -> vitals.automations.Automation fails { vitals.automations.Refused, std.sys.IoError };
+    /// Notes that a run starts, before it does. When that cannot be kept nothing may start, or it would start again after the
+    /// next start of Vitals.
+    fn start(id: str, chat: str, at: u64) -> Option<vitals.automations.Automation> fails { std.sys.IoError };
+    /// Writes the list as it is, to learn whether that is possible.
+    fn keep() fails { std.sys.IoError };
+    /// Counts also when the disk is full. A restart then forgets it.
+    fn change(id: str, c: vitals.automations.Change) -> Option<vitals.automations.Automation>;
+    fn remove(id: str) fails { std.sys.IoError };
+    /// Lets those that wait for their chat try again.
+    fn retry();
+    /// Wakes the planner, because the accounts or who waits for them have changed.
+    fn look();
+    /// Wakes it at `at` for those that wait for an account. 0 for never. Only the planner calls it.
+    fn look_at(at: u64);
+    /// Lines it up for now, whatever its time says.
+    fn run_now(id: str);
+    /// Those that are due. None comes again before `change` has said what became of it.
+    fn take_due(now: u64) -> Vec<Due>;
+    /// Sleeps until one may be due or something changed. `false` once Vitals is closing.
+    fn sleep() -> bool;
+    fn close();
+}
+
+priv struct ScheduleState {
+    list: Vec<vitals.automations.Automation>
+    by_hand: Set<str>
+    /// Taken by `take_due` and not started yet.
+    starting: Set<str>
+    /// Due, but their chat has no room for them. `retry` lets them try again, so nobody has to look every minute.
+    waiting: Set<str>
+    look: u64
+}
+
+/// Applies `c` to the one with this id and returns it.
+priv fn ScheduleState.put(mut s: ScheduleState, id: str, c: vitals.automations.Change) -> Option<vitals.automations.Automation> needs { std.sys.Clock } {
+    for i in 0..s.list.len() {
+        if s.list[i].id != id { continue }
+        s.list[i].apply(c)
+        // Only now is this time over. `Ended` is about the run before it.
+        if !(c is .Ended { .. }) {
+            s.let_go(id)
+            if c is .Waits(_) { let _ = s.waiting.insert(id.clone()) }
+            let now = vitals.core.now_ms()
+            if !(c is .Later { .. } | .Waits(_)) && s.list[i].enabled && s.list[i].next > 0 && s.list[i].next <= now { s.list[i].advance(now) }
+        }
+        return .Some(s.list[i].clone())
+    }
+    .None
+}
+
+priv fn ScheduleState.is_taken(s: ScheduleState, id: str) -> bool { s.starting.contains(id) || s.waiting.contains(id) }
+
+priv fn ScheduleState.let_go(mut s: ScheduleState, id: str) {
+    let _ = s.starting.remove(id)
+    let _ = s.waiting.remove(id)
+}
+
+/// Longest sleep while something is planned. The clock that measures sleep stands still while the computer sleeps, so
+/// after that a run would come hours late.
+const MAX_SLEEP_MS: u64 = 60_000
+
+pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Schedule needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let state: std.sync.Shared<std.sync.Mutex<ScheduleState>> = new_schedule(list)
+    let line: std.sync.Channel<u8> = new_bell()
+    defer release_bell(move line)
+
+    fn all() -> Vec<vitals.automations.Automation> { std.sync.Shared.with_mutex(state, { s => s.list.clone() }) }
+
+    fn find(id: str) -> Option<vitals.automations.Automation> {
+        std.sync.Shared.with_mutex(state, { s => s.list.find({ a => a.id == id }) })
+    }
+
+    fn edit(ask: vitals.automations.Ask) -> vitals.automations.Automation fails { vitals.automations.Refused, std.sys.IoError } {
+        let done = std.sync.Shared.with_mutex(state, { mut s =>
+            let old = s.list.find({ a => a.id == ask.id }) ?? vitals.automations.Automation { id: ask.id.clone(), by: ask.by.clone() }
+            let now = vitals.automations.edited(old, ask, vitals.core.now_ms())?
+            let next = [if a.id == now.id { now.clone() } else { a.clone() } for a in s.list]
+            if !next.any({ a => a.id == now.id }) { next.push(now.clone()) }
+            vitals.automations.save(home, next)?
+            s.list = next
+            if !now.enabled { s.let_go(now.id) }
+            now
+        })
+        let _ = line.try_send(1)
+        done
+    }
+
+    fn change(id: str, c: vitals.automations.Change) -> Option<vitals.automations.Automation> {
+        let done = std.sync.Shared.with_mutex(state, { mut s =>
+            let now = s.put(id, c)
+            if now is .Some(_) { keep_schedule(home, s.list) }
+            now
+        })
+        let _ = line.try_send(1)
+        done
+    }
+
+    fn start(id: str, chat: str, at: u64) -> Option<vitals.automations.Automation> fails { std.sys.IoError } {
+        let done = std.sync.Shared.with_mutex(state, { mut s =>
+            let before = s.list.clone()
+            let now = s.put(id, .Started { chat: chat.clone(), at })
+            vitals.automations.save(home, s.list) catch {
+                e => {
+                    s.list = before
+                    fail e
+                }
+            }
+            now
+        })
+        let _ = line.try_send(1)
+        done
+    }
+
+    fn keep() fails { std.sys.IoError } { std.sync.Shared.with_mutex(state, { s => vitals.automations.save(home, s.list)? }) }
+
+    fn remove(id: str) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.list = s.list.filter { a => a.id != id }
+            s.let_go(id)
+            vitals.automations.save(home, s.list)?
+        })
+    }
+
+    fn retry() {
+        let some = std.sync.Shared.with_mutex(state, { mut s => !std.mem.take(mut s.waiting).is_empty() })
+        if some { let _ = line.try_send(1) }
+    }
+
+    fn look() { let _ = line.try_send(1) }
+    fn look_at(at: u64) { std.sync.Shared.with_mutex(state, { mut s => s.look = at }) }
+
+    fn run_now(id: str) {
+        std.sync.Shared.with_mutex(state, { mut s => let _ = s.by_hand.insert(id.clone()) })
+        let _ = line.try_send(1)
+    }
+
+    fn take_due(now: u64) -> Vec<Due> {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let out: Vec<Due> = []
+            let pressed = std.mem.take(mut s.by_hand)
+            for i in 0..s.list.len() {
+                let by_hand = pressed.contains(s.list[i].id)
+                let due = s.list[i].enabled && s.list[i].next > 0 && s.list[i].next <= now && !s.is_taken(s.list[i].id)
+                if due { let _ = s.starting.insert(s.list[i].id.clone()) }
+                if due || by_hand { out.push(Due { automation: s.list[i].clone(), by_hand }) }
+            }
+            out
+        })
+    }
+
+    fn sleep() -> bool {
+        let next = std.sync.Shared.with_mutex(state, { s =>
+            let first = s.look
+            for a in s.list { if a.enabled && a.next > 0 && !s.is_taken(a.id) && (first == 0 || a.next < first) { first = a.next } }
+            if !s.by_hand.is_empty() { first = 1 }
+            first
+        })
+        // With nothing planned this thread does not wake at all.
+        if next == 0 { return (try line.recv()).is_ok() }
+        let now = vitals.core.now_ms()
+        let ms = if next > now { std.num.min(next - now, MAX_SLEEP_MS) } else { 0 }
+        !(line.recv_timeout(ms * 1_000_000) is .Err(.Closed))
+    }
+
+    fn close() { std.sync.Channel.close(line) }
+}
+
+priv fn keep_schedule(home: str, list: Vec<vitals.automations.Automation>) needs { std.sys.Fs, std.sys.Stdio } {
+    vitals.automations.save(home, list) catch { e => std.sys.Stdio.eprintln("vitals: the automations could not be saved: $e") }
+}
+
+priv fn new_schedule(list: Vec<vitals.automations.Automation>) -> std.sync.Shared<std.sync.Mutex<ScheduleState>> {
+    std.sync.Shared.new_mutex(ScheduleState { list: list.clone(), by_hand: [], starting: [], waiting: [], look: 0 })
+}
+
+priv fn new_bell() -> std.sync.Channel<u8> { std.sync.Channel.new(0) }
+
+priv fn release_bell(move line: std.sync.Channel<u8>) { std.sync.Channel.release(move line) }

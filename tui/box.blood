@@ -1,0 +1,133 @@
+/// How the message line looks: a band as wide as the window with the text and its caret, and over it what waits. The list of
+/// commands opens on top of it. Only draws.
+namespace vitals.tui
+
+/// Most lines of the text in sight, of messages that wait, and of commands.
+const BOX_ROWS: u64 = 8
+const WAITING_ROWS: u64 = 3
+const OFFER_ROWS: u64 = 8
+const OFFER_FEW: u64 = 5
+/// Widest name of a command.
+const NAMES: u64 = 20
+
+/// Messages the agent has not read yet: those on their way, then those that wait for the turn to end.
+priv fn App.unread(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for w in a.reader.story.waiting { out.push((if w.from == "you" { "next" } else { "next, from ${a.who(w.from).text}" }, w.text.clone())) }
+    for o in a.outbox { if o.id == a.cursor { out.push((if a.link is .Online { "sending" } else { "waits for Vitals" }, o.text.clone())) } }
+    out
+}
+
+/// Rows of the text.
+priv fn App.text_rows(a: App) -> u64 { std.num.min<u64>(laid_out(a.box.shown().0, 0, a.text_width()).0.len(), a.most_rows()) }
+
+priv fn App.unread_rows(a: App) -> u64 { std.num.min<u64>(a.unread().len(), WAITING_ROWS) }
+
+/// The whole box: the helpers, what waits, the text, and a blank row above and below.
+pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.unread_rows() + a.text_rows() + a.air() } }
+
+priv fn App.air(a: App) -> u64 { if a.is_roomy() { 2 } else { 0 } }
+
+/// A small window keeps some of the conversation in sight.
+priv fn App.most_rows(a: App) -> u64 { std.num.clamp<u64>(a.height / 5, 1, BOX_ROWS) }
+
+fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    let on = a.is_writing()
+    let to = a.recipient()
+    let inner = width - a.before() - a.margin() - to.str_width()
+    if a.is_roomy() { a.line(mut v, t, width, false, []) }
+    a.draw_helpers(mut v, t, width)
+    let unread = a.unread()
+    for i in 0..a.unread_rows() {
+        let (state, text) = unread[i].clone()
+        let more = if i + 1 == WAITING_ROWS && unread.len() > WAITING_ROWS { "  and ${unread.len() - WAITING_ROWS} more" } else { "" }
+        a.line(mut v, t, width, false, [Piece { text: "${a.edge()}$state: ", ink: .Soft }, Piece { text: first_words(text, std.u64.saturating_sub(inner, state.str_width() + more.str_width() + 2)), ink: .You }, Piece { text: more, ink: .Soft }])
+    }
+    let (text, caret) = a.box.shown()
+    let (lines, row, col) = laid_out(text, caret, inner)
+    let rows = std.num.min<u64>(lines.len(), a.most_rows())
+    let from = std.num.min<u64>(std.u64.saturating_sub(row + 1, rows), lines.len() - rows)
+    let ink = a.look.pen(if text.is_empty() || !on { .Soft } else { .Text }, t)
+    let shown = if text.is_empty() { a.invitation(inner) } else { std.text.join(lines[from..from + rows].to_vec(), "\n") }
+    v.row(width: wide(width), height: wide(rows), background: a.look.ground_of(.Panel, t)) { mut v =>
+        // The sign says that this is where letters go.
+        let sign = a.look.pen(.Live, t)
+        v.text(if on { "${std.text.repeat(" ", if a.has_times() { a.margin() } else { 0 })}${a.look.cursor}" } else { "" }, foreground: sign.foreground, width: wide(a.before()), height: wide(rows))
+        if !to.is_empty() { a.line_on(mut v, t, to.str_width(), .Panel, [Piece { text: to, ink: if a.find(a.cursor) is .Some(i) { a.voice_of(a.agents[i]) } else { .Strong } }]) }
+        if on {
+            // What to write stands behind the caret until there is something.
+            let ghost = if rows == 1 { a.ghost() } else { "" }
+            let taken = if ghost.is_empty() { inner } else { std.num.min<u64>(shown.str_width() + 1, inner) }
+            v.input_box("box", shown, foreground: ink.foreground, background: a.look.ground_of(.Panel, t), width: wide(taken), height: wide(rows),
+                cursor_col: col.to_u32(), cursor_row: (row - from).to_u32(), scroll_y: 0, multiline: rows > 1)
+            if taken < inner { a.line_on(mut v, t, inner - taken, .Panel, [Piece { text: ui.tokens.fit(ghost, inner - taken, .Right), ink: .Soft }]) }
+        } else { v.text(shown, foreground: ink.foreground, width: wide(inner), height: wide(rows)) }
+    }
+    v.on_click(Msg.Click { on: .Box })
+    if a.is_roomy() { a.line(mut v, t, width, false, []) }
+}
+
+/// The list above the box, on its ground, over the conversation. A few rows are enough, because letters narrow it down.
+fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let all = a.offered()
+    let typed = if a.asked.is_empty() { "" } else { a.asked[(a.asked.find_from(" ", 0) ?? 0) + 1..].clone() }
+    if all.is_empty() && a.asked.is_empty() { return }
+    let air: u64 = if a.is_roomy() { 1 } else { 0 }
+    let at = a.lit_offer(all)
+    let most = std.num.min<u64>(if a.height < 24 { OFFER_FEW } else { OFFER_ROWS }, std.num.max<u64>(a.talk_rows(), 6) - 3)
+    let few = std.num.min<u64>(all.len(), most)
+    let top = std.num.min<u64>(std.u64.saturating_sub(at + 1, few), all.len() - few)
+    let longest: u64 = 0
+    for o in all { longest = std.num.max<u64>(longest, o.text.str_width()) }
+    let width = a.story_width()
+    let margin = a.margin()
+    let is_names = !all.is_empty() && all[0].text.starts_with("/")
+    let names = std.num.min<u64>(longest, if is_names { NAMES } else { width / 2 })
+    // The commands say their group at the right end, so no row is lost. What one can take has it as a title.
+    let room = std.u64.saturating_sub(width, names + 3 + 2 * margin)
+    let lines: Vec<(Vec<Piece>, Option<u64>)> = []
+    let edge = std.text.repeat(" ", margin)
+    for i in top..top + few {
+        let o = all[i]
+        let first = !o.group.is_empty() && (i == top || all[i - 1].group != o.group)
+        if first && !is_names { lines.push(([Piece { text: "$edge${ui.tokens.fit(o.group, width - 2 * margin, .Right)}", ink: .Soft }], .None)) }
+        let here = i == at
+        let name = ui.tokens.fit(o.text, names, .Right)
+        let end = if name == o.text { name.len() } else { std.u64.saturating_sub(name.len(), "…".len()) }
+        let parts: Vec<Piece> = [Piece { text: "${if here { a.look.cursor.clone() } else { " " }}${std.text.repeat(" ", margin - 1)}", ink: .Mark }]
+        parts.append_move(lit_up(name, [x for x in o.places if x < end], if here { .Strong } else { .Text }))
+        parts.push(Piece { text: "${std.text.repeat(" ", names - name.str_width())} ${if o.now { a.look.finished.clone() } else { " " }} ", ink: .Mark })
+        let about = at_a_word(o.about, room)
+        parts.push(Piece { text: about.clone(), ink: if here { .Text } else { .Soft } })
+        let used = about.str_width() + o.group.str_width()
+        if first && is_names && used + 2 <= room { parts.push(Piece { text: "${std.text.repeat(" ", room - used)}${o.group}", ink: .Soft }) }
+        lines.push((parts, .Some(i)))
+    }
+    if all.is_empty() { lines.push(([Piece { text: "${edge}Nothing here is called $typed", ink: .Soft }], .None)) }
+    if top + few < all.len() { lines.push(([Piece { text: "$edge+${all.len() - top - few} more", ink: .Soft }], .None)) }
+    let rows = lines.len()
+    v.overlay("offer", anchor: .Absolute, offset_x: a.story_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, 1 + a.air() / 2 + a.text_rows() + rows + air).to_i16(), width: wide(width), height: wide(rows + air), background: t.overlay, backdrop: false) { mut v =>
+        if air > 0 { a.line(mut v, t, width, false, []) }
+        for (parts, target) in lines {
+            a.line(mut v, t, width, target == .Some(at), parts)
+            if target is .Some(i) { v.on_click(Msg.Click { on: .Offer { at: i } }) }
+        }
+    }
+}
+
+/// `text` in `width` cells, cut between two words.
+priv fn at_a_word(text: str, width: u64) -> str {
+    if text.str_width() <= width { return text.clone() }
+    let cut = ui.tokens.fit(text, width, .Right)
+    let end = std.u64.saturating_sub(cut.len(), "…".len())
+    let i = end
+    while i > 0 && cut.byte(i - 1) != ' ' { i -= 1 }
+    if i * 2 < end { cut } else { "${cut[0..i].trim_end()}…" }
+}
+
+/// What stands in an empty box.
+priv fn App.invitation(a: App, width: u64) -> str {
+    let asks = if a.find(a.cursor) is .Some(i) { a.agents[i].state == "needs_you" } else { false }
+    let text = if a.is_overview() && !a.fresh { if !a.is_writing() { "Press ${key_name(a.look.keys.write)} to write" } else if asks { "Your answer. Enter alone opens the chat" } else { "What next? Enter alone opens the chat" } } else if !a.is_writing() { "Press ${key_name(a.look.keys.write)} or Enter to write" } else if a.needs_login() { "Press Enter to log in" } else if asks { "Your answer" } else if a.fresh { "What should be done in ${short_dir(a.dir_now(), a.user_home)}?" } else { "What next?" }
+    ui.tokens.fit(text, width - 1, .Right)
+}

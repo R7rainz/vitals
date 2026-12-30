@@ -1,11 +1,10 @@
 namespace vitals.tui
 
-test "times, counts and money are short" {
+test "times and counts are short" {
     assert span(8000) == "8s" && span(252_000) == "4m 12s" && span(7_500_000) == "2h 5m" && span(273_600_000) == "3d 4h"
     assert ago(0, 30_000) == "just now" && ago(0, 3_600_000) == "1h ago"
     assert since(10, 5) == 0
     assert short(950) == "950" && short(12_400) == "12.4k" && short(1_250_000) == "1.2M"
-    assert money(0) == "" && money(400) == "under $$0.01" && money(1_050_000) == "$$1.05"
 }
 
 test "padding fills and cuts to exactly the width" {
@@ -17,6 +16,9 @@ test "an agent that waits for its helpers is not finished" {
     let a = vitals.core.Agent { id: "a", name: "A", dir: "/", turns: 1 }
     assert sentence(a, (2, 3), 0) == ("Waiting", "for 2 of 3 helpers")
     assert sentence(a, (0, 3), 0) == ("Finished", "")
+    // Without a check in the project there is nothing to say about one.
+    a.proof = "no_check"
+    assert sentence(a, (0, 0), 0) == ("Finished", "")
 }
 
 test "a silent agent says how long it has been silent" {
@@ -27,4 +29,15 @@ test "a silent agent says how long it has been silent" {
 test "the person's own folder is written short" {
     assert short_dir("/Users/me/work", "/Users/me") == "~/work"
     assert short_dir("/Users/meg/work", "/Users/me") == "/Users/meg/work"
+}
+
+test "a list of files reads as words" {
+    assert with_file_words("These files:\nM\ta b.txt\nA\tM\nD\tx") == "These files:\nchanged  a b.txt\nnew      M\ndeleted  x"
+}
+
+test "a tab is shown as blanks and copied as a tab, and what moves the cursor is gone" {
+    let shown = clean("if x:\n\ty = \"\u{1b}[2J\"", true)
+    assert !shown.contains("\t") && !shown.contains("\u{1b}") && shown.lines()[1].str_width() >= 8
+    assert with_tabs(shown).starts_with("if x:\n\ty = ")
+    assert clean("a\tb", false) == "a b"
 }

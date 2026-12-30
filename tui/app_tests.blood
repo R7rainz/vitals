@@ -16,6 +16,7 @@ fn ready(width: u64) -> App {
     app.fit(width, 24, 10_000)
     let _ = app.on_msg(online([some_agent("a", "working"), some_agent("b", "needs_you"), some_agent("c", "idle")]))
     app.fit(width, 24, 10_000)
+    app.calls.clear()
     app
 }
 
@@ -34,10 +35,12 @@ test "a daemon is started once when none answers, and a lost one is not started 
     let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
     assert app.calls == [Call.Start] && app.link is .Starting
     let _ = app.on_msg(online([]))
+    app.calls.clear()
     let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
-    assert app.calls.len() == 1 && app.link is .Lost
+    assert app.calls.is_empty() && app.link is .Lost
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
     press(mut app, "S")
-    assert app.calls.len() == 2
+    assert app.calls == [Call.Start]
 }
 
 test "a daemon of somebody else is never started or replaced" {
@@ -48,28 +51,46 @@ test "a daemon of somebody else is never started or replaced" {
 
 test "the question is on the screen, and one key answers it" {
     let app = ready(80)
+    app.go("a")
     let text = picture(mut app, 80, false)
     assert text.contains("Agent b asks: Doing b") && text.contains("press a to answer")
+    // Where its own timeline shows the question, once is enough.
+    app.go("b")
+    assert !picture(mut app, 80, false).contains("press a to answer")
     press(mut app, "aYes")
     let _ = app.on_key(terminal.KEY_ENTER, 0)
-    assert app.calls.contains(Call.Prompt { id: "b", text: "Yes" })
+    assert app.calls.contains(Call.Prompt { id: "b", text: "Yes", question: 0 })
+}
+
+test "the question can be answered from the accounts screen too" {
+    let app = ready(80)
+    press(mut app, "ca")
+    assert app.accounts is .None && app.is_writing() && app.cursor == "b"
 }
 
 test "state shows as a word without colour too" {
     let app = ready(80)
     let text = picture(mut app, 80, true)
-    assert text.contains("Working") && text.contains("Asks you") && text.contains("Finished")
+    // The list has a sign for each, and the open one says it in words.
+    assert text.contains("● Agent a") && text.contains("? Agent b") && text.contains("✓ Agent c") && text.contains("1 asks you")
 }
 
-test "a refused message stays, and a closed one is kept for later" {
+test "an agent that starts late does not take the person away from what is being typed" {
     let app = ready(80)
-    press(mut app, "aHello")
+    app.go("a")
+    press(mut app, "nBuild")
     let _ = app.on_key(terminal.KEY_ENTER, 0)
-    let _ = app.on_msg(.Refused { call: .Prompt { id: "b", text: "Hello" }, why: "No room" })
-    assert app.form is .Some(f) && f.problem == "No room" && f.value("text") == "Hello" && !f.sent
+    let create = app.calls[app.calls.len() - 1].clone()
     let _ = app.on_key(terminal.KEY_ESCAPE, 0)
-    press(mut app, "a")
-    assert app.form is .Some(f) && f.value("text") == "Hello"
+    press(mut app, "ihalf a thought")
+    let _ = app.on_msg(.Answer { call: create.clone(), text: std.json.encode(some_agent("n", "queued")) })
+    assert app.cursor == "a" && app.box.input.text() == "half a thought" && app.drafts.get_cloned("") is .None
+    // With nothing typed, the new one opens.
+    let idle = ready(80)
+    press(mut idle, "nBuild")
+    let _ = idle.on_key(terminal.KEY_ENTER, 0)
+    let _ = idle.on_msg(.Answer { call: create, text: std.json.encode(some_agent("n", "queued")) })
+    assert idle.cursor == "n" && idle.form is .None && idle.is_writing()
 }
 
 test "stopping and deleting ask first" {
@@ -79,6 +100,11 @@ test "stopping and deleting ask first" {
     assert !app.calls.contains(Call.Stop { id: "a" })
     press(mut app, "sy")
     assert app.calls.contains(Call.Stop { id: "a" })
+    // One that asks may still work.
+    app.cursor = "b"
+    press(mut app, "sy")
+    assert app.calls.contains(Call.Stop { id: "b" })
+    app.cursor = "a"
     press(mut app, "x")
     assert app.confirm is .None && app.note.contains("Stop Agent a first")
     app.cursor = "c"
@@ -86,13 +112,49 @@ test "stopping and deleting ask first" {
     assert app.calls.contains(Call.Delete { id: "c" })
 }
 
-test "a wide screen shows the agent under the cursor beside the list" {
-    let app = ready(140)
-    assert app.reader.story.id == app.cursor
+test "the list opens and closes, and the timeline gets its room" {
+    let app = ready(80)
+    // Nothing was open before: the list shows, and what the cursor is on beside it.
+    assert app.shows_list() && app.pane is .List && app.reader.story.id == app.cursor && app.story_width() == 48
     let _ = app.on_key(terminal.KEY_DOWN, 0)
     assert app.reader.story.id == app.cursor
-    app.fit(80, 24, 10_000)
-    assert !app.reader.is_open()
+    let _ = app.on_key(terminal.KEY_RIGHT, 0)
+    assert !app.shows_list() && app.pane is .Story && app.story_width() == 80
+    press(mut app, "e")
+    assert app.shows_list() && app.pane is .List
+    // Opened by the person, it stays.
+    let _ = app.on_key(terminal.KEY_RIGHT, 0)
+    assert app.shows_list() && app.pane is .Story
+    press(mut app, "e")
+    assert !app.shows_list() && app.pane is .Story && !app.list_open
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert app.shows_list()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert !app.shows_list()
+}
+
+test "in a small window the list takes all of it, and says what each agent does" {
+    let app = ready(60)
+    let text = picture(mut app, 60, false)
+    assert app.list_width() == 60 && !app.reader.is_open() && text.contains("Doing a") && text.contains("Doing b") && text.contains("Finished")
+    let _ = app.on_key(terminal.KEY_RIGHT, 0)
+    assert app.reader.is_open() && !app.shows_list() && app.story_width() == 60
+    press(mut app, "e")
+    assert app.list_width() == 60 && !app.reader.is_open()
+}
+
+test "no window is too small to survive" {
+    for keys in ["", "e", "v", "?", "n", "r", "/", "f", "c", "ee"] {
+        let app = ready(140)
+        press(mut app, keys)
+        for w in [140u16, 1, 2, 3, 4, 5, 39, 40, 76, 77, 120] {
+            for h in [24u16, 1, 2, 5, 9, 10, 12] {
+                let t = tui.TestApp.new<Msg>(w, h)
+                app.fit(w.to_u64(), h.to_u64(), 10_000)
+                t.draw { mut v => app.draw(mut v) }
+            }
+        }
+    }
 }
 
 test "events missed while loading are asked for again" {
@@ -111,10 +173,11 @@ test "events missed while loading are asked for again" {
 
 test "older news about an agent does not undo newer news" {
     let app = ready(80)
+    app.go("a")
     let new = vitals.core.Agent { last_seq: 9, doing: "New", ..some_agent("a", "working") }
     let _ = app.on_msg(frame("agent", std.json.encode(new)))
     let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 8, doing: "Old", ..new.clone() })))
-    assert picture(mut app, 80, false).contains("New")
+    assert app.agents.any({ x => x.id == "a" && x.doing == "New" })
     let _ = app.on_msg(frame("gone", "a"))
     assert app.agents.len() == 2 && !app.cursor.is_empty()
 }
@@ -152,4 +215,71 @@ test "every size draws without falling over" {
     let app = ready(80)
     press(mut app, "n")
     for w in [20u16, 40, 80, 119, 120, 200] { assert !picture(mut app, w, false).is_empty() }
+}
+
+test "settings changed while the app is open count at once, and removed ones go back" {
+    let app = ready(80)
+    let _ = app.on_msg(frame("config", "{\"keys\":{\"quit\":\"Z\"},\"theme\":{\"text\":\"#ff0000\"}}"))
+    assert app.on_key('Z', 0) is .Quit && !(app.on_key('q', 0) is .Quit)
+    press(mut app, "?")
+    assert picture(mut app, 80, false).contains("Z     close the app")
+    press(mut app, "?")
+    let _ = app.on_msg(frame("config", "{}"))
+    assert app.on_key('q', 0) is .Quit && app.look.text == Look {}.text
+}
+
+test "agents that were cut off are offered to go on, one or all, and look different from stopped ones" {
+    let app = App {}
+    app.fit(80, 24, 10_000)
+    let cut = [vitals.core.Agent { cut_off: true, ..some_agent("a", "stopped") }, vitals.core.Agent { cut_off: true, ..some_agent("b", "stopped") }, some_agent("c", "stopped")]
+    let _ = app.on_msg(online(cut.to_vec()))
+    app.calls.clear()
+    let text = picture(mut app, 80, false)
+    assert text.contains("2 agents were cut off. Press C to continue") && text.contains("↻ Agent a") && text.contains("■ Agent c") && text.contains("Cut off")
+    app.go("c")
+    app.calls.clear()
+    press(mut app, "o")
+    assert app.calls.is_empty() && app.note.contains("was not cut off")
+    app.go("a")
+    app.calls.clear()
+    press(mut app, "oC")
+    assert app.calls == [Call.GoOn { id: "a" }, Call.GoOnAll]
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert !picture(mut app, 80, false).contains("Press C")
+}
+
+test "every key typed into a message is a draft at once, a key for an account never is" {
+    let app = ready(80)
+    press(mut app, "nBuild it")
+    assert app.drafts.get_cloned("") == .Some("Build it") && app.unsaved.contains("")
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    app.unsaved.clear()
+    app.accounts = .Some([])
+    press(mut app, "n")
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    press(mut app, "secret")
+    assert app.form is .Some(f) && f.value("label") == "secret"
+    assert app.unsaved.is_empty() && app.drafts.len() == 1
+}
+
+test "a folder that was kept is named after deleting" {
+    let app = ready(80)
+    let _ = app.on_msg(.Answer { call: .Delete { id: "c" }, text: "{\"kept\":\"/Users/me/.vitals/worktrees/c\"}" })
+    assert app.note.starts_with("Kept ~/.vitals/worktrees/c")
+}
+
+test "a notice shows as a line, a click on a notification opens its chat, and a changed automation is read again" {
+    let app = ready(80)
+    app.go("a")
+    app.write()
+    press(mut app, "half a thought")
+    assert app.on_msg(frame("notice", "{\"title\":\"Logged in\",\"text\":\"work\\nworks\",\"agent\":\"\"}")) is .Redraw
+    assert picture(mut app, 80, false).contains("Logged in: work works")
+    let _ = app.on_msg(frame("show", "c"))
+    let _ = picture(mut app, 80, false)
+    assert app.cursor == "c" && app.is_writing() && app.box.input.is_empty() && app.drafts.get_cloned("a") == .Some("half a thought")
+    let _ = app.on_msg(frame("show", "nobody"))
+    app.calls.clear()
+    for name in ["automation", "automation_gone"] { let _ = app.on_msg(frame(name, "{}")) }
+    assert app.cursor == "c" && app.calls == [Call.Automations]
 }

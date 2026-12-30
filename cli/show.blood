@@ -1,0 +1,43 @@
+/// `vitals show <agent> [--port N]`: takes the person to that agent. A click on a notification runs it.
+namespace vitals
+
+/// Tells every open app to go there. When none is open, opens one in the Mac's terminal for scripts.
+priv fn show(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
+    let agent = args.get_cloned(1) ?? ""
+    // It goes into a web address and into a script.
+    if !is_id(agent) {
+        std.sys.Stdio.eprintln("vitals: show needs the id of an agent")
+        return 2
+    }
+    let home = vitals.core.home_dir()
+    let at = vitals.tools.Caller { agent: "", home: home.clone(), port: port.to_u64() }
+    let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
+    let told = provide { http.DnsLookup, http.ClientFetch(local) } { try vitals.tools.post(at, "/api/agents/$agent/show", "{}") }
+    if told is .Ok(text) && (std.json.decode<vitals.daemon.Shown>(text) ?? vitals.daemon.Shown { apps: 0 }).apps > 0 { return 0 }
+    let program = vitals.core.own_program() ?? return 1
+    let script = "$home/open.command"
+    try {
+        std.sys.Fs.write_atomic(script, "#!/bin/sh\nVITALS_HOME=${shell_word(home)} exec ${shell_word(program)} resume $agent --port $port\n")?
+        let _ = std.sys.Process.run(command_of(["/bin/chmod", "700", script.clone()]))?
+        let _ = std.sys.Process.run(command_of(["/usr/bin/open", script.clone()]))?
+        0
+    } catch { _ => 1 }
+}
+
+priv fn command_of(line: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(line[0])
+    for i in 1..line.len() { std.sys.arg(mut cmd, line[i]) }
+    cmd
+}
+
+/// `text` as one word for `sh`, whatever is in it.
+fn shell_word(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// Letters, digits and dashes only, as our own ids are.
+fn is_id(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    !text.is_empty() && text.len() <= 64 && !text.starts_with("-")
+}

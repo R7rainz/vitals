@@ -1,0 +1,179 @@
+namespace vitals.tui
+
+fn beat(ink: Ink, took: u64) -> Beat { Beat { seq: 1, ink, took, state: .Ok } }
+
+fn bar_text(beats: Vec<Beat>, most: u64) -> str { join_text(bars_of(beats, most, 0)) }
+
+test "a bar is as high as its step was long" {
+    assert [vitals.core.height_of(ms) for ms in [0u64, 100, 101, 300, 1000, 1001, 3000, 10_000, 30_000, 100_000, 100_001, 9_000_000]] == [0u64, 0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 7]
+    assert bar_text([beat(.Run, 50), beat(.Run, 200), beat(.Run, 200_000)], 40) == "▁▂█"
+}
+
+test "its colour is the kind of step, and red when it failed" {
+    let bars = bars_of([beat(.Read, 50), beat(.Read, 50), beat(.Change, 50), Beat { state: .Failed, ..beat(.Run, 50) }], 40, 0)
+    assert [b.ink for b in bars] == [Ink.Read, Ink.Change, Ink.Bad] && bars[0].text == "▁▁"
+}
+
+test "with more steps than bars neighbours share one: the longest gives the height, a failure the colour" {
+    let many: Vec<Beat> = [beat(.Read, 50) for _ in 0..100]
+    many[50].took = 200_000
+    many[51] = Beat { state: .Failed, ..beat(.Run, 50) }
+    let bars = bars_of(many, 40, 0)
+    let text = join_text(bars)
+    assert text.str_width() == 40 && text.contains("█")
+    // Both fall into the same bar.
+    assert bars.any({ b => b.ink == Ink.Bad && b.text == "█" }) && [b.clone() for b in bars if b.ink == Ink.Bad].len() == 1
+    for n in [0u64, 1, 39, 40, 41, 79, 81, 2000] { assert bar_text([beat(.Read, 1) for _ in 0..n], 40).str_width() == std.num.min<u64>(n, 40) }
+}
+
+test "a step that runs grows with the clock" {
+    let running: Vec<Beat> = [Beat { seq: 1, ink: .Run, from: 1000 }]
+    assert join_text(bars_of(running, 40, 1050)) == "▁" && join_text(bars_of(running, 40, 21_000)) == "▆"
+}
+
+test "the row says what the steps came to, and in a narrow place first what went wrong" {
+    let item = Item { kind: .Pulse, ts: 1, took: 38_000, beats: [beat(.Read, 50), beat(.Change, 50)], tally: Tally { looked: 2, changed: 1, ran: 4, failed: 1 } }
+    let wide = join_text(pulse_row(item, false, "", 0, 90).pieces)
+    assert wide.starts_with("▁▁   looked at 2 files   changed 1   ran 4 commands   1 failed   ") && wide.ends_with(" 38s") && wide.str_width() == 90
+    assert join_text(words_of(Tally { changed: 1, ran: 1, searched: 1 })) == "searched oncechanged 1 fileran 1 command"
+    for width in 1..120 {
+        let text = join_text(pulse_row(item, false, "", 0, width).pieces)
+        assert text.str_width() <= std.num.max<u64>(width, 6)
+        if width >= 20 { assert text.contains("1 failed") && text.ends_with("38s") }
+    }
+}
+
+test "while it runs, what happens now stands beside the bars" {
+    let item = Item { kind: .Pulse, ts: 1000, beats: [Beat { seq: 1, ink: .Run, from: 1000 }], tally: Tally { ran: 1 } }
+    let row = pulse_row(item, true, "Runs all the tests so far", 13_000, 80)
+    let text = join_text(row.pieces)
+    assert text.starts_with("▆   Runs all the tests so far ") && text.ends_with(" 12s") && row.mute
+    for width in 1..120 { assert join_text(pulse_row(item, true, "Runs all the tests so far", 13_000, width).pieces).str_width() <= std.num.max<u64>(width, 6) }
+}
+
+test "a trace has the newest steps at the right of a flat line, one or two rows high" {
+    let (high, low) = trace("r0e7x3f7", 8, true, false, 0)
+    assert join_text(high) == "     █ █" && join_text(low) == "▁▁▁▁▂███"
+    assert [p.ink for p in low] == [Ink.Faint, Ink.Read, Ink.Change, Ink.Run, Ink.Bad]
+    // Too narrow for all of them: the oldest go. One row alone uses all eight heights.
+    let (_, one) = trace("r0e7x3f7", 2, false, false, 0)
+    assert join_text(one) == "▄█"
+    // The last one is green while the agent works, and grows while its step runs.
+    let (_, live) = trace("r0x.", 4, false, true, 5000)
+    assert join_text(live) == "▁▁▁▅" && live[live.len() - 1].ink == Ink.Live
+    // Nothing done yet, and text that is no list of steps.
+    assert join_text(trace("", 5, true, false, 0).1) == "▁▁▁▁▁" && join_text(trace("zzz", 3, true, false, 0).1).str_width() == 3
+    for n in [0u64, 1, 59, 60] { for wide in [1u64, 16, 60, 200] { assert join_text(trace(std.text.repeat("x4", n), wide, true, true, 0).0).str_width() == wide } }
+}
+
+/// A chat with a finished turn: a remark, two steps, the answer.
+fn worked() -> Vec<vitals.core.Event> {
+    [
+        ev(1, "user", "Fix the price"), ev(2, "say", "I look at the code first.")
+        vitals.core.Event { tool: "Read", call: "c1", detail: "{\"file_path\":\"price.py\"}", ..ev(3, "tool", "Reading price.py") }, vitals.core.Event { call: "c1", detail: "the old price", ..ev(4, "result", "") }
+        vitals.core.Event { tool: "Bash", call: "c2", detail: "{\"command\":\"make test\"}", ..ev(5, "tool", "Runs the tests") }, vitals.core.Event { call: "c2", detail: "all green", ..ev(9, "result", "") }
+        ev(10, "say", "The price is right now."), ev(11, "done", "")
+    ]
+}
+
+fn pulse_in(s: Story) -> u64 {
+    for i in 0..s.items.len() { if s.items[i].kind is .Pulse { return i } }
+    s.items.len()
+}
+
+/// What still shows, without the pulse.
+fn open_items(s: Story) -> str { std.text.join([first_words(i.text, 30) for i in s.items if !i.hidden && !i.shut && !(i.kind is .Pulse | .Fold)], " | ") }
+
+test "the work of a turn stands behind its pulse, the answer does not" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill(worked())
+    let p = pulse_in(s)
+    let x = s.items[p]
+    assert p == 1 && !x.hidden && x.took == 10_000 && x.beats.len() == 2 && x.tally == Tally { looked: 1, ran: 1 }
+    assert [b.took for b in x.beats] == [1000, 4000] && [b.ink for b in x.beats] == [Ink.Read, Ink.Run]
+    assert open_items(s).starts_with("Fix the price | The price is right now.") && !open_items(s).contains("I look")
+    s.toggle(p)
+    assert open_items(s).contains("I look at the code first. | price.py | make test | The price is right now.")
+    s.toggle(p)
+    assert !open_items(s).contains("make test")
+}
+
+test "a remark stays until the next text begins, and a long text always" {
+    let s = Story.new("a1", 0)
+    let all = worked()
+    let _ = s.fill([e.clone() for e in all if e.seq < 10])
+    assert open_items(s) == "Fix the price | I look at the code first."
+    let _ = s.take(ev(9, "delta", "The pri"))
+    assert open_items(s) == "Fix the price | … The pri"
+    let long = Story.new("a1", 0)
+    all[1].text = "One thing.\n\nAnd another."
+    let _ = long.fill(all)
+    assert open_items(long).contains("One thing.") && open_items(long).contains("The price is right now.")
+    // Two texts in a row are one answer.
+    let two = Story.new("a1", 0)
+    let _ = two.fill([ev(1, "user", "Hi"), ev(2, "say", "Hello."), ev(3, "say", "What is next?"), ev(4, "done", "")])
+    assert open_items(two).starts_with("Hi | Hello. | What is next?")
+}
+
+test "a turn that only answers has no pulse once the answer begins" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Hi")])
+    assert !s.items[1].hidden && s.items[1].text == "Starting"
+    let _ = s.take(ev(1, "delta", "Hel"))
+    assert s.items[1].hidden
+    let _ = s.take(ev(2, "say", "Hello"))
+    let _ = s.take(ev(3, "done", ""))
+    assert s.items[1].hidden && s.items[s.items.len() - 1].why == "2s"
+}
+
+test "a question, a failure and a failed check are never folded away" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([
+        ev(1, "user", "Go"), vitals.core.Event { tool: "Bash", call: "c1", ..ev(2, "tool", "Runs it") }, vitals.core.Event { call: "c1", ok: false, detail: "broken", ..ev(3, "result", "") }
+        ev(4, "need", "Which one?"), ev(5, "user", "The first"), vitals.core.Event { tool: "Bash", call: "c2", ..ev(6, "tool", "Runs it") }
+        vitals.core.Event { ok: false, ..ev(7, "check", "The check failed") }, ev(8, "error", "No more tokens")
+    ])
+    let shown = open_items(s)
+    assert shown.contains("Which one?") && shown.contains("The check failed") && shown.contains("No more tokens")
+    let x = s.items[1]
+    assert x.tally.failed == 1 && x.beats[0].state is .Failed && x.took == 3000 && x.state is .Ok
+}
+
+test "nothing behind a closed pulse is laid out, and search, Ctrl+O and a click open it" {
+    let app = ready(80)
+    app.go("a")
+    has_said(mut app, [e.clone() for e in worked() if e.seq < 11])
+    let text = picture(mut app, 80, false)
+    assert text.contains("Thinking") && text.contains("The price is right now.") && !text.contains("make test")
+    let s = app.reader.story
+    for i in 0..s.items.len() { if s.items[i].shut { assert app.reader.heights.height(i) == 0 } }
+    // A step without words of its own shows what it is.
+    let bare = Story.new("a1", 0)
+    let _ = bare.fill([ev(1, "user", "Go"), call_of(2, "Bash", "c", "{\"command\":\"make\"}")])
+    assert bare.items[1].text == "runs make"
+    // Also while a message is typed.
+    press(mut app, "ihello")
+    let _ = app.on_key('o', terminal.MOD_CTRL)
+    let open = picture(mut app, 80, false)
+    assert open.contains("make test") && open.contains("I look at the code first.") && app.box.input.text() == "hello"
+    let _ = app.on_key('o', terminal.MOD_CTRL)
+    assert !picture(mut app, 80, false).contains("make test")
+    let _ = app.on_msg(.Click { on: .Item { column: 0, at: pulse_in(app.reader.story) } })
+    assert picture(mut app, 80, false).contains("make test")
+    let _ = app.on_msg(.Click { on: .Item { column: 0, at: pulse_in(app.reader.story) } })
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "/all green")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert picture(mut app, 80, false).contains("all green")
+}
+
+test "vitals.work opens the work of every turn" {
+    let app = ready(80)
+    app.go("a")
+    has_said(mut app, [e.clone() for e in worked() if e.seq < 11])
+    assert !picture(mut app, 80, false).contains("make test")
+    let _ = app.on_msg(.Answer { call: .Settings, text: std.json.encode(vitals.config.Settings { work: "open" }) })
+    assert picture(mut app, 80, false).contains("make test")
+    let _ = app.on_msg(.Answer { call: .Settings, text: std.json.encode(vitals.config.Settings {}) })
+    assert !picture(mut app, 80, false).contains("make test")
+}

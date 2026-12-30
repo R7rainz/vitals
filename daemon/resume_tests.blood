@@ -5,19 +5,132 @@ priv fn past(kind: str, text: str) -> vitals.core.Event { vitals.core.Event { ki
 test "an agent that goes on hears the request, its steps and what it had not read, even when cut off twice" {
     let events: Vec<vitals.core.Event> = [
         past("user", "Older work"), past("tool", "Reading old.txt"), past("done", "Finished"),
-        past("user", "Add a discount"), past("tool", "Editing price.py"), past("message", "${WAITS}Round it down"),
-        past("stopped", "Cut off"),
+        past("user", "Add a discount"), past("tool", "Editing price.py"), past("message", "${vitals.core.WAITS}Round it down"),
+        ended(CUT_OFF),
     ]
     let first = resume_prompt(events)
     assert first.contains("Add a discount")
     assert first.contains("- Editing price.py (you)")
     assert first.contains("Round it down")
     assert !first.contains("old")
-    events.push(past("user", GO_ON))
+    events.push(past("user", vitals.core.GO_ON))
     events.push(past("tool", "Reading price.py"))
     let second = resume_prompt(events)
     assert second.contains("Add a discount")
     assert second.contains("Editing price.py")
     assert second.contains("Reading price.py")
     assert !second.contains("Round it down")
+}
+
+priv fn ended(why: str) -> vitals.core.Event { vitals.core.Event { kind: "stopped", text: "Stopped", why: why.clone() } }
+
+priv fn waits(text: str, from: str) -> vitals.core.Event {
+    vitals.core.Event { kind: "message", text: "${vitals.core.WAITS}$text", why: from.clone() }
+}
+
+priv fn held(text: str, from: str) -> vitals.core.Event {
+    vitals.core.Event { kind: "message", text: "${vitals.core.WAITS_FOR_ANSWER}$text", why: from.clone() }
+}
+
+test "a new prompt after a cut carries what was left unread, once" {
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), waits("Bread", "you"), ended(CUT_OFF), past("user", "How far are you?")]
+    let told = with_unread("How far are you?", events)
+    assert told.contains("Milk") && told.contains("Bread") && told.ends_with("How far are you?")
+    events.push(past("done", "Finished"))
+    events.push(past("user", "Next"))
+    assert with_unread("Next", events) == "Next"
+    assert unread(events).is_empty()
+}
+
+test "what other agents sent while a question was open comes once, after the answer and under their name" {
+    let asked: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Early", "b1"), past("need", "Which colour?"), past("done", ""), held("Late", "helpers"), waits("Also mine", "you")]
+    for answer in ["Blue", "What is this?"] {
+        let events = asked.clone()
+        events.push(past("user", answer))
+        let told = with_unread(answer, events)
+        assert told.starts_with("$answer\n\n") && told.contains("not from the person")
+        assert told.ends_with("## From b1\nEarly\n\n## From helpers\nLate")
+        assert unread(events) == ["Also mine"]
+        // Cut off before its engine began, and after.
+        events.push(ended(CUT_OFF))
+        assert resume_prompt(events).contains("Late")
+        events.push(past("user", vitals.core.GO_ON))
+        events.push(past("say", "Blue it is"))
+        assert unread(events) == Vec.new<str>()
+        events.push(past("done", ""))
+        events.push(past("user", "Next"))
+        assert with_unread("Next", events) == "Next"
+    }
+    asked.push(ended(""))
+    asked.push(past("user", "Next"))
+    assert with_unread("Next", asked) == "Next"
+}
+
+test "a yes that starts no turn leaves them for the next one" {
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("need", "Save it?"), past("done", ""), held("Late", "b1"), past("user", "yes")]
+    events.push(vitals.core.Event { kind: "done", text: "Saved", why: "yes" })
+    assert sort_mail(events).waiting.len() == 1
+    events.push(vitals.core.Event { kind: "user", text: READ_ON, why: "b1" })
+    assert with_unread(READ_ON, events).ends_with("## From b1\nLate")
+    assert sort_mail(events).waiting.is_empty()
+}
+
+test "while an agent asks, only the person and its lead go on in its line" {
+    provide { Queue.Live } {
+        for who in ["a1", "you", "b1", "a1", "you", "helpers"] { let _ = Queue.submit(Job { agent: "h", prompt: "", from: who.clone() }) }
+        // The first one was handed over at once. What others sent is gone from here, because the answer brings it.
+        for who in ["you", "you", ""] {
+            assert Queue.is_busy("h")
+            assert (if Queue.finish_asking("h", "a1") is .Some(j) { j.from.clone() } else { "" }) == who
+        }
+        assert !Queue.is_busy("h")
+        for who in ["you", "b1", "a1"] { let _ = Queue.submit(Job { agent: "h", prompt: "", from: who.clone() }) }
+        assert (if Queue.finish_asking("h", "a1") is .Some(j) { j.from.clone() } else { "" }) == "a1"
+    }
+}
+
+test "messages that wait in the normal way are not told twice" {
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), waits("Bread", "you"), past("done", "Finished"), past("user", "Milk")]
+    assert with_unread("Milk", events) == "Milk"
+    assert unread(events) == ["Bread"]
+}
+
+test "a stop somebody asked for drops what agents sent, and keeps the person's words" {
+    assert unread([past("user", "Paint"), waits("From a helper", "helpers"), waits("Mine", "you"), ended("")]) == ["Mine"]
+}
+
+test "work that was finished before the cut is not asked for again" {
+    let told = resume_prompt([past("user", "Paint"), past("done", "Finished"), waits("Milk", "you"), ended(CUT_OFF)])
+    assert told.contains("Milk") && !told.contains("Paint")
+}
+
+test "messages given to a turn that never began are given again" {
+    for next in [vitals.core.GO_ON, "How far are you?"] {
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), ended(CUT_OFF), past("user", next), ended(CUT_OFF)]
+        assert resume_prompt(events).contains("Milk")
+        events.push(past("user", "Hello"))
+        assert with_unread("Hello", events).contains("Milk")
+        events.push(past("say", "Hello to you"))
+        events.push(ended(CUT_OFF))
+        assert unread(events).is_empty()
+    }
+}
+
+test "after an undo it goes on with the message that waited, not with the work that was taken back" {
+    let told = resume_prompt([past("user", "Paint"), ended(CUT_OFF), past("status", UNDOING), waits("Milk", "you"), ended(CUT_OFF)])
+    assert told.contains("Milk") && !told.contains("Paint")
+}
+
+test "work that waited for an account goes on with what came in, and with a check that failed" {
+    let events: Vec<vitals.core.Event> = [
+        past("user", "Paint"), past("tool", "Editing a.txt"), vitals.core.Event { ok: false, detail: "2 tests failed", ..past("check", "Not proved") },
+        waits("Milk", "you"), past("paused", "Waits for main"), waits("Eggs", "b"),
+    ]
+    let told = resume_prompt(events)
+    for part in ["no account was free", "Paint", "Editing a.txt", "2 tests failed", "Milk", "Eggs"] { assert told.contains(part) }
+    events.push(vitals.core.Event { account: "main", ..past("user", "Goes on with main") })
+    assert unread(events).is_empty() && with_unread("Next", events) == "Next"
+    // It waited again before any engine had read them. The request is still the first one.
+    events.push(vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "Log in") })
+    assert unread(events) == ["Milk", "Eggs"] && resume_prompt(events).contains("Paint")
 }

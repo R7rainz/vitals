@@ -5,12 +5,14 @@ coordinator, who updates it so everyone sees one version.
 
 ## Goal
 
-A person running many agents can always see what each one is doing and why, on little memory, and work
-carries on when an account runs out.
+A harness people talk to, like Claude Code, jcode or Orca, on little memory. Work carries on when an account runs out.
 
-**We are done when a person can:** open one screen, start several agents, watch each in plain words, answer
-or stop any of them, see one hand work to others, lose an account without losing the task, and change how
-it all looks from one Lua file.
+**Changed by the owner on 2026-12-30:** the first app retold each step in plain sentences. He does not want that. The chat
+comes first, with the agent's own words and its real commands, diffs and output.
+
+**We are done when a person can:** type `vitals` in a folder and talk to an agent at once, let it plan and lead helpers that
+wait for each other, save a prompt that runs by itself at set times, use skills and commands with `/`, move between many
+chats, lose an account without losing the task, and change how it all looks from one Lua file.
 
 **Not doing in the first release:** Windows, cloud or phone access, plugins, voice, a desktop app.
 
@@ -42,15 +44,23 @@ A lane may edit only the folders it owns. Everything between lanes is fixed in [
 - **Model:** Opus. It handles credentials
 
 ### B. Terminal app
-The owner chose a terminal app as the main interface on 2026-12-29. The web page is paused: its files are in `web/`, and the daemon does not serve them.
-- **Owns:** `tui/`, `web/`
-- **Achieves:** `vitals` opens it. All agents at a glance as a tree, one plain-word timeline, answer, stop, accounts
+The owner chose a terminal app as the main interface on 2026-12-29. There is no web page, and no JavaScript in this repository. An unfinished page was removed on 2026-12-30. It is in the history at commit `0cd0024`, folder `web/`.
+- **Owns:** `tui/`
+- **Achieves:** `vitals` opens a chat for this folder, with a message box, live answers, real tool calls with diffs and
+  output, `/` commands, helpers inside their lead's chat, and a list that opens and closes
 - **Done when:** a test drives the real program in a pseudo-terminal through start, follow, answer, stop and a daemon
   restart. Checked on real screens at 80x24 and large, with 0, 1, 12 and 50 agents, and without colour
 - **Look, set by the owner:** pure black (#000000), no yellow or orange. Accents from his Ghostty theme, Karasu Night
 - **Fuzzy finding, set by the owner:** as in his Neovim: Space is the leader, `Space f f` finds an agent
-- **Fallback:** if Blood's `tui` package blocks us, finish the web page instead
 - **Model:** Opus. It is design judgement
+
+### F. Automations and orchestration
+- **Owns:** `daemon/`, `tools/team.blood`, `skills/`
+- **Achieves:** a person says "every weekday at 9 check the open pull requests" and it happens. Helpers can wait for other
+  helpers. A saved way of working as a team is a skill
+- **Done when:** tests with a set clock cover missed times, overlaps and summer time, only the person can create an
+  automation, and a real agent leads three helpers of which one waits for the others
+- **Fallback:** if waiting helpers prove fragile, the lead starts them itself when it is woken
 
 ### C. Web reading and browser
 - **Owns:** `tools/web*`, `tools/browser*`
@@ -112,7 +122,7 @@ Why: [DEVELOPER_LOOP.md](DEVELOPER_LOOP.md). Built in this order, each part usef
 | Claude Code changes its output | Unknown lines are ignored, and the turn still ends with a clear message | Saved sample output is a test |
 | The daemon crashes | It restarts, marks running turns `stopped`, and offers to continue | Event files are append only |
 | An account cannot be tested here | Test against a fake server and say so in STATUS | Never described as working |
-| The Mac gets hot or low on memory | `macwatch` pauses heavy jobs, and no new worker starts | The coordinator carries on alone |
+| The computer gets hot or low on memory | Heavy jobs wait in a queue, and no new worker starts | The coordinator carries on alone |
 | A worker is stuck or off course | It asks after 2 failed attempts. The coordinator takes over from its branch | Every worker commits as it goes |
 | A merge breaks `main` | Undo that merge, fix on the branch | A tag at every gate: `m0`, `m1`, ... |
 

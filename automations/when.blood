@@ -1,0 +1,119 @@
+/// When something runs: reads `every 30m`, `daily 09:00`, `mon,thu 18:30`, `in 20m` or `at 18:30`, and finds the next time.
+/// Knows nothing about what runs. Times are Unix milliseconds. Days and clock times are in the computer's own time zone.
+namespace vitals.automations
+
+/// A change that was not made, in a sentence for whoever asked for it.
+@derive(std.Show)
+pub struct Refused { pub message: str }
+
+pub enum When {
+    /// Again and again, this many milliseconds apart.
+    Every(u64)
+    /// On these days, Monday first, this many minutes after midnight.
+    Days { days: Vec<bool>, minute: u64 }
+    /// Once, this many milliseconds from now.
+    In(u64)
+    /// Once, at the next moment the clock shows this many minutes after midnight.
+    At(u64)
+}
+
+const MINUTE: u64 = 60_000
+const DAY: u64 = 86_400_000
+const DAY_NAMES: Vec<str> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+const HELP: str = "Write it as one of: every 30m, every 2h, daily 09:00, weekdays 09:00, mon,thu 18:30, in 20m, at 18:30"
+
+pub fn read_when(text: str) -> When fails { Refused } {
+    let words = std.text.ascii_lower_str(text).replace(", ", ",").split(" ").filter { w => !w.is_empty() }
+    if words.len() != 2 { fail Refused { message: "\"${vitals.core.headline(text)}\" is not a time. $HELP" } }
+    let (first, second) = (words[0].clone(), words[1].clone())
+    match first {
+        "every" => {
+            let ms = read_length(second)?
+            if ms < 5 * MINUTE || ms > 7 * DAY { fail Refused { message: "\"every\" can be 5 minutes at least and 7 days at most" } }
+            .Every(ms)
+        }
+        "in" => {
+            let ms = read_length(second)?
+            if ms < MINUTE || ms > 30 * DAY { fail Refused { message: "\"in\" can be 1 minute at least and 30 days at most" } }
+            .In(ms)
+        }
+        "at" => .At(read_clock(second)?)
+        "daily" => .Days { days: [true for _ in 0..7], minute: read_clock(second)? }
+        "weekdays" => .Days { days: [d < 5 for d in 0..7], minute: read_clock(second)? }
+        _ => {
+            let asked = first.split(",")
+            for a in asked { if !DAY_NAMES.contains(a) { fail Refused { message: "\"$a\" is not a day. $HELP" } } }
+            .Days { days: [asked.contains(n) for n in DAY_NAMES], minute: read_clock(second)? }
+        }
+    }
+}
+
+/// `30m`, `2h` or `1d` in milliseconds.
+priv fn read_length(text: str) -> u64 fails { Refused } {
+    for (unit, ms) in [("m", MINUTE), ("h", 60 * MINUTE), ("d", DAY)] {
+        if !text.ends_with(unit) { continue }
+        let n = number(text[0..text.len() - 1]) ?? 0
+        if n > 0 && n <= 100_000 { return n * ms }
+    }
+    fail Refused { message: "\"${vitals.core.headline(text)}\" is not a length of time. $HELP" }
+}
+
+/// `09:00` as minutes after midnight.
+priv fn read_clock(text: str) -> u64 fails { Refused } {
+    let parts = text.split(":")
+    if parts.len() == 2 && parts[0].len() <= 2 && parts[1].len() == 2 {
+        let hour = number(parts[0]) ?? 99
+        let minute = number(parts[1]) ?? 99
+        if hour < 24 && minute < 60 { return hour * 60 + minute }
+    }
+    fail Refused { message: "\"${vitals.core.headline(text)}\" is not a time of day. $HELP" }
+}
+
+/// Digits only: `+9` is a number too, but not one a person writes here.
+priv fn number(text: str) -> Option<u64> {
+    for c in text.chars() { if c < '0' || c > '9' { return .None } }
+    try std.num.parse_u64(text)
+}
+
+/// Whether it runs one time only.
+pub fn When.is_once(w: When) -> bool {
+    match w {
+        .In(_) | .At(_) => true
+        _ => false
+    }
+}
+
+/// The first time after `after`.
+pub fn When.next(w: When, after: u64) -> u64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    match w {
+        .Every(ms) | .In(ms) => after + ms
+        .At(minute) => next_day_time([true for _ in 0..7], minute, after)?
+        .Days { days, minute } => next_day_time(days, minute, after)?
+    }
+}
+
+priv fn next_day_time(days: Vec<bool>, minute: u64, after: u64) -> u64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    let now = (after / 1000).to_i64()
+    let today = (now + offset_at(now)?) / 86_400
+    // A week and a day: today's time may be over, and today may be the only day asked for.
+    for day in today..today + 9 {
+        // 1 January 1970 was a Thursday.
+        if !days[((day + 3) % 7).to_u64()] { continue }
+        let at = moment(day * 86_400 + (minute * 60).to_i64())?.to_u64() * 1000
+        if at > after { return at }
+    }
+    after + 7 * DAY
+}
+
+/// Unix seconds when the clock on the wall shows `wall`, which counts seconds from 1970 without any time zone.
+/// When summer time makes it come twice, the first. When it is left out, as much later as the clock jumped.
+priv fn moment(wall: i64) -> i64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    let before = wall - offset_at(wall - 86_400)?
+    if offset_at(before)? == wall - before { return before }
+    let after = wall - offset_at(wall + 86_400)?
+    if offset_at(after)? == wall - after { after } else { before }
+}
+
+priv fn offset_at(seconds: i64) -> i64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Clock.zone_offset(std.time.Timestamp { ns: seconds * 1_000_000_000 })?
+}

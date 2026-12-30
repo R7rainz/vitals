@@ -1,0 +1,49 @@
+namespace vitals.tui
+
+/// Three chats, with `a` open: it works, and it used 38,600 tokens.
+fn watched(width: u64, height: u64) -> App {
+    let app = App { user_home: "/Users/me", here: "/Users/me/work", pane: .Story }
+    app.fit(width, height, 10_000)
+    let _ = app.on_msg(online([vitals.core.Agent { tokens_in: 38_000, tokens_out: 600, beats: "r1e4x7f2", ..some_agent("a", "working") }, some_agent("b", "needs_you"), some_agent("c", "idle")]))
+    app.go("a")
+    app.fit(width, height, 10_000)
+    app
+}
+
+test "a high window has the name, the pulse of the chat and the numbers in two rows" {
+    let app = watched(142, 43)
+    let rows = picture_of(mut app, 142, 43).lines()
+    assert rows[1].starts_with("  Agent a  ") && rows[1].trim_end().ends_with("ASKS YOU    WORKING    TOKENS")
+    assert rows[2].trim_end().ends_with("▁▄██▆    1           1          38.6k")
+    assert rows[2].contains("▁▁▁▁▁▁▁▁") && rows[1].contains("█")
+    // The body starts where the frame says it does.
+    assert app.top_rows() == 4 && app.body_top() == 5
+}
+
+test "a low window has one row with the same in words" {
+    let app = watched(100, 24)
+    let rows = picture_of(mut app, 100, 24).lines()
+    assert rows[1].starts_with("  Agent a  ") && rows[1].contains("1 asks you    1 working    38.6k tokens")
+    assert !rows[2].contains("▁") && app.top_rows() == 3
+}
+
+test "where it is narrow the last numbers go first, and the name always stays" {
+    for height in [12u64, 24, 43] {
+        for width in 40u64..160 {
+            let app = watched(width, height)
+            app.agents[0].name = "Shipping should be free from 5 items on and more"
+            let t = tui.TestApp.new<Msg>(width.to_u16(), height.to_u16())
+            t.draw { mut v => app.draw(mut v) }
+            let text = t.text()
+            assert text.contains("Shipping sh") && (text.contains("asks you") || text.contains("ASKS YOU"))
+        }
+    }
+    let app = watched(142, 43)
+    assert [w.name.clone() for w in app.top_widgets(18, 4, true)] == ["asks"] && [w.name.clone() for w in app.top_widgets(19, 4, true)] == ["asks", "working"]
+}
+
+test "without agents it says so" {
+    let app = App { fresh: true, writing: true, pane: .Story }
+    let _ = app.on_msg(online([]))
+    assert picture_of(mut app, 80, 24).contains("New chat   No agents yet") && picture_of(mut app, 120, 40).contains("No agents yet")
+}

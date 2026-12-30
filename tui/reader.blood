@@ -1,6 +1,26 @@
-/// Where the person is in the open agent's timeline: how tall every item is, what is on the screen, and what the
-/// keys point at. Only items that changed are measured again, so long histories stay cheap.
+/// Where the person is in the open agent's timeline: which part of the history is loaded, how tall every item is,
+/// what is on the screen, and what the keys point at. Only items that changed are measured again.
 namespace vitals.tui
+
+/// Events loaded when an agent is opened, and added each time the person goes further back.
+const LOAD: u64 = 300
+/// The daemon gives at most this many of the newest events. What is further back is read as a part of its own.
+const MOST: u64 = 2000
+/// More items than this are let go while the person follows the newest ones. They can be loaded again.
+const MANY: u64 = 1500
+
+/// A place in a history that survives loading it again.
+pub struct Place {
+    pub seq: u64
+    /// Line of the screen where that event starts. Negative when it starts above the screen.
+    pub row: i64
+    /// Items that are unfolded.
+    pub open: Vec<u64> = []
+}
+
+/// The line for files read in a row and the first of them come from the same event, and so do a message and the pulse under
+/// it, so its number alone would not do.
+fn key_of(i: Item) -> u64 { i.seq * 3 + if i.kind is .Fold { 1 } else if i.kind is .Pulse { 2 } else { 0 } }
 
 pub struct Reader {
     pub story: Story
@@ -9,63 +29,119 @@ pub struct Reader {
     pub page: i64 = 1
     /// The item Enter unfolds.
     pub picked: Option<u64> = .None
-    /// Asked for events and still waiting.
-    pub loading: bool = false
+    /// The call whose answer it waits for.
+    pub waiting: Option<Call> = .None
     /// Something was missed since, so ask again.
     pub behind: bool = false
-    priv width: u64 = 0
-    /// Lines below the top of the screen before older events were added, to stay at the same place.
-    priv keep: Option<i64> = .None
+    /// Where to go once the events are there.
+    pub place: Option<Place> = .None
+    /// The words searched for, the event of the last hit, and the event below which an endless search goes on.
+    pub search: str = ""
+    pub hit: Option<u64> = .None
+    pub hunt: Option<u64> = .None
+    /// Where such a search began, to go back when it finds nothing.
+    pub home: Option<Place> = .None
+    /// The message of the person that was jumped to, until the text moves again.
+    pub spot: Option<u64> = .None
+    pub width: u64 = 0
+    priv tight: bool = false
 }
-
-/// More items than this are let go while the person follows the newest ones. They can be loaded again.
-const MANY: u64 = 1500
 
 pub fn Reader.none() -> Reader { Reader { story: Story.new("", 0), heights: tui.VList.new(64) } }
 
-/// Points at agent `id`, starting `LOAD` events before `last`.
+/// Agent `id` at its newest events. `last` is its last event.
 pub fn Reader.open(id: str, last: u64) -> Reader {
     let r = Reader { story: Story.new(id, std.u64.saturating_sub(last, LOAD)), heights: tui.VList.new(256) }
     r.heights.set_follow_tail(true, 1)
     r
 }
 
+/// Agent `id` at `place`, with `LOAD` events before event `seq`.
+pub fn Reader.around(id: str, seq: u64, last: u64, move place: Place) -> Reader {
+    let story = Story.new(id, std.u64.saturating_sub(seq, LOAD))
+    story.is_past = last > story.from + MOST
+    if story.is_past { story.last = seq + LOAD }
+    Reader { story, heights: tui.VList.new(256), place: .Some(place) }
+}
+
 pub fn Reader.is_open(r: Reader) -> bool { !r.story.id.is_empty() }
+
+/// The call that brings the events it needs next.
+pub fn Reader.call(r: Reader) -> Call {
+    if r.story.is_past { return .Part { id: r.story.id.clone(), before: r.story.last + 1, limit: r.story.last - r.story.from } }
+    .Load { id: r.story.id.clone(), after: r.story.last }
+}
+
+/// Asks for the events it needs next. At most one such call is on its way.
+pub fn Reader.ask(mut r: Reader, mut calls: Vec<Call>) {
+    if r.waiting is .Some(_) {
+        r.behind = true
+        return
+    }
+    let call = r.call()
+    r.waiting = .Some(call.clone())
+    r.behind = false
+    calls.push(call)
+}
 
 /// Brings the heights up to date. Must run before anything is drawn or moved.
 pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
-    if width != r.width {
+    if width != r.width || look.tight != r.tight {
         r.width = width
+        r.tight = look.tight
         r.story.changed = 0
     }
+    if look.work_open != r.story.work_open { r.story.show_work(look.work_open) }
     let follow = r.heights.is_following_tail()
     r.page = std.num.max<u64>(page, 1).to_i64()
+    if r.place is .Some(p) && r.story.loaded {
+        for i in 0..r.story.items.len() { if p.open.contains(key_of(r.story.items[i])) && !r.story.items[i].open { r.story.toggle(i) } }
+    }
     let n = r.story.items.len()
     r.heights.truncate(n)
     for i in std.num.min<u64>(r.story.changed, n)..n {
-        let h = lines_of(r.story.items[i], "", look, width, 0).len().to_i64()
+        let h = lines_of(r.story.items[i], Name {}, look, width).len().to_i64()
         let _ = if i < r.heights.len() { r.heights.set_height(i, h) } else { r.heights.push(h) }
     }
     r.story.changed = n
-    if r.keep is .Some(below) && r.story.loaded {
-        r.heights.scroll_to(r.heights.total_rows() - below, r.page)
-        r.keep = .None
+    if r.place is .Some(p) && r.story.loaded {
+        r.heights.scroll_to(r.heights.top(r.item_of(p.seq)) - p.row, r.page)
+        r.place = .None
     } else if follow {
         r.heights.set_follow_tail(true, r.page)
     }
     if r.picked is .Some(i) && !r.can_pick(i) { r.picked = .None }
 }
 
+/// The first item made from event `seq` or a later one.
+pub fn Reader.item_of(r: Reader, seq: u64) -> u64 {
+    for i in 0..r.story.items.len() { if r.story.items[i].seq >= seq && !(r.story.items[i].kind is .Fold | .Pulse) { return i } }
+    r.story.items.len()
+}
+
+/// Where the person is now, or nothing while they follow the newest events.
+pub fn Reader.here(r: Reader) -> Option<Place> {
+    if r.place is .Some(p) { return .Some(p.clone()) }
+    if r.heights.is_following_tail() && !r.story.is_past || r.story.items.is_empty() { return .None }
+    .Some(r.top_place())
+}
+
+priv fn Reader.top_place(r: Reader) -> Place {
+    let range = r.heights.visible_range(r.page, 0)
+    let first = std.num.min<u64>(range.first, std.u64.saturating_sub(r.story.items.len(), 1))
+    let seq: u64 = if r.story.items.get_view(first) is .Some(i) { i.seq } else { 0 }
+    Place { seq, row: r.heights.top(first) - range.offset_y, open: [key_of(i) for i in r.story.items if i.open] }
+}
+
 /// Whether Enter does something on item `i`.
 pub fn Reader.can_pick(r: Reader, i: u64) -> bool {
     if i >= r.story.items.len() || r.heights.height(i) == 0 { return false }
-    r.story.items[i].kind is .Step | .Think | .Fold | .Asked | .Wrote
+    let x = r.story.items[i]
+    if x.kind is .Fold { !x.text.is_empty() } else if x.kind is .Pulse { !x.beats.is_empty() } else { x.kind is .Step | .Think | .Asked | .Wrote || !x.output.is_empty() }
 }
 
-/// The line the person sees for item `i`: its first one that is not blank.
-priv fn Reader.title_of(r: Reader, i: u64) -> i64 {
-    r.heights.top(i) + if r.story.items[i].kind is .Asked | .Wrote { 1 } else { 0 }
-}
+/// The line the person sees for item `i`: its first one with something of its own on it.
+fn Reader.title_of(r: Reader, i: u64) -> i64 { r.heights.top(i) + if r.story.items[i].gap { 1 } else { 0 } }
 
 priv fn Reader.sees(r: Reader, line: i64) -> bool {
     let top = r.heights.visible_range(r.page, 0).offset_y
@@ -78,7 +154,7 @@ pub fn Reader.step(mut r: Reader, down: bool) {
     if next is .Some(i) && r.sees(r.title_of(i)) {
         r.picked = next
         // Keeps a line of what comes next in sight.
-        if down && !r.sees(r.title_of(i) + 1) { r.heights.scroll_by(1, r.page) }
+        if down && !r.sees(r.title_of(i) + 1) { r.scroll(1) }
         return
     }
     r.scroll(if down { 1 } else { -1 })
@@ -98,17 +174,36 @@ priv fn Reader.next_pick(r: Reader, down: bool) -> Option<u64> {
     }
 }
 
+/// The change an undo means: the picked one, else the newest.
+pub fn Reader.change(r: Reader) -> Option<u64> {
+    if r.picked is .Some(i) && i < r.story.items.len() && r.story.items[i].can_undo { return r.picked }
+    loop (i: u64 = r.story.items.len()) {
+        if i == 0 { break .None }
+        if r.story.items[i - 1].can_undo { break .Some(i - 1) }
+        continue(i - 1)
+    }
+}
+
 /// Moves the text by `lines`.
-pub fn Reader.scroll(mut r: Reader, lines: i64) { r.heights.scroll_by(lines, r.page) }
+pub fn Reader.scroll(mut r: Reader, lines: i64) {
+    r.spot = .None
+    r.heights.scroll_by(lines, r.page)
+}
 
-pub fn Reader.to_start(mut r: Reader) { r.heights.scroll_to(0, r.page) }
-
-pub fn Reader.to_end(mut r: Reader) {
-    r.heights.set_follow_tail(true, r.page)
-    r.picked = .None
+pub fn Reader.to_start(mut r: Reader) {
+    r.spot = .None
+    r.heights.scroll_to(0, r.page)
 }
 
 pub fn Reader.at_start(r: Reader) -> bool { r.heights.visible_range(r.page, 0).offset_y == 0 }
+
+pub fn Reader.at_end(r: Reader) -> bool { r.heights.visible_range(r.page, 0).offset_y + r.page >= r.heights.total_rows() }
+
+/// Says when there is more out of sight, or what is searched for.
+pub fn Reader.place_words(r: Reader) -> str {
+    let place = if !r.story.loaded { "Loading" } else if r.at_start() && r.story.from > 0 { "↑ shows older events" } else if !r.heights.is_following_tail() || r.story.is_past { "End shows the newest" } else { "" }
+    if r.search.is_empty() { place } else { "searching: ${ui.tokens.fit(clean(r.search, false), 20, .Right)}   $place" }
+}
 
 /// Unfolds or folds the picked item.
 pub fn Reader.toggle(mut r: Reader) {
@@ -118,14 +213,74 @@ pub fn Reader.toggle(mut r: Reader) {
     }
 }
 
-/// Starts over `LOAD` events earlier. `false` when there is nothing earlier.
-pub fn Reader.earlier(mut r: Reader) -> bool {
-    if r.loading || !r.story.loaded || r.story.from == 0 { return false }
-    r.keep = .Some(r.heights.total_rows() - r.heights.visible_range(r.page, 0).offset_y)
-    r.story = Story.new(r.story.id, std.u64.saturating_sub(r.story.from, LOAD))
-    r.picked = .None
+/// Opens or closes the work of the newest turn. `false` when it has none.
+pub fn Reader.toggle_work(mut r: Reader) -> bool {
+    let found: Option<u64> = .None
+    for i in 0..r.story.items.len() { if r.story.items[i].kind is .Pulse && !r.story.items[i].beats.is_empty() { found = .Some(i) } }
+    let i = found ?? return false
+    let seen = i < r.heights.len() && r.sees(r.title_of(i))
+    r.story.toggle(i)
+    r.spot = .None
+    // While it runs the newest step is what counts, and once it is closed the answer.
+    if !r.story.is_past && (!r.story.items[i].open || r.story.items[i].state is .Running) {
+        r.heights.set_follow_tail(true, r.page)
+    } else {
+        r.heights.set_follow_tail(false, r.page)
+        if !seen { r.place = .Some(Place { seq: r.story.items[i].seq, row: 0, open: [key_of(x) for x in r.story.items if x.open] }) }
+    }
+    true
+}
+
+/// Goes on `LOAD` events earlier, or later in a part from the past. `false` when there is nothing more, or the last
+/// answer is still on its way. The text stays where it is.
+pub fn Reader.extend(mut r: Reader, last: u64, later: bool) -> bool {
+    if r.waiting is .Some(_) || !r.story.loaded { return false }
+    if later && !r.story.is_past || !later && r.story.from == 0 { return false }
+    let next = Reader.around(r.story.id, if later { r.story.last } else { r.story.from }, last, r.top_place())
+    next.search = r.search.clone()
+    next.hit = r.hit
+    next.hunt = r.hunt
+    next.home = r.home.clone()
+    next.page = r.page
+    r = next
     true
 }
 
 /// Whether so much piled up that starting over at the newest events saves memory.
 pub fn Reader.is_heavy(r: Reader) -> bool { r.story.items.len() > MANY && r.heights.is_following_tail() && r.picked is .None }
+
+/// The nearest item with the searched words: from item `from` on, or before it when going up.
+pub fn Reader.seek(r: Reader, from: u64, down: bool) -> Option<u64> {
+    let n = r.story.items.len()
+    if down {
+        for i in from..n { if r.story.fits(i, r.search) { return .Some(i) } }
+        return .None
+    }
+    loop (i: u64 = std.num.min<u64>(from, n)) {
+        if i == 0 { break .None }
+        if r.story.fits(i - 1, r.search) { break .Some(i - 1) }
+        continue(i - 1)
+    }
+}
+
+/// Brings the hit in item `at` to the upper part of the screen, unfolding what hides it.
+pub fn Reader.land(mut r: Reader, at: u64, look: Look) {
+    r.story.reveal(at)
+    let (shown, _) = r.story.has(at, r.search)
+    let long = r.story.items[at].kind is .Asked | .Wrote
+    if (!shown || long) && !r.story.items[at].open { r.story.toggle(at) }
+    let line: i64 = 0
+    let lines = lines_of(r.story.items[at], Name {}, look, std.num.max<u64>(r.width, 20))
+    for i in 0..lines.len() {
+        if !places_of(join_text(lines[i].pieces), r.search).is_empty() {
+            line = i.to_i64()
+            break
+        }
+    }
+    let seq = r.story.items[at].seq
+    r.spot = .None
+    r.hit = .Some(seq)
+    r.picked = if long || r.story.items[at].kind is .Step || !r.story.items[at].output.is_empty() { .Some(at) } else { .None }
+    r.heights.set_follow_tail(false, r.page)
+    r.place = .Some(Place { seq, row: r.page / 3 - line })
+}

@@ -1,0 +1,78 @@
+/// Long text in the message box, and files. It stands there as one word, such as `[pasted 312 lines]`, so the box stays small and
+/// quick, and is sent and saved whole. In the box's own text such a word is one letter that nobody can type.
+namespace vitals.tui
+
+/// More than this shows as one word: when it is pasted, and when an old message or a draft comes back.
+const PASTED: (u64, u64) = (10, 2000)
+const CAME_BACK: (u64, u64) = (100, 10_000)
+
+/// The first letter that stands for a paste, in a part of Unicode that is left free for this. The next ones follow.
+const FIRST: u32 = 0x10E000
+/// Its length in bytes.
+const LETTER: u64 = 4
+
+priv fn is_long(text: str, most: (u64, u64)) -> bool {
+    if text.len() > most.1 { return true }
+    let lines: u64 = 1
+    for i in 0..text.len() { if text.byte(i) == '\n' { lines += 1 } }
+    lines > most.0
+}
+
+priv fn label(text: str) -> str {
+    let lines = text.lines().len()
+    if lines > 1 { "[pasted $lines lines]" } else { "[pasted ${text.len()} letters]" }
+}
+
+/// `raw` with each paste written out, by its label or whole.
+priv fn Box.written(b: Box, raw: str, whole: bool) -> str {
+    if b.pastes.is_empty() { return raw.clone() }
+    let out = raw.clone()
+    for i in 0..b.pastes.len() { out = out.replace(std.text.from_scalar(FIRST + i.to_u32()), if whole { b.pastes[i].0.clone() } else { clean(b.pastes[i].1, false) }) }
+    out
+}
+
+/// The message as it is sent.
+fn Box.text(b: Box) -> str { with_tabs(b.written(b.input.text(), true)) }
+
+/// The message as it is shown, and where the caret is in that.
+fn Box.shown(b: Box) -> (str, u64) {
+    let raw = b.input.text()
+    let at = b.input.caret()
+    (b.written(raw, false), b.written(raw[0..at].clone(), false).len())
+}
+
+/// Puts `text` into an empty box.
+fn Box.fill(mut b: Box, text: str) {
+    b.pastes = []
+    if is_long(text, CAME_BACK) {
+        b.input.clear()
+        b.add(text)
+    } else { b.input.set_text(text.clone()) }
+}
+
+priv fn Box.add(mut b: Box, text: str) { b.stand_in(text, label(text)) }
+
+/// Puts in one word that stands for `text`.
+fn Box.stand_in(mut b: Box, text: str, word: str) {
+    b.pastes.push((text.clone(), word.clone()))
+    let _ = b.input.insert(std.text.from_scalar(FIRST + (b.pastes.len() - 1).to_u32()))
+}
+
+/// Pasted text goes in without control characters. It is only text: nothing in it is a key.
+fn Box.paste(mut b: Box, raw: str) {
+    let text = clean(raw.replace("\r\n", "\n").replace("\r", "\n"), true)
+    if is_long(text, PASTED) { b.add(text) } else { let _ = b.input.insert(text) }
+}
+
+/// Enter with the caret on such a word writes it out. Returns whether it was on one.
+fn Box.unfold(mut b: Box) -> bool {
+    let raw = b.input.text()
+    let at = b.input.caret()
+    for i in 0..b.pastes.len() {
+        if raw[at..].starts_with(std.text.from_scalar(FIRST + i.to_u32())) {
+            let _ = b.input.replace_range(at, at + LETTER, b.pastes[i].0)
+            return true
+        }
+    }
+    false
+}

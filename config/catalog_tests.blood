@@ -1,0 +1,147 @@
+namespace vitals.config
+
+/// The error for `text`, or empty when it loads.
+priv fn said(text: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let tmp = std.test.TempDir.with_prefix("vitals") ?? return "no temp folder"
+    defer std.test.TempDir.close_quiet(move tmp)
+    std.sys.write_text("${tmp.path()}/vitals.lua", text) ?? return "not written"
+    load(tmp.path()).error
+}
+
+test "two actions on one key of the same screen are refused, naming both" {
+    provide { std.sys.Host } {
+        assert said("vitals.keys.reply = 'a'\n") == "vitals.lua line 1: vitals.keys.answer and vitals.keys.reply are both \"a\". Give one of them another key first. The default settings are in use."
+        assert said("vitals.keys.new = 'z'\nvitals.keys.stop = 'z'\n").starts_with("vitals.lua line 2: vitals.keys.new and vitals.keys.stop are both \"z\"")
+        // Delete is on the accounts screen too.
+        assert said("vitals.keys.delete = 'e'\n").contains("vitals.keys.delete and vitals.keys.change")
+        assert said("vitals.keys.next_hit = 'N'\n").contains("vitals.keys.next_hit and vitals.keys.previous_hit")
+        // A line that moves the other one out of the way makes the file good again.
+        assert said("vitals.keys.reply = 'a'\nvitals.keys.answer = 'z'\n") == ""
+    }
+}
+
+test "the defaults themselves never clash" {
+    assert key_clash(Map.new()) is .None
+}
+
+test "screens that are never up together may share a key" {
+    provide { std.sys.Host } {
+        for fine in [
+            // Search results come before the main keys, and the accounts screen has its own.
+            "vitals.keys.next_hit = 'q'", "vitals.keys.stop = '-'", "vitals.keys.accounts = '-'", "vitals.keys.change = 'r'",
+            "vitals.keys.new = 'b'", "vitals.keys.later = '='", "vitals.keys.stop = '='", "vitals.keys.find = 'F'",
+            "vitals.keys.review = 'w'", "vitals.keys.check = 'L'",
+        ] {
+            assert said(fine) == ""
+        }
+    }
+}
+
+test "keys the app keeps, unknown actions and unusable values are refused" {
+    provide { std.sys.Host } {
+        for bad in ["vitals.keys.new = '1'", "vitals.keys.new = 'j'", "vitals.keys.new = 'k'", "vitals.keys.new = 'enter'",
+            "vitals.keys.new = 'home'", "vitals.keys.new = 'ab'", "vitals.keys.new = ' '", "vitals.keys.new = 'é'",
+            "vitals.keys.new = '\\27'", "vitals.keys.new = 5", "vitals.keys.jump = 'z'", "vitals.keys = 'vim'",
+            "vitals.keys.delete = '='", "vitals.keys.quit = '='", "vitals.theme.accent = 'pink'", "vitals.theme.line = '#12345'",
+            "vitals.theme.bad = 'rgb(256, 0, 0)'", "vitals.theme.hit = 'rgb(1, 2)'", "vitals.theme.need = '#ggg'"]
+        {
+            assert said(bad).starts_with("vitals.lua line 1: ")
+        }
+    }
+}
+
+test "every listed setting can be changed by its line and read back" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let spare: u64 = 0
+        for k in knobs() {
+            let value = match k.name {
+                "slots" => "3"
+                "model" => "opus"
+                "effort" => "low"
+                "awake" | "hints" => "false"
+                "work" => "open"
+                "widgets" => "tokens limits"
+                "panes" => "ask"
+                "panes_most" => "4"
+                _ => if k.name.starts_with("notify.") { "false" } else if k.name.starts_with("theme.") { "#abcdef" } else {
+                    spare += 1
+                    // Letters no default uses.
+                    let letters = "ABDEFGHIJKLMOQTUVWXZbdhl;,:!*<>_&%^|~@#$"
+                    letters[spare - 1..spare].clone()
+                }
+            }
+            add_line(home, line_for(k.name, value)?)?
+            assert value_of(load(home), k.name) == value
+        }
+        // Empty puts each one back.
+        for k in knobs() {
+            if k.name.starts_with("keys.") { continue }
+            add_line(home, line_for(k.name, "")?)?
+        }
+        let now = load(home)
+        assert now.slots == 8 && now.hints && now.notify.done && now.work == "closed" && now.panes == "auto" && now.panes_most == 2 && now.theme.accent == "" && now.model == ""
+    }
+}
+
+test "a kind of agent is made, changed, switched off and put back by one line each" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert std.text.join([k.name.clone() for k in load(home).agents], " ") == "quick reviewer"
+        add_line(home, line_for("agents.tester", r#"{"about":"runs the tests","effort":"low","prompt":"Say \"why\".\nThen stop.","own_copy":true}"#)?)?
+        add_line(home, line_for("agents.tester.model", "Haiku")?)?
+        let made = load(home).agents[2].clone()
+        assert made == Kind { name: "tester", about: "runs the tests", model: "haiku", effort: "low", prompt: "Say \"why\".\nThen stop.", own_copy: true }
+        // What is left out stays, and what is read can be written back.
+        add_line(home, line_for("agents.quick", r#"{"effort":"medium"}"#)?)?
+        let quick = load(home).agents[0].clone()
+        assert quick.effort == "medium" && quick.model == built_in_kinds()[0].model && quick.built_in
+        add_line(home, line_for("agents.tester", value_of(load(home), "agents.tester"))?)?
+        assert load(home).agents[2] == made
+        for name in ["quick", "tester"] { add_line(home, line_for("agents.$name", "false")?)? }
+        assert std.text.join([k.name.clone() for k in load(home).agents], " ") == "reviewer"
+        for name in ["quick", "tester"] { add_line(home, line_for("agents.$name", "")?)? }
+        assert std.json.encode(load(home)) == std.json.encode(Settings {})
+    }
+}
+
+test "a kind that is wrong is refused, naming the part" {
+    provide { std.sys.Host } {
+        for (bad, why) in [("Tester = { about = 'x' }", "cannot be the name"), ("tester = { model = 'opus' }", "needs about"), ("tester = 5", "must be a table"),
+            ("quick.model = 'xhigh'", "is an effort, not a model"), ("quick.effort = 'opus'", "agents.quick.effort"), ("quick.prompt = 5", "must be text"),
+            ("quick.about = 'a\\nb'", "one line"), ("quick.about = ('x'):rep(81)", "80 characters"), ("quick.prompt = ('x'):rep(4001)", "4000 characters"),
+            ("quick.own_copy = 'yes'", "agents.quick.own_copy"), ("quick.tools = 'none'", "agents.quick.tools")]
+        {
+            let got = said("vitals.agents.$bad\n")
+            assert got.starts_with("vitals.lua line 1: ") && got.contains(why)
+        }
+        assert said("for i = 1, 19 do vitals.agents['k' .. i] = { about = 'x' } end\n").contains("20 kinds")
+        assert said("for i = 1, 18 do vitals.agents['k' .. i] = { about = 'x' } end\n") == ""
+    }
+    // A name or a value cannot bring code with it.
+    for bad in ["agents.", "agents.x y.about", "agents.x.about.y", "agents.x.tools", "agents.x = 1 vitals.slots", "agents.X"] { assert line(bad, "1").starts_with("There is no setting called") }
+    assert line("agents.x", "os.exit()").contains("takes the parts to change")
+    assert line("agents.x", r#"{"about":"\"} os.exit() --"}"#) == "vitals.agents.x = vitals.agents.x or {}; vitals.agents.x.about = \"\\\"} os.exit() --\""
+    assert line("agents.x.own_copy", "os.exit()") == "agents.x.own_copy takes true or false"
+}
+
+/// The sentence `line_for` refuses with, or the line.
+priv fn line(name: str, value: str) -> str {
+    try { line_for(name, value)? } catch { Refused { message } => message.clone() }
+}
+
+test "a line can only ever set the one value" {
+    assert line("model", "a\" os.exit() --") == "vitals.model = \"a\\\" os.exit() --\""
+    assert line("theme.accent", "x\\") == "vitals.theme.accent = \"x\\\\\""
+    assert line("model", "a\nb") == "A value must be one line of plain text"
+    assert line("slots", "4 os.exit()") == "vitals.slots takes a whole number"
+    assert line("awake", "false") == "vitals.awake = false" && line("awake", "") == "vitals.awake = true"
+    assert line("notify.done", "nil") == "vitals.notify.done takes true or false"
+    for bad in ["theme.accnt", "x = 1 vitals.slots", "", "keys.", "theme"] {
+        assert line(bad, "1").starts_with("There is no setting called")
+    }
+}

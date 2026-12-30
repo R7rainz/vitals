@@ -1,41 +1,117 @@
-/// Every colour, sign and key of the terminal app in one place, so a settings file can replace them later.
+/// Every colour, sign and key of the terminal app in one place, so settings can replace them.
 /// `Look.pen` turns a role into what the terminal can show. The rest of the app only names roles.
 namespace vitals.tui
 
 /// What a piece of text means. Never a colour directly.
 @derive(Copy, std.Eq, std.Show)
-pub enum Ink { Text, Soft, Strong, Live, Bad, Need, Mark }
+pub enum Ink {
+    Text, Soft, Strong, Live, Bad, Need, Mark, Hit
+    /// The flat line of a pulse.
+    Faint
+    /// The person's own words, a question of an agent, and code and links in a text.
+    You, Ask, Code, Link
+    /// Tools by what they do: read, change, run, look something up, and work with other agents.
+    Read, Change, Run, Search, Team
+    /// The name of an agent: 0 for one the person started, the others for helpers.
+    Voice { n: u64 }
+    /// One word on a faint ground of its colour says what a step was. On the full colour it is a result.
+    Tag { of: Hue }, Proved, Wrong
+}
 
+/// The colour of a tag, by the kind of step.
+@derive(Copy, std.Eq, std.Show)
+pub enum Hue { Looked, Changed, Ran, Others, Quiet, Bad }
+
+/// What is behind a row. Areas are told apart by this and by space, never by lines.
+@derive(Copy, std.Eq, std.Show)
+pub enum Ground { None, Lit, Panel, You, Ask, Code, Plus, Minus }
+
+/// The bars of a pulse, from the lowest.
+const BARS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+
+/// Names of agents. Red would look like a failure, and pink like something that waits for the person.
+const VOICES: [u32; 6] = [0x5CE1F2, 0x2EE6A6, 0xB79BFF, 0x4C9DFF, 0x8FD9C4, 0xA9B8FF]
+
+/// The colours of a monitor on black, the same in every terminal, each readable on every ground here. docs/LOOK.md says what they mean.
 pub struct Look {
-    /// Colours as 0xRRGGBB. 0 follows the terminal's light or dark ground.
-    pub live: u32 = 0
-    pub bad: u32 = 0
-    pub soft: u32 = 0
-    pub mark: u32 = 0
-    /// Ground and text of everything that needs the person: the one loud colour.
-    pub need: u32 = 0xFFD60A
-    pub need_text: u32 = 0x1C1800
+    pub ground: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x000000)
+    pub text: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xD9DEDC)
+    pub strong: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFFFFFF)
+    pub soft: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x7F8A87)
+    /// Ground of boxes, such as the one for messages, and of what the person said.
+    pub panel: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0C1110)
+    pub you: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0D1D33)
+    /// Ground of text selected with the mouse.
+    pub selected: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1F4068)
+    /// Grounds of new and old lines, faint enough to read the accents on.
+    pub plus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x06231A)
+    pub minus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x2A0E13)
+    /// Ground of the line the cursor is on, and of fields.
+    pub line: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1B2422)
+    pub live: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x2EE6A6)
+    pub bad: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFF5D6C)
+    /// Ground of everything that needs the person: the one loud colour.
+    pub need: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFF6FB5)
+    pub mark: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x4C9DFF)
+    pub hit: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x5CE1F2)
+    /// Commands that ran.
+    pub ran: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xB79BFF)
     /// Signs for each state. A state never shows by colour alone.
     pub working: str = "●"
     pub queued: str = "○"
     pub needs_you: str = "?"
     pub failed: str = "✕"
     pub stopped: str = "■"
+    pub cut_off: str = "↻"
     pub finished: str = "✓"
-    pub cursor: str = "▌"
+    pub cursor: str = "›"
+    /// The person wants to see the steps of every turn.
+    pub work_open: bool = false
+    /// A small window: no air.
+    pub tight: bool = false
     pub keys: Keys = Keys {}
 }
 
-/// One letter each. Arrows, Enter, Esc, Tab, Page Up and Page Down are fixed.
+/// One key each. Arrows, Enter, Esc, Page Up and Page Down are fixed, and so are 1 to 9.
 @derive(Copy)
 pub struct Keys {
     pub new: u32 = 'n'
     pub answer: u32 = 'a'
+    /// Both go to the message box.
+    pub write: u32 = 'i'
     pub reply: u32 = 'r'
     pub stop: u32 = 's'
     pub delete: u32 = 'x'
+    /// Lets an agent that was cut off go on, or all of them.
+    pub go_on: u32 = 'o'
+    pub go_on_all: u32 = 'C'
+    /// Takes back changed files.
+    pub undo: u32 = 'u'
+    pub review: u32 = 'R'
+    /// The command that proves work in the project.
+    pub check: u32 = 'p'
+    /// Several agents side by side.
+    pub split: u32 = 'v'
+    /// The list of agents at the side.
+    pub list: u32 = 'e'
+    /// The agent in a pane of the terminal.
+    pub pane: u32 = 'P'
     pub accounts: u32 = 'c'
     pub quit: u32 = 'q'
+    /// Both open the menu of keys.
+    pub menu: u32 = ' '
+    pub help: u32 = '?'
+    pub find: u32 = 'f'
+    pub search: u32 = '/'
+    pub search_all: u32 = 'g'
+    pub next: u32 = ']'
+    pub previous: u32 = '['
+    pub last: u32 = '`'
+    /// The next one that asks or failed.
+    pub waiting: u32 = 9
+    /// While a search in a timeline is on.
+    pub next_hit: u32 = 'n'
+    pub previous_hit: u32 = 'N'
     /// On the accounts screen.
     pub change: u32 = 'e'
     pub switch: u32 = 'o'
@@ -44,6 +120,23 @@ pub struct Keys {
     pub later: u32 = '+'
     /// Shown while the daemon is gone.
     pub start_again: u32 = 'S'
+    /// Through the person's own messages, one by one or in a list.
+    pub previous_ask: u32 = '{'
+    pub next_ask: u32 = '}'
+    pub timeline: u32 = 't'
+    /// Everything about the open agent.
+    pub agent: u32 = 'm'
+    pub copy: u32 = 'y'
+    pub copy_code: u32 = 'Y'
+}
+
+/// How a key is written on the screen.
+pub fn key_name(code: u32) -> str {
+    match code {
+        9 => "Tab"
+        ' ' => "Space"
+        _ => std.text.from_scalar(code)
+    }
 }
 
 pub fn Look.sign(l: Look, state: str) -> str {
@@ -53,41 +146,189 @@ pub fn Look.sign(l: Look, state: str) -> str {
         "needs_you" => l.needs_you.clone()
         "failed" => l.failed.clone()
         "stopped" => l.stopped.clone()
+        "cut_off" => l.cut_off.clone()
         _ => l.finished.clone()
     }
 }
+
+/// The state a person sees: cut off is not the same as stopped on purpose.
+pub fn state_of(a: vitals.core.Agent) -> str { if a.cut_off { "cut_off" } else { a.state.clone() } }
 
 pub fn ink_of(state: str) -> Ink {
     match state {
         "working" => .Live
         "failed" => .Bad
         "needs_you" => .Need
+        "cut_off" => .Mark
         _ => .Soft
     }
 }
 
-/// The style for a role. Without colour the terminal's bold, dim and reverse take over.
+/// The colours of surfaces. Without colour the terminal keeps its own ground.
+pub fn Look.theme(l: Look, depth: std.sys.ColorDepth) -> tui.Theme {
+    if depth is .Mono { return tui.Theme.dark(depth) }
+    tui.Theme { base: l.ground, sunken: l.line, overlay: l.panel, selected: l.line, border: l.line, text: tui.InkPen { foreground: l.text }, depth, ..tui.Theme.dark(depth) }
+}
+
+/// The style for a role. Without colour bold, dim, underline and reverse take over.
 pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
-    let plain = t.depth is .Mono
+    if t.depth is .Mono {
+        return match ink {
+            .Text | .Live | .Read | .Change | .Run | .Search | .Team => tui.Style {}
+            .Soft | .Faint => tui.Style { dim: true }
+            .Strong | .Bad | .Mark | .You | .Ask | .Code | .Voice { .. } => tui.Style { bold: true }
+            .Link => tui.Style { underline: true }
+            .Need | .Proved | .Wrong => tui.Style { reverse: true, bold: true }
+            .Tag { .. } => tui.Style { bold: true }
+            .Hit => tui.Style { underline: true, bold: true }
+        }
+    }
     match ink {
-        .Text => tui.Style.from_pen(t.text)
-        .Strong => tui.Style { bold: true, ..tui.Style.from_pen(t.text) }
-        .Soft => tinted(t.quiet, l.soft, plain)
-        .Live => tinted(t.ok, l.live, plain)
-        .Bad => tinted(t.danger, l.bad, plain)
-        .Mark => tinted(t.accent, l.mark, plain)
-        .Need => if plain { tui.Style { reverse: true, bold: true } } else {
-            tui.Style { foreground: rgb(l.need_text), background: rgb(l.need), bold: true }
+        .Text => tui.Style { foreground: l.text }
+        .Soft => tui.Style { foreground: l.soft }
+        .Faint => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.soft, 80) }
+        .Strong => tui.Style { foreground: l.strong, bold: true }
+        .Live => tui.Style { foreground: l.live }
+        .Bad => tui.Style { foreground: l.bad }
+        .Mark => tui.Style { foreground: l.mark, bold: true }
+        .Hit => tui.Style { foreground: l.hit, bold: true }
+        .You => tui.Style { foreground: l.strong, bold: true }
+        .Read | .Search => tui.Style { foreground: l.mark }
+        .Ask => tui.Style { foreground: l.need, bold: true }
+        .Code | .Team => tui.Style { foreground: l.hit }
+        .Link => tui.Style { foreground: l.mark, underline: true }
+        .Change => tui.Style { foreground: l.live }
+        .Run => tui.Style { foreground: l.ran }
+        .Voice { n } => tui.Style { foreground: ui.tokens.PackedColor.hex(VOICES[if n == 0 { 0 } else { (n - 1) % (VOICES.len() - 1) + 1 }]), bold: true }
+        .Need => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.need, bold: true }
+        .Proved => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.live, bold: true }
+        .Wrong => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.bad, bold: true }
+        .Tag { of } => {
+            let c = match of { .Looked => l.mark, .Changed => l.live, .Ran => l.ran, .Others => l.hit, .Quiet => l.soft, .Bad => l.bad }
+            tui.Style { foreground: c, background: ui.tokens.PackedColor.tint(l.ground, c, FAINT), bold: true }
         }
     }
 }
 
-priv fn tinted(pen: tui.InkPen, own: u32, plain: bool) -> tui.Style {
-    let style = tui.Style.from_pen(pen)
-    if own != 0 && !plain { style.foreground = rgb(own) }
-    style
+/// How much of its colour the ground of a tag has, of 255.
+const FAINT: u8 = 44
+
+/// The colour behind a row.
+/// `style` for text that is selected.
+pub fn Look.chosen(l: Look, move style: tui.Style, t: tui.Theme) -> tui.Style { if t.depth is .Mono { tui.Style { reverse: true, ..style } } else { tui.Style { background: l.selected, ..style } } }
+
+pub fn Look.ground_of(l: Look, g: Ground, t: tui.Theme) -> ui.tokens.PackedColor {
+    if t.depth is .Mono { return if g is .Lit { t.selected } else { ui.tokens.PackedColor.default() } }
+    match g {
+        .None => ui.tokens.PackedColor.default()
+        .Lit => t.selected
+        .Panel | .Code => l.panel
+        .You => l.you
+        .Ask => ui.tokens.PackedColor.tint(l.ground, l.need, FAINT)
+        .Plus => l.plus
+        .Minus => l.minus
+    }
 }
 
-priv fn rgb(c: u32) -> ui.tokens.PackedColor {
-    ui.tokens.PackedColor.rgb((c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8())
+/// The colours and keys the person set, and the usual ones for the rest. Also names the first colour that cannot be read.
+pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
+    let l = Look { work_open: s.work == "open" }
+    let wrong = ""
+    let t = s.theme
+    for (name, value) in [
+        ("accent", t.accent.clone()), ("background", t.background.clone()), ("text", t.text.clone()), ("strong", t.strong.clone()), ("soft", t.soft.clone())
+        ("panel", t.panel.clone()), ("you", t.you.clone()), ("selected", t.selected.clone()), ("line", t.line.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone()), ("hit", t.hit.clone()), ("ran", t.ran.clone())
+    ] {
+        if value.is_empty() { continue }
+        let c = colour_of(value) ?? {
+            if wrong.is_empty() { wrong = "vitals.theme.$name" }
+            continue
+        }
+        match name {
+            "accent" => l.mark = c
+            "background" => l.ground = c
+            "text" => l.text = c
+            "strong" => l.strong = c
+            "soft" => l.soft = c
+            "line" => l.line = c
+            "panel" => l.panel = c
+            "you" => l.you = c
+            "selected" => l.selected = c
+            "live" => l.live = c
+            "bad" => l.bad = c
+            "need" => l.need = c
+            "hit" => l.hit = c
+            _ => l.ran = c
+        }
+    }
+    for (name, text) in s.keys.entries() {
+        let code = vitals.config.key_code(text)
+        if code != 0 { l.keys.set(name, code) }
+    }
+    (l, wrong)
+}
+
+fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.write, k.reply, k.stop, k.delete, k.go_on, k.go_on_all, k.undo, k.review, k.check, k.split, k.list, k.pane, k.accounts, k.quit, k.menu, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again, k.previous_ask, k.next_ask, k.timeline, k.agent, k.copy, k.copy_code] }
+
+fn Keys.set(mut k: Keys, name: str, code: u32) {
+    match name {
+        "new" => k.new = code
+        "answer" => k.answer = code
+        "write" => k.write = code
+        "reply" => k.reply = code
+        "stop" => k.stop = code
+        "delete" => k.delete = code
+        "go_on" => k.go_on = code
+        "go_on_all" => k.go_on_all = code
+        "undo" => k.undo = code
+        "review" => k.review = code
+        "check" => k.check = code
+        "split" => k.split = code
+        "list" => k.list = code
+        "pane" => k.pane = code
+        "accounts" => k.accounts = code
+        "quit" => k.quit = code
+        "menu" => k.menu = code
+        "help" => k.help = code
+        "find" => k.find = code
+        "search" => k.search = code
+        "search_all" => k.search_all = code
+        "next" => k.next = code
+        "previous" => k.previous = code
+        "last" => k.last = code
+        "waiting" => k.waiting = code
+        "next_hit" => k.next_hit = code
+        "previous_hit" => k.previous_hit = code
+        "change" => k.change = code
+        "switch" => k.switch = code
+        "fixed" => k.fixed = code
+        "earlier" => k.earlier = code
+        "later" => k.later = code
+        "start_again" => k.start_again = code
+        "previous_ask" => k.previous_ask = code
+        "next_ask" => k.next_ask = code
+        "timeline" => k.timeline = code
+        "agent" => k.agent = code
+        "copy" => k.copy = code
+        "copy_code" => k.copy_code = code
+        _ => {}
+    }
+}
+
+/// `#rgb`, `#rrggbb` or `rgb(r, g, b)`.
+pub fn colour_of(text: str) -> Option<ui.tokens.PackedColor> {
+    let s = text.trim().lower()
+    if s.starts_with("rgb(") && s.ends_with(")") {
+        let parts = [std.num.parse_u64(p.trim()) ?? 256 for p in std.text.split(s[4..s.len() - 1].clone(), ",")]
+        if parts.len() != 3 || parts[0] > 255 || parts[1] > 255 || parts[2] > 255 { return .None }
+        return .Some(ui.tokens.PackedColor.rgb(parts[0].to_u8(), parts[1].to_u8(), parts[2].to_u8()))
+    }
+    if !s.starts_with("#") || (s.len() != 4 && s.len() != 7) { return .None }
+    let sum: u32 = 0
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        let digit: u32 = if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { return .None }
+        sum = if s.len() == 4 { sum << 8 | digit * 17 } else { sum << 4 | digit }
+    }
+    .Some(ui.tokens.PackedColor.hex(sum))
 }

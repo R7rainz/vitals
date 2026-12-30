@@ -1,0 +1,79 @@
+namespace vitals.tui
+
+fn picture_of(mut a: App, width: u16, height: u16) -> str {
+    let t = tui.TestApp.new<Msg>(width, height)
+    a.fit(width.to_u64(), height.to_u64(), 10_000)
+    t.draw { mut v => a.draw(mut v) }
+    t.text()
+}
+
+fn labels(a: App) -> str {
+    let out: Vec<str> = []
+    for g in a.groups() { for h in g.keys { out.push(h.label.clone()) } }
+    std.text.join(out, ", ")
+}
+
+test "the menu has only what works right now" {
+    let app = ready(80)
+    app.go("c")
+    assert labels(app).contains("delete it") && !labels(app).contains("stop it") && !labels(app).contains("go on") && !labels(app).contains("undo")
+    app.go("a")
+    assert labels(app).contains("stop it") && !labels(app).contains("delete it") && !labels(app).contains("side by side")
+    assert !labels(App {}).contains("find") && labels(App {}).contains("new agent")
+}
+
+test "no key in the menu answers that it can do nothing" {
+    for (pane, width) in [(Pane.List, 140u64), (Pane.Story, 140u64), (Pane.Story, 60u64)] {
+        for id in ["a", "b", "c"] {
+            let app = ready(width)
+            app.go(id)
+            if pane is .Story { app.start_reading() }
+            for g in app.groups() {
+                for h in g.keys {
+                    if h.code == 0 { continue }
+                    let one = app.clone()
+                    press(mut one, " ")
+                    assert one.menu
+                    let _ = one.on_key(h.code, 0)
+                    assert !one.menu && one.note.is_empty()
+                }
+            }
+        }
+    }
+}
+
+test "the next key closes the menu and does its action, Space and Esc only close it" {
+    let app = ready(80)
+    press(mut app, " n")
+    assert !app.menu && app.form is .Some(_)
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "  ?")
+    assert app.menu
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert !app.menu && app.shows_list()
+}
+
+test "the menu shows every one of its keys, also in a small window" {
+    for (w, h) in [(80u16, 24u16), (60u16, 15u16), (40u16, 10u16), (200u16, 60u16)] {
+        let app = ready(w.to_u64())
+        press(mut app, " ")
+        let seen = picture_of(mut app, w, h)
+        for i in 0..20 {
+            let (rows, all) = app.menu_size()
+            if rows == all { break }
+            let _ = app.on_key(terminal.KEY_PAGE_DOWN, 0)
+            seen.push(picture_of(mut app, w, h))
+        }
+        assert app.menu
+        for g in app.groups() { for x in g.keys { assert seen.contains(x.label) && seen.contains(x.key) } }
+    }
+}
+
+test "the bottom line has few keys, the answer first, and always the one for the menu" {
+    let app = ready(80)
+    for w in [40u16, 60, 80, 200] {
+        let last = ""
+        for line in picture_of(mut app, w, 24).lines() { if !line.trim().is_empty() { last = line.trim() } }
+        assert last.contains("a answer") && last.ends_with("Space all keys")
+    }
+}

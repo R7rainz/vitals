@@ -4,15 +4,36 @@ namespace vitals.tui
 
 /// Redraw at least this often, because the times on the screen move.
 const TICK_MS: u64 = 1000
+/// Between two steps of a text that moves because the mouse is behind its edge.
+const BEAT_MS: i64 = 50
+
+pub extern service Handlers { fn signal(signo: i32, handler: u64) -> u64 = "signal" }
+
+/// How the app ended: its exit status, and what the person wants done in the plain terminal next.
+pub struct Ended { pub status: u8, pub next: Option<Tmux> = .None }
 
 /// Runs the app until the person quits. Call only from `main`, which has to open the terminal services itself.
-/// Returns the exit status.
-pub fn run(port: u16) -> u8
-    needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys }
+pub fn run(port: u16, move start: Start) -> Ended
+    needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Handlers }
 {
+    let beside = Beside.here()
+    if !beside.mark.is_empty() && start is .Named { word } {
+        // Its agent has a pane already, and never gets two.
+        let .Some(lock) = vitals.panes.hold(vitals.core.home_dir(), word, beside.mark, beside.place.at) else { return Ended { status: 0 } }
+        defer std.sys.Fs.Lock.release(move lock)
+        return run_app(port, start.clone(), move beside)
+    }
+    run_app(port, move start, move beside)
+}
+
+priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
+    needs { std.sys.Host, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Handlers }
+{
+    forget_parents_signals()
     let here = std.sys.Fs.resolve(".") ?? "/"
     let user_home = std.sys.Env.var("HOME") ?? ""
     let at = vitals.tools.Caller { agent: "", home: vitals.core.home_dir(), port: port.to_u64() }
+    let opener = vitals.panes.Opener { place: beside.place.clone(), home: std.sys.Fs.resolve(at.home) ?? at.home.clone(), port: at.port, dir: here.clone(), program: std.sys.Process.self_path() ?? "vitals", path: std.sys.Env.var("PATH") ?? "" }
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     provide { http.DnsLookup, http.ClientFetch(local), http.TlsNone } {
         let config = tui.RunConfig { title: "Vitals", tick_ms: TICK_MS }
@@ -25,39 +46,107 @@ pub fn run(port: u16) -> u8
         defer std.sync.Channel.release(move news)
         let calls = std.sync.Channel.new<Call>(0)
         defer std.sync.Channel.release(move calls)
+        let panes = std.sync.Channel.new<Call>(0)
+        defer std.sync.Channel.release(move panes)
+        let beats = std.sync.Channel.new<i64>(1)
+        defer std.sync.Channel.release(move beats)
+        let mux = terminal.caps_from_env().mux
+        let clipboard = Clipboard.here()
         let waker = wake.waker()
-        let app = App { port: port.to_u64(), here, user_home }
+        let view = load_view(at.home)
+        let app = App { start, port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
-            let caller = fork { make_calls(at, calls, inbox.sink(), waker) }
+            let caller = fork { make_calls(at, clipboard, calls, inbox.sink(), waker) }
+            let pane_opener = fork { keep_panes(opener, panes, inbox.sink(), waker) }
+            let clock = fork { keep_time(beats, inbox.sink(), waker) }
             let status = tui.run(
                 mut screen, mut app, config, wake, inbox,
                 { mut a, mut v =>
+                    a.learn_branch()
                     a.fit(v.width().to_u64(), v.height().to_u64(), vitals.core.now_ms())
+                    learn_zone(mut a)
                     a.draw(mut v)
+                    // A new size can open a timeline.
+                    send_calls(mut a, calls, panes)
+                    a.save_drafts(at.home, false)
+                    // A pane is not where the person left the app.
+                    if a.beside.mark.is_empty() { a.save_view(at.home) }
                 },
                 { mut a, move msg =>
+                    a.now = vitals.core.now_ms()
                     let act = a.on_msg(msg)
-                    send_calls(mut a, calls)
+                    send_calls(mut a, calls, panes)
+                    // Between two drawings, so it never lands inside one.
+                    if a.to_terminal is .Some(text) {
+                        let _ = try std.sys.Stdio.write_out(std.bytes.of_str(terminal.clip_seq_for(text, mux)).view_of())
+                        a.to_terminal = .None
+                    }
+                    ask_beat(mut a, beats)
                     act
                 },
                 { mut a, ev, raw =>
+                    a.now = vitals.core.now_ms()
+                    a.dropped = if ev is .Paste { span } { files_in(std.bytes.to_str(raw[span.off..span.off + span.len]) ?? "") } else { [] }
                     let act = a.on_event(ev, raw)
-                    send_calls(mut a, calls)
+                    send_calls(mut a, calls, panes)
+                    ask_beat(mut a, beats)
                     act
                 },
             )
             listener.cancel()
             batcher.cancel()
+            app.save_drafts(at.home, true)
             caller.cancel()
+            pane_opener.cancel()
+            clock.cancel()
             status
         }
-        if status == 0 { 0 } else { 1 }
+        Ended { status: if status == 0 { 0 } else { 1 }, next: app.beside.next }
     }
 }
 
-priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>) {
-    for c in a.calls { let _ = calls.try_send(c.clone()) }
+/// The clock on the wall, looked at once a minute, because people travel and clocks change.
+priv fn learn_zone(mut a: App) needs { std.sys.Clock } {
+    if a.zone_at > 0 && since(a.zone_at, a.now) < 60_000 { return }
+    a.zone_at = a.now
+    let now = std.time.Timestamp { ns: a.now.to_i64() * 1_000_000 }
+    let here = std.time.local(now) ?? return
+    // Zones are whole quarters of an hour, from 12 hours behind to 14 ahead.
+    for i in -48i64..57 { if std.time.utc(std.time.Timestamp { ns: now.ns + i * 900_000_000_000 }) == here { a.zone = i * 15 } }
+}
+
+priv fn ask_beat(mut a: App, beats: std.sync.Channel<i64>) {
+    if !a.beat { return }
+    a.beat = false
+    a.beating = beats.try_send(BEAT_MS) is .Ok(_)
+}
+
+/// Says when a moment has passed, each time somebody asks.
+priv fn keep_time(beats: std.sync.Channel<i64>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker) needs { terminal.TermWakeSys, std.tasks.Tasks } {
+    defer std.sync.Sink.release(move inbox)
+    loop {
+        let ms = beats.recv() ?? return
+        let _ = try std.tasks.sleep(std.time.millis(ms))
+        if inbox.send(Msg.Beat) is .Err(_) { return }
+        let _ = waker.wake()
+    }
+}
+
+priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>, panes: std.sync.Channel<Call>) {
+    for c in a.calls {
+        if c is .OpenPane { .. } | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
+    }
     a.calls.clear()
+}
+
+/// A program that catches a signal passes a mark of that on to what it starts, on a Mac. The terminal package takes the
+/// mark for a handler of ours and adds none, so a kill would leave the terminal broken. Setting the default clears it.
+priv fn forget_parents_signals() needs { Handlers } {
+    for s in [std.os.SIGHUP, std.os.SIGINT, std.os.SIGQUIT, std.os.SIGTERM, std.os.SIGTSTP, std.os.SIGCONT, std.os.SIGWINCH] {
+        let was = Handlers.signal(s, std.os.SIG_DFL)
+        // Such as `nohup`, which wants the signal ignored.
+        if was != std.os.SIG_DFL { let _ = Handlers.signal(s, was) }
+    }
 }

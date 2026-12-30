@@ -40,13 +40,32 @@ vitals.effort = "high"
 vitals.notify.done = false
 vitals.theme.accent = "#0a7"
 vitals.theme.background = "rgb(10, 20, 30)"
-local white = "wh" .. "ite"
+vitals.theme.panel = "#111"
+vitals.theme.you = "#012"
+vitals.hints = false
+vitals.rail = false
+local white = "#" .. "FFF"
 vitals.theme.text = white
+vitals.theme.strong = "#000000"
+vitals.theme.soft = "rgb(0, 0, 0)"
+vitals.theme.line = "#123"
+vitals.theme.live = "#0f0"
+vitals.theme.bad = "#f00"
+vitals.theme.need = "#ff0"
+vitals.theme.hit = "#0ff"
+vitals.theme.ran = "#b79bff"
+vitals.keys.next = "l"
+vitals.keys.waiting = "Tab"
+vitals.keys.quit = "Q"
+vitals.keys.help = ""
 "##)
         assert got.error == ""
         assert got.slots == 3 && got.model == "claude-opus-4-1[1m]" && got.effort == "high"
-        assert got.notify.need && !got.notify.done
-        assert got.theme.accent == "#0a7" && got.theme.background == "rgb(10, 20, 30)" && got.theme.text == "white"
+        assert got.notify.need && !got.notify.done && !got.hints
+        assert got.theme.accent == "#0a7" && got.theme.background == "rgb(10, 20, 30)" && got.theme.text == "#FFF"
+        for name in ["panel", "you", "strong", "soft", "line", "live", "bad", "need", "hit", "ran"] { assert !value_of(got, "theme.$name").is_empty() }
+        assert got.keys.len() == 3 && value_of(got, "keys.next") == "l" && value_of(got, "keys.help") == ""
+        assert key_code(value_of(got, "keys.waiting")) == 9 && key_code(value_of(got, "keys.quit")) == 81
     }
 }
 
@@ -67,7 +86,7 @@ test "a wrong value names its line and the setting" {
         assert why.starts_with("vitals.lua line 2: vitals.slots must be a whole number from 1 to 64")
         for bad in ["vitals.slots = 0", "vitals.slots = 65", "vitals.slots = 2.5", "vitals.slots = 0/0", "vitals.slots = 1e300",
             "vitals.effort = 'huge'", "vitals.model = 4", "vitals.model = '--dangerously-skip-permissions'",
-            "vitals.model = 'a b'", "vitals.notify.done = 'no'", "vitals.notify = false", "vitals.theme = 'dark'",
+            "vitals.model = 'a b'", "vitals.notify.done = 'no'", "vitals.panes = 'yes'", "vitals.panes_most = 0", "vitals.notify = false", "vitals.theme = 'dark'",
             "vitals.theme.accent = 'red; } body { display: none'", "vitals.theme.accent = 'URL(http://x)'",
             "vitals.theme.font = 'mono'", "vitals.theme.font_size = 12", "vitals.theme.density = 'compact'",
             "vitals.theme.accnt = 'red'", "vitals.colour = 1", "vitals.slots = {}", "vitals[1] = 2", "vitals = 5",
@@ -179,5 +198,15 @@ test "a file that is a shortcut stays a shortcut" {
         assert refusal(home, "vitals.slots = 3") == ""
         assert std.sys.Fs.read_text("$home/dotfiles.lua")?.contains("vitals.slots = 3")
         assert load(home).slots == 3
+    }
+}
+
+test "widgets are names in the person's order, and a wrong one is named with those there are" {
+    provide { std.sys.Host } {
+        assert loaded("vitals.widgets = \" Tokens  limits tokens none\"").widgets == "tokens limits" && loaded("vitals.widgets = \"none\"").widgets == "none"
+        assert loaded("vitals.widgets = \"\"").widgets == ""
+        let why = error_of("vitals.widgets = \"tokens clock\"")
+        assert why.contains("no \"clock\"") && why.contains("asks, working") && error_of("vitals.widgets = {}").contains("names in quotes")
+        for w in USUAL_WIDGETS.split(" ") { assert loaded("vitals.widgets = \"$w\"").widgets == w }
     }
 }

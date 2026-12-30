@@ -19,13 +19,50 @@ test "a turn moves an agent from queued to working to idle and adds up its time"
     assert a.last_seq == 4
 }
 
+priv fn step(ts: u64, tool: str) -> Event { Event { tool: tool.clone(), ..at(ts, 2, "tool", "") } }
+
+test "the newest steps are kept in two letters each" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(at(1000, 1, "user", "hi"))
+    a.apply(step(1000, "Read"))
+    assert a.beats == "r."
+    a.apply(at(1050, 3, "result", ""))
+    a.apply(step(2000, "mcp__vitals__edit_file"))
+    a.apply(Event { ok: false, ..at(7000, 4, "result", "") })
+    a.apply(step(8000, "Bash"))
+    a.apply(step(8000, "Grep"))
+    assert a.beats == "r0f4x.s."
+    a.apply(at(8200, 5, "done", ""))
+    assert a.beats == "r0f4x1s1"
+    a.apply(at(8300, 6, "result", ""))
+    for _ in 0..70u64 { a.apply(step(9000, "Read")) }
+    assert a.beats == "r.".repeat(60)
+}
+
 test "a question outlives the end of the turn that asked it" {
     let a = Agent { id: "a", name: "A", dir: "/" }
     a.apply(at(1, 1, "user", "hi"))
     a.apply(at(2, 2, "need", "Which colour?"))
-    a.apply(at(3, 3, "done", ""))
+    a.apply(at(3, 3, "tool", "Reading a file"))
+    a.apply(at(4, 4, "done", ""))
     assert a.state == "needs_you"
     assert a.doing == "Which colour?"
+}
+
+test "each question has its own number until it is answered or the work ends" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(at(1, 1, "user", "hi"))
+    a.apply(at(2, 2, "need", "Red?"))
+    assert a.question == 2
+    a.apply(at(3, 3, "need", "Blue?"))
+    assert a.question == 3
+    for end in ["user", "stopped"] {
+        let b = a.clone()
+        b.apply(at(4, 4, end, "x"))
+        assert b.question == 0
+    }
+    a.apply(at(4, 4, "error", "x"))
+    assert a.state == "needs_you" && a.question == 3 && a.doing == "Blue?"
 }
 
 test "usage adds up across turns" {
@@ -41,4 +78,50 @@ test "an update during the turn shows as what the agent is doing" {
     let a = Agent { id: "a1", name: "One", dir: "/", state: "working" }
     a.apply(Event { kind: "say", text: "\n  First I read the notes.\nThen more." })
     assert a.doing == "First I read the notes."
+}
+
+test "only a turn the person started is theirs, whatever came before it" {
+    // `waits` is what the chat waits for when the next turn begins.
+    for waits in ["need", "done", "stopped"] {
+        for before in ["you", "a2", "helpers", "reminder:m1", "automation:m2"] {
+            for who in ["you", "a2", "helpers", "reminder:m1", "automation:m2"] {
+                let a = Agent { id: "a", name: "A", dir: "/" }
+                a.apply(Event { kind: "user", why: before.clone() })
+                a.apply(Event { kind: waits.clone(), why: if waits == "stopped" { "cut_off" } else { "" } })
+                a.apply(Event { kind: "user", why: who.clone() })
+                assert a.asked_by == who
+            }
+        }
+    }
+}
+
+test "work for a lead stays work for that lead, whoever pushes it on" {
+    let h = Agent { id: "h", name: "H", dir: "/", parent: "a" }
+    h.apply(Event { kind: "user", why: "a" })
+    h.apply(Event { kind: "done" })
+    h.apply(Event { kind: "user", why: "reminder:m2" })
+    assert h.asked_by == "a" && h.unattended == 2
+    h.apply(Event { kind: "need", text: "Which colour?" })
+    h.apply(Event { kind: "user", why: "you" })
+    assert h.asked_by == "a" && h.unattended == 0
+    h.apply(Event { kind: "done" })
+    h.apply(Event { kind: "user", why: "you" })
+    assert h.asked_by == "you"
+}
+
+test "an agent without an account waits, and waiting is not work" {
+    let a = Agent { id: "a", name: "A", dir: "/", parent: "lead" }
+    a.apply(Event { why: "lead", ..at(1000, 1, "user", "hi") })
+    a.apply(at(1100, 2, "status", "Starting"))
+    a.apply(Event { detail: "900000", ..at(2000, 3, "paused", "Waits for main") })
+    assert a.state == "queued" && a.is_busy() && a.paused && a.resumes == 900000 && a.worked_ms == 1000
+    a.apply(Event { detail: "990000", ..at(50_000, 4, "paused", "Waits for work") })
+    assert a.worked_ms == 1000 && a.resumes == 990000
+    a.apply(Event { why: "you", account: "main", ..at(60_000, 5, "user", "Goes on with main") })
+    // Its lead still hears how it ends.
+    assert !a.paused && a.resumes == 0 && a.asked_by == "lead"
+    a.apply(Event { why: NO_ACCOUNT, ..at(61_000, 6, "need", "Log in") })
+    assert a.paused && a.state == "needs_you" && a.question == 6
+    a.apply(at(62_000, 7, "stopped", "Stopped"))
+    assert !a.paused && a.state == "stopped" && a.worked_ms == 2000
 }

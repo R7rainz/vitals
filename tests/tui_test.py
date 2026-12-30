@@ -1,0 +1,674 @@
+"""Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
+Usage: ./build.sh && python3 tests/tui_test.py"""
+import ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings
+
+warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with socket.socket() as probe:  # a free one, because several people test at once
+    probe.bind(("127.0.0.1", 0))
+    PORT = int(os.environ.get("VITALS_TEST_PORT", probe.getsockname()[1]))
+ESC, ENTER, DOWN = "\x1b", "\r", "\x1b[B"
+# What must be undone when the app ends: other screen, mouse, focus, paste, hidden cursor.
+MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": "h"}
+
+
+def squeeze(text):
+    """Without control sequences and blanks, because the app jumps over blanks instead of printing them. Without upright
+    lines too, so a text that goes on in the next line of a box is still one text."""
+    text = re.sub(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[P_^][^\x1b]*\x1b\\|\x1b\[[0-9;:?<>=]*[ -/]*[@-~]|\x1b.", "", text)
+    return re.sub(r"[\s│]", "", text)
+
+
+class Sigaction(ctypes.Structure):  # as on a Mac
+    _fields_ = [("handler", ctypes.c_void_p), ("mask", ctypes.c_uint32), ("flags", ctypes.c_int)]
+
+
+def as_if_caught(caught):
+    """Leaves the signals the way a parent leaves them that caught them, or that never did. The next program keeps the flag."""
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None)
+        handler = ctypes.cast(libc.abs, ctypes.c_void_p).value  # never called: exec puts the default back
+        for s in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGTSTP, signal.SIGCONT, signal.SIGWINCH):
+            libc.sigaction(s, ctypes.byref(Sigaction(handler if caught else None, 0, 0x42 if caught else 0)), None)
+
+
+def fresh_terminal():
+    """How a terminal is set before any program changed it. The app's own may be changed before one can look."""
+    ends = pty.openpty()
+    try:
+        return termios.tcgetattr(ends[1])
+    finally:
+        for end in ends:
+            os.close(end)
+
+
+class App:
+    def __init__(self, home, width=80, height=24, env=None, caught=False, words=()):
+        self.size, self.out = (height, width), ""
+        self.before = fresh_terminal()
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir("/tmp")
+            as_if_caught(caught)
+            os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
+                      {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+        self.resize(height)
+
+    def resize(self, height):
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, self.size[1], 0, 0))
+
+    def read(self, seconds):
+        end, got = time.time() + seconds, ""
+        while time.time() < end:
+            if select.select([self.fd], [], [], 0.05)[0]:
+                try:
+                    got += os.read(self.fd, 65536).decode("utf-8", "replace")
+                except OSError:  # Linux says this once the app has let go of the terminal, a moment before it has ended
+                    time.sleep(max(0, end - time.time()))
+                    break
+        self.out += got
+        return got
+
+    def keys(self, *keys):
+        for k in keys:
+            os.write(self.fd, k.encode())
+            self.read(0.15)  # Esc right before another key would mean Alt
+
+    def screen(self):
+        """Everything on the screen now. A new size makes the app print all of it, not just what changed."""
+        self.resize(self.size[0] + 1)
+        self.read(0.15)
+        self.resize(self.size[0])
+        return squeeze(self.read(0.25))
+
+    def end(self):
+        """Exit status, waiting at most 5 seconds. Negative is a signal."""
+        for _ in range(100):
+            self.read(0.05)
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                self.pid = 0
+                return os.waitstatus_to_exitcode(status)
+        raise AssertionError(f"the app did not end\n{self.screen()}")
+
+    def close(self):
+        if self.pid:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+        os.close(self.fd)
+
+
+class Tui(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="vitals-tui-test-")
+        os.mkdir(f"{self.home}/data", 0o700)
+        with open(f"{self.home}/data/accounts.json", "w") as f:
+            json.dump([{"id": "one", "kind": "test"}], f)
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
+        self.apps = []
+
+    def tearDown(self):
+        for a in self.apps:
+            a.close()
+        self.kill_daemon()
+
+    def open(self, **options):
+        a = App(self.home, **options)
+        self.apps.append(a)
+        return a
+
+    def daemon(self):
+        """Process ids of the daemon this test uses, never of another one."""
+        out = subprocess.run(["lsof", "-nP", "-t", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True, text=True).stdout
+        return [int(p) for p in out.split()]
+
+    def kill_daemon(self):
+        for p in self.daemon():
+            os.kill(p, signal.SIGKILL)
+        end = time.time() + 5
+        while self.daemon() and time.time() < end:
+            time.sleep(0.05)
+
+    def see(self, app, text, seconds=8):
+        end = time.time() + seconds
+        while time.time() < end:
+            shown = app.screen()
+            if squeeze(text) in shown:
+                return shown
+        self.fail(f"not on the screen: {text}\n{shown}")
+
+    def gone(self, app, text, seconds=8):
+        end = time.time() + seconds
+        while squeeze(text) in app.screen():
+            self.assertLess(time.time(), end, f"still on the screen: {text}")
+
+    def call(self, method, path, body=None):
+        with open(f"{self.home}/data/key") as f:
+            h = {"Authorization": f"Bearer {f.read()}"}
+        data = None if body is None else json.dumps(body).encode()
+        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data, h, method=method), timeout=5) as r:
+            return json.loads(r.read())
+
+    def new(self, name, prompt):
+        return self.call("POST", "/api/agents", {"name": name, "dir": "/tmp", "prompt": prompt})["id"]
+
+    def chat(self, app, name):
+        """Goes to the chat of an agent, with letters going into its message box."""
+        app.keys("\x06", name, ENTER)  # Ctrl+F
+        self.see(app, f"{name}")
+        self.see(app, "/ commands")  # only while letters go into the box
+
+    def until(self, what, seconds=8):
+        end = time.time() + seconds
+        while not what():
+            self.assertLess(time.time(), end, "it did not happen in time")
+            time.sleep(0.05)
+
+    def said(self, id):
+        """What the person said, in turns that started."""
+        return [e["text"] for e in self.call("GET", f"/api/agents/{id}/events") if e["kind"] == "user"]
+
+    def agent(self, id):
+        return next(a for a in self.call("GET", "/api/state")["agents"] if a["id"] == id)
+
+    def test_talk_to_a_new_agent_and_delete_it(self):
+        app = self.open()
+        app.keys("step say", ENTER)  # at once, maybe before Vitals runs
+        self.see(app, "Test answer from one", 15)
+        a = self.call("GET", "/api/state")["agents"][0]
+        self.assertEqual((a["name"], a["dir"]), ("step say", os.path.realpath("/tmp")))
+        app.keys("step again", ENTER)
+        self.until(lambda: self.said(a["id"]) == ["step say", "step again"])
+        self.see(app, "step again")
+        app.keys(ESC, "x", "y")
+        self.see(app, "No agents yet")
+        self.see(app, "New chat")
+
+    def test_find_an_agent_and_search_every_history(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.new("Painter", "step mauve")
+        self.new("Baker", "step bread")
+        self.until(lambda: len(self.call("GET", "/api/state")["agents"]) == 2)
+        app.keys("\x06", "bak")  # Ctrl+F
+        self.see(app, "1 of 2")
+        app.keys(ENTER)
+        self.see(app, "step bread")
+        app.keys(ESC, "g", "mauve")
+        self.see(app, "1 hit")
+        app.keys(ENTER)
+        self.see(app, "searching: mauve")
+        self.see(app, "step mauve")
+
+    def test_work_from_the_overview(self):
+        app = self.open(width=110)
+        self.see(app, "No agents yet")
+        ids = {}
+        for name in ("Painter", "Baker"):
+            ids[name] = self.new(name, "step")
+            self.until(lambda: self.agent(ids[name])["state"] == "idle")
+        app.keys("\x07", "@painter step red", ENTER)  # Ctrl+G
+        self.until(lambda: self.said(ids["Painter"]) == ["step", "step red"])
+        self.see(app, "Your agents")  # no chat was opened for it
+        picture = f"{self.home}/My shop.png"
+        open(picture, "w").close()
+        self.chat(app, "Baker")
+        app.keys("\x1b[200~" + picture.replace(" ", "\\ ") + " \x1b[201~")  # as a terminal pastes a dropped file
+        self.see(app, "[picture My shop.png]")
+        app.keys("step this", ENTER)
+        self.until(lambda: self.said(ids["Baker"])[-1] == f'"{picture}" step this')
+        app.keys("\x1b9")  # Alt+9
+        self.see(app, "There is no agent 9")
+
+    def test_answer_a_question(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Asker", "step")
+        self.until(lambda: self.agent(id)["state"] == "idle")
+        self.call("POST", f"/api/agents/{id}/need", {"text": "Which **colour**?"})
+        self.see(app, "Asker asks: Which colour?")
+        self.see(app, "Esc, then a to answer")
+        app.keys(ESC, "a")
+        self.assertNotIn(squeeze("Asker asks"), self.see(app, "Your answer"))  # its chat shows the question
+        app.keys("Blue", ENTER)
+        self.gone(app, "asks you")
+        self.see(app, "Blue")
+        self.until(lambda: self.said(id)[-1] == "Blue")
+
+    def test_the_daemon_dies_and_comes_back(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Survivor", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Survivor")
+        self.see(app, "Test answer")
+        self.kill_daemon()
+        self.see(app, "Vitals is not running", 12)
+        self.see(app, "Test answer")  # what was known stays
+        app.keys("step typed meanwhile", ENTER)
+        self.see(app, "waits for Vitals: step typed meanwhile")
+        app.keys(ESC, "S")
+        self.gone(app, "waits for Vitals", 12)
+        self.see(app, "step typed meanwhile")
+        self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
+
+    def project(self):
+        # Longer than one line of the window, as on some build machines.
+        repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-")) + "/a-folder-with-quite-a-long-name-as-people-have-them"
+        os.mkdir(repo)
+        with open(f"{repo}/work.txt", "w") as f:
+            f.write("mine\n")
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "one"]):
+            subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+        return repo
+
+    def test_undo_after_a_crash_warns_first(self):
+        repo = self.project()
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "sh echo half > half.txt; sleep 5"})
+        end = time.time() + 5
+        while not os.path.exists(f"{repo}/half.txt") and time.time() < end:
+            app.read(0.05)
+        self.kill_daemon()
+        self.see(app, "Vitals is not running", 12)
+        app.keys(ESC, "S")
+        self.see(app, "1 agent was cut off", 12)
+        self.chat(app, "Painter")
+        self.see(app, "CHANGED new half.txt")
+        app.keys(ESC, "u", "y")
+        shown = self.see(app, "undo anyway")
+        self.assertIn(squeeze("edits you made yourself"), shown)
+        self.assertIn(squeeze("new half.txt"), shown)
+        self.assertTrue(os.path.exists(f"{repo}/half.txt"))
+        app.read(0.6)  # the warning takes no answer in its first half second
+        app.keys("y")
+        self.see(app, "Undone")
+        self.see(app, f"{self.home}/data/undone")
+        self.assertFalse(os.path.exists(f"{repo}/half.txt"))
+
+    def test_set_a_check_and_have_changes_reviewed(self):
+        repo = self.project()
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})["id"]
+        self.see(app, "1 agent")
+        self.chat(app, "Painter")
+        self.see(app, "CHANGED work.txt")
+        app.keys(ESC, "p")
+        self.see(app, "Command that proves the work")
+        app.keys("grep -q line work.txt", ENTER)
+        shown = self.see(app, "Save this command?")
+        self.assertIn(squeeze(repo), shown)
+        self.assertEqual(self.call("GET", f"/api/agents/{id}/check")["command"], "")
+        app.keys("y")
+        self.see(app, "is checked from now on")
+        self.assertEqual(self.call("GET", f"/api/agents/{id}/check")["command"], "grep -q line work.txt")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
+        self.see(app, "PROVED")
+        app.keys("R", "y")
+        self.see(app, "Review of")
+
+    def test_undo_takes_back_changed_files(self):
+        repo = self.project()
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})
+        self.see(app, "1 agent")
+        self.chat(app, "Painter")
+        self.see(app, "CHANGED work.txt")
+        app.keys(ESC, "u", "n")
+        with open(f"{repo}/work.txt") as f:
+            self.assertNotEqual(f.read(), "mine\n")
+        app.keys("u")
+        self.see(app, 'Undo "1 file changed" of Painter?')
+        app.keys("y")
+        self.see(app, "Undone")
+        with open(f"{repo}/work.txt") as f:
+            self.assertEqual(f.read(), "mine\n")
+
+    def test_an_unsent_message_survives_a_crash_of_the_app(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Baker", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Baker")
+        app.keys("half a thought")
+        time.sleep(1.5)
+        app.read(0.1)
+        os.kill(app.pid, signal.SIGKILL)
+        self.assertEqual(os.stat(f"{self.home}/data/drafts.json").st_mode & 0o777, 0o600)
+        again = self.open()
+        self.see(again, "1 agent")
+        self.chat(again, "Baker")
+        self.see(again, "half a thought")
+        again.keys(" more", ENTER)
+        self.until(lambda: self.said(id)[-1] == "half a thought more")
+        again.keys(ESC, "q")
+        self.assertEqual(again.end(), 0)
+        with open(f"{self.home}/data/drafts.json") as f:
+            self.assertEqual(json.load(f), {})
+
+    def test_work_cut_off_by_a_crash_goes_on(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Long", "slow " * 40)
+        self.see(app, "1 working")
+        self.kill_daemon()
+        self.see(app, "Vitals is not running", 12)
+        app.keys(ESC, "S")
+        self.see(app, "1 agent was cut off. Press C to continue it", 12)
+        self.assertTrue(self.agent(id)["cut_off"])
+        app.keys("C")
+        self.see(app, "1 working")
+        self.assertFalse(self.agent(id)["cut_off"])
+        self.assertNotIn(squeeze("cut off. Press"), app.screen())
+
+    def test_agents_keep_running_when_the_app_closes(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Long", "slow " * 20)
+        self.see(app, "1 working")
+        app.keys(ESC, "q")
+        self.assertEqual(app.end(), 0)
+        self.assertEqual(self.agent(id)["state"], "working")
+        self.call("POST", f"/api/agents/{id}/stop")
+
+    def test_every_way_out_restores_the_terminal(self):
+        ways = {
+            "q": lambda a: a.keys(ESC, "q"), "Ctrl-C twice": lambda a: a.keys("\x03", "\x03"),
+            "kill": lambda a: os.kill(a.pid, signal.SIGTERM), "closed window": lambda a: os.kill(a.pid, signal.SIGHUP),
+            "crash": lambda a: os.kill(a.pid, signal.SIGSEGV), "trap": lambda a: os.kill(a.pid, signal.SIGABRT),
+        }
+        for (name, leave), caught in itertools.product(ways.items(), (False, True)):
+            with self.subTest(name, parent_caught_signals=caught):
+                app = self.open(caught=caught)
+                self.see(app, "No agents yet")
+                leave(app)
+                app.end()
+                self.assertEqual(termios.tcgetattr(app.fd)[3], app.before[3], "typing stays broken")
+                for mode, off in MODES.items():
+                    found = re.findall(rf"\x1b\[\?(?:\d+;)*{mode}(?:;\d+)*([hl])", app.out)
+                    self.assertEqual(found[-1:], [off], f"mode {mode}")
+
+    def test_side_by_side(self):
+        app = self.open(width=120)
+        self.see(app, "No agents yet")
+        slow = "slow " * 30
+        ids = {n: self.new(n, f"step {n.lower()} {slow}") for n in ("Painter", "Baker")}
+        self.see(app, "2 working")
+        app.keys(ESC, "v")
+        self.see(app, "step painter")
+        self.assertIn(squeeze("step baker"), app.screen())
+        self.call("POST", f"/api/agents/{ids['Painter']}/need", {"text": "Which mauve?"})
+        self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
+        shown = self.see(app, "Which bread?")
+        self.assertIn(squeeze("Which mauve?"), shown)
+        app.keys("[" if "›BakerAsksyou" in shown else "]")  # whichever was in focus, now the other one
+        first = "Baker" if "›BakerAsksyou" in shown else "Painter"
+        other = "Painter" if first == "Baker" else "Baker"
+        self.see(app, f"› {other} Asks you")
+        app.keys("\x1b[D")
+        self.see(app, f"› {first} Asks you")
+        app.keys("s", "y")
+        end = time.time() + 5
+        while self.agent(ids[first])["state"] != "stopped" and time.time() < end:
+            app.read(0.05)
+        self.assertEqual(self.agent(ids[first])["state"], "stopped")
+        self.assertNotEqual(self.agent(ids[other])["state"], "stopped")
+        app.size = (24, 80)
+        shown = self.see(app, first)
+        self.assertNotIn(other.lower(), shown)
+        app.size = (24, 120)
+        self.see(app, f"step {other.lower()}")
+
+    def test_the_command_line_says_what_the_app_opens_with(self):
+        app = self.open(words=["step from outside"])
+        self.see(app, "Test answer from one", 15)
+        self.new("Painter", "step mauve")
+        self.until(lambda: all(a["state"] == "idle" for a in self.call("GET", "/api/state")["agents"]))
+        id = self.new("Paint shop", "step teal")
+        self.until(lambda: self.agent(id)["state"] == "idle")
+        self.see(self.open(words=["-c"]), "step teal")
+        self.see(self.open(words=["resume", "painter"]), "step mauve")
+        app = self.open(words=["resume", "paint"])
+        self.see(app, "2 of 3")
+        app.keys(ESC)
+        app = self.open(words=["resume"])
+        self.see(app, "Find an agent")
+        app.keys(ENTER, "/resume painter", ENTER)  # the name it has in other apps
+        self.see(app, "step mauve")
+        app.keys("/exit", ENTER)
+        self.assertEqual(app.end(), 0)
+
+    def test_commands_and_settings(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("/")
+        self.see(app, "/model")
+        app.keys("sett", ENTER, "notify.need", ENTER)  # the command, the setting, then its value
+        self.see(app, "true")
+        app.keys("fal", ENTER)
+        self.until(lambda: not self.call("GET", "/api/config")["notify"]["need"])
+        app.keys("/settings slots 99", ENTER)
+        self.see(app, "/settings slots 99")  # refused, so what was typed comes back
+        self.assertEqual(self.call("GET", "/api/config")["slots"], 8)
+        app.keys("\x7f", "\x7f", "3", ENTER)
+        self.until(lambda: self.call("GET", "/api/config")["slots"] == 3)
+        app.keys("/settings slots default", ENTER)
+        self.until(lambda: self.call("GET", "/api/config")["slots"] == 8)
+        app.keys("/new step from a command", ENTER)
+        self.until(lambda: self.call("GET", "/api/state")["agents"])
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        self.until(lambda: self.said(id) == ["step from a command"])
+
+    def test_log_in_from_the_app_with_a_code(self):
+        fake, link = f"{self.home}/fake-claude", "https://claude.com/cai/oauth/authorize?code=true&state=abc"
+        with open(fake, "w") as f:
+            f.write(f"""#!/bin/sh
+case "$1 $2" in
+"auth login") printf 'Open {link}\nPaste code here if prompted > '; read answer; echo "$answer" > "$CLAUDE_CONFIG_DIR/who";;
+"auth status") [ -s "$CLAUDE_CONFIG_DIR/who" ] && echo '{{"loggedIn":true,"email":"two@example.com","orgId":"o"}}' || exit 1;;
+esac
+""")
+        os.chmod(fake, 0o755)
+        app = self.open(env={"VITALS_CLAUDE": fake})
+        self.see(app, "No agents yet")
+        app.keys("/login work", ENTER)
+        self.see(app, link)
+        app.keys("\x1b[200~good-\nsecret\x1b[201~")  # pasted, and broken on its way
+        self.see(app, "good-secret")
+        app.keys(ENTER)
+        self.gone(app, "good-secret")
+        self.until(lambda: any(a["id"] == "work" and a["state"] == "ready" for a in self.call("GET", "/api/accounts")))
+        self.gone(app, link)
+        with open(f"{self.home}/data/logins/work/who") as f:
+            self.assertEqual(f.read(), "good-secret\n")
+
+    def test_the_work_of_a_turn_opens_and_closes(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("step step", ENTER)
+        self.assertNotIn("notes.txt", self.see(app, "looked at 1 file"))
+        app.keys("\x0f")
+        self.see(app, "notes.txt")
+        app.keys("\x0f")
+        self.gone(app, "notes.txt")
+
+    def test_new_lines_as_each_terminal_sends_them(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        # Shift+Enter and Ctrl+J as terminals report them that tell keys apart, Alt+Enter, and a backslash for all others.
+        app.keys("one", "\x1b[13;2u", "two", "\x1b[106;5u", "three", "\x1b\r", "four\\", ENTER, "five", ENTER)
+        self.until(lambda: self.call("GET", "/api/state")["agents"])
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        self.until(lambda: self.said(id) == ["one\ntwo\nthree\nfour\nfive"])
+
+    def test_stop_a_turn_and_the_waiting_message_runs_once(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("step " + "slow " * 30, ENTER)
+        self.see(app, "1 working")
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        app.keys("step later", ENTER)
+        self.see(app, "next: step later")
+        app.keys("typed", "\x03")
+        self.until(lambda: self.said(id)[1:] == ["step later"])
+        self.gone(app, "next:")
+        self.see(app, "step later")
+        self.see(app, "Test answer")
+        self.assertIn("typed", app.screen())
+        self.assertEqual(self.said(id)[1:], ["step later"])
+        app.keys("\x03")  # empties the box, and does not close the app
+        self.assertNotIn("typed", app.screen())
+
+    def test_agent_text_cannot_steer_the_terminal(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.new("Evil\x1b]0;hacked\x07", "step \x1b[2J\x1b]0;hacked\x07 \x1b[31mred")
+        self.see(app, "1 agent")
+        self.chat(app, "Evil")
+        self.see(app, "Test answer")
+        self.assertNotIn("\x1b]0;hacked", app.out)
+
+    def test_ground_is_black_and_settings_win(self):
+        app = self.open(env={"COLORTERM": "truecolor"})
+        self.see(app, "No agents yet")
+        self.assertIn("48;2;0;0;0", app.out)
+        named = re.sub(r"[34]8;2;\d+;\d+;\d+", "", app.out)  # 93 in there is a part of another colour
+        self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:33|43|93|103)[;m]", named), "yellow was used")
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.theme.background = "#010203"')
+        second = self.open(env={"COLORTERM": "truecolor"})
+        self.see(second, "No agents yet")
+        self.assertIn("48;2;1;2;3", second.out)
+
+    def test_no_colour_and_narrow(self):
+        app = self.open(width=60, env={"NO_COLOR": "1"})
+        self.see(app, "No agents yet")
+        app.keys("step", ENTER)
+        self.see(app, "Test answer")
+        self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:3[0-8]|4[0-8]|9[0-7])[;m]", app.out), "colour was used")
+
+    def fake(self, name, then=""):
+        """A program of that name that only writes down its words, and then does `then`. Nothing real is opened or installed."""
+        os.makedirs(f"{self.home}/bin", exist_ok=True)
+        with open(f"{self.home}/bin/{name}", "w") as f:
+            f.write(f"#!{sys.executable}\nimport json, os, pty, sys\nHOME = {self.home!r}\n"
+                    f"with open(f'{{HOME}}/ran', 'a') as f: f.write(json.dumps([{name!r}, *sys.argv[1:]]) + '\\n')\n{then}")
+        os.chmod(f"{self.home}/bin/{name}", 0o755)
+
+    def fake_panes(self, name, mark):
+        """A terminal whose panes nobody sees: it runs the words after `--` in a pretend terminal, and calls the pane `pane:N` in `mark`."""
+        self.fake(name, f"""
+if os.fork() == 0:
+    for fd in (0, 1, 2): os.dup2(os.open(os.devnull, os.O_RDWR), fd)
+    os.environ[{mark!r}] = "pane:%d" % len(open(f"{{HOME}}/ran").readlines())
+    words = sys.argv[sys.argv.index("--") + 1:]
+    pid, fd = pty.fork()
+    if pid == 0: os.execv(words[0], words)
+    with open(f"{{HOME}}/pids", "a") as f: f.write(str(pid) + "\\n")
+    try:
+        while os.read(fd, 65536): pass
+    except OSError: pass
+    os._exit(0)
+""")
+        self.addCleanup(self.end_panes)
+
+    def end_panes(self):
+        if os.path.exists(f"{self.home}/pids"):
+            with open(f"{self.home}/pids") as f:
+                for pid in f.read().split():
+                    try:
+                        os.kill(int(pid), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def ran(self):
+        if not os.path.exists(f"{self.home}/ran"):
+            return []
+        with open(f"{self.home}/ran") as f:
+            return [json.loads(line) for line in f]
+
+    def helper(self, lead, name):
+        """One that works until `finish` is called with its name."""
+        prompt = f"sh while [ ! -e {self.home}/{name} ]; do sleep 0.1; done"
+        return self.call("POST", "/api/agents", {"name": name, "dir": "/tmp", "prompt": prompt, "parent": lead})["id"]
+
+    def finish(self, name):
+        with open(f"{self.home}/{name}", "w"):
+            pass
+
+    def test_helpers_get_panes_beside_their_lead(self):
+        self.fake_panes("rex", "REX_BLOCK")
+        app = self.open(env={"REX_BLOCK": "block:me", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
+        self.see(app, "No agents yet")
+        lead = self.new("Lead", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Lead")
+        ids = [self.helper(lead, name) for name in ("One", "Two", "Three")]
+        self.until(lambda: app.read(0.1) is not None and len(self.ran()) == 2, 30)
+        first, second = self.ran()
+        self.assertEqual(first[:12], ["rex", "split", "-b", "block:me", "--split=right", "--ratio=60", "--focus=false", "--shell=none", "-c", os.path.realpath("/tmp"), "--", "/usr/bin/env"])
+        self.assertIn(f"VITALS_HOME={os.path.realpath(self.home)}/data", first)
+        self.assertEqual(first[-4:], ["resume", ids[0], "--port", str(PORT)])
+        self.assertEqual((second[3], second[-3]), ("pane:1", ids[1]))  # beside the first pane
+        # The third has no place, and nobody gets a second pane.
+        app.keys("/pane One", ENTER)
+        self.see(app, "One has a pane already")
+        app.read(3)
+        self.assertEqual(len(self.ran()), 2)
+        self.finish("One")  # its pane closes by itself, which makes a place
+        self.until(lambda: app.read(0.1) is not None and len(self.ran()) == 3, 40)
+        self.assertEqual(self.ran()[2][-3], ids[2])
+
+    def test_a_pane_by_hand_opens_in_the_innermost_terminal(self):
+        self.fake_panes("rex", "REX_BLOCK")
+        self.fake_panes("tmux", "TMUX_PANE")
+        app = self.open(env={"REX_BLOCK": "block:me", "TMUX": "/tmp/none,1,0", "TMUX_PANE": "%7", "TERM_PROGRAM": "tmux", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
+        self.see(app, "No agents yet")
+        id = self.new("$(touch x); Baker", "step")
+        self.see(app, "1 agent")
+        app.keys("\x07")  # Ctrl+G
+        self.see(app, "Your agents")
+        app.keys(ESC, "P")
+        self.see(app, "is beside this chat now", 20)
+        (words,) = self.ran()
+        self.assertEqual(words[:8], ["tmux", "split-window", "-d", "-h", "-l", "60%", "-t", "%7"])
+        self.assertEqual(words[-4:], ["resume", id, "--port", str(PORT)])
+        app.read(7)  # one that was asked for stays, also when its chat is done
+        app.keys("P")
+        self.see(app, "has a pane already")
+
+    def test_tmux_is_installed_only_after_a_yes(self):
+        self.fake("tmux")
+        os.rename(f"{self.home}/bin/tmux", f"{self.home}/tmux")
+        self.fake("brew", "os.rename(f'{HOME}/tmux', f'{HOME}/bin/tmux')\n")
+        app = self.open(env={"PATH": f"{self.home}/bin"})
+        self.see(app, "No agents yet")
+        id = self.new("Baker", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Baker")
+        app.keys("/pane", ENTER)
+        self.see(app, "This terminal has no panes")
+        self.see(app, "brew install tmux")
+        app.keys("n")
+        self.see(app, "Run brew install tmux, then start tmux")
+        self.assertEqual(self.ran(), [])
+        app.keys("/pane", ENTER)
+        self.see(app, "y run it")
+        app.keys("y")
+        self.until(lambda: app.read(0.1) is not None and squeeze("tmux is installed. Go on in it") in squeeze(app.out), 15)
+        self.assertIn(squeeze("Vitals runs: brew install tmux"), squeeze(app.out))
+        self.assertEqual(self.ran(), [["brew", "install", "tmux"]])
+        app.keys("\n")
+        self.assertEqual(app.end(), 0)
+        words = self.ran()[1]
+        self.assertEqual(words[:5], ["tmux", "new-session", "-c", os.path.realpath("/tmp"), "--"])
+        self.assertEqual(words[-8:], ["resume", id, "--port", str(PORT), ";", "set-option", "mouse", "on"])
+
+
+if __name__ == "__main__":
+    unittest.main()

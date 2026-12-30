@@ -5,9 +5,6 @@ namespace vitals.daemon
 /// The `why` of a `stopped` event that nobody asked for.
 pub const CUT_OFF: str = "cut_off"
 
-/// What the person sees when work goes on. The agent gets `resume_prompt` instead.
-pub const GO_ON: str = "Continue where you were cut off"
-
 /// Newest steps passed on. The agent's own conversation has them all, unless another account takes over.
 const MAX_STEPS_TOLD: u64 = 60
 
@@ -16,6 +13,8 @@ const MAX_STEPS_TOLD: u64 = 60
 pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let home = vitals.core.Hub.home()
     for a in vitals.core.Hub.all() {
+        // It had not started, and still waits for others.
+        if !a.after.is_empty() || a.paused { continue }
         let before = turn_start(home, a)
         if !before.is_empty() {
             let problem = ""
@@ -25,15 +24,16 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             if now != before { publish_change(a, before, now, CUT_OFF) }
             note_turn(home, a, "")
         }
-        let waiting = unread(vitals.core.read_events(home, a.id, 0, 0, 200) ?? [])
+        let events = vitals.core.read_events(home, a.id, 0, 0, 200) ?? []
+        let waiting = unread(events)
         if a.is_busy() && a.doing == UNDOING {
-            // Never `cut_off`: going on would send the old request, and redo what the person wanted taken back.
             let how = if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
-            let more = if waiting.is_empty() { "" } else { " Not read yet, send it again: ${std.text.join(waiting, "\n")}" }
-            tell(a.id, "error", "$how$more")
+            // With a message waiting it can go on, but only with that: see `resume_prompt`.
+            if waiting.is_empty() { tell(a.id, "error", how) } else { cut_off(a.id, "$how Your last message is kept, and it can go on with that.") }
             continue
         }
-        if !a.is_busy() && (a.state != "needs_you" || waiting.is_empty()) { continue }
+        // An answer that nobody read closes a question. What other agents sent waits on.
+        if !a.is_busy() && !(a.state == "needs_you" && sort_mail(events).waiting.any({ w => !must_wait(a, w.1) })) { continue }
         cut_off(a.id, "Cut off when Vitals or the computer stopped. It can go on from here.")
     }
 }
@@ -42,38 +42,70 @@ pub fn cut_off(id: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub
     publish(vitals.core.Event { kind: "stopped", agent: id.clone(), text: text.clone(), why: CUT_OFF })
 }
 
-/// Lets a cut-off agent go on. `false` when it was not cut off.
-pub fn go_on(a: vitals.core.Agent) -> bool needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    if !a.cut_off { return false }
-    let prompt = resume_prompt(vitals.core.read_events(vitals.core.Hub.home(), a.id, 0, 0, std.u64.MAX) ?? [])
+/// Lets a cut-off agent go on.
+pub fn go_on(a: vitals.core.Agent, user: str) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    if !a.cut_off { fail No { status: 409, message: "${a.name} was not cut off. Send it a prompt instead" } }
+    let_go_on(a, user, vitals.core.GO_ON, .None)?
+}
+
+/// The same for whatever held it up. `account` is the one it waited for. The person sees `text`, the agent gets `resume_prompt`.
+pub fn let_go_on(a: vitals.core.Agent, user: str, text: str, account: Option<vitals.accounts.Account>) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     // Whoever asked for the work still gets the result.
     let who = if a.asked_by.is_empty() { "you" } else { a.asked_by.clone() }
-    publish(vitals.core.Event { kind: "user", agent: a.id.clone(), text: GO_ON, why: who.clone() })
-    let _ = Queue.submit(Job { agent: a.id.clone(), prompt, from: who })
-    true
+    let given = if account is .Some(x) { x.id.clone() } else { "" }
+    must_save(vitals.core.Event { kind: "user", agent: a.id.clone(), text: text.clone(), why: who.clone(), account: given })?
+    let home = vitals.core.Hub.home()
+    let events = vitals.core.read_events(home, a.id, 0, 0, std.u64.MAX) ?? []
+    // What is written from now on waits for its next turn.
+    while !events.is_empty() { if vitals.core.is_go_on(events.pop() ?? break) { break } }
+    // The request may name a skill. Another account that takes over has never seen its text.
+    for i in 0..events.len() { if events[i].kind == "user" { events[i].text = vitals.skills.with_skill(events[i].text, home, user, a.dir) } }
+    let _ = Queue.submit(Job { agent: a.id.clone(), prompt: resume_prompt(events), from: who })
+    // Helpers that finished while it was cut off had nobody to tell.
+    report_helpers(a.id)
 }
 
 pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
     let request = ""
     let steps: Vec<str> = []
+    let (seen, asked): (u64, u64) = (0, 0)
+    let why = "You were cut off in the middle of this work, because Vitals or the computer stopped."
     for e in events {
+        seen += 1
         match e.kind {
             // Cut off twice: the request is still the first one, and the steps add up.
-            "user" => if e.text != GO_ON {
+            "user" => if !vitals.core.is_go_on(e) {
                 request = e.text.clone()
+                asked = seen
                 steps = []
             }
             "tool" => steps.push("- ${e.text}${if e.why.is_empty() { "" } else { " (${vitals.engines.clip(e.why, 200)})" }}")
             "say" => steps.push("- You said: ${vitals.engines.clip(e.text, 600)}")
+            "check" => if !e.ok { steps.push("- Then the project's check failed. Fix the cause in the work, not the check:\n${vitals.engines.clip(e.detail, 2_000)}") }
+            // Finished before the cut. Only the unread messages are left to do.
+            "done" => {
+                request = ""
+                steps = []
+            }
+            "stopped" => why = "You were cut off in the middle of this work, because Vitals or the computer stopped."
+            "paused" => why = "You could not go on with this work until now, because no account was free."
+            "need" => if e.why == vitals.core.NO_ACCOUNT { why = "You could not go on with this work until now, because no account was free." }
+            // The person wanted it taken back. The old request would redo it.
+            "status" => if e.text == UNDOING {
+                request = ""
+                steps = []
+            }
             _ => {}
         }
     }
+    if !request.is_empty() { request.push(brought(sort_mail(events.slice(0, asked)).held)) }
     let from = if steps.len() > MAX_STEPS_TOLD { steps.len() - MAX_STEPS_TOLD } else { 0 }
     let done = if steps.is_empty() { "Nothing yet." } else { std.text.join(steps.slice(from, steps.len()), "\n") }
     let more = ""
     for m in unread(events) { more.push("\n\nThis message came in while you worked, and you have not read it yet:\n$m") }
+    if request.is_empty() && !more.is_empty() { return "Vitals or the computer stopped before you could read this.$more" }
     """
-    You were cut off in the middle of this work, because Vitals or the computer stopped.
+    $why
 
     The request:
     $request
@@ -85,18 +117,91 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
     """
 }
 
-/// Messages that waited for the current turn to end and never became a turn of their own.
+/// Messages the agent has not read, and never will by themselves once Vitals has stopped.
 pub fn unread(events: Vec<vitals.core.Event>) -> Vec<str> {
-    let out: Vec<str> = []
+    let m = sort_mail(events)
+    let out = m.left.clone()
+    for (text, _) in m.waiting { out.push(text.clone()) }
+    out
+}
+
+/// A new prompt with what its agent has not read yet: what other agents sent while it asked the person something, and after
+/// a cut what was left before it. Going on passes those on by itself.
+pub fn with_unread(prompt: str, events: Vec<vitals.core.Event>) -> str {
+    let m = sort_mail(events)
+    let (due, told) = (m.due, "$prompt${brought(m.held)}")
+    if due.is_empty() { return told }
+    "Before this you were cut off, because Vitals or the computer stopped. You have not read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
+}
+
+/// Added to an answer. It says who wrote what, so nobody's words pass for the person's.
+priv fn brought(mail: Vec<(str, str)>) -> str {
+    if mail.is_empty() { return "" }
+    let out = "\n\nThe following came in while your question was open. It is not from the person."
+    for (text, from) in mail { out.push("\n\n## From $from\n$text") }
+    out
+}
+
+priv struct Mail {
+    /// Text and sender. Each becomes a turn of its own when the current one ends.
+    waiting: Vec<(str, str)>
+    /// From other agents while it asked the person something. The newest turn is told them after its prompt.
+    held: Vec<(str, str)>
+    /// Were waiting when the agent was cut off.
+    left: Vec<str>
+    /// What the newest turn has to be told besides its prompt.
+    due: Vec<str>
+    /// Given to the newest turn, whose engine has not shown a sign of life yet.
+    given: Vec<str>
+}
+
+priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
+    let m = Mail { waiting: [], held: [], left: [], due: [], given: [] }
+    let asks = false
     for e in events {
+        // What waits then goes with the turn that lets the work go on.
+        let pauses = e.kind == "paused" || (e.kind == "need" && e.why == vitals.core.NO_ACCOUNT)
+        if pauses || vitals.core.is_go_on(e) {
+            for (text, _) in m.waiting { m.left.push(text.clone()) }
+            m.waiting = []
+        }
+        match if pauses { "error" } else { e.kind.clone() } {
+            "session" | "say" | "tool" => m.given = []
+            // It ended before its engine began, so nobody has read them.
+            "stopped" | "error" => {
+                m.given.append_cloned(m.left)
+                m.left = std.mem.take(mut m.given)
+            }
+            // This answer started no turn, so they still wait for one.
+            "done" => if e.why == "yes" {
+                m.waiting.append_move(std.mem.take(mut m.held))
+                m.given = []
+                asks = true
+            }
+            _ => {}
+        }
         match e.kind {
-            "message" => { if e.text.starts_with(WAITS) { out.push(e.text.replace(WAITS, "")) } }
+            "need" => asks = !pauses
+            "message" => if e.mail() is .Some(text) { m.waiting.push((text.clone(), e.why.clone())) }
+            "stopped" => if e.why == CUT_OFF {
+                for (text, _) in m.waiting { m.left.push(text.clone()) }
+                m.waiting = []
+            } else {
+                // As `Queue.forget` does.
+                m.waiting = m.waiting.filter { w => w.1 == "you" }
+                asks = false
+            }
             "user" => {
-                if e.text == GO_ON { out = [] }
-                for i in 0..out.len() { if out[i] == e.text { let _ = try out.remove(i); break } }
+                m.due = if vitals.core.is_go_on(e) { [] } else { m.left.clone() }
+                m.given = std.mem.take(mut m.left)
+                for i in 0..m.waiting.len() { if m.waiting[i].0 == e.text { let _ = try m.waiting.remove(i); break } }
+                m.held = if asks { m.waiting.filter { w => w.1 != "you" } } else { [] }
+                if asks { m.waiting = m.waiting.filter { w => w.1 == "you" } }
+                for (text, _) in m.held { m.given.push(text.clone()) }
+                asks = false
             }
             _ => {}
         }
     }
-    out
+    m
 }

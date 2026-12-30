@@ -1,0 +1,257 @@
+/// What an agent may only do with the person's yes: whatever later agents get as an instruction, or what runs as a command.
+/// A web page or another agent could have talked it into that. The wish is kept in the question itself and nowhere else, so
+/// nothing changes before the yes, and a no leaves no trace.
+namespace vitals.daemon
+
+/// Kept in the `detail` of the `need` event that asks.
+@derive(std.Json)
+pub struct Wish {
+    /// An automation to save. A new one has its id already, so one yes cannot make two.
+    pub save: Option<vitals.automations.Ask> = .None
+    /// The id of an automation to delete.
+    pub delete: str = ""
+    /// The name of a setting, and what it is to be.
+    pub setting: str = ""
+    pub value: str = ""
+}
+
+/// The answer to a wish that waits for the person.
+@derive(std.Json)
+pub struct Asked { pub question: u64 }
+
+pub fn only_for_the_person(me: vitals.core.Agent, what: str) fails { No } {
+    if !me.parent.is_empty() { fail No { status: 403, message: "A helper cannot change $what. If the person asked for it, tell your lead" } }
+    if me.asked_by != "you" { fail No { status: 403, message: "The person did not start this turn. Only they can ask for this, in a message of their own" } }
+}
+
+/// Settings that decide what the person gets to hear, or that later agents get as an instruction. The others only change how
+/// Vitals looks and how it works.
+pub fn setting_needs_yes(name: str) -> bool { name.starts_with("notify.") || name.starts_with("agents.") }
+
+/// Tells the person that something lasting was changed, in the app and as a notification. No setting turns this off, and it
+/// says so whoever did it: an agent with a shell can read the key and get past our tools.
+pub fn announce(title: str, text: str, agent: str) needs { Notices, http.SseHub } {
+    let n = vitals.insight.Notice { title: title.clone(), text: text.clone(), agent: agent.clone() }
+    let _ = http.SseHub.publish("all", http.SseFrame { event: "notice", data: std.json.encode(n) })
+    Notices.push(n)
+}
+
+/// Asks the person in the chat of agent `id`. A newer question takes the place of an open one and has another number.
+pub fn ask_first(id: str, wish: Wish) -> Asked needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No } {
+    must_save(vitals.core.Event { kind: "need", agent: id.clone(), text: question_for(wish)?, detail: std.json.encode(wish) })?
+    Asked { question: if vitals.core.Hub.find(id) is .Some(a) { a.question } else { 0 } }
+}
+
+const YES: Vec<str> = ["yes", "yes.", "y", "ok"]
+
+/// Does what the person was asked about, when `text` is a yes to it. `question` is the number of the question they saw, 0 when
+/// they named none. `false` when this is an ordinary prompt.
+pub fn answered(chat: vitals.core.Agent, text: str, question: u64) -> bool
+    needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No }
+{
+    if question > 0 && question != chat.question { fail No { status: 409, message: "That question is no longer open. Look at what ${chat.name} asks now, then answer again" } }
+    if chat.question == 0 || !YES.contains(std.text.ascii_lower_str(text).trim()) { return false }
+    let .Some(wish) = open_wish(chat) else { return false }
+    if question == 0 { fail No { status: 409, message: "A yes has to name its question, which is number ${chat.question}" } }
+    // What they saw is what they get.
+    if (question_for(wish) catch { No { .. } => "" }) != wish_text(chat) { fail No { status: 409, message: "This has changed since you were asked. Let ${chat.name} ask again" } }
+    let said = grant(wish)?
+    settle(chat)
+    // Its turn still runs. It reads the yes afterwards, as any other message.
+    if occupied(chat) { return false }
+    publish(vitals.core.Event { kind: "user", agent: chat.id.clone(), text: text.clone(), why: "you" })
+    // No turn: there is nothing left to do for the agent, so this costs no tokens.
+    publish(vitals.core.Event { kind: "done", agent: chat.id.clone(), text: said, why: "yes" })
+    read_on(chat.id)
+    end_runs()
+    true
+}
+
+priv fn open_question(chat: vitals.core.Agent) -> Option<vitals.core.Event> needs { vitals.core.Hub, std.sys.Fs } {
+    let found = vitals.core.read_events(vitals.core.Hub.home(), chat.id, chat.question - 1, chat.question + 1, 1) ?? []
+    found.find({ e => e.kind == "need" && e.seq == chat.question })
+}
+
+/// `.None` for a question of the agent's own.
+priv fn open_wish(chat: vitals.core.Agent) -> Option<Wish> needs { vitals.core.Hub, std.sys.Fs } {
+    let e = open_question(chat) ?? return .None
+    (try std.json.decode<Wish>(e.detail)).ok()
+}
+
+priv fn wish_text(chat: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys.Fs } { if open_question(chat) is .Some(e) { e.text.clone() } else { "" } }
+
+/// Does it, and says so in a sentence.
+priv fn grant(wish: Wish) -> str needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No } {
+    if wish.save is .Some(ask) {
+        let made = store_automation(ask)?
+        return if made.enabled { "\"${made.name}\" is saved. Next run: ${vitals.core.clock_text(made.next)}, if Vitals is running then" } else { "\"${made.name}\" is saved, switched off" }
+    }
+    if !wish.setting.is_empty() {
+        change_setting(vitals.core.Hub.home(), setting_line(wish)?)?
+        return "${wish.setting} is changed"
+    }
+    let name = if Schedule.find(wish.delete) is .Some(a) { a.name.clone() } else { "" }
+    delete_automation(wish.delete)?
+    "\"$name\" is deleted"
+}
+
+priv fn setting_line(wish: Wish) -> str fails { No } {
+    vitals.config.line_for(wish.setting, wish.value) catch { vitals.config.Refused { message } => fail No { status: 422, message } }
+}
+
+/// Refuses a line with a model that none of the accounts can use, and returns the settings with it.
+priv fn check_line(home: str, line: str) -> vitals.config.Settings needs { vitals.core.Hub, std.sys.Fs } fails { No } {
+    let after = vitals.config.with_line(home, line) catch {
+        vitals.config.Refused { message } => fail No { status: 422, message }
+        std.sys.IoError { kind, .. } => fail No { status: 500, message: "vitals.lua cannot be read ($kind)" }
+    }
+    let before = vitals.config.load(home)
+    if after.model != before.model { let _ = checked(after.model, "")? }
+    for k in after.agents { if !before.agents.any({ b => b.name == k.name && b.model == k.model }) { let _ = checked(k.model, "")? } }
+    after
+}
+
+/// What changed among the settings that need a yes, in a few words.
+fn guarded_changes(before: vitals.config.Settings, after: vitals.config.Settings) -> str {
+    let out: Vec<str> = []
+    for k in after.agents {
+        if !before.agents.any({ b => std.json.encode(b) == std.json.encode(k) }) { out.push("the kind of agent ${k.name}: ${on_one_line(k.prompt)}") }
+    }
+    for k in before.agents { if !after.agents.any({ b => b.name == k.name }) { out.push("no kind of agent ${k.name} any more") } }
+    for k in vitals.config.knobs() {
+        if !k.name.starts_with("notify.") { continue }
+        let now = vitals.config.value_of(after, k.name)
+        if vitals.config.value_of(before, k.name) != now { out.push("${k.name}: $now") }
+    }
+    std.text.join(out, ", ")
+}
+
+/// Adds a line to `vitals.lua` and tells every open app, so the change shows at once. Returns the settings as they are then.
+pub fn change_setting(home: str, line: str) -> vitals.config.Settings needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs } fails { No } {
+    let before = vitals.config.load(home)
+    let after = check_line(home, line)?
+    vitals.config.add_line(home, line) catch {
+        vitals.config.Refused { message } => fail No { status: 422, message }
+        std.sys.IoError { kind, .. } => fail No { status: 500, message: "vitals.lua cannot be saved ($kind)" }
+    }
+    let what = guarded_changes(before, after)
+    if !what.is_empty() { announce("Setting changed", what, "") }
+    tell_config(home)
+}
+
+/// What the person has to see before they say yes, in full.
+priv fn question_for(wish: Wish) -> str needs { Schedule, vitals.core.Hub, std.sys.Fs, std.sys.Clock } fails { No } {
+    if !wish.setting.is_empty() {
+        let home = vitals.core.Hub.home()
+        let line = setting_line(wish)?
+        let after = check_line(home, line)?
+        let before = vitals.config.load(home)
+        if wish.setting.starts_with("agents.") { return kind_question(before, after, vitals.config.kind_settings(wish.setting))? }
+        let row = part(wish.setting, vitals.config.value_of(before, wish.setting), vitals.config.value_of(after, wish.setting))?
+        return "Change this setting?\n\n$row\n\nAnswer yes to change it."
+    }
+    let (old, now, verb) = if wish.save is .Some(ask) {
+        let old = Schedule.find(ask.id)
+        let verb = if old is .Some(_) { "Change" } else { "Save" }
+        (old, edited_by(ask)?, verb)
+    } else {
+        let .Some(a) = Schedule.find(wish.delete) else { fail No { status: 404, message: "There is no such automation" } }
+        (Option<vitals.automations.Automation>.Some(a.clone()), a, "Delete")
+    }
+    let was = old ?? now
+    let parts: Vec<str> = [
+        part("Name", was.name, now.name)?, part("When", was.when, now.when)?, part("Where", place_text(was), place_text(now))?
+        part("Model", "${was.model} ${was.effort}".trim(), "${now.model} ${now.effort}".trim())?
+        if was.enabled && now.enabled { "" } else { part("Switched", if was.enabled { "on" } else { "off" }, if now.enabled { "on" } else { "off" })? }
+        part("Command before each run", was.only_if, now.only_if)?, part("Prompt", was.prompt, now.prompt)?
+    ]
+    "$verb this automation?\n\n${std.text.join(parts.filter { p => !p.is_empty() }, "\n")}\n\nAnswer yes to ${std.text.ascii_lower_str(verb)} it."
+}
+
+/// `names` are the settings that make up the kind. A new one shows what it is to be, and one that goes what it was.
+priv fn kind_question(before: vitals.config.Settings, after: vitals.config.Settings, names: Vec<str>) -> str fails { No } {
+    // Without the first part, `about`, there is no such kind.
+    let (is_new, is_gone) = (vitals.config.value_of(before, names[0]).is_empty(), vitals.config.value_of(after, names[0]).is_empty())
+    let rows: Vec<str> = []
+    for name in names {
+        let (was, now) = (vitals.config.value_of(before, name), vitals.config.value_of(after, name))
+        if was == now { continue }
+        if is_new { was = now.clone() }
+        if is_gone { now = was.clone() }
+        if was == now && now == "false" { continue }
+        rows.push(part(name.split(".")[2], was, now)?)
+    }
+    let rows = rows.filter { r => !r.is_empty() }
+    let kind = names[0].split(".")[1]
+    if rows.is_empty() { fail No { status: 422, message: "The kind $kind is like that already" } }
+    let verb = if is_new { "Make" } else if is_gone { "Switch off" } else { "Change" }
+    "$verb the kind of agent $kind?\n\n${std.text.join(rows, "\n")}\n\nAnswer yes to ${std.text.ascii_lower_str(verb)} it."
+}
+
+priv fn place_text(a: vitals.automations.Automation) -> str needs { vitals.core.Hub } {
+    if a.agent.is_empty() { return "a new chat each time, in ${a.dir}, ${files_text(a)}" }
+    "the chat ${if vitals.core.Hub.find(a.agent) is .Some(chat) { chat.name.clone() } else { a.agent.clone() }}"
+}
+
+/// More than this nobody reads before they say yes.
+const MAX_SHOWN: u64 = 4000
+
+/// Old and new share a row up to this length.
+const ONE_ROW: u64 = 60
+
+/// One thing the person is asked about, with what it was before when that is something else. Empty when there is nothing.
+fn part(name: str, was: str, now: str) -> str fails { No } {
+    if !is_plain(now) { fail No { status: 422, message: "$name must be plain text, without hidden or control characters" } }
+    let (was, now) = (in_sight(was), in_sight(now))
+    if now.len() > MAX_SHOWN { fail No { status: 422, message: "$name is too long for the person to check: $MAX_SHOWN characters at most" } }
+    if was == now { return if now.is_empty() { "" } else { row(name, now) } }
+    if is_one_row(was) && is_one_row(now) && was.len() + now.len() <= ONE_ROW { return "$name: ${or_nothing(was)} → ${or_nothing(now)}" }
+    "${row("$name until now", was)}\n${row("$name from now on", now)}"
+}
+
+priv fn row(name: str, text: str) -> str { if is_one_row(text) { "$name: ${or_nothing(text)}" } else { "$name:\n${quoted(text)}" } }
+
+/// A text without a line break cannot pass for another part of the question, and one without an arrow not for a change.
+priv fn is_one_row(text: str) -> bool { !text.contains("\n") && !text.contains("→") }
+
+priv fn or_nothing(text: str) -> str { if text.is_empty() { "(nothing)" } else { text.clone() } }
+
+/// Each line is marked, so a text cannot pass for another part of the question or for its end.
+priv fn quoted(text: str) -> str {
+    let lines: u64 = 0
+    for _ in text.lines() { lines += 1 }
+    "${if lines > 12 { "> ($lines lines)\n" } else { "" }}> ${text.replace("\n", "\n> ")}"
+}
+
+/// `text` with the code of each character that shows as nothing or as a blank, so none can carry words past the person.
+/// They are not refused, because emoji and some scripts are written with them.
+fn in_sight(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if is_unseen(c) {
+            let code = std.bytes.Bytes.new()
+            code.push_hex(c.to_u64(), 4, .Lower)
+            out.push("\\u{${code.to_str() ?? ""}}")
+        } else { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+/// What Unicode lists as ignorable when drawn, other blanks than the space, and what has no agreed look.
+const UNSEEN: Vec<(u32, u32)> = [
+    (0xa0, 0xa0), (0xad, 0xad), (0x34f, 0x34f), (0x61c, 0x61c), (0x115f, 0x1160), (0x1680, 0x1680), (0x17b4, 0x17b5), (0x180b, 0x180f)
+    (0x2000, 0x200f), (0x2028, 0x202f), (0x205f, 0x206f), (0x2800, 0x2800), (0x3000, 0x3000), (0x3164, 0x3164), (0xe000, 0xf8ff)
+    (0xfe00, 0xfe0f), (0xfeff, 0xfeff), (0xffa0, 0xffa0), (0xfff0, 0xfffb), (0xfffe, 0xffff), (0x1bca0, 0x1bca3), (0x1d173, 0x1d17a)
+    (0xe0000, 0x10ffff)
+]
+
+priv fn is_unseen(c: u32) -> bool { c >= 0xa0 && UNSEEN.any({ r => c >= r.0 && c <= r.1 }) }
+
+/// Without characters that hide text or turn its direction around.
+fn is_plain(text: str) -> bool {
+    for c in text.chars() {
+        let hidden = (c < 32 && c != '\n' && c != '\t') || (c >= 0x7f && c < 0xa0) || c == 0x200b || c == 0xfeff || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069)
+        if hidden { return false }
+    }
+    true
+}

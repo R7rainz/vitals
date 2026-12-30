@@ -4,35 +4,53 @@ namespace vitals.tools
 
 /// A refusal or a missing daemon, as a sentence.
 @derive(std.Show)
-pub struct DaemonError { message: str }
+pub struct DaemonError {
+    message: str
+    /// The HTTP status of a refusal, 0 when there was no answer.
+    status: u64 = 0
+}
 
 @derive(std.Json)
 struct Refusal { error: str }
 
-pub fn get(caller: Caller, path: str) -> str needs { http.Client, std.sys.Fs } fails { DaemonError } {
+pub fn get(caller: Caller, path: str) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     call(caller, http.ClientRequest.get("http://127.0.0.1:${caller.port}$path"))?
 }
 
-pub fn post(caller: Caller, path: str, body: str) -> str needs { http.Client, std.sys.Fs } fails { DaemonError } {
+pub fn post(caller: Caller, path: str, body: str) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     call(caller, http.ClientRequest.post("http://127.0.0.1:${caller.port}$path").with_json_body(body))?
 }
 
-pub fn delete(caller: Caller, path: str) -> str needs { http.Client, std.sys.Fs } fails { DaemonError } {
+pub fn delete(caller: Caller, path: str) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     call(caller, http.ClientRequest.delete("http://127.0.0.1:${caller.port}$path"))?
 }
 
-priv fn call(caller: Caller, move req: http.ClientRequest) -> str needs { http.Client, std.sys.Fs } fails { DaemonError } {
-    let key = std.sys.Fs.read_text("${caller.home}/key") ?? fail DaemonError { message: "Vitals has not been started yet" }
+/// The key, once the program on the port has shown that it knows it. Whoever has the key can run commands here, and
+/// after a crash any program may have taken the port.
+pub fn key_for(caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
+    let key = (std.sys.Fs.read_text("${caller.home}/key") ?? fail DaemonError { message: "Vitals has not been started yet" }).trim()
+    let nonce = vitals.core.random_hex(16) ?? fail DaemonError { message: "This computer gives no random numbers" }
+    let said = try { http.Client.execute(http.ClientRequest.get("http://127.0.0.1:${caller.port}/hello/$nonce"))?.text()? } catch {
+        _ => fail DaemonError { message: "Vitals is not running on port ${caller.port}" }
+    }
+    if said != vitals.core.proof_of(key, nonce, caller.port) {
+        fail DaemonError { message: "Port ${caller.port} belongs to another program, or to a Vitals with other data or an older version", status: 401 }
+    }
+    key
+}
+
+priv fn call(caller: Caller, move req: http.ClientRequest) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
+    let key = key_for(caller)?
     try {
-        let reply = http.Client.execute(req.with_header("Authorization", "Bearer ${key.trim()}")?)?
+        let reply = http.Client.execute(req.with_header("Authorization", "Bearer $key")?)?
         let text = reply.text()?
         if reply.status >= 400 {
             let why = (std.json.decode<Refusal>(text) ?? Refusal { error: "Vitals refused (status ${reply.status})" }).error
-            fail DaemonError { message: why }
+            fail DaemonError { message: why, status: reply.status.to_u64() }
         }
         text
     } catch {
-        DaemonError { message } => fail DaemonError { message }
+        DaemonError { message, status } => fail DaemonError { message, status }
         _ => fail DaemonError { message: "Vitals is not running on port ${caller.port}" }
     }
 }

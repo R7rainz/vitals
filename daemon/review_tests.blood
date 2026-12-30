@@ -9,15 +9,15 @@ test "a reviewer sees every request and the whole change, and not the author's w
         review_event("user", "Add a discount", ""), review_event("changed", "1 file changed", "aaa..bbb"),
         review_event("say", "I am sure it is perfect", ""),
         review_event("user", "Round it down", ""), review_event("changed", "1 file changed", "ccc..ddd"),
-    ]) ?? ""
-    assert got.contains("git diff aaa ddd")
+    ], "/data/saves") ?? ""
+    assert got.contains("git --git-dir=\"/data/saves\" diff aaa ddd")
     assert got.contains("Add a discount\n---\nRound it down")
     assert !got.contains("perfect")
 }
 
 test "work that changed nothing, or was undone, has nothing to review" {
-    assert review_prompt([review_event("user", "Explain it", "")]) is .None
-    assert review_prompt([review_event("changed", "", "aaa..bbb"), review_event("changed", "", "bbb..aaa")]) is .None
+    assert review_prompt([review_event("user", "Explain it", "")], "") is .None
+    assert review_prompt([review_event("changed", "", "aaa..bbb"), review_event("changed", "", "bbb..aaa")], "") is .None
 }
 
 test "an agent hears once that its work was taken back" {

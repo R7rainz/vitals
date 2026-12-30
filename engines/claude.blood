@@ -5,17 +5,28 @@ namespace vitals.engines
 
 /// Told to every agent. Kept short: it is sent with every request.
 const HOUSE_RULES: str = """
-You run inside Vitals. A person follows many agents at once by reading one plain sentence per step, so give every
-command a short description in everyday words. Before you start, tell the person in a sentence or two what you plan
-to do. While you work, give a short update alongside your next tool call whenever you start a major new part, change
-your plan, or launch something slow. Parts of the work that are truly independent can go to helpers with
+You run inside Vitals, a terminal where the person talks to you directly and sees your real commands, diffs and output.
+So do not retell what a tool call already shows. Parts of the work that are truly independent can go to helpers with
 start_helper: say what each is for, then end your turn. You are woken with their results. If only the person can
 decide something, use ask_person and end your turn.
 """
 
+/// The only built-in tools an agent gets. The other 17 cost 14,500 tokens per request. Several could not even work here:
+/// a turn ends its process, so a wake-up or a schedule set inside it never comes. Helpers, web pages and skills are ours.
+const BUILT_IN: str = "Bash,Read,Edit,Write,WebSearch"
+
+/// How Claude Code begins when the account has no such model. It has asked nobody and used no tokens then.
+const NO_MODEL: str = "There's an issue with the selected model"
+
 /// What `translate` has learned so far in this turn.
 pub struct ClaudeRead {
     pub account: str
+    /// The model that answers.
+    pub model: str = ""
+    /// Whether an API key is charged for what it does.
+    pub pays: bool = false
+    /// Claude Code's own word for what is wrong with its newest message, such as `rate_limit`.
+    pub fault: str = ""
     pub ending: Option<Ending> = .None
     /// Tool names by call id, because results only carry the id.
     pub tools: Map<str, str> = Map.new()
@@ -25,13 +36,13 @@ pub struct ClaudeRead {
 pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
     let args: Vec<str> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-        "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
+        "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands", "--tools", BUILT_IN.clone(),
         "--permission-mode", "auto",
     ]
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
     if !mcp_config.is_empty() {
-        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", "mcp__vitals", "--append-system-prompt", HOUSE_RULES.clone()] {
+        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", "mcp__vitals", "--append-system-prompt", if turn.role.is_empty() { HOUSE_RULES.clone() } else { "$HOUSE_RULES\n${turn.role}" }] {
             args.push(part.clone())
         }
     }
@@ -49,6 +60,10 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
     match text_at(v, "type") {
         "system" => {
             if text_at(v, "subtype") == "init" {
+                read.model = text_at(v, "model")
+                // `none` is a subscription login.
+                let key = text_at(v, "apiKeySource")
+                read.pays = !key.is_empty() && key != "none" && key != "oauth"
                 out.push(vitals.core.Event {
                     kind: "session", detail: text_at(v, "session_id"),
                     account: read.account.clone(), model: text_at(v, "model"),
@@ -61,7 +76,10 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                 if !piece.is_empty() { out.push(vitals.core.Event.of("delta", piece)) }
             }
         }
-        "assistant" => read_blocks(mut read, v, mut out)
+        "assistant" => {
+            read.fault = text_at(v, "error")
+            read_blocks(mut read, v, mut out)
+        }
         "user" => read_blocks(mut read, v, mut out)
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
@@ -76,7 +94,8 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     for i in 0..content.len() {
         let .Some(block) = content.at_view(i) else { continue }
         match text_at(block, "type") {
-            "text" => out.push(vitals.core.Event.of("say", text_at(block, "text")))
+            // Claude Code says this in the model's place. The next try without that model gives the answer.
+            "text" => if !text_at(block, "text").starts_with(NO_MODEL) { out.push(vitals.core.Event.of("say", text_at(block, "text"))) }
             "thinking" => {
                 let thought = text_at(block, "thinking")
                 if !thought.is_empty() { out.push(vitals.core.Event.of("think", thought)) }
@@ -87,7 +106,7 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
                 let input = block.get_view("input")
                 let raw = if input is .Some(x) { x.encode() } else { "" }
                 let (text, why) = describe(name, raw)
-                out.push(vitals.core.Event { kind: "tool", text, why, tool: name, detail: clip(raw, MAX_DETAIL), call: text_at(block, "id") })
+                out.push(vitals.core.Event { kind: "tool", text, why, tool: name, detail: clip(raw, MAX_INPUT), call: text_at(block, "id") })
             }
             "tool_result" => {
                 let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
@@ -113,34 +132,63 @@ priv fn result_text(block: std.json.Value) -> str {
     std.text.join(parts, "\n")
 }
 
-/// Reports the fullest limit window, which is the one that will stop the account first.
+/// Words at the end of a window's name that say for which models it counts, such as `seven_day_opus`.
+const FAMILIES: Vec<str> = ["opus", "sonnet", "haiku", "fable"]
+
+/// Reports every limit, each under the name Claude Code gives it.
 priv fn read_limit(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     let .Some(info) = v.get_view("rate_limit_info") else { return }
-    let used: f64 = 0.0
-    let resets = number_at(info, "resetsAt")
-    if info.get_view("unifiedWindows") is .Some(windows) {
-        for name in ["five_hour", "seven_day"] {
-            let .Some(w) = windows.get_view(name) else { continue }
-            let u = if w.get_view("utilization") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
-            if u >= used { used = u; resets = number_at(w, "resetsAt") }
+    let windows: Vec<vitals.accounts.Window> = []
+    let refused: Vec<str> = []
+    if info.get_view("unifiedWindows") is .Some(.Object { keys, values }) {
+        for i in 0..std.num.min<u64>(keys.len(), values.len()) {
+            let models = [f.clone() for f in FAMILIES if keys[i].ends_with("_$f")]
+            windows.push(vitals.accounts.Window { name: keys[i].clone(), used: share_at(values[i], "utilization"), resets: number_at(values[i], "resetsAt"), scoped: !models.is_empty(), models })
+            if text_at(values[i], "status") == "rejected" { refused.push(keys[i].clone()) }
         }
     }
-    let percent = (used * 100.0).to_u64()
+    if windows.is_empty() { windows.push(vitals.accounts.Window { name: "limit", used: share_at(info, "utilization"), resets: number_at(info, "resetsAt") }) }
+    // Limits that some models have to themselves. Their names say nothing, but this request counted for `claimed`.
+    if info.get_view("usageScopes") is .Some(scopes) {
+        if scopes.get_view("claimed") is .Some(own) && own.is_object() {
+            let given = text_at(own, "usage_scope")
+            let name = if given.is_empty() { "own ${read.model}" } else { given }
+            windows.push(scope_of(name, own, [read.model.clone()]))
+            if is_at_limit(own) && refused.is_empty() { refused.push(name) }
+        }
+        if scopes.get_view("others") is .Some(.Object { keys, values }) {
+            for i in 0..std.num.min<u64>(keys.len(), values.len()) { windows.push(scope_of(keys[i], values[i], [])) }
+        }
+    }
+    let fullest = vitals.accounts.Window { name: "" }
+    for w in windows { if w.counts_for(read.model) && w.used >= fullest.used { fullest = w.clone() } }
     out.push(vitals.core.Event {
-        kind: "limit", account: read.account.clone(), text: "$percent% of the limit used",
-        detail: "{\"used\":$used,\"resets\":$resets}",
+        kind: "limit", account: read.account.clone(), text: "${(fullest.used * 100.0).to_u64()}% of the limit used",
+        detail: "{\"used\":${fullest.used},\"resets\":${fullest.resets},\"windows\":${std.json.encode(windows)}}",
     })
     if text_at(info, "status") == "rejected" {
-        read.ending = .Some(Ending.AccountDown { reason: "limit", until: resets })
+        // The limit that refused, by the line's own word when it has one.
+        let named = text_at(info, "rateLimitType")
+        let which = if refused.is_empty() || refused.contains(named) { named } else { refused[0].clone() }
+        let w = windows.find({ w => w.name == which }) ?? vitals.accounts.Window { name: "" }
+        read.ending = .Some(Ending.AccountDown { reason: "limit", until: if w.resets > 0 { w.resets } else { number_at(info, "resetsAt") }, window: if w.scoped { w.name.clone() } else { "" } })
     }
 }
+
+priv fn scope_of(name: str, v: std.json.Value, models: Vec<str>) -> vitals.accounts.Window {
+    vitals.accounts.Window { name: name.clone(), used: if is_at_limit(v) { 1.0 } else { share_at(v, "utilization") }, resets: number_at(v, "resets_at"), scoped: true, models: models.clone() }
+}
+
+priv fn is_at_limit(v: std.json.Value) -> bool { if v.get_view("at_limit") is .Some(x) { x.as_bool() ?? false } else { false } }
+
+priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
 
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     if v.get_view("usage") is .Some(u) {
         let cost = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
         let cached = number_at(u, "cache_read_input_tokens")
         out.push(vitals.core.Event {
-            kind: "usage", account: read.account.clone(),
+            kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },
             tokens_in: number_at(u, "input_tokens") + number_at(u, "cache_creation_input_tokens") + cached,
             tokens_out: number_at(u, "output_tokens"), tokens_cached: cached,
             cost_micros: (cost * 1_000_000.0).to_u64(),
@@ -148,18 +196,36 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     }
     if read.ending is .Some(_) { return }
     let bad = if v.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
-    read.ending = .Some(if bad { classify(text_at(v, "result")) } else { Ending.Done })
+    let why = text_at(v, "result")
+    // Some failures come without a result, only as a list.
+    if why.is_empty() && v.get_view("errors") is .Some(all) && all.at_view(0) is .Some(e) { why = e.as_str() ?? "" }
+    read.ending = .Some(if bad { classify(read.fault, number_at(v, "api_error_status"), why) } else { Ending.Done })
 }
 
-/// Decides from an error sentence whether another account could help.
-pub fn classify(message: str) -> Ending {
+/// How Claude Code says that the conversation is not in its folder.
+const NO_CONVERSATION: str = "No conversation found"
+
+/// How its messages about the login and about limits begin, where it gives no code. From code.claude.com/docs/en/errors.
+/// Only the beginning counts: further on, a message can quote anything, such as the name of a file.
+const LOGIN_WORDS: Vec<str> = [
+    "not logged in", "please run /login", "login expired", "login reached its time limit", "failed to authenticate", "oauth token",
+    "invalid api key", "invalid auth token", "your organization has disabled", "api error: 401",
+]
+const LIMIT_WORDS: Vec<str> = [
+    "you've hit your", "you're out of", "claude ai usage limit reached", "credit balance", "api error: request rejected (429)", "api error: 429",
+]
+
+/// Decides whether another account could help: by Claude Code's code for the failure, then by the HTTP status, then by how
+/// the sentence begins.
+pub fn classify(fault: str, status: u64, message: str) -> Ending {
     let m = std.text.ascii_lower_str(message)
-    for sign in ["not logged in", "/login", "oauth", "authentication", "invalid api key", "api error: 401"] {
-        if m.contains(sign) { return Ending.AccountDown { reason: "login", until: 0 } }
+    let reason = match fault {
+        "authentication_failed" | "oauth_org_not_allowed" | "account_on_hold" => "login"
+        "rate_limit" | "billing_error" => "limit"
+        "" | "unknown" => if status == 401 || LOGIN_WORDS.any({ w => m.starts_with(w) }) { "login" } else if status == 429 || LIMIT_WORDS.any({ w => m.starts_with(w) }) { "limit" } else { "" }
+        _ => ""
     }
-    for sign in ["usage limit", "rate limit", "limit reached", "hit your limit", "out of credits", "api error: 429"] {
-        if m.contains(sign) { return Ending.AccountDown { reason: "limit", until: 0 } }
-    }
+    if !reason.is_empty() { return Ending.AccountDown { reason, until: 0 } }
     Ending.Failed(if message.is_empty() { "Claude Code stopped without saying why" } else { message.clone() })
 }
 

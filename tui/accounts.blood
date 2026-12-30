@@ -20,8 +20,8 @@ fn App.account_key(mut a: App, code: u32, list: Vec<vitals.accounts.AccountView>
     match code {
         c if c == k.change || way_of(c) is .Enter => a.form = .Some(filled_account(x))
         c if c == k.switch => a.calls.push(saved(vitals.accounts.AccountView { enabled: !x.enabled, ..x.to_owned() }))
-        // Saving an account clears what was wrong with it.
-        c if c == k.fixed => a.calls.push(saved(x.to_owned()))
+        // Saving an account clears what was wrong with it, except for a login that ran out.
+        c if c == k.fixed => if x.state == "login" && x.kind == "claude" { a.start_login(x.id.clone()) } else { a.calls.push(saved(x.to_owned())) }
         c if c == k.earlier => a.move_account(list, false)
         c if c == k.later || c == '=' => a.move_account(list, true)
         c if c == k.delete => a.confirm = .Some(.DeleteAccount { id: x.id.clone() })
@@ -155,15 +155,9 @@ pub fn health_of(x: vitals.accounts.AccountView, used: u64, now: u64) -> str {
             let share = (x.used * 100.0).round().to_u64()
             if x.kind == "api" { "Ready${if used > 0 { ", ${short(used)} tokens used" } else { "" }}" }
             else if share == 0 { "Ready" }
-            else { "Ready, $share% of its limit used${if wait.is_empty() { "" } else { ", starts over in $wait" }}" }
+            else { "Ready, $share% used${if wait.is_empty() { "" } else { ", resets in $wait" }}" }
         }
     }
-}
-
-/// What to run in a terminal to log in again. Quoted for the shell, because a folder may contain spaces.
-pub fn login_command(x: vitals.accounts.AccountView) -> str {
-    if x.config_dir.is_empty() { return "claude auth login" }
-    "CLAUDE_CONFIG_DIR='${clean(x.config_dir, false).replace("'", "'\\''")}' claude auth login"
 }
 
 /// Tokens that agents used while on account `id`.

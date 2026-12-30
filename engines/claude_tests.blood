@@ -29,7 +29,48 @@ test "the fullest limit window is the one reported" {
     let read = ClaudeRead { account: "main" }
     let e = translate(mut read, LIMIT)
     assert e[0].text == "34% of the limit used"
-    assert e[0].detail == r#"{"used":0.34,"resets":200}"#
+    let h = vitals.accounts.Health { id: "main" }
+    h.apply(e[0], 50)
+    assert std.text.join(["${w.name} ${w.used} ${w.resets}" for w in h.windows], ", ") == "five_hour 0.02 100, seven_day 0.34 200"
+}
+
+/// Shortened from a real line, with what the request counted for filled in as the program describes it.
+priv fn scoped(status: str, kind: str, own: str) -> str {
+    "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"$status\",\"resetsAt\":100,\"rateLimitType\":\"$kind\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.5,\"resetsAt\":100,\"status\":\"allowed\"},\"seven_day_sonnet\":{\"utilization\":0.9,\"resetsAt\":300}},\"usageScopes\":{$own\"others\":{\"264d05e766ec\":{\"utilization\":0,\"resets_at\":200,\"at_limit\":false}}}}}"
+}
+
+test "a conversation that is gone is told apart from other failures" {
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 77"]}"#)
+    assert read.ending is .Some(.Failed(why)) && why.contains(NO_CONVERSATION)
+}
+
+test "a limit of one model stops only that model" {
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, INIT.replace("claude-haiku-5-5", "claude-opus-5-6"))
+    let own = r#""claimed":{"usage_scope":"77aa","utilization":0.97,"resets_at":200,"at_limit":true},"#
+    let e = translate(mut read, scoped("rejected", "some_new_kind", own))
+    assert e[0].text == "100% of the limit used"
+    assert read.ending is .Some(.AccountDown { reason: "limit", until: 200, window: "77aa" })
+    let h = vitals.accounts.Health { id: "main" }
+    h.apply(e[0], 50)
+    assert h.is_down(50, "opus") && !h.is_down(50, "sonnet") && !h.is_down(50, "haiku")
+    assert h.windows.any({ w => w.name == "264d05e766ec" && w.scoped && w.models.is_empty() })
+    assert h.windows.any({ w => w.name == "seven_day_sonnet" && w.models == ["sonnet"] })
+}
+
+test "a limit that counts for all stops all, also when it has a new name" {
+    for kind in ["five_hour", "brand_new", ""] {
+        let read = ClaudeRead { account: "main" }
+        let _ = translate(mut read, scoped("rejected", kind, ""))
+        assert read.ending is .Some(.AccountDown { reason: "limit", until: 100, window: "" })
+    }
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":7}}"#)
+    assert read.ending is .Some(.AccountDown { reason: "limit", until: 7, window: "" })
+    let fine = ClaudeRead { account: "main" }
+    let _ = translate(mut fine, scoped("allowed_warning", "five_hour", ""))
+    assert fine.ending is .None
 }
 
 test "unknown and broken lines are ignored" {
@@ -40,9 +81,33 @@ test "unknown and broken lines are ignored" {
 }
 
 test "login and limit messages call for another account, others do not" {
-    assert classify("Not logged in. Please run /login") is .AccountDown { reason: "login", .. }
-    assert classify("You've hit your limit, resets 5pm") is .AccountDown { reason: "limit", .. }
-    assert classify("The file is too large") is .Failed(_)
+    for said in ["Not logged in · Please run /login", "Login expired · Please run /login", "Failed to authenticate: OAuth token revoked. Log in again.", "Invalid API key · Fix external API key", "API Error: 401 Unauthorized"] {
+        assert classify("", 0, said) is .AccountDown { reason: "login", .. }
+    }
+    for said in ["You've hit your limit, resets 5pm", "You've hit your weekly limit · resets Mon 12:00am", "Credit balance is too low", "API Error: Request rejected (429) · this may be a temporary capacity issue"] {
+        assert classify("", 0, said) is .AccountDown { reason: "limit", .. }
+    }
+    // They only mention such words. Taken for a dead login, one of them would stop every chat.
+    for said in [
+        "The file is too large", "API Error: 500 while reading docs/authentication.md", "API Error: 400 messages.4: image for /login page is too large",
+        "The rate limiter test did not end", "API Error: 413 rate limit table too long", "Could not write oauth.ts",
+    ] { assert classify("", 0, said) is .Failed(why) && why == said }
+}
+
+priv fn end(fault: str, status: u64) -> Option<Ending> {
+    let read = ClaudeRead { account: "main" }
+    let _ = translate(mut read, r#"{"type":"assistant","message":{"content":[]},"error":"rate_limit"}"#)
+    let _ = translate(mut read, "{\"type\":\"assistant\",\"message\":{\"content\":[]},\"error\":\"$fault\"}")
+    let _ = translate(mut read, "{\"type\":\"result\",\"is_error\":true,\"api_error_status\":$status,\"result\":\"New words\"}")
+    std.mem.take(mut read.ending)
+}
+
+test "the code of a failure counts more than its words" {
+    assert end("authentication_failed", 0) is .Some(.AccountDown { reason: "login", .. }) && end("account_on_hold", 403) is .Some(.AccountDown { reason: "login", .. })
+    assert end("rate_limit", 429) is .Some(.AccountDown { reason: "limit", .. }) && end("billing_error", 400) is .Some(.AccountDown { reason: "limit", .. })
+    assert end("unknown", 401) is .Some(.AccountDown { reason: "login", .. }) && end("", 429) is .Some(.AccountDown { reason: "limit", .. })
+    assert end("server_error", 500) is .Some(.Failed(_)) && end("", 0) is .Some(.Failed(_))
+    assert classify("invalid_request", 400, "Not logged in, says the page") is .Failed(_)
 }
 
 test "only the account that owns a conversation resumes it" {
@@ -53,10 +118,24 @@ test "only the account that owns a conversation resumes it" {
     assert prompt_for(turn, "two").contains("did X")
 }
 
+test "the instructions of a kind come after the house rules" {
+    let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", role: "Change nothing." }
+    assert claude_args(turn, "one", "{}").contains("$HOUSE_RULES\nChange nothing.")
+    assert claude_args(Turn { role: "", ..turn.clone() }, "one", "{}").contains(HOUSE_RULES)
+}
+
+test "a model the account does not have is no answer, and the ending says so" {
+    let read = ClaudeRead { account: "main" }
+    let text = "$NO_MODEL (claude-x). It may not exist or you may not have access to it."
+    assert translate(mut read, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}]}}").is_empty()
+    let _ = translate(mut read, "{\"type\":\"result\",\"is_error\":true,\"result\":${std.json.encode(text)}}")
+    assert read.ending is .Some(.Failed(why)) && why.starts_with(NO_MODEL)
+}
+
 test "an account's own folder replaces the inherited one, and background traffic is off" {
-    let ours: Vec<(str, str)> = [("PATH", "/bin"), ("CLAUDE_CONFIG_DIR", "/old")]
+    let ours: Vec<(str, str)> = [("PATH", "/bin"), ("CLAUDE_CONFIG_DIR", "/old"), ("ANTHROPIC_API_KEY", "k")]
     let own = claude_env(ours, "/new")
-    assert own.contains("PATH=/bin") && own.contains("CLAUDE_CONFIG_DIR=/new") && !own.contains("CLAUDE_CONFIG_DIR=/old")
+    assert own.contains("PATH=/bin") && own.contains("CLAUDE_CONFIG_DIR=/new") && !own.contains("CLAUDE_CONFIG_DIR=/old") && !own.contains("ANTHROPIC_API_KEY=k")
     let shared = claude_env(ours, "")
-    assert shared.contains("CLAUDE_CONFIG_DIR=/old") && shared.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+    assert shared.contains("ANTHROPIC_API_KEY=k") && shared.contains("CLAUDE_CONFIG_DIR=/old") && shared.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 }

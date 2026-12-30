@@ -1,0 +1,182 @@
+namespace vitals.tui
+
+const ANSWER: str = "First a sentence that is long enough to be broken into two lines, because the window has only eighty cells.\n\n```sh\nif true; then\n\techo \"a  b\"\n    fi\n```\n\n- one\n  - **two**\n\nSee src/app/main.rs:12."
+
+fn answered_chat() -> App {
+    let app = ready(80)
+    app.go("a")
+    app.start_reading()
+    has_said(mut app, [
+        vitals.core.Event { seq: 1, agent: "a", kind: "user", text: "Do it", why: "you" }
+        vitals.core.Event { seq: 2, agent: "a", kind: "say", text: ANSWER.clone() }
+    ])
+    app.reader.heights.set_follow_tail(true, 1)
+    let _ = picture(mut app, 80, false)
+    app.calls.clear()
+    app
+}
+
+/// Where `text` starts on the screen.
+fn cell_of(mut a: App, text: str) -> (u32, u32) {
+    let row: u32 = 0
+    for l in picture(mut a, 80, false).lines() {
+        if l.contains(text) {
+            let i = l.find(text) ?? 0
+            return (l[0..i].str_width().to_u32(), row)
+        }
+        row += 1
+    }
+    assert "not on the screen: $text" == ""
+    (0, 0)
+}
+
+fn mouse(mut a: App, kind: u8, at: (u32, u32)) { let _ = a.on_event(.Mouse { kind, button: 0, col: at.0, row: at.1, mods: 0, sub_x: 128, sub_y: 128 }, []) }
+
+fn dragged(mut a: App, from: (u32, u32), to: (u32, u32)) -> str {
+    a.calls.clear()
+    mouse(mut a, terminal.MOUSE_PRESS, from)
+    mouse(mut a, terminal.MOUSE_DRAG, to)
+    mouse(mut a, terminal.MOUSE_RELEASE, to)
+    for c in a.calls { if c is .Copy { text } { return text.clone() } }
+    ""
+}
+
+test "a drag copies the text itself: broken lines joined, code as it was written, no margins" {
+    let app = answered_chat()
+    let start = cell_of(mut app, "First a")
+    let (_, below) = cell_of(mut app, "only eighty")
+    assert dragged(mut app, start, (79, below)) == "First a sentence that is long enough to be broken into two lines, because the window has only eighty cells."
+    assert app.selection() is .Some(_)
+    let from = cell_of(mut app, "if true")
+    let (_, last) = cell_of(mut app, "    fi")
+    assert dragged(mut app, from, (79, last)) == "if true; then\n\techo \"a  b\"\n    fi"
+    // From the end to the start is the same.
+    assert dragged(mut app, (79, last), from) == "if true; then\n\techo \"a  b\"\n    fi"
+    let list = cell_of(mut app, "• one")
+    let (_, end) = cell_of(mut app, "See src")
+    assert dragged(mut app, list, (79, end)) == "- one\n  - two\n\nSee src/app/main.rs:12."
+    // Part of a line, and the next key puts the light out.
+    let word = cell_of(mut app, "sentence")
+    assert dragged(mut app, word, (word.0 + 3, word.1)) == "sent"
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: "" })
+    assert app.note == "Copied 1 line"
+    press(mut app, "k")
+    assert app.selected is .None
+}
+
+test "two clicks take a word, three a paragraph, and one keeps its meaning" {
+    let app = answered_chat()
+    let at = cell_of(mut app, "app/main")
+    let copies: Vec<str> = []
+    for _ in 0..3 {
+        app.calls.clear()
+        mouse(mut app, terminal.MOUSE_PRESS, at)
+        mouse(mut app, terminal.MOUSE_RELEASE, at)
+        copies.push(if !app.calls.is_empty() && app.calls[0] is .Copy { text } { text.clone() } else { "" })
+    }
+    assert copies == ["", "src/app/main.rs:12", "See src/app/main.rs:12."]
+    app.now += 5000
+    let first = cell_of(mut app, "window")
+    for _ in 0..3 {
+        app.calls.clear()
+        mouse(mut app, terminal.MOUSE_PRESS, first)
+        mouse(mut app, terminal.MOUSE_RELEASE, first)
+    }
+    assert app.calls[0] is .Copy { text } && text.starts_with("First a") && text.ends_with("eighty cells.")
+    // A click on a step still unfolds it.
+    let long = ready(80)
+    long.look.work_open = true
+    long.go("a")
+    long.start_reading()
+    has_said(mut long, [
+        vitals.core.Event { seq: 1, agent: "a", kind: "tool", tool: "Bash", call: "x", text: "ls", detail: "{\"command\":\"ls\"}" }
+        vitals.core.Event { seq: 2, agent: "a", kind: "result", call: "x", detail: std.text.repeat("line\n", 30) }
+    ])
+    let step = cell_of(mut long, "more lines")
+    mouse(mut long, terminal.MOUSE_PRESS, step)
+    assert !long.reader.story.items.any({ i => i.kind is .Step && i.open })
+    mouse(mut long, terminal.MOUSE_RELEASE, step)
+    assert long.reader.story.items.any({ i => i.kind is .Step && i.open })
+}
+
+test "a selection goes on over the edge, also while the mouse rests there, and ends at the box" {
+    let app = ready(80)
+    app.go("a")
+    app.start_reading()
+    let lines = ["line $i" for i in 0..60]
+    has_said(mut app, [vitals.core.Event { seq: 1, agent: "a", kind: "say", text: "```\n${std.text.join(lines, "\n")}\n```" }])
+    let _ = picture(mut app, 80, false)
+    app.calls.clear()
+    let from = cell_of(mut app, "line 59")
+    mouse(mut app, terminal.MOUSE_PRESS, (79 - 40, from.1))
+    mouse(mut app, terminal.MOUSE_DRAG, (0, 0))
+    assert app.beat
+    for _ in 0..30 {
+        app.beat = false
+        let _ = app.on_msg(.Beat)
+    }
+    mouse(mut app, terminal.MOUSE_RELEASE, (0, 0))
+    assert app.calls[0] is .Copy { text } && text.starts_with("line 0\n") && text.ends_with("line 59")
+    // From the box it is no selection of the chat.
+    app.calls.clear()
+    assert dragged(mut app, (5, 22), (30, 5)) == ""
+}
+
+test "the word over a code block copies it, and shows only under the mouse" {
+    let app = answered_chat()
+    let (col, row) = cell_of(mut app, "if true")
+    assert !picture(mut app, 80, false).contains("copy")
+    mouse(mut app, terminal.MOUSE_MOVE, (col, row + 1))
+    let at = cell_of(mut app, "copy")
+    assert at.1 == row
+    mouse(mut app, terminal.MOUSE_PRESS, at)
+    mouse(mut app, terminal.MOUSE_RELEASE, at)
+    assert app.calls == [Call.Copy { text: "if true; then\n\techo \"a  b\"\n    fi" }]
+    mouse(mut app, terminal.MOUSE_MOVE, (col, 0))
+    assert !picture(mut app, 80, false).contains("copy")
+}
+
+test "keys and /copy copy the last answer, its code, or everything" {
+    let app = answered_chat()
+    press(mut app, "yY")
+    assert app.calls == [Call.Copy { text: ANSWER.clone() }, Call.Copy { text: "if true; then\n\techo \"a  b\"\n    fi" }]
+    app.calls.clear()
+    app.skills_of = "/work"
+    for line in ["/copy", "/copy code", "/copy chat"] {
+        press(mut app, "i$line")
+        enter(mut app)
+        let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    }
+    assert app.calls.len() == 3 && app.calls[0] == Call.Copy { text: ANSWER.clone() }
+    assert app.calls[2] is .Copy { text } && text.starts_with("## You\n\nDo it\n\n## Agent a\n\nFirst")
+    // Over ssh the terminal has to do it.
+    let _ = app.on_msg(.Answer { call: app.calls[1].clone(), text: "terminal" })
+    assert app.to_terminal is .Some(_) && app.note == "Sent 3 lines to your terminal's clipboard"
+}
+
+test "a long paste is one word in the box, opened with Enter on it, and sent whole" {
+    let app = writing_to("a")
+    let text = std.text.join(["row $i" for i in 0..5000], "\n")
+    let raw: str = "${text.replace("\n", "\r")}\u{1b}[2J"
+    let bytes = std.bytes.of_str(raw)
+    press(mut app, "see ")
+    let _ = app.on_event(.Paste { span: std.bytes.Span { off: 0, len: raw.len().to_u32() } }, bytes.view_of())
+    assert picture(mut app, 80, false).contains("see [pasted 5000 lines]")
+    assert app.drafts.get_cloned("a") is .Some(d) && d.len() > text.len() && !d.contains("\u{1b}")
+    press(mut app, "!")
+    enter(mut app)
+    assert app.calls.any({ c => c is .Prompt { text: sent, .. } && sent.starts_with("see row 0\nrow 1") && sent.ends_with("!") })
+    // Backspace takes it out in one press, and Enter on it writes it out.
+    let other = writing_to("a")
+    let _ = other.on_event(.Paste { span: std.bytes.Span { off: 0, len: text.len().to_u32() } }, std.bytes.of_str(text).view_of())
+    let _ = other.on_key(terminal.KEY_LEFT, 0)
+    enter(mut other)
+    assert other.outbox.is_empty() && other.box.input.text() == text
+    let gone = writing_to("a")
+    let _ = gone.on_event(.Paste { span: std.bytes.Span { off: 0, len: text.len().to_u32() } }, std.bytes.of_str(text).view_of())
+    let _ = gone.on_key(terminal.KEY_BACKSPACE, 0)
+    assert gone.box.text().is_empty()
+    // A pasted command waits for Enter like a typed one.
+    let _ = gone.on_event(.Paste { span: std.bytes.Span { off: 0, len: 4 } }, std.bytes.of_str("/new").view_of())
+    assert !gone.fresh && gone.box.text() == "/new"
+}
