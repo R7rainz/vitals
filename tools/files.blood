@@ -67,7 +67,8 @@ priv struct Outside { path: str }
 /// The real location of `path`, or a failure when that is not inside `dir`.
 priv fn locate(dir: str, path: str) -> str needs { std.sys.Fs } fails { Outside, std.sys.IoError } {
     let root = std.sys.Fs.resolve(dir)?
-    let real = std.sys.Fs.resolve(std.path.join(root, path))?
+    // `..` first, as in the question before a step. Behind a link it would lead to another file than the name says.
+    let real = std.sys.Fs.resolve(std.path.normalize(std.path.join(root, path)))?
     if real != root && !std.path.is_under_in(.Posix, real, root) { fail Outside { path: path.clone() } }
     real
 }

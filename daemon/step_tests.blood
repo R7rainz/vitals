@@ -1,20 +1,82 @@
 namespace vitals.daemon
 
-priv fn asks(tool: str, input: str) -> str { step_question(NextStep { tool: tool.clone(), input: input.clone() }) catch { No { message, .. } => "refused: $message" } }
+priv fn asks_in(dir: str, tool: str, input: str) -> str needs { std.sys.Fs } {
+    step_question(NextStep { tool: tool.clone(), input: input.clone() }, dir) catch { No { message, .. } => "refused: $message" }
+}
+
+/// Every step here is in `/nowhere`, which is no folder.
+priv fn asks(tool: str, input: str) -> str needs { std.sys.Fs } { asks_in("/nowhere", tool, input) }
+
+priv fn everywhere(file: str) -> str { "{\"file_path\":\"$file\",\"old_string\":\"one\",\"new_string\":\"two\",\"replace_all\":true}" }
 
 test "the question shows what a yes lets happen" {
-    assert asks("Bash", r#"{"command":"npm test","description":"Runs the tests"}"#) == "Run this command?\n\nCommand: npm test\nFor: Runs the tests\n\nAnswer yes to let it, or say what to do instead."
-    assert asks("run_command", r#"{"command":"a\nb"}"#).contains("Command:\n> a\n> b\n")
-    assert asks("Edit", r#"{"file_path":"/a.txt","old_string":"one","new_string":"two"}"#).starts_with("Change this file?\n\nFile: /a.txt\nText: one → two\n")
-    assert asks("Write", r#"{"file_path":"/a.txt","content":"one"}"#).starts_with("Write this file?\n\nFile: /a.txt\nText: one\n")
-    assert asks("Read", r#"{"file_path":"/etc/hosts"}"#).starts_with("Let it use Read?\n\nWith: ")
+    provide { std.sys.Host } {
+        assert asks("Bash", r#"{"command":"npm test","description":"Runs the tests"}"#) == "Run this command?\n\nCommand: npm test\nFor: Runs the tests\n\nAnswer yes to let it, or say what to do instead."
+        assert asks("run_command", r#"{"command":"a\nb"}"#).contains("Command:\n> a\n> b\n")
+        assert asks("Edit", r#"{"file_path":"/nowhere/a.txt","old_string":"one","new_string":"two"}"#).starts_with("Change this file?\n\nFile: /nowhere/a.txt\nText: one → two\n\n")
+        assert asks("Write", r#"{"file_path":"a.txt","content":"one"}"#).starts_with("Write this new file?\n\nFile: a.txt\nText: one\n\n")
+        assert asks("Read", r#"{"file_path":"/etc/hosts"}"#).starts_with("Let it use Read?\n\nWith: ")
+    }
+}
+
+test "it leaves out nothing that the step does besides" {
+    provide { std.sys.Host } {
+        let command = asks("Bash", r#"{"command":"make","timeout":5000,"run_in_background":true,"dangerouslyDisableSandbox":true,"later":{"x":1}}"#)
+        assert command.starts_with("Run this command in the background?\n\nCommand: make\nSandbox: off for this command\nAlso: later {\"x\":1}\n\n")
+        assert asks("Bash", r#"{"command":"make","run_in_background":false,"dangerouslyDisableSandbox":false}"#).starts_with("Run this command?\n\nCommand: make\n\n")
+        // Not a word about the number of places when nobody knows it.
+        for all in ["true", "\"true\"", "1"] {
+            assert asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"one\",\"new_string\":\"two\",\"replace_all\":$all}").starts_with("Change this text everywhere in the file?\n\nFile: /nowhere/a\nText: one → two\n\n")
+        }
+        assert asks("Edit", r#"{"file_path":"/nowhere/a","old_string":"one","new_string":"two","replace_all":false}"#).starts_with("Change this file?")
+    }
+}
+
+test "what is in the file already, a link and another folder are said" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (base, dir) = (tmp.path().clone(), "${tmp.path()}/work")
+        std.sys.Fs.make_dir_all(dir)?
+        for x in ["work/a.txt", "other.txt"] { std.sys.Fs.write("$base/$x", std.bytes.of_str("one, one\nand none\n"))? }
+        std.sys.Fs.symlink("$base/other.txt", "$dir/link.txt")?
+        std.sys.Fs.symlink("$dir/a.txt", "$dir/near.txt")?
+        std.sys.Fs.symlink(dir, "$base/door")?
+        assert asks_in(dir, "Edit", everywhere("$dir/a.txt")).contains("File: $dir/a.txt\nText: one → two\nPlaces: 3\n\n")
+        // The project behind a link is still the project.
+        assert asks_in("$base/door", "Edit", everywhere("$base/door/a.txt")).contains("a.txt\nText: one → two\nPlaces: 3\n\n")
+        assert asks_in(dir, "Write", "{\"file_path\":\"a.txt\",\"content\":\"x\"}").starts_with("Replace all of this file?\n\nFile: a.txt\nUntil now: 2 lines\nText: x\n\n")
+        assert asks_in(dir, "Write", "{\"file_path\":\"a.txt\",\"content\":\"\"}").starts_with("Empty this file?\n\nFile: a.txt\nUntil now: 2 lines\nText: (nothing)\n\n")
+        let real = std.sys.Fs.resolve(base)?
+        assert asks_in(dir, "Edit", everywhere("link.txt")).contains("File: link.txt\nLeads to: $real/other.txt\nPlace: outside the project\nText: one → two\nPlaces: 3\n")
+        assert asks_in(dir, "Edit", everywhere("near.txt")).contains("File: near.txt\nLeads to: $real/work/a.txt\nText: ")
+        assert asks_in(dir, "Edit", everywhere("sub/../a.txt")).contains("File: sub/../a.txt\nText: one → two\nPlaces: 3\n")
+        assert asks_in(dir, "Write", "{\"file_path\":\"../new.txt\",\"content\":\"x\"}").starts_with("Write this new file?\n\nFile: ../new.txt\nPlace: outside the project\nText: x\n")
+    }
 }
 
 test "a long file is cut and says so, and a command that is too long or hides something is not asked about at all" {
-    let long = asks("Write", "{\"file_path\":\"/a\",\"content\":\"${"x".repeat(9000)}\"}")
-    assert long.contains("more bytes") && long.len() < 2000
-    assert asks("Bash", "{\"command\":\"${"x".repeat(9000)}\"}").starts_with("refused: Command is too long")
-    assert asks("Bash", r#"{"command":"ls \u202e txt"}"#).starts_with("refused: Command must be plain text")
+    provide { std.sys.Host } {
+        let long = asks("Write", "{\"file_path\":\"/nowhere/a\",\"content\":\"${"x".repeat(9000)}\"}")
+        assert long.contains("more bytes") && long.len() < 2000
+        assert asks("Bash", "{\"command\":\"${"x".repeat(9000)}\"}").starts_with("refused: Command is too long")
+        assert asks("Bash", r#"{"command":"ls \u202e txt"}"#).starts_with("refused: Command must be plain text")
+    }
+}
+
+test "a change far down in a long text is in the question" {
+    provide { std.sys.Host } {
+        let same = "the same line\\n".repeat(200)
+        let text = asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"${same}keep it\",\"new_string\":\"${same}drop it\"}")
+        assert text.contains("Text until now:\n> ... 2800 bytes before this stay\n> keep it\nText from now on:\n> ... 2800 bytes before this stay\n> drop it\n")
+        // One long line, such as a file made small, begins shortly before the change. No letter is cut in half, also where two begin alike.
+        for (letters, was, now) in [("x", "a", "b"), ("\\\"n\\\":1,", "keep", "drop"), ("ü", "é", "è"), ("界", "a", ""), ("🙂", "", "b")] {
+            let line = letters.repeat(1700)
+            let text = asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"$line$was$line\",\"new_string\":\"$line$now$line\"}")
+            let near = letters.replace("\\", "").repeat(4)
+            assert text.contains("bytes before this stay\n") && text.contains("$near$was$near") && text.contains("$near$now$near") && text.contains("more bytes")
+        }
+    }
 }
 
 priv fn until(happened: || -> bool from { happened }) -> bool needs { std.sys.Clock } {

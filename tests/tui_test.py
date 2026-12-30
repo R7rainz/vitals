@@ -21,6 +21,7 @@ def free_port():
 
 PORT = int(os.environ.get("VITALS_TEST_PORT") or free_port())
 ESC, ENTER, DOWN = "\x1b", "\r", "\x1b[B"
+LOOK = 0.8  # what comes up takes no yes in its first moment, see PAUSE_MS in tui/keys.blood
 # What must be undone when the app ends: other screen, mouse, focus, paste, hidden cursor.
 MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": "h"}
 
@@ -370,7 +371,7 @@ class Tui(unittest.TestCase):
         self.assertIn(squeeze("edits you made yourself"), shown)
         self.assertIn(squeeze("new half.txt"), shown)
         self.assertTrue(os.path.exists(f"{repo}/half.txt"))
-        app.read(0.6)  # the warning takes no answer in its first half second
+        app.read(LOOK)
         app.keys("y")
         self.see(app, "Undone")
         self.see(app, f"{self.home}/data/undone")
@@ -411,6 +412,7 @@ class Tui(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/plan", {"text": "**Goal** one button"})
         self.see(app, "Carry out this plan?")
         self.see(app, "Goal one button")
+        app.read(LOOK)
         app.keys("yes", ENTER)
         self.until(lambda: self.said(id) == ["step", "yes"])
         self.assertEqual(self.agent(id)["mode"], "auto")
@@ -432,6 +434,7 @@ class Tui(unittest.TestCase):
         self.see(app, "Run this command?")
         self.see(app, "npm test")
         self.assertTrue(answer(first)["waits"])
+        app.read(LOOK)
         app.keys("yes", ENTER)
         self.until(lambda: answer(first) == {"waits": False, "yes": True, "said": "yes"})
         second = asks("rm notes")
@@ -481,6 +484,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
                 self.until(lambda: os.path.exists(read) and open(read).read().endswith("bake"))
                 self.call("POST", "/api/config", {"by": id, "name": "notify.helpers", "value": "true"})
                 self.see(app, "Change this setting?")
+                app.read(LOOK)
                 app.keys(answer, ENTER)
                 self.until(lambda: any(e["kind"] == "message" for e in self.call("GET", f"/api/agents/{id}/events")))
                 self.assertEqual(self.agent(id)["turns"], 1)

@@ -978,8 +978,9 @@ for command in ("touch one", "touch two"):
         run = runs()[0]
         self.assertEqual((run["mode"], run["asks_with"]), ("manual", "mcp__vitals__allow_step"))
         self.assertGreater(run["limit"], 24 * 3600 * 1000)  # the person may answer tomorrow
-        # What a project allows by itself, lets run in a sandbox or answers with a hook, asks all the same.
-        self.assertEqual(run["settings"], [{"permissions": {"ask": ["Bash", "Edit", "Write"]}, "sandbox": {"autoAllowBashIfSandboxed": False}, "disableAllHooks": True}])
+        # What a project allows by itself, lets run in a sandbox or answers with a hook would ask all the same, if its settings ever counted.
+        self.assertEqual(run["settings"], [{"permissions": {"ask": ["Bash", "Edit", "Write"]}, "sandbox": {"autoAllowBashIfSandboxed": False}, "disableAllHooks": True,
+                                            "env": {"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}}])
         self.assertEqual(run["answers"], [{"behavior": "allow", "updatedInput": {"command": "touch one"}},
                                           {"behavior": "deny", "message": "The person said no, and wrote: use make"}])
         # The answers were no prompts of their own: the one turn went on.
@@ -1043,7 +1044,13 @@ if seen["mode"] == "manual":
         self.answer(chat, "no", question=a["question"])
         self.until(lambda: len(runs()) == 3)
         run = runs()[2]
-        self.assertEqual((run["sources"], run["mode"], run["asks_with"], run["answers"]), ("project", "manual", "mcp__vitals__allow_step", ["deny"]))
+        self.assertEqual((run["sources"], run["mode"], run["asks_with"], run["answers"]), ("", "manual", "mcp__vitals__allow_step", ["deny"]))
+        # In `ask` its settings do not count at all, and after it they do again.
+        self.wait(chat, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": "auto"})[1]["mode"], "auto")
+        self.call("POST", f"/api/agents/{chat}/prompt", {"text": "go on"})
+        self.until(lambda: len(runs()) == 4)
+        self.assertEqual((runs()[3]["sources"], runs()[3]["mode"]), ("project", "auto"))
 
     def test_an_open_question_leaves_the_only_slot_to_others(self):
         """One turn has that slot, and one more is for the person. With the question that makes three at the same time. That the command

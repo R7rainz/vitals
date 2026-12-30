@@ -13,12 +13,14 @@ pub struct StepAnswer { waits: bool, yes: bool = false, said: str = "" }
 
 /// Longest text of a file in the question. The step above it has the rest.
 const MAX_FILE_TEXT: u64 = 1500
+/// Larger files are not read just to count something in them.
+const MAX_FILE: u64 = 10 * 1024 * 1024
 
 pub fn ask_step(chat: vitals.core.Agent, step: NextStep) -> Asked needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     if chat.asks_step { fail No { status: 409, message: "Another step waits for the person" } }
     if chat.state == "needs_you" { fail No { status: 403, message: "You have asked the person something. End your turn now, their answer comes as your next prompt" } }
     if !chat.is_busy() { fail No { status: 403, message: "This turn is over, so the step did not run" } }
-    must_save(vitals.core.Event { kind: "need", agent: chat.id.clone(), why: vitals.core.STEP, text: step_question(step)?, detail: std.json.encode(step) })?
+    must_save(vitals.core.Event { kind: "need", agent: chat.id.clone(), why: vitals.core.STEP, text: step_question(step, chat.dir)?, detail: std.json.encode(step) })?
     Queue.asks_person(chat.id)
     Room.turn_ended(chat.id)
     let now = vitals.core.Hub.find(chat.id) ?? return Asked { question: 0 }
@@ -35,18 +37,96 @@ pub fn step_answer(chat: vitals.core.Agent, question: u64) -> StepAnswer needs {
     StepAnswer { waits: false, yes: e.ok, said: e.text.clone() }
 }
 
-/// What the person has to see before they say yes.
-fn step_question(step: NextStep) -> str fails { No } {
+/// What the person has to see before they say yes: all that the step does in the project `dir`, because a yes is for no more than that.
+fn step_question(step: NextStep, dir: str) -> str needs { std.sys.Fs } fails { No } {
     let v = std.json.Value.parse(step.input) ?? std.json.Value.Null
     let (file, about, command) = (vitals.engines.text_at(v, "file_path"), vitals.engines.text_at(v, "description"), vitals.engines.text_at(v, "command"))
-    let (old, new, whole) = (file_text(v, "old_string"), file_text(v, "new_string"), file_text(v, "content"))
     let (asks, parts): (str, Vec<str>) = match std.text.ascii_lower_str(step.tool) {
-        "bash" | "run_command" => ("Run this command?", [part("Command", command, command)?, part("For", about, about)?])
-        "edit" | "edit_file" => ("Change this file?", [part("File", file, file)?, part("Text", old, new)?])
-        "write" | "write_file" => ("Write this file?", [part("File", file, file)?, part("Text", whole, whole)?])
+        "bash" | "run_command" => {
+            let asks = if is_on(v, "run_in_background") { "Run this command in the background?" } else { "Run this command?" }
+            let free = if is_on(v, "dangerouslyDisableSandbox") { "Sandbox: off for this command" } else { "" }
+            // The time after which it is stopped lets nothing more happen.
+            (asks, [part("Command", command, command)?, part("For", about, about)?, free, others(v, ["command", "description", "run_in_background", "dangerouslyDisableSandbox", "timeout"])?])
+        }
+        "edit" | "edit_file" => {
+            let old = vitals.engines.text_at(v, "old_string")
+            let (was, now) = from_change(old, vitals.engines.text_at(v, "new_string"))
+            let everywhere = is_on(v, "replace_all")
+            let places = if everywhere && !old.is_empty() && file_now(real_file(file, dir)) is .Some(text) { text.split(old).len() - 1 } else { 0 }
+            let asks = if everywhere { "Change this text everywhere in the file?" } else { "Change this file?" }
+            (asks, [place(file, dir)?, part("Text", was, now)?, if places > 0 { "Places: $places" } else { "" }, others(v, ["file_path", "old_string", "new_string", "replace_all", "description"])?])
+        }
+        "write" | "write_file" => {
+            let text = vitals.engines.clip(vitals.engines.text_at(v, "content"), MAX_FILE_TEXT)
+            let real = real_file(file, dir)
+            let asks = if !(std.sys.Fs.exists(real) ?? true) { "Write this new file?" } else if text.is_empty() { "Empty this file?" } else { "Replace all of this file?" }
+            let had = if file_now(real) is .Some(old) { "Until now: ${lines_in(old)}" } else { "" }
+            (asks, [place(file, dir)?, had, if text.is_empty() { "Text: (nothing)" } else { part("Text", text, text)? }, others(v, ["file_path", "content", "description"])?])
+        }
         _ => ("Let it use ${vitals.core.headline(step.tool)}?", [part("With", vitals.engines.clip(step.input, MAX_FILE_TEXT), vitals.engines.clip(step.input, MAX_FILE_TEXT))?])
     }
     "$asks\n\n${std.text.join(parts.filter { p => !p.is_empty() }, "\n")}\n\nAnswer yes to let it, or say what to do instead."
 }
 
-priv fn file_text(v: std.json.Value, key: str) -> str { vitals.engines.clip(vitals.engines.text_at(v, key), MAX_FILE_TEXT) }
+/// Anything but a plain no counts, so nothing is left out because it was written in another way.
+priv fn is_on(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(x) && !(x.encode() is "false" | "\"false\"" | "null") }
+
+/// What the step was given besides `known`. A newer Claude Code may know more than this file does.
+priv fn others(v: std.json.Value, known: Vec<str>) -> str fails { No } {
+    let .Object { keys, values } = v else { return "" }
+    let out: Vec<str> = []
+    for i in 0..std.num.min<u64>(keys.len(), values.len()) { if !known.contains(keys[i]) { out.push("${keys[i]} ${values[i].encode()}") } }
+    let text = vitals.engines.clip(std.text.join(out, ", "), MAX_FILE_TEXT)
+    part("Also", text, text)?
+}
+
+/// Where `file` looks like it is. The project may itself be behind a link, which says nothing about the file.
+priv fn plain_path(file: str, dir: str) -> str needs { std.sys.Fs } {
+    let path = std.path.normalize(std.path.join(dir, file))
+    if !std.path.is_under_in(.Posix, path, dir) { return path }
+    std.path.join(std.sys.Fs.resolve(dir) ?? dir, std.path.relative(dir, path))
+}
+
+/// The file that is really read and written.
+priv fn real_file(file: str, dir: str) -> str needs { std.sys.Fs } {
+    let path = plain_path(file, dir)
+    std.sys.Fs.resolve(path) ?? path
+}
+
+/// The file, and what its name does not tell: that a link leads elsewhere, and that it is not in the project.
+priv fn place(file: str, dir: str) -> str needs { std.sys.Fs } fails { No } {
+    let real = real_file(file, dir)
+    let rows: Vec<str> = [part("File", file, file)?]
+    if real != plain_path(file, dir) { rows.push(part("Leads to", real, real)?) }
+    if !std.path.is_under_in(.Posix, real, std.sys.Fs.resolve(dir) ?? dir) { rows.push("Place: outside the project") }
+    std.text.join(rows, "\n")
+}
+
+priv fn file_now(real: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(real, MAX_FILE) ?? return .None
+    (try bytes.to_str()).ok()
+}
+
+priv fn lines_in(text: str) -> str {
+    let n: u64 = 0
+    for _ in text.lines() { n += 1 }
+    if n == 1 { "1 line" } else { "$n lines" }
+}
+
+/// Bytes that show where in a long line a change is.
+const NEARBY: u64 = 60
+
+/// A long text begins with the first line that changes, or shortly before the change where that line is long. Cut from its start,
+/// the change itself could be missing.
+priv fn from_change(old: str, new: str) -> (str, str) {
+    if old.len() <= MAX_FILE_TEXT && new.len() <= MAX_FILE_TEXT { return (old.clone(), new.clone()) }
+    let (same, line): (u64, u64) = (0, 0)
+    while same < old.len() && same < new.len() && old.byte(same) == new.byte(same) {
+        same += 1
+        if old.byte(same - 1) == '\n' { line = same }
+    }
+    // Both are the same up to there, so a letter of several bytes begins at the same place in both.
+    let start = if same - line > NEARBY { old.floor_char_boundary(same - NEARBY) } else { line }
+    let before = if start > 0 { "... $start bytes before this stay\n" } else { "" }
+    (vitals.engines.clip("$before${old[start..]}", MAX_FILE_TEXT), vitals.engines.clip("$before${new[start..]}", MAX_FILE_TEXT))
+}

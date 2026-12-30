@@ -137,12 +137,15 @@ fn App.send(mut a: App) {
     if a.obey(text) { return }
     text = text.trim()
     if text.is_empty() {
-        if a.needs_login() { a.login_again() }
+        if a.needs_login() { a.login_again() } else if a.rows_unread() > 0 && !a.has_read_question() && !a.is_lit() {
+            // The row over the box says how much is left.
+            a.note = ""
+        }
         return
     }
     // The first message makes the agent. A second one before that would make another.
     if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
-    if a.asks_yes() && is_yes(text) && !a.has_read_question() { return }
+    if a.asks_yes() && is_yes(text) && !a.takes_yes() { return }
     let question = if a.is_overview() { a.question_of(a.cursor, text) } else { a.question_here() }
     a.put_out(a.cursor.clone(), text, question)
     a.box.back = 0
@@ -173,13 +176,22 @@ priv fn App.question_top(mut a: App, seq: u64) {
     a.reader.place = .Some(Place { seq, row: 0, open: [key_of(x) for x in a.reader.story.items if x.open] })
 }
 
+/// Rows of the open question that are still below the screen. No yes counts before they were seen.
+fn App.rows_unread(a: App) -> u64 {
+    if !a.asks_yes() { return 0 }
+    let i = a.reader.story.question() ?? return 0
+    if i >= a.reader.heights.len() { return 0 }
+    let end = a.reader.heights.visible_range(a.reader.page, 0).offset_y + a.reader.page
+    std.num.max<i64>(a.reader.heights.top(i) + a.reader.heights.height(i) - end, 0).to_u64()
+}
+
 /// Whether all of the open question has been on the screen. Otherwise it goes on to the next part.
 fn App.has_read_question(mut a: App) -> bool {
     let i = a.reader.story.question() ?? return false
     if a.enlarge_question(i) { return false }
     let (seq, top, tall) = (a.reader.story.items[i].seq, a.reader.heights.top(i), a.reader.heights.height(i))
     let from = a.reader.heights.visible_range(a.reader.page, 0).offset_y
-    let began = from <= top || a.read_from_start == seq
+    let began = top < from + a.reader.page && (from <= top || a.read_from_start == seq)
     if began && from + a.reader.page >= top + tall { return true }
     let step = std.num.max<i64>(a.reader.page - 1, 1)
     let parts = (std.num.max<i64>(tall - a.reader.page, 0) + step - 1) / step + 1
@@ -197,7 +209,7 @@ fn App.has_read_question(mut a: App) -> bool {
 
 /// Yes, with one key, to a question that does something at once.
 fn App.say_yes(mut a: App) {
-    if !a.has_read_question() { return }
+    if !a.takes_yes() { return }
     a.put_out(a.cursor.clone(), "yes", a.question_here())
     a.send_waiting()
     a.to_newest()

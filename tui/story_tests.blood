@@ -248,6 +248,77 @@ test "a step the person was asked about goes on in the same turn, and a no says 
     assert s.question() is .None && s.items.any({ i => i.kind is .Question && i.state is .Failed }) && s.items.any({ i => i.kind is .Note && i.text == "You said: use make" })
 }
 
+/// What stands beside the bars of the newest turn, and the tags of its steps once they are open.
+priv fn steps_told(s: Story) -> str {
+    let out: Vec<str> = []
+    for i in s.items {
+        if i.kind is .Pulse { out = ["${std.text.join([w.text.clone() for w in words_of(i.tally)], ", ")}${if i.beats.any({ b => b.state is .Failed }) { ", red" } else { "" }}"] }
+        if i.kind is .Step { out.push(std.text.join(join_text(lines_of(Item { shut: false, gap: false, took: 0, ..i.clone() }, Name {}, Look {}, 60)[0].pieces).split(" ").filter { w => !w.is_empty() }, " ")) }
+    }
+    std.text.join(out, " | ")
+}
+
+priv fn does(seq: u64, call: str, command: str) -> vitals.core.Event { vitals.core.Event { tool: "Bash", call: call.clone(), detail: "{\"command\":\"$command\"}", ..ev(seq, "tool", "") } }
+
+/// The question before that command.
+priv fn asks_about(seq: u64, command: str) -> vitals.core.Event {
+    vitals.core.Event { why: "step", detail: std.json.encode(Wanted { tool: "Bash", input: "{\"command\":\"$command\"}" }), ..ev(seq, "need", "Run this command?\n\nCommand: $command\n\nAnswer yes to let it.") }
+}
+
+test "a step that waits for a yes did not run yet, and a no is no failure" {
+    let s = Story.new("a", 0)
+    // Two at once, asked about one after the other.
+    let _ = s.fill([ev(1, "user", "Go"), does(2, "c1", "make"), does(3, "c2", "rm x"), asks_about(4, "make")])
+    assert steps_told(s) == "asks for 1 command | ASKS make | RUNS rm x"
+    let _ = s.fill([vitals.core.Event { call: "4", ..ev(5, "answer", "yes") }])
+    assert steps_told(s) == " | RUNS make | RUNS rm x"
+    let _ = s.fill([vitals.core.Event { call: "c1", tool: "Bash", ..ev(6, "result", "") }, asks_about(7, "rm x")])
+    assert steps_told(s) == "ran 1 command, asks for 1 command | RAN make | ASKS rm x"
+    let no = vitals.core.Event { call: "c2", tool: "Bash", ok: false, why: vitals.core.REFUSED, detail: "${vitals.core.SAID_NO}. Do not", ..ev(9, "result", "") }
+    let _ = s.fill([vitals.core.Event { call: "7", ok: false, ..ev(8, "answer", "no") }, no.clone()])
+    assert steps_told(s) == "ran 1 command, you said no | RAN make | REFUSED rm x"
+    for i in s.items { if i.is_no() { assert !lines_of(Item { shut: false, took: 3000, ..i.clone() }, Name {}, Look {}, 60)[0].pieces.any({ p => p.ink is .Bad }) } }
+    // What Claude Code holds back by itself, and what broke, did go wrong.
+    let _ = s.fill([does(10, "c3", "ls"), vitals.core.Event { call: "c3", seq: 11, detail: "Too risky", ..no.clone() }])
+    assert steps_told(s).ends_with("RAN make | REFUSED rm x | REFUSED ls") && steps_told(s).starts_with("ran 1 command, you said no, 1 failed, red | ")
+    // One that nobody answered did not run. One that was cut off did.
+    let _ = s.fill([does(12, "c4", "one"), does(13, "c5", "two"), asks_about(14, "two"), ev(15, "stopped", "Stopped")])
+    assert steps_told(s).starts_with("ran 2 commands, ") && steps_told(s).ends_with("RAN one | ASKED two") && !steps_told(s).contains("asks for")
+}
+
+priv fn rows(s: Story) -> str { std.text.join([text_of(lines_of(Item { gap: false, ..i.clone() }, Name {}, Look {}, 60)) for i in s.items if i.kind is .Question | .Note], "\n") }
+
+test "an answered question is one row, with all of it behind that" {
+    let s = Story.new("a", 0)
+    let _ = s.fill([ev(1, "user", "Go"), does(2, "c1", "git push"), asks_about(3, "git push")])
+    assert rows(s).starts_with("? Run this command?\n") && !s.items[s.question() ?? 0].is_answered()
+    let _ = s.fill([vitals.core.Event { call: "3", ..ev(4, "answer", "yes") }])
+    assert rows(s) == "▸ You said yes: git push"
+    let _ = s.fill([does(5, "c2", "rm x"), asks_about(6, "rm x"), vitals.core.Event { call: "6", ok: false, ..ev(7, "answer", "keep it") }])
+    assert rows(s) == "▸ You said yes: git push\n▸ You said no: rm x\nYou said: keep it"
+    // They stand together, and only the first has a blank row before it. The step between them is folded away.
+    assert [i.gap for i in s.items if i.kind is .Question | .Note] == [true, false, false]
+    let _ = s.fill([vitals.core.Event { tool: "Edit", call: "c3", detail: "{\"file_path\":\"a.txt\"}", ..ev(8, "tool", "") }, vitals.core.Event { why: "step", detail: std.json.encode(Wanted { tool: "Edit", input: "{\"file_path\":\"a.txt\"}" }), ..ev(9, "need", "Change this file?") }])
+    assert s.items[s.items.len() - 1].gap
+    let _ = s.fill([vitals.core.Event { call: "9", ..ev(10, "answer", "yes") }])
+    assert rows(s).ends_with("\n▸ You said yes: change a.txt") && !s.items[s.items.len() - 1].gap
+    // The search finds what is behind it, and the person can open it.
+    let at: u64 = 3
+    assert s.items[at].kind is .Question && s.has(at, "let it") == (false, true)
+    s.toggle(at)
+    assert rows(s).starts_with("▾ Run this command?\n  \n  Command: git push\n") && s.has(at, "let it") == (true, false)
+    // Without a step the question itself says what it was, and a question for words stays as it is.
+    let t = Story.new("a", 0)
+    let _ = t.fill([wish(1), sent(2, "user", "you", "yes"), wish(3), sent(4, "user", "you", "Later"), ev(5, "need", "Which colour?"), sent(6, "user", "you", "Red")])
+    assert rows(t) == "▸ You said yes: Change this setting? notify.need: false → t…\n▸ You did not say yes: Change this setting? notify.need: fa…\n  Nothing was changed\n? Which colour?"
+    let p = Story.new("a", 0)
+    let _ = p.fill([vitals.core.Event { why: vitals.core.PLAN, detail: "{}", ..ev(1, "need", "Carry out this plan?\n\n# Steps\n\n1. One\n\nAnswer yes to carry it out.") }, sent(2, "user", "you", "yes")])
+    assert rows(p) == "▸ You said yes: Carry out this plan?"
+}
+
+@derive(std.Json)
+priv struct Wanted { tool: str, input: str }
+
 test "waiting for the computer is no line of the talk, and does not start the clock" {
     let s = Story.new("a1", 0)
     let _ = s.fill([ev(1, "user", "Go"), vitals.core.Event { ok: false, ..ev(2, "busy", "") }])

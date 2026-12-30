@@ -173,8 +173,9 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         }
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
         "result" => {
-            if !e.ok { a.failed_steps += 1 }
-            a.beat_ends(e.ok, e.ts)
+            let fine = e.ok || is_no(e.why, e.detail)
+            if !fine { a.failed_steps += 1 }
+            a.beat_ends(fine, e.ts)
         }
         "usage" => {
             a.tokens_in = std.u64.saturating_add(a.tokens_in, e.tokens_in)

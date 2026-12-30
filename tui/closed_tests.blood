@@ -29,6 +29,19 @@ test "a chat closes at once, leaves the lists and is found again" {
     assert app.cursor == "c" && app.find("c") is .Some(_) && app.closed.is_empty() && app.calls.contains(Call.OpenAgain { id: "c" })
 }
 
+test "a held key closes one chat and not the next ones too" {
+    let app = with_helpers([])
+    app.now = 20_000
+    for i in 0..40u64 {
+        app.now += 33
+        let _ = app.on_event(.Key { code: app.look.keys.close, mods: 0, kind: terminal.KEY_PRESS }, [])
+    }
+    assert app.calls == [Call.Close { id: "c", only: false }] && app.note == "Let go of w before you close another one"
+    app.now += PAUSE_MS
+    let _ = app.on_event(.Key { code: app.look.keys.close, mods: 0, kind: terminal.KEY_PRESS }, [])
+    assert app.calls.len() == 2
+}
+
 test "helpers close after one question that says how many" {
     let app = with_helpers([some_agent("h1", "idle"), some_agent("h2", "idle"), some_agent("h3", "failed")])
     app.close_chat("helpers")

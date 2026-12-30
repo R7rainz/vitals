@@ -39,6 +39,15 @@ test "the newest steps are kept in two letters each" {
     assert a.beats == "r.".repeat(60)
 }
 
+test "a step the person said no to did not fail" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    for (n, detail, beats) in [(1u64, "$SAID_NO. Do not", "x0"), (2, "Too risky", "x0f0")] {
+        a.apply(step(1000, "Bash"))
+        a.apply(Event { ok: false, why: REFUSED, detail: detail.clone(), ..at(1000, n, "result", "") })
+        assert a.beats == beats && a.failed_steps == n - 1
+    }
+}
+
 test "a question outlives the end of the turn that asked it" {
     let a = Agent { id: "a", name: "A", dir: "/" }
     a.apply(at(1, 1, "user", "hi"))
