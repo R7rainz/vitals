@@ -35,8 +35,9 @@ priv fn show_automation(a: vitals.automations.Automation) needs { http.SseHub } 
 }
 
 /// Takes one off the list for good.
-priv fn drop_automation(id: str) needs { Schedule, http.SseHub, std.sys.Stdio } {
+priv fn drop_automation(id: str) needs { Schedule, Queue, vitals.core.Hub, http.SseHub, std.sys.Stdio } {
     Schedule.remove(id) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("vitals: the end of $id could not be saved ($kind)") }
+    stop_command(id)
     let _ = http.SseHub.publish("all", http.SseFrame { event: "automation_gone", data: id.clone() })
 }
 
@@ -85,11 +86,30 @@ priv fn start_run(due: vitals.automations.Automation, by_hand: bool)
     let _ = Queue.submit(Job { agent: "$AUTOMATION${a.id}", prompt: "", from: "" })
 }
 
-/// Runs the command that decides, on a thread for turns, so that it counts against the slots and holds up no other automation.
-pub fn run_condition(id: str, port: u64)
+/// How many commands that decide run at once.
+pub const MAX_COMMANDS: u64 = 2
+
+/// One thread's life: take a command that decides, run it, repeat.
+pub fn command_loop(port: u64)
     needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
+    while Queue.take_command() is .Some(job) {
+        run_condition(job.agent[AUTOMATION.len()..job.agent.len()], port)
+        let _ = Queue.finish(job.agent)
+    }
+}
+
+/// Ends the command of an automation that is off or gone.
+priv fn stop_command(id: str) needs { Queue, vitals.core.Hub } { if Queue.is_busy("$AUTOMATION$id") { vitals.core.Hub.ask_stop("$AUTOMATION$id") } }
+
+/// Runs the command that decides, and starts the run when it says yes.
+priv fn run_condition(id: str, port: u64)
+    needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+{
+    // Meant for the command before this one.
+    let _ = vitals.core.Hub.take_stop("$AUTOMATION$id")
     let a = Schedule.find(id) ?? return
+    if !a.enabled { return }
     let dir = if vitals.core.Hub.find(a.agent) is .Some(chat) { chat.dir.clone() } else { a.dir.clone() }
     let blocked = clear_place(vitals.core.Hub.home(), dir)
     if !blocked.is_empty() { return update(id, .Skipped(blocked)) }
@@ -130,7 +150,7 @@ priv fn begin(a: vitals.automations.Automation, output: str)
 
 /// After a start of Vitals. A run that was noted, but whose prompt is not on record, never began, so it comes now. One that is
 /// on record never comes again, also when Vitals was killed before it could take it off the list.
-pub fn repair_runs() needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+pub fn repair_runs() needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let now = vitals.core.now_ms()
     for a in Schedule.all() {
         if a.is_reminder() {
@@ -212,6 +232,7 @@ pub fn store_automation(ask: vitals.automations.Ask) -> vitals.automations.Autom
     }
     let who = if vitals.core.Hub.find(ask.by) is .Some(chat) { " by the chat ${chat.name}" } else { "" }
     if old is .Some(o) && o.enabled && !made.enabled && !who.is_empty() { made = Schedule.change(made.id, .Off("Switched off$who")) ?? made }
+    if !made.enabled { stop_command(made.id) }
     show_automation(made)
     if made.is_reminder() { settle_reminders(made.agent) } else {
         let what = changes_of(old ?? vitals.automations.Automation { id: "" }, made)
@@ -288,15 +309,18 @@ pub fn run_automation(id: str) -> vitals.automations.Automation needs { Schedule
 }
 
 /// The person stopped this chat, so it does not wake itself again.
-pub fn drop_reminders(id: str) needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+pub fn drop_reminders(id: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     for a in Schedule.all() { if a.agent == id && a.is_reminder() { drop_automation(a.id) } }
     tell_wakes(id)
 }
 
 /// The chat is deleted. What would have gone on in it cannot.
-pub fn forget_chat(id: str) needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+pub fn forget_chat(id: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     for a in Schedule.all() {
         if a.agent != id { continue }
-        if a.is_once() { drop_automation(a.id) } else { update(a.id, .Off("Its chat was deleted")) }
+        if a.is_once() { drop_automation(a.id) } else {
+            update(a.id, .Off("Its chat was deleted"))
+            stop_command(a.id)
+        }
     }
 }

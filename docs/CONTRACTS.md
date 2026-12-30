@@ -122,7 +122,7 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 |---|---|
 | `id`, `name`, `prompt` | |
 | `when` | `every 30m`, `every 2h`, `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30`. Once, then removed: `in 20m`, `at 18:30`. When such a run was skipped, it stays in the list, switched off. In the computer's own time zone. `every` is at least 5 minutes and at most 7 days, `in` at least 1 minute |
-| `only_if` | a shell command that runs first, without any AI, for 60 seconds at most. Exit status 0 starts the agent and gives it the last 4,000 characters of the output. Anything else skips the run. Empty: always run |
+| `only_if` | a shell command that runs first, without any AI, for 60 seconds at most. It takes none of the slots: two such commands run at once, the others wait. Switching the automation off or deleting it ends its command. Exit status 0 starts the agent and gives it the last 4,000 characters of the output. Anything else skips the run. Empty: always run |
 | `agent` | empty: a fresh chat for each run. An id: that chat goes on, in its own folder |
 | `dir`, `model`, `effort`, `own_copy` | for a fresh chat, as in `POST /api/agents` |
 | `enabled` | |
