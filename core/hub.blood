@@ -16,6 +16,11 @@ pub shareable service Hub {
     /// is still busy, waits for the person or a reminder, or was cut off, so the parent hears once, with everything. Each finished turn is
     /// returned only once.
     fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError };
+    /// Helpers of `parent` that have nothing left to wait for, each with what keeps it from starting, or an empty reason when
+    /// it can start. Each is returned only once.
+    fn take_ready(parent: str) -> Vec<(Agent, str)>;
+    /// The parent knows how this helper ended, so `collect` does not repeat it.
+    fn heard(id: str);
     /// Asks a running turn to stop. The runner's reader notices within a moment.
     fn ask_stop(id: str);
     /// Whether a stop was asked for. Reading it clears it.
@@ -102,6 +107,30 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
         })
     }
 
+    fn take_ready(parent: str) -> Vec<(Agent, str)> {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let ready: Vec<(Agent, str)> = []
+            let all = s.agents.values()
+            for a in all {
+                if a.parent != parent || a.after.is_empty() { continue }
+                let .Some(problem) = wait_over(a.after, all) else { continue }
+                ready.push((a.clone(), problem))
+                // Only here. On disk it still waits until its turn is saved, so a crash in between loses nothing.
+                s.agents.insert(a.id.clone(), Agent { after: [], ..a.clone() })
+            }
+            ready
+        })
+    }
+
+    fn heard(id: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let a = s.agents.get_cloned(id) ?? return
+            a.reported = a.turns
+            s.agents.insert(id.clone(), a.clone())
+            save_agent(home, a) ?? ()
+        })
+    }
+
     fn ask_stop(id: str) {
         std.sync.Shared.with_mutex(state, { mut s => let _ = s.stops.insert(id.clone()) })
     }
@@ -109,6 +138,22 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
     fn take_stop(id: str) -> bool {
         std.sync.Shared.with_mutex(state, { mut s => s.stops.remove(id) })
     }
+}
+
+/// Whether the wait for `ids` is over: `.None` while one of them still works or can go on, an empty text when all are
+/// done, or the reason why this can never be.
+priv fn wait_over(ids: Vec<str>, all: Vec<Agent>) -> Option<str> {
+    let open = false
+    for id in ids {
+        let .Some(a) = all.find({ a => a.id == id }) else { return .Some("a helper it waited for was deleted") }
+        if a.is_busy() || a.state == "needs_you" || a.cut_off || a.wakes > 0 {
+            open = true
+            continue
+        }
+        if a.state == "failed" { return .Some("${a.name} failed") }
+        if a.state == "stopped" { return .Some("${a.name} was stopped") }
+    }
+    if open { .None } else { .Some("") }
 }
 
 /// How the agent shows when `e` ended its turn and could not be saved. `.None` when `e` ended nothing.

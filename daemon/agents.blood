@@ -15,6 +15,8 @@ pub struct NewAgent {
     pub model: str = ""
     pub effort: str = ""
     pub own_copy: bool = false
+    /// Helpers of the same lead that have to finish first.
+    pub after: Vec<str> = []
 }
 
 /// Starts an agent, with a first turn when there is a prompt.
@@ -29,14 +31,16 @@ pub fn start_agent(ask: NewAgent) -> vitals.core.Agent
         created: vitals.core.now_ms(),
     }
     vitals.core.Hub.add(agent) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The agent could not be saved ($kind)" } }
-    if ask.prompt.trim().is_empty() { publish_agent(agent.id) } else {
-        send(agent.id, ask.prompt, ask.parent) catch {
+    if ask.after.is_empty() && ask.prompt.trim().is_empty() { publish_agent(agent.id) } else {
+        try { if ask.after.is_empty() { send(agent.id, ask.prompt, ask.parent)? } else { wait_for(agent, ask.after, ask.prompt)? } } catch {
             No { status, message } => {
                 // Nobody asked for an agent without its task.
                 vitals.core.Hub.remove(agent.id) ?? ()
                 fail No { status, message }
             }
         }
+        // They may be done already.
+        if !ask.after.is_empty() { report_helpers(ask.parent) }
     }
     vitals.core.Hub.find(agent.id) ?? agent
 }
@@ -88,7 +92,10 @@ pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, Notic
         if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
         fail No { status: 409, message: "${a.name} is waiting for the person and takes no more messages from agents" }
     }
-    let busy = if vitals.core.Hub.find(id) is .Some(a) { occupied(a) } else { false }
+    let busy = if vitals.core.Hub.find(id) is .Some(a) {
+        if !a.after.is_empty() { fail No { status: 409, message: "${a.name} has not started yet. ${a.doing}" } }
+        occupied(a)
+    } else { false }
     must_save(vitals.core.Event {
         kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
         text: if busy { "$WAITS$text" } else { text.clone() },
@@ -126,22 +133,25 @@ priv fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
     out
 }
 
-/// Stops an agent and the helpers working for it.
-pub fn stop_agent(agent: vitals.core.Agent) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+/// Stops an agent and the helpers working for it. `by` is the agent that asks, empty for the person.
+pub fn stop_agent(agent: vitals.core.Agent, by: str) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let helpers = below(agent.id).filter { a => occupied(a) }
     // The lead goes first, so a helper that ends now does not wake it.
     if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
     for h in helpers { vitals.core.Hub.ask_stop(h.id) }
     // Its thread may be busy for a while: with another agent, or with a slow disk. Nothing has started, so say it now.
-    if agent.state == "queued" { say_stopped(agent.id) }
-    for h in helpers { if h.state == "queued" { say_stopped(h.id) } }
+    let family: Vec<vitals.core.Agent> = [agent.clone()]
+    family.append_cloned(helpers)
+    for a in family {
+        if !a.after.is_empty() { call_off(a, "Stopped before it started") } else if a.state == "queued" { say_stopped(a.id) }
+    }
+    // Whoever stops a helper need not be woken to hear that it stopped.
+    if !by.is_empty() && by == agent.parent { vitals.core.Hub.heard(agent.id) }
     drop_reminders(agent.id)
     for h in below(agent.id) { drop_reminders(h.id) }
     // It only waited for its reminder, so nothing else ends it.
-    if agent.wakes > 0 && !occupied(agent) {
-        tell(agent.id, "stopped", "Stopped. Its reminder is gone")
-        report_to_lead(agent.id)
-    }
+    if agent.wakes > 0 && !occupied(agent) { tell(agent.id, "stopped", "Stopped. Its reminder is gone") }
+    if !vitals.core.Hub.all().any({ a => a.id == agent.id && occupied(a) }) { report_to_lead(agent.id) }
     end_runs()
 }
 

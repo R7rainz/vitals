@@ -175,6 +175,86 @@ class Daemon(unittest.TestCase):
         self.until(lambda: self.agent(lead)["turns"] == 3)
         self.assertIn(helper, self.events(lead, "user")[-1]["text"])
 
+    def helper(self, lead, prompt, **more):
+        status, a = self.call("POST", "/api/agents", {"name": prompt.split()[0], "dir": "/tmp", "prompt": prompt, "parent": lead, **more})
+        self.assertEqual(status, 200, a)
+        return a["id"]
+
+    def test_a_helper_waits_for_others_and_gets_their_results(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        one, two = self.helper(lead, "slow step"), self.helper(lead, "step step")
+        last = self.helper(lead, "edit", after=[one, two], dir=tempfile.mkdtemp())
+        chained = self.helper(lead, "step", after=[last])
+        a = self.agent(last)
+        self.assertEqual((a["state"], a["doing"], a["after"], a["turns"]), ("queued", "Waits for slow and step", [one, two], 0))
+        self.assertEqual(self.call("POST", f"/api/agents/{last}/prompt", {"text": "step"})[0], 409)
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2))
+        self.wait(lead, "idle")
+        text = self.events(last, "user")[0]["text"]
+        for part in (f"## slow ({one}): finished\nTest answer from one", f"## step ({two}): finished", "## Your task\nedit"):
+            self.assertIn(part, text)
+        self.assertEqual((self.agent(last)["after"], self.agent(last)["state"], self.agent(chained)["state"]), ([], "idle", "idle"))
+        time.sleep(0.5)
+        self.assertEqual(self.agent(lead)["turns"], 2)  # woken once, with all four
+        for id in (one, two, last, chained):
+            self.assertIn(id, self.events(lead, "user")[1]["text"])
+        for wrong in ({"after": [lead]}, {"after": ["nobody"]}, {"after": [one], "parent": ""}, {"after": [one], "prompt": ""}):
+            self.assertEqual(self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", "parent": lead, **wrong})[0], 422, wrong)
+        self.assertEqual(len(self.call("GET", "/api/state")[1]["agents"]), 5)
+
+    def test_a_helper_whose_wait_cannot_end_wakes_the_lead(self):
+        for end in ("fail", "stop", "delete"):
+            lead = self.wait(self.new("step"), "idle")["id"]
+            first = self.helper(lead, "slow fail" if end == "fail" else "ask" if end == "delete" else "slow slow slow slow slow slow")
+            waits = self.helper(lead, "step", after=[first])
+            after_that = self.helper(lead, "step", after=[waits])
+            if end == "stop":
+                self.wait(first, "working")
+                self.call("POST", f"/api/agents/{first}/stop")
+            if end == "delete":
+                self.wait(first, "needs_you")
+                self.assertEqual(self.agent(waits)["state"], "queued")  # an answer could still come
+                self.call("DELETE", f"/api/agents/{first}")
+            self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2), end)
+            why = {"fail": "slow failed", "stop": "slow was stopped", "delete": "a helper it waited for was deleted"}[end]
+            self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"], self.agent(waits)["steps"]), ("stopped", f"Did not start, because {why}", 0))
+            self.assertEqual(self.agent(after_that)["doing"], "Did not start, because step was stopped")
+            for id in (waits, after_that):
+                self.assertIn(id, self.events(lead, "user")[1]["text"])
+
+    def test_a_waiting_helper_survives_a_crash(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        first = self.helper(lead, "slow slow slow slow")
+        waits, called_off = self.helper(lead, "step", after=[first]), self.helper(lead, "step", after=[first])
+        self.wait(first, "working")
+        self.proc.kill(), self.proc.wait(), self.start()
+        a = self.agent(waits)
+        self.assertEqual((a["state"], a["after"], a["cut_off"], self.agent(first)["cut_off"]), ("queued", [first], False, True))
+        self.call("POST", f"/api/agents/{called_off}/stop")
+        self.assertEqual(self.agent(called_off)["state"], "stopped")
+        self.assertEqual(self.agent(lead)["turns"], 1)
+        self.call("POST", "/api/continue")
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2))
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["steps"]), ("idle", 1))
+        self.assertIn("Stopped before it started", self.agent(called_off)["doing"])
+        self.assertIn(called_off, self.events(lead, "user")[1]["text"])
+
+    def test_a_lead_stops_a_helper_and_is_not_woken_for_it(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        ok, text = self.tool(lead, "start_helper", {"name": "Long", "task": "slow slow slow slow slow slow slow slow"})
+        id = re.search(r"a[0-9a-f]{12}", text)[0]
+        self.wait(id, "working")
+        ok, text = self.tool(lead, "start_helper", {"name": "Then", "task": "step", "after": [id]})
+        self.assertIn("waits for its turn", text)
+        stranger = self.new("slow slow slow")
+        self.assertFalse(self.tool(lead, "stop_helper", {"id": stranger})[0])
+        then = re.search(r"a[0-9a-f]{12}", text)[0]
+        self.assertTrue(self.tool(lead, "stop_helper", {"id": then})[0])
+        self.assertTrue(self.tool(lead, "stop_helper", {"id": id})[0])
+        self.wait(id, "stopped", seconds=5), self.wait(then, "stopped")
+        time.sleep(0.5)
+        self.assertEqual(self.agent(lead)["turns"], 1)
+
     def test_stopping_a_lead_stops_its_helpers_and_it_stays_stopped(self):
         for lead_prompt, state in (("step", "idle"), ("slow slow slow slow slow slow", "working")):
             lead = self.new(lead_prompt)

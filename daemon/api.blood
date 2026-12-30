@@ -65,7 +65,8 @@ struct NewPrompt { text: str, from: str = "" }
 @derive(std.Json)
 struct NewLine { line: str }
 
-pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
+/// `user` is the person's own folder.
+pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchange
     needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -111,11 +112,11 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
             if !http.SseHub.subscribe(meta.conn_id, "all") { return .Reply(problem(503, "Too many open pages")) }
             return .Sse { head: http.ResponseHead.sse() }
         }
-        .Reply(answer(meta, req, key, slots))
+        .Reply(answer(meta, req, slots, user))
     }
 }
 
-priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) -> http.Response
+priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str) -> http.Response
     needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
@@ -125,7 +126,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
         R_CREATE => create(req)
         R_CONTINUE_ALL => {
             for a in vitals.core.Hub.all() {
-                if a.cut_off { go_on(a) catch { No { status, message } => return problem(status, message) } }
+                if a.cut_off { go_on(a, user) catch { No { status, message } => return problem(status, message) } }
             }
             http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
         }
@@ -136,7 +137,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
             }
             http.Response.json(200, found)
         }
-        R_SKILLS => skills(std.url.query_param(std.bytes.to_str(req.query()) ?? "", "dir") ?? "")
+        R_SKILLS => skills(std.url.query_param(std.bytes.to_str(req.query()) ?? "", "dir") ?? "", user)
         R_AUTOMATIONS | R_AUTOMATION_PUT | R_AUTOMATION_RUN | R_AUTOMATION_DELETE => automations(meta.route_id, req)
         R_CONFIG => http.Response.json(200, vitals.config.load(vitals.core.Hub.home()))
         R_CONFIG_SET => change_config(req)
@@ -153,7 +154,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
                 R_PROMPT => prompt(req, agent)
                 R_NEED => need(req, agent)
                 R_STOP => {
-                    stop_agent(agent)
+                    stop_agent(agent, std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? "")
                     current(agent.id)
                 }
                 R_SETUP => {
@@ -166,7 +167,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, key: str, slots: u64) 
                 R_REVIEW => review(agent)
                 R_SHOW => http.Response.json(200, Shown { apps: http.SseHub.publish("all", http.SseFrame { event: "show", data: agent.id.clone() }) })
                 R_CONTINUE => {
-                    go_on(agent) catch { No { status, message } => return problem(status, message) }
+                    go_on(agent, user) catch { No { status, message } => return problem(status, message) }
                     current(agent.id)
                 }
                 _ => {
@@ -217,9 +218,9 @@ priv fn automations(route: u32, req: http.Request) -> http.Response
 }
 
 /// The skills an agent in `dir` has. Without a folder, those that every agent has.
-priv fn skills(dir: str) -> http.Response needs { vitals.core.Hub, std.sys.Fs } {
+priv fn skills(dir: str, user: str) -> http.Response needs { vitals.core.Hub, std.sys.Fs } {
     let project = if dir.is_empty() { "" } else { real_folder(dir) ?? return problem(422, "This folder does not exist: $dir") }
-    let all = vitals.skills.load_skills(vitals.core.Hub.home(), project)
+    let all = vitals.skills.load_skills(vitals.core.Hub.home(), user, project)
     http.Response.json(200, [SkillView { name: s.name.clone(), about: vitals.core.headline(s.about) } for s in all])
 }
 

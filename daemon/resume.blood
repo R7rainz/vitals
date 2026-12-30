@@ -16,6 +16,8 @@ const MAX_STEPS_TOLD: u64 = 60
 pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let home = vitals.core.Hub.home()
     for a in vitals.core.Hub.all() {
+        // It had not started, and still waits for others.
+        if !a.after.is_empty() { continue }
         let before = turn_start(home, a)
         if !before.is_empty() {
             let problem = ""
@@ -42,12 +44,12 @@ pub fn cut_off(id: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub
 }
 
 /// Lets a cut-off agent go on.
-pub fn go_on(a: vitals.core.Agent) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+pub fn go_on(a: vitals.core.Agent, user: str) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     if !a.cut_off { fail No { status: 409, message: "${a.name} was not cut off. Send it a prompt instead" } }
     let home = vitals.core.Hub.home()
     let events = vitals.core.read_events(home, a.id, 0, 0, std.u64.MAX) ?? []
     // The request may name a skill. Another account that takes over has never seen its text.
-    for i in 0..events.len() { if events[i].kind == "user" { events[i].text = vitals.skills.with_skill(events[i].text, home, a.dir) } }
+    for i in 0..events.len() { if events[i].kind == "user" { events[i].text = vitals.skills.with_skill(events[i].text, home, user, a.dir) } }
     let prompt = resume_prompt(events)
     // Whoever asked for the work still gets the result.
     let who = if a.asked_by.is_empty() { "you" } else { a.asked_by.clone() }

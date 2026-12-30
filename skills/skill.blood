@@ -9,27 +9,57 @@ pub struct Skill {
     pub text: str
     /// Folder with further files, or empty for a built-in skill.
     pub dir: str = ""
+    /// Only for people to type, as `/name`. Agents are not told of it, so it costs nothing until then.
+    pub typed: bool = false
 }
 
 const MAX_FILE: u64 = 256 * 1024
 
-/// Built-in skills, then the project's (`.claude/skills`), then the person's own (`<home>/skills`). When names are
-/// equal the later one wins, so a project cannot replace what the person wrote.
-pub fn load_skills(home: str, project: str) -> Vec<Skill> needs { std.sys.Fs } {
-    let all = built_in()
-    for root in ["$project/.claude/skills", "$home/skills"] {
-        let names: Vec<str> = []
-        for entry in std.sys.Fs.list(root) ?? [] { if vitals.core.is_safe_id(entry.name) { names.push(entry.name.clone()) } }
-        names.sort() // The list must read the same every time, or the model's cached prompt is lost.
-        for name in names {
+/// `user` is the person's own folder. The project's skills, then the person's, then the built-in ones. When names are equal the person's own wins, so a
+/// project cannot replace what they wrote, and a built-in one never replaces any.
+pub fn load_skills(home: str, user: str, project: str) -> Vec<Skill> needs { std.sys.Fs } {
+    let own = read_places(["$user/.claude", "$user/.agents"], "$home/skills")
+    let out = read_places(["$project/.claude", "$project/.agents"], "").filter { s => !has_skill(own, s.name) }
+    out.append_move(move own)
+    out.append_move(built_in().filter { s => !has_skill(out, s.name) })
+    out
+}
+
+priv fn has_skill(all: Vec<Skill>, name: str) -> bool { all.any({ s => s.name == name }) }
+
+/// What is in `last`, then in the folders `skills` of `places`, then their old commands. The first of equal names counts.
+priv fn read_places(places: Vec<str>, last: str) -> Vec<Skill> needs { std.sys.Fs } {
+    let out: Vec<Skill> = []
+    let roots = ["$p/skills" for p in places]
+    if !last.is_empty() { roots.insert(0, last.clone()) ?? () }
+    for root in roots {
+        for name in names_in(root) {
             let dir = "$root/$name"
             let text = std.sys.Fs.read_regular_bounded("$dir/SKILL.md", MAX_FILE) ?? continue
             let .Some(skill) = read_skill(name, text.to_str() ?? continue) else { continue }
-            all = all.filter { s => s.name != skill.name }
-            all.push(Skill { dir, ..skill })
+            if !has_skill(out, name) { out.push(Skill { dir, ..skill }) }
         }
     }
-    all
+    for place in places {
+        for file in names_in("$place/commands") {
+            if !file.ends_with(".md") { continue }
+            let name = file[0..file.len() - 3].clone()
+            let text = std.sys.Fs.read_regular_bounded("$place/commands/$file", MAX_FILE) ?? continue
+            let .Some(skill) = read_command(name, text.to_str() ?? continue) else { continue }
+            if vitals.core.is_safe_id(name) && !has_skill(out, name) { out.push(move skill) }
+        }
+    }
+    out
+}
+
+/// In a fixed order: the list must read the same every time, or the model's cached prompt is lost.
+priv fn names_in(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(root) ?? [] {
+        if vitals.core.is_safe_id(entry.name.replace(".md", "")) { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    names
 }
 
 /// What an agent gets when it loads the skill.
@@ -37,19 +67,37 @@ pub fn Skill.full(s: Skill) -> str {
     if s.dir.is_empty() { s.text.clone() } else { "Files of this skill are in ${s.dir}\n\n${s.text}" }
 }
 
+/// Where a skill says it wants what was typed after its name.
+const INPUT: str = r"$ARGUMENTS"
+
 /// A prompt that starts with `/name` as the agent gets it: the skill's text, then the rest. Any other prompt stays as it is.
-pub fn with_skill(prompt: str, home: str, project: str) -> str needs { std.sys.Fs } {
+pub fn with_skill(prompt: str, home: str, user: str, project: str) -> str needs { std.sys.Fs } {
     if !prompt.starts_with("/") { return prompt.clone() }
     let end = prompt.len()
     for gap in [" ", "\n", "\t", "\r"] { end = std.num.min(end, prompt.find(gap) ?? end) }
     let name: view str = prompt[1..end]
-    let .Some(skill) = load_skills(home, project).find({ s => s.name == name }) else { return prompt.clone() }
+    let .Some(skill) = load_skills(home, user, project).find({ s => s.name == name }) else { return prompt.clone() }
     let rest = prompt[end..prompt.len()].trim()
-    "Use the skill $name now.\n\n${skill.full()}${if rest.is_empty() { "" } else { "\n\nThe request:\n$rest" }}"
+    let text = skill.full()
+    if text.contains(INPUT) { return "Use the skill $name now.\n\n${text.replace(INPUT, rest)}" }
+    "Use the skill $name now.\n\n$text${if rest.is_empty() { "" } else { "\n\nThe request:\n$rest" }}"
 }
 
 /// The skill in `file`, or `.None` when it has no description, because then no agent could know when to use it.
 pub fn read_skill(name: str, file: str) -> Option<Skill> {
+    let .Some((about, text)) = read_header(file) else { return .None }
+    if about.is_empty() { .None } else { .Some(Skill { name: name.clone(), about, text }) }
+}
+
+/// A command from before there were skills: one file, often without a header. People type these by name.
+fn read_command(name: str, file: str) -> Option<Skill> {
+    let (about, text) = read_header(file) ?? ("", file.trim())
+    if text.is_empty() { return .None }
+    .Some(Skill { name: name.clone(), about: if about.is_empty() { vitals.core.headline(text) } else { about }, text, typed: true })
+}
+
+/// The description in the header and the text below it. `.None` without a complete header.
+priv fn read_header(file: str) -> Option<(str, str)> {
     let lines = file.replace("\r\n", "\n").split("\n")
     if lines.is_empty() || lines[0].trim() != "---" { return .None }
     let about = ""
@@ -57,10 +105,9 @@ pub fn read_skill(name: str, file: str) -> Option<Skill> {
     for i in 1..lines.len() {
         let line = lines[i]
         if line.trim() == "---" {
-            if about.is_empty() { return .None }
             let body: Vec<str> = []
             for j in i + 1..lines.len() { body.push(lines[j].clone()) }
-            return .Some(Skill { name: name.clone(), about, text: std.text.join(body, "\n").trim() })
+            return .Some((about, std.text.join(body, "\n").trim()))
         }
         let value = line.trim()
         // An indented line continues the value above it.
