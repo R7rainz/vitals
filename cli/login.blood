@@ -47,9 +47,15 @@ priv fn accounts(args: Vec<str>) -> u8 needs { std.sys.Host } {
 }
 
 fn account_line(a: vitals.accounts.AccountView, now: u64) -> str needs { std.sys.Clock } {
-    let until = if a.resets > 0 { " until ${vitals.core.time_text(a.resets * 1000, now)}" } else { "" }
+    let until = until_text(a.resets, now)
+    let full: Vec<str> = []
+    for w in a.windows {
+        if w.scoped && w.models.is_empty() { continue }
+        let name = if w.scoped { std.text.join(w.models, " and ") } else { match w.name { "five_hour" => "5 hours", "seven_day" => "7 days", _ => w.name.replace("_", " ") } }
+        full.push(", $name ${(w.used * 100.0).round().to_u64()}%${until_text(w.resets, now)}")
+    }
     let state = match a.state {
-        "ready" => if a.used > 0.0 { "works, ${(a.used * 100.0).to_u64()}% used$until" } else { "works" }
+        "ready" => "works${std.text.join(full, "")}"
         "off" => "switched off"
         "login" => if a.kind == "claude" { "needs a login: vitals login ${a.id}" } else { "needs a new key" }
         "limit" => "used up$until"
@@ -57,6 +63,8 @@ fn account_line(a: vitals.accounts.AccountView, now: u64) -> str needs { std.sys
     }
     "${a.id}: $state"
 }
+
+priv fn until_text(at: u64, now: u64) -> str needs { std.sys.Clock } { if at > 0 { " until ${vitals.core.time_text(at * 1000, now)}" } else { "" } }
 
 /// Through the running Vitals, so that waiting agents go on at once. Without one, straight into the file.
 priv fn save_account(home: str, port: u64, account: vitals.accounts.NewAccount) needs { std.sys.Host }

@@ -2,46 +2,92 @@ namespace vitals.accounts
 
 const NOW: u64 = 1_800_000_000
 
+priv fn told(kind: str, detail: str) -> vitals.core.Event { vitals.core.Event { kind: kind.clone(), detail: detail.clone() } }
+
 priv fn down(reason: str, until: u64) -> Health {
     let h = Health { id: "a" }
-    h.apply(vitals.core.Event { kind: "account", detail: "{\"reason\":\"$reason\",\"until\":$until}" }, NOW)
+    h.apply(told("account", "{\"reason\":\"$reason\",\"until\":$until}"), NOW)
     h
 }
 
 priv fn used(id: str, share: f64, resets: u64) -> Health {
     let h = Health { id: id.clone() }
-    h.apply(vitals.core.Event { kind: "limit", detail: "{\"used\":$share,\"resets\":$resets}" }, NOW)
+    h.apply(told("limit", "{\"used\":$share,\"resets\":$resets}"), NOW)
     h
 }
 
+priv fn three() -> Vec<Account> { [Account { id: id.clone(), kind: "test" } for id in ["a", "b", "c"]] }
+
 test "a failed login stays down, a limit ends at its reset, an error ends soon" {
-    assert down("login", 0).is_down(NOW + 1_000_000_000)
-    assert down("login", NOW + 5).is_down(NOW + 1_000_000_000)
-
-    assert down("limit", NOW + 300).is_down(NOW + 299)
-    assert !down("limit", NOW + 300).is_down(NOW + 300)
+    assert down("login", 0).is_down(NOW + 1_000_000_000, "")
+    assert down("login", NOW + 5).is_down(NOW + 1_000_000_000, "")
+    assert down("limit", NOW + 300).is_down(NOW + 299, "")
+    assert !down("limit", NOW + 300).is_down(NOW + 300, "")
     // Nobody said when, or the time given is already over.
-    assert down("limit", 0).is_down(NOW + 899)
-    assert !down("limit", 0).is_down(NOW + 900)
-    assert down("limit", NOW - 5).is_down(NOW + 899)
+    assert down("limit", 0).is_down(NOW + 899, "")
+    assert !down("limit", 0).is_down(NOW + 900, "")
+    assert down("limit", NOW - 5).is_down(NOW + 899, "")
+    assert down("error", 0).is_down(NOW + 59, "")
+    assert !down("error", 0).is_down(NOW + 60, "")
+}
 
-    assert down("error", 0).is_down(NOW + 59)
-    assert !down("error", 0).is_down(NOW + 60)
+test "a refusal without a time takes the one of the window that is full" {
+    let h = used("a", 0.99, NOW + 5000)
+    h.apply(told("account", r#"{"reason":"limit","until":0}"#), NOW)
+    assert h.free_at(NOW, "") == .Some(NOW + 5000)
+    let half = used("a", 0.5, NOW + 5000)
+    half.apply(told("account", r#"{"reason":"limit","until":0}"#), NOW)
+    assert half.free_at(NOW, "") == .Some(NOW + 900)
 }
 
 test "a nearly full account goes behind the others but is still used" {
-    let accounts: Vec<Account> = [Account { id: id.clone(), kind: "test" } for id in ["a", "b", "c"]]
-    assert ready_order(accounts, [used("a", 0.98, NOW + 50)], NOW) == ["b", "c", "a"]
-    assert ready_order(accounts, [used("a", 0.97, NOW + 50)], NOW) == ["a", "b", "c"]
+    let accounts = three()
+    assert ready_order(accounts, [used("a", 0.98, NOW + 50)], NOW, "", "") == ["b", "c", "a"]
+    assert ready_order(accounts, [used("a", 0.97, NOW + 50)], NOW, "", "") == ["a", "b", "c"]
     // Its window started over, so the old number says nothing.
-    assert ready_order(accounts, [used("a", 0.98, NOW + 50)], NOW + 50) == ["a", "b", "c"]
-    assert ready_order(accounts, [down("login", 0), used("b", 1.0, 0)], NOW) == ["c", "b"]
+    assert ready_order(accounts, [used("a", 0.98, NOW + 50)], NOW + 50, "", "") == ["a", "b", "c"]
+    assert ready_order(accounts, [down("login", 0), used("b", 1.0, 0)], NOW, "", "") == ["c", "b"]
     accounts[2].enabled = false
-    assert ready_order(accounts, [], NOW) == ["a", "b"]
+    assert ready_order(accounts, [], NOW, "", "") == ["a", "b"]
+}
+
+test "a chat stays where it is until that account gets full or fails" {
+    let accounts = three()
+    assert ready_order(accounts, [], NOW, "", "b") == ["b", "a", "c"]
+    assert ready_order(accounts, [used("b", 0.98, NOW + 50)], NOW, "", "b") == ["a", "c", "b"]
+    assert ready_order(accounts, [Health { id: "b", ..down("login", 0) }], NOW, "", "b") == ["a", "c"]
+    // All full: then where the conversation is.
+    assert ready_order(accounts, [used(id, 0.99, NOW + 50) for id in ["a", "b", "c"]], NOW, "", "b") == ["b", "a", "c"]
+    assert ready_order(accounts, [], NOW, "", "gone") == ["a", "b", "c"]
+}
+
+/// What Claude Code said in a real line, with two limits of single models.
+priv fn detail(five: f64, opus: f64, other: f64) -> str {
+    "{\"used\":$five,\"resets\":${NOW + 50},\"windows\":[{\"name\":\"five_hour\",\"used\":$five,\"resets\":${NOW + 50}},{\"name\":\"x1\",\"used\":$opus,\"resets\":${NOW + 90},\"scoped\":true,\"models\":[\"claude-opus-5-6\"]},{\"name\":\"x2\",\"used\":$other,\"resets\":${NOW + 90},\"scoped\":true}]}"
+}
+
+test "an account that is out for one model still serves the others" {
+    let h = Health { id: "a" }
+    h.apply(told("limit", detail(0.1, 0.99, 1.0)), NOW)
+    for word in ["opus", "claude-opus-5-6", "opus[1m]"] { assert h.is_nearly_full(NOW, word) && !h.is_down(NOW, word) }
+    for word in ["sonnet", "claude-sonnet-5-6", "claude-opus-4-1", "haiku", ""] { assert !h.is_nearly_full(NOW, word) }
+    h.apply(told("account", "{\"reason\":\"limit\",\"until\":${NOW + 90},\"window\":\"x1\"}"), NOW)
+    assert h.free_at(NOW, "opus") == .Some(NOW + 90) && !h.is_down(NOW + 90, "opus")
+    assert !h.is_down(NOW, "sonnet") && !h.is_down(NOW, "")
+    assert ready_order(three(), [h.clone()], NOW, "opus", "a") == ["b", "c"] && ready_order(three(), [h.clone()], NOW, "sonnet", "a") == ["a", "b", "c"]
+    // The other limit was nobody's until a request counted for it. What was learned stays when the next line leaves it out.
+    h.apply(told("limit", "{\"windows\":[{\"name\":\"x2\",\"used\":1.0,\"resets\":${NOW + 90},\"scoped\":true,\"models\":[\"claude-sonnet-5-6\"]}]}"), NOW)
+    h.apply(told("limit", detail(0.1, 0.2, 1.0)), NOW)
+    assert h.is_down(NOW, "sonnet") && !h.is_down(NOW, "opus")
+    // All the same, a window nobody knows counts for every model.
+    h.apply(told("limit", "{\"windows\":[{\"name\":\"brand_new\",\"used\":0.99,\"resets\":${NOW + 90}}]}"), NOW)
+    assert h.is_nearly_full(NOW, "haiku") && h.fullest(NOW).name == "brand_new"
 }
 
 test "an unreadable detail never makes an account look fine" {
     let h = Health { id: "a" }
-    h.apply(vitals.core.Event { kind: "account", detail: "{oops" }, NOW)
-    assert h.is_down(NOW)
+    h.apply(told("account", "{oops"), NOW)
+    assert h.is_down(NOW, "")
+    h.apply(told("limit", "{oops"), NOW)
+    assert h.is_down(NOW, "") && h.windows.is_empty()
 }

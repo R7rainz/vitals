@@ -21,6 +21,8 @@ const NO_MODEL: str = "There's an issue with the selected model"
 /// What `translate` has learned so far in this turn.
 pub struct ClaudeRead {
     pub account: str
+    /// The model that answers.
+    pub model: str = ""
     pub ending: Option<Ending> = .None
     /// Tool names by call id, because results only carry the id.
     pub tools: Map<str, str> = Map.new()
@@ -54,6 +56,7 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
     match text_at(v, "type") {
         "system" => {
             if text_at(v, "subtype") == "init" {
+                read.model = text_at(v, "model")
                 out.push(vitals.core.Event {
                     kind: "session", detail: text_at(v, "session_id"),
                     account: read.account.clone(), model: text_at(v, "model"),
@@ -119,27 +122,56 @@ priv fn result_text(block: std.json.Value) -> str {
     std.text.join(parts, "\n")
 }
 
-/// Reports the fullest limit window, which is the one that will stop the account first.
+/// Words at the end of a window's name that say for which models it counts, such as `seven_day_opus`.
+const FAMILIES: Vec<str> = ["opus", "sonnet", "haiku", "fable"]
+
+/// Reports every limit, each under the name Claude Code gives it.
 priv fn read_limit(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     let .Some(info) = v.get_view("rate_limit_info") else { return }
-    let used: f64 = 0.0
-    let resets = number_at(info, "resetsAt")
-    if info.get_view("unifiedWindows") is .Some(windows) {
-        for name in ["five_hour", "seven_day"] {
-            let .Some(w) = windows.get_view(name) else { continue }
-            let u = if w.get_view("utilization") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
-            if u >= used { used = u; resets = number_at(w, "resetsAt") }
+    let windows: Vec<vitals.accounts.Window> = []
+    let refused: Vec<str> = []
+    if info.get_view("unifiedWindows") is .Some(.Object { keys, values }) {
+        for i in 0..std.num.min<u64>(keys.len(), values.len()) {
+            let models = [f.clone() for f in FAMILIES if keys[i].ends_with("_$f")]
+            windows.push(vitals.accounts.Window { name: keys[i].clone(), used: share_at(values[i], "utilization"), resets: number_at(values[i], "resetsAt"), scoped: !models.is_empty(), models })
+            if text_at(values[i], "status") == "rejected" { refused.push(keys[i].clone()) }
         }
     }
-    let percent = (used * 100.0).to_u64()
+    if windows.is_empty() { windows.push(vitals.accounts.Window { name: "limit", used: share_at(info, "utilization"), resets: number_at(info, "resetsAt") }) }
+    // Limits that some models have to themselves. Their names say nothing, but this request counted for `claimed`.
+    if info.get_view("usageScopes") is .Some(scopes) {
+        if scopes.get_view("claimed") is .Some(own) && own.is_object() {
+            let given = text_at(own, "usage_scope")
+            let name = if given.is_empty() { "own ${read.model}" } else { given }
+            windows.push(scope_of(name, own, [read.model.clone()]))
+            if is_at_limit(own) && refused.is_empty() { refused.push(name) }
+        }
+        if scopes.get_view("others") is .Some(.Object { keys, values }) {
+            for i in 0..std.num.min<u64>(keys.len(), values.len()) { windows.push(scope_of(keys[i], values[i], [])) }
+        }
+    }
+    let fullest = vitals.accounts.Window { name: "" }
+    for w in windows { if w.counts_for(read.model) && w.used >= fullest.used { fullest = w.clone() } }
     out.push(vitals.core.Event {
-        kind: "limit", account: read.account.clone(), text: "$percent% of the limit used",
-        detail: "{\"used\":$used,\"resets\":$resets}",
+        kind: "limit", account: read.account.clone(), text: "${(fullest.used * 100.0).to_u64()}% of the limit used",
+        detail: "{\"used\":${fullest.used},\"resets\":${fullest.resets},\"windows\":${std.json.encode(windows)}}",
     })
     if text_at(info, "status") == "rejected" {
-        read.ending = .Some(Ending.AccountDown { reason: "limit", until: resets })
+        // The limit that refused, by the line's own word when it has one.
+        let named = text_at(info, "rateLimitType")
+        let which = if refused.is_empty() || refused.contains(named) { named } else { refused[0].clone() }
+        let w = windows.find({ w => w.name == which }) ?? vitals.accounts.Window { name: "" }
+        read.ending = .Some(Ending.AccountDown { reason: "limit", until: if w.resets > 0 { w.resets } else { number_at(info, "resetsAt") }, window: if w.scoped { w.name.clone() } else { "" } })
     }
 }
+
+priv fn scope_of(name: str, v: std.json.Value, models: Vec<str>) -> vitals.accounts.Window {
+    vitals.accounts.Window { name: name.clone(), used: if is_at_limit(v) { 1.0 } else { share_at(v, "utilization") }, resets: number_at(v, "resets_at"), scoped: true, models: models.clone() }
+}
+
+priv fn is_at_limit(v: std.json.Value) -> bool { if v.get_view("at_limit") is .Some(x) { x.as_bool() ?? false } else { false } }
+
+priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
 
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     if v.get_view("usage") is .Some(u) {

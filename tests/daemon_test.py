@@ -152,12 +152,15 @@ esac
         # One that lost its login is repaired by the same command, also while no Vitals runs.
         self.proc.terminate(), self.proc.wait(20)
         with open(f"{self.home}/health.json", "w") as f:
-            json.dump([{"id": "work", "down": "login", "until": 0, "used": 0.0, "resets": 0}], f)
-        self.assertIn("3. work: needs a login: vitals login work", self.vitals("accounts")[1])
+            json.dump([{"id": "work", "down": "login", "until": 0, "used": 0.0, "resets": 0}, {"id": "main", "windows": [
+                {"name": "five_hour", "used": 0.34, "resets": int(time.time()) + 90 * 86400}, {"name": "seven_day", "used": 0.5, "resets": 5},
+                {"name": "x1", "used": 1.0, "resets": int(time.time()) + 90 * 86400, "scoped": True, "models": ["claude-opus-5-6"]},
+                {"name": "x2", "used": 1.0, "resets": int(time.time()) + 90 * 86400, "scoped": True}]}], f)
+        self.assertRegex(self.vitals("accounts")[1], r"^1\. main: works, 5 hours 34% until \d+ ... ..:.., claude-opus-5-6 100% until \d+ ... ..:..\n2\. key1: works\n3\. work: needs a login: vitals login work\n$")
         with open(f"{self.home}/next", "w") as f:
             f.write("two@example.com\n")
         self.assertEqual(self.vitals("login", "work", "--port", str(PORT), fake=fake, typed="\n")[0], 0)
-        self.assertEqual(self.vitals("accounts"), (0, "1. main: works\n2. key1: works\n3. work: works\n"))
+        self.assertTrue(self.vitals("accounts")[1].endswith("\n3. work: works\n"))
         self.start()
         self.assertEqual(ids(), ["main", "key1", "work"])
 
