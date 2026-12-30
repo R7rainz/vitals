@@ -1328,7 +1328,8 @@ wait
         helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "slow slow slow", "parent": lead})[1]["id"]
         self.wait(helper, "working")
         ok, text = self.tool(helper, "remind_me", {"when": "in 20m", "text": "step"})
-        self.assertTrue(ok, text)
+        self.assertRegex(text, r"^Set for (....-..-.. )?..:..$")
+        self.assertTrue(ok)
         self.assertGreater(self.wait(helper, "idle")["wakes"], time.time() * 1000)
         self.assertEqual(self.agent(lead)["turns"], 1)
         for n in range(4):
