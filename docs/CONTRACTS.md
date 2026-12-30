@@ -161,7 +161,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | `{slots,model,effort,awake,notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `GET /api/config` | | `{slots,model,effort,awake,hints,notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua` | the settings. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
@@ -180,8 +180,8 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.notify.{need,failed,done,helpers}`.
-- `vitals.theme.<name>` for `accent background text strong soft line live bad need hit`: `#rgb`, `#rrggbb` or
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.hints`, `vitals.notify.{need,failed,done,helpers}`.
+- `vitals.theme.<name>` for `accent background panel text strong soft line live bad need hit`: `#rgb`, `#rrggbb` or
   `rgb(r, g, b)`. Empty is the app's own colour.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the
   arrows, `j`, `k` and `1` to `9` stay with the app, and two actions on one screen cannot share a key.
