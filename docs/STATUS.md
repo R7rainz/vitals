@@ -9,6 +9,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Claude Code login as an account | works, one account tried | `tests/real_claude.py`, 2026-12-29 |
 | Moving to the next account | works with test accounts | `tests/daemon_test.py`. Not yet seen with a real expired login |
 | Account list, order and health | works | unit tests, `tests/daemon_test.py` |
+| Lean start | an agent's first request is 8,831 tokens on Opus 5.6, tools included. A plain Claude Code with many connectors: 42,472 on Haiku 5.5 | measured by hand, one run each, 2026-12-30 |
 | Stop ends everything the turn started | works | `tests/daemon_test.py`, and a real Claude Code command |
 | API key accounts | work against a fake server, both API styles, with file, shell and team tools | `tests/api_test.py`. Never tried with a real key or a real provider |
 | Terminal app | works on a Mac: list, timeline, side by side, fuzzy find, search, undo, review, check, accounts | `tests/tui_test.py` drives the real program |
