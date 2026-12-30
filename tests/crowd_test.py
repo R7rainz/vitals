@@ -87,7 +87,7 @@ class Agents(threading.Thread):
         file = f"{self.test.home}/work/{self.name_}-{self.number}"
         work = f"for i in 1 2 3 4; do {sys.executable} {self.test.work} {self.test.second} & done; wait; " if step == "long" else ""
         self.asked[id] = (step, file, time.time())
-        self.test.command(id, f"{work}touch {file}")
+        self.test.command(id, f"{work}touch {file}", "make test" if step == "long" else "git status")
 
     def is_through(self, id):
         step, file, began = self.asked[id]
@@ -147,13 +147,13 @@ class Crowd(Measure):
         with open(f"{self.home}/data/vitals.lua", "a") as f:
             f.write(line)
 
-    def command(self, id, command):
-        """Has agent `id` run it. Before, it asks for room as Claude Code does before each command."""
+    def command(self, id, command, called):
+        """Has agent `id` run it. Before, it asks for room as Claude Code does before each command, and calls it `called`."""
         with open(f"{self.home}/data/key") as f:
             key = f.read().strip()
         self.asks = getattr(self, "asks", 0) + 1
         room = f"http://127.0.0.1:{PORT}/room/{id}/{hmac.new(key.encode(), f'vitals room {id}'.encode(), 'sha256').hexdigest()}"
-        ask = f"""curl -fsS -m 300 -H 'Content-Type: application/json' -d '{{"tool_use_id":"c{self.asks}"}}' {room} || exit 1"""
+        ask = f"""curl -fsS -m 300 -H 'Content-Type: application/json' -d '{{"tool_use_id":"c{self.asks}","tool_input":{{"command":"{called}"}}}}' {room} || exit 1"""
         self.call("POST", f"/api/agents/{id}/prompt", {"text": f"sh {ask}; {command}"})
 
     def by_hand(self):
@@ -175,7 +175,7 @@ class Crowd(Measure):
         began = time.time()
         files = [f"{self.home}/work/{agents.name_}-slept-{i}" for i in range(6)]
         for id, file in zip(agents.ids, files):
-            self.command(id, f"sleep 3; touch {file}")
+            self.command(id, f"sleep 3; touch {file}", "npm install")
         self.until(lambda: all(os.path.exists(f) for f in files), 120)
         return time.time() - began
 
