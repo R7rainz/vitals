@@ -17,3 +17,20 @@ test "a check counts in every copy of its project, and nowhere else" {
         assert refused is .None
     }
 }
+
+test "a folder that only says it belongs to a project gets none of its checks" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let p = saves_agent(tmp.path())?.dir
+        // With any of these, Git itself says that the folder belongs to `p`.
+        let _ = saves_sh(p, "git worktree add -q ../copy; cd ..; mkdir whole near link record common; echo \"gitdir: $$PWD/p/.git\" > whole/.git; echo 'gitdir: ../p/.git' > near/.git; ln -s ../p/.git link/.git; cp copy/.git record/.git; git init -q common; echo \"$$PWD/p/.git\" > common/.git/commondir")?
+        set_check(home, p, "sh prove.sh")?
+        for name in ["whole", "near", "link", "record", "common"] {
+            assert saves_sh("${tmp.path()}/$name", "git rev-parse --path-format=absolute --git-common-dir")? == std.sys.Fs.resolve("$p/.git")?
+            assert check_of(home, "${tmp.path()}/$name").is_empty()
+        }
+        assert check_of(home, "${tmp.path()}/copy") == "sh prove.sh"
+    }
+}
