@@ -145,6 +145,7 @@ def keys(turns):
                 new(home, f"Worker {i}", "step slow " * 600)
             wait(home, app, "working", working)
             app.read(2)
+            assert "anarrowwindow" in squeeze(app.out), "the long talk is not on the screen"  # typing in an empty chat is quick
             took = []
             for i in range(200):
                 app.read(0.03)  # so nothing drawn before can be taken for the answer
