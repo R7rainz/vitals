@@ -1173,8 +1173,33 @@ wait
         self.proc.kill(), self.proc.wait(), self.start()
         a = self.agent(id)
         self.assertEqual((a["name"], a["model"], a["effort"]), ("Plan", "", "high"))
-        for bad in ({"name": "  "}, {"model": "two\nlines"}, {"effort": "x" * 101}, {"name": 5}):
-            self.assertEqual(self.call("POST", f"/api/agents/{id}", bad)[0], 422, bad)
+        for bad, status in (({"name": "  "}, 422), ({"name": 5}, 422), ({"model": "two\nlines"}, 400), ({"effort": "x" * 101}, 400), ({"name": "New", "model": "xhigh"}, 400)):
+            self.assertEqual(self.call("POST", f"/api/agents/{id}", bad)[0], status, bad)
+        self.assertEqual(self.agent(id)["name"], "Plan")
+
+    def test_an_effort_is_no_model_wherever_it_comes_in(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        why = "xhigh is an effort, not a model"
+        for path, body in ((f"/api/agents/{id}", {"model": "xhigh"}), ("/api/agents", {"dir": "/tmp", "model": "xhigh"}),
+                           ("/api/automations", {"dir": "/tmp", "when": "daily 09:00", "prompt": "x", "model": "xhigh"})):
+            self.assertEqual(self.call("POST", path, body), (400, {"error": why}), path)
+        self.assertIn(why, self.call("POST", "/api/config", {"line": 'vitals.model = "xhigh"'})[1]["error"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"effort": "opus"})[0], 400)
+        self.assertIn(why, self.tool(id, "start_helper", {"name": "h", "task": "step", "model": "xhigh"})[1])
+        self.assertEqual((len(self.call("GET", "/api/state")[1]["agents"]), self.agent(id)["model"], self.call("GET", "/api/automations")[1]), (1, "", []))
+        a = self.call("POST", f"/api/agents/{id}", {"model": " Opus ", "effort": "xhigh"})[1]
+        self.assertEqual((a["model"], a["effort"]), ("opus", "xhigh"))
+        # With nothing but Claude Code, a name has to be one of its own.
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "c", "kind": "claude", "enabled": False}], f)
+        self.assertIn("not a model of Claude Code", self.call("POST", f"/api/agents/{id}", {"model": "gpt-5"})[1]["error"])
+        self.assertIn("not a model of Claude Code", self.call("POST", "/api/config", {"line": 'vitals.model = "gpt-5"'})[1]["error"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"model": "claude-opus-5-6"})[1]["model"], "claude-opus-5-6")
+        self.call("POST", "/api/accounts", {"id": "key1", "kind": "api", "label": "Mine", "model": "gpt-5", "secret": "x"})
+        offer = self.call("GET", "/api/models")[1]
+        self.assertEqual(offer["efforts"], ["low", "medium", "high", "xhigh", "max"])
+        self.assertEqual([m["name"] for m in offer["models"]], ["opus", "sonnet", "haiku", "fable", "gpt-5"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"model": "gpt-5"})[1]["model"], "gpt-5")
 
     def test_a_skill_is_listed_and_runs_by_its_name(self):
         repo = tempfile.mkdtemp(prefix="vitals-skills-")
@@ -1332,7 +1357,7 @@ wait
 
     def test_wrong_automations_are_explained(self):
         for wish, why in (({"when": "sometimes"}, "Write it as one of"), ({"prompt": ""}, "needs a prompt"), ({"dir": "/nowhere"}, "does not exist"),
-                          ({"agent": "a1"}, "does not exist"), ({"model": "a\nb"}, "one short line")):
+                          ({"agent": "a1"}, "does not exist"), ({"name": "a\nb"}, "one short line")):
             status, answer = self.call("POST", "/api/automations", {"dir": "/tmp", "when": "every 1h", "prompt": "step", **wish})
             self.assertEqual(status, 422, wish)
             self.assertIn(why, answer["error"])
@@ -1478,6 +1503,36 @@ wait
         self.assertEqual((h["turns"], h["wakes"], h["asked_by"], h["unattended"]), (2, 0, lead, 2))
         self.assertEqual(self.events(helper, "user")[1]["text"], "The reminder you set: step")
         self.assertEqual(self.call("GET", "/api/automations")[1], [])
+
+    def test_what_comes_due_does_not_close_an_open_question(self):
+        chat = self.wait(self.new("ask"), "needs_you")["id"]
+        self.assertTrue(self.tool(chat, "remind_me", {"when": "in 20m", "text": "step"})[0])
+        run = self.plan(agent=chat, dir=None, prompt="step")
+        reminder = next(a["id"] for a in self.call("GET", "/api/automations")[1] if a["id"] != run)
+        self.make_due(reminder, run)
+        for id in (reminder, run):
+            self.assertTrue(self.until(lambda: self.planned(id)["note"] == "Waits for your answer in t"), self.planned(id))
+        time.sleep(1)
+        a = self.agent(chat)
+        self.assertEqual((a["state"], a["turns"], a["question"]), ("needs_you", 1, self.events(chat, "need")[0]["seq"]))
+        self.assertEqual(self.answer(chat, "blue", question=a["question"])[0], 200)
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 4, seconds=10))  # the answer, then both, and not a minute later
+        self.wait(chat, "idle")
+        self.assertEqual(self.events(chat, "user")[1]["text"], "blue")
+        self.assertTrue(self.until(lambda: [(a["id"], a["note"]) for a in self.call("GET", "/api/automations")[1]] == [(run, "")]))
+
+        # A yes that needs no turn lets it start as well, and without a question nothing waits.
+        self.answer(chat, "step"), self.wait(chat, "idle")
+        self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})
+        self.wait(chat, "needs_you")
+        self.make_due(run)
+        self.assertTrue(self.until(lambda: "your answer" in self.planned(run)["note"]))
+        turns = self.agent(chat)["turns"]
+        self.answer(chat, "yes", question=self.agent(chat)["question"])
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == turns + 2, seconds=10))  # the yes counts as one
+        self.wait(chat, "idle")
+        self.make_due(run)
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == turns + 3, seconds=10))
 
     def test_stop_ends_a_reminder_and_a_reminder_does_not_undo_a_cut(self):
         chat = self.wait(self.new("step"), "idle")["id"]

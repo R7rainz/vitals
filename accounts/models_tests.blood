@@ -1,0 +1,36 @@
+namespace vitals.accounts
+
+const LOGIN: Account = Account { id: "c", kind: "claude" }
+const PAID: Account = Account { id: "k", kind: "api", label: "Mine", model: "gpt-5" }
+
+priv fn why(word: str, all: Vec<Account>) -> str { model_problem_for(model_word(word), all) }
+
+test "an effort is never a model, whatever the account" {
+    let some: Vec<Vec<Account>> = [[LOGIN.clone()], [PAID.clone()], [LOGIN.clone(), PAID.clone()]]
+    for all in some {
+        for word in ["xhigh", "low", "medium", "high", "max", " XHigh "] { assert why(word, all) == "${word.trim()} is an effort, not a model" }
+        for word in ["two words", "a\nb", "a\u{0}b", "a".repeat(101), "--resume", "größe", "a;b"] { assert why(word, all).starts_with("a model is one name") }
+        for word in ["opus", "Opus", "sonnet[1m]", "claude-opus-5-6", "us.anthropic.claude-opus-5-6-v1", "default", ""] { assert why(word, all).is_empty() }
+    }
+}
+
+test "a name only an API account can have is refused when there is none" {
+    assert why("gpt-5", [LOGIN.clone()]).starts_with("gpt-5 is not a model of Claude Code")
+    assert why("opsu", [LOGIN.clone()]).contains("Use opus")
+    assert why("openai/gpt-5:free", [LOGIN.clone(), PAID.clone()]).is_empty() && why("gpt-5", [PAID.clone()]).is_empty()
+}
+
+test "what is kept is what will be used" {
+    assert model_word(" Opus ") == "opus" && model_word("Default") == "" && model_word("Qwen3-Coder") == "Qwen3-Coder"
+}
+
+test "efforts are the five there are" {
+    for word in ["", "low", "medium", "high", "xhigh", "max"] { assert effort_problem(word).is_empty() }
+    for word in ["opus", "xxhigh", "High"] { assert effort_problem(word).contains("is not an effort") }
+}
+
+test "the list has each model once and says where it comes from" {
+    let got = models_to_offer([LOGIN.clone(), PAID.clone()], ["claude-opus-5-6", "opus", "xhigh", "", "gpt-5", "claude-opus-5-6", "old"])
+    assert std.text.join(["${m.name}:${m.from}${m.account}" for m in got], " ") == "opus:claude sonnet:claude haiku:claude fable:claude gpt-5:accountMine claude-opus-5-6:used old:used"
+    assert models_to_offer([PAID.clone()], []).len() == 1
+}

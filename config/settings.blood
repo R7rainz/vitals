@@ -60,8 +60,8 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
         let name = key_of(e, "vitals")?
         match name {
             "slots" => out.slots = whole(e.value, 1, 64, "vitals.slots")?
-            "model" => out.model = model_name(e.value)?
-            "effort" => out.effort = one_of(e.value, ["", "low", "medium", "high", "xhigh", "max"], "vitals.effort")?
+            "model" => out.model = model_name(e.value, "vitals.model")?
+            "effort" => out.effort = effort_name(e.value, "vitals.effort")?
             "awake" => out.awake = yes_no(e.value, "vitals.awake")?
             "hints" => out.hints = yes_no(e.value, "vitals.hints")?
             "rail" => out.rail = yes_no(e.value, "vitals.rail")?
@@ -170,15 +170,20 @@ priv fn one_of(value: lua.Value, allowed: Vec<str>, name: str) -> str fails { Wr
     fail Wrong { why: "$name must be one of $shown, in quotes" }
 }
 
-// A model name becomes a program argument, so only the characters it can really need are let through.
-
-priv fn model_name(value: lua.Value) -> str fails { Wrong } {
-    if text_of(value) is .Some(s) && is_model_name(s) { return s.clone() }
-    fail Wrong { why: "vitals.model must be a model name in quotes, or \"\" for the account's default" }
+/// Whether an account can use it is not known here, and an account that is removed must not break the file.
+fn model_name(value: lua.Value, name: str) -> str fails { Wrong } {
+    let word = vitals.accounts.model_word(text_of(value) ?? fail Wrong { why: "$name must be a model name in quotes, or \"\" for the usual one" })
+    let why = vitals.accounts.model_problem(word)
+    if !why.is_empty() { fail Wrong { why: "$name is wrong: $why" } }
+    word
 }
 
-/// Whether `s` can be a model name. Empty counts: it means no choice.
-pub fn is_model_name(s: str) -> bool { s.len() <= 100 && !s.starts_with("-") && only(s, "-._:/@[]") }
+fn effort_name(value: lua.Value, name: str) -> str fails { Wrong } {
+    let word = text_of(value) ?? fail Wrong { why: "$name must be in quotes" }
+    let why = vitals.accounts.effort_problem(word)
+    if !why.is_empty() { fail Wrong { why: "$name is wrong: $why" } }
+    word
+}
 
 /// Only what the terminal app can read: `#rgb`, `#rrggbb`, `rgb(r, g, b)` or empty.
 priv fn colour(value: lua.Value, name: str) -> str fails { Wrong } {
@@ -200,21 +205,6 @@ priv fn is_colour(text: str) -> bool {
         return true
     }
     s.is_empty()
-}
-
-/// Every byte is an ASCII letter, digit or one of `extra`.
-priv fn only(s: str, extra: str) -> bool {
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-        if !plain && !has_byte(extra, c) { return false }
-    }
-    true
-}
-
-priv fn has_byte(set: str, c: u8) -> bool {
-    for i in 0..set.len() { if set.byte(i) == c { return true } }
-    false
 }
 
 /// At most `max` bytes of `text`, never cutting a character in half.

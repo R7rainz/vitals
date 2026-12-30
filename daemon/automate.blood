@@ -41,10 +41,35 @@ priv fn drop_automation(id: str) needs { Schedule, Queue, vitals.core.Hub, http.
     let _ = http.SseHub.publish("all", http.SseFrame { event: "automation_gone", data: id.clone() })
 }
 
-/// Wakes a chat with the text it left for itself. Also when it waits for the person: it may have planned for no answer.
+/// Lets a run wait until its chat has room, without looking again and again: every turn that ends calls `end_runs`. `why` is
+/// asked once more afterwards, because the chat may have come to rest in between.
+priv fn hold_back(a: vitals.automations.Automation, note: str, why: || -> str) needs { Schedule, http.SseHub } {
+    let now = Schedule.change(a.id, .Waits(note.clone())) ?? return
+    if a.note != note { show_automation(now) }
+    if why().is_empty() { Schedule.retry() }
+}
+
+/// Why a chat has no room for its own reminder, or nothing. A new turn would close a question the person has not answered.
+priv fn no_room(id: str) -> str needs { Queue, vitals.core.Hub } {
+    let .Some(chat) = vitals.core.Hub.find(id) else { return "" }
+    if chat.cut_off { return "Waits until you let its chat continue" }
+    if chat.state == "needs_you" { return "Waits for your answer in ${chat.name}" }
+    if occupied(chat) { "Waits until its chat has finished" } else { "" }
+}
+
+/// The same for an automation that goes on in a chat, where the whole team has to be at rest.
+priv fn no_room_for_run(id: str) -> str needs { Queue, vitals.core.Hub } {
+    if at_rest(id) { return "" }
+    for a in below(id) { if a.state == "needs_you" { return "Waits for your answer in ${a.name}" } }
+    let own = no_room(id)
+    if own.is_empty() { "Waits, because its chat ${open_text(id)}" } else { own }
+}
+
+/// Wakes a chat with the text it left for itself.
 priv fn remind(a: vitals.automations.Automation) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     if vitals.core.Hub.find(a.agent) is .Some(chat) {
-        if chat.cut_off { return update(a.id, .Later { until: vitals.core.now_ms() + TRY_AGAIN_MS, note: "Waits until you let its chat continue" }) }
+        let why = no_room(chat.id)
+        if !why.is_empty() { return hold_back(a, why, { => no_room(chat.id) }) }
         send(chat.id, "The reminder you set: ${a.prompt}", "$REMINDER${a.id}") catch {
             // Otherwise the person was asked whether it should go on, and that is the end of this reminder.
             No { status, message } => if status == 507 { return update(a.id, .Later { until: vitals.core.now_ms() + TRY_AGAIN_MS, note: message }) }
@@ -80,7 +105,8 @@ priv fn start_run(due: vitals.automations.Automation, by_hand: bool)
     if !a.agent.is_empty() {
         if vitals.core.Hub.find(a.agent) is .None { return update(a.id, .Off("Its chat was deleted")) }
         // Busy with something else. The run is not lost, it only comes later.
-        if !at_rest(a.agent) { return update(a.id, .Later { until: now + TRY_AGAIN_MS, note: "Waits, because its chat ${open_text(a.agent)}" }) }
+        let why = no_room_for_run(a.agent)
+        if !why.is_empty() { return hold_back(a, why, { => no_room_for_run(a.agent) }) }
     }
     if a.only_if.is_empty() || by_hand { return begin(a, "") }
     let _ = Queue.submit(Job { agent: "$AUTOMATION${a.id}", prompt: "", from: "" })
@@ -121,6 +147,11 @@ priv fn run_condition(id: str, port: u64)
     if Queue.is_closed() { return update(id, .Later { until: now, note: "Vitals closed before it started" }) }
     let a = Schedule.find(id) ?? return
     if !a.enabled { return }
+    if ended.kind == "check" && ended.ok && !a.agent.is_empty() {
+        // Something else may have begun there in the meantime.
+        let why = no_room_for_run(a.agent)
+        if !why.is_empty() { return hold_back(a, why, { => no_room_for_run(a.agent) }) }
+    }
     if ended.kind == "check" && ended.ok { return begin(a, if ended.detail == "(no output)" { "" } else { ended.detail.clone() }) }
     let said = if ended.kind == "check" { ended.detail.replace("\n", ". ") } else { ended.text.clone() }
     update(id, .Skipped("Nothing started at ${vitals.automations.clock_text(now)}, because its command said no. ${vitals.core.headline(said)}"))
@@ -184,13 +215,14 @@ priv fn open_text(id: str) -> str needs { vitals.core.Hub } {
     if chat.state == "needs_you" { "waits for your answer" } else if chat.wakes > 0 { "waits for its reminder" } else { "is still working" }
 }
 
-/// Closes the runs whose chat came to rest. Call it when a turn has ended.
+/// Closes the runs whose chat came to rest, and lets others that waited for a chat try again. Call it when a turn has ended.
 pub fn end_runs() needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs } {
     for a in Schedule.all() {
         if !a.going || !at_rest(a.last_agent) { continue }
         let chat = vitals.core.Hub.find(a.last_agent) ?? vitals.core.Agent { id: "", name: "", dir: "", state: "stopped" }
         update(a.id, .Ended { state: chat.state.clone(), doing: chat.doing.clone() })
     }
+    Schedule.retry()
 }
 
 /// The wish with an id and a real folder, or why it cannot be.
@@ -202,6 +234,9 @@ pub fn prepared(wish: vitals.automations.Ask) -> vitals.automations.Ask needs { 
         if !ask.id.is_empty() { fail No { status: 404, message: "There is no such automation" } }
         ask.id = "m${vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }}"
     }
+    let (model, effort) = checked(ask.model ?? "", ask.effort ?? "")?
+    if ask.model is .Some(_) { ask.model = .Some(model) }
+    if ask.effort is .Some(_) { ask.effort = .Some(effort) }
     let chat = ask.agent ?? (if old is .Some(a) { a.agent.clone() } else { "" })
     let dir = ask.dir ?? (if old is .Some(a) { a.dir.clone() } else { "" })
     if !chat.is_empty() {
@@ -296,6 +331,7 @@ pub fn delete_automation(id: str) needs { Schedule, Queue, vitals.core.Hub, Noti
 priv fn settle_reminders(id: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     tell_wakes(id)
     report_to_lead(id)
+    Schedule.retry()
 }
 
 /// Lines up a run for now.
