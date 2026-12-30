@@ -123,9 +123,32 @@ priv fn begin(a: vitals.automations.Automation, output: str)
     } catch {
         No { message, .. } => {
             update(a.id, .Ended { state: "failed", doing: message.clone() })
-            if a.is_once() { update(a.id, .Off(message)) }
+            update(a.id, if a.is_once() { vitals.automations.Change.Off(message.clone()) } else { vitals.automations.Change.Passed })
         }
     }
+}
+
+/// After a start of Vitals. A run that was noted, but whose prompt is not on record, never began, so it comes now. One that is
+/// on record never comes again, also when Vitals was killed before it could take it off the list.
+pub fn repair_runs() needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let now = vitals.core.now_ms()
+    for a in Schedule.all() {
+        if a.is_reminder() {
+            if a.next <= now && on_record(a.agent, "$REMINDER${a.id}", 0) { drop_automation(a.id) }
+        } else if a.going {
+            if !on_record(a.last_agent, "$AUTOMATION${a.id}", a.last) {
+                update(a.id, .Ended { state: "stopped", doing: "" })
+                update(a.id, .Later { until: now, note: "" })
+            } else if a.is_once() { drop_automation(a.id) }
+        }
+    }
+}
+
+/// Whether this chat got a prompt from `why` since then. In doubt it did: twice is worse than not at all.
+priv fn on_record(chat: str, why: str, since: u64) -> bool needs { vitals.core.Hub, std.sys.Fs } {
+    if vitals.core.Hub.find(chat) is .None { return true }
+    let all = vitals.core.read_events(vitals.core.Hub.home(), chat, 0, 0, std.u64.MAX) ?? return true
+    all.any({ e => (e.kind == "user" || e.kind == "message") && e.why == why && e.ts >= since })
 }
 
 /// Whether nothing goes on in a chat: neither it nor a helper works, waits for the person or has a reminder.

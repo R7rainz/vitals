@@ -19,7 +19,8 @@ pub struct Automation {
     pub enabled: bool = true
     /// The agent that made it, empty for the person.
     pub by: str = ""
-    /// 0 while it is off. Also while a one-time run is being started, which begins again if Vitals dies there.
+    /// 0 while it is off, and once a one-time run has started. Stays in the past until a run has started or was skipped, so
+    /// that a Vitals that is killed in between starts it again.
     pub next: u64 = 0
     pub last: u64 = 0
     pub last_agent: str = ""
@@ -56,6 +57,8 @@ pub enum Change {
     Skipped(str)
     /// This run has to wait. It is tried again at `until`.
     Later { until: u64, note: str }
+    /// Nothing could be started, and this time is over.
+    Passed
     Off(str)
 }
 
@@ -88,6 +91,7 @@ pub fn Automation.apply(mut a: Automation, c: Change) {
             a.next = until
             a.note = note.clone()
         }
+        .Passed => {}
         .Off(note) => a.switch_off(note)
     }
 }
@@ -153,8 +157,8 @@ pub fn load(home: str, now: u64) -> Vec<Automation> needs { std.sys.Fs, std.sys.
     if !std.sys.Fs.exists(file)? { return [] }
     let all = std.json.decode<Vec<Automation>>(std.sys.Fs.read_text(file)?)?
     for i in 0..all.len() {
-        // Vitals died while it was being started.
-        if all[i].enabled && all[i].next == 0 { all[i].next = now }
+        // Left by a Vitals that wrote this down before it started a run.
+        if all[i].enabled && all[i].next == 0 && !all[i].going { all[i].next = now }
     }
     all
 }

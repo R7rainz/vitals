@@ -317,6 +317,16 @@ class Daemon(unittest.TestCase):
         self.assertIn("Stopped before it started", self.agent(called_off)["doing"])
         self.assertIn(called_off, self.events(lead, "user")[1]["text"])
 
+    def test_a_helper_that_waits_does_not_start_for_a_deleted_lead(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        first = self.helper(lead, "slow slow")
+        waits = self.helper(lead, "step", after=[first])
+        self.assertEqual(self.call("DELETE", f"/api/agents/{lead}")[0], 200)
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"]), ("stopped", "Did not start, because its lead was deleted"))
+        self.wait(first, "idle")
+        time.sleep(0.5)
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["steps"]), ("stopped", 0))
+
     def test_a_lead_stops_a_helper_and_is_not_woken_for_it(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         ok, text = self.tool(lead, "start_helper", {"name": "Long", "task": "slow slow slow slow slow slow slow slow"})
@@ -1264,6 +1274,37 @@ wait
         os.unlink(f"{self.home}/pid")
         self.start()  # and it is asked again
         self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/pid")))
+
+    def test_a_run_that_a_kill_came_before_comes_once_afterwards(self):
+        """Exactly one run, whether Vitals dies before the start, between noting it and sending the prompt, or right after."""
+        asks = self.plan(only_if=f"echo x >> {self.home}/asked; sleep 2")
+        self.make_due(asks)
+        self.until(lambda: os.path.exists(f"{self.home}/asked"))
+        self.proc.kill(), self.proc.wait(), self.start()
+        self.until(lambda: self.planned(asks)["last_agent"])
+        self.wait(self.planned(asks)["last_agent"], "idle")
+        self.assertEqual(self.read(f"{self.home}/asked"), "x\nx\n")
+
+        chat, ran = self.wait(self.new("step"), "idle")["id"], self.wait(self.new("step"), "idle")["id"]
+        lost, done, once = self.plan(agent=chat, dir=None), self.plan(agent=ran, dir=None), self.plan(agent=ran, dir=None, when="in 5m")
+        for id in (done, once):
+            before = self.agent(ran)["turns"]
+            self.call("POST", f"/api/agents/{ran}/prompt", {"text": "step", "from": f"automation:{id}"})
+            self.until(lambda: self.agent(ran)["turns"] > before), self.wait(ran, "idle")
+        turns = self.agent(ran)["turns"]
+        self.proc.kill(), self.proc.wait()
+        with open(f"{self.home}/automations.json") as f:
+            all = json.load(f)
+        for a in all:  # as it is on disk right after the start was noted
+            if a["id"] in (lost, done, once):
+                a.update(going=True, last=1000, last_agent=a["agent"], next=0 if a["id"] == once else a["next"])
+        with open(f"{self.home}/automations.json", "w") as f:
+            json.dump(all, f)
+        self.start()
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 2 and not self.planned(lost)["going"]))
+        time.sleep(1)
+        self.assertEqual((self.agent(chat)["turns"], self.agent(ran)["turns"]), (2, turns))
+        self.assertNotIn(once, [a["id"] for a in self.call("GET", "/api/automations")[1]])
 
     def test_wrong_automations_are_explained(self):
         for wish, why in (({"when": "sometimes"}, "Write it as one of"), ({"prompt": ""}, "needs a prompt"), ({"dir": "/nowhere"}, "does not exist"),

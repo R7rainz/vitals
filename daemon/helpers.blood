@@ -62,6 +62,11 @@ pub fn call_off(h: vitals.core.Agent, why: str) needs { vitals.core.Hub, Notices
     tell(h.id, "stopped", why)
 }
 
+/// Those of `all` that have not started.
+pub fn call_off_waiting(all: Vec<vitals.core.Agent>, why: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    for h in all { if !h.after.is_empty() { call_off(h, why) } }
+}
+
 priv fn task_of(id: str) -> str needs { vitals.core.Hub, std.sys.Fs } {
     let task = ""
     for e in vitals.core.read_events(vitals.core.Hub.home(), id, 0, 0, 200) ?? [] { if e.kind == "waits" { task = e.detail.clone() } }

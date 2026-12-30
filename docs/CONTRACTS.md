@@ -135,6 +135,8 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 
 - One run at a time. While the last one is `going`, the next is skipped, and `note` says so. When the chat it goes on in is busy
   with something else, the run waits for that instead.
+- `next` moves on only when a run has started or was skipped. When Vitals is killed in between, the run comes once after the next
+  start. It never comes twice.
 - What was missed while Vitals was off or the computer slept gives one run afterwards.
 - A daily time that a change of summer time leaves out runs as much later as the clock jumped. One that comes twice runs once.
 - Runs wait for a free slot like any other turn. A run that was cut off does not go on by itself.
@@ -169,7 +171,8 @@ The same yes is needed when an agent changes `vitals.notify.*`, because that dec
 holds their ids, and `doing` says for whom it waits. It takes no slot. Then it starts, with their final answers before its task.
 If one of them fails, is stopped or is deleted, it does not start: it is `stopped` with the reason, and the lead hears of it
 with the other results. One that was cut off, asks the person or has a reminder is not finished yet. An id that is not such a
-helper is refused, and because only existing helpers can be named, there are no circles.
+helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
+those that still wait.
 
 ## HTTP API
 
