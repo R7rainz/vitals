@@ -1684,6 +1684,26 @@ exit 1
             self.assertEqual(f.read().split("\n"), ["version", "restart --port 7717", "version", ""])
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
+    def test_your_message_gets_the_slot_of_a_turn_that_waits(self):
+        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer."""
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 3\n")
+        self.start()
+        computer.pretend(self.home, computer.BUSY)
+        lead, other = self.new("slow " * 40), self.new("slow " * 40)
+        self.assertTrue(self.until(lambda: self.agent(lead)["state"] == self.agent(other)["state"] == "working"))
+        helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
+        mine = self.new("step")
+        self.wait(mine, "idle", seconds=10)
+        self.assertEqual((self.agent(helper)["state"], self.agent(helper)["held"]), ("queued", True))
+        self.assertEqual(self.agent(lead)["state"], "working")
+        # A message for the one that waits lets it go on, although nothing has ended.
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
+        self.assertTrue(self.until(lambda: self.agent(helper)["turns"] == 2 and self.agent(helper)["state"] == "idle", seconds=10))
+        self.assertEqual((self.kinds(helper).count("user"), self.agent(lead)["state"]), (2, "working"))
+
     def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
         """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
         computer.pretend(self.home, computer.BUSY)

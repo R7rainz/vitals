@@ -73,7 +73,10 @@ pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, Room, vitals.cor
                 if vitals.core.Hub.find(id) is .Some(a) && a.paused { Schedule.look() }
                 break
             }
-            run_job(job, port, user)
+            // Who wants their files back does not wait.
+            let waited = if job.undo > 0 { Waited.Go } else { wait_for_turn(job) }
+            if waited is .GaveWay { break }
+            run_job(job, waited is .Stopped, port, user)
             if Queue.is_closed() {
                 close_job(job)
                 break
@@ -116,9 +119,7 @@ pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.s
     tell(id, "stopped", if kept { "Stopped. What you wrote meanwhile goes along with your next message" } else { "Stopped" })
 }
 
-priv fn run_job(job: Job, port: u64, user: str) needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    // Who wants their files back does not wait.
-    let gave_up = job.undo == 0 && wait_for_turn(job)
+priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     defer Room.turn_ended(job.agent)
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()

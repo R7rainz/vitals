@@ -72,25 +72,30 @@ priv fn strain_of(cores: str, load: str, free: f64, hot: bool) -> Strain {
     Strain { cores: n, load: if n == 0 { 0.0 } else { (std.num.parse_f64(load) ?? 0.0) / n.to_f64() }, free, hot }
 }
 
-/// Waits until the turn may start, or Vitals closes. `true` when it was stopped meanwhile.
-fn wait_for_turn(job: Job) -> bool
+/// How the waiting of a turn ended. `GaveWay`: it is back in the line, because the person waits for another one.
+enum Waited { Go, Stopped, GaveWay }
+
+/// Waits until the turn may start, or Vitals closes.
+fn wait_for_turn(job: Job) -> Waited
     needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
     loop {
         // Some go on in any case, so they do not pay for a look.
-        if Room.turn_may_start(job.agent, job.from == "you", vitals.core.now_ms()) { return false }
+        let first = Queue.is_yours(job)
+        if Room.turn_may_start(job.agent, first, vitals.core.now_ms()) { return .Go }
         look_if_due()
         if !Room.is_known(vitals.core.now_ms()) {
             // Another one looks for all of us right now.
             std.sys.Clock.sleep(std.time.millis(10))
             continue
         }
-        if Room.turn_may_start(job.agent, job.from == "you", vitals.core.now_ms()) { return false }
+        if Room.turn_may_start(job.agent, first, vitals.core.now_ms()) { return .Go }
         say_held(job.agent, true)
         for _ in 0..5 {
             std.sys.Clock.sleep(std.time.nanos(POLL_NS))
-            if vitals.core.Hub.take_stop(job.agent) { return true }
-            if Queue.is_closed() { return false }
+            if vitals.core.Hub.take_stop(job.agent) { return .Stopped }
+            if Queue.is_closed() { return .Go }
+            if Queue.give_way(job) { return .GaveWay }
         }
     }
 }
