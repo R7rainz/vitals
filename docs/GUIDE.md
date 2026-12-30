@@ -957,7 +957,7 @@ vitals.theme.bad = "#B81427"
   Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
 - Your own Claude Code settings, in `~/.claude/settings.json`, do not count in Vitals, in any mode: neither what they allow nor their hooks.
-  Settings that a company puts on the whole computer for Claude Code do count, in every mode. By its documentation they stand above ours,
+  Settings that a company sets for Claude Code do count, in every mode. By its documentation they stand above ours,
   so a hook in them could answer in your place, also in `ask`. We have not tried that.
 - Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
   not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
@@ -990,7 +990,7 @@ vitals.theme.bad = "#B81427"
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
 | An agent waits "for a free slot" | 8 agents work already, and the one place more for your own messages is taken too. It starts when one is done, yours first. `/settings slots 12` and then `vitals restart` allow more |
-| An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. Many commands at once also start in turns when it is not busy, even if they only wait, for example for a network: 12 of them that take 20 seconds each were done after about 70 seconds on 4 cores and 50 on 10. `/settings calm false` switches it off |
+| An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. Many commands at once also start in turns when it is not busy, even if they only wait, for example for a network: 12 of them that take 20 seconds each were done after about 70 seconds on 4 cores. `/settings calm false` switches it off |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
