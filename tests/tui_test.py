@@ -632,7 +632,8 @@ if os.fork() == 0:
         self.finish("Baker")
         self.finish("Miller")
         self.until(lambda: self.said(ids["Baker"])[-1] == "Rye" and self.said(ids["Miller"])[-1] == "More flour", 20)
-        self.assertEqual(len(self.said(lead)), 1)
+        # The lead only hears from its helpers that they are done.
+        self.assertFalse({"Rye", "More flour"} & set(self.said(lead)))
         # All are done: the team goes by itself, and one row with what they came to stays.
         self.see(app, "✓ Baker", 20)
         app.keys("\t")

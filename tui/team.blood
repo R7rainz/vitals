@@ -352,7 +352,8 @@ fn App.draw_team(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
     let edge = std.text.repeat(" ", a.margin())
     let name = ui.tokens.fit(clean(x.name, false), width / 2, .Right)
-    let said = ui.tokens.fit(if doing.is_empty() || x.state != "working" { "$word $doing" } else { doing }, std.u64.saturating_sub(width, name.str_width() + 2 * a.margin() + 3), .Right)
+    // The question itself stands below.
+    let said = ui.tokens.fit(if x.state == "needs_you" { word } else if doing.is_empty() || x.state != "working" { "$word $doing" } else { doing }, std.u64.saturating_sub(width, name.str_width() + 2 * a.margin() + 3), .Right)
     a.line(mut v, t, width, false, [Piece { text: "$edge$name   ", ink: a.voice_of(x) }, Piece { text: said, ink: if x.state == "needs_you" { .Ask } else if x.state == "failed" { .Bad } else { .Soft } }])
     v.on_click(Msg.Click { on: .Score { at } })
     a.line(mut v, t, width, false, [])
