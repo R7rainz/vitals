@@ -112,12 +112,15 @@ test "what the person wrote while Claude Code was at work comes too, and what ot
             queued.replace("MORE", ",\"origin\":{\"kind\":\"peer\"}")
             queued.replace("MORE", ",\"isMeta\":true")
             queued.replace("\"prompt\",\"prompt\"", "\"task-notification\",\"prompt\"").replace("MORE", "")
-            line_of("user", "\"The build is done\"", 3, ",\"origin\":{\"kind\":\"task-notification\"}")
+            line_of("user", "\"The build is done\"", 3, ",\"origin\":{\"kind\":\"task-notification\"},\"uuid\":\"l3\"")
+            line_of("user", "\"A side agent\"", 4, ",\"isSidechain\":true,\"uuid\":\"l4\"")
+            "{\"type\":\"system\",\"uuid\":\"l5\"}\n"
         ], "")
         let home = kept_as(text, ID)
         let f = file_of(Places { claude: [home.clone()] }, CLAUDE, ID) ?? Found { source: "", id: "", path: "" }
         let said: Vec<str> = []
-        let _ = read_chat(f, { some => for e in some { if e.kind == "user" { said.push(e.text.clone()) } }; true })?
+        let told = read_chat(f, { some => for e in some { if e.kind == "user" { said.push(e.text.clone()) } }; true })?
+        assert told.last == "l3"
         assert said == ["Fix the till", "And the docs", "And the bill"] && look_at(f) is .Some(c) && c.asked == "And the bill"
         std.sys.Fs.remove_tree(home) ?? ()
     }

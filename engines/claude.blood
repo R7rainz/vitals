@@ -75,7 +75,11 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
         args.push("--resume")
         args.push(turn.session.clone())
         // It is still the one of the person, so it goes on under an id of its own and stays as it is.
-        if turn.origin == "claude:${turn.session}" { args.push("--fork-session") }
+        if turn.origin == "claude:${turn.session}" {
+            args.push("--fork-session")
+            // The person may have gone on with it there since, which the copy here does not show.
+            if !turn.origin_at.is_empty() { args.push("--resume-session-at"); args.push(turn.origin_at.clone()) }
+        }
     }
     args
 }
@@ -234,8 +238,10 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     read.ending = .Some(if bad { classify(read.fault, number_at(v, "api_error_status"), why) } else { Ending.Done })
 }
 
-/// How Claude Code says that the conversation is not in its folder.
-const NO_CONVERSATION: str = "No conversation found"
+/// How Claude Code says that the conversation is not in its folder, or not the message in it from where it goes on.
+const GONE: Vec<str> = ["No conversation found", "No message found with message.uuid"]
+
+fn is_gone(why: str) -> bool { GONE.any({ s => why.contains(s) }) }
 
 /// How its messages about the login and about limits begin, where it gives no code. From code.claude.com/docs/en/errors.
 /// Only the beginning counts: further on, a message can quote anything, such as the name of a file.

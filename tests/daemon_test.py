@@ -1229,7 +1229,11 @@ os.makedirs(folder, exist_ok=True)
 with open(f"{d}/asked", "a") as f: f.write(json.dumps([old, prompt]) + "\\n")
 if old and not os.path.exists(f"{folder}/{old}.jsonl"): bad(errors=[f"No conversation found with session ID: {old}"])
 if old and has("stranger"): bad(result="API Error: 400 This conversation cannot be continued")
-if fork: open(f"{folder}/{id}.jsonl", "w").write(open(f"{folder}/{old}.jsonl").read())
+at = args[args.index("--resume-session-at") + 1] if "--resume-session-at" in args else ""
+if fork:
+    kept = open(f"{folder}/{old}.jsonl").read()
+    if at not in kept: bad(errors=[f"No message found with message.uuid of: {at}"])
+    open(f"{folder}/{id}.jsonl", "w").write(kept[:kept.index("\\n", kept.index(at)) + 1] if at else kept)
 with open(f"{folder}/{id}.jsonl", "a") as f: f.write(json.dumps(prompt) + "\\n")
 out(type="system", subtype="init", session_id=id, model="claude-opus-5-6")
 if has("out"): bad(result="Not logged in. Please run /login")
@@ -1467,13 +1471,16 @@ out(type="result", is_error=False, result="Done")
         self.two_logins()
         id, folder, shop = "0a1b2c3d-1111-4222-8333-444455556666", f"{self.home}/work/projects/-tmp", f"{self.home}/shop"
         os.makedirs(folder), os.makedirs(shop)
-        line = lambda who, words: json.dumps({"type": who, "entrypoint": "cli", "cwd": shop, "timestamp": "2026-12-01T10:00:00Z", "message": {"role": who, "content": words}}) + "\n"
-        whole = line("user", "Fix the till") + line("assistant", [{"type": "text", "text": "It is fixed."}])
+        line = lambda who, words: json.dumps({"type": who, "entrypoint": "cli", "cwd": shop, "timestamp": "2026-12-01T10:00:00Z", "uuid": f"line {words}", "message": {"role": who, "content": words}}) + "\n"
+        whole = line("user", "Fix the till") + line("assistant", "It is fixed.")
         self.put(f"work/projects/-tmp/{id}.jsonl", whole)
         self.assertEqual([(c["source"], c["title"], c["answer"]) for c in self.call("GET", "/api/elsewhere")[1]["chats"]], [("claude", "Fix the till", "It is fixed.")])
         self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "claude", "id": id})[0], 202)
         here = lambda: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"claude:{id}"), None)
         self.until(here)
+        # The person goes on with it in Claude Code first. The chat here does not show that, so its agent may not know it either.
+        original = whole + line("user", "Only said there")
+        self.put(f"work/projects/-tmp/{id}.jsonl", original)
         said = []
         for turns, words in ((2, "And now?"), (3, "And then?")):
             said.append(here()["session"])
@@ -1482,8 +1489,9 @@ out(type="result", is_error=False, result="Done")
         # The login that has it goes on with it, first with the original and then with one of its own.
         self.assertEqual((self.asked("work"), self.asked("main"), said[0]), ([[id, "And now?"], [said[1], "And then?"]], [], id))
         self.assertNotEqual(said[1], id)
-        self.assertEqual(self.read(f"{folder}/{id}.jsonl"), whole)
-        self.assertTrue(self.read(f"{folder}/{said[1]}.jsonl").startswith(whole))
+        self.assertEqual(self.read(f"{folder}/{id}.jsonl"), original)
+        ours = self.read(f"{folder}/{said[1]}.jsonl")
+        self.assertTrue(ours.startswith(whole) and "Only said there" not in ours)
 
     def test_a_restart_keeps_history_and_marks_cut_off_turns(self):
         done, cut = self.new("step"), self.new("slow slow slow slow slow slow")

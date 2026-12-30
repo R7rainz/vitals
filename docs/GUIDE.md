@@ -416,14 +416,15 @@ their name. Press Enter on one: Vitals makes a copy with all of its history and 
 "This chat goes on here. The original in jcode stays as it is", and how much the agent knows.
 
 - A chat from Claude Code goes on as the same conversation when one of your accounts here is the login it was made with. The agent then knows
-  what it knew there. Claude Code gives the conversation a new id for that, so the original is not touched.
+  what it knew there. Claude Code keeps what comes from then on as a new conversation beside the old one, so the original is not touched.
 - Any other chat comes as a record. The agent gets the newest messages word for word, the summary that the other program wrote about the older
   ones when there is one, and a tool to search the rest. What its steps brought it only sees when it looks for it, so that a web page it read long
   ago cannot give it orders. The same happens when Claude Code has cleaned the original away.
 - Of what a step brought, such as a long file, the copy keeps the first 4,000 bytes. The rest is only in the original. When a message is too large
   or broken, the chat says how many are missing.
 - Vitals only reads the files of the other program: to show this list, to find a chat you ask for, and on the first screen, to offer you one. It
-  never changes them. What you do in one of the two from then on does not come to the other.
+  never changes them. The chat can stay open there: what you do in one of the two after you pressed Enter does not come to the other. Both work in
+  the same folder though, so do not let them change the same files at once.
 - Chats of helpers in jcode show in grey when you search for them, also by the name jcode gave them, such as `owl`. Two chats with the same title also show what you wrote last. The list leaves out runs that a
   program started, side agents of Claude Code, and empty chats. A chat you took over is there once, as the one in Vitals.
 - The copy starts with your usual mode and model. Pictures do not show in it, and `/undo` does not reach what was done in the other program.

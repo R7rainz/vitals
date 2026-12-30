@@ -50,6 +50,7 @@ Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no te
 | `agent`, `dir`, `prompt` | who, where, what |
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
+| `origin`, `origin_at` | the chat of another program that this one goes on with, and the last line of it that came along |
 | `role` | extra instructions of its kind, empty for none |
 | `before` | the agent's events numbered below this happened before the prompt. The runner reads them when an account has to be told what happened |
 | `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
@@ -369,7 +370,8 @@ Only plain files are read, and `value_of` and `each_line` leave out what is brok
 
 `copy_chat` makes a chat of ours out of one: `events.jsonl` with the times of the original, then a `note` with `why` = `elsewhere`, where what happened there ends.
 A chat of Claude Code keeps its id as `session` when an account of ours has the folder it lies in. The first turn then runs with `--resume` and
-`--fork-session`, which gives it an id of its own and leaves the file of the person alone. When that conversation cannot go on, `before.md` does it.
+`--fork-session`, which gives it an id of its own and leaves the file of the person alone, and with `--resume-session-at` and `Agent.origin_at`, the last
+line that came along, because the person may have gone on there since. When that conversation or that line is gone, `before.md` does it.
 `before.md` beside it is what the agent is told: the newest 160,000 bytes, and the summary of the other program. Whatever others wrote goes through
 `quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up. `history` in `engines/runner.blood` hands it over like the
 summary for another account, so there is no second way for that. It grows in `<home>/coming` and moves in one step. `Agent.origin` is `<source>:<id>`, and
