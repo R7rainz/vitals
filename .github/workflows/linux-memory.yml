@@ -1,0 +1,29 @@
+# An experiment, not for `main`. It takes the program from an earlier run, so nothing is built.
+name: linux-memory
+on:
+  push:
+    branches: [linux-memory]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: linux-x64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vitals-${{ matrix.target }}
+          run-id: 52746606699
+          github-token: ${{ github.token }}
+      - run: VITALS_RELEASE_URL="file://$PWD" VITALS_BIN_DIR="$PWD" sh install.sh
+      - run: python3 tests/linux_memory.py
