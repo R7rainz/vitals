@@ -1,0 +1,118 @@
+namespace vitals.tui
+
+/// Chat `a` with `n` turns of three lines each. Turn 2 failed.
+fn long_chat(n: u64, width: u64) -> App {
+    let app = App { here: "/work", fresh: true, writing: true, pane: .Story }
+    app.fit(width, 30, 10_000)
+    let _ = app.on_msg(online([vitals.core.Agent { last_seq: n * 3, ..some_agent("a", "idle") }]))
+    app.go("a")
+    app.write()
+    let events: Vec<vitals.core.Event> = []
+    for i in 1..n + 1 {
+        events.push(ev(i * 3 - 2, "user", "Question number $i"))
+        events.push(ev(i * 3 - 1, "say", "Answer **$i** about ${if i == 4 { "cherries" } else { "apples" }}"))
+        events.push(if i == 2 { ev(i * 3, "error", "It broke") } else { ev(i * 3, "done", "Finished") })
+    }
+    has_said(mut app, events)
+    app.fit(width, 30, 10_000)
+    app.calls.clear()
+    app
+}
+
+fn moved(mut a: App, col: u64, row: u64) -> tui.Action { a.on_event(.Mouse { kind: terminal.MOUSE_MOVE, button: 0, col: col.to_u32(), row: row.to_u32(), mods: 0 }, []) }
+
+/// The message at the top of the chat.
+fn at_top(mut a: App) -> str {
+    a.fit(a.width, a.height, a.now)
+    let range = a.reader.heights.visible_range(a.reader.page, 0)
+    a.reader.story.items[range.first].text.clone()
+}
+
+test "every message belongs to exactly one dot, and dots never share a row" {
+    for (n, rows) in [(1u64, 20u64), (3, 20), (20, 20), (21, 20), (500, 20), (7, 1)] {
+        let all = dots(n, rows)
+        let next: u64 = 0
+        for i in 0..all.len() {
+            assert all[i].first == next && all[i].last >= all[i].first && all[i].row < rows
+            if i > 0 { assert all[i].row > all[i - 1].row }
+            next = all[i].last + 1
+        }
+        assert next == n
+    }
+    assert dots(3, 20)[2].row == 19 && dots(0, 5).is_empty() && dots(5, 0).is_empty()
+}
+
+test "the dots show from three messages on, in a window that has room" {
+    let app = long_chat(12, 100)
+    assert app.has_rail() && picture_of(mut app, 100, 30).contains("•")
+    let small = long_chat(12, 58)
+    assert !small.has_rail()
+    let few = long_chat(2, 100)
+    assert !few.has_rail() && !picture_of(mut few, 100, 30).contains("•")
+    app.settings.rail = false
+    assert !picture_of(mut app, 100, 30).contains("•")
+    assert few.reader.story.fate(0, 0) is .Fine && few.reader.story.fate(1, 1) is .Failed && few.reader.story.fate(0, 1) is .Failed
+}
+
+test "the mouse on a dot shows what was said there, and leaving takes it away" {
+    let app = long_chat(12, 100)
+    let (col, top) = (app.story_left() + app.story_width() - 1, app.body_top())
+    let d = dots(12, app.talk_rows())[3]
+    assert moved(mut app, 5, top + d.row) is .None
+    assert moved(mut app, col, top + d.row) is .Redraw
+    let text = picture_of(mut app, 100, 30)
+    assert text.contains("Question number 4") && text.contains("Answer 4 about cherries")
+    // The same dot again costs nothing.
+    assert moved(mut app, col - 1, top + d.row) is .None
+    assert moved(mut app, col - 6, top + d.row) is .Redraw && app.card is .None
+    let _ = moved(mut app, col, top + d.row)
+    let t = tui.TestApp.new<Msg>(100, 30)
+    t.draw { mut v => app.draw(mut v) }
+    assert t.click(col.to_u16(), (top + d.row).to_u16()) is .Some(_)
+    let _ = app.on_msg(.Click { on: .Dot { at: d.last } })
+    assert app.card is .None && at_top(mut app) == "Question number 4"
+    assert app.reader.message() == .Some(3)
+}
+
+test "keys go from message to message, and behind the last one to the end" {
+    let app = long_chat(12, 100)
+    // Also while letters go into the box.
+    let _ = app.on_key(terminal.KEY_UP, terminal.MOD_ALT)
+    let _ = app.on_key(terminal.KEY_UP, terminal.MOD_ALT)
+    assert app.is_writing() && app.reader.message() == .Some(9)
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    for _ in 0..6 { press(mut app, "{") }
+    assert app.reader.message() == .Some(3) && at_top(mut app) == "Question number 4"
+    press(mut app, "}")
+    assert at_top(mut app) == "Question number 5"
+    // Scrolled into an answer, the first step back goes to where it began.
+    app.reader.scroll(3)
+    press(mut app, "{")
+    assert at_top(mut app) == "Question number 5"
+    for _ in 0..9 { press(mut app, "}") }
+    assert app.reader.heights.is_following_tail()
+    for _ in 0..15 { press(mut app, "{") }
+    assert at_top(mut app) == "Question number 1" && app.note.contains("first message")
+}
+
+test "the list of messages searches answers too, moves the chat along, and Esc goes back" {
+    let app = long_chat(12, 100)
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "t")
+    assert app.picker is .Some(p) && p.held() is .Some(c) && c.text == "Question number 12   Answer 12 about apples"
+    press(mut app, "cherries")
+    assert app.picker is .Some(p) && p.shown.len() == 1 && at_top(mut app) == "Question number 4"
+    assert app.glow is .Some((seq, _)) && seq == 10
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    app.fit(100, 30, 10_000)
+    assert app.glow is .None && app.picker is .None && app.reader.heights.is_following_tail()
+    press(mut app, "tcherries")
+    enter(mut app)
+    assert app.picker is .None && at_top(mut app) == "Question number 4"
+    press(mut app, "tcherries")
+    let _ = app.on_key('y', terminal.MOD_CTRL)
+    assert app.calls == [Call.Copy { text: "Question number 4" }] && app.picker is .None
+    press(mut app, "tcherries")
+    let _ = app.on_key('e', terminal.MOD_CTRL)
+    assert app.is_writing() && app.box.input.text() == "Question number 4"
+}

@@ -69,6 +69,8 @@ pub struct Story {
     pub is_past: bool = false
     pub items: Vec<Item> = []
     pub waiting: Vec<Waiting> = []
+    /// Places in `items` of what the person said.
+    pub asks: Vec<u64> = []
     /// First item changed since the screen last measured, so only those are measured again.
     pub changed: u64 = 0
     priv asked: u64 = 0
@@ -303,7 +305,10 @@ priv fn Story.push(mut s: Story, move item: Item) {
         _ => true
     }
     match item.kind {
-        .Asked => s.spoke = false
+        .Asked => {
+            s.spoke = false
+            if item.why is "" | "you" { s.asks.push(s.items.len()) }
+        }
         .Say | .Live | .Think | .Step | .Fold | .Question => if !s.spoke && !item.quiet {
             item.starts = true
             s.spoke = true

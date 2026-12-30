@@ -78,6 +78,11 @@ pub struct App {
     /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
     pub offer_at: u64 = 0
     pub offer_off: bool = false
+    /// The dot under the mouse, and the message that is lit after a jump until a moment.
+    pub card: Option<Dot> = .None
+    pub glow: Option<(u64, u64)> = .None
+    /// Where the chat was before the list of messages opened. Nothing means at its end.
+    pub came_from: Option<Place> = .None
     /// Skills of the folder `skills_of`.
     pub skills: Vec<Command> = []
     pub skills_of: str = ""
@@ -380,6 +385,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         }
         .Skills { .. } => a.skills = std.json.decode<Vec<Command>>(text) ?? []
         // What changed is an event of the agent.
+        .Copy { .. } => a.say("Copied", false)
         .SetUp { .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)

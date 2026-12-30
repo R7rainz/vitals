@@ -13,6 +13,7 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
     match ev {
         // A key held down is never an answer to a question.
         .Key { code, mods, kind, .. } => if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { .None } else { a.on_key(code, mods) }
+        .Mouse { kind: terminal.MOUSE_MOVE, col, row, .. } => if a.hover(col.to_u64(), row.to_u64()) { .Redraw } else { .None }
         .Mouse { kind, col, .. } => {
             let by = if kind == terminal.MOUSE_SCROLL_UP { -WHEEL } else if kind == terminal.MOUSE_SCROLL_DOWN { WHEEL } else { return .None }
             a.on_wheel(col.to_u64(), by)
@@ -72,6 +73,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     }
     if a.typing is .Some(t) {
         a.search_key(t.clone(), code, mods)
+        return .Redraw
+    }
+    if a.form is .None && a.accounts is .None && mods & terminal.MOD_ALT != 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
+        if a.reader.is_open() { a.next_message(code == terminal.KEY_DOWN) }
         return .Redraw
     }
     let is_find = mods & terminal.MOD_CTRL != 0 && code == 'f'
@@ -142,6 +147,9 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.review => a.review()
         c if c == k.check => if !a.cursor.is_empty() { a.calls.push(.Check { id: a.cursor.clone() }) }
         c if c == k.go_on_all => if a.cut_count() > 0 { a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
+        c if c == k.previous_ask => if a.reader.is_open() { a.next_message(false) }
+        c if c == k.next_ask => if a.reader.is_open() { a.next_message(true) }
+        c if c == k.timeline => a.open_timeline()
         c if c == k.split => a.toggle_split()
         c if c == k.list => a.toggle_list()
         c if c == k.accounts => {
@@ -264,6 +272,7 @@ fn App.to_newest(mut a: App) {
     } else {
         a.reader.heights.set_follow_tail(true, a.reader.page)
         a.reader.picked = .None
+        a.reader.spot = .None
     }
 }
 
@@ -316,6 +325,10 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         }
         .Asking => a.answer()
         .Box => a.write()
+        .Dot { at } => {
+            a.card = .None
+            a.to_message(at)
+        }
         .Offer { at } => {
             let all = a.offered()
             if at < all.len() { a.take_command(all[at].name) }

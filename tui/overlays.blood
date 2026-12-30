@@ -2,14 +2,19 @@
 namespace vitals.tui
 
 /// Rows for choices in the finder.
-pub fn App.picker_rows(a: App) -> u64 { std.num.max<u64>(std.u64.saturating_sub(a.height * 68 / 100, 4), 3) }
+pub fn App.picker_rows(a: App) -> u64 {
+    // The chat has to stay in sight above the list of its messages.
+    let part: u64 = if a.picker is .Some(p) && p.seek is .Messages { 45 } else { 68 }
+    std.num.max<u64>(std.u64.saturating_sub(a.height * part / 100, 4), 3)
+}
 
 fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
     let width = if a.width < 120 { a.width } else { a.width * 78 / 100 }
     let inner = width - 4
     let rows = a.picker_rows()
     let query = if p.editing.is_empty() { p.input.text() } else { p.query.clone() }
-    v.overlay("picker", anchor: .Center, width: wide(width), height: wide(rows + 4), background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
+    let low = p.seek is .Messages
+    v.overlay("picker", anchor: if low { .Absolute } else { .Center }, offset_x: if low { ((a.width - width) / 2).to_i16() } else { 0 }, offset_y: if low { std.u64.saturating_sub(a.height, rows + 5).to_i16() } else { 0 }, width: wide(width), height: wide(rows + 4), background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
         let count = if p.seek is .Histories { plural(p.shown.len(), "hit") } else { "${p.shown.len()} of ${p.all.len()}" }
         a.line(mut v, t, inner, false, [
             Piece { text: pad(p.title, std.u64.saturating_sub(inner, count.str_width())), ink: .Strong }

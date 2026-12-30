@@ -40,6 +40,8 @@ pub struct Reader {
     pub hunt: Option<u64> = .None
     /// Where such a search began, to go back when it finds nothing.
     pub home: Option<Place> = .None
+    /// The message of the person that was jumped to, until the text moves again.
+    pub spot: Option<u64> = .None
     pub width: u64 = 0
     priv tight: bool = false
 }
@@ -184,9 +186,15 @@ pub fn Reader.change(r: Reader) -> Option<u64> {
 }
 
 /// Moves the text by `lines`.
-pub fn Reader.scroll(mut r: Reader, lines: i64) { r.heights.scroll_by(lines, r.page) }
+pub fn Reader.scroll(mut r: Reader, lines: i64) {
+    r.spot = .None
+    r.heights.scroll_by(lines, r.page)
+}
 
-pub fn Reader.to_start(mut r: Reader) { r.heights.scroll_to(0, r.page) }
+pub fn Reader.to_start(mut r: Reader) {
+    r.spot = .None
+    r.heights.scroll_to(0, r.page)
+}
 
 pub fn Reader.at_start(r: Reader) -> bool { r.heights.visible_range(r.page, 0).offset_y == 0 }
 
@@ -253,6 +261,7 @@ pub fn Reader.land(mut r: Reader, at: u64, look: Look) {
         }
     }
     let seq = r.story.items[at].seq
+    r.spot = .None
     r.hit = .Some(seq)
     r.picked = if long || r.story.items[at].kind is .Step || !r.story.items[at].output.is_empty() { .Some(at) } else { .None }
     r.heights.set_follow_tail(false, r.page)

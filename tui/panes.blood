@@ -72,11 +72,17 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
         ])
         if a.is_roomy() { a.line(mut v, t, width, false, []) }
     }
-    v.col(width: wide(width), height: wide(r.page.to_u64()), clip: true) { mut v => a.draw_items(mut v, t, r, width, column, here) }
+    let rail = a.has_rail()
+    v.row(width: wide(width), height: wide(r.page.to_u64()), clip: true) { mut v =>
+        let grounds: Vec<Ground> = []
+        v.col(width: wide(if rail { width - RAIL } else { width }), height: .Fill) { mut v => a.draw_items(mut v, t, r, width, if rail { RAIL } else { 0 }, column, here, mut grounds) }
+        if rail { v.col(width: wide(RAIL), height: .Fill) { mut v => a.draw_rail(mut v, t, grounds) } }
+    }
     if box { a.draw_box(mut v, t, width) }
 }
 
-priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64, here: bool) {
+/// `rail` columns of `width` stay free, and `grounds` gets what is behind each row, to go on there.
+priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, rail: u64, column: u64, here: bool, mut grounds: Vec<Ground>) {
     let range = r.heights.visible_range(r.page, 0)
     let skip = range.offset_y - range.first_y
     let left = r.page
@@ -85,6 +91,7 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
         let item = r.story.items[i]
         let who = if item.starts { a.voice(r.story.id) } else if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }
         let picked = here && r.picked is .Some(p) && p == i
+        let glows = a.glow is .Some((seq, until)) && seq == item.seq && a.now < until && item.kind is .Asked
         // The name of the agent is not part of what it did.
         let before: u64 = if item.starts { 1 } else { 0 }
         for l in lines_of(item, who, a.look, width - 2 * margin) {
@@ -100,17 +107,19 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
             // Without colour the person's own words still stand out.
             let sign = if lit { a.look.cursor.clone() } else if t.depth is .Mono && l.ground is .You && !blank { ">" } else { " " }
             let pieces = light(l.pieces, r.search)
+            let side: Ground = if l.ground is .Code | .Plus | .Minus && !lit { .None } else if lit || glows && !(l.ground is .None) { .Lit } else { l.ground }
+            grounds.push(side)
             if l.ground is .Code | .Plus | .Minus && !lit {
                 // Only as wide as what it belongs to.
                 let from = margin + l.indent
-                v.row(width: wide(width), height: .fixed(1)) { mut v =>
+                v.row(width: wide(width - rail), height: .fixed(1)) { mut v =>
                     v.spacer(wide(from - 1), .fixed(1))
                     pieces.insert(0, Piece { text: " " }) ?? ()
                     a.line_on(mut v, t, std.u64.saturating_sub(width, from - 1 + margin), l.ground, pieces)
                 }
             } else {
                 pieces.insert(0, Piece { text: "$sign${std.text.repeat(" ", margin - 1 + l.indent)}", ink: .Mark }) ?? ()
-                a.line_on(mut v, t, width, if lit { .Lit } else { l.ground }, pieces)
+                a.line_on(mut v, t, width - rail, side, pieces)
             }
             if r.can_pick(i) { v.on_click(Msg.Click { on: .Item { column, at: i } }) }
         }

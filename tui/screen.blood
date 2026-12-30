@@ -10,6 +10,8 @@ const BOTH: u64 = 77
 /// Longest line of text in a chat, and the empty columns between chats side by side.
 const READABLE: u64 = 100
 pub const BETWEEN: u64 = 3
+/// The dots stand in the right margin of a chat.
+pub const RAIL: u64 = 2
 
 /// The smallest window the app draws in.
 const LEAST_WIDTH: u64 = 40
@@ -68,6 +70,9 @@ priv fn App.bar(a: App, text: str) -> Vec<Line> {
 
 pub fn App.body_rows(a: App) -> u64 { std.num.max<u64>(std.u64.saturating_sub(a.height, a.top_rows() + a.bars() + 1), 1) }
 
+/// The first row under the top line and the notices.
+pub fn App.body_top(a: App) -> u64 { a.top_rows() + a.bars() }
+
 /// Rows above a timeline that has others beside it: which one it is.
 pub fn App.head_rows(a: App) -> u64 { if !a.is_split() { 0 } else if a.is_roomy() { 2 } else { 1 } }
 
@@ -116,6 +121,7 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
         v.col(width: wide(a.main_width()), height: .Fill) { mut v => a.draw_main(mut v, t) }
     }
     if a.form is .Some(f) { a.draw_form(mut v, t, f) }
+    a.draw_card(mut v, t)
     a.draw_offer(mut v, t)
     if a.picker is .Some(p) { a.draw_picker(mut v, t, p) }
     if a.typing is .Some(q) { a.draw_typing(mut v, t, q) }
@@ -331,7 +337,8 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         if p.seek is .Settings {
             out.push(hint("Enter", terminal.KEY_ENTER, if p.editing.is_empty() { "change" } else { "save" }))
             if p.editing.is_empty() { out.push(hint("Backspace", terminal.KEY_BACKSPACE, "default")) }
-        } else { out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else { "open" })) }
+        } else { out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else if p.seek is .Messages { "stay there" } else { "open" })) }
+        if p.seek is .Messages { return [out[0].clone(), hint("Ctrl+E", 0, "write it again"), hint("Ctrl+Y", 0, "copy"), hint("Ctrl+Z", 0, "undo its files"), hint("Esc", terminal.KEY_ESCAPE, "back")] }
         out.push(hint("↑↓", 0, "choose"))
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
         return out

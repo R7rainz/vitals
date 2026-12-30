@@ -11,6 +11,7 @@ pub fn App.open_picker(mut a: App, seek: Seek) {
         .Folders => Picker.open(seek, "Pick a folder", a.folder_choices())
         .Histories => Picker.open(seek, "Search every history", [])
         .Settings => Picker.open(seek, "Settings", a.setting_choices())
+        .Messages => Picker.open(seek, "Your messages", a.message_choices())
     })
 }
 
@@ -55,14 +56,20 @@ pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
         }
         if p.editing.is_empty() && p.input.is_empty() && code == terminal.KEY_BACKSPACE && p.held() is .Some(c) { return a.set_setting(c.key, "") }
     }
+    if p.seek is .Messages && a.message_key(p, code, mods) { return }
+    let held = p.held()
     let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
     a.picker = .Some(p.clone())
     match act {
         .Stay => {}
         .Typed => a.search_all()
-        .Close => a.picker = .None
+        .Close => {
+            a.picker = .None
+            if p.seek is .Messages { a.go_back() }
+        }
         .Take => a.take_choice(p)
     }
+    if p.seek is .Messages && act is .Stay | .Typed && p.held() is .Some(c) && !(held is .Some(h) && h.key == c.key) { a.follow_choice(p) }
 }
 
 pub fn App.take_choice(mut a: App, p: Picker) {
@@ -82,6 +89,7 @@ pub fn App.take_choice(mut a: App, p: Picker) {
         }
         .Histories => a.go_to_hit(c, p.input.text())
         .Settings => {}
+        .Messages => if a.message_at(c.seq) is .Some(k) { a.to_message(k) }
     }
 }
 
