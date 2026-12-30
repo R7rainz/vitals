@@ -361,7 +361,7 @@ down.
   delete files.
 - What ran by itself in the chat does not start again. Switch an automation on with `/automations`. A reminder is gone.
 - A chat with a copy of its own gets the copy back from its branch. If you deleted the branch, you can still read the chat, but it cannot work
-  there. The same goes for such a chat from Vitals 0.1.0.
+  there.
 
 ## Teams of agents
 
