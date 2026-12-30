@@ -1378,7 +1378,7 @@ out(type="result", is_error=False, result="Done")
         said += [json.dumps(self.tool(id, name, {})) for name in ("list_agents", "change_setting")]
         said += [json.dumps(self.call("GET", "/api/widgets", headers={"Authorization": "Bearer wrong"})), json.dumps(self.call("GET", "/api/search?q=example.com"))]
         self.assertIn("event: accounts", said[0])
-        self.assertIn("LIMITS", said[2])
+        self.assertIn("Limits", said[2])
         read = 0
         for folder, _, files in os.walk(self.home):
             for name in files:
@@ -2204,7 +2204,7 @@ exit 1
         self.assertTrue(written.endswith('vitals.theme.accent = "#ff69b4"\nvitals.keys.next = "l"\n'), written)
         ok, listed = self.tool(lead, "change_setting", {})
         self.assertIn("keys.next = l (default ])", listed)
-        self.assertIn("theme.bad = the default, #FF5D6C", listed)
+        self.assertIn("theme.bad = the default, #F45249", listed)
         self.assertIn("needs a value", self.tool(lead, "change_setting", {"name": "keys.next"})[1])
 
         for name, value, why in (("keys.reply", "a", "vitals.keys.answer and vitals.keys.reply"),
