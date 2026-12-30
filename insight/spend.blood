@@ -29,12 +29,18 @@ priv struct Used { day: str, account: str, model: str, chat: str, name: str, sum
 @derive(std.Json, std.Show)
 pub struct Part { pub id: str, pub name: str, pub today: Sum = Sum {}, pub week: Sum = Sum {} }
 
+/// `day` such as `2026-12-30`.
+@derive(std.Json, std.Show)
+pub struct Day { pub day: str, pub sum: Sum = Sum {} }
+
 @derive(std.Json, std.Show)
 pub struct Spend {
     /// The first day that was counted, at most a week ago.
     pub since: str
     pub today: Sum = Sum {}
     pub week: Sum = Sum {}
+    /// Each day of the week, the oldest first, also those without use.
+    pub days: Vec<Day> = []
     pub accounts: Vec<Part> = []
     pub models: Vec<Part> = []
     pub chats: Vec<Part> = []
@@ -81,12 +87,23 @@ pub fn note_spend(home: str, e: vitals.core.Event, name: str, now: u64) needs { 
 }
 
 /// The last seven days. `names` are the accounts, id and name.
-pub fn spend_of(home: str, names: Vec<(str, str)>, now: u64) -> Spend needs { std.sys.Fs, std.sys.Clock } { summed(load_spend(home), names, day_of(now), first_day(now)) }
+pub fn spend_of(home: str, names: Vec<(str, str)>, now: u64) -> Spend needs { std.sys.Fs, std.sys.Clock } {
+    let days: Vec<str> = []
+    for back in 0..DAYS_BEFORE + 1 {
+        let day = day_of(std.u64.saturating_sub(now, (DAYS_BEFORE - back) * DAY_MS))
+        // Where the clocks change, two times a day apart can be on one date.
+        if !days.contains(day) { days.push(day) }
+    }
+    summed(load_spend(home), names, days)
+}
 
-fn summed(all: Vec<Used>, names: Vec<(str, str)>, day: str, first: str) -> Spend {
-    let out = Spend { since: day.clone() }
+/// `days` are those that count, the last one is today.
+fn summed(all: Vec<Used>, names: Vec<(str, str)>, days: Vec<str>) -> Spend {
+    let day = if days.is_empty() { "" } else { days[days.len() - 1].clone() }
+    let out = Spend { since: day.clone(), days: [Day { day: d.clone() } for d in days] }
     for u in all {
-        if u.day < first || u.day > day { continue }
+        let at = days.find_index({ d => d == u.day }) ?? continue
+        out.days[at].sum.add(u.sum)
         if u.day < out.since { out.since = u.day.clone() }
         let is_today = u.day == day
         out.week.add(u.sum)

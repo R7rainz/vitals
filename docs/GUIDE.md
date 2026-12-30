@@ -503,8 +503,8 @@ The key is kept in a file only your user can read, and is never shown again.
 vitals usage
 ```
 
-`/usage` shows the same in the app: how full each limit is and when it starts over, the tokens and the money of today and of 7 days, and how busy
-the computer is. A `~` before money means that nobody charges you for it. It is what your subscription would have cost with an API key.
+`/usage` shows the same in the app: how full each limit is and when it starts over, a chart of the tokens and the money of each of the last 7 days, which
+accounts, models and chats used them, and how busy the computer is. A `~` before money means that nobody charges you for it. It is what your subscription would have cost with an API key.
 
 `/account` lists the accounts in the order in which they are used: `-` moves one up, `+` moves it down. When all of them are
 used up, agents wait and go on by themselves as soon as one is free again.

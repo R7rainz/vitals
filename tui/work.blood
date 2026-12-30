@@ -87,12 +87,9 @@ priv fn mended(input: str) -> std.json.Value {
     std.json.Value.Null
 }
 
-/// The lines that differ, with one line around them. The longest common part stays out, so only real changes show.
-priv fn changed(old: str, new: str) -> Vec<str> {
-    let a = old.lines()
-    let b = new.lines()
+/// At `i * (b.len() + 1) + j`: how many parts the rests of `a` from `i` and of `b` from `j` have in common, in order.
+fn common(a: Vec<str>, b: Vec<str>) -> Vec<u64> {
     let (n, m) = (a.len(), b.len())
-    // `same[i][j]`: how many lines the rests from `i` and `j` have in common, in order.
     let wide = m + 1
     let same: Vec<u64> = [0 for _ in 0..(n + 1) * wide]
     loop (i: u64 = n) {
@@ -104,6 +101,16 @@ priv fn changed(old: str, new: str) -> Vec<str> {
         }
         continue(i - 1)
     }
+    same
+}
+
+/// The lines that differ, with one line around them. The longest common part stays out, so only real changes show.
+priv fn changed(old: str, new: str) -> Vec<str> {
+    let a = old.lines()
+    let b = new.lines()
+    let (n, m) = (a.len(), b.len())
+    let wide = m + 1
+    let same = common(a, b)
     let all: Vec<str> = []
     let (i, j): (u64, u64) = (0, 0)
     while i < n || j < m {

@@ -1,0 +1,34 @@
+namespace vitals.tui
+
+priv fn inks(name: str, line: str) -> str {
+    let c = Code { tongue: tongue_of(name) }
+    let pieces = c.line(line)
+    assert join_text(pieces) == line
+    std.text.join(["${"${p.ink}".replace("Ink.", "")}:${p.text}" for p in pieces if !(p.ink is .Text)], " | ")
+}
+
+test "code has its words, calls, text, numbers and comments in colour" {
+    assert inks("a.py", "def ship(n=5):  # free") == "Word:def | Called:ship | Code:5 | Soft:# free"
+    assert inks("ts", "const url = \"http://a\\\"b\" // it's") == "Word:const | Live:\"http://a\\\"b\" | Soft:// it's"
+    assert inks("x.rs", "fn a<'a>(x: &'a str) { println!('c') }") == "Word:fn | Called:println | Live:'c'"
+    assert inks("sql", "SELECT name -- all") == "Word:SELECT | Soft:-- all"
+    assert inks("json", "{\"price\": \"4\", \"on\": true}") == "Called:\"price\" | Live:\"4\" | Called:\"on\" | Word:true"
+    assert inks("", "if x: return 1") == "Code:1" && inks("README.md", "for all") == ""
+    // Not a comment, not a text, and letters of more than one byte.
+    assert inks("css", "a { color: #fff }") == "" && inks("js", "don't, s = 'ä€' + ünder(1)") == "Live:'ä€' | Called:ünder | Code:1"
+}
+
+test "a comment and a long text go on over the lines" {
+    let c = Code { tongue: tongue_of("go") }
+    assert c.line("x /* one").len() == 2 && c.line("if two")[0].ink == Ink.Soft && c.line("*/ if")[1].text == " " && c.until.is_empty()
+    let p = Code { tongue: tongue_of("py") }
+    assert p.line("\"\"\"What")[0].ink == Ink.Live && p.line("if")[0].ink == Ink.Live && p.line("it does\"\"\"")[0].ink == Ink.Live && p.line("if")[0].ink == Ink.Word
+}
+
+test "a narrow window has nothing before a row of code" {
+    let app = watched(60, 30)
+    app.reader.story.items.push(Item { kind: .Say, text: "```py\nreturn 1\n```" })
+    app.reader.story.changed = 0
+    let rows = picture_of(mut app, 60, 30)
+    assert rows.contains("  return 1") && !rows.contains("…  return 1") && !rows.contains("… return 1")
+}

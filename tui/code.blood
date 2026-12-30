@@ -1,26 +1,51 @@
-/// Code in colour.
+/// Code in colour: words of the language, what is called, text, numbers and comments. A look at each word, no parser: what it
+/// cannot tell stays plain, and nothing is ever left out or added.
 namespace vitals.tui
 
-/// A line of code with its strings, numbers and comments in colour. It knows no language, so what it cannot tell stays plain.
-fn in_code(line: str) -> Vec<Piece> {
+/// A language: the names it goes by (endings of files among them), what starts a comment, and the words it keeps for itself.
+struct Tongue { pub names: str, pub comment: str, pub words: str }
+
+const TONGUES: [Tongue; 12] = [
+    Tongue { names: " js jsx ts tsx mjs cjs javascript typescript php dart ", comment: "//", words: " as async await break case catch class const continue default delete do else export extends false finally for from function if import in instanceof interface let new null of return static super switch this throw true try type typeof undefined var void while yield " }
+    Tongue { names: " py python python3 ", comment: "#", words: " and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return self True try while with yield " }
+    Tongue { names: " rs rust ", comment: "//", words: " as async await break const continue crate else enum false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while " }
+    Tongue { names: " blood ", comment: "//", words: " as assert break catch const continue defer derive else enum fails false fn for if impl in is layer let loop match move mut namespace needs priv provide pub requires return struct test throw true try type use view where while " }
+    Tongue { names: " go golang ", comment: "//", words: " break case chan const continue default defer else false for func go if import interface map nil package range return select struct switch true type var " }
+    Tongue { names: " c h cc cpp hpp cxx cs java kt kotlin swift scala c++ csharp ", comment: "//", words: " abstract auto bool break case catch char class const continue default delete do double else enum extends extension false final float for foreach fun func function guard if implements import in include int interface internal let long namespace new nil null nullptr override package private protected public return static string struct super switch template this throw throws true try typedef typename unsigned using val var virtual void when while " }
+    Tongue { names: " sh bash zsh shell console ", comment: "#", words: " case do done elif else esac exit export fi for function if in local return set then until while " }
+    Tongue { names: " rb ruby ", comment: "#", words: " and begin break case class def do else elsif end ensure false for if in module next nil not or require rescue return self super then true unless until when while yield " }
+    Tongue { names: " lua ", comment: "--", words: " and break do else elseif end false for function if in local nil not or repeat return then true until while " }
+    Tongue { names: " sql ", comment: "--", words: " add all alter and as asc between by case create cross default delete desc distinct drop else end exists from full group having in index inner insert into is join key left like limit not null offset on or order outer primary references right select set table then union unique update values view when where with " }
+    Tongue { names: " css scss less ", comment: "//", words: " important " }
+    Tongue { names: " json jsonc yaml yml toml ini ", comment: "#", words: " true false null yes no " }
+]
+const NO_TONGUE: u64 = 99
+
+/// The language with this name, or of a file with this name.
+fn tongue_of(name: str) -> u64 {
+    let parts = std.text.split(name.lower(), ".")
+    let word = parts[parts.len() - 1]
+    if word.is_empty() || word.contains(" ") { return NO_TONGUE }
+    for i in 0..TONGUES.len() { if TONGUES[i].names.contains(" $word ") { return i } }
+    NO_TONGUE
+}
+
+/// A place in code. `until` ends the comment or text that began on a line before.
+struct Code { pub tongue: u64 = 99, pub until: str = "" }
+
+/// The next line in colour.
+fn Code.line(mut c: Code, line: str) -> Vec<Piece> {
     let out: Vec<Piece> = []
+    let known = c.tongue < TONGUES.len()
+    let comment = if known { TONGUES[c.tongue].comment.clone() } else { "" }
+    // A single quote is one letter in some languages, and a lifetime in one.
+    let one_letter = known && c.tongue >= 2 && c.tongue <= 5
     let start: u64 = 0
     let at: u64 = 0
     while at < line.len() {
-        let c = line.byte(at)
-        let fresh = at == 0 || !std.text.is_ascii_alnum(line.byte(at - 1)) && line.byte(at - 1) != '_'
-        let (end, ink): (u64, Ink) = if (c == '#' || c == '/' && line[at..].starts_with("//")) && (at == 0 || line.byte(at - 1) == ' ') && (c == '/' || at + 1 == line.len() || line.byte(at + 1) == ' ') { (line.len(), .Soft) }
-            else if c == '"' || c == '\'' && fresh || c == '`' {
-                let close = if c == '"' { "\"" } else if c == '`' { "`" } else { "'" }
-                let e = line.find_from(close, at + 1) ?? line.len()
-                if e < line.len() { (e + 1, .Live) } else { (at, .Text) }
-            } else if c >= '0' && c <= '9' && fresh {
-                let e = at + 1
-                while e < line.len() && (std.text.is_ascii_alnum(line.byte(e)) || line.byte(e) == '.') { e += 1 }
-                (e, .Code)
-            } else { (at, .Text) }
-        if end == at {
-            at += 1
+        let (end, ink) = c.token(line, at, comment, one_letter)
+        if ink is .Text {
+            at = end
             continue
         }
         if at > start { out.push(Piece { text: line[start..at].clone() }) }
@@ -30,4 +55,74 @@ fn in_code(line: str) -> Vec<Piece> {
     }
     if start < line.len() { out.push(Piece { text: line[start..].clone() }) }
     out
+}
+
+/// Where what starts at `at` ends, and what it is.
+priv fn Code.token(mut c: Code, line: str, at: u64, comment: str, one_letter: bool) -> (u64, Ink) {
+    if !c.until.is_empty() {
+        let ink: Ink = if c.until == "*/" { .Soft } else { .Live }
+        let end = line.find_from(c.until, at) ?? return (line.len(), ink)
+        end += c.until.len()
+        c.until = ""
+        return (end, ink)
+    }
+    let b = line.byte(at)
+    let free = at == 0 || line.byte(at - 1) == ' ' || line.byte(at - 1) == '\t'
+    if !in_name(b) && b < 128 {
+        // Without a known language only the usual signs count, and only where they stand alone.
+        if !comment.is_empty() && line[at..].starts_with(comment) && (free || comment == "//" && line.byte(std.u64.saturating_sub(at, 1)) != ':') { return (line.len(), .Soft) }
+        if comment.is_empty() && free && (b == '#' && (at + 1 == line.len() || line.byte(at + 1) == ' ') || line[at..].starts_with("// ")) { return (line.len(), .Soft) }
+        if comment == "//" && line[at..].starts_with("/*") {
+            c.until = "*/"
+            return c.rest(line, at + 2, .Soft)
+        }
+        if b == '"' || b == '\'' || b == '`' {
+            let mark = if b == '"' { "\"" } else if b == '`' { "`" } else { "'" }
+            let three = std.text.repeat(mark, 3)
+            if comment == "#" && line[at..].starts_with(three) {
+                c.until = three
+                return c.rest(line, at + 3, .Live)
+            }
+            if b == '\'' && at > 0 && in_name(line.byte(at - 1)) { return (at + 1, .Text) }
+            let end = at + 1
+            while end < line.len() && line.byte(end) != b { end += if line.byte(end) == '\\' { 2 } else { 1 } }
+            if end >= line.len() || b == '\'' && one_letter && end > at + 5 { return (at + 1, .Text) }
+            // The name of a value, as in JSON.
+            return (end + 1, if line[end + 1..].trim_start().starts_with(":") && c.tongue == TONGUES.len() - 1 { .Called } else { .Live })
+        }
+        return (at + 1, .Text)
+    }
+    let end = at + 1
+    while end < line.len() && (in_name(line.byte(end)) || line.byte(end) >= 128) { end += 1 }
+    if b >= '0' && b <= '9' {
+        while end < line.len() && (in_name(line.byte(end)) || line.byte(end) == '.' && end + 1 < line.len() && in_name(line.byte(end + 1))) { end += 1 }
+        return (end, .Code)
+    }
+    if c.tongue >= TONGUES.len() { return (end, .Text) }
+    let word = line[at..end].clone()
+    let words: view str = TONGUES[c.tongue].words
+    if has_word(words, word) || comment == "--" && has_word(words, word.lower()) { return (end, .Word) }
+    let next = if end < line.len() { line.byte(end) } else { 0 }
+    (end, if next == '(' || next == '!' && c.tongue == 2 || next == ':' && c.tongue == TONGUES.len() - 1 { .Called } else { .Text })
+}
+
+/// The rest of what `until` ends, from `from` on.
+priv fn Code.rest(mut c: Code, line: str, from: u64, ink: Ink) -> (u64, Ink) {
+    let end = line.find_from(c.until, from) ?? return (line.len(), ink)
+    end += c.until.len()
+    c.until = ""
+    (end, ink)
+}
+
+priv fn in_name(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+/// Whether `word` is one of `words`, which have a blank on both sides.
+priv fn has_word(words: str, word: str) -> bool {
+    if word.len() > 12 { return false }
+    let from: u64 = 0
+    loop {
+        let i = words.find_from(word, from) ?? return false
+        from = i + word.len()
+        if i > 0 && from < words.len() && words.byte(i - 1) == ' ' && words.byte(from) == ' ' { return true }
+    }
 }

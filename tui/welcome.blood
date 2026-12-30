@@ -5,8 +5,10 @@ namespace vitals.tui
 pub struct Welcome {
     /// Empty while nobody knows, then `ready`, `login` when nobody is logged in, or `missing` without Claude Code.
     pub state: str = ""
-    /// The row that is lit.
+    /// The row that Enter takes, when `lit`.
     pub at: u64 = 0
+    /// Not after the rows changed under the person's hands: an Enter meant for the old ones would start an agent.
+    pub lit: bool = true
 }
 
 const GET_CLAUDE: str = "curl -fsSL https://claude.ai/install.sh | bash"
@@ -23,6 +25,9 @@ struct First { text: str, about: str, does: Does }
 /// Whether it is on the screen.
 fn App.is_welcome(a: App) -> bool { a.fresh && a.agents.is_empty() && a.link is .Online && a.outbox.is_empty() && a.beside.mark.is_empty() && !a.is_overview() }
 
+/// In the home folder or above everything, where an agent would read all there is.
+fn App.is_too_wide(a: App) -> bool { a.here == a.user_home || a.here == "/" }
+
 fn App.firsts(a: App) -> Vec<First> {
     let key = First { text: "Use an API key", about: "of Anthropic, or of a service that speaks the OpenAI format", does: .Key }
     match a.welcome.state {
@@ -31,7 +36,7 @@ fn App.firsts(a: App) -> Vec<First> {
         _ => {
             let yours = First { text: "Make Vitals yours", about: "an agent sees how you work, offers three changes", does: .Say("/setup") }
             // There the first two would read everything the person has.
-            if a.here == a.user_home { return [yours] }
+            if a.is_too_wide() { return [yours] }
             [
                 First { text: "Explain this project", about: "what it does, how to start it, how to test it", does: .Say(EXPLAIN) }
                 First { text: "Find something to fix", about: "the three worst problems, with proof. Changes nothing", does: .Say(FIND) }
@@ -56,13 +61,17 @@ fn App.welcome_accounts(mut a: App) {
 }
 
 fn App.welcome_came(mut a: App, state: str) {
-    if a.welcome.state != state { a.welcome = Welcome { state: state.clone() } }
+    if a.welcome.state != state { a.welcome = Welcome { state: state.clone(), lit: state != "ready" || a.welcome.state.is_empty() && a.welcome.lit } }
 }
 
 /// Whether the key was for the rows. Only while the box is empty, so typing always wins.
 fn App.welcome_key(mut a: App, code: u32, mods: u8) -> bool {
-    if !a.is_welcome() || !a.box.input.is_empty() || mods != 0 { return false }
+    if !a.is_welcome() || a.welcome.state.is_empty() || !a.box.input.is_empty() || mods != 0 { return false }
     let last = a.firsts().len() - 1
+    if !a.welcome.lit {
+        if code == terminal.KEY_DOWN || code == terminal.KEY_UP { a.welcome.lit = true }
+        return code == terminal.KEY_DOWN || code == terminal.KEY_UP || code == terminal.KEY_ENTER
+    }
     if code == terminal.KEY_DOWN { a.welcome.at = std.num.min<u64>(a.welcome.at + 1, last) }
     else if code == terminal.KEY_UP { a.welcome.at = std.u64.saturating_sub(a.welcome.at, 1) }
     else if code == terminal.KEY_ENTER { a.do_first(a.welcome.at) }
@@ -83,17 +92,16 @@ fn App.do_first(mut a: App, at: u64) {
         .Key => a.write_line("/account ", true)
         .Install => a.to_clipboard(GET_CLAUDE)
         .Again => {
-            a.welcome = Welcome {}
+            a.welcome = Welcome { lit: false }
             a.look_at_start()
         }
     }
 }
 
 fn App.welcome_lines(a: App) -> Vec<Line> {
-    let home = a.here == a.user_home
     let out: Vec<Line> = [
         Line { pieces: [Piece { text: "Welcome to Vitals", ink: .Strong }] }
-        Line { pieces: [Piece { text: if home { "This is your home folder. Better start vitals in a project" } else { "You talk to agents here. They work in ${short_dir(a.here, a.user_home)}" }, ink: .Soft }] }
+        Line { pieces: [Piece { text: if a.is_too_wide() { "This folder holds everything. Better start vitals in a project" } else { "You talk to agents here. They work in ${short_dir(a.here, a.user_home)}" }, ink: .Soft }] }
         Line {}
     ]
     out.push(Line { pieces: match a.welcome.state {
@@ -125,7 +133,7 @@ fn App.draw_welcome(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let rows = a.talk_rows()
     let (head, firsts) = (a.welcome_lines(), a.firsts())
     let edge = std.text.repeat(" ", a.before())
-    let foot = "Or type what you want done. / shows every command"
+    let foot = "${if a.welcome.lit { "Or type" } else { "The arrows choose, or type" }} what you want done. / shows every command"
     let all = head.len() + firsts.len() + 2
     let pulse = if rows > all + 6 { a.pulse(width) } else { [] }
     v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
@@ -139,7 +147,7 @@ fn App.draw_welcome(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             a.line(mut v, t, width, false, parts)
         }
         for i in 0..firsts.len() {
-            let lit = i == a.welcome.at && a.is_writing() && a.box.input.is_empty()
+            let lit = i == a.welcome.at && a.welcome.lit && !a.welcome.state.is_empty() && a.is_writing() && a.box.input.is_empty()
             let room = std.u64.saturating_sub(width, a.before() + a.margin() + 25)
             a.line(mut v, t, width, lit, [
                 Piece { text: pad_left("${if lit { a.look.cursor.clone() } else { " " }} ", a.before()), ink: .Mark }
@@ -158,7 +166,7 @@ fn App.give_tip(mut a: App) {
     if !a.note.is_empty() || !a.told.contains("welcome") { return }
     let chats = [x.clone() for x in a.agents if x.parent.is_empty()]
     if chats.len() > 1 { return a.tell_once("agents", "Ctrl+G shows all your agents at once, and you can write to each from there") }
-    if chats.len() == 1 && chats[0].turns > 0 && chats[0].state == "idle" { a.tell_once("steps", "Ctrl+O shows every step it took. /undo takes back the files it changed") }
+    if chats.len() == 1 && chats[0].turns > 0 && chats[0].state == "idle" { a.tell_once("steps", "Ctrl+O shows every step it took") }
 }
 
 priv fn App.tell_once(mut a: App, name: str, text: str) {
