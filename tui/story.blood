@@ -1,6 +1,5 @@
-/// One agent's conversation: turns its events into items in order, without losing or doubling any. Files read in a row
-/// are one line, and messages it has not read yet wait apart. What a tool call shows is in work.blood, how an item looks
-/// in lines.blood.
+/// One agent's conversation: turns its events into items in order, without losing or doubling any. Messages it has not read
+/// yet wait apart. What a tool call shows is in work.blood, what is folded away in fold.blood, how an item looks in lines.blood.
 namespace vitals.tui
 
 /// What the daemon puts before a message that its agent reads after the turn.
@@ -9,7 +8,7 @@ const WAITS: str = "Will read this after the current turn: "
 const WAITS_FOR_ANSWER: str = "Will read this after your answer: "
 
 @derive(Copy, std.Eq, std.Show)
-pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Told, Warning, Ended, Failed, Fold }
+pub enum Kind { Asked, Wrote, Say, Live, Think, Step, Question, Note, Told, Warning, Ended, Failed, Fold, Pulse }
 
 @derive(Copy, std.Eq, std.Show)
 pub enum StepState { Running, Ok, Failed, Unknown }
@@ -44,13 +43,20 @@ pub struct Item {
     pub can_undo: bool = false
     /// Folded away.
     pub hidden: bool = false
+    /// Part of the work of a turn whose pulse is closed.
+    pub shut: bool = false
+    /// Said between two steps, so it belongs to the work.
+    pub aside: bool = false
+    /// The steps of the turn, only in a `.Pulse`. Its `text` is what happens now.
+    pub beats: Vec<Beat> = []
+    pub tally: Tally = Tally {}
     /// A step whose result shows by itself, such as a question. It only shows when it failed.
     pub quiet: bool = false
     /// The file a step reads.
     pub file: str = ""
     /// A blank line goes before it.
     pub gap: bool = false
-    /// The first thing the agent does after a message, so its name goes before it.
+    /// The first thing the agent says after a message, so its name goes before it.
     pub starts: bool = false
 }
 
@@ -79,9 +85,17 @@ pub struct Story {
     pub asks: Vec<u64> = []
     /// First item changed since the screen last measured, so only those are measured again.
     pub changed: u64 = 0
-    priv asked: u64 = 0
+    /// Whether the work of a turn starts open.
+    pub work_open: bool = false
+    /// The pulse of the turn that goes on, and the files it looked at and changed.
+    pulse: Option<u64> = .None
+    looked: Vec<str> = []
+    edited: Vec<str> = []
+    /// When the last event came.
+    heard: u64 = 0
+    asked: u64 = 0
     /// Something of the agent stands under the last message.
-    priv spoke: bool = false
+    spoke: bool = false
     priv tokens: u64 = 0
     /// The start of the answer being written was missed.
     priv cut: bool = true
@@ -126,11 +140,13 @@ priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
     match e.kind {
         "limit" | "session" => {}
         "tool" => s.add_step(e)
-        "think" => s.push(Item { kind: .Think, seq: e.seq, ts: e.ts, text: clean(e.text, true), state: .Ok })
+        "think" => s.add_thought(e)
         "result" => s.end_step(e)
         "usage" => s.tokens += e.tokens_in + e.tokens_out
         _ => s.add_block(e)
     }
+    s.heard = e.ts
+    s.settle()
 }
 
 priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
@@ -152,7 +168,11 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     // A stop drops what other agents sent. The person's own message starts the next turn.
     if e.kind == "stopped" { s.waiting = [w.clone() for w in s.waiting if w.from == "you"] }
     s.end_live()
-    if e.kind == "say" && text.trim().is_empty() { return }
+    if e.kind == "say" {
+        if text.trim().is_empty() { return }
+        s.fold_remark()
+        s.now("Thinking")
+    }
     // Which account starts is no news: the one that failed before it says so.
     if e.kind == "status" && !e.account.is_empty() { return }
     let kind: Kind = match e.kind {
@@ -168,14 +188,24 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     }
     let why = e.why.clone()
     if kind is .Asked {
+        s.rest(0)
         s.asked = e.ts
         s.tokens = 0
         s.end_question()
     }
+    // It waits for the person now. Another step sets the clock going again.
+    if kind is .Question && s.pulse is .Some(p) {
+        s.items[p].state = .Ok
+        s.items[p].took = if s.asked > 0 { since(s.asked, e.ts) } else { 0 }
+    }
     if kind is .Ended | .Failed {
+        let beats = s.pulse is .Some(p) && !s.items[p].beats.is_empty()
         why = s.end_turn(e.ts)
-        // What it took says that it ended.
-        if e.kind == "done" && (text.is_empty() || text == "Finished") { text = if why.is_empty() { "Finished" } else { "" } }
+        // What it took says that it ended, here or in the pulse.
+        if e.kind == "done" && (text.is_empty() || text == "Finished") {
+            if why.is_empty() && beats { return }
+            text = if why.is_empty() { "Finished" } else { "" }
+        }
     }
     // The changed files, or what the check printed.
     let output = match e.kind {
@@ -188,6 +218,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.dir = e.detail.clone()
     }
     s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
+    if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
 }
 
 /// What the turn took and used, as words. Steps that never got a result will not get one any more.
@@ -196,7 +227,8 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
         if s.items[i].kind is .Step && s.items[i].state is .Running { s.items[i].state = .Unknown }
     }
     let facts: Vec<str> = []
-    if s.asked > 0 { facts.push(span(since(s.asked, ts))) }
+    // The pulse says how long it took, when there is one.
+    if !s.rest(ts) && s.asked > 0 { facts.push(span(since(s.asked, ts))) }
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
     s.asked = 0
     std.text.join(facts, "   ")
@@ -262,42 +294,13 @@ priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {
         input: if w.diff.is_empty() { clean(e.detail, true) } else { "" }, quiet: bare == "ask_person", file: if reads { on.clone() } else { "" }
     }
     let quiet = step.quiet
+    if !quiet { s.count(e, w.name, on) }
     let run = if s.items.is_empty() { false } else { !s.items[s.items.len() - 1].file.is_empty() }
     if reads && !on.is_empty() && !run { s.push(Item { kind: .Fold, seq: e.seq, ts: e.ts, name: w.name.clone() }) }
     s.push(move step)
     let at = s.items.len() - 1
     if quiet { s.items[at].hidden = true }
     s.fold_reads(at)
-}
-
-/// Puts the files read in a row around item `at` on one line, once two are read. One that still runs or failed shows by
-/// itself, and so does one the person reads.
-priv fn Story.fold_reads(mut s: Story, at: u64) {
-    if s.items[at].file.is_empty() && !(s.items[at].kind is .Fold) { return }
-    let head = at
-    while head > 0 && !(s.items[head].kind is .Fold) { head -= 1 }
-    let end = head + 1
-    let files: Vec<str> = []
-    let done: u64 = 0
-    while end < s.items.len() && !s.items[end].file.is_empty() {
-        if s.items[end].state is .Ok {
-            done += 1
-            if !files.contains(s.items[end].file) { files.push(s.items[end].file.clone()) }
-        }
-        end += 1
-    }
-    let text = if done < 2 { "" } else { std.text.join(files, ", ") }
-    if s.items[head].text != text {
-        s.items[head].text = text
-        s.touch(head)
-    }
-    for i in head + 1..end { s.hide(i, done > 1 && !s.items[head].open && s.items[i].state is .Ok && !s.items[i].open) }
-}
-
-priv fn Story.hide(mut s: Story, at: u64, yes: bool) {
-    if s.items[at].hidden == yes { return }
-    s.items[at].hidden = yes
-    s.touch(at)
 }
 
 /// Without a call id a result goes to the oldest step of this turn with its tool that still waits for one.
@@ -308,6 +311,7 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
             s.items[i].state = if e.ok { .Ok } else { .Failed }
             s.items[i].output = clean(e.detail, true)
             s.items[i].took = since(s.items[i].ts, e.ts)
+            s.end_beat(i, e.ok)
             s.touch(i)
             if s.items[i].quiet { s.hide(i, e.ok) }
             return s.fold_reads(i)
@@ -319,6 +323,8 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
 priv fn Story.add_piece(mut s: Story, e: vitals.core.Event) {
     let at = s.items.len()
     if at == 0 || !(s.items[at - 1].kind is .Live) {
+        s.fold_remark()
+        s.now("Writing")
         s.push(Item { kind: .Live, seq: e.seq, ts: e.ts, text: if s.cut { "… " } else { "" } })
         s.cut = false
     } else {
@@ -326,9 +332,10 @@ priv fn Story.add_piece(mut s: Story, e: vitals.core.Event) {
     }
     s.items[at].text.push(clean(e.text, true))
     s.touch(at)
+    s.settle()
 }
 
-priv fn Story.end_live(mut s: Story) {
+fn Story.end_live(mut s: Story) {
     let n = s.items.len()
     if n > 0 && s.items[n - 1].kind is .Live {
         let live = s.items.pop() ?? return
@@ -337,7 +344,7 @@ priv fn Story.end_live(mut s: Story) {
     }
 }
 
-priv fn Story.push(mut s: Story, move item: Item) {
+fn Story.push(mut s: Story, move item: Item) {
     s.touch(s.items.len())
     // Calls stand together, and so does what a turn led to.
     let before: Kind = if s.items.is_empty() { .Asked } else { s.items[s.items.len() - 1].kind }
@@ -351,37 +358,22 @@ priv fn Story.push(mut s: Story, move item: Item) {
             s.spoke = false
             if item.why is "" | "you" { s.asks.push(s.items.len()) }
         }
-        .Say | .Live | .Think | .Step | .Fold | .Question => if !s.spoke && !item.quiet {
+        .Say | .Live | .Question => if !s.spoke {
             item.starts = true
             s.spoke = true
         }
         _ => {}
     }
+    if item.is_work() && s.pulse is .Some(p) { item.shut = !s.items[p].open }
     s.items.push(move item)
 }
 
-priv fn Story.touch(mut s: Story, at: u64) { s.changed = std.num.min<u64>(s.changed, at) }
-
-/// Folds or unfolds what the person points at.
-pub fn Story.toggle(mut s: Story, at: u64) {
-    if at >= s.items.len() { return }
-    s.items[at].open = !s.items[at].open
-    s.fold_reads(at)
-    s.touch(at)
-}
-
-/// Unfolds what hides a step.
-pub fn Story.reveal(mut s: Story, at: u64) {
-    if at >= s.items.len() || !s.items[at].hidden || s.items[at].file.is_empty() { return }
-    let head = at
-    while head > 0 && !(s.items[head].kind is .Fold) { head -= 1 }
-    s.toggle(head)
-}
+fn Story.touch(mut s: Story, at: u64) { s.changed = std.num.min<u64>(s.changed, at) }
 
 /// Whether `query` stands in what item `at` shows, or in what it shows when unfolded.
 pub fn Story.has(s: Story, at: u64, query: str) -> (bool, bool) {
     let i = s.items[at]
-    if i.kind is .Fold { return (false, false) }
+    if i.kind is .Fold | .Pulse { return (false, false) }
     let shown = !places_of(i.text, query).is_empty()
     let inside = i.kind is .Step | .Note | .Warning && (!places_of(i.input, query).is_empty() || !places_of(i.diff, query).is_empty() || !places_of(i.output, query).is_empty())
     (shown, inside)

@@ -422,6 +422,16 @@ class Tui(unittest.TestCase):
         id = self.call("GET", "/api/state")["agents"][0]["id"]
         self.until(lambda: self.said(id) == ["step from a command"])
 
+    def test_the_work_of_a_turn_opens_and_closes(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("step step", ENTER)
+        self.assertNotIn("notes.txt", self.see(app, "looked at 1 file"))
+        app.keys("\x0f")
+        self.see(app, "notes.txt")
+        app.keys("\x0f")
+        self.gone(app, "notes.txt")
+
     def test_new_lines_as_each_terminal_sends_them(self):
         app = self.open()
         self.see(app, "No agents yet")
@@ -462,7 +472,8 @@ class Tui(unittest.TestCase):
         app = self.open(env={"COLORTERM": "truecolor"})
         self.see(app, "No agents yet")
         self.assertIn("48;2;0;0;0", app.out)
-        self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:33|43|93|103)[;m]", app.out), "yellow was used")
+        named = re.sub(r"[34]8;2;\d+;\d+;\d+", "", app.out)  # 93 in there is a part of another colour
+        self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:33|43|93|103)[;m]", named), "yellow was used")
         with open(f"{self.home}/data/vitals.lua", "w") as f:
             f.write('vitals.theme.background = "#010203"')
         second = self.open(env={"COLORTERM": "truecolor"})

@@ -111,13 +111,31 @@ priv fn check_line(home: str, line: str) -> vitals.config.Settings needs { vital
     after
 }
 
+/// What changed among the settings that need a yes, in a few words.
+fn guarded_changes(before: vitals.config.Settings, after: vitals.config.Settings) -> str {
+    let out: Vec<str> = []
+    for k in after.agents {
+        if !before.agents.any({ b => std.json.encode(b) == std.json.encode(k) }) { out.push("the kind of agent ${k.name}: ${on_one_line(k.prompt)}") }
+    }
+    for k in before.agents { if !after.agents.any({ b => b.name == k.name }) { out.push("no kind of agent ${k.name} any more") } }
+    for k in vitals.config.knobs() {
+        if !k.name.starts_with("notify.") { continue }
+        let now = vitals.config.value_of(after, k.name)
+        if vitals.config.value_of(before, k.name) != now { out.push("${k.name}: $now") }
+    }
+    std.text.join(out, ", ")
+}
+
 /// Adds a line to `vitals.lua` and tells every open app, so the change shows at once. Returns the settings as they are then.
-pub fn change_setting(home: str, line: str) -> vitals.config.Settings needs { vitals.core.Hub, http.SseHub, std.sys.Fs } fails { No } {
-    check_line(home, line)?
+pub fn change_setting(home: str, line: str) -> vitals.config.Settings needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs } fails { No } {
+    let before = vitals.config.load(home)
+    let after = check_line(home, line)?
     vitals.config.add_line(home, line) catch {
         vitals.config.Refused { message } => fail No { status: 422, message }
         std.sys.IoError { kind, .. } => fail No { status: 500, message: "vitals.lua cannot be saved ($kind)" }
     }
+    let what = guarded_changes(before, after)
+    if !what.is_empty() { announce("Setting changed", what, "") }
     tell_config(home)
 }
 

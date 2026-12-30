@@ -18,6 +18,9 @@ pub enum Ink {
 @derive(Copy, std.Eq, std.Show)
 pub enum Ground { None, Lit, Panel, You, Code, Plus, Minus }
 
+/// The bars of a pulse, from the lowest.
+const BARS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+
 /// Names of agents. Red would look like a failure, and pink like something that waits for the person.
 const VOICES: [u32; 6] = [0x5CE1F2, 0x2EE6A6, 0xB79BFF, 0x4C9DFF, 0x8FD9C4, 0xA9B8FF]
 
@@ -54,6 +57,8 @@ pub struct Look {
     pub cut_off: str = "↻"
     pub finished: str = "✓"
     pub cursor: str = "›"
+    /// The person wants to see the steps of every turn.
+    pub work_open: bool = false
     /// A small window: no air.
     pub tight: bool = false
     pub keys: Keys = Keys {}
@@ -205,7 +210,7 @@ pub fn Look.ground_of(l: Look, g: Ground, t: tui.Theme) -> ui.tokens.PackedColor
 
 /// The colours and keys the person set, and the usual ones for the rest. Also names the first colour that cannot be read.
 pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
-    let l = Look {}
+    let l = Look { work_open: s.work == "open" }
     let wrong = ""
     let t = s.theme
     for (name, value) in [

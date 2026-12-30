@@ -43,6 +43,8 @@ pub struct Settings {
     pub hints: bool = true
     /// Whether the app shows the dots beside the chat, one for each message of the person.
     pub rail: bool = true
+    /// Whether the app shows the steps of a turn `open` or `closed` behind its pulse.
+    pub work: str = "closed"
     /// Ways to work that an agent can be started as.
     pub agents: Vec<Kind> = built_in_kinds()
     pub notify: Notify = Notify {}
@@ -69,6 +71,7 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "awake" => out.awake = yes_no(e.value, "vitals.awake")?
             "hints" => out.hints = yes_no(e.value, "vitals.hints")?
             "rail" => out.rail = yes_no(e.value, "vitals.rail")?
+            "work" => out.work = work_name(e.value)?
             "agents" => out.agents = kinds_of(e.value)?
             "notify" => out.notify = notify_of(e.value)?
             "theme" => out.theme = theme_of(e.value)?
@@ -184,6 +187,14 @@ fn effort_name(value: lua.Value, name: str) -> str fails { Wrong } {
     let why = vitals.accounts.effort_problem(word)
     if !why.is_empty() { fail Wrong { why: "$name is wrong: $why" } }
     word
+}
+
+priv fn work_name(value: lua.Value) -> str fails { Wrong } {
+    match text_of(value) ?? "?" {
+        "open" => "open"
+        "closed" | "" => "closed"
+        _ => fail Wrong { why: "vitals.work must be \"open\" or \"closed\"" }
+    }
 }
 
 /// Only what the terminal app can read: `#rgb`, `#rrggbb`, `rgb(r, g, b)` or empty.

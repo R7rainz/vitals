@@ -6,7 +6,7 @@ fn ev(seq: u64, kind: str, text: str) -> vitals.core.Event {
 
 fn shown(s: Story) -> str {
     let out: Vec<str> = []
-    for i in s.items { if !i.hidden && !(i.kind is .Fold && i.text.is_empty()) { out.push("${i.kind}: ${i.text}") } }
+    for i in s.items { if !i.hidden && !(i.kind is .Pulse) && !(i.kind is .Fold && i.text.is_empty()) { out.push("${i.kind}: ${i.text}") } }
     std.text.join(out, " | ").replace("Kind.", "")
 }
 
@@ -26,7 +26,7 @@ test "a turn reads as request, calls, answer and end" {
     assert shown(s) == "Asked: Fix it | Step: a.txt | Say: Done. | Ended: "
     let read = s.items[place_of(s, "a.txt")]
     assert read.state is .Failed && read.output == "gone" && read.took == 1000 && read.name == "read_file"
-    assert s.items[s.items.len() - 1].why == "6s   1.5k tokens"
+    assert s.items[s.items.len() - 1].why == "1.5k tokens"
 }
 
 test "live pieces grow one answer, and the full answer replaces them" {
@@ -77,10 +77,10 @@ test "changed files and a check are one line that unfolds, and can be found" {
     let check = vitals.core.Event { ok: false, detail: "2 tests failed", ..ev(3, "check", "Not proved: `npm test` failed") }
     let _ = s.fill([ev(1, "user", "Fix it"), changed, check])
     assert shown(s) == "Asked: Fix it | Note: 1 file changed | Warning: Not proved: `npm test` failed"
-    assert s.fits(1, "login.ts") && s.fits(2, "tests failed")
-    let closed = lines_of(s.items[2], Name { text: "opus" }, Look {}, 60).len()
-    s.toggle(2)
-    assert closed == 1 && lines_of(s.items[2], Name { text: "opus" }, Look {}, 60).len() == 2
+    assert s.fits(2, "login.ts") && s.fits(3, "tests failed")
+    let closed = lines_of(s.items[3], Name { text: "opus" }, Look {}, 60).len()
+    s.toggle(3)
+    assert closed == 1 && lines_of(s.items[3], Name { text: "opus" }, Look {}, 60).len() == 2
 }
 
 fn call_of(seq: u64, tool: str, call: str, input: str) -> vitals.core.Event {
@@ -144,6 +144,12 @@ test "a message for a working agent waits apart until its turn starts, and a sto
     assert s.waiting.is_empty() && shown(s).ends_with("Asked: And the docs")
 }
 
+fn looks(s: Story) -> str {
+    let out: Vec<Line> = []
+    for i in s.items { out.append_move(lines_of(i, Name { text: "opus" }, Look {}, 60)) }
+    text_of(out)
+}
+
 test "a conversation looks like one" {
     let s = Story.new("a1", 0)
     let _ = s.fill([
@@ -153,9 +159,9 @@ test "a conversation looks like one" {
         call_of(7, "Bash", "", "{\"command\":\"npm test\"}"), vitals.core.Event { detail: "1\n2\n3\n4\n5\n6\n7", ..result_of(9, "Bash", true) }
         ev(10, "say", "Done."), vitals.core.Event { tokens_in: 200_000, tokens_out: 36_000, ..ev(11, "usage", "") }, ev(29, "done", "Finished"),
     ])
-    let out: Vec<Line> = []
-    for i in s.items { out.append_move(lines_of(i, Name { text: "opus" }, Look {}, 60)) }
-    assert text_of(out) == "\n\nFix the readme\n\n\nopus\nI'll look at it first.\n\nread      README.md\nchanged   README.md${std.text.repeat(" ", 34)}  +1 -1\n           a\n          -b\n          +c\nran       npm test${std.text.repeat(" ", 38)}  2s\n          1\n          2\n          3\n          4\n          ▸ 3 more lines\n\nDone.\n\n28s   236k tokens"
+    assert looks(s) == "\n\nFix the readme\n\n\n\n\nDone.\n\n236k tokens"
+    s.show_work(true)
+    assert looks(s) == "\n\nFix the readme\n\n\n\n\nopus\nI'll look at it first.\n\nread      README.md\nchanged   README.md${std.text.repeat(" ", 34)}  +1 -1\n           a\n          -b\n          +c\nran       npm test${std.text.repeat(" ", 38)}  2s\n          1\n          2\n          3\n          4\n          ▸ 3 more lines\n\nDone.\n\n236k tokens"
 }
 
 test "with an answer the agent has read what others sent meanwhile, and only that" {
