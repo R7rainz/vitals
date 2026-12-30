@@ -188,7 +188,7 @@ class Tui(unittest.TestCase):
         self.see(app, "No agents yet")
         self.new("Painter", "step mauve")
         self.new("Baker", "step bread")
-        self.see(app, "2 agents")
+        self.until(lambda: len(self.call("GET", "/api/state")["agents"]) == 2)
         app.keys("\x06", "bak")  # Ctrl+F
         self.see(app, "1 of 2")
         app.keys(ENTER)

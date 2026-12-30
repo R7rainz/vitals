@@ -1,0 +1,72 @@
+namespace vitals.tui
+
+priv fn used(name: str, share: f64, resets: u64) -> vitals.accounts.Window { vitals.accounts.Window { name: name.clone(), used: share, resets } }
+
+/// The numbers as the daemon sends them, with `main` as the account of the open chat.
+fn numbered(paid: Option<u64>) -> App {
+    let app = watched(200, 43)
+    app.agents[0].account = "main"
+    app.agents[0].model = "opus"
+    let main = vitals.daemon.Limits { id: "main", label: "", kind: "claude", state: "ready", resets: 0, windows: [
+        used("five_hour", 0.64, 0), used("seven_day", 0.91, 90_000)
+        vitals.accounts.Window { models: ["opus"], ..used("seven_day_opus", 0.2, 0) }, vitals.accounts.Window { models: ["sonnet"], ..used("other", 0.3, 0) }
+        vitals.accounts.Window { scoped: true, ..used("strange", 0.4, 0) }
+    ] }
+    let other = vitals.daemon.Limits { id: "work", label: "", kind: "claude", state: "ready", resets: 0, windows: [used("five_hour", 0.11, 0)] }
+    let spend = vitals.insight.Spend { since: "2026-12-30", today: vitals.insight.Sum { worth: .Some(4_204_999), paid } }
+    let machine = vitals.daemon.Machine { at: 1, cpu: .Some(0.62), vitals: .Some(vitals.daemon.Load { cpu: 0.0, memory: 40_000_000 }), agents: .Some(vitals.daemon.Load { cpu: 0.1, memory: 1_610_612_736 }) }
+    let _ = app.on_msg(.Answer { call: .Widgets, text: std.json.encode(vitals.daemon.Widgets { limits: [other, main], spend, machine: .Some(machine) }) })
+    app
+}
+
+priv fn says(a: App, name: str) -> Vec<str> { ["${w.label}|${w.value}${w.unit}" for w in a.widget(name)] }
+
+test "limits are those of the chat's account and model, and one that is nearly used up says until when" {
+    let app = numbered(.None)
+    assert says(app, "limits") == ["5H LIMIT|64%", "UNTIL ${when(90_000_000, app.now, app.zone)}|91%", "OPUS|20%"]
+    assert app.widget("limits")[1].ink == Ink.Bad && app.widget("limits")[0].ink == Ink.Live
+    // Without a chat, those of the account the next one gets.
+    app.agents[0].account = ""
+    assert says(app, "limits") == ["5H LIMIT|11%"]
+}
+
+test "money that nobody is charged for never looks like a bill, and what is unknown is left out" {
+    assert says(numbered(.None), "spend") == ["TODAY, WORTH|~$$4.20"] && says(numbered(.Some(1_000_000)), "spend") == ["TODAY|$$1.00"]
+    let app = numbered(.None)
+    assert says(app, "computer") == ["COMPUTER|62%"] && says(app, "vitals") == ["VITALS|38 MB"] && says(app, "load") == ["AGENTS USE|1.5 GB"]
+    app.numbers = .None
+    for name in ["limits", "spend", "computer", "vitals", "load", "what"] { assert app.widget(name).is_empty() }
+}
+
+test "/widgets switches numbers on and off, keeps the list open and the order" {
+    let app = numbered(.None)
+    app.write()
+    app.settings.widgets = "asks tokens"
+    app.calls.clear()
+    press(mut app, "/widgets ")
+    let rows = app.offered()
+    assert rows.len() == vitals.config.widgets().len() && [o.text.clone() for o in rows if o.now] == ["asks", "tokens"]
+    assert rows.any({ o => o.text == "computer" && o.about.starts_with("computer 62%   ") })
+    press(mut app, "limits")
+    enter(mut app)
+    assert app.calls.contains(Call.SetConfig { line: "vitals.widgets = \"asks limits tokens\"" }) && app.settings.widgets == "asks limits tokens"
+    assert app.box.input.text() == "/widgets limits" && picture_of(mut app, 200, 43).contains("5H LIMIT")
+    enter(mut app)
+    for name in ["asks", "tokens"] { app.switch_widget(name) }
+    assert app.settings.widgets == "none" && app.widgets_on().is_empty() && !picture_of(mut app, 200, 43).contains("5H LIMIT")
+    app.switch_widget("load")
+    assert app.settings.widgets == "load"
+}
+
+priv fn asks(mut a: App, now: u64) -> bool {
+    a.calls.clear()
+    a.fit(200, 43, now)
+    a.calls.contains(Call.Widgets)
+}
+
+test "the daemon is asked for numbers only while a widget needs them, and not for every frame" {
+    let app = numbered(.None)
+    assert asks(mut app, 1_000_000) && !asks(mut app, 1_000_100) && !asks(mut app, 1_014_000) && asks(mut app, 1_015_000)
+    app.settings.widgets = "asks tokens"
+    assert !asks(mut app, 2_000_000)
+}

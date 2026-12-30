@@ -49,8 +49,9 @@ was not today. Point at it to read when that was, the start of the answer and wh
 the top. Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them. A window
 under 72 columns has no times.
 
-The top of the window is the monitor: the name of the chat, the pulse of all its work with the newest at the right, and the numbers: how
-many agents ask you, work or failed, and the tokens this chat has used. A window under 30 rows has one row, without the pulse.
+The top of the window is the monitor: the name of the chat, the pulse of all its work with the newest at the right, and numbers: how many
+agents ask you, work or failed, how full your limits are, what today cost, the tokens of this chat, and how busy the computer is.
+`/widgets` chooses which. A window under 30 rows has one row, without the pulse.
 
 The last row says which model answers, how hard it thinks, and in which folder and branch, with the keys that matter now at the right.
 
@@ -93,6 +94,7 @@ model or the effort under the box opens the same list.
 | `/review`, `/check`, `/undo` | See [Check, review, undo](#check-review-undo) |
 | `/account` | Your accounts |
 | `/login work` | Logs that account in again, or adds a new one with this name. Alone it shows the logins you have |
+| `/widgets` | The numbers at the top. Enter switches one on or off |
 | `/settings awake false` | Every setting, to read and to change. `default` puts the usual value back |
 | `/help` | Every key |
 
@@ -187,6 +189,7 @@ vitals.keys.next = "l"
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
 | `hints` | The line of keys at the bottom | true |
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
+| `widgets` | The numbers at the top, in your order, such as `"asks limits tokens"`. `none` is none | see `/widgets` |
 | `notify.need`, `notify.failed`, `notify.done` | Notifications when an agent asks, fails or finishes | true |
 | `notify.helpers` | Helpers notify too, not only their lead | false |
 | `theme.*` | Colours, as `#RRGGBB` | see `/settings` |

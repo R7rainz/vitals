@@ -93,6 +93,7 @@ pub fn knobs() -> Vec<Knob> {
         knob("awake", "keep the Mac from falling asleep while an agent works, true or false. A closed lid still puts it to sleep", "true")
         knob("hints", "show the line of keys at the bottom of the app, true or false", "true")
         knob("work", "what an agent did for each message: closed behind one row, or open with every step", "closed")
+        knob("widgets", "the numbers at the top of the app, in this order: ${std.text.join([name.clone() for (name, _) in widgets()], " ")}. Or none", USUAL_WIDGETS)
         knob("notify.need", "Mac notification when an agent asks you something, true or false", "true")
         knob("notify.failed", "Mac notification when an agent fails, true or false", "true")
         knob("notify.done", "Mac notification when an agent finishes, true or false", "true")
@@ -115,6 +116,27 @@ pub fn knobs() -> Vec<Knob> {
     for a in actions() { out.push(Knob { name: "keys.${a.name}", about: a.about.clone(), default: a.default.clone() }) }
     out
 }
+
+/// The widgets of the app and what each shows, in their usual order. Where it is narrow the last ones go first.
+pub fn widgets() -> Vec<(str, str)> {
+    let list: Vec<(str, str)> = [
+        ("asks", "how many agents ask you something")
+        ("working", "how many agents work")
+        ("failed", "how many agents failed")
+        ("cut_off", "how many agents were cut off in the middle")
+        ("queued", "how many agents wait for their turn")
+        ("limits", "how much of each limit of your account is used")
+        ("spend", "what all agents cost today")
+        ("tokens", "what this chat has used")
+        ("computer", "how busy the computer is")
+        ("vitals", "the memory Vitals itself uses")
+        ("load", "the memory your agents use, with all they started")
+        ("agents", "how many agents there are")
+    ]
+    list
+}
+
+pub const USUAL_WIDGETS: str = "asks working failed queued limits spend tokens computer"
 
 priv fn knob(name: str, about: str, default: str) -> Knob { Knob { name: name.clone(), about: about.clone(), default: default.clone() } }
 
@@ -147,6 +169,7 @@ pub fn value_of(s: Settings, name: str) -> str {
         "awake" => "${s.awake}"
         "hints" => "${s.hints}"
         "work" => s.work.clone()
+        "widgets" => s.widgets.clone()
         "notify.need" => "${s.notify.need}"
         "notify.failed" => "${s.notify.failed}"
         "notify.done" => "${s.notify.done}"

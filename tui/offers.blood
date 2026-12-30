@@ -18,6 +18,7 @@ pub enum Run {
     Automation { id: str, what: str }
     Tip { id: str, accept: bool }
     Login { id: str }
+    Widget { name: str }
 }
 
 pub struct Offer {
@@ -148,6 +149,7 @@ fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
         .Automation => a.offer_automations(line, typed)
         .Tip => a.offer_tips(line, typed)
         .Login => a.offer_logins(line, typed)
+        .Widget => a.offer_widgets(line, typed)
     }
 }
 
@@ -349,6 +351,8 @@ priv fn App.asked_key(mut a: App, code: u32, mods: u8) -> bool {
 fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
     match o.run {
         .Write { text } => return a.write_line(text, in_box)
+        // The list stays, for the next one.
+        .Widget { name } => return a.switch_widget(name)
         .Line { text } => {
             if in_box {
                 a.put_in_box(text)
@@ -391,7 +395,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
                 _ => Call.SetAutomation { body: std.json.encode(Switch { id: id.clone(), enabled: what == "on" }) }
             })
         }
-        .Write { .. } | .Line { .. } => {}
+        .Write { .. } | .Line { .. } | .Widget { .. } => {}
     }
 }
 
