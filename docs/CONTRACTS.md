@@ -270,9 +270,12 @@ without a clear one, or when a key in the environment pays. It is what somebody 
   change of the account, at `GET /api/accounts` when the last answer is older than 5 s, and at the start and end of turns, once a minute for all agents
   together. While no app has asked for it, turns do not ask either.
 - **A login in another terminal** changes `oauthAccount` in the `.claude.json` of that config folder. `GET /api/widgets` looks at that file, and asks when
-  another address is in it. It is only a hint: what is shown is always what `claude auth status` says.
-- **Somebody else is logged in than before:** the limits known for that account are forgotten, and agents that waited for it go on.
-- **It is personal.** It is in the memory of the daemon and in these two answers, never in events, histories, files, logs, prompts or the tools of
+  another address is in it. It is only a hint: what is shown is always what `claude auth status` says. The old address goes before that is asked.
+- **A limit belongs to a login, not to an account.** `health.json` has a `holder` beside the limits: HMAC-SHA256 with the key of the daemon over what
+  `oauthAccount` names, so the file tells no address. When another login is there, those limits are forgotten and agents that waited go on. That is
+  checked when Vitals starts, before each turn, and when that file names somebody else. What a turn learns counts for the login it began with, and for
+  nobody when another one is there by then.
+- **It is personal.** The address is in the memory of the daemon and in these two answers, never in events, histories, files, logs, prompts or the tools of
   agents. `vitals usage` leaves it out, because an agent can run that. An agent with a shell can still ask Claude Code itself.
 
 ## Widgets and usage

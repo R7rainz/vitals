@@ -1,11 +1,11 @@
 namespace vitals.daemon
 
-priv fn named(id: str, email: str, org: str, org_name: str) -> Known { Known { id: id.clone(), login: vitals.accounts.Login { works: true, email: email.clone(), org: org.clone(), org_name: org_name.clone() } } }
+priv fn named(id: str, email: str, org: str, org_name: str) -> Known { Known { id: id.clone(), dir: "", login: vitals.accounts.Login { works: true, email: email.clone(), org: org.clone(), org_name: org_name.clone() } } }
 
 test "a login is called by its address, and by its organisation too where that alone does not tell them apart" {
     let all: Vec<Known> = [named("main", "a@example.com", "o1", "Shop"), named("work", "a@example.com", "o2", "Bakery"), named("other", "b@example.com", "o1", "Shop"), named("same", "b@example.com", "o1", "Shop"), named("bare", "a@example.com", "o3", "")]
     assert [who_is(k.id, all) for k in all] == ["a@example.com (Shop)", "a@example.com (Bakery)", "b@example.com", "b@example.com", "a@example.com"]
-    assert who_is("gone", all).is_empty() && who_is("main", [Known { id: "main", login: vitals.accounts.Login { works: true } }]).is_empty()
+    assert who_is("gone", all).is_empty() && who_is("main", [Known { id: "main", dir: "", login: vitals.accounts.Login { works: true } }]).is_empty()
     // Whatever a server calls it, it is one short line.
     assert who_is("x", [named("x", "\n  a@example.com\nsecond", "o", "")]) == "a@example.com"
     assert who_is("x", [named("x", std.text.repeat("a", 5000), "o", "")]).len() == 200
@@ -110,6 +110,27 @@ test "a login in another terminal is seen by the file it leaves, without asking 
                 for _ in 0..3 { renew(mut seen, .Some(.Shown), vars) }
                 assert std.sys.Fs.read_text("$home/asked")?.len() / 2 == n && who_is("claude", Addresses.known()) == email
             }
+        }
+    }
+}
+
+test "a file that names somebody else takes the address away before anybody is asked, and so does another folder" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        let vars = fake_claude(home)?
+        provide { http.SseHub.Memory(http.SseHubConfig {}), vitals.core.Hub.Live(home, []), Schedule.Live(home, []), Addresses.Live } {
+            let seen: Vec<Watched> = []
+            std.sys.Fs.write("$home/.claude.json", std.bytes.of_str(r#"{"oauthAccount":{"emailAddress":"a@example.com"}}"#))?
+            says_who(mut seen, vars, login_text("a@example.com"))?
+            assert clear_moved(mut seen, vars).is_empty() && seen[0].login.email == "a@example.com"
+            std.sys.Fs.write("$home/.claude.json", std.bytes.of_str(r#"{"oauthAccount":{"emailAddress":"b@example.com"}}"#))?
+            assert clear_moved(mut seen, vars) == ["claude"] && seen[0].login.email.is_empty()
+            // The thread has not heard of the new folder yet.
+            assert with_addresses(vitals.accounts.list(home, 1)?)[0].who == "a@example.com"
+            vitals.accounts.put(home, vitals.accounts.NewAccount { id: "claude", kind: "claude", config_dir: "$home/other" })?
+            assert with_addresses(vitals.accounts.list(home, 1)?)[0].who.is_empty()
         }
     }
 }

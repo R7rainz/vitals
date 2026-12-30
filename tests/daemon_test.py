@@ -1214,7 +1214,8 @@ print(json.dumps({"type": "result", "is_error": False, "result": "Done"}))
     def two_logins(self):
         """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`
         (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin, `who`
-        for the address that is logged in, `hangs` for no answer about that. It notes each question about it in `questions`."""
+        for the address that is logged in, `hangs` for no answer about that, `busy` for work that goes on while it is there. A third word in
+        `limit` is the address it is for. It notes each question about it in `questions`."""
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
             f.write("""#!/usr/bin/env python3
@@ -1239,8 +1240,10 @@ if old and has("stranger"): bad(result="API Error: 400 This conversation cannot 
 with open(f"{folder}/{id}.jsonl", "a") as f: f.write(json.dumps(prompt) + "\\n")
 out(type="system", subtype="init", session_id=id, model="claude-opus-5-6")
 if has("out"): bad(result="Not logged in. Please run /login")
-if has("limit"):
-    when, until = has("limit").split()
+who = has("who")
+while has("busy"): time.sleep(0.05)
+if has("limit") and has("limit").split()[2:] in ([], [who]):
+    when, until = has("limit").split()[:2]
     if when == "middle": out(type="assistant", message={"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/tmp/plan.txt"}}]})
     out(type="rate_limit_event", rate_limit_info={"status": "rejected", "resetsAt": int(until), "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 1, "resetsAt": int(until), "status": "rejected"}}})
     bad(result="You've hit your limit")
@@ -1387,6 +1390,36 @@ out(type="result", is_error=False, result="Done")
         for text in said:
             self.assertNotIn("@example.com", text)
 
+    def test_a_limit_stays_with_the_login_that_used_it_up(self):
+        fake = self.two_logins()
+        self.call("DELETE", "/api/accounts/work")
+        week = int(time.time()) + 7 * 86400
+        state = lambda: [a["state"] for a in self.call("GET", "/api/accounts")[1]]
+        self.log_in("main", "one@example.com"), self.put("main/limit", f"start {week} one@example.com"), self.put("main/busy", "yes")
+        # One login is used up while a turn runs that began with it, and somebody else is logged in by then.
+        late = self.new("Plan the shop")
+        self.assertTrue(self.until(lambda: self.asked("main")))
+        self.log_in("main", "two@example.com"), self.put("main/busy", "")
+        self.wait(late, "idle")
+        self.assertEqual((len(self.asked("main")), state()), (2, ["ready"]))
+        # The new one is used up as well. That is still so after a restart, and nobody tries it again.
+        self.put("main/limit", f"start {week} two@example.com")
+        waits = self.new("Paint it")
+        self.assertTrue(self.until(lambda: self.agent(waits)["resumes"] == week * 1000))
+        self.again(fake)
+        self.assertEqual(state(), ["limit"])
+        time.sleep(1)
+        self.assertEqual((self.agent(waits)["resumes"], len(self.asked("main"))), (week * 1000, 3))
+        health = self.read(f"{self.home}/health.json")
+        self.assertNotIn("example.com", health)
+        self.assertNotIn(hashlib.sha256(b"two@example.com o1").hexdigest(), health)
+        # A third one logs in while Vitals is closed. The work goes on by itself, also when no app looks.
+        self.proc.terminate(), self.proc.wait(20)
+        self.log_in("main", "three@example.com")
+        self.again(fake)
+        self.wait(waits, "idle")
+        self.assertEqual(state(), ["ready"])
+
     def test_a_claude_code_that_hangs_holds_up_nobody(self):
         self.two_logins()
         self.put("main/hangs", "yes"), self.log_in("main", "one@example.com")
@@ -1396,6 +1429,11 @@ out(type="result", is_error=False, result="Done")
         self.wait(self.new("Plan the shop"), "idle")
         self.assertNotIn("who", self.call("GET", "/api/accounts")[1][0])
         self.assertLess(time.time() - began, 15)
+        # The address of another login goes as soon as its file names somebody else, though nobody answers who that is.
+        self.put("main/hangs", ""), self.log_in("work", "two@example.com")
+        self.assertTrue(self.until(lambda: self.call("GET", "/api/accounts")[1][1].get("who") == "two@example.com", 30))
+        self.put("work/hangs", "yes"), self.log_in("work", "three@example.com")
+        self.assertTrue(self.until(lambda: "who" not in self.call("GET", "/api/widgets")[1]["limits"][1], 5))
         asks = running("fake-claude auth status", self.proc.pid)
         self.assertTrue(asks)
         began = time.time()

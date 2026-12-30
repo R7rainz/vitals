@@ -56,4 +56,11 @@ an hour of work.
 
 `main` takes only pull requests whose tests passed on a Mac and on both kinds of Linux.
 
-Known limit for now: a command that detaches itself completely survives Stop (finding 17).
+Known limits for now:
+
+- A command that detaches itself completely survives Stop (finding 17).
+- A trusted project whose Claude settings have an `apiKeyHelper` pays with that key, while the top row still names the login.
+- A `.claude.json` that is a link is not read. A login in another terminal is then seen only in `/account`, and one made while Vitals was closed or
+  during a turn can still get the limit of the one before.
+- With a `.claude.json` of 20 MB Vitals takes 100 MB of memory once it has read it.
+- Several windows with the list of accounts open, and a Claude Code that is slow and answers differently each time: they keep each other asking.

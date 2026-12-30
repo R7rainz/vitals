@@ -93,7 +93,7 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
         end_runs()
         std.sys.Stdio.eprintln("Vitals is ready on port $at. Open it with: vitals --port $at")
         provide { Room.Live(handle) } { scope {
-            let agents = fork { agents_loop(at, user, slots, handle) }
+            let agents = fork { agents_loop(at, user, vars, slots, handle) }
             let notices = fork { notice_loop(home, at) }
             let machine = fork { machine_loop() }
             let logins = fork { login_loop(vars) }
@@ -125,7 +125,7 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
 
 /// The threads that run turns, until the system asks Vitals to close. They end before the web server, which then would let go of
 /// the answers on which commands wait, and those would start.
-priv fn agents_loop(port: u64, user: str, slots: u64, server: http.ServerHandle)
+priv fn agents_loop(port: u64, user: str, vars: Vec<(str, str)>, slots: u64, server: http.ServerHandle)
     needs { Room, Addresses, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
     scope {
@@ -133,9 +133,9 @@ priv fn agents_loop(port: u64, user: str, slots: u64, server: http.ServerHandle)
         // a turn that waits for the person keeps its thread, and a whole team may ask at once.
         Queue.limit(slots)
         let threads = 2 * slots + 1
-        let workers = fork { let _ = std.tasks.for_n_bounded(threads, threads) { _ => work_loop(port, user) } }
+        let workers = fork { let _ = std.tasks.for_n_bounded(threads, threads) { _ => work_loop(port, user, vars) } }
         let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(port) } }
-        let planner = fork { schedule_loop(user) }
+        let planner = fork { schedule_loop(user, vars) }
         provide { std.sys.Signals.Live } {
             // `serve` holds these signals back already, for all threads. It does not read them.
             try {

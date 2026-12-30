@@ -22,7 +22,7 @@ pub enum Cause {
     Turn(str)
 }
 
-pub struct Known { pub id: str, pub login: vitals.accounts.Login }
+pub struct Known { pub id: str, pub dir: str, pub login: vitals.accounts.Login }
 
 pub shareable service Addresses {
     /// Never waits. What it brings comes later, on the stream as `accounts`.
@@ -115,16 +115,22 @@ fn renew(mut seen: Vec<Watched>, why: Option<Cause>, vars: Vec<(str, str)>) need
     let before = seen.len()
     seen.retain({ x => all.any({ a => a.id == x.id && a.config_dir == x.dir }) })
     if seen.len() < before { tell_known(seen) }
+    // All of them before the first question, which can take its time: a wrong address is worse than none.
+    let moved = clear_moved(mut seen, vars)
+    if !moved.is_empty() || all.any({ a => !seen.any({ x => x.id == a.id }) }) {
+        // Work that waited for the one before may go on with this one.
+        if vitals.accounts.settle(home, vars).1 { Schedule.look() }
+    }
+    if !moved.is_empty() {
+        tell_known(seen)
+        let _ = http.SseHub.publish("all", http.SseFrame { event: "accounts", data: "changed" })
+    }
     for a in all {
         if Addresses.is_closed() { return }
         let path = vitals.accounts.profile_path(a.config_dir, vars)
-        let saved = if (try std.sys.Fs.stat(path)) is .Ok(s) { s.modified.ns } else { 0 }
         let at = seen.find_index({ x => x.id == a.id })
         if at is .Some(i) {
-            // Claude Code writes this file all the time, mostly about other things.
-            let moved = saved != seen[i].saved && vitals.accounts.profile_mark(path) != seen[i].mark
-            seen[i].saved = saved
-            if !moved && !is_due(mut seen[i], why, vitals.core.now_ms()) { continue }
+            if !moved.contains(a.id) && !is_due(mut seen[i], why, vitals.core.now_ms()) { continue }
         } else {
             // Nobody looks at it yet. A turn in a script needs no address.
             if why is .Some(.Turn(_)) { continue }
@@ -133,21 +139,38 @@ fn renew(mut seen: Vec<Watched>, why: Option<Cause>, vars: Vec<(str, str)>) need
         let i = at ?? seen.len() - 1
         let old = seen[i].clone()
         // Before the question, so whoever logs in meanwhile is seen the next time.
-        let next = Watched { at: vitals.core.now_ms(), owed: false, saved, mark: vitals.accounts.profile_mark(path), login: ask_login(a.config_dir, vars), ..old.clone() }
+        let next = Watched { at: vitals.core.now_ms(), owed: false, saved: saved_at(path), mark: vitals.accounts.profile_mark(path), login: ask_login(a.config_dir, vars), ..old.clone() }
         if next.login.works || next.login.nobody { next.last = next.login.clone() }
         seen[i] = next.clone()
         if next.login == old.login { continue }
         tell_known(seen)
         if is_other(old.last, next.login) {
             vitals.accounts.forget_health(home, a.id) ?? ()
-            // Work that waited for the one before may go on with this one.
             Schedule.look()
         }
         let _ = http.SseHub.publish("all", http.SseFrame { event: "accounts", data: "changed" })
     }
 }
 
-priv fn tell_known(seen: Vec<Watched>) needs { Addresses } { Addresses.found([Known { id: x.id.clone(), login: x.login.clone() } for x in seen]) }
+priv fn saved_at(path: str) -> i64 needs { std.sys.Fs } { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.modified.ns } else { 0 } }
+
+/// Takes away each address where another one is logged in by what the file says. Returns those accounts.
+priv fn clear_moved(mut seen: Vec<Watched>, vars: Vec<(str, str)>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for i in 0..seen.len() {
+        let path = vitals.accounts.profile_path(seen[i].dir, vars)
+        let saved = saved_at(path)
+        // Claude Code writes this file all the time, mostly about other things.
+        if saved != seen[i].saved && vitals.accounts.profile_mark(path) != seen[i].mark {
+            seen[i].login = vitals.accounts.Login { works: false }
+            out.push(seen[i].id.clone())
+        }
+        seen[i].saved = saved
+    }
+    out
+}
+
+priv fn tell_known(seen: Vec<Watched>) needs { Addresses } { Addresses.found([Known { id: x.id.clone(), dir: x.dir.clone(), login: x.login.clone() } for x in seen]) }
 
 /// `login_of` for this thread: Vitals can close in the middle of it, and an endless answer ends.
 priv fn ask_login(dir: str, vars: Vec<(str, str)>) -> vitals.accounts.Login needs { Addresses, std.sys.Fs, std.sys.Process, std.sys.Clock } {
@@ -185,7 +208,8 @@ fn who_is(id: str, all: Vec<Known>) -> str {
 
 /// The list as the app gets it. An account where nobody is logged in says so before a turn has failed on it.
 fn with_addresses(all: Vec<vitals.accounts.AccountView>) -> Vec<vitals.accounts.AccountView> needs { Addresses } {
-    let known = Addresses.known()
+    // An account that was given another folder a moment ago is another login.
+    let known = Addresses.known().filter { k => all.any({ a => a.id == k.id && a.config_dir == k.dir }) }
     [vitals.accounts.AccountView {
         who: who_is(a.id, known)
         state: if a.state == "ready" && known.any({ k => k.id == a.id && k.login.nobody }) { "login" } else { a.state.clone() }
