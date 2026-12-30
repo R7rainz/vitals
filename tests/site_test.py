@@ -1,0 +1,44 @@
+"""Checks the documentation page: it can be made from the guide as it is, and a guide with a fault makes none.
+Usage: python3 tests/site_test.py"""
+import os, sys, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, f"{ROOT}/docs/site")
+import build
+
+GUIDE = build.read("docs/GUIDE.md")
+
+
+class Site(unittest.TestCase):
+    def wrong(self, old, new):
+        self.assertIn(old, GUIDE)
+        return " ".join(build.build(GUIDE.replace(old, new))[1])
+
+    def test_the_guide_as_it_is(self):
+        page, wrong = build.build(GUIDE)
+        self.assertEqual(wrong, [])
+        self.assertIn("SAY", page)
+
+    def test_a_link_to_nowhere(self):
+        self.assertIn("#nowhere", self.wrong("(#add-an-api-key)", "(#nowhere)"))
+        with self.assertRaises(SystemExit):
+            build.build(GUIDE.replace("(STATUS.md)", "(GONE.md)"))
+
+    def test_a_section_that_is_not_in_the_list(self):
+        self.assertIn('"Accounts"', self.wrong("- [Accounts](#accounts)\n", ""))
+
+    def test_what_the_program_has_and_the_guide_forgot(self):
+        self.assertIn("command /undo", self.wrong("`/undo`", "`/redo`"))
+        self.assertIn("command /clear", self.wrong("`/clear`", "nothing"))
+        self.assertIn("vitals list", self.wrong("`vitals list`", "`vitals lost`"))
+        self.assertIn("setting rail", self.wrong("| `rail` |", "| `roll` |"))
+        self.assertIn("setting slots is 8", self.wrong("After a restart of Vitals | 8 |", "After a restart of Vitals | 9 |"))
+        self.assertIn("key u for undo", self.wrong("| `u` |", "| `U` |"))
+
+    def test_text_is_never_markup(self):
+        page, _ = build.build(GUIDE.replace("Talk to coding agents", "Talk <b>to</b> `<i>` agents"))
+        self.assertIn("&lt;b&gt;to&lt;/b&gt; <code>&lt;i&gt;</code>", page)
+
+
+if __name__ == "__main__":
+    unittest.main()
