@@ -89,13 +89,16 @@ class Daemon(unittest.TestCase):
             self.assertIn(self.call("GET", "/api/state", headers=headers)[0], (401, 403), headers)
         rights = lambda path: oct(os.stat(path).st_mode & 0o777)
         self.assertEqual(rights(f"{self.home}/key"), "0o600")
-        # Whoever makes the data folder first, and also when it was open before.
+        # Whoever makes the data folder first, and also when it was open before, or is the end of a link.
         subprocess.run([f"{ROOT}/vitals", "login"], env={**os.environ, "VITALS_HOME": f"{self.home}/new", "VITALS_CLAUDE": "/usr/bin/false"}, stdin=subprocess.DEVNULL, capture_output=True, umask=0o022)
         self.assertEqual(rights(f"{self.home}/new"), "0o700")
-        os.chmod(self.home, 0o755)
-        self.tearDown()
-        self.start()
-        self.assertEqual(rights(self.home), "0o700")
+        os.symlink(self.home, f"{self.home}-link")
+        for home in (self.home, f"{self.home}-link"):
+            os.chmod(self.home, 0o755)
+            self.tearDown()
+            self.home = home
+            self.start()
+            self.assertEqual(rights(self.home), "0o700", home)
 
     def test_a_turn_finishes_and_is_counted(self):
         a = self.wait(self.new("step step"), "idle")
