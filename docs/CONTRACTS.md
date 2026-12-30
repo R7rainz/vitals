@@ -159,7 +159,9 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 - An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper. Each time it
   saves, changes or deletes one, the person has to say yes first, because a web page could have talked it into that. The answer to
   the agent is then 202 with `{question}`. Only switching one off, with nothing else, needs no yes, and `note` says which chat did.
-- The question shows the name, the time, the place, the command and the prompt in full, with the old text where it changes. The
+- The question shows the name, the time, the place, the command and the prompt in full, with the old text where it changes: one row
+  each, and only a text of several lines in a block with `> ` before each. An app has to show it as it is, without Markdown, and
+  to indent a row that goes on, so that no text can look like another part. The
   wish is only in that question: nothing is saved before the yes, and a no leaves no trace. See "Answering a question".
 - This protects the tools of Vitals. It is not a sandbox: an agent with a shell runs as the person, so it can read `<home>/key`,
   say yes to its own question and write every file here. That cannot be closed, so it is made visible: each automation that is

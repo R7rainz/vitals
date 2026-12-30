@@ -128,16 +128,9 @@ priv fn question_for(wish: Wish) -> str needs { Schedule, vitals.core.Hub, std.s
         let line = setting_line(wish)?
         let after = check_line(home, line)?
         let before = vitals.config.load(home)
-        let parts: Vec<str> = []
-        let names: Vec<str> = if wish.setting.starts_with("agents.") { vitals.config.kind_settings(wish.setting) } else { [wish.setting.clone()] }
-        for name in names {
-            let (was, now) = (vitals.config.value_of(before, name), vitals.config.value_of(after, name))
-            if was != now { parts.push(part(name, was, now)?) }
-        }
-        if parts.is_empty() { fail No { status: 422, message: "${wish.setting} is like that already" } }
-        // Without the part `about` there is no such kind.
-        let gone = wish.setting.starts_with("agents.") && vitals.config.value_of(after, names[0]).is_empty()
-        return "${if gone { "Switch off this kind of agent?" } else { "Change this setting?" }}\n\n${std.text.join(parts, "\n\n")}\n\nAnswer yes to change it."
+        if wish.setting.starts_with("agents.") { return kind_question(before, after, vitals.config.kind_settings(wish.setting))? }
+        let row = part(wish.setting, vitals.config.value_of(before, wish.setting), vitals.config.value_of(after, wish.setting))?
+        return "Change this setting?\n\n$row\n\nAnswer yes to change it."
     }
     let (old, now, verb) = if wish.save is .Some(ask) {
         let old = Schedule.find(ask.id)
@@ -151,10 +144,30 @@ priv fn question_for(wish: Wish) -> str needs { Schedule, vitals.core.Hub, std.s
     let parts: Vec<str> = [
         part("Name", was.name, now.name)?, part("When", was.when, now.when)?, part("Where", place_text(was), place_text(now))?
         part("Model", "${was.model} ${was.effort}".trim(), "${now.model} ${now.effort}".trim())?
-        part("Switched", if was.enabled { "on" } else { "off" }, if now.enabled { "on" } else { "off" })?
-        part("Command that decides whether it starts", was.only_if, now.only_if)?, part("Prompt", was.prompt, now.prompt)?
+        if was.enabled && now.enabled { "" } else { part("Switched", if was.enabled { "on" } else { "off" }, if now.enabled { "on" } else { "off" })? }
+        part("Command before each run", was.only_if, now.only_if)?, part("Prompt", was.prompt, now.prompt)?
     ]
-    "$verb this automation?\n\n${std.text.join(parts.filter { p => !p.is_empty() }, "\n\n")}\n\nAnswer yes to ${std.text.ascii_lower_str(verb)} it."
+    "$verb this automation?\n\n${std.text.join(parts.filter { p => !p.is_empty() }, "\n")}\n\nAnswer yes to ${std.text.ascii_lower_str(verb)} it."
+}
+
+/// `names` are the settings that make up the kind. A new one shows what it is to be, and one that goes what it was.
+priv fn kind_question(before: vitals.config.Settings, after: vitals.config.Settings, names: Vec<str>) -> str fails { No } {
+    // Without the first part, `about`, there is no such kind.
+    let (is_new, is_gone) = (vitals.config.value_of(before, names[0]).is_empty(), vitals.config.value_of(after, names[0]).is_empty())
+    let rows: Vec<str> = []
+    for name in names {
+        let (was, now) = (vitals.config.value_of(before, name), vitals.config.value_of(after, name))
+        if was == now { continue }
+        if is_new { was = now.clone() }
+        if is_gone { now = was.clone() }
+        if was == now && now == "false" { continue }
+        rows.push(part(name.split(".")[2], was, now)?)
+    }
+    let rows = rows.filter { r => !r.is_empty() }
+    let kind = names[0].split(".")[1]
+    if rows.is_empty() { fail No { status: 422, message: "The kind $kind is like that already" } }
+    let verb = if is_new { "Make" } else if is_gone { "Switch off" } else { "Change" }
+    "$verb the kind of agent $kind?\n\n${std.text.join(rows, "\n")}\n\nAnswer yes to ${std.text.ascii_lower_str(verb)} it."
 }
 
 priv fn place_text(a: vitals.automations.Automation) -> str needs { vitals.core.Hub } {
@@ -165,17 +178,27 @@ priv fn place_text(a: vitals.automations.Automation) -> str needs { vitals.core.
 /// More than this nobody reads before they say yes.
 const MAX_SHOWN: u64 = 4000
 
+/// Old and new share a row up to this length.
+const ONE_ROW: u64 = 60
+
 /// One thing the person is asked about, with what it was before when that is something else. Empty when there is nothing.
 fn part(name: str, was: str, now: str) -> str fails { No } {
     if !is_plain(now) { fail No { status: 422, message: "$name must be plain text, without hidden or control characters" } }
     if now.len() > MAX_SHOWN { fail No { status: 422, message: "$name is too long for the person to check: $MAX_SHOWN characters at most" } }
-    if was != now { return "$name until now:\n${quoted(was)}\n$name from now on:\n${quoted(now)}" }
-    if now.is_empty() { "" } else { "$name:\n${quoted(now)}" }
+    if was == now { return if now.is_empty() { "" } else { row(name, now) } }
+    if is_one_row(was) && is_one_row(now) && was.len() + now.len() <= ONE_ROW { return "$name: ${or_nothing(was)} → ${or_nothing(now)}" }
+    "${row("$name until now", was)}\n${row("$name from now on", now)}"
 }
+
+priv fn row(name: str, text: str) -> str { if is_one_row(text) { "$name: ${or_nothing(text)}" } else { "$name:\n${quoted(text)}" } }
+
+/// A text without a line break cannot pass for another part of the question, and one without an arrow not for a change.
+priv fn is_one_row(text: str) -> bool { !text.contains("\n") && !text.contains("→") }
+
+priv fn or_nothing(text: str) -> str { if text.is_empty() { "(nothing)" } else { text.clone() } }
 
 /// Each line is marked, so a text cannot pass for another part of the question or for its end.
 priv fn quoted(text: str) -> str {
-    if text.is_empty() { return "> (nothing)" }
     let lines: u64 = 0
     for _ in text.lines() { lines += 1 }
     "${if lines > 12 { "> ($lines lines)\n" } else { "" }}> ${text.replace("\n", "\n> ")}"

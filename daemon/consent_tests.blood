@@ -3,11 +3,19 @@ namespace vitals.daemon
 /// What the person sees of one part, or why it is refused.
 priv fn seen(was: str, now: str) -> str { part("Prompt", was, now) catch { No { message, .. } => "refused: $message" } }
 
-test "a change shows the old text and the new one, and what is not there is left out" {
-    assert seen("a", "a") == "Prompt:\n> a"
+test "a short text has one row, and a change shows the old one and the new one" {
+    assert seen("a", "a") == "Prompt: a"
     assert seen("", "") == ""
-    assert seen("a", "b") == "Prompt until now:\n> a\nPrompt from now on:\n> b"
-    assert seen("a", "") == "Prompt until now:\n> a\nPrompt from now on:\n> (nothing)"
+    assert seen("a", "b") == "Prompt: a → b"
+    assert seen("a", "") == "Prompt: a → (nothing)"
+    let long = "x".repeat(60)
+    assert seen("a", long) == "Prompt until now: a\nPrompt from now on: $long"
+    assert seen("a", "b\nc") == "Prompt until now: a\nPrompt from now on:\n> b\n> c"
+}
+
+test "a text with an arrow cannot pass for a change" {
+    assert seen("a → b", "a → b") == "Prompt:\n> a → b"
+    assert seen("a", "b → a") == "Prompt until now: a\nPrompt from now on:\n> b → a"
 }
 
 test "a text cannot pass for the end of the question or hide in it" {

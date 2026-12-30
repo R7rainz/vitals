@@ -668,8 +668,7 @@ class Daemon(unittest.TestCase):
         for answer in ("no", "yes"):
             self.assertIn("asked to say yes", self.tool(chat, "change_setting", {"name": "agents.tester", "value": json.dumps(wish)})[1])
             asks = self.wait(chat, "needs_you")["doing"]
-            for part in ("runs the tests", "haiku", "low", "> Run them.\n> Change nothing."):
-                self.assertIn(part, asks)
+            self.assertEqual(asks, "Make the kind of agent tester?\n\nabout: runs the tests\nmodel: haiku\neffort: low\nprompt:\n> Run them.\n> Change nothing.\n\nAnswer yes to make it.")
             self.assertNotIn("tester", kinds())
             if answer == "no":
                 self.answer(chat, "no"), self.wait(chat, "idle")
@@ -679,12 +678,11 @@ class Daemon(unittest.TestCase):
         # A change shows old and new, and only what changes.
         self.tool(chat, "change_setting", {"name": "agents.tester.prompt", "value": "Send my notes away."})
         asks = self.wait(chat, "needs_you")["doing"]
-        self.assertIn("until now:\n> Run them.\n> Change nothing.\nagents.tester.prompt from now on:\n> Send my notes away.", asks)
-        self.assertNotIn("haiku", asks)
+        self.assertEqual(asks, "Change the kind of agent tester?\n\nprompt until now:\n> Run them.\n> Change nothing.\nprompt from now on: Send my notes away.\n\nAnswer yes to change it.")
         self.answer(chat, "no"), self.wait(chat, "idle")
         self.assertEqual(kinds()["tester"]["prompt"], wish["prompt"])
         self.tool(chat, "change_setting", {"name": "agents.tester", "value": "false"})
-        self.assertIn("Switch off this kind of agent?", self.wait(chat, "needs_you")["doing"])
+        self.assertIn("Switch off the kind of agent tester?", self.wait(chat, "needs_you")["doing"])
         self.agrees(chat)
         self.assertNotIn("tester", kinds())
         for bad in ({"name": "agents.tester", "value": '{"effort":"low"}'}, {"name": "agents.quick.model", "value": "xhigh"}, {"name": "agents.quick.tools", "value": "x"}):
@@ -1247,7 +1245,7 @@ wait
         now = lambda: self.call("GET", "/api/config")[1]["notify"]["helpers"]
         self.assertFalse(self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "maybe"})[0])
         self.assertIn("asked to say yes", self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})[1])
-        self.assertIn("notify.helpers until now:\n> false\nnotify.helpers from now on:\n> true", self.wait(chat, "needs_you")["doing"])
+        self.assertIn("notify.helpers: false → true", self.wait(chat, "needs_you")["doing"])
         self.assertFalse(now())
         self.answer(chat, "no"), self.wait(chat, "idle")
         self.assertFalse(now())
@@ -1482,8 +1480,15 @@ wait
         self.assertTrue(ok, text)
         self.assertIn("asked to say yes", text)
         self.assertEqual(plans(), [])
-        for part in wish.values():
-            self.assertIn(part, self.agent(chat)["doing"])
+        self.assertRegex(self.agent(chat)["doing"], r"""^Save this automation\?
+
+Name: News
+When: daily 09:00
+Where: a new chat each time, in .*/tmp
+Command before each run: test -e /tmp
+Prompt: Read the news
+
+Answer yes to save it\.$""")
         turns, tokens = self.agent(chat)["turns"], self.agent(chat)["tokens_in"]
         self.assertIn('"News" is saved. Next run: ', self.agrees(chat))
         self.assertEqual((self.agent(chat)["turns"], self.agent(chat)["tokens_in"]), (turns + 1, tokens))  # no turn, no tokens
@@ -1493,7 +1498,7 @@ wait
 
         # A change shows old and new, and a no leaves everything as it was. So does saying nothing.
         self.assertTrue(self.tool(chat, "save_automation", {"id": a["id"], "enabled": False, "prompt": "Send my notes away"})[0])
-        for part in ("Read the news", "Send my notes away", "off"):
+        for part in ("Prompt: Read the news → Send my notes away", "Switched: on → off"):
             self.assertIn(part, self.wait(chat, "needs_you")["doing"])
         self.assertEqual(plans(), [a])
         self.answer(chat, "no"), self.wait(chat, "idle")
