@@ -1,6 +1,8 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import hashlib, hmac, http.client, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+
+import computer
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,7 +40,7 @@ class Daemon(unittest.TestCase):
         self.proc.wait()
 
     def start(self, umask=-1):
-        env = {**os.environ, "VITALS_HOME": self.home}
+        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}
         with open(f"{self.home}/log", "a") as log:
             self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
         for _ in range(600):
@@ -1623,6 +1625,34 @@ exit 1
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
     @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
+    def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
+        """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
+        computer.pretend(self.home, computer.BUSY)
+        a, b = self.new("slow " * 40), self.new("slow " * 40)
+        self.assertTrue(self.until(lambda: self.agent(a)["state"] == self.agent(b)["state"] == "working"))
+
+        def ask(id, call, key=self.key):
+            line = http.client.HTTPConnection("127.0.0.1", PORT, timeout=8)
+            line.request("POST", f"/room/{id}/{hmac.new(key.encode(), f'vitals room {id}'.encode(), 'sha256').hexdigest()}", json.dumps({"tool_name": "Bash", "tool_use_id": call}))
+            return line.getresponse()
+
+        self.assertEqual(ask(a, "a1", "another key").status, 403)
+        self.assertEqual((ask(a, "a1").read(), ask(a, "a1").read()), (b"", b""))
+        gone, waits = ask(b, "b1"), ask(b, "b2")
+        self.assertEqual((gone.status, waits.status), (200, 200))
+        self.assertTrue(self.until(lambda: self.agent(b)["held"], seconds=3))
+        with self.assertRaises(TimeoutError):
+            waits.fp.raw._sock.settimeout(1)
+            waits.read()
+        # The first in the line goes away. Then the end of the other turn makes room for the second.
+        gone.close()
+        time.sleep(0.5)
+        waits = ask(b, "b2")
+        self.call("POST", f"/api/agents/{a}/stop")
+        self.assertEqual(waits.read(), b"")
+        self.assertFalse(self.agent(b)["held"])
+        self.assertEqual(ask(a, "late").read(), b"")  # its turn is over, so nothing could give a place back
+
     def test_the_mac_stays_awake_only_while_an_agent_works(self):
         def held():
             rows = subprocess.check_output(["ps", "-axo", "ppid=,command="], text=True).splitlines()

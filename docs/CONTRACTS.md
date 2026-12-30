@@ -19,6 +19,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
+| `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` as for `user` |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it. `detail`: what a yes would do, for Vitals itself |
@@ -266,6 +267,24 @@ with the other results. One that was cut off, asks the person or has a reminder 
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.
 
+## While the computer is busy
+
+So that many agents do not choke it. `vitals.calm = false` switches all of this off.
+
+- **Lower priority.** A runner, and all it starts, runs with `nice` 10. So the person's own programs and Vitals itself go first.
+- **Busy** is a load of more than 1.5 for each core over the last minute, less than 10% of the memory free, or a Mac that says it is
+  hot. Calm again is a load below 1, 15% free and no heat. Vitals looks every 5 seconds, and only while a turn runs.
+- **Commands** then take turns, oldest first: one for every 4 cores, and always one. The project's check is such a command too. One that
+  runs already is left alone.
+- **Turns** then wait as well, but 2 always go on. What the person sent goes before what agents sent.
+- Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
+  ended it. A command that Claude Code puts in the background gives its place back at once.
+
+A command asks with `POST /room/<agent>/<pass>` and `{"tool_use_id"}`, and **the end of the answer means that it may start**. While it has
+to wait, only the head of the answer comes. After any failure it starts too. `<pass>` is `room_pass` in `core/home.blood`: it lets one
+agent's commands stand in the line and nothing more, because Claude Code gets it in its arguments, where others can read it.
+Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`.
+
 ## HTTP API
 
 On `127.0.0.1` only. Every `/api` call needs `Authorization: Bearer <key>`.
@@ -308,12 +327,12 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | `{slots,model,effort,awake,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `GET /api/config` | | `{slots,model,effort,awake,calm,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
 
-`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts".
+`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts", `Agent.held` in "While the computer is busy".
 
 `Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be listed, or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
@@ -327,7 +346,7 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.hints`, `vitals.work`, `vitals.panes`,
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
   `rgb(r, g, b)`. Empty is the app's own colour.

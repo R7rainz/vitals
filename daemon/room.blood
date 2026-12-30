@@ -1,0 +1,117 @@
+/// Who may start now. While the computer is busy, turns and commands take turns here, oldest first. It only decides: how busy
+/// the computer is comes from `calm.blood`.
+namespace vitals.daemon
+
+/// Nobody waits longer, whatever the computer does. Below the 5 minutes after which some programs give up on a silent answer.
+const LONGEST_WAIT_MS: u64 = 240_000
+/// How many turns go on while the computer is busy.
+const TURNS_ON: u64 = 2
+/// While it is busy, one command for each of this many cores, and always one.
+const CORES_PER_COMMAND: u64 = 4
+
+/// One turn or one command. `call` is the number of the command's step, and empty for a turn. `conn` is the connection on
+/// which a command waits, and `news` how much had happened when it last asked.
+struct Place { agent: str, call: str = "", first: bool = false, conn: u64 = 0, since: u64 = 0, news: u64 = 0 }
+
+priv fn Place.is(p: Place, other: Place) -> bool { p.agent == other.agent && p.call == other.call }
+
+struct Line { going: Vec<Place> = [], waiting: Vec<Place> = [] }
+
+/// Whether `p` may start. Otherwise it stands in the line from now on. `most` is how many may go on at once, or `.None`
+/// while the computer is calm.
+fn Line.ask(mut l: Line, p: Place, most: Option<u64>, now: u64) -> bool {
+    if l.going.any({ x => x.is(p) }) { return true }
+    let (at, since) = if l.waiting.find_index({ x => x.is(p) }) is .Some(i) { (i, l.waiting[i].since) } else {
+        // What the person waits for goes before the rest, and behind what they asked for earlier.
+        (if p.first { l.waiting.find_index({ x => !x.first }) ?? l.waiting.len() } else { l.waiting.len() }, now)
+    }
+    l.waiting = l.waiting.filter { x => !x.is(p) }
+    let room = if most is .Some(n) { at == 0 && l.going.len() < n } else { true }
+    let place = Place { since, ..p.clone() }
+    if room || since + LONGEST_WAIT_MS <= now {
+        l.going.push(place)
+        return true
+    }
+    let _ = try l.waiting.insert(at, place)
+    false
+}
+
+/// Forgets the turn or the commands of `agent`, or only the command `call`.
+fn Line.leave(mut l: Line, agent: str, call: str) {
+    l.going = l.going.filter { x => x.agent != agent || (!call.is_empty() && x.call != call) }
+    l.waiting = l.waiting.filter { x => x.agent != agent || (!call.is_empty() && x.call != call) }
+}
+
+pub shareable service Room {
+    /// Whether the turn of `agent` may start. `first` for what the person waits for. Until `true`, ask again every second.
+    fn turn_may_start(agent: str, first: bool, now: u64) -> bool;
+    fn turn_ended(agent: str);
+    /// Whether a command may start. Until `true` it waits on the connection `conn`, and is asked for again after news.
+    fn command_may_start(agent: str, call: str, conn: u64, now: u64) -> bool;
+    /// Whether anything has changed for the command that waits on `conn`. Asked very often.
+    fn has_news(conn: u64) -> bool;
+    /// The agent and the number of the command that waits on `conn`.
+    fn command_on(conn: u64) -> Option<(str, str)>;
+    /// The one that waited on `conn` is gone.
+    fn gave_up(conn: u64);
+    /// Ends one command, or all of the agent when `call` is empty.
+    fn command_ended(agent: str, call: str);
+    /// Whether a command of the agent goes on.
+    fn has_command(agent: str) -> bool;
+    /// `true` for the one who has to look at the computer now, and say what it saw with `seen`.
+    fn look_is_due(now: u64) -> bool;
+    fn seen(s: Strain);
+}
+
+priv struct RoomState { turns: Line, commands: Line, busy: bool, cores: u64, looked: u64, news: u64 }
+
+/// `server` is woken when a command may have to wait no longer.
+pub layer Room.Live(server: http.ServerHandle): Room {
+    let state: std.sync.Shared<std.sync.Mutex<RoomState>> = empty_room()
+
+    fn turn_may_start(agent: str, first: bool, now: u64) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let most = if s.busy { Option<u64>.Some(TURNS_ON) } else { Option<u64>.None }
+            s.turns.ask(Place { agent: agent.clone(), first }, most, now)
+        })
+    }
+    fn turn_ended(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.turns.leave(agent, "") }) }
+    fn command_may_start(agent: str, call: str, conn: u64, now: u64) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let most = if s.busy { Option<u64>.Some(std.num.max<u64>(s.cores / CORES_PER_COMMAND, 1)) } else { Option<u64>.None }
+            s.commands.ask(Place { agent: agent.clone(), call: call.clone(), conn, news: s.news }, most, now)
+        })
+    }
+    fn has_news(conn: u64) -> bool { std.sync.Shared.with_mutex(state, { s => !s.commands.waiting.any({ x => x.conn == conn && x.news == s.news }) }) }
+    fn command_on(conn: u64) -> Option<(str, str)> {
+        std.sync.Shared.with_mutex(state, { s => if s.commands.waiting.find({ x => x.conn == conn }) is .Some(x) { Option<(str, str)>.Some((x.agent.clone(), x.call.clone())) } else { Option<(str, str)>.None } })
+    }
+    fn gave_up(conn: u64) { std.sync.Shared.with_mutex(state, { mut s => s.commands.waiting = s.commands.waiting.filter { x => x.conn != conn } }) }
+    fn command_ended(agent: str, call: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.commands.leave(agent, call)
+            s.news += 1
+        })
+        server.wake()
+    }
+    fn has_command(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.commands.going.any({ x => x.agent == agent }) }) }
+    fn look_is_due(now: u64) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if s.looked + LOOK_MS > now { return false }
+            s.looked = now
+            true
+        })
+    }
+    fn seen(s: Strain) {
+        std.sync.Shared.with_mutex(state, { mut r =>
+            r.busy = is_busy(r.busy, s)
+            r.cores = s.cores
+            r.news += 1
+        })
+        server.wake()
+    }
+}
+
+priv fn empty_room() -> std.sync.Shared<std.sync.Mutex<RoomState>> {
+    std.sync.Shared.new_mutex(RoomState { turns: Line {}, commands: Line {}, busy: false, cores: 0, looked: 0, news: 0 })
+}

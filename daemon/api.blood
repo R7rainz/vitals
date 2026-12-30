@@ -43,6 +43,7 @@ const R_LOGIN_END: u32 = 39
 const R_LOGIN_CODE: u32 = 40
 const R_LOGIN_NEW: u32 = 42
 const R_CLOSE: u32 = 43
+const R_ROOM: u32 = 44
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -88,6 +89,7 @@ struct NewLine {
 fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Get, "/", R_PAGE)?
     b.add(.Get, "/hello/{nonce}", R_HELLO)?
+    b.add(.Post, "/room/{id}/{pass}", R_ROOM)?
     b.add(.Get, "/api/state", R_STATE)?
     b.add(.Get, "/api/stream", R_STREAM)?
     b.add(.Get, "/api/search", R_SEARCH)?
@@ -131,7 +133,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 
 /// `user` is the person's own folder.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchange
-    needs { Logins, Monitor, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Logins, Monitor, Room, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
 
@@ -142,8 +144,13 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchang
             if !http.SseHub.subscribe(meta.conn_id, "all") { return .Reply(problem(503, "Too many open pages")) }
             return .Sse { head: http.ResponseHead.sse() }
         }
+        if meta.route_id == R_ROOM { return room_for(meta, req, key) }
         .Reply(answer(meta, req, slots, user))
     }
+
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut _out: std.bytes.Bytes) -> http.PullStep { if still_waits(meta.conn_id.raw()) { .Wait } else { .Done } }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { if meta.route_id == R_ROOM { Room.gave_up(meta.conn_id.raw()) } }
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str) -> http.Response

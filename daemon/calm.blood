@@ -1,0 +1,108 @@
+/// Keeps many agents from choking the computer: when it counts as busy, and how a turn and a command wait for their place in
+/// `room.blood`. The look is nearly free and happens only while a turn runs. The numbers for the screen are in `machine.blood`.
+namespace vitals.daemon
+
+/// What decides whether the computer is busy. `load` is how many programs want to run for each core, over the last minute, and
+/// `free` the share of the memory that is free. What the system does not tell stays harmless.
+@derive(Copy, std.Show)
+struct Strain { cores: u64 = 0, load: f64 = 0.0, free: f64 = 1.0, hot: bool = false }
+
+/// Busy from the first number on, and calm again only at the second, so that it does not change back and forth.
+const LOADS: (f64, f64) = (1.5, 1.0)
+const FREE: (f64, f64) = (0.1, 0.15)
+
+// shortcut: the load is an average over a minute, so many commands that begin in the same moment all start. Count them as
+// they start when that turns out to hurt.
+fn is_busy(was: bool, s: Strain) -> bool {
+    s.hot || s.load > (if was { LOADS.1 } else { LOADS.0 }) || s.free < (if was { FREE.1 } else { FREE.0 })
+}
+
+/// How the lower priority is given, the same on a Mac and on Linux. Everything a runner starts inherits it.
+fn gentle(cmd: std.sys.Command, home: str) -> std.sys.Command needs { std.sys.Fs } {
+    if !vitals.config.load(home).calm { return cmd.clone() }
+    let out = std.sys.command("nice")
+    out.args = ["-n", "10", cmd.program.clone()]
+    out.args.append_move(cmd.args.clone())
+    out
+}
+
+/// For everybody who watches a turn or waits for one. Whoever comes first after `LOOK_MS` looks for all.
+fn look_if_due() needs { Room, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !Room.look_is_due(vitals.core.now_ms()) { return }
+    if !vitals.config.load(vitals.core.Hub.home()).calm { return Room.seen(Strain {}) }
+    if std.os.linux() { return Room.seen(linux_strain(said_by(["/bin/sh", "-c", "getconf _NPROCESSORS_ONLN; cat /proc/loadavg /proc/meminfo"]))) }
+    let heat = heat_in(said_by(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"]))
+    // Some languages write numbers with a comma.
+    Room.seen(mac_strain(said_by(["env", "LC_ALL=C", "sysctl", "-n", "hw.logicalcpu", "kern.memorystatus_level", "vm.loadavg"]), heat))
+}
+
+/// Three lines: the cores, the free memory in percent, and `{ 1.20 1.31 1.40 }`.
+fn mac_strain(text: str, heat: Option<str>) -> Strain {
+    let l = [x.trim().clone() for x in text.lines()]
+    let hot = heat is .Some(h) && (h == "hot" || h == "critical")
+    if l.len() != 3 { return Strain { hot } }
+    strain_of(l[0], std.text.split_whitespace(l[2]).get_cloned(1) ?? "", (std.num.parse_f64(l[1]) ?? 100.0) / 100.0, hot)
+}
+
+/// The cores, then what the two files in /proc hold.
+fn linux_strain(text: str) -> Strain {
+    let l = text.split("\n")
+    let (total, free) = (kilobytes(text, "MemTotal:"), kilobytes(text, "MemAvailable:"))
+    strain_of(l.get_cloned(0) ?? "", (l.get_cloned(1) ?? "").split(" ").get_cloned(0) ?? "", if total == 0 { 1.0 } else { free.to_f64() / total.to_f64() }, false)
+}
+
+priv fn strain_of(cores: str, load: str, free: f64, hot: bool) -> Strain {
+    let n = std.num.parse_u64(cores.trim()) ?? 0
+    Strain { cores: n, load: if n == 0 { 0.0 } else { (std.num.parse_f64(load) ?? 0.0) / n.to_f64() }, free, hot }
+}
+
+/// Waits until the turn may start, or Vitals closes. `true` when it was stopped meanwhile.
+fn wait_for_turn(job: Job) -> bool
+    needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+{
+    loop {
+        look_if_due()
+        if Room.turn_may_start(job.agent, job.from == "you", vitals.core.now_ms()) { return false }
+        say_held(job.agent, true)
+        for _ in 0..5 {
+            std.sys.Clock.sleep(std.time.nanos(POLL_NS))
+            if vitals.core.Hub.take_stop(job.agent) { return true }
+            if Queue.is_closed() { return false }
+        }
+    }
+}
+
+/// What Claude Code sends before a command, and we ourselves. The rest of it is not needed.
+@derive(std.Json)
+struct NextCommand { tool_use_id: str }
+
+/// `POST /room/{agent}/{pass}`: a command asks whether it may start. The end of the answer means that it may, so while it has
+/// to wait only the head goes out. See docs/CONTRACTS.md.
+fn room_for(meta: http.RequestMeta, req: http.Request, key: str) -> http.Outcome
+    needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+{
+    let id = req.param(0) ?? ""
+    if !same(req.param(1) ?? "", vitals.core.room_pass(key, id)) { return .Reply(problem(403, "This pass is not for this agent")) }
+    let ask = req.json<NextCommand>() catch { http.Answered { .. } => return .Reply(problem(422, "The request is not in the expected form")) }
+    // Nothing would give the place back after the turn, and without a number nothing could find it.
+    if ask.tool_use_id.is_empty() || !Queue.is_busy(id) || may_go(id, ask.tool_use_id, meta.conn_id.raw()) { return .Reply(http.Response.text(200, "")) }
+    .Pull { head: http.ResponseHead.ok() }
+}
+
+/// Whether the answer on this connection may end now.
+fn still_waits(conn: u64) -> bool needs { Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    if !Room.has_news(conn) { return true }
+    let (id, call) = Room.command_on(conn) ?? return false
+    !may_go(id, call, conn)
+}
+
+priv fn may_go(id: str, call: str, conn: u64) -> bool needs { Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let go = Room.command_may_start(id, call, conn, vitals.core.now_ms())
+    // While another of its commands goes on, the agent works.
+    say_held(id, !go && !Room.has_command(id))
+    go
+}
+
+priv fn say_held(id: str, held: bool) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    if vitals.core.Hub.find(id) is .Some(a) && a.held != held { publish(vitals.core.Event { kind: "busy", agent: id.clone(), ok: !held }) }
+}
