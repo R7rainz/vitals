@@ -5,7 +5,8 @@ Working on a lane? Also read [docs/PLAN.md](docs/PLAN.md) and [docs/CONTRACTS.md
 
 ## Goal
 
-A person running many agents can always see what each one is doing and why, on little memory.
+Vitals is a harness people talk to, like Claude Code or jcode: chat with an agent, let it lead others, let prompts run by
+themselves, on little memory. Show the agent's own words and its real commands, diffs and output. Never retell them.
 When a choice is unclear, pick what serves that.
 
 ## Loop
