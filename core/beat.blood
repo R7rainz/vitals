@@ -1,0 +1,40 @@
+/// The newest steps of an agent in a few letters, so a list of agents can draw how each one works without reading a history.
+namespace vitals.core
+
+/// Steps that are kept.
+const MOST_BEATS: u64 = 60
+/// A step up to this many milliseconds has the height at the same place, a longer one the highest.
+const TOOK: [u64; 7] = [100, 300, 1000, 3000, 10_000, 30_000, 100_000]
+
+/// How high a step stands that took so long, from 0 to 7.
+pub fn height_of(ms: u64) -> u64 {
+    for i in 0..TOOK.len() { if ms <= TOOK[i] { return i } }
+    TOOK.len()
+}
+
+/// What a tool does, by its name: `r` reads, `e` changes files, `x` runs a command, `s` looks something up, `h` is about other
+/// agents, automations and all that nobody here knows.
+pub fn kind_of_tool(name: str) -> str {
+    match std.text.ascii_lower_str(name) {
+        "read" | "read_file" | "ls" | "notebookread" => "r"
+        "edit" | "multiedit" | "write" | "notebookedit" | "edit_file" | "write_file" => "e"
+        "bash" | "bashoutput" | "killshell" | "run_command" => "x"
+        "grep" | "glob" | "websearch" | "webfetch" | "toolsearch" | "search_files" | "open_page" | "fetch_page" | "find_links" | "screenshot" | "extract" => "s"
+        _ => "h"
+    }
+}
+
+/// Adds a step that starts: its letter, and a dot while it runs.
+fn Agent.beat(mut a: Agent, tool: str, ts: u64) {
+    a.beats = "${a.beats}${kind_of_tool(tool.replace("mcp__vitals__", ""))}."
+    if a.beats.len() > 2 * MOST_BEATS { a.beats = a.beats[a.beats.len() - 2 * MOST_BEATS..].clone() }
+    a.beat_from = ts
+}
+
+/// The oldest step that runs has ended. Its letter is `f` when it failed.
+/// shortcut: steps that run side by side are timed from the newest start, keep one start for each when that looks wrong.
+fn Agent.beat_ends(mut a: Agent, ok: bool, ts: u64) {
+    let at = a.beats.find(".") ?? return
+    let kind = if ok { a.beats[at - 1..at].clone() } else { "f" }
+    a.beats = "${a.beats[0..at - 1]}$kind${height_of(std.u64.saturating_sub(ts, a.beat_from))}${a.beats[at + 1..]}"
+}

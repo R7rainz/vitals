@@ -12,8 +12,13 @@ const MAX_REMINDERS: u64 = 5
 const CONDITION_SECONDS: u64 = 60
 const TRY_AGAIN_MS: u64 = 60_000
 
-pub fn schedule_loop() needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+/// `user` is the person's own folder.
+pub fn schedule_loop(user: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    // After a restart the person knows already.
+    let standing = Standing { told: vitals.core.Hub.all().any({ a => a.paused }) }
+    look_at_paused(user, mut standing)
     while Schedule.sleep() {
+        look_at_paused(user, mut standing)
         for due in Schedule.take_due(vitals.core.now_ms()) {
             if due.automation.is_reminder() { remind(due.automation) } else { start_run(due.automation, due.by_hand) }
         }
@@ -300,7 +305,7 @@ fn changes_of(old: vitals.automations.Automation, now: vitals.automations.Automa
 pub fn files_text(a: vitals.automations.Automation) -> str { if a.own_copy { "in a copy of its own" } else { "on the files themselves" } }
 
 /// Every line of a text on one, and how long it is when the end is missing.
-priv fn on_one_line(text: str) -> str {
+fn on_one_line(text: str) -> str {
     let all = text.trim().replace("\n", " ⏎ ")
     let shown = vitals.core.headline(all)
     if shown.len() < all.len() { "$shown (${text.len()} letters)" } else { shown }

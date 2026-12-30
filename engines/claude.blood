@@ -186,8 +186,14 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     }
     if read.ending is .Some(_) { return }
     let bad = if v.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
-    read.ending = .Some(if bad { classify(text_at(v, "result")) } else { Ending.Done })
+    let why = text_at(v, "result")
+    // Some failures come without a result, only as a list.
+    if why.is_empty() && v.get_view("errors") is .Some(all) && all.at_view(0) is .Some(e) { why = e.as_str() ?? "" }
+    read.ending = .Some(if bad { classify(why) } else { Ending.Done })
 }
+
+/// How Claude Code says that the conversation is not in its folder.
+const NO_CONVERSATION: str = "No conversation found"
 
 /// Decides from an error sentence whether another account could help.
 pub fn classify(message: str) -> Ending {

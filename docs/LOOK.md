@@ -5,44 +5,71 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
 ## Rules
 
-1. **The whole width.** Text starts at column 10 and ends 2 before the edge, however wide the window is. Nothing is centred.
-   Under 72 columns, and with chats side by side, the time column goes away.
-2. **Three places in a row.** Left: the time, or the sign of a state. Middle: words. Right edge: numbers (how long, how many).
-3. **What the agent says is the brightest text.** What it did is one row, closed. Nobody has to read a command to follow a chat.
-4. **No borders, no boxes, no yellow.** Ground is black. Only the person's own message, code, changed lines and every second row
-   of a table have a ground of their own.
-5. **Colour means a kind, never decoration.** Blue: looked at. Green: changed, alive, good. Violet: ran. Cyan: other agents, code in
-   a text. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
-6. **Plain verbs in the past**: looked at, changed, ran, searched, asked. What a command is for (`description`) comes before the
-   command itself, which shows when the row is opened.
+1. **Speed first.** Everything is text cells, worked out from what is in memory. No timer of its own, no animation, no reading of a
+   history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in.
+2. **The whole width.** Text starts at column 10 and ends 2 before the edge. Under 72 columns, and with chats side by side, the
+   time column goes away.
+3. **Three places in a row.** Left: the time, or the sign of a state. Middle: words. Right edge: numbers.
+4. **What the agent says is the brightest text.** What it did is one row, closed. Nobody has to read a command to follow a chat.
+5. **No borders, no boxes, no yellow.** The ground is black. A ground of its own means something: a band across the window is one row
+   high, blue for the person's words, pink for what waits for them, dark for where they write. Code, changed lines and table rows end
+   where they belong to.
+6. **Colour means a kind, never decoration.** Blue: looked at. Green: changed, alive, proved. Violet: ran, and the model. Cyan: other
+   agents, code in a text. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
+7. **Tags.** One word in capitals on a dim ground of its colour, seven letters wide, says what a step was: `READ`, `CHANGED`, `RAN`,
+   `RUNS`, `FOUND`, `THOUGHT`, `FAILED`. A tag on the full colour is a result: `PROVED` green, `FAILED` red, `ASKS YOU` pink.
+8. **Numbers** stand under a tiny label: the label soft and in capitals, the number bright and bold, its unit soft.
+9. **Plain words.** What a command is for comes before the command.
 
-## Rows of a chat
+## A chat
 
 ```
- ▁▂▇▁    Name of the chat                                                         3 working    1 asks you    5 agents
+  Name of the chat        ▁▁▁▂▃▂▇▂▂▅▂▃▂▂▇▂▂▂▃▂▅▂▂▇▂▃▅█       5H LIMIT   WEEK   TODAY    TOKENS   MAC
+                                                             64%        45%    4.20 $   38.6k    62%
 
- 12:03   What the person said, on blue, as wide as the window
+ 12:03   What the person said, on a blue band
 
- 12:03   ▂▃▂▄▂▇▅▂█   looked at 2 files   changed 1   ran 4 commands                                              38s
+ 12:03   ▂▃▂▄▂▇▅▂█   2 read   1 changed   4 ran                                                    38s
 
          What the agent says.
 
-         price.py  +1 −1                                                                                38.6k tokens
+          PROVED   npm test    price.py  +1 −1                              u undo    R second opinion
 
- ›       Say what to do next, or / for commands
+ ›       What next?                                                                   (on a dark band)
 
-         opus 5.6  xhigh    shop main      vitals 6 MB 0%    agents 640 MB 12%    mac 62% cpu 47% mem    5h ━━━━━━──── 64%
+          opus 5.6   xhigh   shop  main                     / commands    Ctrl+F chats    Ctrl+O work
 ```
 
-- **The pulse** is one bar for each step of a turn. Its colour is the kind of step, its height how long it took: up to 0.1 s,
-  0.3 s, 1 s, 3 s, 10 s, 30 s, 100 s and longer. A failed step is red. With more steps than fit into 40 bars, neighbours share
-  one: the longest gives the height, a failure gives the colour. It is made from the events, so it costs nothing to keep.
-- **While a turn runs** the last bar is live, and beside the pulse stands what happens now, in bright text. The bar changes only
-  when an event comes or with the clock of the open screen, never on a timer of its own.
-- **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: verb, what for, time. Then what it printed or changed.
-- **A helper** has one row in the chat of its lead: sign, name, its own pulse, what it does now, how long. Enter opens its chat.
-- **The end of a turn** has the changed files with their counts, the proof if there is one, and the tokens.
-- **Hints** show in an empty chat and while something waits for a key, and nowhere else.
+- **The monitor** is the first two rows: the name, the pulse of the whole chat two rows high, and the numbers. In a window under 30
+  rows it is one row, without the pulse and the labels.
+- **The pulse** is one bar for each step, the newest at the right, on a flat line. Its colour is the kind of step, its height how
+  long it took (`vitals.core.height_of`). A failed step is red. `Agent.beats` has the newest 60 of every agent.
+- **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
+- **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
+- **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
+- **A helper** has one row in the chat of its lead: sign, name, pulse, what it does now, how long. Enter opens its chat.
+
+## Your agents
+
+The first screen when there are chats, and Ctrl+A or `/agents` from everywhere. It is where the person runs the work from.
+
+```
+  Your agents                                                5H LIMIT   WEEK   TODAY    TOKENS   MAC
+  4 work   1 asks you   2 done                               64%        45%    4.20 $   38.6k    62%
+
+ ?  Page and styles                                ▇▂▅▂▃▂▂▅▂▃▂▂▇▇    shop                    ASKS YOU     (on a pink band)
+    Which colour for the button, green or blue?                                         Enter answers
+
+ ●  Card payment                       ▂▃▅▂▇▅▇▂▅▅▂▂▇▅▇▃█▇▅▂▂▅▃▇▅▂    shop                      4m 12s
+    Runs the card tests
+```
+
+- Two rows for each: sign, name, pulse, folder, how long, and what it does now. Helpers stand under their lead, two columns in.
+- **Order:** who asks, who failed, who works, who waits, then the rest by time. Whoever needs the person is always on top.
+- **Work without opening a chat:** type to answer the lit one, Enter sends. With nothing lit, Enter starts a new chat. `@name` writes
+  to another one, Esc and then the usual keys stop, undo, review and delete.
+- More than fit: one row each, first for those that are done.
+- It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
 
 ## Widgets
 
@@ -50,16 +77,16 @@ What stands on the first and the last row is made of widgets. The person chooses
 a live preview, Enter switches one on or off, Shift+Up and Shift+Down move it), by asking an agent, or in `vitals.lua`:
 
 ```lua
-vitals.widgets.top = { "working", "asks", "agents" }
-vitals.widgets.bottom = { "model", "effort", "place", "limits", "spend", "computer" }
+vitals.widgets.top = { "limits", "spend", "tokens", "computer" }
+vitals.widgets.bottom = { "model", "effort", "place" }
 ```
 
 | Name | Shows |
 |---|---|
 | `model`, `effort`, `place` | what works here, and in which folder and branch |
 | `working`, `asks`, `agents` | how many agents are in which state |
-| `limits` | how much of each window of the account is used, and when it is free again from 80% on: `5h ━━━━━━━━━─ 91% until 15:30` |
-| `spend` | today's cost over all agents. With a subscription nothing is charged for it, so it says `worth $4.20 today`, and `$4.20 today` with an API key |
+| `limits` | how much of each window of the account is used, and when it is free again from 80% on: `5H LIMIT` over `91%`, and `until 15:30` in place of the label |
+| `spend` | today's cost over all agents. With a subscription nothing is charged for it, so the label is `TODAY, WORTH`, and `TODAY` with an API key |
 | `tokens` | what this chat has used |
 | `computer`, `vitals`, `load` | the whole computer, Vitals itself, and the agents with all they started |
 | `next` | the next automation or reminder: `tests in 12m` |

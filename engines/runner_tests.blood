@@ -8,31 +8,38 @@ priv fn a_turn() -> Turn {
 }
 
 test "steps an engine reports are noted, and still reach the daemon's side" {
-    let done = std.sync.Shared.new_mutex<Vec<str>>([])
+    let done = std.sync.Shared.new_mutex<Heard>(Heard {})
     provide { std.sys.Stdio.Null, Overhear(done) } {
         emit(vitals.core.Event.of("status", "Starting"))
+        emit(vitals.core.Event { kind: "session", detail: "s9" })
         emit(vitals.core.Event { kind: "tool", tool: "read", text: "Reading notes.txt", detail: "{}" })
         emit(vitals.core.Event { kind: "result", tool: "read", ok: false, detail: "no such file" })
     }
     let notes = std.sync.Shared.with_mutex(done, { d => d.clone() })
     std.sync.Shared.release_mutex(move done)
-    assert notes == ["Step: Reading notes.txt {}", "It failed: no such file"]
+    assert notes.session == "s9" && notes.steps == ["Step: Reading notes.txt {}", "It failed: no such file"]
 }
 
 test "an account is told what another one did, whether or not it knows the conversation" {
-    let steps: Vec<str> = ["Step: Reading notes.txt"]
-    let stranger = with_progress(a_turn(), "third", steps)
-    assert prompt_for(stranger, "third").contains("Person: hello")
-    assert prompt_for(stranger, "third").contains("Reading notes.txt")
-    let returning = with_progress(a_turn(), "second", steps)
-    assert prompt_for(returning, "second").contains("Reading notes.txt")
-    assert prompt_for(returning, "second").contains("Tidy the notes")
+    provide { std.sys.Host } {
+        let steps: Vec<str> = ["Step: Reading notes.txt"]
+        let stranger = told_about(a_turn(), "third", steps, 0)
+        assert prompt_for(stranger, "third").contains("Person: hello") && prompt_for(stranger, "third").contains("Reading notes.txt")
+        let returning = told_about(a_turn(), "second", steps, 0)
+        assert prompt_for(returning, "second").contains("Reading notes.txt") && prompt_for(returning, "second").contains("Tidy the notes")
+        // It took the conversation over, which has it all.
+        assert prompt_for(told_about(a_turn(), "second", steps, 1), "second") == CARRY_ON
+        // Only a summary has to say it all again.
+        assert prompt_for(told_about(a_turn(), "third", steps, 1), "third").contains("Reading notes.txt")
+    }
 }
 
 test "nothing changes when no work was done, and very long work is cut to the newest" {
-    assert with_progress(a_turn(), "second", []).prompt == "Tidy the notes"
-    let many = with_progress(a_turn(), "third", ["Step: number $n" for n in 0..400]).handoff
-    assert !many.contains("number 99\n")
-    assert many.contains("number 100\n")
-    assert many.contains("number 399")
+    provide { std.sys.Host } {
+        assert told_about(a_turn(), "second", [], 0).prompt == "Tidy the notes"
+        let many = told_about(a_turn(), "third", ["Step: number $n" for n in 0..400], 0).handoff
+        assert !many.contains("number 99\n")
+        assert many.contains("number 100\n")
+        assert many.contains("number 399")
+    }
 }

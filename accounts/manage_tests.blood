@@ -117,3 +117,50 @@ test "only https, or this machine, may receive a key" {
         "file:///etc/passwd", "ftp://example.com", "example.com", "https://example.com/?x=", "https://example.com/#x",
     ] { assert base(bad, "") is .None }
 }
+
+/// A clock in UTC.
+priv layer Noon: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 43_200_000_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+priv fn fell(home: str, id: str, detail: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    note(home, vitals.core.Event { kind: "account", account: id.clone(), detail: detail.clone() }, 43_200)?
+}
+
+test "what an agent waits for, and what is said when it goes on" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        put(home, NewAccount { id: "main", kind: "claude" })?
+        put(home, NewAccount { id: "work", kind: "claude", config_dir: "/tmp/second" })?
+        remove(home, "claude")?
+        let now: u64 = 43_200
+        fell(home, "main", r#"{"reason":"limit","until":50000}"#)?
+        fell(home, "work", r#"{"reason":"login"}"#)?
+        assert wait_for(home, now, "")? is .Until { who: "main", at: 50000 }
+        assert free_for(home, now, "", "main") is .None && free_for(home, 50000, "", "work") is .Some(a) && a.id == "main"
+        fell(home, "work", r#"{"reason":"error"}"#)?
+        // It may answer again in a minute, but that is no reason to try all night.
+        assert wait_for(home, now, "")? is .Until { who: "main", at: 50000 }
+        assert free_for(home, now + 60, "", "main") is .None && free_for(home, now + 60 + 900, "", "main") is .Some(a) && a.id == "work"
+        fell(home, "main", r#"{"reason":"error"}"#)?
+        assert wait_for(home, now, "")? is .Broken(why) && why.starts_with("main and work are not answering")
+        fell(home, "main", r#"{"reason":"login"}"#)?
+        assert wait_for(home, now, "")? is .Person(how) && how.contains("vitals login main")
+        put(home, NewAccount { id: "work", kind: "claude", config_dir: "/tmp/second" })?
+        let work = (load(home)?).find({ a => a.id == "work" }) ?? Account { id: "", kind: "" }
+        provide { Noon } {
+            assert goes_on_text(home, "main", work, "", now * 1000) == "Goes on with work, because main needs a new login"
+            assert goes_on_text(home, "work", work, "", now * 1000) == "Goes on with work" && goes_on_text(home, "gone", work, "", now * 1000) == "Goes on with work"
+            fell(home, "main", r#"{"reason":"limit","until":50000}"#)?
+            assert goes_on_text(home, "main", work, "", now * 1000) == "Goes on with work, because main is used up until 13:53"
+        }
+        put(home, NewAccount { id: "main", kind: "claude", enabled: false })?
+        put(home, NewAccount { id: "work", kind: "claude", config_dir: "/tmp/second", enabled: false })?
+        assert wait_for(home, now, "")? is .Person(how) && how.starts_with("There is no account")
+    }
+}

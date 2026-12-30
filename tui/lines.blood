@@ -34,8 +34,10 @@ const DIFF: u64 = 12
 const PRINTED: u64 = 4
 const WRONG: u64 = 8
 
-/// Room for what a tool did. What it worked on, changed and printed stands behind it, in one column.
-const TOOL: u64 = 10
+/// Room for a tag and the gap after it. What a step worked on, changed and printed stands behind it, in one column.
+const TOOL: u64 = 11
+/// Letters in a tag.
+const WORD: u64 = 7
 /// Narrower text has no room for that column under the first line.
 const SLIM: u64 = 50
 
@@ -50,9 +52,13 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         .Fold => if !item.text.is_empty() { out.push(headline(item, "", width)) }
         .Step => step_lines(item, width, mut out)
         .Think => if item.open {
-            out.push(Line { pieces: [Piece { text: "thought", ink: .Soft }] })
-            out.append_move(formatted(item.text, width, 2))
-        } else { out.push(Line { pieces: [Piece { text: "${fill("thought", TOOL)}${first_words(item.text, width - TOOL)}", ink: .Soft }] }) }
+            out.push(Line { pieces: tagged("thought", .Tag { of: .Quiet }) })
+            out.append_move(formatted(item.text, width, if width < SLIM { 2 } else { TOOL }))
+        } else {
+            let pieces = tagged("thought", .Tag { of: .Quiet })
+            pieces.push(Piece { text: first_words(item.text, width - TOOL), ink: .Soft })
+            out.push(Line { pieces })
+        }
         .Asked | .Wrote => {
             // From another agent it looks different, and has its name on a line of its own.
             let named = !(item.why is "" | "you")
@@ -76,7 +82,21 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
             }
             out.append_move(move body)
         }
-        .Note | .Warning => {
+        .Note | .Warning => if item.name == "check" {
+            let good = item.kind is .Note
+            let pieces = tagged(if good { "proved" } else { "failed" }, if good { .Proved } else { .Wrong })
+            let sign = if item.output.is_empty() { "" } else if item.open { "  ▾" } else { "  ▸" }
+            pieces.push(Piece { text: unmarked(item.text.replace("Not proved: ", "").replace("Proved: ", "")) })
+            pieces.push(Piece { text: sign, ink: .Soft })
+            wrap(pieces, width, 0, TOOL, mut out)
+            if item.open { plain(item.output, .Text, width, if width < SLIM { 2 } else { TOOL }, mut out) }
+        } else if item.can_undo && !item.open {
+            // All files on one row, those that were only changed by name alone.
+            let pieces = tagged("changed", .Tag { of: .Changed })
+            let names = std.text.join([l.replace("changed  ", "").replace("new      ", "new ").replace("deleted  ", "deleted ") for l in item.output.lines()], "   ")
+            pieces.push(Piece { text: ui.tokens.fit(if names.is_empty() { item.text.clone() } else { names }, std.u64.saturating_sub(width, TOOL), .Right) })
+            out.push(Line { pieces })
+        } else {
             // A small change is what people want to see. A long list folds.
             let small = item.can_undo && item.output.lines().len() <= DIFF
             let sign = if item.output.is_empty() || small { "" } else if item.open { "▾ " } else { "▸ " }
@@ -86,9 +106,14 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         .Ended | .Failed => {
             let bad = item.kind is .Failed
             let said: Vec<Piece> = []
-            if bad { said.push(Piece { text: "Failed: ${unmarked(item.text)}", ink: .Bad }) } else if !item.text.is_empty() { said.push(Piece { text: item.text.clone(), ink: .Soft }) }
-            if !item.why.is_empty() { said.push(Piece { text: if said.is_empty() { item.why.clone() } else { "   ${item.why}" }, ink: .Soft }) }
-            wrap(said, width, 0, 2, mut out)
+            if bad {
+                said = tagged("failed", .Wrong)
+                said.push(Piece { text: unmarked(item.text) })
+            } else if !item.text.is_empty() { said.push(Piece { text: item.text.clone(), ink: .Soft }) }
+            // Numbers stand at the right edge.
+            let used = join_text(said).str_width() + item.why.str_width() + 3
+            if !item.why.is_empty() { said.push(Piece { text: if used <= width { "${std.text.repeat(" ", width - used + 3)}${item.why}" } else { "   ${item.why}" }, ink: .Soft }) }
+            wrap(said, width, 0, if bad { TOOL } else { 2 }, mut out)
         }
     }
     out
@@ -96,12 +121,11 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
 
 /// What a tool does, by its name.
 fn ink_of_tool(name: str) -> Ink {
-    match std.text.ascii_lower_str(name) {
-        "read" | "read_file" | "ls" | "notebookread" => .Read
-        "edit" | "multiedit" | "write" | "notebookedit" | "edit_file" | "write_file" => .Change
-        "bash" | "bashoutput" | "killshell" | "run_command" => .Run
-        "grep" | "glob" | "websearch" | "webfetch" | "toolsearch" | "search_files" | "open_page" | "fetch_page" | "find_links" | "screenshot" | "extract" => .Search
-        // Helpers, automations, skills, and tools nobody here knows.
+    match vitals.core.kind_of_tool(name) {
+        "r" => .Read
+        "e" => .Change
+        "x" => .Run
+        "s" => .Search
         _ => .Team
     }
 }
@@ -114,14 +138,19 @@ fn verb_of(name: str, live: bool) -> str {
         "edit" | "multiedit" | "notebookedit" | "edit_file" => ("changes", "changed")
         "write" | "write_file" => ("writes", "wrote")
         "bash" | "run_command" => ("runs", "ran")
-        "grep" | "websearch" | "toolsearch" | "search_files" => ("searches", "searched")
+        "grep" | "websearch" | "toolsearch" | "search_files" => ("finds", "found")
         "webfetch" | "open_page" | "fetch_page" => ("opens", "opened")
         _ => return name.replace("_", " ")
     }
     if live { now.clone() } else { then.clone() }
 }
 
-/// `changed   README.md` with `+2 -1` and `right` at the edge. For a command, what it is for and then the command itself, which
+/// ` CHANGED ` and the gap after it.
+fn tagged(word: str, ink: Ink) -> Vec<Piece> { [Piece { text: " ${fill(std.text.ascii_upper_str(word), WORD)} ", ink }, Piece { text: std.text.repeat(" ", TOOL - WORD - 2) }] }
+
+priv fn hue_of(name: str) -> Hue { match ink_of_tool(name) { .Read | .Search => .Looked, .Change => .Changed, .Run => .Ran, _ => .Others } }
+
+/// ` CHANGED   README.md` with `+2 -1` and `right` at the edge. For a command, what it is for and then the command itself, which
 /// gives way first where that is too long.
 priv fn headline(item: Item, right: str, width: u64) -> Line {
     let live = item.kind is .Step && item.state is .Running
@@ -129,14 +158,17 @@ priv fn headline(item: Item, right: str, width: u64) -> Line {
     let tail: Vec<Piece> = []
     for part in std.text.split(item.count, " ") { if !part.is_empty() { tail.push(Piece { text: "${if tail.is_empty() { "  " } else { " " }}$part", ink: if part.starts_with("+") { .Live } else { .Bad } }) } }
     if !right.is_empty() { tail.push(Piece { text: "  $right", ink: if bad { .Bad } else { .Soft } }) }
-    let name = fill(ui.tokens.fit(verb_of(item.name, live), std.u64.saturating_sub(width, 2), .Right), TOOL)
-    if !name.ends_with(" ") && !item.text.is_empty() { name.push("  ") }
+    let verb = verb_of(item.name, live)
+    // The name of a tool nobody here knows does not fit into a tag.
+    let known = verb.len() <= WORD && verb != item.name.replace("_", " ")
+    let pieces = tagged(if bad { "failed" } else if known { verb } else { "used" }, .Tag { of: if bad { .Bad } else { hue_of(item.name) } })
+    let name = join_text(pieces)
+    let text = if known { item.text.clone() } else { "$verb  ${item.text}".trim() }
     let room = std.u64.saturating_sub(width, name.str_width())
     let taken = join_text(tail).str_width()
     if taken > room { tail.clear() } else { room -= taken }
-    let said = if item.about.is_empty() { item.text.clone() } else { "${item.about}   ${item.text}" }
+    let said = if item.about.is_empty() { text } else { "${item.about}   $text" }
     let whole = if said.str_width() > room { "$name$said" } else { "" }
-    let pieces: Vec<Piece> = [Piece { text: name, ink: if bad { .Bad } else { ink_of_tool(item.name) } }]
     if room > 2 && !said.is_empty() {
         let shown = ui.tokens.fit(said, room, .Right)
         let main = if item.about.is_empty() { shown.len() } else { std.num.min<u64>(shown.floor_char_boundary(std.num.min<u64>(item.about.len(), shown.len())), shown.len()) }
@@ -153,7 +185,7 @@ priv fn step_lines(item: Item, width: u64, mut out: Vec<Line>) {
     let bad = item.state is .Failed
     let under = if width < SLIM { 2 } else { TOOL }
     let took = if item.took >= 1000 { span(item.took) } else { "" }
-    out.push(headline(item, if bad { "failed $took" } else { took }.trim(), width))
+    out.push(headline(item, took, width))
     if item.open {
         for (label, value) in given(item.input) {
             out.push(Line { indent: under, pieces: [Piece { text: label.clone(), ink: .Soft }] })

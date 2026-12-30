@@ -772,6 +772,154 @@ echo "{\\"type\\":\\"result\\",\\"is_error\\":$bad,\\"result\\":\\"$text\\"}"
             self.assertEqual([e["text"] for e in self.events(id, "say")], ["It worked"])
             self.assertTrue(any(f"does not have {model}" in e["text"] for e in self.events(id, "note")))
 
+    def two_logins(self):
+        """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`
+        (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/usr/bin/env python3
+import json, os, sys, uuid
+d, args, prompt = os.environ["CLAUDE_CONFIG_DIR"], sys.argv[1:], sys.stdin.read()
+has = lambda name: open(f"{d}/{name}").read() if os.path.exists(f"{d}/{name}") else ""
+def out(**v): print(json.dumps(v), flush=True)
+def bad(**v): out(type="result", is_error=True, **v); sys.exit(1)
+old = args[args.index("--resume") + 1] if "--resume" in args else ""
+id, folder = old or str(uuid.uuid4()), f"{d}/projects/-tmp"
+os.makedirs(folder, exist_ok=True)
+with open(f"{d}/asked", "a") as f: f.write(json.dumps([old, prompt]) + "\\n")
+if old and not os.path.exists(f"{folder}/{id}.jsonl"): bad(errors=[f"No conversation found with session ID: {old}"])
+if old and has("stranger"): bad(result="API Error: 400 This conversation cannot be continued")
+with open(f"{folder}/{id}.jsonl", "a") as f: f.write(json.dumps(prompt) + "\\n")
+out(type="system", subtype="init", session_id=id, model="claude-opus-5-6")
+if has("out"): bad(result="Not logged in. Please run /login")
+if has("limit"):
+    when, until = has("limit").split()
+    if when == "middle": out(type="assistant", message={"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/tmp/plan.txt"}}]})
+    out(type="rate_limit_event", rate_limit_info={"status": "rejected", "resetsAt": int(until), "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 1, "resetsAt": int(until), "status": "rejected"}}})
+    bad(result="You've hit your limit")
+out(type="assistant", message={"content": [{"type": "text", "text": "Done by " + os.path.basename(d)}]})
+out(type="result", is_error=False, result="Done")
+""")
+        os.chmod(fake, 0o755)
+        for name in ("main", "work"):
+            os.makedirs(f"{self.home}/{name}")
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": name, "kind": "claude", "config_dir": f"{self.home}/{name}"} for name in ("main", "work")], f)
+        self.again(fake)
+        return fake
+
+    def again(self, fake):
+        self.proc.terminate(), self.proc.wait(20)
+        os.environ["VITALS_CLAUDE"] = fake
+        try:
+            self.start()
+        finally:
+            del os.environ["VITALS_CLAUDE"]
+
+    def put(self, name, text):
+        """Writes a file that the fake Claude Code reads, or takes it away."""
+        if text:
+            with open(f"{self.home}/{name}", "w") as f:
+                f.write(text)
+        elif os.path.exists(f"{self.home}/{name}"):
+            os.remove(f"{self.home}/{name}")
+
+    def asked(self, login):
+        path = f"{self.home}/{login}/asked"
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return [json.loads(line) for line in f]
+
+    def test_a_used_up_login_hands_its_conversation_to_the_next(self):
+        self.two_logins()
+        later = int(time.time()) + 90 * 86400
+        id = self.new("Plan the shop")
+        first = self.wait(id, "idle")
+        self.assertEqual(first["session_account"], "main")
+        self.put("main/limit", f"middle {later}")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Build it"})
+        self.assertTrue(self.until(lambda: self.agent(id)["state"] == "idle" and self.agent(id)["turns"] == 2))
+        a = self.agent(id)
+        self.assertEqual((a["session"], a["session_account"]), (first["session"], "work"))
+        session, prompt = self.asked("work")[0]
+        self.assertEqual(session, first["session"])
+        # The conversation has the request and the step. Only one short line is new.
+        self.assertNotIn("Build it", prompt)
+        self.assertNotIn("plan.txt", prompt)
+        self.assertEqual(self.asked("main")[1], [first["session"], "Build it"])
+        for login in ("main", "work"):
+            self.assertTrue(os.path.exists(f"{self.home}/{login}/projects/-tmp/{first['session']}.jsonl"))
+        lines = [e["text"] for e in self.events(id, "account")]
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r"^Goes on with work, because main is used up until \d+ ... \d\d:\d\d$")
+        # It stays there also when the first one is free again, because its conversation is cached there. A new chat does not.
+        self.put("main/limit", "")
+        self.call("POST", "/api/accounts", {"id": "main", "kind": "claude", "config_dir": f"{self.home}/main"})
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Now the cart"})
+        self.assertTrue(self.until(lambda: self.asked("work")[-1] == [first["session"], "Now the cart"]))
+        self.assertEqual(self.wait(self.new("Something else"), "idle")["session_account"], "main")
+
+    def test_a_login_that_cannot_take_the_conversation_gets_a_summary(self):
+        self.two_logins()
+        self.put("work/stranger", "yes")
+        id = self.new("Plan the shop, and never touch the logo")
+        self.wait(id, "idle")
+        self.put("main/limit", f"middle {int(time.time()) + 90 * 86400}")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Build it"})
+        self.assertTrue(self.until(lambda: self.agent(id)["state"] == "idle" and self.agent(id)["turns"] == 2), self.agent(id)["doing"])
+        resumed, fresh = self.asked("work")
+        self.assertTrue(resumed[0])
+        self.assertEqual(fresh[0], "")
+        for part in ("Plan the shop, and never touch the logo", "Done by main", "plan.txt", "Build it"):
+            self.assertIn(part, fresh[1])
+        self.assertEqual(self.events(id, "error"), [])
+
+    def test_without_any_free_login_agents_wait_and_go_on_by_themselves(self):
+        fake = self.two_logins()
+        later = int(time.time()) + 90 * 86400
+        self.put("main/limit", f"start {later}")
+        self.put("work/limit", f"middle {later + 60}")
+        ids = [self.new(f"Paint room {n}") for n in range(3)]
+        for id in ids:
+            self.assertTrue(self.until(lambda: self.agent(id)["paused"]), self.agent(id)["doing"])
+            a = self.agent(id)
+            self.assertEqual((a["state"], a["resumes"]), ("queued", later * 1000))
+            self.assertRegex(a["doing"], r"^Waits for main, free again at \d+ ... \d\d:\d\d$")
+        self.assertEqual(self.call("POST", f"/api/agents/{ids[0]}/prompt", {"text": "In blue"})[0], 200)
+        self.assertEqual(self.call("POST", f"/api/agents/{ids[2]}/stop")[1]["state"], "stopped")
+        tries = len(self.asked("main") + self.asked("work"))
+        self.again(fake)
+        self.assertEqual([self.agent(id)["paused"] for id in ids], [True, True, False])
+        self.assertEqual(self.agent(ids[0])["turns"], 1)
+        self.assertEqual(len(self.asked("main") + self.asked("work")), tries)
+        # One login works again. Nobody presses anything.
+        self.put("work/limit", "")
+        self.call("POST", "/api/accounts", {"id": "work", "kind": "claude", "config_dir": f"{self.home}/work"})
+        for id in ids[:2]:
+            self.wait(id, "idle")
+            self.assertTrue(self.events(id, "user")[-1]["text"].startswith("Goes on with work"))
+            self.assertEqual(self.events(id, "say")[-1]["text"], "Done by work")
+        prompt = next(p for _, p in self.asked("work") if "In blue" in p)
+        self.assertIn("Paint room 0", prompt)
+        self.assertEqual(self.agent(ids[2])["state"], "stopped")
+
+    def test_when_every_login_is_gone_the_person_is_asked_once(self):
+        self.two_logins()
+        for login in ("main", "work"):
+            self.put(f"{login}/out", "yes")
+        id = self.new("Plan the shop")
+        a = self.wait(id, "needs_you")
+        self.assertTrue(a["paused"])
+        self.assertIn("vitals login main", a["doing"])
+        # Logged in again, without telling Vitals how.
+        self.put("main/out", "")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "I am back", "question": a["question"]})
+        self.wait(id, "idle")
+        self.assertIn("I am back", self.asked("main")[-1][1])
+        self.assertIn("Plan the shop", self.asked("main")[-1][1])
+        self.assertEqual(len(self.events(id, "need")), 1)
+
     def test_every_history_can_be_searched(self):
         ids = [self.new(p) for p in ('step Paint "the" café roof', "step unrelated")]
         for id in ids:
@@ -1277,7 +1425,7 @@ wait
         self.assertTrue(written.endswith('vitals.theme.accent = "#ff69b4"\nvitals.keys.next = "l"\n'), written)
         ok, listed = self.tool(lead, "show_settings", {})
         self.assertIn("keys.next = l (default ])", listed)
-        self.assertIn("theme.bad = the default, your terminal's bright red", listed)
+        self.assertIn("theme.bad = the default, #FF5D6C", listed)
 
         for name, value, why in (("keys.reply", "a", "vitals.keys.answer and vitals.keys.reply"),
                                  ("theme.accent", "pink", "must be a colour"), ("nope", "1", "There is no setting")):

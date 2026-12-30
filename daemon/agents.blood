@@ -133,18 +133,20 @@ pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, Notic
         // The results of its helpers come only once, so they wait for the answer instead.
         if who != "helpers" { fail No { status: 409, message: "${a.name} is waiting for the person and takes no more messages from agents" } }
     }
-    let (busy, holds) = if vitals.core.Hub.find(id) is .Some(a) {
+    let (busy, holds, asks) = if vitals.core.Hub.find(id) is .Some(a) {
         if !a.after.is_empty() { fail No { status: 409, message: "${a.name} has not started yet. ${a.doing}" } }
-        (occupied(a) || must_wait(a, who), must_wait(a, who))
-    } else { (false, false) }
+        let asks = must_wait(a, who)
+        // Without an account nobody can read it. It goes with the turn that lets the work go on.
+        (occupied(a) || asks || a.paused, asks || a.paused, asks)
+    } else { (false, false, false) }
     must_save(vitals.core.Event {
         kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
-        text: if holds { "$WAITS_FOR_ANSWER$text" } else if busy { "$WAITS$text" } else { text.clone() },
+        text: if asks { "$WAITS_FOR_ANSWER$text" } else if busy { "$WAITS$text" } else { text.clone() },
     })?
     if holds {
         // The answer may have come in the same moment and gone on without it.
-        let asks = if vitals.core.Hub.find(id) is .Some(a) { must_wait(a, who) } else { true }
-        if asks || !waiting_mail(id).any({ w => w.0 == text }) { return }
+        let still = if vitals.core.Hub.find(id) is .Some(a) { must_wait(a, who) || a.paused } else { true }
+        if still || !waiting_mail(id).any({ w => w.0 == text }) { return }
     }
     let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), from: who, late: busy })
 }
@@ -192,14 +194,14 @@ priv fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
 
 /// Stops an agent and the helpers working for it. `by` is the agent that asks, empty for the person.
 pub fn stop_agent(agent: vitals.core.Agent, by: str) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    let helpers = below(agent.id).filter { a => occupied(a) }
+    let helpers = below(agent.id).filter { a => occupied(a) || a.paused }
     // The lead goes first, so a helper that ends now does not wake it.
     if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
     for h in helpers { vitals.core.Hub.ask_stop(h.id) }
     // Its thread may be busy for a while: with another agent, or with a slow disk. Nothing has started, so say it now.
     let family: Vec<vitals.core.Agent> = [agent.clone()]
     family.append_cloned(helpers)
-    for a in family { if a.after.is_empty() && a.state == "queued" { say_stopped(a.id) } }
+    for a in family { if a.after.is_empty() && (a.state == "queued" || a.paused) { say_stopped(a.id) } }
     call_off_waiting(family, "Stopped before it started")
     // Whoever stops a helper need not be woken to hear that it stopped.
     if !by.is_empty() && by == agent.parent { vitals.core.Hub.heard(agent.id) }

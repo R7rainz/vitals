@@ -32,7 +32,7 @@ priv struct Talk {
 }
 
 pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
-    let name = label_of(account)
+    let name = account.shown()
     let .Some(base) = account.base() else {
         return Ending.Failed("The address of $name is not allowed. It must start with https://")
     }
@@ -46,7 +46,10 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
     let messages: Vec<str> = []
     if turn.session == session && turn.session_account == account.id { messages = saved_messages(file) }
     // Without its messages the conversation is unknown, whatever the record says.
-    if messages.is_empty() { known.session = "" }
+    if messages.is_empty() {
+        known.session = ""
+        if known.handoff.is_empty() { known.handoff = history(turn) }
+    }
     messages.push("{\"role\":\"user\",\"content\":${quoted(prompt_for(known, account.id))}}")
     let talk = Talk {
         turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir, turn.role),
@@ -175,7 +178,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
             }
             .Simpler => t.extras = false
             .OwnModel => {
-                emit(vitals.core.Event.of("note", "${label_of(t.account)} does not have ${t.model}, so it uses ${t.account.model}"))
+                emit(vitals.core.Event.of("note", "${t.account.shown()} does not have ${t.model}, so it uses ${t.account.model}"))
                 t.model = t.account.model.clone()
             }
             .Forget(ending) => {
@@ -226,7 +229,7 @@ priv fn judge(t: Talk, a: Answer, r: Reply, tries: u64, now: u64) -> Verdict {
     }
     if a.status == 429 {
         if t.last && a.retry_after > 0 && a.retry_after <= MAX_WAIT_S && tries < MAX_TRIES {
-            return .Again { seconds: a.retry_after, why: "${label_of(t.account)} is at its limit for a moment" }
+            return .Again { seconds: a.retry_after, why: "${t.account.shown()} is at its limit for a moment" }
         }
         return .Over(.AccountDown { reason: "limit", until: if a.retry_after > 0 { now + a.retry_after } else { 0 } })
     }
@@ -239,10 +242,10 @@ priv fn judge(t: Talk, a: Answer, r: Reply, tries: u64, now: u64) -> Verdict {
     if a.status == 400 && t.extras { return .Simpler }
     // No answer, a cut-off one, or a server in trouble. These pass.
     if a.status == 0 || a.status == 200 || a.status == 408 || a.status == 409 || a.status >= 500 {
-        if tries < MAX_TRIES { return .Again { seconds: tries * 2, why: "${label_of(t.account)} is not answering properly" } }
+        if tries < MAX_TRIES { return .Again { seconds: tries * 2, why: "${t.account.shown()} is not answering properly" } }
         return .Over(.AccountDown { reason: "error", until: 0 })
     }
-    .Over(.Failed("${label_of(t.account)} refused the request (status ${a.status}): ${clip(said, 500)}"))
+    .Over(.Failed("${t.account.shown()} refused the request (status ${a.status}): ${clip(said, 500)}"))
 }
 
 /// The sentence inside an error page, or the page itself.

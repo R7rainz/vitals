@@ -4,8 +4,6 @@ namespace vitals.tui
 
 /// More steps than this share bars.
 const MOST_BARS: u64 = 40
-/// A step up to this many milliseconds gets the bar at the same place, a longer one the highest.
-const TOOK: [u64; 7] = [100, 300, 1000, 3000, 10_000, 30_000, 100_000]
 
 /// One step of a turn: what kind it was and how long it took.
 @derive(Copy, std.Eq, std.Show)
@@ -21,12 +19,6 @@ pub struct Beat {
 /// What the steps of a turn did, to say it in words.
 @derive(Copy, std.Eq, std.Show)
 pub struct Tally { pub looked: u64 = 0, pub searched: u64 = 0, pub changed: u64 = 0, pub ran: u64 = 0, pub helpers: u64 = 0, pub others: u64 = 0, pub failed: u64 = 0 }
-
-/// Which of the eight bars, from 0.
-pub fn height_of(ms: u64) -> u64 {
-    for i in 0..TOOK.len() { if ms <= TOOK[i] { return i } }
-    TOOK.len()
-}
 
 /// The bars, at most `most`. Neighbours that share one give it the height of the longest, and a failure gives it the colour.
 /// `now` is the clock for a step that still runs.
@@ -48,7 +40,7 @@ pub fn bars_of(beats: Vec<Beat>, most: u64, now: u64) -> Vec<Piece> {
             if b.state is .Failed { bad = true }
         }
         if bad { ink = .Bad }
-        let bar = BARS[height_of(longest)]
+        let bar = BARS[vitals.core.height_of(longest)]
         let last = out.len()
         if last > 0 && out[last - 1].ink == ink { out[last - 1].text.push(bar) } else { out.push(Piece { text: bar.clone(), ink }) }
     }

@@ -13,7 +13,7 @@ test "an agent that goes on hears the request, its steps and what it had not rea
     assert first.contains("- Editing price.py (you)")
     assert first.contains("Round it down")
     assert !first.contains("old")
-    events.push(past("user", GO_ON))
+    events.push(past("user", vitals.core.GO_ON))
     events.push(past("tool", "Reading price.py"))
     let second = resume_prompt(events)
     assert second.contains("Add a discount")
@@ -54,7 +54,7 @@ test "what other agents sent while a question was open comes once, after the ans
         // Cut off before its engine began, and after.
         events.push(ended(CUT_OFF))
         assert resume_prompt(events).contains("Late")
-        events.push(past("user", GO_ON))
+        events.push(past("user", vitals.core.GO_ON))
         events.push(past("say", "Blue it is"))
         assert unread(events) == Vec.new<str>()
         events.push(past("done", ""))
@@ -105,7 +105,7 @@ test "work that was finished before the cut is not asked for again" {
 }
 
 test "messages given to a turn that never began are given again" {
-    for next in [GO_ON, "How far are you?"] {
+    for next in [vitals.core.GO_ON, "How far are you?"] {
         let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), ended(CUT_OFF), past("user", next), ended(CUT_OFF)]
         assert resume_prompt(events).contains("Milk")
         events.push(past("user", "Hello"))
@@ -119,4 +119,18 @@ test "messages given to a turn that never began are given again" {
 test "after an undo it goes on with the message that waited, not with the work that was taken back" {
     let told = resume_prompt([past("user", "Paint"), ended(CUT_OFF), past("status", UNDOING), waits("Milk", "you"), ended(CUT_OFF)])
     assert told.contains("Milk") && !told.contains("Paint")
+}
+
+test "work that waited for an account goes on with what came in, and with a check that failed" {
+    let events: Vec<vitals.core.Event> = [
+        past("user", "Paint"), past("tool", "Editing a.txt"), vitals.core.Event { ok: false, detail: "2 tests failed", ..past("check", "Not proved") },
+        waits("Milk", "you"), past("paused", "Waits for main"), waits("Eggs", "b"),
+    ]
+    let told = resume_prompt(events)
+    for part in ["no account was free", "Paint", "Editing a.txt", "2 tests failed", "Milk", "Eggs"] { assert told.contains(part) }
+    events.push(vitals.core.Event { account: "main", ..past("user", "Goes on with main") })
+    assert unread(events).is_empty() && with_unread("Next", events) == "Next"
+    // It waited again before any engine had read them. The request is still the first one.
+    events.push(vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "Log in") })
+    assert unread(events) == ["Milk", "Eggs"] && resume_prompt(events).contains("Paint")
 }
