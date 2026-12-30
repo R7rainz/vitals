@@ -73,6 +73,8 @@ Claude's own format, so skills work in both. The folder's name is the skill's na
 ## HTTP API
 
 On `127.0.0.1` only. Every `/api` call needs `Authorization: Bearer <key>`.
+Before a client sends the key it asks `GET /hello/<random>`: only a daemon with the same key and port can give the answer of
+`proof_of` in `core/home.blood`. Another program may have taken the port.
 Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain sentence"}`.
 
 | Call | Body | Answer |

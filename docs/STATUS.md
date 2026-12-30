@@ -31,10 +31,8 @@ Written at the end of 2026-12-29. Numbers like R5 are from `tests/review/REPORT.
 2. **Full disk** (R14), and **projects with thousands of tracked but ignored files** (R15).
 3. **Copies kept by an undo:** folder 0700, removed after 30 days. Check that older undos still work after `git gc`.
 4. **Stop is slow** when Git hangs: up to a minute (R16).
-5. **The key:** a provider's key can show in the live stream (finding 25), and the app sends its own key to whatever listens on
-   the port (finding 22).
-6. **In the app:** undo, review and check are built on the app branch. List their keys `R` and `p` in `config/catalog.blood`, and
+5. **In the app:** undo, review and check are built on the app branch. List their keys `R` and `p` in `config/catalog.blood`, and
    give `GET /check` a `project` field. Then split view, and memory and CPU with 0, 12 and 50 agents.
-7. A second attack on the undo changes, the whole product on a quiet computer, a licence, then the first release.
+6. A second attack on the undo changes, the whole product on a quiet computer, a licence, then the first release.
 
 Known limit for now: a command that detaches itself completely survives Stop (finding 17).

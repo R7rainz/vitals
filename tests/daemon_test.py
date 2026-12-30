@@ -1,6 +1,6 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import json, os, re, signal, subprocess, tempfile, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import http.server, json, os, re, signal, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -723,9 +723,9 @@ class Daemon(unittest.TestCase):
         self.assertEqual(c["slots"], 8)
         self.assertIn("vitals.lua line", c["error"])
 
-    def tool(self, agent, name, arguments):
+    def tool(self, agent, name, arguments, port=PORT):
         """Calls one shared tool the way Claude Code does, through `vitals mcp`."""
-        p = subprocess.Popen([f"{ROOT}/vitals", "mcp", agent, self.home, str(PORT)], stdin=subprocess.PIPE,
+        p = subprocess.Popen([f"{ROOT}/vitals", "mcp", agent, self.home, str(port)], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, text=True)
         try:
             for message in (
@@ -744,6 +744,34 @@ class Daemon(unittest.TestCase):
         finally:
             p.kill()
             p.communicate()
+
+    def test_another_program_on_the_port_never_gets_the_key(self):
+        seen = []
+        real = URL
+
+        class Thief(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.path + str(self.headers))
+                try:  # it asks the real one, which knows the answer for its own port only
+                    answer = urllib.request.urlopen(real + self.path, timeout=2).read()
+                except OSError:
+                    answer = b"{}"
+                self.send_response(200), self.end_headers(), self.wfile.write(answer)
+
+            do_POST = do_GET
+
+            def log_message(self, *_):
+                pass
+
+        thief = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Thief)
+        threading.Thread(target=thief.serve_forever, daemon=True).start()
+        try:
+            ok, _ = self.tool(self.new("step"), "list_agents", {}, port=thief.server_port)
+        finally:
+            thief.shutdown(), thief.server_close()
+        self.assertFalse(ok)
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn(self.key, "".join(seen))
 
     def test_an_agent_changes_settings_and_open_apps_hear_of_it(self):
         lead = self.wait(self.new("step"), "idle")["id"]

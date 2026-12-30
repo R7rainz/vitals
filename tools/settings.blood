@@ -26,7 +26,7 @@ pub fn settings_tools() -> Vec<Tool> {
     ]
 }
 
-pub fn run_settings(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Fs } {
+pub fn run_settings(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs } {
     .Some(match name {
         "show_settings" => show_settings(caller)
         "change_setting" => change_setting(input, caller)
@@ -34,7 +34,7 @@ pub fn run_settings(name: str, input: str, caller: Caller) -> Option<ToolOutput>
     })
 }
 
-priv fn show_settings(caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn show_settings(caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let now = settings_now(caller) catch { DaemonError { message } => return ToolOutput.bad(message) }
     let lines: Vec<str> = []
     if !now.error.is_empty() { lines.push("Problem: ${now.error}") }
@@ -47,7 +47,7 @@ priv fn show_settings(caller: Caller) -> ToolOutput needs { http.Client, std.sys
     ToolOutput.good(std.text.join(lines, "\n"))
 }
 
-priv fn change_setting(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn change_setting(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Change>(input) ?? return ToolOutput.bad("change_setting needs name and value")
     // A helper is told what to do by another agent, never by the person.
     let team = team_of(caller) catch { DaemonError { message } => return ToolOutput.bad(message) }
@@ -64,7 +64,7 @@ priv fn change_setting(input: str, caller: Caller) -> ToolOutput needs { http.Cl
     ToolOutput.good("${want.name} is now $shown. Added to vitals.lua: $line. To undo, call change_setting with name ${want.name} and value \"$old\".")
 }
 
-priv fn settings_now(caller: Caller) -> vitals.config.Settings needs { http.Client, std.sys.Fs } fails { DaemonError } {
+priv fn settings_now(caller: Caller) -> vitals.config.Settings needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     let text = get(caller, "/api/config")?
     std.json.decode<vitals.config.Settings>(text) catch {
         std.json.Bad { .. } => fail DaemonError { message: "Vitals sent an answer this version cannot read" }

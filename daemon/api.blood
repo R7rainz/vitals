@@ -27,6 +27,7 @@ const R_SEARCH: u32 = 24
 const R_CONTINUE: u32 = 25
 const R_CONTINUE_ALL: u32 = 26
 const R_CONFIG_SET: u32 = 27
+const R_HELLO: u32 = 28
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -69,6 +70,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", R_PAGE)?
+        b.add(.Get, "/hello/{nonce}", R_HELLO)?
         b.add(.Get, "/api/state", R_STATE)?
         b.add(.Get, "/api/stream", R_STREAM)?
         b.add(.Get, "/api/search", R_SEARCH)?
@@ -97,6 +99,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64): http.Exchange
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if guard(req, key, port) is .Some(refusal) { return .Reply(refusal) }
+        if meta.route_id == R_HELLO { return .Reply(http.Response.text(200, vitals.core.proof_of(key, req.param(0) ?? "", port))) }
         if meta.route_id == R_STREAM {
             if !http.SseHub.subscribe(meta.conn_id, "all") { return .Reply(problem(503, "Too many open pages")) }
             return .Sse { head: http.ResponseHead.sse() }

@@ -58,7 +58,7 @@ pub fn team_tools() -> Vec<Tool> {
     ]
 }
 
-pub fn run_team(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Fs } {
+pub fn run_team(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs } {
     .Some(match name {
         "start_helper" => start_helper(input, caller)
         "message_agent" => message_agent(input, caller)
@@ -68,7 +68,7 @@ pub fn run_team(name: str, input: str, caller: Caller) -> Option<ToolOutput> nee
     })
 }
 
-priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Start>(input) ?? return ToolOutput.bad("start_helper needs name and task")
     let team = team_of(caller) ?? return no_daemon()
     let .Some(me) = team.find({ a => a.id == caller.agent }) else { return no_daemon() }
@@ -85,7 +85,7 @@ priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Clie
     ToolOutput.good("${want.name} started with id $id. You will be woken with its result.")
 }
 
-priv fn message_agent(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn message_agent(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Say>(input) ?? return ToolOutput.bad("message_agent needs agent and text")
     let team = team_of(caller) ?? return no_daemon()
     if want.agent == caller.agent || !team.any({ a => a.id == want.agent }) {
@@ -96,7 +96,7 @@ priv fn message_agent(input: str, caller: Caller) -> ToolOutput needs { http.Cli
     ToolOutput.good("Sent")
 }
 
-priv fn list_agents(caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn list_agents(caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let team = team_of(caller) ?? return no_daemon()
     let lines: Vec<str> = []
     for a in team {
@@ -106,7 +106,7 @@ priv fn list_agents(caller: Caller) -> ToolOutput needs { http.Client, std.sys.F
     ToolOutput.good(std.text.join(lines, "\n"))
 }
 
-priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Fs } {
+priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Ask>(input) ?? return ToolOutput.bad("ask_person needs a question")
     let body = std.json.encode(AskRequest { text: want.question.clone() })
     let _ = post(caller, "/api/agents/${caller.agent}/need", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
@@ -114,7 +114,7 @@ priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client
 }
 
 /// The caller, its lead and everyone under the same lead. Other people's agents stay out of sight.
-priv fn team_of(caller: Caller) -> Vec<vitals.core.Agent> needs { http.Client, std.sys.Fs } fails { DaemonError } {
+priv fn team_of(caller: Caller) -> Vec<vitals.core.Agent> needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     let text = get(caller, "/api/state")?
     let state = std.json.decode<State>(text) catch {
         std.json.Bad { .. } => fail DaemonError { message: "Vitals sent an answer this version cannot read" }

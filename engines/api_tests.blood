@@ -152,3 +152,17 @@ test "each kind of failure leads to the right next move" {
 test "a key printed by a server or a command is hidden" {
     assert without_key("Incorrect key sk-1 given: sk-1", "sk-1") == "Incorrect key [key hidden] given: [key hidden]"
 }
+
+test "a key that arrives in pieces never shows in the live text" {
+    let shown = ""
+    let held = ""
+    for piece in ["Your key is s", "k-", "12", "3, and s", "ki", " is fun"] {
+        held.push(piece)
+        let (safe, rest) = hold_key(held, "sk-123")
+        shown.push(safe)
+        held = rest
+    }
+    assert "$shown$held" == "Your key is [key hidden], and ski is fun"
+    let (all, nothing) = hold_key("no key here", "")
+    assert all == "no key here" && nothing.is_empty()
+}
