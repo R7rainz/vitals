@@ -88,7 +88,6 @@ turn had already run tools, the next account is told what was done, so work is n
 | `insight/` | statistics, prompt check, habit suggestions |
 | `tui/` | the terminal app, the main interface |
 | `skills/` | instructions an agent loads when a task needs them |
-| `web/` | the page. Plain HTML, CSS and JavaScript, no build step |
 | `cli/` | command line entry points |
 | `config/` | reads `vitals.lua` |
 

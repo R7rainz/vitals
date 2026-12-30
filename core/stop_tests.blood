@@ -1,10 +1,20 @@
 namespace vitals.core
 
 test "all descendants are found, and nothing else, even when the table has a loop" {
-    let table = "  1 0\n 10 1\n 11 10\n 12 11\n 20 1\n garbage\n 30 31\n 31 30\n"
-    let below = descendants(table, 10)
+    let table = "  1 0 1\n 10 1 10\n 11 10 10\n 12 11 12\n 20 1 20\n garbage\n 30 31 30\n 31 30 30\n"
+    let groups: Vec<u64> = []
+    let below = family(table, 10, mut groups, 20)
     below.sort()
     assert below == [11, 12]
-    assert descendants(table, 30) == [31]
-    assert descendants("", 10).is_empty()
+    let other: Vec<u64> = []
+    assert family(table, 30, mut other, 20) == [31]
+    let none: Vec<u64> = []
+    assert family("", 10, mut none, 20).is_empty()
+}
+
+test "what lost its parent is found by its group, and the caller's own group is left alone" {
+    let groups: Vec<u64> = []
+    let _ = family("5 1 5\n10 5 10\n11 10 11\n12 11 5\n", 10, mut groups, 5)
+    let left = family("5 1 5\n6 1 5\n10 5 10\n13 1 11\n14 1 14\n", 10, mut groups, 5)
+    assert left == [13]
 }

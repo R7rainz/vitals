@@ -27,10 +27,9 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
         }
         let waiting = unread(vitals.core.read_events(home, a.id, 0, 0, 200) ?? [])
         if a.is_busy() && a.doing == UNDOING {
-            // Never `cut_off`: going on would send the old request, and redo what the person wanted taken back.
             let how = if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
-            let more = if waiting.is_empty() { "" } else { " Not read yet, send it again: ${std.text.join(waiting, "\n")}" }
-            tell(a.id, "error", "$how$more")
+            // With a message waiting it can go on, but only with that: see `resume_prompt`.
+            if waiting.is_empty() { tell(a.id, "error", how) } else { cut_off(a.id, "$how Your last message is kept, and it can go on with that.") }
             continue
         }
         if !a.is_busy() && (a.state != "needs_you" || waiting.is_empty()) { continue }
@@ -65,6 +64,16 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
             }
             "tool" => steps.push("- ${e.text}${if e.why.is_empty() { "" } else { " (${vitals.engines.clip(e.why, 200)})" }}")
             "say" => steps.push("- You said: ${vitals.engines.clip(e.text, 600)}")
+            // Finished before the cut. Only the unread messages are left to do.
+            "done" => {
+                request = ""
+                steps = []
+            }
+            // The person wanted it taken back. The old request would redo it.
+            "status" => if e.text == UNDOING {
+                request = ""
+                steps = []
+            }
             _ => {}
         }
     }
@@ -72,6 +81,7 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
     let done = if steps.is_empty() { "Nothing yet." } else { std.text.join(steps.slice(from, steps.len()), "\n") }
     let more = ""
     for m in unread(events) { more.push("\n\nThis message came in while you worked, and you have not read it yet:\n$m") }
+    if request.is_empty() && !more.is_empty() { return "Vitals or the computer stopped before you could read this.$more" }
     """
     You were cut off in the middle of this work, because Vitals or the computer stopped.
 
@@ -85,18 +95,60 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
     """
 }
 
-/// Messages that waited for the current turn to end and never became a turn of their own.
+/// Messages the agent has not read, and never will by themselves once Vitals has stopped.
 pub fn unread(events: Vec<vitals.core.Event>) -> Vec<str> {
-    let out: Vec<str> = []
+    let m = sort_mail(events)
+    let out = m.left.clone()
+    for (text, _) in m.waiting { out.push(text.clone()) }
+    out
+}
+
+/// A new prompt after a cut, together with what was left unread before it. Going on passes those on by itself.
+pub fn with_unread(prompt: str, events: Vec<vitals.core.Event>) -> str {
+    let due = sort_mail(events).due
+    if due.is_empty() { return prompt.clone() }
+    "Before this you were cut off, because Vitals or the computer stopped. You have not read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$prompt"
+}
+
+priv struct Mail {
+    /// Text and sender. Each becomes a turn of its own when the current one ends.
+    waiting: Vec<(str, str)>
+    /// Were waiting when the agent was cut off.
+    left: Vec<str>
+    /// What the newest turn has to be told besides its prompt.
+    due: Vec<str>
+    /// Given to the newest turn, whose engine has not shown a sign of life yet.
+    given: Vec<str>
+}
+
+priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
+    let m = Mail { waiting: [], left: [], due: [], given: [] }
     for e in events {
         match e.kind {
-            "message" => { if e.text.starts_with(WAITS) { out.push(e.text.replace(WAITS, "")) } }
+            "session" | "say" | "tool" => m.given = []
+            // It ended before its engine began, so nobody has read them.
+            "stopped" | "error" => {
+                m.given.append_cloned(m.left)
+                m.left = std.mem.take(mut m.given)
+            }
+            _ => {}
+        }
+        match e.kind {
+            "message" => { if e.text.starts_with(WAITS) { m.waiting.push((e.text.replace(WAITS, ""), e.why.clone())) } }
+            "stopped" => if e.why == CUT_OFF {
+                for (text, _) in m.waiting { m.left.push(text.clone()) }
+                m.waiting = []
+            } else {
+                // As `Queue.forget` does.
+                m.waiting = m.waiting.filter { w => w.1 == "you" }
+            }
             "user" => {
-                if e.text == GO_ON { out = [] }
-                for i in 0..out.len() { if out[i] == e.text { let _ = try out.remove(i); break } }
+                m.due = if e.text == GO_ON { [] } else { m.left.clone() }
+                m.given = std.mem.take(mut m.left)
+                for i in 0..m.waiting.len() { if m.waiting[i].0 == e.text { let _ = try m.waiting.remove(i); break } }
             }
             _ => {}
         }
     }
-    out
+    m
 }

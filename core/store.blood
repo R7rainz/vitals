@@ -49,8 +49,17 @@ pub fn append_event(home: str, e: Event) needs { std.sys.Fs } fails { std.sys.Io
     defer std.sys.Fs.close_quiet(move fd)
     let line = e.to_line()
     line.push("\n")
-    std.sys.Fs.write_all(fd, line)?
-    std.sys.Fs.sync(fd, if e.is_landmark() { .Stable } else { .Ordered })?
+    let size = std.sys.Fs.size(fd)?
+    try {
+        std.sys.Fs.write_all(fd, line)?
+        std.sys.Fs.sync(fd, if e.is_landmark() { .Stable } else { .Ordered })?
+    } catch {
+        err => {
+            // A full disk can take half a line, and the next event would be glued to it.
+            std.sys.Fs.truncate(fd, size) ?? ()
+            fail err
+        }
+    }
 }
 
 /// Ends a line that a crash left half written, so the next event does not get glued to it.
