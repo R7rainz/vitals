@@ -39,6 +39,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` ends that. It also drops five tools we do not use (plugins, push messages).
 - **`"alwaysLoad": true` on our MCP server saves a round trip per turn** for 500 tokens. `ENABLE_TOOL_SEARCH=false` does the
   same for everything and costs 19,000 tokens, so it is not worth it.
+- **Built-in tools are most of the start.** `--tools Bash,Read,Edit,Write,WebSearch` took the first request from 23,360 to
+  8,831 tokens with our own tools included (Opus 5.6, 2026-12-30). A plain `claude` with many connectors took 42,472. The
+  removed ones hid helpers from the person, or set wake-ups that never come because our turns end.
 - **With both, two prompts that took 9.6 s took 4.8 s** (one run each, Haiku 5.5, 2026-12-29).
 
 ## Prompts for models
@@ -97,3 +100,5 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **A kill left the terminal broken, but only when some programs had started the app.** A parent that catches a signal leaves
   a flag on it in its children, and the terminal package then adds no handler. `tui/run.blood` clears it. A test that
   passes in one shell and fails in another is telling you what the shell hands down.
+- **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
+  Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.

@@ -43,14 +43,6 @@ pub fn short(n: u64) -> str {
     "${n / 1_000_000}M"
 }
 
-/// `about $$1.05 at API prices`. Empty when nothing was reported. API-key accounts always report 0, and "$0" would be untrue.
-pub fn money(micros: u64) -> str {
-    if micros == 0 { return "" }
-    if micros < 10_000 { return "under $$0.01 at API prices" }
-    let cents = micros % 1_000_000 / 10_000
-    "about $$${micros / 1_000_000}.${if cents < 10 { "0" } else { "" }}$cents at API prices"
-}
-
 pub fn plural(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
 
 /// The start of `text` on one line, at most `max` characters wide.
@@ -63,13 +55,13 @@ pub fn first_words(text: str, max: u64) -> str {
 pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, str) {
     let doing = clean(a.doing, false)
     match a.state {
-        "needs_you" => ("Asks you", doing)
+        "needs_you" => ("Asks you", unmarked(doing))
         "failed" => ("Failed", doing)
         "stopped" => if a.cut_off { ("Cut off", "It can go on from here") } else { ("Stopped", if doing == "Stopped" { "" } else { doing }) }
-        "queued" => ("Queued", "Waiting for a free slot")
+        "queued" => ("Waiting", "for a free slot")
         "working" => {
-            let silent = since(a.updated, now)
-            ("Working", if silent > SILENT_MS { "$doing (no news for ${span(silent)})" } else { doing })
+            let quiet = silence(a, now)
+            ("Working", if quiet.is_empty() { doing } else { "$doing ($quiet)" })
         }
         _ => {
             let (busy, all) = helpers
@@ -78,12 +70,17 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
     }
 }
 
-/// Whether the last changes are proved. Empty when no file changed.
+/// How long a working agent gave no sign of life, once that is worth saying.
+pub fn silence(a: vitals.core.Agent, now: u64) -> str {
+    let silent = since(a.updated, now)
+    if a.state == "working" && silent > SILENT_MS { "no news for ${span(silent)}" } else { "" }
+}
+
+/// What the check of the project said about the last changes. Empty when it has none, or no file changed.
 priv fn proof_of(proof: str) -> str {
     match proof {
         "proved" => "Its check passed"
         "not_proved" => "Its check still fails"
-        "no_check" => "Changes not checked"
         "unknown" => "Changes could not be listed"
         _ => ""
     }

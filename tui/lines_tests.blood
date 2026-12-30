@@ -31,10 +31,21 @@ test "no line is wider than asked" {
     }
 }
 
-test "a step shows its reason, and unfolds to input and result" {
-    let item = Item { kind: .Step, text: "Reads a.txt", why: "To see it", tool: "t", input: "{\"file_path\":\"/a.txt\"}", output: "hello", state: .Ok, took: 2000 }
-    let lines = lines_of(item, "", Look {}, 60, 0)
-    assert lines.len() == 1 && text_of(lines).starts_with("  ✓ Reads a.txt  To see it") && text_of(lines).ends_with("2s")
+test "a call that failed shows what went wrong, and unfolds to all it was given" {
+    let item = Item { kind: .Step, name: "Bash", text: "npm test", input: "{\"command\":\"npm test\"}", output: "Exit code 1\nno tests", state: .Failed, took: 2000 }
+    assert text_of(lines_of(item, "", Look {}, 60)) == "✕ Bash  npm test  failed 2s\n  Exit code 1\n  no tests"
     item.open = true
-    assert text_of(lines_of(item, "", Look {}, 60, 0)).ends_with("    file path\n      /a.txt\n    Result\n      hello")
+    assert text_of(lines_of(item, "", Look {}, 60)) == "✕ Bash  npm test  failed 2s\n  command\n    npm test\n  Exit code 1\n  no tests"
+}
+
+test "a message from another agent says whose it is" {
+    let item = Item { kind: .Asked, why: "a7", text: "Fix the login\nand test it" }
+    assert text_of(lines_of(item, "Shop", Look {}, 60)) == "> Shop\n  Fix the login\n  and test it"
+    item.why = "you"
+    assert text_of(lines_of(item, "You", Look {}, 60)) == "> Fix the login\n  and test it"
+}
+
+test "every line of a call fits, however narrow" {
+    let item = Item { kind: .Step, name: "a_tool_with_a_very_long_name", text: "some/long/path/to/a/file.txt", count: "+12 -3", diff: "+a long line that has to wrap\n-another", state: .Ok, took: 61_000 }
+    for w in [58u64, 38, 30] { for l in lines_of(item, "", Look {}, w) { assert l.indent + join_text(l.pieces).str_width() <= w } }
 }

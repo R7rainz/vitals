@@ -1,4 +1,4 @@
-/// What lies over the body for a moment: the finder, the line for a search, and the page with all keys. Only draws.
+/// What lies over the body for a moment: the finder, the line for a search, and a long question. Only draws.
 namespace vitals.tui
 
 /// Rows for choices in the finder.
@@ -72,39 +72,6 @@ fn App.draw_typing(a: App, mut v: tui.View<Msg>, t: tui.Theme, q: tui.TextInputS
     }
 }
 
-/// Every key with what it does, in the order people need them.
-pub fn all_keys(k: Keys) -> Vec<(str, str)> {
-    [
-        ("↑ ↓", "choose, or read on")
-        ("Enter", "open, or unfold a step")
-        ("Esc", "back to the list")
-        ("PgUp PgDn", "a page up or down")
-        ("Home End", "the oldest or newest")
-        ("1 to 9", "agent with that number")
-        ("${key_name(k.previous)}  ${key_name(k.next)}", "previous or next agent")
-        (key_name(k.last), "the agent before")
-        (key_name(k.waiting), "next that asks or failed")
-        ("${key_name(k.find)}  Ctrl+F", "find an agent")
-        (key_name(k.search), "search this timeline")
-        ("${key_name(k.previous_hit)}  ${key_name(k.next_hit)}", "earlier or later hit")
-        (key_name(k.search_all), "search every history")
-        (key_name(k.new), "new agent")
-        (key_name(k.reply), "write to the agent")
-        (key_name(k.answer), "answer the next question")
-        (key_name(k.stop), "stop the agent")
-        (key_name(k.delete), "delete the agent")
-        ("${key_name(k.go_on)}  ${key_name(k.go_on_all)}", "go on after a cut, or all")
-        (key_name(k.undo), "undo changed files")
-        (key_name(k.review), "have its changes reviewed")
-        (key_name(k.check), "command that proves work")
-        (key_name(k.split), "agents side by side")
-        (key_name(k.list), "list of agents, open or not")
-        (key_name(k.accounts), "accounts")
-        (key_name(k.help), "this page")
-        (key_name(k.quit), "close. Agents keep working")
-    ]
-}
-
 /// A question with too much to read for one line.
 fn App.draw_question(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let width = std.num.min<u64>(a.width, 80)
@@ -122,35 +89,6 @@ fn App.draw_question(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             }
             a.line(mut v, t, inner, false, [])
             a.line(mut v, t, inner, false, [Piece { text: "y", ink: .Mark }, Piece { text: " $yes   ", ink: .Soft }, Piece { text: "any other key", ink: .Mark }, Piece { text: " change nothing", ink: .Soft }])
-        }
-    }
-}
-
-/// `(columns, rows on the screen, rows in all)` of the page with all keys.
-pub fn App.help_size(a: App) -> (u64, u64, u64) {
-    let columns: u64 = if a.width >= 78 { 2 } else { 1 }
-    let rows = (all_keys(a.look.keys).len() + columns - 1) / columns
-    (columns, std.num.min<u64>(rows, std.num.max<u64>(std.u64.saturating_sub(a.height, 5), 1)), rows)
-}
-
-fn App.draw_help(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    let keys = all_keys(a.look.keys)
-    let (columns, seen, rows) = a.help_size()
-    let width = std.num.min<u64>(a.width, if columns == 2 { 92 } else { 46 })
-    let column = (width - 4) / columns
-    let top = std.num.min<u64>(a.help_top, rows - seen)
-    v.overlay("help", anchor: .Center, width: wide(width), height: wide(seen + 4), background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
-        a.line(mut v, t, width - 4, false, [Piece { text: "All keys", ink: .Strong }, Piece { text: if rows > seen { "  ${top + 1} to ${top + seen} of $rows" } else { "" }, ink: .Soft }])
-        a.line(mut v, t, width - 4, false, [])
-        for i in top..top + seen {
-            let parts: Vec<Piece> = []
-            for c in 0..columns {
-                if keys.get_view(i + c * rows) is .Some(x) {
-                    parts.push(Piece { text: pad(x.0, 10), ink: .Mark })
-                    parts.push(Piece { text: pad(x.1, std.u64.saturating_sub(column, 10)), ink: .Text })
-                }
-            }
-            a.line(mut v, t, width - 4, false, parts)
         }
     }
 }

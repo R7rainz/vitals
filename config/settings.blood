@@ -8,6 +8,8 @@ pub struct Notify {
     pub need: bool = true
     pub failed: bool = true
     pub done: bool = true
+    /// Whether helpers notify too, each in its own name.
+    pub helpers: bool = false
 }
 
 /// The colours of the terminal app, one for each meaning. An empty one keeps the app's own.
@@ -31,6 +33,8 @@ pub struct Settings {
     pub slots: u64 = 8
     pub model: str = ""
     pub effort: str = ""
+    /// Whether the Mac is kept from falling asleep while an agent works.
+    pub awake: bool = true
     pub notify: Notify = Notify {}
     pub theme: Theme = Theme {}
     /// Only the keys the person moved, by action: one character, `tab` or `space`.
@@ -52,6 +56,7 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "slots" => out.slots = whole(e.value, 1, 64, "vitals.slots")?
             "model" => out.model = model_name(e.value)?
             "effort" => out.effort = one_of(e.value, ["", "low", "medium", "high", "xhigh", "max"], "vitals.effort")?
+            "awake" => out.awake = yes_no(e.value, "vitals.awake")?
             "notify" => out.notify = notify_of(e.value)?
             "theme" => out.theme = theme_of(e.value)?
             "keys" => out.keys = keys_of(e.value)?
@@ -90,6 +95,7 @@ priv fn notify_of(value: lua.Value) -> Notify fails { Wrong } {
             "need" => out.need = yes_no(e.value, "vitals.notify.need")?
             "failed" => out.failed = yes_no(e.value, "vitals.notify.failed")?
             "done" => out.done = yes_no(e.value, "vitals.notify.done")?
+            "helpers" => out.helpers = yes_no(e.value, "vitals.notify.helpers")?
             _ => fail unknown("vitals.notify.$name")
         }
     }

@@ -1,4 +1,4 @@
-/// How a timeline item looks: its text as styled lines that fit a width. Pure, and called only for what is on
+/// How an item of a conversation looks: its text as styled lines that fit a width. Pure, and called only for what is on
 /// the screen. Answers use Markdown, so its common marks become styles instead of being shown.
 namespace vitals.tui
 
@@ -9,98 +9,114 @@ pub struct Piece { pub text: str, pub ink: Ink = .Text }
 @derive(std.Eq, std.Show)
 pub struct Line { pub indent: u64 = 0, pub pieces: Vec<Piece> = [] }
 
-/// Longer requests and reports start folded.
+/// Longer messages start folded.
 const FOLDED: u64 = 8
+/// Lines of a change, of what a command printed, and of what went wrong, before the rest folds.
+const DIFF: u64 = 12
+const PRINTED: u64 = 4
+const WRONG: u64 = 8
 
 /// The lines of `item`. `who` is the name behind `item.why`.
-pub fn lines_of(item: Item, who: str, look: Look, width: u64, now: u64) -> Vec<Line> {
+pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     if item.hidden { return out }
+    if item.gap { out.push(Line {}) }
     match item.kind {
-        .Fold => if !item.text.is_empty() {
-            let sign = if item.open { "▾ " } else { "▸ " }
-            out.push(Line { indent: 2, pieces: [Piece { text: "$sign${item.text}", ink: .Soft }] })
-        }
-        .Step | .Think => step_lines(item, look, width, mut out)
-        .Asked | .Wrote => {
-            let title = if who == "helpers" { "Its helpers reported back" } else if item.kind is .Asked { "$who asked" } else { "$who wrote" }
-            out.push(Line {})
-            out.push(Line { pieces: [Piece { text: title, ink: .Strong }, Piece { text: "  ${ago(item.ts, now)}", ink: .Soft }] })
-            let body = formatted(item.text, width, 2)
-            let all = body.len()
-            let more = !item.open && all > FOLDED + 1
-            if more { body.truncate(FOLDED) }
-            out.append_move(move body)
-            if more { out.push(Line { indent: 2, pieces: [Piece { text: "▸ ${all - FOLDED} more lines", ink: .Soft }] }) }
-        }
-        .Say | .Live => {
-            out.push(Line {})
-            out.append_move(formatted(item.text, width, 0))
-        }
-        .Question => {
-            out.push(Line {})
-            out.push(Line { pieces: [Piece { text: " ${look.needs_you} It asks you ", ink: .Need }] })
+        .Fold => if !item.text.is_empty() { out.push(headline("*", .Soft, item, "", width)) }
+        .Step => step_lines(item, look, width, mut out)
+        .Think => if item.open {
+            out.push(Line { pieces: [Piece { text: "* Thinking", ink: .Soft }] })
             out.append_move(formatted(item.text, width, 2))
+        } else { out.push(Line { pieces: [Piece { text: "* ${first_words(item.text, width - 2)}", ink: .Soft }] }) }
+        .Asked | .Wrote => {
+            // From another agent, with its name on a line of its own.
+            let named = !(item.why is "" | "you")
+            if named { out.push(Line { pieces: [Piece { text: "> ", ink: .Mark }, Piece { text: ui.tokens.fit(if who.is_empty() { item.why } else { who }, width - 2, .Right), ink: .Soft }] }) }
+            let body: Vec<Line> = []
+            plain(item.text, .Strong, width, 2, mut body)
+            if !named && !body.is_empty() {
+                body[0].indent = 0
+                body[0].pieces.insert(0, Piece { text: "> ", ink: .Mark }) ?? ()
+            }
+            folded(move body, FOLDED, item.open, mut out)
         }
-        .Told => wrap([Piece { text: item.text.clone() }], width, 2, 2, mut out)
+        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0))
+        .Question => {
+            let body = formatted(item.text, width, 2)
+            if !body.is_empty() {
+                body[0].indent = std.u64.saturating_sub(body[0].indent, 2)
+                body[0].pieces.insert(0, Piece { text: "${look.needs_you} ", ink: if item.state is .Running { .Mark } else { .Soft } }) ?? ()
+            }
+            out.append_move(move body)
+        }
         .Note | .Warning => {
             let sign = if item.output.is_empty() { "" } else if item.open { "▾ " } else { "▸ " }
-            wrap([Piece { text: "$sign${item.text}", ink: if item.kind is .Note { .Soft } else { .Bad } }], width, 2, 2, mut out)
-            if item.open { plain(item.output, .Text, width, 6, mut out) }
+            wrap([Piece { text: "$sign${unmarked(item.text)}", ink: if item.kind is .Note { .Soft } else { .Bad } }], width, 0, 2, mut out)
+            if item.open { plain(item.output, .Text, width, 4, mut out) }
         }
         .Ended | .Failed => {
             let bad = item.kind is .Failed
-            let text = if bad { "Failed: ${item.text}" } else { item.text.clone() }
-            let facts = Piece { text: if item.why.is_empty() { ago(item.ts, now) } else { "${ago(item.ts, now)}, ${item.why}" }, ink: .Soft }
-            let said = Piece { text, ink: if bad { .Bad } else { .Strong } }
-            out.push(Line {})
-            if said.text.str_width() + facts.text.str_width() + 2 <= width { wrap([said, Piece { text: "  " }, facts], width, 0, 2, mut out) } else {
-                wrap([said], width, 0, 2, mut out)
-                wrap([facts], width, 2, 2, mut out)
-            }
+            let said: Vec<Piece> = []
+            if bad { said.push(Piece { text: "Failed: ${unmarked(item.text)}", ink: .Bad }) } else if !item.text.is_empty() { said.push(Piece { text: item.text.clone() }) }
+            if !item.why.is_empty() { said.push(Piece { text: if said.is_empty() { item.why.clone() } else { "  ${item.why}" }, ink: .Soft }) }
+            wrap(said, width, 0, 2, mut out)
         }
     }
     out
 }
 
-/// One line for the step: sign, sentence, reason, time. Unfolded, its input and result follow.
+/// `* Read  README.md  +2 -1`, with `right` at the end. Where that is too long, what it worked on gives way first.
+priv fn headline(sign: str, ink: Ink, item: Item, right: str, width: u64) -> Line {
+    let live = item.kind is .Step && item.state is .Running | .Failed
+    let tail: Vec<Piece> = []
+    for part in std.text.split(item.count, " ") { if !part.is_empty() { tail.push(Piece { text: "${if tail.is_empty() { "  " } else { " " }}$part", ink: if part.starts_with("+") { .Live } else { .Bad } }) } }
+    if !right.is_empty() { tail.push(Piece { text: "  $right", ink: if item.state is .Failed { .Bad } else { .Soft } }) }
+    let name = ui.tokens.fit(item.name, std.u64.saturating_sub(width, 2), .Right)
+    let room = std.u64.saturating_sub(width, 2 + name.str_width())
+    let taken = join_text(tail).str_width()
+    if taken > room { tail.clear() } else { room -= taken }
+    let pieces: Vec<Piece> = [Piece { text: "$sign ", ink }, Piece { text: name, ink: if live { .Strong } else { .Text } }]
+    if room > 4 && !item.text.is_empty() { pieces.push(Piece { text: "  ${ui.tokens.fit(item.text, room - 2, .Right)}", ink: if live { .Text } else { .Soft } }) }
+    pieces.append_move(move tail)
+    Line { pieces }
+}
+
+/// The call, then what it changed or printed. Unfolded, all of it and all it was given.
 priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
-    let thought = item.kind is .Think
-    let (sign, ink): (str, Ink) = if thought { ("·", .Soft) } else {
-        match item.state {
-            .Running => (look.working.clone(), .Live)
-            .Ok => (look.finished.clone(), .Soft)
-            .Failed => (look.failed.clone(), .Bad)
-            .Unknown => ("·", .Soft)
+    let bad = item.state is .Failed
+    let (sign, ink): (str, Ink) = match item.state {
+        .Running => (look.working.clone(), .Live)
+        .Failed => (look.failed.clone(), .Bad)
+        .Ok | .Unknown => ("*", .Soft)
+    }
+    let took = if item.took >= 1000 { span(item.took) } else { "" }
+    out.push(headline(sign, ink, item, if bad { "failed $took" } else { took }.trim(), width))
+    if item.open {
+        for (label, value) in given(item.input) {
+            out.push(Line { indent: 2, pieces: [Piece { text: label.clone(), ink: .Soft }] })
+            plain(value, .Text, width, 4, mut out)
         }
     }
-    let took = if item.took >= 1000 { " ${span(item.took)}" } else { "" }
-    if item.state is .Failed { took = " failed$took" }
-    let room = std.u64.saturating_sub(width, 4 + took.str_width())
-    let title = ui.tokens.fit(if thought { "Thinking" } else if item.text.is_empty() { item.tool } else { item.text }, room, .Right)
-    let left = std.u64.saturating_sub(room, title.str_width() + 2)
-    let reason = if left < 8 { "" } else { first_words(if thought { item.text } else { item.why }, left) }
-    let gap = std.u64.saturating_sub(room, title.str_width() + (if reason.is_empty() { 0 } else { reason.str_width() + 2 }))
-    let pieces: Vec<Piece> = [Piece { text: "$sign ", ink }, Piece { text: title, ink: if thought { .Soft } else { .Text } }]
-    if !reason.is_empty() { pieces.push(Piece { text: "  $reason", ink: .Soft }) }
-    if !took.is_empty() {
-        pieces.push(Piece { text: std.text.repeat(" ", gap) })
-        pieces.push(Piece { text: took, ink: if item.state is .Failed { .Bad } else { .Soft } })
+    if !item.diff.is_empty() {
+        let lines: Vec<Line> = []
+        for l in item.diff.lines() { wrap([Piece { text: l.clone(), ink: if l.starts_with("+") { .Live } else if l.starts_with("-") { .Bad } else { .Soft } }], width, 2, 3, mut lines) }
+        folded(move lines, DIFF, item.open, mut out)
     }
-    out.push(Line { indent: 2, pieces })
-    if !item.open { return }
-    if thought { return out.append_move(formatted(item.text, width, 4)) }
-    for (label, value) in given(item.input) {
-        out.push(Line { indent: 4, pieces: [Piece { text: label.clone(), ink: .Soft }] })
-        plain(value, .Text, width, 6, mut out)
-    }
-    let result = match item.state {
-        .Running | .Unknown => "No result yet"
-        .Failed => "What went wrong"
-        .Ok => "Result"
-    }
-    out.push(Line { indent: 4, pieces: [Piece { text: result, ink: .Soft }] })
-    if !(item.state is .Running | .Unknown) { plain(if item.output.is_empty() { "(nothing)" } else { item.output }, .Text, width, 6, mut out) }
+    // What a tool only read is its own business. What a command printed is what happened.
+    let runs = std.text.ascii_lower_str(item.name) is "bash" | "run_command"
+    if item.output.is_empty() || !(item.open || bad || runs) { return }
+    let lines: Vec<Line> = []
+    plain(item.output, if bad { .Text } else { .Soft }, width, 2, mut lines)
+    folded(move lines, if bad { WRONG } else { PRINTED }, item.open, mut out)
+}
+
+/// The first `most` of `lines`, and how many more there are. One more line is not worth hiding.
+priv fn folded(move lines: Vec<Line>, most: u64, open: bool, mut out: Vec<Line>) {
+    let all = lines.len()
+    let more = !open && all > most + 1
+    if more { lines.truncate(most) }
+    out.append_move(move lines)
+    if more { out.push(Line { indent: 2, pieces: [Piece { text: "▸ ${all - most} more lines", ink: .Soft }] }) }
 }
 
 /// A tool's input as labelled values. A cut-off input is no longer valid JSON and is shown as it is.
@@ -227,6 +243,9 @@ priv fn join_text(pieces: Vec<Piece>) -> str {
     for p in pieces { text.push(p.text) }
     text
 }
+
+/// One line of an agent's text without the marks of Markdown.
+pub fn unmarked(text: str) -> str { join_text(inline(text)) }
 
 /// Bold, code and links inside a line. A mark without its partner is ordinary text.
 priv fn inline(text: str) -> Vec<Piece> {

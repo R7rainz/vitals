@@ -30,12 +30,14 @@ priv fn actions() -> Vec<Action> {
     let list: Vec<(str, str, u32, str)> = [
         ("new", "n", MAIN | ACCOUNTS, "start a new agent")
         ("answer", "a", MAIN | ACCOUNTS, "answer the agent that asks")
-        ("reply", "r", MAIN, "write to the agent")
+        ("write", "i", MAIN, "write in the message box")
+        ("reply", "r", MAIN, "the same as write")
         ("stop", "s", MAIN, "stop the agent")
         ("delete", "x", MAIN | ACCOUNTS, "delete the agent or account")
         ("accounts", "c", MAIN, "open the accounts screen")
         ("quit", "q", MAIN | ACCOUNTS, "close the app")
-        ("help", "?", MAIN | ACCOUNTS, "show the keys")
+        ("menu", "space", MAIN | ACCOUNTS, "show every key that works right now")
+        ("help", "?", MAIN | ACCOUNTS, "the same as menu")
         ("find", "f", MAIN, "find an agent by name, task, folder or state")
         ("search", "/", MAIN, "search this timeline")
         ("search_all", "g", MAIN, "search every agent")
@@ -82,9 +84,11 @@ pub fn knobs() -> Vec<Knob> {
         knob("slots", "how many agents work at once, 1 to 64. Applies after Vitals restarts", "8")
         knob("model", "model for new agents, \"\" for the account's default", "\"\"")
         knob("effort", "effort for new agents: low, medium, high, xhigh, max or \"\"", "\"\"")
+        knob("awake", "keep the Mac from falling asleep while an agent works, true or false. A closed lid still puts it to sleep", "true")
         knob("notify.need", "Mac notification when an agent asks you something, true or false", "true")
         knob("notify.failed", "Mac notification when an agent fails, true or false", "true")
         knob("notify.done", "Mac notification when an agent finishes, true or false", "true")
+        knob("notify.helpers", "Mac notifications from helpers too, not only from the agent that leads them, true or false", "false")
         knob("theme.accent", "marks and headings", "your terminal's bright blue")
         knob("theme.background", "the ground of the app", "#000000")
         knob("theme.text", "ordinary text", "#E7E5E4")
@@ -128,9 +132,11 @@ pub fn value_of(s: Settings, name: str) -> str {
         "slots" => "${s.slots}"
         "model" => s.model.clone()
         "effort" => s.effort.clone()
+        "awake" => "${s.awake}"
         "notify.need" => "${s.notify.need}"
         "notify.failed" => "${s.notify.failed}"
         "notify.done" => "${s.notify.done}"
+        "notify.helpers" => "${s.notify.helpers}"
         "theme.accent" => s.theme.accent.clone()
         "theme.background" => s.theme.background.clone()
         "theme.text" => s.theme.text.clone()
@@ -152,7 +158,7 @@ pub fn line_for(name: str, value: str) -> str fails { Refused } {
         fail Refused { message: "There is no setting called ${clip(name, 60)}. show_settings lists them all" }
     }
     // The number and the yes-or-no settings are written bare, everything else in quotes.
-    if name == "slots" || name.starts_with("notify.") {
+    if name == "slots" || name == "awake" || name.starts_with("notify.") {
         let word = if value.is_empty() { knob.default.clone() } else { value.clone() }
         let number: Option<u64> = try std.num.parse_u64(word)
         let fits = if name == "slots" { number is .Some(_) } else { word == "true" || word == "false" }

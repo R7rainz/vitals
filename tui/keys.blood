@@ -33,6 +33,11 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
                 form.paste(text)
                 a.keep_draft(form)
                 a.form = .Some(form)
+            } else if a.has_box() && a.confirm is .None && !a.menu {
+                a.writing = true
+                a.load_box()
+                let _ = a.box.input.paste(text)
+                a.keep_box()
             }
             .Redraw
         }
@@ -42,7 +47,8 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
 }
 
 pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
-    if mods & terminal.MOD_CTRL != 0 && (code == 'c' || code == 'C') { return .Quit }
+    if mods & terminal.MOD_CTRL != 0 && (code == 'c' || code == 'C') { return a.interrupt() }
+    a.pressed_at = 0
     a.note = ""
     a.free_top = false
     if a.confirm is .Some(c) {
@@ -59,10 +65,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         }
         return .Redraw
     }
-    if a.help {
-        a.help_key(code)
-        return .Redraw
-    }
+    if a.menu && !a.menu_key(code) { return .Redraw }
     if a.picker is .Some(p) {
         a.picker_key(p.clone(), code, mods)
         return .Redraw
@@ -88,12 +91,17 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.open_picker(.Agents)
         return .Redraw
     }
+    if a.is_writing() {
+        a.load_box()
+        a.box_key(code, mods)
+        return .Redraw
+    }
     if mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0 { return .None }
     let k = a.look.keys
     if code == k.quit { return .Quit }
-    if code == k.help {
-        a.help = true
-        a.help_top = 0
+    if code == k.menu || code == k.help {
+        a.menu = true
+        a.menu_top = 0
         return .Redraw
     }
     if a.accounts is .Some(list) && code != k.answer {
@@ -126,7 +134,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c >= '1' && c <= '9' => a.jump_to((c - '1').to_u64())
         c if c == k.new => a.form = .Some(a.new_agent())
         c if c == k.answer => a.answer()
-        c if c == k.reply => a.reply()
+        c if c == k.write || c == k.reply => a.write()
         c if c == k.stop => a.stop()
         c if c == k.delete => a.delete()
         c if c == k.go_on => a.go_on()
@@ -144,17 +152,6 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         _ => if a.pane is .Story { a.story_key(code) } else { a.list_key(code) }
     }
     .Redraw
-}
-
-/// Any key closes the page with all keys, except those that read on when it is longer than the window.
-priv fn App.help_key(mut a: App, code: u32) {
-    let (_, seen, rows) = a.help_size()
-    let by: i64 = match way_of(code) { .Up => -1, .Down => 1, .PageUp => -seen.to_i64(), .PageDown => seen.to_i64(), _ => 0 }
-    if by == 0 || rows <= seen {
-        a.help = false
-        return
-    }
-    a.help_top = std.num.clamp<i64>(a.help_top.to_i64() + by, 0, (rows - seen).to_i64()).to_u64()
 }
 
 priv fn call_for(c: Confirm) -> Call {
@@ -197,7 +194,8 @@ priv fn App.list_key(mut a: App, code: u32) {
         .PageDown => a.move_cursor(page)
         .Home => a.move_cursor(-a.rows.len().to_i64())
         .End => a.move_cursor(a.rows.len().to_i64())
-        .Enter | .Right => a.start_reading()
+        .Enter => a.write()
+        .Right => a.start_reading()
         .Back => if a.cut_line().is_empty() { a.start_reading() } else { a.cut_seen = true }
         _ => {}
     }
@@ -205,7 +203,9 @@ priv fn App.list_key(mut a: App, code: u32) {
 
 pub fn App.move_cursor(mut a: App, by: i64) {
     if a.rows.is_empty() { return }
-    let at = std.num.clamp<i64>(a.row_at().to_i64() + by, 0, a.rows.len().to_i64() - 1)
+    // From an empty chat the first step lands on the first agent.
+    let at = std.num.clamp<i64>(a.row_at().to_i64() + if a.fresh { 0 } else { by }, 0, a.rows.len().to_i64() - 1)
+    a.fresh = false
     a.cursor = a.agents[a.rows[at.to_u64()].at].id.clone()
     a.show_beside()
 }
@@ -232,7 +232,7 @@ priv fn App.jump_to_waiting(mut a: App) {
 
 // The open agent
 
-priv fn App.story_key(mut a: App, code: u32) {
+fn App.story_key(mut a: App, code: u32) {
     let page = std.num.max<i64>(a.reader.page - 2, 1)
     match way_of(code) {
         .Back => a.leave_story()
@@ -242,7 +242,8 @@ priv fn App.story_key(mut a: App, code: u32) {
         .PageDown => if a.reader.at_end() { a.later() } else { a.reader.scroll(page) }
         .Home => if a.reader.at_start() { a.earlier() } else { a.reader.to_start() }
         .End => a.to_newest()
-        .Enter | .Right => a.reader.toggle()
+        .Right => a.reader.toggle()
+        .Enter => if a.reader.picked is .Some(_) { a.reader.toggle() } else { a.write() }
         .Other => {}
     }
 }
@@ -256,7 +257,7 @@ fn App.earlier(mut a: App) { if a.reader.extend(a.last_event(), false) { a.load(
 /// In a part from the past the text goes on below its end.
 priv fn App.later(mut a: App) { if a.reader.extend(a.last_event(), true) { a.load() } }
 
-priv fn App.to_newest(mut a: App) {
+fn App.to_newest(mut a: App) {
     if a.reader.story.is_past {
         a.reader = Reader.open(a.reader.story.id, a.last_event())
         a.load()
@@ -274,7 +275,7 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
         a.picker = .Some(next)
         return .Redraw
     }
-    if a.form is .Some(_) || a.accounts is .Some(_) || a.help { return .None }
+    if a.form is .Some(_) || a.accounts is .Some(_) || a.menu { return .None }
     if a.reader.is_open() && col >= a.list_width() {
         // The column under the mouse moves, whichever is in focus.
         let back = a.focus
@@ -293,7 +294,7 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Agent { row } => {
             if row >= a.rows.len() { return .None }
             a.jump_to(row)
-            a.start_reading()
+            a.write()
         }
         .Column { at } => if at < a.columns.len() { a.go(a.id_in(at)) }
         .Item { column, at } => {
@@ -314,6 +315,7 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
             a.take_choice(next)
         }
         .Asking => a.answer()
+        .Box => a.write()
         .Key { code } => return a.on_key(code, 0)
     }
     .Redraw
@@ -321,13 +323,13 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
 
 // Things to do with an agent
 
-/// Opens the answer for the agent that asks: the one under the cursor, else the one that has waited longest.
+/// Goes to the box of the agent that asks: the one under the cursor, else the one that has waited longest.
 fn App.answer(mut a: App) {
     let id = a.asking() ?? return a.say("No agent has a question right now", false)
     a.accounts = .None
     a.pane = .Story
     a.go(id)
-    a.reply()
+    a.write()
 }
 
 /// The agent whose question is next.
@@ -340,18 +342,6 @@ pub fn App.asking(a: App) -> Option<str> {
         first = .Some(i)
     }
     if first is .Some(i) { .Some(a.agents[i].id.clone()) } else { .None }
-}
-
-fn App.reply(mut a: App) {
-    let i = a.find(a.cursor) ?? return
-    let name = a.name_of(a.cursor)
-    let asks = a.agents[i].state == "needs_you"
-    let hint = if a.agents[i].is_busy() { "It works right now and reads this when the turn ends" } else { "" }
-    if !a.has_both() { a.start_reading() }
-    a.form = .Some(Form {
-        goal: .Reply { id: a.cursor.clone() }, title: if asks { "Answer $name" } else { "Message to $name" }, submit: "send",
-        fields: [text_field("text", "", hint, 4, a.drafts.get_cloned(a.cursor) ?? "")],
-    })
 }
 
 priv fn App.stop(mut a: App) {

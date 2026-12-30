@@ -30,7 +30,7 @@ pub fn run(port: u16) -> u8
         defer std.sync.Channel.release(move calls)
         let waker = wake.waker()
         let view = load_view(at.home)
-        let app = App { port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), view_saved: view }
+        let app = App { port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
@@ -38,6 +38,7 @@ pub fn run(port: u16) -> u8
             let status = tui.run(
                 mut screen, mut app, config, wake, inbox,
                 { mut a, mut v =>
+                    a.learn_branch()
                     a.fit(v.width().to_u64(), v.height().to_u64(), vitals.core.now_ms())
                     a.draw(mut v)
                     // A new size can open a timeline.

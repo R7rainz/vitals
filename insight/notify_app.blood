@@ -1,0 +1,78 @@
+/// The tiny Mac app that shows our notifications. The system's own `osascript` can show one too, but a click on that opens
+/// the Script Editor. This one is built on this Mac, by the Mac's own tools, and a click runs `vitals show <agent>`.
+namespace vitals.insight
+
+const SCRIPT: str = """
+use framework "Foundation"
+use framework "AppKit"
+use scripting additions
+
+-- Shows one notification: applet TITLE TEXT PROGRAM AGENT PORT HOME. macOS starts it again when that one is clicked.
+property clicked : false
+
+on run
+	set centre to current application's NSUserNotificationCenter's defaultUserNotificationCenter()
+	centre's setDelegate:me
+	set args to (current application's NSProcessInfo's processInfo()'s arguments()) as list
+	if (count of args) is 7 then
+		set banner to current application's NSUserNotification's alloc()'s init()
+		banner's setTitle:(item 2 of args)
+		banner's setInformativeText:(item 3 of args)
+		banner's setUserInfo:{program:item 4 of args, agent:item 5 of args, port:item 6 of args, home:item 7 of args}
+		centre's deliverNotification:banner
+	end if
+	-- A click arrives within moments of the start.
+	repeat 20 times
+		if clicked then exit repeat
+		current application's NSRunLoop's currentRunLoop()'s runUntilDate:(current application's NSDate's dateWithTimeIntervalSinceNow:0.1)
+	end repeat
+end run
+
+on userNotificationCenter:centre shouldPresentNotification:banner
+	return true
+end userNotificationCenter:shouldPresentNotification:
+
+on userNotificationCenter:centre didActivateNotification:banner
+	set clicked to true
+	set info to banner's userInfo()
+	set program to (info's objectForKey:"program") as text
+	set agent to (info's objectForKey:"agent") as text
+	set port to (info's objectForKey:"port") as text
+	set home to (info's objectForKey:"home") as text
+	centre's removeDeliveredNotification:banner
+	do shell script "VITALS_HOME=" & quoted form of home & " " & quoted form of program & " show " & quoted form of agent & " --port " & quoted form of port & " >/dev/null 2>&1 &"
+end userNotificationCenter:didActivateNotification:
+"""
+
+/// Where the app is, once it is there and up to date. `.None` when this is no Mac or it could not be built.
+fn notify_app(home: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    let app = "$home/Vitals.app"
+    let built_from = "$home/notify.applescript"
+    if (std.sys.Fs.read_text(built_from) ?? "") == SCRIPT && (std.sys.Fs.exists("$app/Contents/MacOS") ?? false) { return .Some(app) }
+    let source = "$home/notify.new.applescript"
+    std.sys.Fs.write(source, std.bytes.of_str(SCRIPT)) catch { _ => return .None }
+    let info = "$app/Contents/Info.plist"
+    // Its own name in the Mac's notification settings, and no icon in the Dock while it runs.
+    let steps: Vec<Vec<str>> = [
+        ["/usr/bin/osacompile", "-o", app.clone(), source.clone()],
+        ["/usr/bin/plutil", "-replace", "CFBundleIdentifier", "-string", "dev.vitals.notify", info.clone()],
+        ["/usr/bin/plutil", "-replace", "LSUIElement", "-bool", "true", info.clone()],
+        ["/usr/bin/codesign", "--force", "-s", "-", app.clone()],
+    ]
+    for step in steps { if !runs(step) { return .None } }
+    // Last, so a half-built app is built again.
+    std.sys.Fs.rename(source, built_from) catch { _ => return .None }
+    .Some(app)
+}
+
+/// Runs a program to its end. `true` when it said all is well.
+fn runs(line: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(line[0])
+    for i in 1..line.len() { std.sys.arg(mut cmd, line[i]) }
+    std.sys.timeout(mut cmd, 20_000_000_000)
+    let done = std.sys.Process.run(cmd) catch { _ => return false }
+    match done.status {
+        .Code { code } => code == 0
+        _ => false
+    }
+}

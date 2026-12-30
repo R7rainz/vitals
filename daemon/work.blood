@@ -276,6 +276,8 @@ priv fn run_runner(turn: vitals.engines.Turn) -> RunnerEnd
     let options = std.sys.SpawnOptions.piped()
     options.stderr = std.sys.Stream.Inherit
     let child = std.sys.spawn_io(cmd, options)?
+    let awake = keep_awake(vitals.core.Hub.home(), child.pid().to_u64())
+    defer let_sleep(move awake)
     // Its stdin stays open. When it closes, because this program died, the runner ends itself and its engine.
     let sent = try child.write_all("${std.json.encode(turn)}\n")
     let ended: Option<vitals.core.Event> = .None

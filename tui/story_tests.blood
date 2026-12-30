@@ -10,16 +10,23 @@ fn shown(s: Story) -> str {
     std.text.join(out, " | ").replace("Kind.", "")
 }
 
-test "a turn reads as request, steps, answer and end" {
+/// Where the item with `text` is. One past the end when there is none.
+fn place_of(s: Story, text: str) -> u64 {
+    for i in 0..s.items.len() { if s.items[i].text == text { return i } }
+    s.items.len()
+}
+
+test "a turn reads as request, calls, answer and end" {
     let s = Story.new("a1", 0)
-    let step = vitals.core.Event { tool: "read_file", why: "To see it", detail: "{}", ..ev(3, "tool", "Reads a.txt") }
+    let step = vitals.core.Event { tool: "read_file", detail: "{\"file_path\":\"a.txt\"}", ..ev(3, "tool", "Reading a.txt") }
     let result = vitals.core.Event { tool: "read_file", ok: false, detail: "gone", ..ev(4, "result", "") }
     let usage = vitals.core.Event { tokens_in: 1000, tokens_out: 500, ..ev(6, "usage", "") }
     let good = s.fill([ev(1, "user", "Fix it"), ev(2, "session", "x"), step, result, ev(5, "say", "Done."), usage, ev(7, "done", "")])
     assert good
-    assert shown(s) == "Asked: Fix it | Step: Reads a.txt | Say: Done. | Ended: Finished"
-    assert s.items[2].state is .Failed && s.items[2].output == "gone" && s.items[2].took == 1000
-    assert s.items[4].why == "took 6s, 1.5k tokens"
+    assert shown(s) == "Asked: Fix it | Step: a.txt | Say: Done. | Ended: "
+    let read = s.items[place_of(s, "a.txt")]
+    assert read.state is .Failed && read.output == "gone" && read.took == 1000 && read.name == "read_file"
+    assert s.items[s.items.len() - 1].why == "6s, 1.5k tokens"
 }
 
 test "live pieces grow one answer, and the full answer replaces them" {
@@ -52,22 +59,10 @@ test "events are never lost and never doubled" {
     assert !joined
 }
 
-test "older steps fold and unfold" {
-    let s = Story.new("a1", 0)
-    let events = [ev(1, "user", "Go")].to_vec()
-    for i in 2..12 { events.push(vitals.core.Event { tool: "t", ..ev(i, "tool", "Step $i") }) }
-    let _ = s.fill(events)
-    assert shown(s).starts_with("Asked: Go | Fold: 4 earlier steps | Step: Step 6 |")
-    s.toggle(1)
-    assert shown(s).contains("Step: Step 2 |")
-    s.toggle(1)
-    assert !shown(s).contains("Step: Step 2 |")
-}
-
 test "a finished turn that asked something waits for the answer" {
     let s = Story.new("a1", 0)
     let _ = s.fill([ev(1, "user", "Go"), ev(2, "need", "Which one?"), ev(3, "done", "")])
-    assert shown(s) == "Asked: Go | Question: Which one? | Ended: Waits for your answer"
+    assert shown(s) == "Asked: Go | Question: Which one? | Ended: "
 }
 
 test "text from an agent cannot steer the terminal" {
@@ -83,7 +78,82 @@ test "changed files and a check are one line that unfolds, and can be found" {
     let _ = s.fill([ev(1, "user", "Fix it"), changed, check])
     assert shown(s) == "Asked: Fix it | Note: 1 file changed | Warning: Not proved: `npm test` failed"
     assert s.fits(1, "login.ts") && s.fits(2, "tests failed")
-    let closed = lines_of(s.items[2], "", Look {}, 60, 0).len()
+    let closed = lines_of(s.items[2], "", Look {}, 60).len()
     s.toggle(2)
-    assert closed == 1 && lines_of(s.items[2], "", Look {}, 60, 0).len() == 2
+    assert closed == 1 && lines_of(s.items[2], "", Look {}, 60).len() == 2
+}
+
+fn call_of(seq: u64, tool: str, call: str, input: str) -> vitals.core.Event {
+    vitals.core.Event { tool: tool.clone(), call: call.clone(), detail: input.clone(), ..ev(seq, "tool", "") }
+}
+
+fn read_of(seq: u64, path: str) -> vitals.core.Event { call_of(seq, "Read", "", "{\"file_path\":\"$path\"}") }
+
+fn result_of(seq: u64, tool: str, ok: bool) -> vitals.core.Event { vitals.core.Event { tool: tool.clone(), ok, ..ev(seq, "result", "") } }
+
+test "files read in a row are one line with their names, except one that still runs or failed" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), read_of(2, "/a"), result_of(3, "Read", true)])
+    assert shown(s) == "Asked: Go | Step: /a"
+    let _ = s.fill([read_of(4, "/b"), result_of(5, "Read", true), read_of(6, "/b"), result_of(7, "Read", true), read_of(8, "/c"), result_of(9, "Read", false), read_of(10, "/d")])
+    assert shown(s) == "Asked: Go | Fold: /a, /b | Step: /c | Step: /d"
+    let at = place_of(s, "/a, /b")
+    s.toggle(at)
+    assert shown(s) == "Asked: Go | Fold: /a, /b | Step: /a | Step: /b | Step: /b | Step: /c | Step: /d"
+    s.toggle(at)
+    assert !shown(s).contains("Step: /a |")
+    // Another call ends the row.
+    let _ = s.fill([call_of(11, "Bash", "", "{\"command\":\"ls\"}"), read_of(12, "/e"), result_of(13, "Read", true)])
+    assert shown(s).ends_with("| Step: ls | Step: /e")
+    // A search still finds what is folded.
+    let first = place_of(s, "/a")
+    assert s.items[first].hidden
+    s.reveal(first)
+    assert !s.items[first].hidden
+}
+
+test "each result goes to its own call, also when they end in another order" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), call_of(2, "Bash", "x", "{\"command\":\"one\"}"), call_of(3, "Bash", "y", "{\"command\":\"two\"}")])
+    let _ = s.fill([vitals.core.Event { call: "y", detail: "second", ..result_of(4, "Bash", true) }])
+    assert s.items[place_of(s, "one")].state is .Running && s.items[place_of(s, "two")].output == "second"
+}
+
+test "a question shows by itself, and the call that asked it only when it failed" {
+    let start = vitals.core.Event { account: "one", ..ev(2, "status", "Starting with one") }
+    for good in [true, false] {
+        let s = Story.new("a1", 0)
+        let _ = s.fill([ev(1, "user", "Go"), start.clone(), call_of(3, "mcp__vitals__ask_person", "", "{}"), ev(4, "need", "Which **one**?"), result_of(5, "mcp__vitals__ask_person", good)])
+        assert shown(s) == if good { "Asked: Go | Question: Which **one**?" } else { "Asked: Go | Step:  | Question: Which **one**?" }
+        let at = place_of(s, "Which **one**?")
+        assert text_of(lines_of(s.items[at], "", Look {}, 60)) == "\n? Which one?" && s.items[at].state is .Running
+        let _ = s.fill([ev(6, "user", "This")])
+        assert s.items[at].state is .Ok
+    }
+}
+
+test "a message for a working agent waits apart until its turn starts, and a stop drops only those of other agents" {
+    let s = Story.new("a1", 0)
+    let later = vitals.core.Event { why: "you", ..ev(2, "message", "${WAITS}And the docs") }
+    let theirs = vitals.core.Event { why: "a2", ..ev(3, "message", "${WAITS}And hurry") }
+    let _ = s.fill([ev(1, "user", "Go"), later, theirs])
+    assert shown(s) == "Asked: Go" && s.waiting.len() == 2
+    let _ = s.fill([ev(4, "stopped", "Stopped")])
+    assert s.waiting == [Waiting { text: "And the docs", from: "you" }]
+    let _ = s.fill([ev(5, "user", "And the docs")])
+    assert s.waiting.is_empty() && shown(s).ends_with("Asked: And the docs")
+}
+
+test "a conversation looks like one" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([
+        ev(1, "user", "Fix the readme"), ev(2, "say", "I'll look at it **first**.")
+        read_of(3, "README.md"), vitals.core.Event { ts: 3500, ..result_of(4, "Read", true) }
+        call_of(5, "Edit", "", "{\"file_path\":\"README.md\",\"old_string\":\"a\\nb\",\"new_string\":\"a\\nc\"}"), vitals.core.Event { ts: 5500, ..result_of(6, "Edit", true) }
+        call_of(7, "Bash", "", "{\"command\":\"npm test\"}"), vitals.core.Event { detail: "1\n2\n3\n4\n5\n6\n7", ..result_of(9, "Bash", true) }
+        ev(10, "say", "Done."), vitals.core.Event { tokens_in: 200_000, tokens_out: 36_000, ..ev(11, "usage", "") }, ev(29, "done", "Finished"),
+    ])
+    let out: Vec<Line> = []
+    for i in s.items { out.append_move(lines_of(i, "", Look {}, 60)) }
+    assert text_of(out) == "\n> Fix the readme\n\nI'll look at it first.\n\n* Read  README.md\n* Edit  README.md  +1 -1\n   a\n  -b\n  +c\n* Bash  npm test  2s\n  1\n  2\n  3\n  4\n  ▸ 3 more lines\n\nDone.\n\n28s, 236k tokens"
 }

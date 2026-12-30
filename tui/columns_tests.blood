@@ -80,12 +80,20 @@ test "a small window falls back to the agent in focus, and a wider one brings th
     assert !app.split && app.columns.is_empty() && app.reader.story.id == "b" && !picture(mut app, 120, false).contains("Agent a")
 }
 
+test "side by side also starts from an empty chat" {
+    let app = ready(120)
+    app.new_chat()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    press(mut app, "v")
+    assert app.is_split() && !app.fresh && app.cursor == app.reader.story.id && !app.cursor.is_empty()
+}
+
 test "a column whose agent was deleted goes to another one, and the last agent ends it" {
     let app = side_by_side(120)
     let _ = app.on_msg(frame("gone", "a"))
     assert app.columns.len() == 2 && !in_columns(app).contains("a") && in_columns(app).contains(app.cursor) && app.reader.is_open()
     for id in ["b", "c", "d"] { let _ = app.on_msg(frame("gone", id)) }
-    assert !app.split && !app.reader.is_open() && app.pane is .List
+    assert !app.split && !app.reader.is_open() && app.fresh && app.pane is .Story
     let _ = picture(mut app, 120, false)
 }
 

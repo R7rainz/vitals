@@ -64,6 +64,9 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
     }
 }
 
+/// Shorter keys are stand-ins for local servers. Real ones have 20 characters and more.
+const MIN_SECRET: u64 = 12
+
 /// Every event leaves through here, so no field of any of them can carry the key, whatever a model or a command says.
 priv layer HideKey(key: str): std.sys.Stdio needs { std.sys.Stdio } {
     fn write_out(bytes: [u8]) fails { std.sys.IoError } {
@@ -132,7 +135,7 @@ priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt,
 /// Runs one tool and shows it to the person.
 priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
     let (text, why) = describe(call.name, call.text)
-    emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_DETAIL), call: call.id.clone() })
+    emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_INPUT), call: call.id.clone() })
     let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port }
     let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
     // The daemon's own API is plain HTTP on this machine.
@@ -144,7 +147,8 @@ priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
 }
 
 /// Nothing that leaves this engine may contain the key, even when a server or a command prints it.
-priv fn without_key(text: str, key: str) -> str { text.replace(key, "[key hidden]") }
+/// A local server takes any word as its key, such as `ollama`. That is no secret, and hiding it would garble normal text.
+priv fn without_key(text: str, key: str) -> str { if key.len() < MIN_SECRET { text.clone() } else { text.replace(key, "[key hidden]") } }
 
 /// One complete reply, trying again where that can help.
 priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { Halt, std.sys.IoError } {

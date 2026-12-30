@@ -11,7 +11,7 @@ fn reading(texts: Vec<str>) -> App {
     let app = ready(80)
     app.agents[app.find("a") ?? 0].last_seq = texts.len()
     app.cursor = "a"
-    key(mut app, terminal.KEY_ENTER)
+    key(mut app, terminal.KEY_RIGHT)
     let events = [said(i + 1, texts[i]) for i in 0..texts.len()]
     let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(events) })
     app.calls.clear()
@@ -82,7 +82,7 @@ test "jumping works in the list and while reading" {
     let ids = [app.agents[r.at].id.clone() for r in app.rows]
     press(mut app, "1]")
     assert app.cursor == ids[1] && app.pane is .List
-    key(mut app, terminal.KEY_ENTER)
+    key(mut app, terminal.KEY_RIGHT)
     press(mut app, "3")
     assert app.reader.story.id == ids[2] && app.pane is .Story
     press(mut app, "]")
@@ -100,9 +100,9 @@ test "jumping works in the list and while reading" {
 test "each agent keeps its place and its unfinished message" {
     let app = reading(["line $i" for i in 0..60])
     for _ in 0..20 { key(mut app, terminal.KEY_UP) }
-    let before = picture(mut app, 80, false)
     press(mut app, "rhalf")
     key(mut app, terminal.KEY_ESCAPE)
+    let before = picture(mut app, 80, false)
     press(mut app, "``")
     app.go("c")
     app.go("a")
@@ -111,8 +111,7 @@ test "each agent keeps its place and its unfinished message" {
     app.fit(80, 24, 10_000)
     let after = picture(mut app, 80, false)
     assert after == before
-    press(mut app, "r")
-    assert app.form is .Some(f) && f.value("text") == "half"
+    assert app.box.input.text() == "half"
 }
 
 test "a search in the timeline finds up and down, and says when there is no more" {
@@ -135,7 +134,7 @@ test "a search goes on in older events, and comes back when it finds nothing" {
     let app = ready(80)
     app.agents[app.find("a") ?? 0].last_seq = 700
     app.cursor = "a"
-    key(mut app, terminal.KEY_ENTER)
+    key(mut app, terminal.KEY_RIGHT)
     let answers: u64 = 0
     press(mut app, "/zebra")
     key(mut app, terminal.KEY_ENTER)
@@ -170,41 +169,11 @@ test "one search in all histories at a time, and its hits open at the event" {
     assert app.cursor == "a" && app.reader.hit == .Some(3) && app.reader.search == "login"
 }
 
-test "the page with all keys shows them, and any key closes it" {
-    let app = ready(80)
-    press(mut app, "?")
-    let text = picture(mut app, 80, false)
-    for (name, does) in all_keys(Keys {}) { assert text.contains(does[0..std.num.min<u64>(does.len(), 20)]) && text.contains(name) }
-    press(mut app, "x")
-    assert !app.help && app.confirm is .None
-}
-
-fn small_picture(mut a: App) -> str {
-    let t = tui.TestApp.new<Msg>(60, 15)
-    a.fit(60, 15, 10_000)
-    t.draw { mut v => a.draw(mut v) }
-    t.text()
-}
-
-test "in a small window the page with all keys reads on, and its key is always at the bottom" {
-    let app = ready(60)
-    assert small_picture(mut app).contains("? all keys")
-    press(mut app, "?")
-    let seen = small_picture(mut app)
-    for i in 0..5 {
-        let _ = app.on_key(terminal.KEY_PAGE_DOWN, 0)
-        seen.push(small_picture(mut app))
-    }
-    for (_, does) in all_keys(Keys {}) { assert seen.contains(does) }
-    press(mut app, "q")
-    assert !app.help
-}
-
 test "undo asks first, and is sure only after the daemon's warning was read" {
     let app = ready(80)
     app.cursor = "a"
     app.agents[app.find("a") ?? 0].last_seq = 3
-    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let _ = app.on_key(terminal.KEY_RIGHT, 0)
     let changed = vitals.core.Event { ..said(2, "2 files changed") }
     changed.kind = "changed"
     let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode([said(1, "x"), changed, said(3, "Done")].to_vec()) })
@@ -240,7 +209,7 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     press(mut app, "r")
     let _ = app.on_msg(.Unsure { call: first, why: warning.clone() })
     press(mut app, "yes")
-    assert app.calls.len() == 2 && app.form is .Some(f) && f.value("text") == "yes"
+    assert app.calls.len() == 2 && app.confirm is .None && app.box.input.text() == "yes"
 }
 
 test "a check is saved only after the whole command and the project were on the screen" {

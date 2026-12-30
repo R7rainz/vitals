@@ -18,7 +18,7 @@ pub struct Place {
     pub open: Vec<u64> = []
 }
 
-/// A block of steps and its first step come from the same event, so its number alone would not tell them apart.
+/// The line for files read in a row and the first of them come from the same event, so its number alone would not do.
 priv fn key_of(i: Item) -> u64 { i.seq * 2 + if i.kind is .Fold { 1 } else { 0 } }
 
 pub struct Reader {
@@ -94,7 +94,7 @@ pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
     let n = r.story.items.len()
     r.heights.truncate(n)
     for i in std.num.min<u64>(r.story.changed, n)..n {
-        let h = lines_of(r.story.items[i], "", look, width, 0).len().to_i64()
+        let h = lines_of(r.story.items[i], "", look, width).len().to_i64()
         let _ = if i < r.heights.len() { r.heights.set_height(i, h) } else { r.heights.push(h) }
     }
     r.story.changed = n
@@ -130,12 +130,13 @@ priv fn Reader.top_place(r: Reader) -> Place {
 /// Whether Enter does something on item `i`.
 pub fn Reader.can_pick(r: Reader, i: u64) -> bool {
     if i >= r.story.items.len() || r.heights.height(i) == 0 { return false }
-    r.story.items[i].kind is .Step | .Think | .Fold | .Asked | .Wrote || !r.story.items[i].output.is_empty()
+    let x = r.story.items[i]
+    if x.kind is .Fold { !x.text.is_empty() } else { x.kind is .Step | .Think | .Asked | .Wrote || !x.output.is_empty() }
 }
 
 /// The line the person sees for item `i`: its first one that is not blank.
 priv fn Reader.title_of(r: Reader, i: u64) -> i64 {
-    r.heights.top(i) + if r.story.items[i].kind is .Asked | .Wrote { 1 } else { 0 }
+    r.heights.top(i) + if r.story.items[i].gap { 1 } else { 0 }
 }
 
 priv fn Reader.sees(r: Reader, line: i64) -> bool {
@@ -235,7 +236,7 @@ pub fn Reader.land(mut r: Reader, at: u64, look: Look) {
     let long = r.story.items[at].kind is .Asked | .Wrote
     if (!shown || long) && !r.story.items[at].open { r.story.toggle(at) }
     let line: i64 = 0
-    let lines = lines_of(r.story.items[at], "", look, std.num.max<u64>(r.width, 20), 0)
+    let lines = lines_of(r.story.items[at], "", look, std.num.max<u64>(r.width, 20))
     for i in 0..lines.len() {
         if !places_of(join_text(lines[i].pieces), r.search).is_empty() {
             line = i.to_i64()

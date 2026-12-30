@@ -2,8 +2,8 @@
 /// and only what is on the screen.
 namespace vitals.tui
 
-/// Rows above the timeline: who, where, how much, and a line.
-pub const STORY_HEAD: u64 = 4
+/// Rows above the timeline: who and how it goes, and a line.
+pub const STORY_HEAD: u64 = 2
 
 /// Room for a time such as `12m` in the list.
 const TIME: u64 = 4
@@ -14,11 +14,12 @@ fn App.sign_of(a: App, x: vitals.core.Agent) -> str {
     a.look.sign(if x.state == "idle" && busy > 0 { "queued" } else { state_of(x) })
 }
 
-fn App.draw_empty(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    if !(a.link is .Online) { return }
-    a.line(mut v, t, a.width, false, [])
-    a.line(mut v, t, a.width, false, [Piece { text: "  No agents yet", ink: .Strong }])
-    a.line(mut v, t, a.width, false, [Piece { text: "  Press ", ink: .Soft }, Piece { text: key_name(a.look.keys.new), ink: .Mark }, Piece { text: " to give the first one a task", ink: .Soft }])
+/// The chat that has no agent yet.
+fn App.draw_fresh(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    a.line(mut v, t, width, false, [Piece { text: " New chat", ink: .Strong }])
+    a.line(mut v, t, width, false, [Piece { text: std.text.repeat("─", width), ink: .Soft }])
+    v.col(width: wide(width), height: wide(a.talk_rows())) { mut _v => }
+    a.draw_box(mut v, t, width)
 }
 
 /// One line for each agent: its sign, its name and how long. What it does follows where the list has the whole window.
@@ -55,32 +56,27 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
     let i = a.find(r.story.id) ?? return
     let here = a.pane is .Story && column == a.focus
     let x = a.agents[i]
-    let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+    let (word, detail) = sentence(x, a.helpers_of(x.id), a.now)
+    // The timeline below says what it does, asks or stumbled over.
+    if x.state is "working" | "needs_you" | "failed" { detail = silence(x, a.now) }
     let time = time_of(x, a.now)
-    let name = a.name_of(x.id)
     // Side by side, a mark shows which one the keys work on.
     let lit = here && a.is_split()
-    let state = "${if lit { a.look.cursor } else { " " }}${a.sign_of(x)} $word "
-    let room = std.u64.saturating_sub(width, state.str_width() + time.str_width() + 3)
-    let title = ui.tokens.fit(name, room, .Right)
-    let rest = std.u64.saturating_sub(room, title.str_width() + 2)
+    let sign = "${if lit { a.look.cursor } else { " " }}${a.sign_of(x)}"
+    let room = std.u64.saturating_sub(width, sign.str_width() + word.str_width() + time.str_width() + 6)
+    let title = ui.tokens.fit(a.name_of(x.id), room, .Right)
+    let rest = std.u64.saturating_sub(room, title.str_width())
     a.line(mut v, t, width, lit, [
-        Piece { text: state, ink: ink_of(state_of(x)) }
+        Piece { text: sign, ink: ink_of(state_of(x)) }
         Piece { text: " $title", ink: if a.is_split() && !lit { .Text } else { .Strong } }
-        Piece { text: "  ${pad(doing, rest)} ", ink: .Soft }
+        Piece { text: "  $word", ink: ink_of(state_of(x)) }
+        Piece { text: " ${pad(detail, rest)} ", ink: .Soft }
         Piece { text: time, ink: .Soft }
     ])
-    let place = short_dir(x.dir, a.user_home)
-    if !x.branch.is_empty() { place = "$place, own copy on branch ${clean(x.branch, false)}" }
-    a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(place, width - 2, .Left)}", ink: .Soft }])
-    let facts = [plural(x.steps, "step"), "${short(x.tokens_in + x.tokens_out)} tokens"].to_vec()
-    if x.failed_steps > 0 { facts.insert(1, "${x.failed_steps} failed") ?? () }
-    if x.cost_micros > 0 { facts.push(money(x.cost_micros)) }
-    if !x.model.is_empty() { facts.push(clean(x.model, false)) }
-    if !x.account.is_empty() { facts.push("via ${clean(x.account, false)}") }
-    a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(std.text.join(facts, ", "), width - 2, .Right)}", ink: .Soft }])
     a.draw_place(mut v, t, r, width)
-    a.draw_items(mut v, t, r, width, column, here)
+    let rows = r.page.to_u64()
+    v.col(width: wide(width), height: wide(rows), clip: true) { mut v => a.draw_items(mut v, t, r, width, column, here) }
+    if a.has_box() && column == a.focus { a.draw_box(mut v, t, width) }
 }
 
 /// The line under the head. Says when older or newer events are out of sight.
@@ -101,7 +97,7 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
         let who = if item.kind is .Asked | .Wrote { a.who(item.why) } else { "" }
         let picked = here && r.picked is .Some(p) && p == i
         let first = true
-        for l in lines_of(item, who, a.look, width - 2, a.now) {
+        for l in lines_of(item, who, a.look, width - 2) {
             let blank = l.pieces.is_empty()
             let lit = (picked || here && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold)) && first && !blank
             if !blank { first = false }
@@ -120,7 +116,9 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
 }
 
 /// Who sent a prompt, as the start of a sentence.
-priv fn App.who(a: App, id: str) -> str { if id == "you" || id.is_empty() { "You" } else { a.name_of(id) } }
+fn App.who(a: App, id: str) -> str {
+    if id.starts_with("automation:") { "Automation" } else if id.starts_with("reminder:") { "Reminder" } else if id == "helpers" { "Its helpers" } else { a.name_of(id) }
+}
 
 fn App.draw_accounts(a: App, mut v: tui.View<Msg>, t: tui.Theme, list: Vec<vitals.accounts.AccountView>) {
     let width = a.width
@@ -167,12 +165,11 @@ fn form_height(f: Form, height: u64) -> u64 {
 }
 
 fn App.draw_form(a: App, mut v: tui.View<Msg>, t: tui.Theme, f: Form) {
-    let reply = f.goal is .Reply { .. }
-    let width = if reply { a.story_width() } else { std.num.min<u64>(a.width, 84) }
+    let width = std.num.min<u64>(a.width, 84)
     let inner = width - 4
     let height = form_height(f, a.height)
-    let left = if reply { a.story_left() } else { (a.width - width) / 2 }
-    let top = if reply { std.u64.saturating_sub(a.height, height + 1) } else { std.u64.saturating_sub(a.height, height) / 2 }
+    let left = (a.width - width) / 2
+    let top = std.u64.saturating_sub(a.height, height) / 2
     v.overlay("form", anchor: .Absolute, offset_x: left.to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height),
         background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>
         a.line(mut v, t, inner, false, [Piece { text: f.title.clone(), ink: .Strong }])
