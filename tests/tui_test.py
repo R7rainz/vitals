@@ -64,7 +64,8 @@ class App:
             if select.select([self.fd], [], [], 0.05)[0]:
                 try:
                     got += os.read(self.fd, 65536).decode("utf-8", "replace")
-                except OSError:
+                except OSError:  # Linux says this once the app has let go of the terminal, a moment before it has ended
+                    time.sleep(max(0, end - time.time()))
                     break
         self.out += got
         return got
