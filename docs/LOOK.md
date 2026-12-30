@@ -47,7 +47,8 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 - **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
 - **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
 - **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
-- **A helper** has one row in the chat of its lead: sign, name, pulse, what it does now, how long. Enter opens its chat.
+- **A helper** has one row in the chat of its lead, right above the message line so it never scrolls away: sign, name, pulse, what it
+  does now, how long. It stays until the lead's turn is over. A click or `/helpers` opens its chat. Five rows at most.
 
 ## Your agents
 

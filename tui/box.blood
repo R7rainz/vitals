@@ -23,8 +23,8 @@ priv fn App.text_rows(a: App) -> u64 { std.num.min<u64>(laid_out(a.box.shown().0
 
 priv fn App.unread_rows(a: App) -> u64 { std.num.min<u64>(a.unread().len(), WAITING_ROWS) }
 
-/// The whole box: what waits, the text, and a blank row above and below.
-pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.unread_rows() + a.text_rows() + a.air() } }
+/// The whole box: the helpers, what waits, the text, and a blank row above and below.
+pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.unread_rows() + a.text_rows() + a.air() } }
 
 priv fn App.air(a: App) -> u64 { if a.is_roomy() { 2 } else { 0 } }
 
@@ -35,6 +35,7 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let on = a.is_writing()
     let inner = width - a.before() - a.margin()
     if a.is_roomy() { a.line(mut v, t, width, false, []) }
+    a.draw_helpers(mut v, t, width)
     let unread = a.unread()
     for i in 0..a.unread_rows() {
         let (state, text) = unread[i].clone()

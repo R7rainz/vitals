@@ -119,7 +119,8 @@ Each chat is an agent of its own. One that waits for you is a file on disk witho
 **`/team build the export page with tests`** lets the agent plan the parts, start helpers for them and check the result. You can
 also just ask in your own words: "use two helpers, one for the page and one for the tests".
 
-- Every helper is a chat of its own. Open it, read what it does, and write to it.
+- Every helper is a chat of its own. While it works it has a row above your message line: its steps as bars, what it does now and how
+  long. Click the row, or use `/helpers`, to open its chat, read along and write to it.
 - A helper can wait for others, for example a reviewer that starts when the page and the tests are done.
 - The first agent leads. It is woken when its helpers are done, and only it notifies you.
 - Stopping the lead stops its helpers.
