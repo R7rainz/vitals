@@ -137,8 +137,19 @@ the check says so. A job that fails 3 times in a row switches itself off and tel
 
 ## Accounts
 
-Vitals works with your Claude Code login and with API keys, also of services that speak the OpenAI format. `/account` lists
-them, best first. When one reaches its limit or its login runs out, work goes on with the next one.
+Vitals works with your Claude Code logins and with API keys, also of services that speak the OpenAI format.
+
+```sh
+vitals login work      # adds a login with the name work, and opens the browser
+vitals accounts        # lists them, and how full each one is
+```
+
+In the browser, choose the account you want to add. The same command with a name you already have logs that one in again. A login
+that turns out to be one you have already is not added, because both would share one limit: log out of claude.ai in the browser
+first, then try again.
+
+`/account` shows the same list in the app, best first. When an account reaches its limit or its login runs out, work goes on with the
+next one.
 
 Vitals runs your own Claude Code and never reads its login. An API key you add is kept in a file only your user can read.
 
@@ -182,7 +193,7 @@ vitals.keys.next = "l"
 |---|---|
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
-| A login ran out | `/account` shows the command to log in again |
+| A login ran out | `vitals accounts` names it, and `vitals login` with that name logs it in again |
 | "Port ... belongs to a Vitals with another data folder" | Start with `vitals --port 7900` or another free number |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
 | Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |
