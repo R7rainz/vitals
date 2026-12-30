@@ -1,0 +1,343 @@
+/// Pictures in a chat. The terminal reads the file itself, by its path, and draws it wherever our text has cells that stand for
+/// it: a letter that no font has, with the row and the column as marks on it and the picture's number as its colour. So a
+/// picture scrolls and is cut like text, and none of its pixels pass through here. The files are looked at in picture_files.blood.
+namespace vitals.tui
+
+/// The letter of such a cell, and the marks for 0, 1, 2 and so on. Both are from the graphics protocol of kitty.
+const PICTURE_CELL: u32 = 0x10EEEE
+const MARKS: [u32; 120] = [
+    0x0305, 0x030D, 0x030E, 0x0310, 0x0312, 0x033D, 0x033E, 0x033F, 0x0346, 0x034A, 0x034B, 0x034C,
+    0x0350, 0x0351, 0x0352, 0x0357, 0x035B, 0x0363, 0x0364, 0x0365, 0x0366, 0x0367, 0x0368, 0x0369,
+    0x036A, 0x036B, 0x036C, 0x036D, 0x036E, 0x036F, 0x0483, 0x0484, 0x0485, 0x0486, 0x0487, 0x0592,
+    0x0593, 0x0594, 0x0595, 0x0597, 0x0598, 0x0599, 0x059C, 0x059D, 0x059E, 0x059F, 0x05A0, 0x05A1,
+    0x05A8, 0x05A9, 0x05AB, 0x05AC, 0x05AF, 0x05C4, 0x0610, 0x0611, 0x0612, 0x0613, 0x0614, 0x0615,
+    0x0616, 0x0617, 0x0657, 0x0658, 0x0659, 0x065A, 0x065B, 0x065D, 0x065E, 0x06D6, 0x06D7, 0x06D8,
+    0x06D9, 0x06DA, 0x06DB, 0x06DC, 0x06DF, 0x06E0, 0x06E1, 0x06E2, 0x06E4, 0x06E7, 0x06E8, 0x06EB,
+    0x06EC, 0x0730, 0x0732, 0x0733, 0x0735, 0x0736, 0x073A, 0x073D, 0x073F, 0x0740, 0x0741, 0x0743,
+    0x0745, 0x0747, 0x0749, 0x074A, 0x07EB, 0x07EC, 0x07ED, 0x07EE, 0x07EF, 0x07F0, 0x07F1, 0x07F3,
+    0x0816, 0x0817, 0x0818, 0x0819, 0x081B, 0x081C, 0x081D, 0x081E, 0x081F, 0x0820, 0x0821, 0x0822,
+]
+/// The most rows and columns of a picture.
+const MOST_ROWS: u64 = 16
+const MOST_COLS: u64 = 100
+/// So many pictures of the open chats stay in the terminal's memory. One that comes into sight again is sent again.
+const KEPT: u64 = 12
+/// Pictures in one message or answer.
+const MOST_SHOWN: u64 = 8
+
+pub struct Picture {
+    pub path: str
+    /// What stands for it in an answer.
+    pub written: str = ""
+    /// Its number in the terminal, 0 when only its name can show, and why.
+    pub id: u32 = 0
+    pub why: str = ""
+    /// The file the terminal reads, and the size in pixels and bytes. `looked` when that is known.
+    pub png: str = ""
+    pub wide: u64 = 0
+    pub high: u64 = 0
+    pub bytes: u64 = 0
+    pub looked: bool = false
+}
+
+/// What was found out about a file.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Shot { pub png: str, pub wide: u64, pub high: u64, pub bytes: u64 }
+
+/// A picture the terminal holds, for the chat of agent `of`.
+struct Sent { id: u32, of: str, cols: u64, rows: u64 }
+
+pub struct Gallery {
+    /// Everything that was looked at or is being looked at, by event and path.
+    known: Map<str, Picture> = Map.new()
+    sent: Vec<Sent> = []
+    last: u32 = 0
+    /// The size of the window for which the terminal was asked about pictures and cells.
+    asked_wide: u64 = 0
+    asked_high: u64 = 0
+}
+
+// Which pictures an item has
+
+priv fn is_picture(path: str) -> bool {
+    if path.len() > 1000 || path.starts_with("//") || path.contains("://") { return false }
+    for c in path.chars() { if c < ' ' || c == 0x7f { return false } }
+    let low = std.text.ascii_lower_str(path)
+    // Not `svg`: those can hold more than a picture.
+    ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp"].any({ e => low.ends_with(".$e") })
+}
+
+priv fn is_blank(c: u8) -> bool { c is ' ' | '\n' | '\t' }
+
+/// The whole paths of pictures in `text`, with or without quotes around them.
+fn paths_in(text: str) -> Vec<Picture> {
+    let out: Vec<Picture> = []
+    for i in 0..text.len() {
+        if text.byte(i) != '/' { continue }
+        let open: u8 = if i == 0 { ' ' } else { text.byte(i - 1) }
+        let close: u8 = if open is '"' | '`' | '\'' { open } else if open == '(' { ')' } else if is_blank(open) { 0 } else { continue }
+        let end = i
+        while end < text.len() && text.byte(end) != '\n' && (if close > 0 { text.byte(end) != close } else { !is_blank(text.byte(end)) }) { end += 1 }
+        while close == 0 && end > i && text.byte(end - 1) is '.' | ',' | ':' | ';' { end -= 1 }
+        let path = text[i..end].clone()
+        if is_picture(path) && !out.any({ p => p.path == path }) { out.push(Picture { path }) }
+        if out.len() == MOST_SHOWN { break }
+    }
+    out
+}
+
+/// The pictures an answer puts in, as `![what it is](path)`. One without a whole path is in the folder of the agent.
+fn marked_in(text: str, dir: str) -> Vec<Picture> {
+    let out: Vec<Picture> = []
+    let parts = std.text.split(text, "](")
+    for i in 1..parts.len() {
+        if !parts[i - 1].contains("![") || out.len() == MOST_SHOWN { continue }
+        let end = parts[i].find_from(")", 0) ?? continue
+        let written = parts[i][0..end].clone()
+        let path = if written.starts_with("/") { written.clone() } else { "$dir/$written" }
+        if is_picture(path) && !written.is_empty() { out.push(Picture { path, written }) }
+    }
+    out
+}
+
+/// What a step shows: the picture it read, or the one it says it made. Several are a list of files and not a result.
+fn pictures_of_step(item: Item, dir: str) -> Vec<Picture> {
+    if !item.file.is_empty() {
+        let path = if item.file.starts_with("/") { item.file.clone() } else { "$dir/${item.file}" }
+        return if is_picture(path) { [Picture { path }] } else { [] }
+    }
+    let made = paths_in(item.output)
+    if made.len() == 1 { made } else { [] }
+}
+
+// How they look
+
+/// Columns and rows in a room that wide, in proportion and never larger than it is.
+fn Picture.cells(p: Picture, room: u64, look: Look) -> (u64, u64) {
+    let (cw, ch) = (std.num.max<u64>(look.cell_wide, 1), std.num.max<u64>(look.cell_high, 1))
+    let (w, h) = (std.num.max<u64>(p.wide, 1), std.num.max<u64>(p.high, 1))
+    let most = std.num.max<u64>(std.num.min<u64>(room, MOST_COLS), 1) * cw
+    // Of what it is high, `up` parts of `down`.
+    let (up, down): (u64, u64) = if h * most > MOST_ROWS * ch * w { (MOST_ROWS * ch, h) } else { (most, w) }
+    let (up, down) = if up > down { (1u64, 1u64) } else { (up, down) }
+    (std.num.clamp<u64>((w * up / down + cw / 2) / cw, 1, most / cw), std.num.clamp<u64>((h * up / down + ch / 2) / ch, 1, MOST_ROWS))
+}
+
+fn Picture.name(p: Picture) -> str { clean(last_part(p.path), false) }
+
+/// The rows of a picture, or its name and size where it cannot be drawn.
+fn Picture.lines(p: Picture, look: Look, width: u64, indent: u64) -> Vec<Line> {
+    let room = std.u64.saturating_sub(width, indent)
+    if p.id == 0 || !look.pictures {
+        let facts = if p.wide > 0 { "   ${p.wide} × ${p.high}   ${size_of(p.bytes)}" } else if p.why.is_empty() { "" } else { "   ${p.why}" }
+        let name = ui.tokens.fit(p.name(), room, .Right)
+        return [Line { indent, mute: true, opens: p.path.clone(), pieces: [Piece { text: name.clone(), ink: .Link }, Piece { text: ui.tokens.fit(facts, std.u64.saturating_sub(room, name.str_width()), .Right), ink: .Soft }] }]
+    }
+    let (cols, rows) = p.cells(room, look)
+    let out: Vec<Line> = []
+    for r in 0..rows {
+        let text = ""
+        // Each cell has both marks, so one that something lies over does not move those after it.
+        for c in 0..cols {
+            text.push(std.text.from_scalar(PICTURE_CELL))
+            text.push(std.text.from_scalar(MARKS[r]))
+            text.push(std.text.from_scalar(MARKS[c]))
+        }
+        out.push(Line { indent, mute: true, opens: p.path.clone(), pieces: [Piece { text, ink: .Shown { id: p.id } }] })
+    }
+    out
+}
+
+fn size_of(bytes: u64) -> str { if bytes < 1_000_000 { "${std.num.max<u64>(bytes / 1000, 1)} KB" } else { "${bytes / 1_000_000}.${bytes / 100_000 % 10} MB" } }
+
+/// Under what is said, with air around them.
+fn Item.picture_lines(i: Item, look: Look, width: u64, indent: u64, mut out: Vec<Line>) {
+    for p in i.pictures {
+        if p.id > 0 && look.pictures { out.push(Line {}) }
+        out.append_move(p.lines(look, width, indent))
+    }
+}
+
+/// How far in the pictures of an item stand.
+fn Item.picture_indent(i: Item, width: u64) -> u64 { if i.kind is .Step { if width < SLIM { 2 } else { TOOL } } else { 0 } }
+
+/// The words of the person without the paths of what is drawn under them.
+fn Item.said(i: Item) -> str {
+    let text = i.text.clone()
+    for p in i.pictures { text = text.replace("\"${p.path}\"", "[picture ${p.name()}]").replace(p.path, "[picture ${p.name()}]") }
+    text
+}
+
+// What the terminal is told
+
+/// Sends a picture and says into how many cells it goes. The path is the only thing of it that passes here.
+priv fn send_code(p: Picture, cols: u64, rows: u64) -> str {
+    let path = ""
+    let bytes = std.bytes.of_str(p.png)
+    std.enc.push_base64(mut path, bytes.view_of(), p.png.len(), .Standard)
+    "\u{1b}_Ga=T,U=1,q=2,t=f,f=100,i=${p.id},c=$cols,r=$rows;$path\u{1b}\\"
+}
+
+/// Takes it out of the terminal's memory.
+priv fn drop_code(id: u32) -> str { "\u{1b}_Ga=d,d=I,q=2,i=$id\u{1b}\\" }
+
+/// Asks whether the terminal draws a picture from a file on this computer. One that knows nothing of this says nothing.
+fn ask_code(png: str) -> str {
+    let path = ""
+    let bytes = std.bytes.of_str(png)
+    std.enc.push_base64(mut path, bytes.view_of(), png.len(), .Standard)
+    "\u{1b}_Ga=q,t=f,f=100,i=$ASKED;$path\u{1b}\\"
+}
+
+/// The number in that question. Pictures count from 1 and never get there.
+const ASKED: u32 = 0xF00001
+
+/// An answer of the terminal. Returns whether it was the one to our question.
+fn App.heard_terminal(mut a: App, frame: [u8]) -> bool {
+    let r = terminal.parse_kitty_apc_reply(frame) ?? return false
+    if r.image_id != ASKED { return false }
+    a.look.pictures = r.status is .Ok
+    true
+}
+
+// Keeping up with what is on the screen
+
+priv fn key_of_picture(seq: u64, p: Picture) -> str { "$seq ${p.path}" }
+
+/// Gives new items what is known about their pictures. Runs before they are measured.
+fn fill_pictures(mut r: Reader, g: Gallery) {
+    for i in std.num.min<u64>(r.story.changed, r.story.items.len())..r.story.items.len() {
+        let seq = r.story.items[i].seq
+        for p in mut r.story.items[i].pictures { if !p.looked && g.known.get_cloned(key_of_picture(seq, p)) is .Some(k) { p = Picture { written: p.written.clone(), ..k } } }
+    }
+}
+
+/// The places of the items with pictures that are at most `more` lines out of sight.
+priv fn Reader.near(r: Reader, more: i64) -> Vec<u64> {
+    // An item has a line at least, or none when it is folded away.
+    let range = r.heights.visible_range(r.page, more.to_u64())
+    let (from, to) = (range.offset_y - more, range.offset_y + r.page + more)
+    let out: Vec<u64> = []
+    for i in range.first..std.num.min<u64>(range.end, r.story.items.len()) {
+        if r.story.items[i].pictures.is_empty() || r.heights.height(i) == 0 { continue }
+        let top = r.heights.top(i)
+        if top < to && top + r.heights.height(i) > from { out.push(i) }
+    }
+    out
+}
+
+/// Has the files looked at that are in sight or nearly. Nothing else is ever opened.
+fn App.look_ahead(mut a: App) {
+    ask_near(a.reader, mut a.gallery, mut a.calls)
+    for r in a.columns { ask_near(r, mut a.gallery, mut a.calls) }
+}
+
+priv fn ask_near(r: Reader, mut g: Gallery, mut calls: Vec<Call>) {
+    if !r.is_open() { return }
+    for i in r.near(r.page) {
+        let x = r.story.items[i]
+        for p in x.pictures {
+            let key = key_of_picture(x.seq, p)
+            if p.looked || g.known.contains_str(key) { continue }
+            g.known.insert(key.clone(), Picture { path: p.path.clone() })
+            calls.push(.Look { key, path: p.path.clone() })
+        }
+    }
+}
+
+/// The file behind `key` was looked at, or why it cannot be shown.
+fn App.looked_at(mut a: App, key: str, shot: Option<Shot>, why: str) {
+    let p = a.gallery.known.get_cloned(key) ?? return
+    p.looked = true
+    p.why = why.clone()
+    if shot is .Some(s) {
+        p.png = s.png.clone()
+        p.wide = s.wide
+        p.high = s.high
+        p.bytes = s.bytes
+        a.gallery.last += 1
+        p.id = a.gallery.last
+    }
+    a.gallery.known.insert(key.clone(), Picture { ..p.clone() })
+    a.reader.take_picture(key, p, a.look)
+    for r in mut a.columns { r.take_picture(key, p, a.look) }
+}
+
+/// Only what shows it gets another height. All below it stay as they were measured.
+priv fn Reader.take_picture(mut r: Reader, key: str, p: Picture, look: Look) {
+    let follow = r.heights.is_following_tail()
+    for i in 0..r.story.items.len() {
+        let seq = r.story.items[i].seq
+        let mine = false
+        for x in mut r.story.items[i].pictures {
+            if key_of_picture(seq, x) != key { continue }
+            x = Picture { written: x.written.clone(), ..p.clone() }
+            mine = true
+        }
+        if mine && i < r.story.changed && i < r.heights.len() { let _ = r.heights.set_height(i, lines_of(r.story.items[i], Name {}, look, r.width).len().to_i64()) }
+    }
+    if follow { r.heights.set_follow_tail(true, r.page) }
+}
+
+/// What the terminal has to be told before this frame is drawn: pictures that came into sight, and those it can forget.
+fn App.picture_codes(mut a: App) -> str {
+    let out = ""
+    let seen: Vec<u32> = []
+    let chats: Vec<str> = [a.reader.story.id.clone()]
+    if a.look.pictures {
+        out.push(show_new(a.reader, a.look, mut a.gallery, mut seen))
+        for r in a.columns {
+            chats.push(r.story.id.clone())
+            out.push(show_new(r, a.look, mut a.gallery, mut seen))
+        }
+    }
+    let spare = std.u64.saturating_sub(a.gallery.sent.len(), KEPT)
+    let kept: Vec<Sent> = []
+    for s in a.gallery.sent {
+        let gone = !chats.contains(s.of) || spare > 0 && !seen.contains(s.id)
+        if !gone {
+            kept.push(Sent { id: s.id, of: s.of.clone(), cols: s.cols, rows: s.rows })
+            continue
+        }
+        spare = std.u64.saturating_sub(spare, 1)
+        out.push(drop_code(s.id))
+    }
+    a.gallery.sent = kept
+    out
+}
+
+priv fn show_new(r: Reader, look: Look, mut g: Gallery, mut seen: Vec<u32>) -> str {
+    let out = ""
+    if !r.is_open() { return out }
+    for i in r.near(0) {
+        let x = r.story.items[i]
+        for p in x.pictures {
+            if p.id == 0 { continue }
+            seen.push(p.id)
+            let (cols, rows) = p.cells(std.u64.saturating_sub(r.width, x.picture_indent(r.width)), look)
+            if g.sent.any({ s => s.id == p.id && s.cols == cols && s.rows == rows }) { continue }
+            if g.sent.any({ s => s.id == p.id }) {
+                out.push(drop_code(p.id))
+                g.sent = g.sent.filter({ s => s.id != p.id })
+            }
+            out.push(send_code(p, cols, rows))
+            g.sent.push(Sent { id: p.id, of: r.story.id.clone(), cols, rows })
+        }
+    }
+    out
+}
+
+/// Takes all of them out of the terminal's memory, when the app ends.
+fn App.drop_pictures(mut a: App) -> str {
+    let out = ""
+    for s in a.gallery.sent { out.push(drop_code(s.id)) }
+    a.gallery.sent = []
+    out
+}
+
+/// Opens the first picture of the item in the program the person has for it.
+fn App.open_picture(mut a: App, at: u64) -> bool {
+    if at >= a.reader.story.items.len() || a.reader.story.items[at].pictures.is_empty() { return false }
+    a.calls.push(.OpenFile { path: a.reader.story.items[at].pictures[0].path.clone() })
+    true
+}
