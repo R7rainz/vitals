@@ -1,21 +1,49 @@
 namespace vitals.daemon
 
 test "busy and calm have a gap between them, so nothing flickers" {
-    assert !is_busy(false, Strain {}) && !is_busy(false, Strain { load: 1.4 }) && is_busy(false, Strain { load: 1.6 })
-    assert is_busy(true, Strain { load: 1.1 }) && !is_busy(true, Strain { load: 0.9 })
-    assert is_busy(false, Strain { free: 0.05 }) && !is_busy(false, Strain { free: 0.12 }) && is_busy(true, Strain { free: 0.12 }) && !is_busy(true, Strain { free: 0.2 })
-    assert is_busy(false, Strain { hot: true })
+    assert !is_busy(false, Strain {}, 9.0) && !is_busy(false, Strain { load: 1.4 }, 9.0) && is_busy(false, Strain { load: 1.6 }, 9.0)
+    assert is_busy(true, Strain { load: 1.1 }, 9.0) && !is_busy(true, Strain { load: 0.9 }, 9.0)
+    assert is_busy(false, Strain { free: 0.05 }, 9.0) && !is_busy(false, Strain { free: 0.12 }, 9.0) && is_busy(true, Strain { free: 0.12 }, 9.0) && !is_busy(true, Strain { free: 0.2 }, 9.0)
+    assert is_busy(false, Strain { hot: true }, 9.0)
+}
+
+test "a crowd that has gone is forgotten at once, though the average remembers it" {
+    let (load, busy) = (2.5f64, true)
+    // Two of four cores go on, then nobody.
+    for running in [2.5f64, 1.0, 1.0] {
+        let next = load * LOAD_KEPT + running * (1.0 - LOAD_KEPT)
+        assert (load_now(load, next) - running).abs() < 0.001
+        busy = is_busy(busy, Strain { load: next }, load_now(load, next))
+        load = next
+        assert busy
+    }
+    let next = load * LOAD_KEPT
+    assert next > 2.0 && !is_busy(busy, Strain { load: next }, load_now(load, next))
+    // Heat and memory are no memory of anything.
+    assert is_busy(true, Strain { load: next, hot: true }, 0.0) && is_busy(true, Strain { free: 0.05 }, 0.0)
+}
+
+test "a crowd is noticed at once, before the average has it" {
+    let next = 0.2 * LOAD_KEPT + 6.0 * (1.0 - LOAD_KEPT)
+    assert next < 0.7 && is_busy(false, Strain { load: next }, load_now(0.2, next))
+}
+
+test "quick commands are told from those that may take long" {
+    for c in ["ls", "ls -la src", "cd /a/b && git status", "grep -rn x . 2>&1 | head -5", "git  log --oneline; pwd", "cat a\nwc -l b\n"] { assert is_quick(c) }
+    for c in ["", " ", "npm test", "cd a && npm test", "ls | xargs make", "echo $(make)", "echo `make`", "cat <(make)", "git", "git push", "git clone x", "lsof", "ls & make", "ls\nmake", "CI=1 ls"] {
+        assert !is_quick(c)
+    }
 }
 
 test "what a Mac says is read, and anything else holds up nobody" {
     let s = mac_strain("10\n46\n{ 13.66 19.43 19.40 }\n", .Some("warm"))
     assert s.cores == 10 && (s.load - 1.366).abs() < 0.001 && s.free == 0.46 && !s.hot
     assert mac_strain("10\n46\n{ 1.00 1.00 1.00 }\n", .Some("hot")).hot
-    for bad in ["", "sysctl: unknown oid", "a\nb\nc", "0\n50\n{ 9.00 9.00 9.00 }", "10\n50\n{ }"] { assert !is_busy(false, mac_strain(bad, .None)) }
+    for bad in ["", "sysctl: unknown oid", "a\nb\nc", "0\n50\n{ 9.00 9.00 9.00 }", "10\n50\n{ }"] { assert !is_busy(false, mac_strain(bad, .None), 9.0) }
 }
 
 test "what Linux says is read, and anything else holds up nobody" {
     let s = linux_strain("4\n6.40 3.10 1.20 9/812 4711\nMemTotal:       16000 kB\nMemFree:          100 kB\nMemAvailable:    1200 kB\n")
-    assert s.cores == 4 && (s.load - 1.6).abs() < 0.001 && s.free == 0.075 && is_busy(false, s)
-    for bad in ["", "\n6.40 3.10", "4", "4\ncat: /proc/loadavg: No such file"] { assert !is_busy(false, linux_strain(bad)) }
+    assert s.cores == 4 && (s.load - 1.6).abs() < 0.001 && s.free == 0.075 && is_busy(false, s, 9.0)
+    for bad in ["", "\n6.40 3.10", "4", "4\ncat: /proc/loadavg: No such file"] { assert !is_busy(false, linux_strain(bad), 9.0) }
 }

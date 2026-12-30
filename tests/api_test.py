@@ -91,6 +91,9 @@ class Api(unittest.TestCase):
         with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
             f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         self.log = f"{self.home}/daemon.log"
+        self.serve()
+
+    def serve(self):
         self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)],
                                      env={**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}, stderr=open(self.log, "a"))
         for _ in range(50):
@@ -358,6 +361,24 @@ class Api(unittest.TestCase):
         open(f"{self.dir}/go", "w").close()
         self.wait(two, "idle")
         self.assertEqual([e["ok"] for e in self.events(two) if e["kind"] == "busy"], [False, True])
+
+    def test_no_waiting_command_starts_because_vitals_closes(self):
+        """It could be a `git push`, and nobody would see it. The one that runs is ended, at the latest by the next Vitals."""
+        computer.pretend(self.home, computer.BUSY)
+        self.accounts("first")
+        for how in (signal.SIGTERM, signal.SIGKILL):
+            began = f"{self.dir}/began{how}"
+            long = ("run_command", {"command": f"echo x >> {began}; while true; do sleep 0.1; done", "description": "Long"})
+            Model.script = {"first": [anthropic(long), anthropic(long)]}
+            for id in (self.start(), self.start()):
+                self.wait(id, "working")
+            self.until(lambda: os.path.exists(began) and sum(a["held"] for a in self.call("GET", "/api/state")[1]["agents"]) == 1)
+            self.proc.send_signal(how)
+            self.proc.wait(20)
+            time.sleep(2)
+            self.assertEqual(open(began).read(), "x\n")
+            self.serve()
+            computer.pretend(self.home, computer.BUSY)
 
     def test_switching_the_brake_off_lets_all_go_at_once(self):
         self.accounts("first")

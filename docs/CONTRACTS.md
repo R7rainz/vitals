@@ -273,19 +273,24 @@ those that still wait.
 So that many agents do not choke it. `vitals.calm = false` switches all of this off.
 
 - **Lower priority.** A runner, and all it starts, runs with `nice` 10. So the person's own programs and Vitals itself go first.
-- **Busy** is a load of more than 1.5 for each core over the last minute, less than 10% of the memory free, or a Mac that says it is
-  hot. Calm again is a load below 1, 15% free and no heat. Vitals looks every 5 seconds, and only while a turn runs.
+- **Busy** is a load of more than 1.5 for each core, less than 10% of the memory free, or a Mac that says it is hot. Calm again is a load
+  below 1, 15% free and no heat. The load is the higher one of the last minute's average and of this moment, which Vitals works out from
+  two averages. When fewer than half of the cores are wanted at this moment, the average does not count: it remembers a crowd for
+  minutes after it has gone. Vitals looks every 5 seconds, and only while a turn runs.
 - **Commands** then take turns, oldest first: one for every 4 cores, and always one. The project's check is such a command too. One that
   runs already is left alone.
-- **Many at once.** The load notices a command only after a while, and a team begins together. So also while it is calm, only one command
-  for every 2 cores may have begun in the last 30 seconds, and always two. Older ones do not count, so a command that runs for hours
-  holds up nobody.
+- **Many at once.** A look notices a command only after it has begun, and a team begins together. So also while it is calm, only one
+  command for every 2 cores may have begun in the last 10 seconds, and always two. Older ones do not count, so a command that runs for
+  hours holds up nobody.
+- **Quick commands never wait**, such as `ls`, `grep` or `git status`. `QUICK` in `daemon/calm.blood` lists them.
 - **Turns** then wait as well, but 2 always go on. What the person sent goes before what agents sent.
 - Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
   ended it. A command that Claude Code puts in the background gives its place back at once.
 
-A command asks with `POST /room/<agent>/<pass>` and `{"tool_use_id"}`, and **the end of the answer means that it may start**. While it has
-to wait, only the head of the answer comes. After any failure it starts too. `<pass>` is `room_pass` in `core/home.blood`: it lets one
+A command asks with `POST /room/<agent>/<pass>` and `{"tool_use_id","tool_input":{"command"}}`, and **the end of the answer means that it may start**. While it has
+to wait, only the head of the answer comes. After any failure it starts too, but not when Vitals has
+ended: closing stops all runners before it lets go of these answers, and ours look whether Vitals still answers. Only a command of
+Claude Code may start when Vitals is killed. `<pass>` is `room_pass` in `core/home.blood`: it lets one
 agent's commands stand in the line and nothing more, because Claude Code gets it in its arguments, where others can read it.
 Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`.
 

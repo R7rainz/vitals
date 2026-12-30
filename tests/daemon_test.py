@@ -1631,13 +1631,14 @@ exit 1
         self.assertTrue(self.until(lambda: self.agent(a)["state"] == self.agent(b)["state"] == "working"))
         time.sleep(2)  # the first turns start without a look at the computer, which follows at once
 
-        def ask(id, call, key=self.key):
+        def ask(id, call, key=self.key, command="make"):
             line = http.client.HTTPConnection("127.0.0.1", PORT, timeout=8)
-            line.request("POST", f"/room/{id}/{hmac.new(key.encode(), f'vitals room {id}'.encode(), 'sha256').hexdigest()}", json.dumps({"tool_name": "Bash", "tool_use_id": call}))
+            line.request("POST", f"/room/{id}/{hmac.new(key.encode(), f'vitals room {id}'.encode(), 'sha256').hexdigest()}", json.dumps({"tool_name": "Bash", "tool_use_id": call, "tool_input": {"command": command}}))
             return line.getresponse()
 
         self.assertEqual(ask(a, "a1", "another key").status, 403)
         self.assertEqual((ask(a, "a1").read(), ask(a, "a1").read()), (b"", b""))
+        self.assertEqual(ask(b, "b0", command="cd src && git status").read(), b"")  # done in a moment, so it never waits
         gone, waits = ask(b, "b1"), ask(b, "b2")
         self.assertEqual((gone.status, waits.status), (200, 200))
         self.assertTrue(self.until(lambda: self.agent(b)["held"], seconds=3))

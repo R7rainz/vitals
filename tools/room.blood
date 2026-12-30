@@ -6,19 +6,25 @@ namespace vitals.tools
 const LONGEST_MS: u64 = 300_000
 
 @derive(std.Json)
-priv struct NextCommand { tool_use_id: str }
+priv struct NextCommand { tool_use_id: str, tool_input: CommandText }
 
-/// Returns when the command with the number `call` may start. Call it before its own time limit begins. Also returns when
-/// nobody answers: a brake that fails must not stop the work.
-pub fn wait_for_room(caller: Caller, call: str) needs { std.sys.Host } {
-    let key = (std.sys.Fs.read_text("${caller.home}/key") ?? return).trim()
+@derive(std.Json)
+priv struct CommandText { command: str }
+
+/// Returns when the command with the number `call` may start. Call it before its own time limit begins. A brake that fails must
+/// not stop the work, so that is `true` as well. `false` when Vitals has ended meanwhile: then nobody would see what it did.
+pub fn wait_for_room(caller: Caller, call: str, command: str) -> bool needs { std.sys.Host } {
+    let key = (std.sys.Fs.read_text("${caller.home}/key") ?? return true).trim()
     // The daemon is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     let limits = http.ClientTimeout { total_ms: LONGEST_MS, idle_ms: LONGEST_MS, ..http.ClientTimeout.default() }
     let url = "http://127.0.0.1:${caller.port}/room/${caller.agent}/${vitals.core.room_pass(key, caller.agent)}"
     provide { http.DnsLookup, http.ClientFetch(local) } {
-        let ask = http.ClientRequest.post(url).with_json_body(std.json.encode(NextCommand { tool_use_id: call.clone() })).with_timeout(limits)
+        let ask = http.ClientRequest.post(url).with_json_body(std.json.encode(NextCommand { tool_use_id: call.clone(), tool_input: CommandText { command: command.clone() } })).with_timeout(limits)
         // Only the end of the answer says go.
-        let _ = try { http.Client.execute(ask)?.text()? } catch { _ => "" }
+        try {
+            let _ = http.Client.execute(ask)?.text()?
+            true
+        } catch { _ => (try key_for(caller)).is_ok() }
     }
 }

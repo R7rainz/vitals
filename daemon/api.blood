@@ -142,6 +142,8 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchang
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        // Vitals closes. To anybody new it is as if nothing ran here any more. A command is held, because it would start otherwise.
+        if Queue.is_closed() { return if meta.route_id == R_ROOM { .Pull { head: http.ResponseHead.ok() } } else { .Abort } }
         if guard(req, key, port) is .Some(refusal) { return .Reply(refusal) }
         if meta.route_id == R_HELLO { return .Reply(http.Response.text(200, vitals.core.proof_of(key, req.param(0) ?? "", port))) }
         if meta.route_id == R_STREAM {
