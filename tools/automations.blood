@@ -2,9 +2,9 @@
 /// allowed. Descriptions go along with every request, so they are as short as they can be.
 namespace vitals.tools
 
-const WHEN: str = "every 30m, every 2h, daily 09:00, weekdays 09:00, mon,thu 18:30, or once: in 20m, at 18:30"
+const WHEN: str = "every 30m, daily 09:00, weekdays 09:00, mon,thu 18:30, or once: in 20m, at 18:30"
 
-@derive(std.Json)
+@derive(std.Json, std.Eq)
 struct Plan {
     id: str = ""
     name: Option<str> = .None
@@ -13,35 +13,23 @@ struct Plan {
     only_if: Option<str> = .None
     same_chat: Option<bool> = .None
     enabled: Option<bool> = .None
+    delete: bool = false
 }
 
 @derive(std.Json)
 struct Remind { when: str, text: str }
 
-@derive(std.Json)
-struct Which { id: str }
-
 pub fn automation_tools() -> Vec<Tool> {
     [
         Tool {
             name: "remind_me"
-            about: "Wake this chat once, later, with a note to yourself. Use it instead of waiting or polling for anything slow, then end your turn."
-            schema: r#"{"type":"object","properties":{"when":{"type":"string","description":"in 20m, or at 18:30"},"text":{"type":"string","description":"Only the reminder itself. The person reads it too, and this chat still knows the rest"}},"required":["when","text"]}"#
+            about: "Wake this chat once, later, instead of waiting for something slow. Then end your turn."
+            schema: r#"{"type":"object","properties":{"when":{"type":"string","description":"in 20m, or at 18:30"},"text":{"type":"string","description":"Only the reminder. The person reads it too"}},"required":["when","text"]}"#
         }
         Tool {
             name: "save_automation"
-            about: "Make a prompt run by itself, or change one by its id. Only when the person's own message asks for it."
-            schema: "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"when\":{\"type\":\"string\",\"description\":\"$WHEN\"},\"prompt\":{\"type\":\"string\",\"description\":\"The whole task in 5 plain lines at most: the person reads it before a yes. A run does not see this chat\"},\"only_if\":{\"type\":\"string\",\"description\":\"Shell command that runs first, without AI. Exit 0 starts the run with its output, anything else skips it. Give one whenever a command can tell that there is nothing to do\"},\"same_chat\":{\"type\":\"boolean\",\"description\":\"Go on in this chat instead of a fresh one each time\"},\"enabled\":{\"type\":\"boolean\"}}}"
-        }
-        Tool {
-            name: "list_automations"
-            about: "List all automations and reminders."
-            schema: r#"{"type":"object","properties":{}}"#
-        }
-        Tool {
-            name: "delete_automation"
-            about: "Delete an automation, when the person asks, or your own reminder."
-            schema: r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#
+            about: "Make a prompt run by itself, or change one by its id. Only when the person's own message asks for it. Without input it lists all, reminders too."
+            schema: "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"when\":{\"type\":\"string\",\"description\":\"$WHEN\"},\"prompt\":{\"type\":\"string\",\"description\":\"The whole task in at most 5 plain lines. A run does not see this chat\"},\"only_if\":{\"type\":\"string\",\"description\":\"Shell command to run first, without AI. Exit 0 starts the run with its output. Give one when it can tell there is nothing to do\"},\"same_chat\":{\"type\":\"boolean\",\"description\":\"Go on in this chat, not a fresh one\"},\"enabled\":{\"type\":\"boolean\"},\"delete\":{\"type\":\"boolean\",\"description\":\"Also for your own reminder\"}}}"
         }
     ]
 }
@@ -51,8 +39,6 @@ pub fn run_automations(name: str, input: str, caller: Caller) -> Option<ToolOutp
         .Some(ToolOutput.good(match name {
             "remind_me" => remind_me(input, caller)?
             "save_automation" => save_plan(input, caller)?
-            "list_automations" => list_plans(caller)?
-            "delete_automation" => delete_plan(input, caller)?
             _ => return .None
         }))
     } catch { DaemonError { message, .. } => .Some(ToolOutput.bad(message)) }
@@ -68,8 +54,10 @@ priv fn remind_me(input: str, caller: Caller) -> str needs { http.Client, std.sy
     "Set for ${vitals.core.time_text(made.next, vitals.core.now_ms())}"
 }
 
-priv fn save_plan(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
+priv fn save_plan(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } fails { DaemonError } {
     let want = std.json.decode<Plan>(input) ?? fail DaemonError { message: "save_automation needs name, when and prompt, or the id of one to change" }
+    if want == (Plan {}) { return list_plans(caller)? }
+    if want.delete { return delete_plan(want.id, caller)? }
     let .Some(me) = team_of(caller)?.find({ a => a.id == caller.agent }) else { fail DaemonError { message: "Vitals does not know this chat" } }
     let ask = vitals.automations.Ask {
         id: want.id.clone(), name: want.name, when: want.when, prompt: want.prompt, only_if: want.only_if, enabled: want.enabled, by: me.id.clone(),
@@ -111,9 +99,8 @@ priv fn list_plans(caller: Caller) -> str needs { http.Client, std.sys.Random, s
     std.text.join(lines, "\n")
 }
 
-priv fn delete_plan(input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
-    let want = std.json.decode<Which>(input) ?? fail DaemonError { message: "delete_automation needs an id" }
+priv fn delete_plan(id: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {
     // It becomes part of an address.
-    if !vitals.core.is_safe_id(want.id) { fail DaemonError { message: "There is no such automation" } }
-    if was_asked(delete(caller, "/api/automations/${want.id}?by=${caller.agent}")?) { ASKED.clone() } else { "Deleted" }
+    if !vitals.core.is_safe_id(id) { fail DaemonError { message: "There is no such automation" } }
+    if was_asked(delete(caller, "/api/automations/$id?by=${caller.agent}")?) { ASKED.clone() } else { "Deleted" }
 }

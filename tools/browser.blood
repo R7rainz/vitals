@@ -19,13 +19,8 @@ pub fn browser_tools() -> Vec<Tool> {
     [
         Tool {
             name: "open_page",
-            about: "Read a public web page in a real browser, after its JavaScript has run. Slower than fetch_page: use it when fetch_page finds little or nothing. It cannot click or type.",
-            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"},"part":{"type":"integer","description":"Which part of a long page, starting at 1"}},"required":["url"]}"#,
-        },
-        Tool {
-            name: "screenshot",
-            about: "Take a picture of a public web page as a browser shows it. Saves a PNG in your folder and returns its path.",
-            schema: r#"{"type":"object","properties":{"url":{"type":"string","description":"Full http or https address"}},"required":["url"]}"#,
+            about: "fetch_page in a real browser, with JavaScript. Slower, for when that finds little. Cannot click or type.",
+            schema: r#"{"type":"object","properties":{"url":{"type":"string"},"part":{"type":"integer"},"picture":{"type":"boolean","description":"Save a picture of it in your folder instead"}},"required":["url"]}"#,
         },
     ]
 }
@@ -35,10 +30,15 @@ pub fn run_browser(name: str, raw: str, dir: str) -> Option<ToolOutput>
 {
     let input = std.json.Value.parse(raw) ?? std.json.Value.Null
     match name {
-        "open_page" => .Some(open_page(input))
-        "screenshot" => .Some(screenshot(input, dir))
+        "open_page" => .Some(if saves_picture(name, raw) { screenshot(input, dir) } else { open_page(input) })
         _ => .None
     }
+}
+
+/// Whether this call puts a file into the folder. Every other one of `open_page` only reads.
+fn saves_picture(name: str, raw: str) -> bool {
+    let input = std.json.Value.parse(raw) ?? std.json.Value.Null
+    name == "open_page" && input.get_view("picture") is .Some(p) && p.as_bool() == .Some(true)
 }
 
 priv fn open_page(input: std.json.Value) -> ToolOutput needs { std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } {
