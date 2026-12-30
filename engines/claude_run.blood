@@ -4,16 +4,26 @@ namespace vitals.engines
 /// Lines longer than this are dropped instead of growing without end.
 const MAX_LINE: u64 = 16 * 1024 * 1024
 
+/// The program to start. Its installer puts it into `~/.local/bin`, which a new computer has not in its PATH, and Vitals may have
+/// been started before it was there.
+pub fn claude_program(vars: Vec<(str, str)>) -> str needs { std.sys.Fs } {
+    if vars.find({ v => v.0 == "VITALS_CLAUDE" }) is .Some(own) { return own.1.clone() }
+    let path = if vars.find({ v => v.0 == "PATH" }) is .Some(v) { v.1.clone() } else { "" }
+    let installed = "${if vars.find({ v => v.0 == "HOME" }) is .Some(v) { v.1.clone() } else { "" }}/.local/bin/claude"
+    for dir in path.split(":") { if !dir.is_empty() && (std.sys.Fs.exists("$dir/claude") ?? false) { return "claude" } }
+    if std.sys.Fs.exists(installed) ?? false { installed } else { "claude" }
+}
+
 /// One turn. Without the wanted model, which may be the choice of a kind of agent, the account's usual one does the work.
-pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let ending = run_once(turn, account)
     if turn.model.is_empty() || !(ending is .Failed(why) && why.starts_with(NO_MODEL)) { return ending }
     emit(vitals.core.Event.of("note", "${account.shown()} does not have ${turn.model}, so it uses its usual model"))
     run_once(Turn { model: "", ..turn.clone() }, account)
 }
 
-priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
-    let cmd = std.sys.command(std.sys.Env.var("VITALS_CLAUDE") ?? "claude")
+priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let cmd = std.sys.command(claude_program(std.sys.Env.vars()))
     cmd.args = claude_args(turn, account.id, mcp_config(turn))
     cmd.cwd = turn.dir.clone()
     cmd.env = .Some(claude_env(std.sys.Env.vars(), account.config_dir))

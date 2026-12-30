@@ -45,6 +45,9 @@ cd your-project
 vitals
 ```
 
+The first start says whether you are logged in, and lets you log in or add a key right there. Then it offers three things to begin with: have
+the project explained, find something to fix, or make Vitals yours. The arrows choose, Enter starts. Or just type.
+
 The agent works in the folder you start in. Type what you want done and press Enter:
 
 > The total on the invoice page is wrong with a discount. Fix it and show me that it works.

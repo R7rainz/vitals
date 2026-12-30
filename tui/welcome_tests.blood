@@ -1,0 +1,101 @@
+namespace vitals.tui
+
+/// An app that has just connected and found no agent.
+fn first_time(here: str) -> App {
+    let app = App { user_home: "/Users/me", here: here.clone(), opening: true, fresh: true, writing: true, pane: .Story }
+    app.fit(100, 24, 10_000)
+    let _ = app.on_msg(online([]))
+    app
+}
+
+fn press_key(mut a: App, code: u32) { let _ = a.on_key(code, 0) }
+
+fn accounts_say(mut a: App, kind: str) {
+    a.calls.clear()
+    let list: Vec<vitals.accounts.AccountView> = [vitals.accounts.AccountView { id: "one", kind: kind.clone(), label: "", enabled: true, state: "ready", used: 0.0, resets: 0, api: "", base_url: "", model: "", config_dir: "/logins/one" }]
+    let _ = a.on_msg(.Answer { call: .Accounts, text: std.json.encode(list) })
+}
+
+test "the first start says what is missing and lets the person fix it there" {
+    let app = first_time("/Users/me/work")
+    assert app.calls.contains(Call.Accounts) && picture(mut app, 100, false).contains("Looking for your Claude Code login")
+    accounts_say(mut app, "claude")
+    assert app.calls == [Call.ClaudeState { dir: "/logins/one" }]
+    let _ = app.on_msg(.Answer { call: .ClaudeState { dir: "/logins/one" }, text: "login" })
+    let shown = picture(mut app, 100, false)
+    assert shown.contains("⠉⠉⠉") && !shown.contains("⠋")
+    assert shown.contains("You are not logged in") && shown.contains("Use an API key") && !shown.contains("Explain this project")
+    app.calls.clear()
+    press_key(mut app, terminal.KEY_ENTER)
+    assert app.login is .Some(_) && app.calls == [Call.Login { id: "one" }]
+    // Once it worked, it looks again and offers something to do.
+    app.login = .None
+    accounts_say(mut app, "claude")
+    let _ = app.on_msg(.Answer { call: .ClaudeState { dir: "/logins/one" }, text: "ready" })
+    let ready = picture(mut app, 100, false)
+    // The rows changed by themselves, so an Enter that was meant for the old ones starts nothing.
+    app.calls.clear()
+    press_key(mut app, terminal.KEY_ENTER)
+    assert app.calls.is_empty() && app.is_welcome()
+    press_key(mut app, terminal.KEY_DOWN)
+    assert app.welcome.lit && app.welcome.at == 0
+    assert ready.contains("Explain this project") && ready.contains("⠙⠋")
+
+    let bare = first_time("/Users/me/work")
+    let _ = bare.on_msg(.Answer { call: .ClaudeState { dir: "" }, text: "missing" })
+    assert picture(mut bare, 100, false).contains("Get Claude Code")
+    bare.calls.clear()
+    press_key(mut bare, terminal.KEY_ENTER)
+    assert bare.calls == [Call.Copy { text: GET_CLAUDE }]
+    // Look again, pressed twice in a row.
+    press_key(mut bare, terminal.KEY_DOWN)
+    bare.calls.clear()
+    press_key(mut bare, terminal.KEY_ENTER)
+    press_key(mut bare, terminal.KEY_ENTER)
+    assert bare.calls == [Call.Accounts]
+    let _ = bare.on_msg(.Answer { call: .ClaudeState { dir: "" }, text: "ready" })
+    press_key(mut bare, terminal.KEY_ENTER)
+    assert bare.calls == [Call.Accounts] && bare.is_welcome()
+}
+
+test "one key starts the first agent, and typing always wins" {
+    let app = first_time("/Users/me/work")
+    accounts_say(mut app, "api")
+    assert app.welcome.state == "ready" && app.calls.is_empty()
+    press_key(mut app, terminal.KEY_DOWN)
+    press_key(mut app, terminal.KEY_DOWN)
+    press_key(mut app, terminal.KEY_DOWN)
+    press_key(mut app, terminal.KEY_UP)
+    assert app.welcome.at == 1
+    press_key(mut app, 'h')
+    press_key(mut app, 'i')
+    assert app.box.input.text() == "hi"
+    press_key(mut app, terminal.KEY_ENTER)
+    assert app.calls.any({ c => c is .Create { body } && body.contains("\"hi\"") }) && !app.is_welcome()
+
+    let other = first_time("/Users/me/work")
+    accounts_say(mut other, "api")
+    let _ = other.on_click(.First { at: 0 })
+    assert other.calls.any({ c => c is .Create { body } && body.contains("Read this project") })
+    // Reading everything in the home folder helps nobody.
+    let home = first_time("/Users/me")
+    accounts_say(mut home, "api")
+    let shown = picture(mut home, 100, false)
+    assert shown.contains("holds everything") && shown.contains("Make Vitals yours") && !shown.contains("Explain this project")
+}
+
+test "a tip comes once, at its moment, and only after a welcome" {
+    let app = first_time("/work")
+    let _ = app.on_msg(frame("agent", std.json.encode(some_agent("a", "working"))))
+    assert app.note.is_empty()
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 2, ..some_agent("a", "idle") })))
+    assert app.note.contains("Ctrl+O")
+    app.note = ""
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 3, ..some_agent("a", "idle") })))
+    assert app.note.is_empty()
+    let _ = app.on_msg(frame("agent", std.json.encode(some_agent("b", "working"))))
+    assert app.note.contains("Ctrl+G") && app.told == ["welcome", "steps", "agents"]
+    let old = ready(100)
+    let _ = old.on_msg(frame("agent", std.json.encode(some_agent("new", "working"))))
+    assert old.note.is_empty() && old.told.is_empty()
+}

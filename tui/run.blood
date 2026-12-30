@@ -31,7 +31,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
 {
     forget_parents_signals()
     let here = std.sys.Fs.resolve(".") ?? "/"
-    let user_home = std.sys.Env.var("HOME") ?? ""
+    let told_home = std.sys.Env.var("HOME") ?? ""
+    let user_home = std.sys.Fs.resolve(told_home) ?? told_home  // as the folder of the app is written
     let at = vitals.tools.Caller { agent: "", home: vitals.core.home_dir(), port: port.to_u64() }
     let opener = vitals.panes.Opener { place: beside.place.clone(), home: std.sys.Fs.resolve(at.home) ?? at.home.clone(), port: at.port, dir: here.clone(), program: std.sys.Process.self_path() ?? "vitals", path: std.sys.Env.var("PATH") ?? "" }
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
@@ -54,15 +55,16 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
         defer std.sync.Channel.release(move beats)
         let mux = terminal.caps_from_env().mux
         let clipboard = Clipboard.here()
+        let vars = std.sys.Env.vars()
         let waker = wake.waker()
         let view = load_view(at.home)
-        let app = App { start, port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
+        let app = App { start, port: port.to_u64(), here, user_home, drafts: load_drafts(at.home), list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
-            let caller = fork { make_calls(at, clipboard, calls, inbox.sink(), waker) }
+            let caller = fork { make_calls(at, clipboard, vars, calls, inbox.sink(), waker) }
             // Pictures have a queue of their own, so none of them holds up a message.
-            let filer = fork { make_calls(at, clipboard, files, inbox.sink(), waker) }
+            let filer = fork { make_calls(at, clipboard, vars, files, inbox.sink(), waker) }
             let pane_opener = fork { keep_panes(opener, panes, inbox.sink(), waker) }
             let clock = fork { keep_time(beats, inbox.sink(), waker) }
             let status = tui.run(
