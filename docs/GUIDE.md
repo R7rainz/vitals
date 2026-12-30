@@ -49,6 +49,9 @@ was not today. Point at it to read when that was, the start of the answer and wh
 the top. Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them. A window
 under 72 columns has no times.
 
+The top of the window is the monitor: the name of the chat, the pulse of all its work with the newest at the right, and the numbers: how
+many agents ask you, work or failed, and the tokens this chat has used. A window under 30 rows has one row, without the pulse.
+
 Everything an agent does for one message is one row of bars, its pulse: a bar for each step, higher when it took longer. Blue looked at
 something, green changed a file, violet ran a command, cyan is work with other agents, and red went wrong. Beside it stands what
 happens now, and afterwards what it came to. Questions and failures always stand open. If you would rather see every step all the time:

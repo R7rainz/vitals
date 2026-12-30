@@ -84,7 +84,7 @@ vitals.widgets.bottom = { "model", "effort", "place" }
 | Name | Shows |
 |---|---|
 | `model`, `effort`, `place` | what works here, and in which folder and branch |
-| `working`, `asks`, `agents` | how many agents are in which state |
+| `asks`, `working`, `failed`, `agents` | how many agents are in which state, and how many there are |
 | `limits` | how much of each window of the account is used, and when it is free again from 80% on: `5H LIMIT` over `91%`, and `until 15:30` in place of the label |
 | `spend` | today's cost over all agents. With a subscription nothing is charged for it, so the label is `TODAY, WORTH`, and `TODAY` with an API key |
 | `tokens` | what this chat has used |
