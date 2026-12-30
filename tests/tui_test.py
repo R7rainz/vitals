@@ -1,15 +1,25 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import base64, ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
+import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
 
 import computer
 
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-with socket.socket() as probe:  # a free one, because several people test at once
-    probe.bind(("127.0.0.1", 0))
-    PORT = int(os.environ.get("VITALS_TEST_PORT", probe.getsockname()[1]))
+
+
+def free_port():
+    """Free, because several people test at once. Below the ones the system gives to any program, which could take it while
+    Vitals starts anew."""
+    while True:
+        port = random.randrange(20000, 30000)
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", port)):
+                return port
+
+
+PORT = int(os.environ.get("VITALS_TEST_PORT") or free_port())
 ESC, ENTER, DOWN = "\x1b", "\r", "\x1b[B"
 # What must be undone when the app ends: other screen, mouse, focus, paste, hidden cursor.
 MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": "h"}
