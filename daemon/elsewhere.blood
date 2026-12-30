@@ -129,6 +129,22 @@ pub fn others_loop(places: vitals.elsewhere.Places) needs { Others, vitals.core.
     }
 }
 
+/// Chats that an earlier Vitals took over in the usual mode, and that nobody has used since, begin in `ask` like the others.
+fn hold_unused() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    for a in vitals.core.Hub.all() {
+        if a.origin.is_empty() || a.mode != vitals.core.AUTO { continue }
+        let used = true
+        let _: Option<u64> = try vitals.core.walk_back(vitals.core.Hub.home(), a.id, { e =>
+            used = e.kind != "note"
+            // The person may have picked the mode already.
+            !used && e.why != vitals.core.ELSEWHERE
+        })
+        if used { continue }
+        change_mode(a, vitals.core.ASK) ?? continue
+        publish(vitals.core.Event { kind: "note", why: vitals.core.ELSEWHERE, agent: a.id.clone(), text: vitals.elsewhere.STARTS_IN_ASK.clone() })
+    }
+}
+
 /// The chat here that goes on with that one, also when it is closed.
 priv fn taken_already(key: str) -> Option<vitals.core.Agent> needs { vitals.core.Hub } { vitals.core.Hub.all().find({ a => a.origin == key }) }
 
@@ -157,7 +173,7 @@ priv fn bring_over(places: vitals.elsewhere.Places, key: str) -> str needs { vit
     let made = vitals.core.Agent {
         session: if owner.is_empty() { "" } else { vitals.elsewhere.conversation_of(f.id) }, session_account: owner,
         id: "a$id", name: if chat.title.is_empty() { "Chat from $from" } else { chat.title.clone() }, dir, origin: key.clone(),
-        mode: vitals.config.load(home).mode, created: vitals.core.now_ms(),
+        mode: vitals.core.ASK.clone(), created: vitals.core.now_ms(),
     }
     try {
         let a = vitals.elsewhere.copy_chat(home, made, f, std.text.join(more, ". "))?

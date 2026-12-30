@@ -26,7 +26,7 @@ test "a chat of another program is listed, counted and taken over once, and its 
             assert facts_for(places, ["jcode:s1"]) == [facts.clone()]
             let id = bring_over(places, "jcode:s1") catch { No { .. } => "" }
             let a = vitals.core.Hub.find(id) ?? vitals.core.Agent { id: "", name: "", dir: "" }
-            assert a.origin == "jcode:s1" && a.name == "The till" && a.state == "idle" && a.turns == 1 && a.parent.is_empty()
+            assert a.mode == "ask" && a.origin == "jcode:s1" && a.name == "The till" && a.state == "idle" && a.turns == 1 && a.parent.is_empty()
             assert (bring_over(places, "jcode:s1") catch { No { .. } => "" }) == id && vitals.core.Hub.all().len() == 1
             // It is there once, as the chat here, which has as many messages.
             assert page_of(places, 0).chats.is_empty()
@@ -67,5 +67,30 @@ test "somebody who waits for a chat comes before counting, and nothing is brough
         assert Others.next() is .Some(.Count("jcode:d"))
         Others.close()
         assert Others.next() is .None
+    }
+}
+
+test "a chat that was taken over before and not used since waits for a yes too, and a mode that the person picked stays" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        let note = vitals.core.Event { kind: "note", why: vitals.core.ELSEWHERE, text: "This chat goes on here" }
+        let agents: Vec<vitals.core.Agent> = []
+        for (id, origin, last) in [("fresh", "jcode:s1", ""), ("used", "jcode:s2", "user"), ("picked", "jcode:s3", "setup"), ("ours", "", "")] {
+            let a = vitals.core.Agent { id: id.clone(), name: id.clone(), dir: home.clone(), origin: origin.clone(), mode: vitals.core.AUTO.clone() }
+            vitals.core.save_agent(home, a)?
+            let events = [vitals.core.Event { seq: 1, agent: id.clone(), kind: "user", text: "Fix the till" }, vitals.core.Event { seq: 2, agent: id.clone(), ..note.clone() }].to_vec()
+            if !last.is_empty() { events.push(vitals.core.Event { seq: 3, agent: id.clone(), kind: last.clone() }) }
+            std.sys.Fs.write("${vitals.core.agent_dir(home, id)}/events.jsonl", std.bytes.of_str(std.text.join(["${e.to_line()}\n" for e in events], "")))?
+            agents.push(vitals.core.Agent { last_seq: events.len(), ..a.clone() })
+        }
+        provide { vitals.core.Hub.Live(home, agents), Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            for _ in 0..2 { hold_unused() }
+            let modes = [(vitals.core.Hub.find(id) ?? vitals.core.Agent { id: "", name: "", dir: "" }).mode.clone() for id in ["fresh", "used", "picked", "ours"]]
+            assert modes == ["ask", "auto", "auto", "auto"]
+            let told = [e.text.clone() for e in vitals.core.read_events(home, "fresh", 2, 0, 100)?]
+            assert told.len() == 2 && told[1] == vitals.elsewhere.STARTS_IN_ASK
+        }
     }
 }
