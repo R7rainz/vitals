@@ -63,6 +63,37 @@ test "the app begins in the chat of this folder" {
     assert app.cursor == "other" && !app.fresh
 }
 
+/// The app that began with a wish, with an old unsent message in a new chat, and then these letters before Vitals answered.
+priv fn began(start: Start, old: str, typed: str) -> App {
+    let app = starting()
+    app.start = start.clone()
+    app.old_draft = old.clone()
+    if !old.is_empty() { app.drafts.insert("", old.clone()) }
+    app.drafts.insert("a", "And ")
+    app.box = Box {}
+    let _ = picture(mut app, 80, false)  // the box is filled when it is drawn
+    press(mut app, typed)
+    let _ = app.on_msg(online([agent_in("a", "/p", 1)]))
+    let _ = picture(mut app, 80, false)
+    app
+}
+
+test "what was asked for at the start is done, whatever waits unsent" {
+    for start in [Start.Newest, .Named { word: "Agent a" }] {
+        let app = began(start, "an old thought", "")
+        assert app.cursor == "a" && app.box.input.text() == "And " && app.drafts.get_cloned("") == .Some("an old thought")
+        // Letters typed before Vitals answered were meant for the chat that was asked for.
+        let quick = began(start, "an old thought", "go on")
+        assert quick.cursor == "a" && quick.box.input.text() == "And go on" && quick.drafts.get_cloned("") == .Some("an old thought")
+        assert began(start, "", "go on").drafts.get_cloned("") is .None
+    }
+    let asked = began(.New { text: "Fix the login" }, "an old thought", "")
+    let made = [body.clone() for c in asked.calls if c is .Create { body }]
+    assert made.len() == 1 && made[0].contains("\"prompt\":\"Fix the login\"") && asked.box.input.text() == "an old thought"
+    // Without a wish the app stays with the message that is not sent yet.
+    assert began(.Last, "an old thought", "").fresh
+}
+
 test "letters go into the box or are keys, and the screen says which" {
     let app = ready(80)
     app.go("a")
