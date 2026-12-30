@@ -238,6 +238,21 @@ class Api(unittest.TestCase):
                 if api == "anthropic":
                     self.assertTrue(all(r["body"]["cache_control"] == {"type": "ephemeral"} for r in Model.seen))
 
+    def test_a_chat_that_asks_writes_only_after_a_yes(self):
+        self.accounts("first")
+        write = lambda name: anthropic(("write_file", {"file_path": name, "content": "hello", "description": "To keep it"}))
+        Model.script = {"first": [write("a.txt"), write("b.txt"), anthropic("Done")]}
+        id = self.call("POST", "/api/agents", {"dir": self.dir, "prompt": "Do it", "mode": "ask"})[1]["id"]
+        for name, says in (("a.txt", "no"), ("b.txt", "yes")):
+            self.until(lambda: name in self.wait(id, "needs_you")["doing"])
+            a = self.wait(id, "needs_you")
+            self.assertEqual((a["doing"].split("\n")[0], os.listdir(self.dir)), ("Write this file?", []))
+            self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": says, "question": a["question"]})[0], 200)
+        self.wait(id, "idle")
+        self.assertEqual(os.listdir(self.dir), ["b.txt"])
+        self.assertEqual([(e.get("ok", True), e.get("why", "")) for e in self.events(id) if e["kind"] == "result"], [(False, "refused"), (True, "")])
+        self.assertIn("The person said no", json.dumps(Model.seen[1]))
+
     def test_chat_completions_with_a_tool(self):
         self.accounts("first", api="openai")
         Model.script = {"first": [openai(call=("run_command", {"command": "echo $((6*7))", "description": "Working it out"})), openai("It is 42")]}

@@ -333,6 +333,34 @@ class Tui(unittest.TestCase):
         app.keys("\x1b[Z")
         self.until(lambda: self.agent(id)["mode"] == "plan")
 
+    def test_a_step_is_asked_about_in_the_chat_and_one_word_lets_it_go_on(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("\x1b[Z", "\x1b[Z")
+        self.see(app, "ask default model")
+        app.keys("spawn", ENTER)
+        self.until(lambda: any(a["state"] == "working" for a in self.call("GET", "/api/state")["agents"]))
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        asks = lambda command: self.call("POST", f"/api/agents/{id}/step", {"tool": "Bash", "input": json.dumps({"command": command})})["question"]
+        answer = lambda question: self.call("GET", f"/api/agents/{id}/step?question={question}")
+        first = asks("npm test")
+        self.see(app, "Run this command?")
+        self.see(app, "npm test")
+        self.assertTrue(answer(first)["waits"])
+        app.keys("yes", ENTER)
+        self.until(lambda: answer(first) == {"waits": False, "yes": True, "said": "yes"})
+        second = asks("rm notes")
+        self.see(app, "rm notes")
+        app.keys("keep them", ENTER)
+        self.until(lambda: answer(second) == {"waits": False, "yes": False, "said": "keep them"})
+        self.see(app, "You said: keep them")
+        self.assertEqual(self.said(id), ["spawn"])
+        # It still works, so one key stops it, also while it asks.
+        asks("ls")
+        self.see(app, "Command: ls")
+        app.keys("\x03")
+        self.until(lambda: self.agent(id)["state"] == "stopped")
+
     def test_a_question_without_a_yes_says_that_nothing_was_changed(self):
         app = self.open()
         self.see(app, "No agents yet")

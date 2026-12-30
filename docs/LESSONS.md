@@ -46,6 +46,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **`--permission-mode plan` alone does not keep an agent from changing files.** In a folder the person trusts, a command that the
   project's own settings allow still ran, and other commands went to the check of auto mode. So a chat that plans gets no shell and no
   editor (`READS_ONLY`). Its own `Grep` and `Glob` come when `--tools` names them.
+- **`--permission-mode manual` does not ask about everything.** In a folder the person trusts, what the project's own settings allow runs without
+  a question. `--settings` with `permissions.ask` for `Bash`, `Edit` and `Write` wins over that.
 - **Any program can play the model:** `ANTHROPIC_BASE_URL` on a small local server showed all of this without a login or tokens. Only the
   safety check of auto mode is missing there.
 - **Usage reports and update checks held every turn open for 0.9 s after its answer.**

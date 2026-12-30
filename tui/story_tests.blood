@@ -240,8 +240,9 @@ test "a question that waited for a yes says so when nothing was done" {
 test "a step the person was asked about goes on in the same turn, and a no says what they wrote" {
     let s = Story.new("a", 0)
     let _ = s.fill([ev(1, "user", "Go"), vitals.core.Event { why: "step", detail: "{}", ..ev(2, "need", "Run this command?") }])
-    assert s.question() is .Some(i) && s.items[i].wants_yes
+    assert s.question() is .Some(i) && s.items[i].wants_yes && s.items.any({ i => i.kind is .Pulse && i.state is .Ok })
     let _ = s.fill([vitals.core.Event { call: "2", ..ev(3, "answer", "yes") }])
+    assert s.items.any({ i => i.kind is .Pulse && i.state is .Running && i.text == "Goes on" })
     assert s.question() is .None && [i.state.clone() for i in s.items if i.kind is .Question] == [StepState.Ok]
     let _ = s.fill([vitals.core.Event { why: "step", detail: "{}", ..ev(4, "need", "Run that?") }, vitals.core.Event { call: "4", ok: false, ..ev(5, "answer", "use make") }])
     assert s.question() is .None && s.items.any({ i => i.kind is .Question && i.state is .Failed }) && s.items.any({ i => i.kind is .Note && i.text == "You said: use make" })

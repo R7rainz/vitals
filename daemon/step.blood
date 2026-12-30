@@ -1,5 +1,6 @@
 /// The question before a step of a chat in ask mode, and its answer. Unlike every other question it belongs to a turn that still
 /// runs and goes on with the answer. A turn that ends takes its question along: nobody could do the step any more.
+/// shortcut: a turn that waits keeps its worker and holds the Mac awake. Let go of both when open questions keep other chats waiting.
 namespace vitals.daemon
 
 @derive(std.Json)
@@ -14,6 +15,7 @@ const MAX_FILE_TEXT: u64 = 1500
 pub fn ask_step(chat: vitals.core.Agent, step: NextStep) -> Asked needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     if chat.asks_step { fail No { status: 409, message: "Another step waits for the person" } }
     if chat.state == "needs_you" { fail No { status: 403, message: "You have asked the person something. End your turn now, their answer comes as your next prompt" } }
+    if !chat.is_busy() { fail No { status: 403, message: "This turn is over, so the step did not run" } }
     must_save(vitals.core.Event { kind: "need", agent: chat.id.clone(), why: vitals.core.STEP, text: step_question(step)?, detail: std.json.encode(step) })?
     Asked { question: if vitals.core.Hub.find(chat.id) is .Some(a) { a.question } else { 0 } }
 }

@@ -46,6 +46,8 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
         "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
         "--permission-mode", if reads { "plan" } else if asks { "manual" } else { "auto" },
     ]
+    // Else what the project's own settings allow would run without a question.
+    if asks { args.push("--settings"); args.push(r#"{"permissions":{"ask":["Bash","Edit","Write"]}}"#) }
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
     if !mcp_config.is_empty() {

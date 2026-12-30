@@ -19,6 +19,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Stop ends everything the turn started | works | `tests/daemon_test.py`, and a real Claude Code command |
 | API key accounts | work against a fake server, both API styles, with file, shell and team tools | `tests/api_test.py`. Never tried with a real key or a real provider |
 | Terminal app | works on a Mac: list, timeline, side by side, fuzzy find, search, undo, review, check, accounts | `tests/tui_test.py` drives the real program |
+| Ask: a yes or no before each change and command | the real Claude Code with a scripted model asks about each of them, also where a trusted project allows more. Our side of it was tried with a stand-in for Claude Code. No real model has worked in it yet | `tools/all_tests.blood`, `tests/daemon_test.py`, `tests/api_test.py`, `tests/tui_test.py` |
 | Auto and plan, and a yes that carries the plan out | the tools are really gone: tried with the real Claude Code and a scripted model, also in a trusted project that allows more. No real model has written a plan in it yet, and no real refusal in auto was seen | `tools/all_tests.blood`, `tests/daemon_test.py` with a stand-in for Claude Code, `tests/tui_test.py` |
 | Settings changed by asking an agent | works, only in a turn the person started | `tests/daemon_test.py`, `tests/real_claude.py settings` |
 | Installer, `/update`, `vitals update` and `vitals restart` | work with a made-up release. There is no real release yet | `tests/install_test.py`, `tests/update_test.py`, `tests/daemon_test.py` |

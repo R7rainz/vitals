@@ -2,8 +2,11 @@
 /// the question and its answer, see `daemon/step.blood`. Whatever goes wrong here counts as a no.
 namespace vitals.tools
 
-/// Our tools that change a file or run a command. Claude Code decides by itself which of its own have to ask.
-const ASKS: Vec<str> = ["write_file", "edit_file", "run_command", "screenshot"]
+/// Our tools that change a file or run a command, where only we can ask. For its own, Claude Code asks with `allow_step`.
+const ASKS: Vec<str> = ["write_file", "edit_file", "run_command"]
+
+/// The same among those that Claude Code gets from us too.
+const ASKS_SHARED: Vec<str> = ["screenshot"]
 
 /// shortcut: two small calls to the daemon each time, for as long as the person thinks. Let the daemon hold the answer back when
 /// many chats wait at once.
@@ -12,7 +15,7 @@ const LOOK_NS: i64 = 500_000_000
 @derive(std.Json)
 priv struct Step { tool: str, input: str }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 priv struct Asked { question: u64 }
 
 @derive(std.Json)
@@ -35,9 +38,9 @@ pub fn run_ask(name: str, input: str, caller: Caller) -> Option<ToolOutput> need
     .Some(ToolOutput.good(if no.is_empty() { "{\"behavior\":\"allow\",\"updatedInput\":$given}" } else { "{\"behavior\":\"deny\",\"message\":${std.json.encode(no)}}" }))
 }
 
-/// Why this step of ours may not run. `.None` when it may.
-priv fn asked_no(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } {
-    if caller.mode != vitals.core.ASK || !ASKS.contains(name) { return .None }
+/// Why this step of ours may not run. `.None` when it may, or when it is not one of `asks`.
+priv fn asked_no(asks: Vec<str>, name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } {
+    if caller.mode != vitals.core.ASK || !asks.contains(name) { return .None }
     let no = refusal(name, input, caller)
     if no.is_empty() { .None } else { .Some(ToolOutput { ok: false, text: no, refused: true }) }
 }

@@ -854,12 +854,12 @@ esac
         first = helper()[1]["id"]
         self.wait(first, "idle")
         self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "plan"})[1]["mode"], "plan")
-        self.assertEqual(self.events(lead, "setup")[-1]["text"], "From its next turn on it only reads and plans")
+        self.assertEqual(self.events(lead, "setup")[-1]["text"], "From its next turn on it reads and shows you a plan, and changes nothing")
         self.assertEqual((mode(first), helper()[1]["mode"]), ("plan", "plan"))
         self.assertEqual((helper(mode="auto")[0], self.call("POST", f"/api/agents/{lead}", {"mode": "yolo"})[0]), (403, 400))
         # Another change leaves it as it is.
         self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"effort": "low"})[1]["mode"], "plan")
-        for value in ("auto", "plan", ""):
+        for value in ("auto", "plan", "ask", ""):
             done, said = self.tool(lead, "change_setting", {"name": "mode", "value": value})
             self.assertFalse(done)
             self.assertIn("Only the person", said)
@@ -870,8 +870,9 @@ esac
         fresh = self.new("step")
         self.assertEqual((mode(fresh), mode(lead), mode(first)), ("plan", "auto", "auto"))
 
-    def test_a_plan_changes_nothing_and_a_yes_carries_it_out(self):
-        """A stand-in for Claude Code that calls our tools as that does, with exactly the command it was given for them."""
+    def claude_that(self, does):
+        """Starts Vitals with a stand-in for Claude Code that calls our tools as that does, with exactly the command it was given
+        for them. Returns what its runs noted in `seen`."""
         fake, log = f"{self.home}/fake-claude", f"{self.home}/log"
         with open(fake, "w") as f:
             f.write(f"""#!{sys.executable}
@@ -889,10 +890,7 @@ p.stdin.write(json.dumps({{"jsonrpc": "2.0", "method": "notifications/initialize
 offered = ask(2, "tools/list", {{}})["tools"]
 seen = {{"mode": after("--permission-mode"), "tools": after("--tools"), "prompt": prompt, "offered": [t["name"] for t in offered],
         "reads": [t["name"] for t in offered if t["annotations"]["readOnlyHint"]]}}
-if seen["mode"] == "plan":
-    helper = ask(3, "tools/call", {{"name": "start_helper", "arguments": {{"name": "x", "task": "do it"}}}})
-    seen["helper"] = [helper.get("isError"), helper["content"][0]["text"]]
-    ask(4, "tools/call", {{"name": "offer_plan", "arguments": {{"plan": "**Goal** one button"}}}})
+{does}
 p.stdin.close()
 p.wait()
 with open({log!r}, "a") as f: f.write(json.dumps(seen) + "\\n")
@@ -907,7 +905,15 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "ok"}}))
             self.start()
         finally:
             del os.environ["VITALS_CLAUDE"]
-        runs = lambda: [json.loads(line) for line in self.read(log).splitlines()]
+        return lambda: [json.loads(line) for line in self.read(log).splitlines()]
+
+    def test_a_plan_changes_nothing_and_a_yes_carries_it_out(self):
+        runs = self.claude_that("""
+if seen["mode"] == "plan":
+    helper = ask(3, "tools/call", {"name": "start_helper", "arguments": {"name": "x", "task": "do it"}})
+    seen["helper"] = [helper.get("isError"), helper["content"][0]["text"]]
+    ask(4, "tools/call", {"name": "offer_plan", "arguments": {"plan": "**Goal** one button"}})
+""")
         id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "add a button", "mode": "plan"})[1]["id"]
         a = self.wait(id, "needs_you")
         self.assertEqual(a["doing"], "Carry out this plan?\n\n**Goal** one button\n\nAnswer yes to carry it out in auto, or say what to change.")
@@ -930,6 +936,45 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "ok"}}))
         self.assertEqual((done["mode"], done["prompt"], self.agent(id)["mode"]), ("auto", "yes\n\nThe chat is in auto now. Carry out your plan.", "auto"))
         self.assertTrue("start_helper" in done["offered"] and "offer_plan" not in done["offered"])
         self.assertEqual(self.wait(id, "idle")["turns"], 3)
+
+    def test_a_chat_asks_before_each_step_and_goes_on_with_the_answer(self):
+        runs = self.claude_that("""
+seen["asks_with"], seen["answers"] = after("--permission-prompt-tool"), []
+for command in ("touch one", "touch two"):
+    step = {"tool_name": "Bash", "input": {"command": command}, "tool_use_id": "t"}
+    seen["answers"].append(json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"]))
+""")
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        first = self.wait(id, "needs_you")
+        self.assertEqual(first["doing"], "Run this command?\n\nCommand: touch one\n\nAnswer yes to let it, or say what to do instead.")
+        # What it asks while this is open has to wait, and nobody else can say yes for the person.
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/step", {"tool": "Bash", "input": "{}"})[0], 409)
+        self.assertEqual(self.answer(id, "yes")[0], 409)  # it has to say to which question
+        self.answer(id, "yes", **{"from": "helper"})
+        self.assertEqual(self.agent(id)["question"], first["question"])
+        self.assertEqual(self.answer(id, "yes", question=first["question"])[0], 200)
+        second = self.until(lambda: next((a for a in [self.agent(id)] if a["question"] > first["question"]), None))
+        self.assertIn("touch two", second["doing"])
+        self.assertEqual(self.answer(id, "yes", question=first["question"])[0], 409)
+        self.answer(id, "use make", question=second["question"])
+        self.until(lambda: runs())
+        run = runs()[0]
+        self.assertEqual((run["mode"], run["asks_with"]), ("manual", "mcp__vitals__allow_step"))
+        self.assertEqual(run["answers"], [{"behavior": "allow", "updatedInput": {"command": "touch one"}},
+                                          {"behavior": "deny", "message": "The person said no, and wrote: use make"}])
+        # The answers were no prompts of their own: the one turn went on.
+        self.assertEqual([e["text"] for e in self.events(id, "answer")], ["yes", "use make"])
+
+    def test_a_stop_takes_the_open_step_along(self):
+        runs = self.claude_that("""
+ask(3, "tools/call", {"name": "allow_step", "arguments": {"tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "t"}})
+""")
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        question = self.wait(id, "needs_you")["question"]
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.assertEqual(self.wait(id, "stopped", seconds=10)["question"], 0)
+        self.assertEqual((self.answer(id, "yes", question=question)[0], runs()), (409, []))
+        self.assertEqual(self.call("GET", f"/api/agents/{id}/step?question={question}")[1], {"waits": False, "yes": False, "said": ""})
 
     def test_without_the_model_of_a_kind_the_usual_one_works(self):
         fake = f"{self.home}/fake-claude"
