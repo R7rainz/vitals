@@ -57,11 +57,8 @@ pub fn answered(chat: vitals.core.Agent, text: str, question: u64) -> bool
     if (question_for(wish) catch { No { .. } => "" }) != wish_text(chat) { fail No { status: 409, message: "This has changed since you were asked. Let ${chat.name} ask again" } }
     let said = grant(wish)?
     settle(chat)
-    // Its turn still runs, and was told that nothing has changed yet. A bare yes would make it ask for the same again.
-    if occupied(chat) {
-        send(chat.id, "$text\n\nVitals has already done it: $said", "")?
-        return true
-    }
+    // Its turn still runs. It reads the yes afterwards, as any other message.
+    if occupied(chat) { return false }
     publish(vitals.core.Event { kind: "user", agent: chat.id.clone(), text: text.clone(), why: "you" })
     // No turn: there is nothing left to do for the agent, so this costs no tokens.
     publish(vitals.core.Event { kind: "done", agent: chat.id.clone(), text: said, why: "yes" })

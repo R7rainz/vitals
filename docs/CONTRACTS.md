@@ -245,7 +245,7 @@ A look costs about 46 ms of processor time and one at the battery 11 ms more, me
 `Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
 `question` that was on the person's screen. When another one has taken its place, the answer is refused with 409, so nobody says
 yes to what they have not seen. `yes`, `y` or `ok` to a question about an automation does it at once, without a turn and without
-tokens. While the turn that asked still runs, the agent reads the yes after it, with what was done. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
+tokens. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
 goes to the agent as a prompt, and the question is closed.
 
 Only the person closes a question, or the lead when its helper asks. The word of a lead is an answer like any other, never a yes
