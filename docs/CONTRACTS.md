@@ -15,7 +15,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
 | `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters |
-| `usage` | tokens and cost | token fields, `account`, `model` |
+| `usage` | tokens and cost | token fields, `account`, `model`, `detail` = `paid` when an API key is charged |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
@@ -199,6 +199,24 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 - **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
 - One notification says that work stands still, as soon as nobody works any more, and one that it goes on, however many agents wait.
 
+## Widgets and usage
+
+`GET /api/widgets` answers at once with what is known. A field that nobody knows is left out, never 0. Ask at most every 5 s, and only
+while something on the screen needs it.
+
+- `limits`: `[{id,label,kind,state,resets,windows:[Window]}]`, every account in its order.
+- `spend`: `{since,today:Sum,week:Sum,accounts:[Part],models:[Part],chats:[Part]}`. `Part` is `{id,name,today:Sum,week:Sum}`, most used first,
+  20 chats at most. `Sum` is `{tokens_in,tokens_out,tokens_cached,worth?,paid?}` with money in millionths of a dollar. `paid` is charged to
+  an API key. `worth` is what a subscription would have cost as API use, and nobody is charged for it. Without either the engine
+  told no price. `week` is today and the 6 days before, `since` the first day that was counted. It is counted as each `usage` event is
+  saved, in `<home>/spend.json`. A turn that is stopped tells no use, so it is missing here.
+- `machine`: `{at,cores?,cpu?,memory?,memory_total?,battery?:{level,plugged},heat?,vitals?:Load,agents?:Load}`. `Load` is `{cpu,memory}` with
+  memory in bytes. Every `cpu` is a share of the whole computer. `heat` is `cool`, `warm`, `hot` or `critical`. `agents` is all runners with
+  what they started. A look takes a second, so the call never waits for one: when the newest is older than 5 s it starts another, and
+  that comes on the stream as `event: machine`. The battery is looked at once a minute. Nobody looks while nobody asks.
+
+A look costs about 46 ms of processor time and one at the battery 11 ms more, measured on a busy Mac: with an open app about 1% of one core.
+
 ## Answering a question
 
 `Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
@@ -236,7 +254,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`. 422 for a `kind` that does not exist, with the names of those that do |
@@ -259,6 +277,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
+| `GET /api/widgets` | | `{limits,spend,machine?}`, all that the widgets and the usage page show. See "Widgets and usage" |
 | `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |
 | `POST /api/accounts/order` | `["id",...]` | same list |
 | `DELETE /api/accounts/{id}` | | same list |

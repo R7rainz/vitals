@@ -1,0 +1,125 @@
+/// What the agents have used, per day, account, model and chat, for the last seven days. Counted as each `usage` event is saved,
+/// so nobody ever has to read the histories for it. Kept in `spend.json`.
+namespace vitals.insight
+
+/// `today` and the days before it that count as a week.
+const DAYS_BEFORE: u64 = 6
+const DAY_MS: u64 = 86_400_000
+/// Most chats that are listed.
+const MAX_CHATS: u64 = 20
+
+/// Money is in millionths of a dollar. Left out when no engine told a price. A guess would be worse.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Sum {
+    pub tokens_in: u64 = 0
+    pub tokens_out: u64 = 0
+    pub tokens_cached: u64 = 0
+    /// What a subscription would have cost as API use. Nobody is charged for it.
+    @std.Json(omit_empty: true)
+    pub worth: Option<u64> = .None
+    /// Real money.
+    @std.Json(omit_empty: true)
+    pub paid: Option<u64> = .None
+}
+
+/// All that one chat used on one day with one account and model.
+@derive(std.Json)
+priv struct Used { day: str, account: str, model: str, chat: str, name: str, sum: Sum }
+
+@derive(std.Json, std.Show)
+pub struct Part { pub id: str, pub name: str, pub today: Sum = Sum {}, pub week: Sum = Sum {} }
+
+@derive(std.Json, std.Show)
+pub struct Spend {
+    /// The first day that was counted, at most a week ago.
+    pub since: str
+    pub today: Sum = Sum {}
+    pub week: Sum = Sum {}
+    pub accounts: Vec<Part> = []
+    pub models: Vec<Part> = []
+    pub chats: Vec<Part> = []
+}
+
+priv fn Sum.add(mut s: Sum, o: Sum) {
+    s.tokens_in = std.u64.saturating_add(s.tokens_in, o.tokens_in)
+    s.tokens_out = std.u64.saturating_add(s.tokens_out, o.tokens_out)
+    s.tokens_cached = std.u64.saturating_add(s.tokens_cached, o.tokens_cached)
+    s.worth = both(s.worth, o.worth)
+    s.paid = both(s.paid, o.paid)
+}
+
+priv fn both(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    if a is .None { return b }
+    .Some(std.u64.saturating_add(a ?? 0, b ?? 0))
+}
+
+/// The `detail` of a `usage` event whose price is charged to an API key.
+pub const PAID: str = "paid"
+
+priv fn sum_of(e: vitals.core.Event) -> Sum {
+    let price: Option<u64> = if e.cost_micros > 0 { .Some(e.cost_micros) } else { .None }
+    Sum {
+        tokens_in: e.tokens_in, tokens_out: e.tokens_out, tokens_cached: e.tokens_cached,
+        worth: if e.detail == PAID { .None } else { price }, paid: if e.detail == PAID { price } else { .None },
+    }
+}
+
+/// Counts one event, when it is about use. `name` is that of its chat, `now` Unix milliseconds. Safe to call with every event.
+// shortcut: rewrites the file each time, split it by day when a week has more than some thousand chats
+pub fn note_spend(home: str, e: vitals.core.Event, name: str, now: u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if e.kind != "usage" { return }
+    let (day, first) = (day_of(now), first_day(now))
+    std.sys.Fs.with_lock("$home/spend.lock", .Exclusive) {
+        let all = load_spend(home).filter { u => u.day >= first }
+        let at = all.find_index({ u => u.day == day && u.account == e.account && u.model == e.model && u.chat == e.agent })
+        if at is .Some(i) {
+            all[i].sum.add(sum_of(e))
+            all[i].name = name.clone()
+        } else { all.push(Used { day: day.clone(), account: e.account.clone(), model: e.model.clone(), chat: e.agent.clone(), name: name.clone(), sum: sum_of(e) }) }
+        std.sys.Fs.write_atomic("$home/spend.json", std.json.encode(all))?
+    }?
+}
+
+/// The last seven days. `names` are the accounts, id and name.
+pub fn spend_of(home: str, names: Vec<(str, str)>, now: u64) -> Spend needs { std.sys.Fs, std.sys.Clock } { summed(load_spend(home), names, day_of(now), first_day(now)) }
+
+fn summed(all: Vec<Used>, names: Vec<(str, str)>, day: str, first: str) -> Spend {
+    let out = Spend { since: day.clone() }
+    for u in all {
+        if u.day < first || u.day > day { continue }
+        if u.day < out.since { out.since = u.day.clone() }
+        let is_today = u.day == day
+        out.week.add(u.sum)
+        if is_today { out.today.add(u.sum) }
+        let account = if names.find({ n => n.0 == u.account }) is .Some(n) { n.1.clone() } else { u.account.clone() }
+        count(mut out.accounts, u.account, account, u.sum, is_today)
+        count(mut out.models, u.model, u.model, u.sum, is_today)
+        count(mut out.chats, u.chat, u.name, u.sum, is_today)
+    }
+    most_first(mut out.accounts)
+    most_first(mut out.models)
+    most_first(mut out.chats)
+    out.chats.truncate(MAX_CHATS)
+    out
+}
+
+priv fn count(mut parts: Vec<Part>, id: str, name: str, sum: Sum, is_today: bool) {
+    let i = parts.find_index({ p => p.id == id }) ?? parts.len()
+    if i == parts.len() { parts.push(Part { id: id.clone(), name: name.clone() }) }
+    parts[i].name = name.clone()
+    parts[i].week.add(sum)
+    if is_today { parts[i].today.add(sum) }
+}
+
+priv fn most_first(mut parts: Vec<Part>) { parts.sort_by({ a, b => weight(b.week).cmp(weight(a.week)) }) }
+
+/// By price, and by tokens where nobody told one.
+priv fn weight(s: Sum) -> (u64, u64) { (std.u64.saturating_add(s.worth ?? 0, s.paid ?? 0), std.u64.saturating_add(s.tokens_in, s.tokens_out)) }
+
+/// A damaged or missing file only means that nothing was counted yet.
+priv fn load_spend(home: str) -> Vec<Used> needs { std.sys.Fs } { std.json.decode<Vec<Used>>(std.sys.Fs.read_text("$home/spend.json") ?? "[]") ?? [] }
+
+/// Such as `2026-12-30`, in the person's own time zone. The order of the texts is the order of the days.
+priv fn day_of(ms: u64) -> str needs { std.sys.Clock } { vitals.core.clock_text(ms).split(" ")[0].clone() }
+
+priv fn first_day(now: u64) -> str needs { std.sys.Clock } { day_of(std.u64.saturating_sub(now, DAYS_BEFORE * DAY_MS)) }

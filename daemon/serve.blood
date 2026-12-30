@@ -38,7 +38,7 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
     let planned = vitals.automations.load(home, vitals.core.now_ms()) catch {
         _ => fail CannotStart { message: "The list of automations ($home/automations.json) cannot be read. Fix or delete it" }
     }
-    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, Schedule.Live(home, planned), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
+    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, Monitor.Live, Schedule.Live(home, planned), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
         let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port }) catch {
             _ => fail CannotStart { message: "Port $port is taken. Choose another with --port" }
         }
@@ -57,6 +57,7 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
             let workers = fork { let _ = std.tasks.for_n_bounded(slots, slots) { _ => work_loop(at, user) } }
             let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(at) } }
             let notices = fork { notice_loop(home, at) }
+            let machine = fork { machine_loop() }
             let planner = fork { schedule_loop(user) }
             provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, slots, user) } {
                 try { server.run_on_signals(signals)? } catch {
@@ -70,6 +71,8 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
             for a in vitals.core.Hub.all() { if a.is_busy() || Queue.is_busy(a.id) { vitals.core.Hub.ask_stop(a.id) } }
             workers.join_ok()
             commands.join_ok()
+            Monitor.close()
+            machine.join_ok()
             Notices.end()
             notices.join_ok()
         }

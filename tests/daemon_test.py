@@ -831,6 +831,25 @@ out(type="result", is_error=False, result="Done")
         with open(path) as f:
             return [json.loads(line) for line in f]
 
+    def test_the_widgets_get_limits_spend_and_the_load_of_the_computer(self):
+        with open(f"{self.home}/health.json", "w") as f:
+            json.dump([{"id": "one", "windows": [{"name": "five_hour", "used": 0.34, "resets": int(time.time()) + 900}]}], f)
+        id = self.wait(self.new("step"), "idle")["id"]
+        first = self.call("GET", "/api/widgets")[1]
+        self.assertNotIn("machine", first)
+        self.assertEqual([(a["id"], [(w["name"], w["used"]) for w in a["windows"]]) for a in first["limits"]], [("one", [("five_hour", 0.34)]), ("last", [])])
+        spend = first["spend"]
+        # The test engine tells no price, so there is none.
+        self.assertEqual(spend["today"], {"tokens_in": 10, "tokens_out": 5, "tokens_cached": 0})
+        self.assertEqual([(p["id"], p["name"], p["week"]["tokens_in"]) for p in spend["chats"]], [(id, "t", 10)])
+        machine = self.until(lambda: self.call("GET", "/api/widgets")[1].get("machine"), 15)
+        self.assertTrue(0 <= machine["cpu"] <= 1 and 0 < machine["memory"] < 1 and machine["cores"] >= 1, machine)
+        self.assertGreater(machine["vitals"]["memory"], 1_000_000)
+        self.assertEqual(machine["agents"], {"cpu": 0.0, "memory": 0})
+        # Nobody asks, so nobody looks.
+        time.sleep(6)
+        self.assertEqual(self.call("GET", "/api/widgets")[1]["machine"]["at"], machine["at"])
+
     def test_a_used_up_login_hands_its_conversation_to_the_next(self):
         self.two_logins()
         later = int(time.time()) + 90 * 86400
