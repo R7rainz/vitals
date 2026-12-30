@@ -44,6 +44,13 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             room += left[left.len() - 1].0.text.str_width()
             left.truncate(left.len() - 1)
         }
+        // A branch that is cut short says less than nothing, and the usual effort says the least.
+        if a.is_writing() && a.effort_now().is_empty() && room < least + 4 + a.place(width).str_width() {
+            for _ in 0..2 {
+                room += left[left.len() - 1].0.text.str_width()
+                left.truncate(left.len() - 1)
+            }
+        }
         // The folder and the branch take what is left.
         let place = a.place(std.u64.saturating_sub(room, least + 2))
         if !place.is_empty() {
@@ -71,13 +78,17 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     }
 }
 
-/// Which model answers and how hard it thinks, each a tag to click. Where letters do not go into the box, a word says so.
+/// What it may do, which model answers and how hard it thinks, each a tag to click. Where letters do not go into the box, a word says so.
 priv fn App.tags(a: App) -> Vec<(Piece, Option<Target>)> {
     let (model, effort) = (model_name(a.model_now()), clean(a.effort_now(), false))
-    let mode = if a.is_writing() { "" } else { "keys" }
-    let lead = if a.has_times() { "${std.text.repeat(" ", a.margin())}${pad(mode, a.before() - a.margin() - 1)}" } else { "${std.text.repeat(" ", a.margin() - 1)}${if mode.is_empty() { "" } else { " $mode  " }}" }
+    let keys = if a.is_writing() { "" } else { "keys" }
+    let mode = clean(a.mode_now(), false)
+    let lead = if a.has_times() { "${std.text.repeat(" ", a.margin())}${pad(keys, a.before() - a.margin() - 1)}" } else { "${std.text.repeat(" ", a.margin() - 1)}${if keys.is_empty() { "" } else { " $keys  " }}" }
     [
         (Piece { text: lead, ink: .Strong }, .None)
+        // In front, because where it is narrow the last ones go first.
+        (Piece { text: " $mode ", ink: .Tag { of: if vitals.core.only_reads(mode) { .Looked } else { .Ran } } }, .Some(Target.Mode))
+        (Piece { text: " " }, .None)
         (Piece { text: " ${if model.is_empty() { "default model" } else { model }} ", ink: .Tag { of: .Ran } }, .Some(Target.Model))
         (Piece { text: " " }, .None)
         (Piece { text: " ${if effort.is_empty() { "default effort" } else { effort }} ", ink: .Tag { of: .Ran } }, .Some(Target.Effort))
@@ -168,7 +179,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         // The first one always has room, and that row of bars beside the chat is new to people.
         if a.has_team() { out.push(hint("Tab", terminal.KEY_TAB, "helpers")) }
         out.push(hint("/", '/', "commands"))
-        out.push(if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { hint("Ctrl+C", 0, "stop") } else { hint("Ctrl+G", 0, "agents") })
+        out.push(if a.find(a.cursor) is .Some(i) && a.agents[i].is_running() { hint("Ctrl+C", 0, "stop") } else { hint("Ctrl+G", 0, "agents") })
         if a.reader.is_open() { out.push(hint("Ctrl+O", 0, "work")) }
         return out
     }

@@ -108,7 +108,7 @@ pub struct App {
     /// Text for the clipboard of the terminal, because this computer has no other.
     pub to_terminal: Option<str> = .None
     pub setup: Fresh = Fresh {}
-    pub wish: Option<Wish> = .None
+    pub wishes: Vec<Wish> = []
     /// What the list above the box can offer besides agents.
     pub models: Vec<vitals.accounts.ModelView> = []
     pub known_accounts: Vec<vitals.accounts.AccountView> = []
@@ -270,6 +270,10 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
         }
         .Refused { call, why } => {
             a.refused(call, why)
+            .Redraw
+        }
+        .Unheard { call, why } => {
+            if !a.keeps_wish(call) { a.refused(call, why) }
             .Redraw
         }
         .Unsure { call, why } => {
@@ -459,6 +463,8 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Create => {
             let from_box = a.message_done(call, true)
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
+            // A mode picked after the first message is for the next one.
+            if from_box && !a.setup.mode.is_empty() && a.setup.mode != new.mode { a.pick_mode(new.id, a.setup.mode.clone()) }
             if !from_box { a.was_sent(call) } else { a.setup = Fresh {} }
             let _ = a.put(new)
             a.list_changed(a.row_at())
@@ -600,7 +606,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
     // What was typed for it comes back.
     if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
     // What was shown at once was not taken.
-    if call is .SetUp { .. } { a.wish = .None }
+    if call is .SetUp { id, .. } { a.wishes = a.wishes.filter { w => w.id != id || !w.sent } }
     if call is .SetConfig { .. } { a.calls.push(.Settings) }
     if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })

@@ -14,7 +14,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `say` | the full answer text | `text` |
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
-| `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters |
+| `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters, `why` = `refused` when Claude Code did not let it through |
 | `usage` | tokens and cost | token fields, `account`, `model`, `detail` = `paid` when an API key is charged |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
@@ -22,9 +22,10 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
-| `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it. `detail`: what a yes would do, for Vitals itself |
+| `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
+| `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
 | `note` | something the person should know. Changes nothing | `text` |
-| `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
+| `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
 | `closed` | the chat left every list, with all it has | `why` = `you` or the lead that did it, `text` |
@@ -52,6 +53,7 @@ Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no te
 | `role` | extra instructions of its kind, empty for none |
 | `before` | the agent's events numbered below this happened before the prompt. The runner reads them when an account has to be told what happened |
 | `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
+| `mode` | `auto`, `plan` or `ask`, see [Modes](#modes) |
 | `home`, `port` | data folder and daemon port |
 | `check`, `check_seconds` | when set, only this command is run, for so long at most, and one `check` event is printed instead of `done` |
 
@@ -117,6 +119,27 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 - When an account does not have the model of a kind, its usual one is used, and a `note` says so. It is never a failure. A model
   that the caller names is checked as always.
 - `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
+
+## Modes
+
+`core/mode.blood` has the words. `Agent.mode` is `auto`, `plan` or `ask`, and an unknown one may change nothing.
+
+- Only the person changes it: with `POST /api/agents/{id}`, as `vitals.mode` for new chats, or with a yes to a plan. No tool sends a
+  mode, a helper with one is refused, and so is the setting when `by` names an agent. This keeps agents to their tools. It is no wall
+  against one with a shell, which can read the key.
+- A helper starts in the mode of its lead, and a change goes on to all helpers below.
+- It is read when a turn starts and stays for that turn, also when failed work is sent back.
+- **A turn never allows more than the person saw when they wrote its prompt.** The app sends that mode along, because a change of it may never have
+  arrived. It is `Event.mode` of their `user` and `message`, and the turn gets the stricter one of it and `Agent.mode`: `plan`, then `ask`, then
+  `auto`. It does not change the chat. `Agent.turn_mode` is what came out for the last turn. While that runs, a new helper gets no more either, and
+  work that waited for an account goes on in it.
+- In `plan` only the tools in `READS` in `tools/all.blood` are offered, and only those run. A new tool is not in it until somebody adds it.
+  Claude Code runs with `--permission-mode plan` and without its shell and editors. Our tools say `readOnlyHint` there, or it would refuse them.
+- In `ask` a step waits inside its own turn. `needs_you` with `asks_step` true means that, and `Agent.is_running` covers it. `is_asking` is a
+  question whose answer starts the next turn. Our own tools ask in `tools/ask.blood`. Claude Code runs with `--permission-mode manual` and calls our
+  `allow_step`, and `ASK_ALWAYS` as its `--settings` makes it ask also for what the project allows. One question at a time, `Agent.takes`
+  decides. No answer, an error or a stop counts as a no.
+- What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache.
 
 ## Models and efforts
 
@@ -302,8 +325,9 @@ automation too.
 A lead closes a helper with `stop_helper` once that has finished. Refused, with the reason, for a helper that works, waits, asks
 something, failed or was cut off, that has a reminder or an automation, that the person wrote to, or that the person has open. An app
 says what it shows with a shared lock on `<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. No tool deletes.
-The person can close every chat in which nothing works right now. An open question stays in it. A lead no longer waits for a helper that
-the person closed, and hears how far it came. One that waits for the result of that helper does not start.
+The person can close every chat in which no turn runs. An open question stays in it, but one about a step (`asks_step`) belongs to a turn that
+runs, so that turn has to end first. The mode stays too, and a change of the lead's mode goes on to its closed helpers. A lead no longer waits
+for a helper that the person closed, and hears how far it came. One that waits for the result of that helper does not start.
 
 ## Slots
 
@@ -311,6 +335,10 @@ At most `vitals.slots` turns run at once, the others wait in one line. What the 
 turn more may run for that. So one message of theirs starts at once also when all slots are taken by turns of agents. What agents,
 helpers, reminders and automations send never gets that place. When an agent had a turn from others in the line and the person writes to it, both run there, in
 their order. The thread for it always waits, which costs about 0.05 MB.
+
+A turn in `ask` that waits for the person's yes takes no slot. With the answer it goes on at once, also when all slots are taken, so then more
+turns than the slots run. That uses up the one turn more: the person's next message waits until no more turns run than there are slots.
+Such a turn keeps its thread, so there are as many threads again as slots. When more questions are open than that, each further one takes a place.
 
 ## While the computer is busy
 
@@ -338,7 +366,9 @@ to wait, only the head of the answer comes. After any failure it starts too, but
 ended: closing stops all runners before it lets go of these answers, and ours look whether Vitals still answers. Only a command of
 Claude Code may start when Vitals is killed. `<pass>` is `room_pass` in `core/home.blood`: it lets one
 agent's commands stand in the line and nothing more, because Claude Code gets it in its arguments, where others can read it.
-Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`.
+Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`. In `ask` both do it only after the
+person's yes, and Claude Code then through `allow_step` instead of the hook. A turn that waits for that yes has no
+place here, and takes none again when it goes on.
 
 ## HTTP API
 
@@ -354,16 +384,19 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
-| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`. 422 for a `kind` that does not exist, with the names of those that do |
-| `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
+| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,mode?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`, `mode` only without one: 403. 422 for a `kind` that does not exist, with the names of those that do |
+| `POST /api/agents/{id}` | `{name?,model?,effort?,mode?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
 | `GET /api/skills?dir=FOLDER` | | `[{"name","about","from"}]`, one line each: the project's, then the person's own, then the built-in ones. `from` is `project`, `you` or `vitals` |
 | `GET /api/models` | | `{models:[{name,from,account}],efforts:["low",...]}` to offer. `from` is `claude` for a short name of Claude Code, `account` for the model of an API account, whose name is then in `account`, or `used` for one that an agent here has run on, newest first. Each name once |
 | `GET /api/automations` | | `[Automation]`, reminders too |
 | `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. For an agent 202 with `{question}` instead, when the person has to say yes first. 422 with a sentence when something is wrong with it, 403 when that agent may not |
 | `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |
 | `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay. For an agent 202 with `{question}`, and nothing is deleted before the yes |
-| `POST /api/agents/{id}/prompt` | `{text,from?,question?}` | Agent. 409 when `question` is no longer the open one. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
+| `POST /api/agents/{id}/prompt` | `{text,from?,question?,mode?}` | Agent. `mode` is the one the person saw, see [Modes](#modes). 409 when `question` is no longer the open one. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
+| `POST /api/agents/{id}/plan` | `{text}`, the plan | Agent. It asks whether to carry the plan out. A yes puts it into `auto` and is its next prompt |
+| `POST /api/agents/{id}/step` | `{tool,input}`, `input` as JSON text | 202 with `{question}`. The turn that runs asks before this step. 409 while another step waits: try again. 403 when no step can be asked about now |
+| `GET /api/agents/{id}/step?question=N` | | `{waits,yes,said}`. `waits` until the person has answered. A question that ended with its turn is a no |
 | `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it | Agent. Its helpers stop too, and its reminders are gone |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits or another agent's work: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
@@ -391,7 +424,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | `{slots,model,effort,awake,calm,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `GET /api/config` | | `{slots,model,effort,mode,awake,calm,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
@@ -410,7 +443,7 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `change_setting` lists.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
   `rgb(r, g, b)`. Empty is the app's own colour.

@@ -245,3 +245,30 @@ test "Stop holds when it is pressed just as the last turn begins to wait" {
         }
     }
 }
+
+test "work that waited for an account goes on in the mode in which it was asked for" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                for (id, first, then, goes) in [("a1", "plan", "auto", "plan"), ("a2", "auto", "ask", "ask"), ("a3", "auto", "auto", "auto")] {
+                    vitals.core.Hub.add(vitals.core.Agent { mode: first.clone(), ..chat(id) })?
+                    send(id, "Paint", "you")?
+                    let _ = Queue.take()
+                    pause(id)
+                    let _ = next_job(id)
+                    // Written while it waits, in another mode. After that the person picks `auto` again.
+                    set_up(vitals.core.Hub.find(id) ?? chat(id), NewSetup { mode: .Some(then.clone()) })?
+                    send(id, "Use blue", "you")?
+                    set_up(vitals.core.Hub.find(id) ?? chat(id), NewSetup { mode: .Some("auto") })?
+                    let_go_on(vitals.core.Hub.find(id) ?? chat(id), "", "Goes on with main", .Some(vitals.accounts.Account { id: "main", kind: "claude" }))?
+                    assert Queue.take() is .Some(j) && j.agent == id && j.mode == goes
+                    assert vitals.core.Hub.find(id) is .Some(a) && a.mode == "auto" && a.turn_mode == goes
+                }
+            }
+        }
+    }
+}

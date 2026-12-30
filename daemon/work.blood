@@ -64,7 +64,7 @@ pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, Room, vitals.cor
         let follows = false
         loop {
             // It was shown as a message while it waited. Now it starts a turn of its own.
-            while next is .Some(waited) && waited.late && (try must_save(vitals.core.Event { kind: "user", agent: id.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone() })).is_err() {
+            while next is .Some(waited) && waited.late && (try must_save(vitals.core.Event { kind: "user", agent: id.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone(), mode: waited.mode.clone() })).is_err() {
                 tell(id, "error", "A message that waited could not be saved, so it was not started. Is the disk full? Make room, then send it again")
                 next = next_job(id)
             }
@@ -92,7 +92,7 @@ pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, Room, vitals.cor
             if vitals.core.Hub.find(job.agent) is .Some(a) && a.state == "stopped" { Queue.forget(job.agent) }
             next = next_job(id)
         }
-        Queue.free()
+        Queue.free(id)
     }
 }
 
@@ -102,7 +102,7 @@ priv fn next_job(id: str) -> Option<Job> needs { Queue, vitals.core.Hub } {
         Queue.finish_paused(id)
         return .None
     }
-    if vitals.core.Hub.find(id) is .Some(a) && a.state == "needs_you" { Queue.finish_asking(id, a.parent) } else { Queue.finish(id) }
+    if vitals.core.Hub.find(id) is .Some(a) && a.is_asking() { Queue.finish_asking(id, a.parent) } else { Queue.finish(id) }
 }
 
 /// The end of a job while Vitals closes. What waits behind it stays a message, which `go_on` passes on. As a turn of
@@ -128,8 +128,10 @@ pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.s
 
 priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     defer Room.turn_ended(job.agent)
+    defer Queue.goes_on(job.agent)
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
+    agent.mode = vitals.core.stricter(agent.mode, job.mode)
     // Read in this order: closing presses Stop for everyone, after it has closed the queue. So this tells who pressed it.
     let asked = vitals.core.Hub.take_stop(agent.id) || gave_up
     if Queue.is_closed() && job.undo > 0 { return tell(agent.id, "error", "The undo did not happen, because Vitals closed. Press it again.") }
@@ -199,7 +201,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Ro
             after = save_files(home, agent, false) catch { CopyError { message } => { unsure = message; last.clone() } }
         }
         if ending.kind == "done" && vitals.core.Hub.take_stop(agent.id) { ending = vitals.core.Event.of("stopped", "Stopped") }
-        let asks = if vitals.core.Hub.find(agent.id) is .Some(now) { now.state == "needs_you" } else { true }
+        let asks = if vitals.core.Hub.find(agent.id) is .Some(now) { now.is_asking() } else { true }
         if ending.kind != "done" || asks || command.is_empty() { break }
         // Nothing new since the last check would only end the same way again.
         if unsure.is_empty() && after == last { break }
@@ -216,8 +218,8 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Ro
         sent_back += 1
         publish(vitals.core.Event { agent: agent.id.clone(), text: "${result.text}. Sent back to fix it ($sent_back of $MAX_SENT_BACK)", ..result.clone() })
         prompt = "The project's check failed after your changes. Fix the cause in the work, not the check. If your changes did not cause it, change nothing and say so.\n\n${result.detail}"
-        // The person may have picked another model since. That is for the next turn.
-        agent = vitals.core.Agent { model: agent.model.clone(), effort: agent.effort.clone(), ..vitals.core.Hub.find(agent.id) ?? return }
+        // The person may have picked something else since. That is for the next turn.
+        agent = vitals.core.Agent { model: agent.model.clone(), effort: agent.effort.clone(), mode: agent.mode.clone(), ..vitals.core.Hub.find(agent.id) ?? return }
     }
     if !unsure.is_empty() { publish_unsure(agent.id, unsure) } else if after != before { publish_own_change(agent, before, after, began, "") }
     note_turn(home, agent, "")
@@ -226,7 +228,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Ro
     // Closing Vitals stops the turn, but nobody asked for this work to end.
     if ending.kind == "stopped" && Queue.is_closed() {
         // It had asked already, and that question stays open.
-        if vitals.core.Hub.find(agent.id) is .Some(a) && a.state == "needs_you" { return tell(agent.id, "done", "Finished") }
+        if vitals.core.Hub.find(agent.id) is .Some(a) && a.is_asking() { return tell(agent.id, "done", "Finished") }
         return cut_off(agent.id, "Cut off because Vitals closed. It can go on from here.")
     }
     if ending.kind == "paused" { return pause(agent.id) }
@@ -247,7 +249,7 @@ priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, before: u64) 
         agent: agent.id.clone(), dir: agent.dir.clone(), prompt: prompt.clone(),
         accounts: vitals.accounts.ready(vitals.core.Hub.home(), vitals.core.now_ms() / 1000, model_of(agent), agent.session_account) ?? [],
         session: agent.session.clone(), session_account: agent.session_account.clone(),
-        before, model, effort: picked(agent.effort, settings.effort),
+        before, model, effort: picked(agent.effort, settings.effort), mode: agent.mode.clone(),
         home: vitals.core.Hub.home(), port, role: if settings.agents.find({ k => k.name == agent.kind }) is .Some(k) { k.prompt.clone() } else { "" },
     }
 }

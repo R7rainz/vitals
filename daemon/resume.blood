@@ -35,7 +35,7 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             continue
         }
         // An answer that nobody read closes a question. What other agents sent waits on.
-        if !a.is_busy() && !(a.state == "needs_you" && sort_mail(events).waiting.any({ w => !must_wait(a, w.1) })) { continue }
+        if !a.is_busy() && !a.asks_step && !(a.state == "needs_you" && sort_mail(events).waiting.any({ w => !must_wait(a, w.1) })) { continue }
         cut_off(a.id, "Cut off when Vitals or the computer stopped. It can go on from here.")
     }
 }
@@ -65,14 +65,23 @@ pub fn let_go_on(a: vitals.core.Agent, user: str, text: str, account: Option<vit
     // Whoever asked for the work still gets the result.
     let who = if a.asked_by.is_empty() { "you" } else { a.asked_by.clone() }
     let given = if account is .Some(x) { x.id.clone() } else { "" }
-    must_save(vitals.core.Event { kind: "user", agent: a.id.clone(), text: text.clone(), why: who.clone(), account: given })?
     let home = vitals.core.Hub.home()
+    // Nobody presses a key for this one, so it goes on as it was asked for, in whatever mode the chat is by now.
+    let mode = if account is .Some(_) { asked_in(a, mail_events(home, a.id, std.u64.MAX)) } else { "" }
+    must_save(vitals.core.Event { kind: "user", agent: a.id.clone(), text: text.clone(), why: who.clone(), account: given, mode: mode.clone() })?
     let events = resume_events(home, a.id)
     // The request may name a skill. Another account that takes over has never seen its text.
     for i in 0..events.len() { if events[i].kind == "user" { events[i].text = vitals.skills.with_skill(events[i].text, home, user, a.dir) } }
-    let _ = Queue.submit(Job { agent: a.id.clone(), prompt: resume_prompt(events), from: who })
+    let _ = Queue.submit(Job { agent: a.id.clone(), prompt: resume_prompt(events), from: who, mode })
     // Helpers that finished while it was cut off had nobody to tell.
     report_helpers(a.id)
+}
+
+/// The strictest mode of the last turn and of what the person wrote since it began.
+priv fn asked_in(a: vitals.core.Agent, events: Vec<vitals.core.Event>) -> str {
+    let mode = a.turn_mode.clone()
+    for e in events { mode = if e.kind == "user" && !vitals.core.is_go_on(e) { a.turn_mode.clone() } else { vitals.core.stricter(mode, e.mode) } }
+    mode
 }
 
 pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {

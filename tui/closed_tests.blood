@@ -43,11 +43,14 @@ test "helpers close after one question that says how many" {
 }
 
 test "nothing that works is closed" {
-    let app = with_helpers([some_agent("h1", "working")])
-    app.close_chat("")
-    assert app.calls.is_empty() && app.confirm is .None && app.note == "Stop Agent c first, then close it"
-    app.close_chat("helpers")
-    assert app.calls.is_empty() && app.confirm is .None && app.note == "No helper of Agent c has finished"
+    // The second waits for a yes to its next step, in a turn that runs.
+    for h in [some_agent("h1", "working"), vitals.core.Agent { asks_step: true, ..some_agent("h1", "needs_you") }] {
+        let app = with_helpers([h.clone()])
+        app.close_chat("")
+        assert app.calls.is_empty() && app.confirm is .None && app.note == "Stop Agent c first, then close it"
+        app.close_chat("helpers")
+        assert app.calls.is_empty() && app.confirm is .None && app.note == "No helper of Agent c has finished"
+    }
 }
 
 test "work from elsewhere brings a closed chat back into the list" {

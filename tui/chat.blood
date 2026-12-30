@@ -7,8 +7,9 @@ const AGAIN_MS: u64 = 2000
 
 /// A message on its way. The one for an agent that does not exist yet has an empty `id`.
 @derive(std.Eq, std.Show)
-/// `question` is the one that was on the screen when it was written, so a yes never answers another one.
-pub struct Outgoing { pub id: str, pub text: str, pub question: u64 = 0, pub sent: bool = false }
+/// `question` is the one that was on the screen when it was written, so a yes never answers another one. `mode` was there too, and it
+/// never runs in a freer one, whatever happens before it arrives. Empty: as the settings say.
+pub struct Outgoing { pub id: str, pub text: str, pub question: u64 = 0, pub mode: str = "", pub sent: bool = false }
 
 pub struct Box {
     pub input: tui.TextInputState = tui.TextInputState.multiline()
@@ -142,9 +143,8 @@ fn App.send(mut a: App) {
     // The first message makes the agent. A second one before that would make another.
     if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
     if a.asks_yes() && is_yes(text) && !a.has_read_question() { return }
-    a.send_wish()
     let question = if a.is_overview() { a.question_of(a.cursor, text) } else { a.question_here() }
-    a.outbox.push(Outgoing { id: a.cursor.clone(), text, question })
+    a.put_out(a.cursor.clone(), text, question)
     a.box.back = 0
     a.put_in_box("")
     a.send_waiting()
@@ -198,19 +198,26 @@ fn App.has_read_question(mut a: App) -> bool {
 /// Yes, with one key, to a question that does something at once.
 fn App.say_yes(mut a: App) {
     if !a.has_read_question() { return }
-    a.outbox.push(Outgoing { id: a.cursor.clone(), text: "yes", question: a.question_here() })
+    a.put_out(a.cursor.clone(), "yes", a.question_here())
     a.send_waiting()
     a.to_newest()
 }
 
-/// Sends what waits for a connection.
+fn App.put_out(mut a: App, id: str, text: str, question: u64) {
+    // The app may not know the settings yet. Then they decide, because nothing is freer than `auto`.
+    let mode = if id.is_empty() && a.setup.mode.is_empty() && a.settings.mode == vitals.core.AUTO { "" } else { a.mode_of(id) }
+    a.outbox.push(Outgoing { id: id.clone(), text: text.clone(), question, mode })
+}
+
+/// Sends what waits for a connection, a picked mode before the messages.
 fn App.send_waiting(mut a: App) {
     if !(a.link is .Online) { return }
+    a.send_wishes(true)
     for i in 0..a.outbox.len() {
         if a.outbox[i].sent { continue }
         a.outbox[i].sent = true
-        let (id, text, question) = (a.outbox[i].id.clone(), a.outbox[i].text.clone(), a.outbox[i].question)
-        a.calls.push(if id.is_empty() { Call.Create { body: std.json.encode(NewAgent { name: if a.setup.name.is_empty() { chat_name(text) } else { a.setup.name.clone() }, dir: a.dir_now(), prompt: text, own_copy: a.setup.own_copy, model: a.setup.model.clone(), effort: a.setup.effort.clone() }) } } else { Call.Prompt { id, text, question } })
+        let (id, text, question, mode) = (a.outbox[i].id.clone(), a.outbox[i].text.clone(), a.outbox[i].question, a.outbox[i].mode.clone())
+        a.calls.push(if id.is_empty() { Call.Create { body: std.json.encode(NewAgent { name: if a.setup.name.is_empty() { chat_name(text) } else { a.setup.name.clone() }, dir: a.dir_now(), prompt: text, own_copy: a.setup.own_copy, model: a.setup.model.clone(), effort: a.setup.effort.clone(), mode }) } } else { Call.Prompt { id, text, question, mode } })
     }
 }
 
@@ -246,7 +253,7 @@ fn App.interrupt(mut a: App) -> tui.Action {
     if a.confirm is .Some(_) || a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_) { return a.on_key(terminal.KEY_ESCAPE, 0) }
     if a.pressed_at > 0 && since(a.pressed_at, a.now) < AGAIN_MS { return .Quit }
     // On the overview it is about the app: `s` stops the lit agent, and asks first.
-    let works = a.has_box() && !a.is_overview() && (if a.find(a.cursor) is .Some(i) { a.agents[i].is_busy() || a.helpers_of(a.cursor).0 > 0 } else { false })
+    let works = a.has_box() && !a.is_overview() && (if a.find(a.cursor) is .Some(i) { a.agents[i].is_running() || a.helpers_of(a.cursor).0 > 0 } else { false })
     if works {
         // The person's own message that waits for the turn starts right after it.
         a.calls.push(.Stop { id: a.cursor.clone() })
