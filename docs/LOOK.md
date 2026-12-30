@@ -79,6 +79,14 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
 - More than fit: first without the blank rows, then one row each.
 - It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
 
+## Tables
+
+- No lines. The names of the columns are quiet, and every second row has the ground of a panel, so the eye keeps the row.
+- A long cell goes on inside its column. Columns that need little get all of it, the others share the rest. A column stands left, right or in
+  the middle as the table says, and numbers stand right when it says nothing.
+- Where a column would get less than 14 cells, each row becomes a few lines of `name: value`.
+- It is a table from its first letters on, so nothing jumps from marks to columns while an agent writes.
+
 ## Pictures
 
 A picture is drawn in the chat where the terminal can do it (kitty graphics, as in Rex, Ghostty and kitty), else its name and size stand there.
