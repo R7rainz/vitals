@@ -52,12 +52,16 @@ priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs {
     std.mem.take(mut read.ending) ?? classify("", 0, last_words(std.bytes.Bytes.into_str_lossy(move said)))
 }
 
+const A_WEEK_MS: u64 = 604_800_000
+
 /// Points Claude Code at `vitals mcp`, which offers our own tools to it. They are few, so they are loaded at the
 /// start: looking them up later costs a whole extra round trip.
 priv fn mcp_config(turn: Turn) -> str needs { std.sys.Process } {
     let program = vitals.core.own_program() ?? return ""
     let args = std.json.encode<Vec<str>>(["mcp", turn.agent.clone(), turn.home.clone(), "${turn.port}", turn.mode.clone()])
-    "{\"mcpServers\":{\"vitals\":{\"command\":${std.json.encode(program)},\"args\":$args,\"alwaysLoad\":true}}}"
+    // Claude Code gives up on a tool that takes too long, and the person may answer only tomorrow.
+    let limit = if turn.mode == vitals.core.ASK { ",\"timeout\":$A_WEEK_MS" } else { "" }
+    "{\"mcpServers\":{\"vitals\":{\"command\":${std.json.encode(program)},\"args\":$args,\"alwaysLoad\":true$limit}}}"
 }
 
 /// The prompt, led by what already happened when this account does not know the conversation.
