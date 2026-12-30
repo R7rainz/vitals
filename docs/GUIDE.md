@@ -237,14 +237,32 @@ reads on first and answers at the end. Whatever else you write goes to the agent
 **`/improve make the page faster`** checks what you wrote, sets it out with places to fill in, and says what is missing. Nothing is sent until you
 press Enter.
 
-### Plan first
+### Auto or plan
 
-**`/plan add a discount from 20 items on`** reads the code, writes a short plan with its risks, changes nothing and asks you to go
-ahead.
+A chat is in one of two modes. The first tag under the box says which, and Shift+Tab changes it. `/mode plan` does the same.
+
+| Mode | What the agent does |
+|---|---|
+| `auto` | Works by itself |
+| `plan` | Reads, searches and thinks, and changes nothing. A question gets an answer, and work gets a plan first |
+
+Under a plan the agent asks whether to carry it out. Type `yes`, or press Esc and then `y`: the chat goes back to `auto` and works with that
+plan. Whatever else you write is what you want changed in it.
+
+- **It counts from your next message.** A turn that runs now ends as it began, and the app says so.
+- **Each chat has its own mode**, and its helpers work in the same one. New chats start as `/settings mode` says.
+- **In `plan` the tools that change something are taken away**: writing files, running commands, starting helpers, settings, automations and
+  reminders. So the agent cannot run your tests or look into the history of Git either.
+- **Only you change the mode.** No tool of an agent can. An agent in `auto` works with your rights though, so Vitals cannot stop one that
+  goes around its tools.
+
+In `auto`, Claude Code itself may hold back a step that looks too risky. That step says `REFUSED`, with the reason.
+
+**`/plan add a discount from 20 items on`** asks for one plan without another mode. There the agent is only told to change nothing.
 
 ### Model and effort
 
-`/model` and `/effort` show what there is to choose, and Shift+Tab goes through the efforts. `/model opus xhigh` sets both. It counts from
+`/model` and `/effort` show what there is to choose. `/model opus xhigh` sets both. It counts from
 your next message, for this chat only. For all new chats, use `/agent`.
 
 | Choose | For |
@@ -581,8 +599,9 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 |---|---|
 | `/improve make the page faster` | Checks a prompt and sets it out better, before you send it |
 | `/model sonnet` | The model for this chat, from the next message. Alone it shows a list |
-| `/effort high` | How long it thinks: `low`, `medium`, `high`, `xhigh` or `max`. Shift+Tab does it too |
-| `/agent` | Name, model and effort on one screen, also for all new chats |
+| `/effort high` | How long it thinks: `low`, `medium`, `high`, `xhigh` or `max` |
+| `/mode plan` | What it may do: `auto` or `plan`. Shift+Tab does it too. See [Auto or plan](#auto-or-plan) |
+| `/agent` | Name, model, effort and mode on one screen |
 | `/timeline` | Your messages, to read again or go back to |
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
@@ -659,7 +678,7 @@ names.
 | `Enter` | Sends the message |
 | `Alt+Enter` | A new line. `\` and then Enter does the same in every terminal |
 | `Up` | Brings back your messages and commands, one by one |
-| `Shift+Tab` | The next effort |
+| `Shift+Tab` | From `auto` to `plan` and back |
 | `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
 | `Ctrl+C` | Stops the agent. When it does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
@@ -755,6 +774,7 @@ fixed.
 | `slots` | How many agents work at once, 1 to 64. After `vitals restart` | 8 |
 | `model` | The model for new agents | the account's own |
 | `effort` | The effort for new agents | the account's own |
+| `mode` | The mode of new chats: `auto` or `plan`. An agent cannot change this one, not even with your yes | auto |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
 | `updates` | New versions of Vitals: `tell` asks GitHub once a day and says so in the app, `off` asks only when you open `/update` | tell |
 

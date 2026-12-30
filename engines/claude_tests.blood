@@ -132,6 +132,17 @@ test "the instructions of a kind come after the house rules" {
     assert claude_args(Turn { role: "", ..turn.clone() }, "one", "{}").contains(HOUSE_RULES)
 }
 
+test "a chat that only plans gets no shell and no editor, and is told how to hand over its plan" {
+    let turn = Turn { agent: "a", dir: "/", prompt: "add a button", home: "/", mode: "plan" }
+    let args = std.text.join(claude_args(turn, "one", "{}"), " ")
+    assert args.contains("--tools Read,Grep,Glob,WebSearch --permission-mode plan") && args.contains("--allowedTools mcp__vitals,WebSearch ")
+    assert prompt_for(turn, "one").starts_with("add a button\n\n[Vitals: for this message") && prompt_for(turn, "one").contains("offer_plan")
+    let auto = Turn { mode: "auto", ..turn.clone() }
+    assert std.text.join(claude_args(auto, "one", "{}"), " ").contains("--tools Bash,Read,Edit,Write,WebSearch --permission-mode auto") && prompt_for(auto, "one") == "add a button"
+    // The instructions stay the same, or the whole conversation would have to be paid for again.
+    assert claude_args(turn, "one", "{}").contains(HOUSE_RULES)
+}
+
 test "a model the account does not have is no answer, and the ending says so" {
     let read = ClaudeRead { account: "main" }
     let text = "$NO_MODEL (claude-x). It may not exist or you may not have access to it."

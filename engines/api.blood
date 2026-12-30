@@ -140,7 +140,7 @@ priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt,
 priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
     let (text, why) = describe(call.name, call.text)
     emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_INPUT), call: call.id.clone() })
-    let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port }
+    let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port, mode: t.turn.mode.clone() }
     let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
     // The daemon's own API is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
@@ -192,7 +192,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
 }
 
 priv fn request_for(t: Talk) -> Request {
-    let tools = vitals.tools.all_tools(t.skills, t.kinds)
+    let tools = vitals.tools.all_tools(t.skills, t.kinds, t.turn.mode)
     let dir = vitals.core.agent_dir(t.turn.home, t.turn.agent)
     if t.openai {
         return Request {

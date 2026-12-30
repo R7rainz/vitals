@@ -846,6 +846,91 @@ esac
             self.assertFalse(self.tool(chat, "change_setting", bad)[0], bad)
         self.assertEqual((self.agent(chat)["state"], list(kinds())), ("idle", ["quick", "reviewer"]))
 
+    def test_only_the_person_changes_what_a_chat_may_do_and_its_helpers_go_along(self):
+        mode = lambda id: self.agent(id)["mode"]
+        lead = self.wait(self.new("step"), "idle")["id"]
+        self.assertEqual(mode(lead), "auto")
+        helper = lambda **more: self.call("POST", "/api/agents", {"name": "h", "dir": "/tmp", "prompt": "step", "parent": lead, **more})
+        first = helper()[1]["id"]
+        self.wait(first, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "plan"})[1]["mode"], "plan")
+        self.assertEqual(self.events(lead, "setup")[-1]["text"], "From its next turn on it only reads and plans")
+        self.assertEqual((mode(first), helper()[1]["mode"]), ("plan", "plan"))
+        self.assertEqual((helper(mode="auto")[0], self.call("POST", f"/api/agents/{lead}", {"mode": "yolo"})[0]), (403, 400))
+        # Another change leaves it as it is.
+        self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"effort": "low"})[1]["mode"], "plan")
+        for value in ("auto", "plan", ""):
+            done, said = self.tool(lead, "change_setting", {"name": "mode", "value": value})
+            self.assertFalse(done)
+            self.assertIn("Only the person", said)
+        self.assertEqual((self.call("GET", "/api/config")[1]["mode"], self.agent(lead)["state"]), ("auto", "idle"))
+        # The setting is for new chats only.
+        self.assertEqual(self.call("POST", "/api/config", {"line": 'vitals.mode = "plan"'})[1]["mode"], "plan")
+        self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "auto"})[1]["mode"], "auto")
+        fresh = self.new("step")
+        self.assertEqual((mode(fresh), mode(lead), mode(first)), ("plan", "auto", "auto"))
+
+    def test_a_plan_changes_nothing_and_a_yes_carries_it_out(self):
+        """A stand-in for Claude Code that calls our tools as that does, with exactly the command it was given for them."""
+        fake, log = f"{self.home}/fake-claude", f"{self.home}/log"
+        with open(fake, "w") as f:
+            f.write(f"""#!{sys.executable}
+import json, subprocess, sys
+args, prompt = sys.argv[1:], sys.stdin.read()
+after = lambda word: args[args.index(word) + 1]
+server = json.loads(after("--mcp-config"))["mcpServers"]["vitals"]
+p = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def ask(id, method, params):
+    p.stdin.write(json.dumps({{"jsonrpc": "2.0", "id": id, "method": method, "params": params}}) + "\\n")
+    p.stdin.flush()
+    return json.loads(p.stdout.readline())["result"]
+ask(1, "initialize", {{"protocolVersion": "2025-06-18", "capabilities": {{}}, "clientInfo": {{"name": "t", "version": "1"}}}})
+p.stdin.write(json.dumps({{"jsonrpc": "2.0", "method": "notifications/initialized"}}) + "\\n")
+offered = ask(2, "tools/list", {{}})["tools"]
+seen = {{"mode": after("--permission-mode"), "tools": after("--tools"), "prompt": prompt, "offered": [t["name"] for t in offered],
+        "reads": [t["name"] for t in offered if t["annotations"]["readOnlyHint"]]}}
+if seen["mode"] == "plan":
+    helper = ask(3, "tools/call", {{"name": "start_helper", "arguments": {{"name": "x", "task": "do it"}}}})
+    seen["helper"] = [helper.get("isError"), helper["content"][0]["text"]]
+    ask(4, "tools/call", {{"name": "offer_plan", "arguments": {{"plan": "**Goal** one button"}}}})
+p.stdin.close()
+p.wait()
+with open({log!r}, "a") as f: f.write(json.dumps(seen) + "\\n")
+print(json.dumps({{"type": "result", "is_error": False, "result": "ok"}}))
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.proc.terminate(), self.proc.wait(20)
+        os.environ["VITALS_CLAUDE"] = fake
+        try:
+            self.start()
+        finally:
+            del os.environ["VITALS_CLAUDE"]
+        runs = lambda: [json.loads(line) for line in self.read(log).splitlines()]
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "add a button", "mode": "plan"})[1]["id"]
+        a = self.wait(id, "needs_you")
+        self.assertEqual(a["doing"], "Carry out this plan?\n\n**Goal** one button\n\nAnswer yes to carry it out in auto, or say what to change.")
+        self.until(lambda: "done" in self.kinds(id))
+        plan = runs()[0]
+        self.assertEqual((plan["mode"], plan["tools"], plan["offered"]), ("plan", "Read,Grep,Glob,WebSearch", plan["reads"]))
+        self.assertTrue(plan["helper"][0] and "plan mode" in plan["helper"][1], plan["helper"])
+        self.assertTrue(plan["prompt"].startswith("add a button\n\n[Vitals: "))
+        self.assertNotIn("start_helper", plan["offered"])
+        self.assertEqual([x["id"] for x in self.call("GET", "/api/state")[1]["agents"]], [id])
+        # What is no yes goes into the plan, and the chat still only plans.
+        self.answer(id, "make it blue", question=a["question"])
+        self.until(lambda: len(runs()) == 2)
+        self.assertEqual((runs()[1]["mode"], self.agent(id)["mode"]), ("plan", "plan"))
+        self.until(lambda: self.agent(id)["question"] > a["question"])
+        self.assertEqual(self.answer(id, "yes")[0], 409)  # it has to say to which plan
+        self.answer(id, "yes", question=self.agent(id)["question"])
+        self.until(lambda: len(runs()) == 3)
+        done = runs()[2]
+        self.assertEqual((done["mode"], done["prompt"], self.agent(id)["mode"]), ("auto", "yes", "auto"))
+        self.assertTrue("start_helper" in done["offered"] and "offer_plan" not in done["offered"])
+        self.assertEqual(self.wait(id, "idle")["turns"], 3)
+
     def test_without_the_model_of_a_kind_the_usual_one_works(self):
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:

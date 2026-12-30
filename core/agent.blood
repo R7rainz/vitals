@@ -21,6 +21,8 @@ pub struct Agent {
     /// The model the last turn really used.
     pub ran_on: str = ""
     pub effort: str = ""
+    /// How much it may do by itself, see `mode.blood`.
+    pub mode: str = "auto"
     /// Whether it gets its own Git worktree, so it cannot collide with other agents.
     pub own_copy: bool = false
     /// Branch of that worktree once it exists. `dir` then points into it.
@@ -69,7 +71,13 @@ pub struct Agent {
 
 /// What a person can change about an agent later, as a `setup` event carries it.
 @derive(std.Json)
-pub struct Setup { pub name: str, pub model: str, pub effort: str }
+pub struct Setup {
+    pub name: str
+    pub model: str
+    pub effort: str
+    /// See `mode.blood`. An older Vitals did not write it.
+    pub mode: str = "auto"
+}
 
 /// Whether a turn is running or about to run.
 pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
@@ -143,6 +151,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.name = now.name.clone()
             a.model = now.model.clone()
             a.effort = now.effort.clone()
+            a.mode = now.mode.clone()
         }
         "waits" => {
             a.state = "queued"

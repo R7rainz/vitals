@@ -15,6 +15,10 @@ decide something, use ask_person and end your turn.
 /// a turn ends its process, so a wake-up or a schedule set inside it never comes. Helpers, web pages and skills are ours.
 const BUILT_IN: str = "Bash,Read,Edit,Write,WebSearch"
 
+/// What is left of those for a chat that may change nothing, with its own search in place of a shell. Its plan mode alone would
+/// not do: there a command still runs when the settings of the project allow it.
+const READS_ONLY: str = "Read,Grep,Glob,WebSearch"
+
 /// How Claude Code begins when the account has no such model. It has asked nobody and used no tokens then.
 const NO_MODEL: str = "There's an issue with the selected model"
 
@@ -36,15 +40,18 @@ pub struct ClaudeRead {
 
 /// The command for one turn. Lean on purpose: see "Claude Code as an engine" in docs/LESSONS.md.
 pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
+    let reads = vitals.core.only_reads(turn.mode)
     let args: Vec<str> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-        "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands", "--tools", BUILT_IN.clone(),
-        "--permission-mode", "auto",
+        "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
+        "--permission-mode", if reads { "plan" } else { "auto" },
     ]
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
     if !mcp_config.is_empty() {
-        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", "mcp__vitals", "--append-system-prompt", if turn.role.is_empty() { HOUSE_RULES.clone() } else { "$HOUSE_RULES\n${turn.role}" }] {
+        // Nobody can be asked, and where auto mode has no safety check a search would be refused.
+        let allowed = if reads { "mcp__vitals,WebSearch" } else { "mcp__vitals" }
+        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", allowed, "--append-system-prompt", if turn.role.is_empty() { HOUSE_RULES.clone() } else { "$HOUSE_RULES\n${turn.role}" }] {
             args.push(part.clone())
         }
     }

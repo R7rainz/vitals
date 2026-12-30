@@ -1,0 +1,24 @@
+/// How much a chat may do by itself, as the person picked it. The one place that knows the modes. What each allows is held
+/// where a tool is given out: `tools/all.blood` for our own, `engines/claude.blood` for those of Claude Code.
+namespace vitals.core
+
+pub const AUTO: str = "auto"
+
+/// Reads and thinks, changes nothing, and offers a plan. The person's yes to it puts the chat back to `AUTO`.
+pub const PLAN: str = "plan"
+
+/// In the order in which one key goes through them.
+pub const MODES: Vec<str> = ["auto", "plan"]
+
+/// Whether a chat in this mode must not change anything. So is one whose mode only a newer Vitals knows.
+pub fn only_reads(mode: str) -> bool { !mode.is_empty() && mode != AUTO }
+
+pub fn next_mode(now: str) -> str {
+    for i in 0..MODES.len() { if MODES[i] == now { return MODES[(i + 1) % MODES.len()].clone() } }
+    AUTO.clone()
+}
+
+/// Why a word is no mode. Empty when it is one.
+pub fn mode_problem(word: str) -> str {
+    if MODES.contains(word) { "" } else { "${headline(word)} is not a mode. There are ${std.text.join(MODES, " and ")}" }
+}

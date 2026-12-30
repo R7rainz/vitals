@@ -68,12 +68,12 @@ test "a cut-off reply never runs its last call, and a broken input keeps the con
 test "both request bodies are valid JSON and leave out extras when asked" {
     let messages: Vec<str> = [r#"{"role":"user","content":"hi"}"#]
     for extras in [true, false] {
-        let a = std.json.Value.parse(anthropic_body("m", "high", "be \"kind\"", messages, vitals.tools.all_tools([], []), extras))?
+        let a = std.json.Value.parse(anthropic_body("m", "high", "be \"kind\"", messages, vitals.tools.all_tools([], [], "auto"), extras))?
         assert text_at(a, "system") == "be \"kind\""
         assert a.get_view("thinking") is .Some(_) == extras
         assert a.get_view("output_config") is .Some(_) == extras
         assert a.get("tools")?.at(0)?.get("input_schema")?.is_object()
-        let o = std.json.Value.parse(openai_body("m", "high", "sys", messages, vitals.tools.all_tools([], []), extras))?
+        let o = std.json.Value.parse(openai_body("m", "high", "sys", messages, vitals.tools.all_tools([], [], "auto"), extras))?
         assert o.get("messages")?.len() == 2
         assert o.get_view("stream_options") is .Some(_) == extras
         assert o.get_view("reasoning_effort") is .Some(_) == extras

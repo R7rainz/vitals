@@ -313,6 +313,26 @@ class Tui(unittest.TestCase):
         app.keys("R", "y")
         self.see(app, "Review of")
 
+    def test_shift_tab_lets_a_chat_only_plan_and_a_yes_lets_it_work(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.see(app, "auto default model")
+        app.keys("\x1b[Z")
+        self.see(app, "plan default model")
+        app.keys("step", ENTER)
+        self.see(app, "Test answer")
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        self.assertEqual(self.agent(id)["mode"], "plan")
+        self.call("POST", f"/api/agents/{id}/plan", {"text": "**Goal** one button"})
+        self.see(app, "Carry out this plan?")
+        self.see(app, "Goal one button")
+        app.keys("yes", ENTER)
+        self.until(lambda: self.said(id) == ["step", "yes"])
+        self.assertEqual(self.agent(id)["mode"], "auto")
+        self.see(app, "auto default model")
+        app.keys("\x1b[Z")
+        self.until(lambda: self.agent(id)["mode"] == "plan")
+
     def test_a_question_without_a_yes_says_that_nothing_was_changed(self):
         app = self.open()
         self.see(app, "No agents yet")

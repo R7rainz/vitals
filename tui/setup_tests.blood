@@ -2,18 +2,58 @@ namespace vitals.tui
 
 fn asked(seq: u64, text: str, wish: str) -> vitals.core.Event { vitals.core.Event { seq, agent: "b", kind: "need", text: text.clone(), detail: wish.clone() } }
 
-test "Shift+Tab goes through the efforts at once, and sends only where it stops" {
+test "Shift+Tab goes through the modes at once, and sends only where it stops" {
     let app = writing_to("a")
+    app.agents[0].state = "idle"
     press(mut app, "half a message")
-    for _ in 0..2 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
-    assert app.effort_now() == "medium" && app.calls.is_empty() && picture(mut app, 80, false).contains("medium")
+    assert picture(mut app, 80, false).contains(" auto ")
+    for _ in 0..3 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
+    assert app.mode_now() == "plan" && app.calls.is_empty() && picture(mut app, 80, false).contains(" plan ")
     app.fit(80, 24, 12_000)
-    assert app.calls == [Call.SetUp { id: "a", body: "{\"effort\":\"medium\"}" }] && app.box.input.text() == "half a message"
-    // A message right after it is answered with the new effort already.
+    assert app.calls == [Call.SetUp { id: "a", body: "{\"mode\":\"plan\"}" }] && app.box.input.text() == "half a message"
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.core.Agent { mode: "plan", ..some_agent("a", "idle") }) })
+    assert app.wish is .None && app.mode_now() == "plan"
+    // A message right after it is answered in the new mode already.
     app.calls.clear()
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
     enter(mut app)
-    assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"effort\":\"high\"}" } && app.calls[1] is .Prompt { .. }
+    assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"mode\":\"auto\"}" } && app.calls[1] is .Prompt { .. }
+}
+
+test "while a turn runs the app says from when a mode counts" {
+    let app = writing_to("a")
+    app.agents[0].state = "working"
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    assert app.note == "Plan: it reads and shows you a plan, and changes nothing, from your next message. What runs now ends as it began"
+}
+
+test "a new chat starts in the usual mode or the one picked for it, and an unknown word changes nothing" {
+    let app = writing_to("a")
+    app.settings.mode = "plan"
+    press(mut app, "/new")
+    enter(mut app)
+    assert app.mode_now() == "plan"
+    press(mut app, "/mode yolo")
+    enter(mut app)
+    assert app.mode_now() == "plan" && app.note == "yolo is not a mode. There are auto and plan"
+    app.put_in_box("/mode auto")
+    enter(mut app)
+    assert app.mode_now() == "auto" && app.note == "Auto: it works by itself, from your first message"
+    app.calls.clear()
+    press(mut app, "go")
+    enter(mut app)
+    assert app.calls.any({ c => c is .Create { body } && body.contains("\"mode\":\"auto\"") })
+}
+
+test "a plan is shown as text with its marks turned into looks, and one key says yes to it" {
+    let app = ready(80)
+    app.go("b")
+    has_said(mut app, [vitals.core.Event { why: "plan", ..asked(4, "Carry out this plan?\n\n**Goal** one button\n\nAnswer yes to carry it out in auto, or say what to change.", "{\"plan\":true}") }])
+    let seen = picture(mut app, 80, false)
+    assert seen.contains("Goal one button") && !seen.contains("**")
+    app.calls.clear()
+    press(mut app, "y")
+    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
 }
 
 test "model without a word lists what there is, with the current one marked, and Enter takes the lit one" {
@@ -77,9 +117,9 @@ test "what the daemon refuses is not shown as set" {
     let app = writing_to("a")
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
     app.fit(80, 24, 12_000)
-    assert app.effort_now() == "low"
-    let _ = app.on_msg(.Refused { call: app.calls[0].clone(), why: "Not with this model" })
-    assert app.effort_now() == "" && app.note == "Not with this model"
+    assert app.mode_now() == "plan"
+    let _ = app.on_msg(.Refused { call: app.calls[0].clone(), why: "Not here" })
+    assert app.mode_now() == "auto" && app.note == "Not here"
 }
 
 test "one screen holds name, model and effort, and makes them usual for new chats" {
@@ -90,10 +130,10 @@ test "one screen holds name, model and effort, and makes them usual for new chat
     press(mut app, "2")
     let _ = app.on_key(terminal.KEY_TAB, 0)
     press(mut app, "opus")
-    for _ in 0..2 { let _ = app.on_key(terminal.KEY_TAB, 0) }
+    for _ in 0..3 { let _ = app.on_key(terminal.KEY_TAB, 0) }
     press(mut app, " ")
     enter(mut app)
-    let sent = Call.SetUp { id: "a", body: "{\"name\":\"Agent a2\",\"model\":\"opus\",\"effort\":\"\"}" }
+    let sent = Call.SetUp { id: "a", body: "{\"name\":\"Agent a2\",\"model\":\"opus\",\"effort\":\"\",\"mode\":\"auto\"}" }
     assert app.calls.contains(sent) && app.calls.contains(Call.SetConfig { line: "vitals.model = \"opus\"" })
     let _ = app.on_msg(.Answer { call: sent, text: std.json.encode(some_agent("a", "working")) })
     assert app.form is .None

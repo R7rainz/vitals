@@ -193,15 +193,16 @@ test "with an answer the agent has read what others sent meanwhile, and only tha
 
 fn set(seq: u64, text: str, detail: str) -> vitals.core.Event { vitals.core.Event { detail: detail.clone(), ..ev(seq, "setup", text) } }
 
-test "of the lines about model and effort only the newest stays" {
+test "of the lines about mode, model and effort only the newest stays" {
     let s = Story.new("a", 0)
     let _ = s.fill([
         set(1, "From its next turn on it uses opus", "{\"name\":\"A\",\"model\":\"opus\",\"effort\":\"\"}"), ev(2, "user", "Go")
         set(3, "From its next turn on its effort is high", "{\"name\":\"A\",\"model\":\"opus\",\"effort\":\"high\"}")
         set(4, "Its name is now Shop", "{\"name\":\"Shop\",\"model\":\"opus\",\"effort\":\"high\"}")
         set(5, "From its next turn on its effort is max", "{\"name\":\"Shop\",\"model\":\"opus\",\"effort\":\"max\"}")
+        set(6, "From its next turn on it only reads and plans", "{\"name\":\"Shop\",\"model\":\"opus\",\"effort\":\"max\",\"mode\":\"plan\"}")
     ])
-    assert [i.text.clone() for i in s.items if i.kind is .Note && !i.hidden] == ["Now called Shop", "Now: opus, max"]
+    assert [i.text.clone() for i in s.items if i.kind is .Note && !i.hidden] == ["Now called Shop", "Now: plan, opus, max"]
 }
 
 fn wish(seq: u64) -> vitals.core.Event { vitals.core.Event { detail: "{}", ..ev(seq, "need", "Change this setting?\n\nnotify.need: false → true\n\nAnswer yes to change it.") } }

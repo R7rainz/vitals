@@ -43,6 +43,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **A failed turn has a code: `error` on its `assistant` line, `api_error_status` on `result`.** We looked for words such as
   "authentication" in the sentence instead, and a failure about `docs/authentication.md` stopped every chat.
 
+- **`--permission-mode plan` alone does not keep an agent from changing files.** In a folder the person trusts, a command that the
+  project's own settings allow still ran, and other commands went to the check of auto mode. So a chat that plans gets no shell and no
+  editor (`READS_ONLY`). Its own `Grep` and `Glob` come when `--tools` names them.
+- **Any program can play the model:** `ANTHROPIC_BASE_URL` on a small local server showed all of this without a login or tokens. Only the
+  safety check of auto mode is missing there.
 - **Usage reports and update checks held every turn open for 0.9 s after its answer.**
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` ends that. It also drops five tools we do not use (plugins, push messages).
 - **`"alwaysLoad": true` on our MCP server saves a round trip per turn** for 500 tokens. `ENABLE_TOOL_SEARCH=false` does the

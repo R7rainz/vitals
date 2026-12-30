@@ -37,6 +37,8 @@ pub struct Settings {
     pub slots: u64 = 8
     pub model: str = ""
     pub effort: str = ""
+    /// How much a new chat may do by itself, see `core/mode.blood`.
+    pub mode: str = "auto"
     /// Whether the Mac is kept from falling asleep while an agent works.
     pub awake: bool = true
     /// Whether the app shows its line of keys.
@@ -75,6 +77,7 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "slots" => out.slots = whole(e.value, 1, 64, "vitals.slots")?
             "model" => out.model = model_name(e.value, "vitals.model")?
             "effort" => out.effort = effort_name(e.value, "vitals.effort")?
+            "mode" => out.mode = mode_name(e.value)?
             "awake" => out.awake = yes_no(e.value, "vitals.awake")?
             "hints" => out.hints = yes_no(e.value, "vitals.hints")?
             // The dots beside the chat are gone. A file that still names them stays good.
@@ -199,6 +202,14 @@ fn effort_name(value: lua.Value, name: str) -> str fails { Wrong } {
     let word = text_of(value) ?? fail Wrong { why: "$name must be in quotes" }
     let why = vitals.accounts.effort_problem(word)
     if !why.is_empty() { fail Wrong { why: "$name is wrong: $why" } }
+    word
+}
+
+priv fn mode_name(value: lua.Value) -> str fails { Wrong } {
+    let word = text_of(value) ?? fail Wrong { why: "vitals.mode must be in quotes" }
+    if word.is_empty() { return vitals.core.AUTO.clone() }
+    let why = vitals.core.mode_problem(word)
+    if !why.is_empty() { fail Wrong { why: "vitals.mode is wrong: $why" } }
     word
 }
 

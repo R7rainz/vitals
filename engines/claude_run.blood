@@ -56,16 +56,21 @@ priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs {
 /// start: looking them up later costs a whole extra round trip.
 priv fn mcp_config(turn: Turn) -> str needs { std.sys.Process } {
     let program = vitals.core.own_program() ?? return ""
-    let args = std.json.encode<Vec<str>>(["mcp", turn.agent.clone(), turn.home.clone(), "${turn.port}"])
+    let args = std.json.encode<Vec<str>>(["mcp", turn.agent.clone(), turn.home.clone(), "${turn.port}", turn.mode.clone()])
     "{\"mcpServers\":{\"vitals\":{\"command\":${std.json.encode(program)},\"args\":$args,\"alwaysLoad\":true}}}"
 }
 
 /// The prompt, led by what already happened when this account does not know the conversation.
 pub fn prompt_for(turn: Turn, account: str) -> str {
     let continues = !turn.session.is_empty() && turn.session_account == account
-    if continues || turn.handoff.is_empty() { return turn.prompt.clone() }
-    "You are continuing work that was started earlier. What happened so far:\n${turn.handoff}\n\nDo not repeat finished steps. The request now:\n${turn.prompt}"
+    // With the message and not with the instructions, which must stay the same for the provider's cache.
+    let asks = if vitals.core.only_reads(turn.mode) { "${turn.prompt}\n\n$PLAN_NOTE" } else { turn.prompt.clone() }
+    if continues || turn.handoff.is_empty() { return asks }
+    "You are continuing work that was started earlier. What happened so far:\n${turn.handoff}\n\nDo not repeat finished steps. The request now:\n$asks"
 }
+
+/// For both engines. It holds for one message, so nothing has to take it back.
+const PLAN_NOTE: str = "[Vitals: for this message the chat is in plan mode. You can read and search, but not change a file or run a command, and the tools for that are left out on purpose. Answer a question as usual. If it asks for work, read what you need and then call offer_plan with the whole plan, instead of writing the plan as your answer or into a file.]"
 
 /// Reads its answer to the end, and gives back the end of what it wrote as errors. Both at once, because it waits when nobody
 /// takes its errors.

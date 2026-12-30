@@ -168,7 +168,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     }
     if e.kind == "setup" { return s.add_setup(e) }
     let acts = e.kind == "need" && !e.detail.is_empty()
-    let text = if acts { bare(e.text) } else { clean(e.text, true) }
+    let is_plan = acts && e.why == vitals.core.PLAN
+    let text = if acts && !is_plan { bare(e.text) } else { clean(e.text, true) }
     if e.kind == "user" {
         // With an answer the agent also reads what others sent meanwhile, though the answer does not repeat it.
         let answers = s.question() is .Some(_)
@@ -232,7 +233,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.dir = e.detail.clone()
     }
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
-    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
+    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
 }
 
@@ -276,7 +277,7 @@ priv fn Story.add_setup(mut s: Story, e: vitals.core.Event) {
         continue(i - 1)
     }
     let (model, effort) = (if now.model.is_empty() { "default model" } else { now.model.clone() }, if now.effort.is_empty() { "default effort" } else { now.effort.clone() })
-    s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call, text: clean(if named { "Now called ${now.name}" } else { "Now: $model, $effort" }, false) })
+    s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call, text: clean(if named { "Now called ${now.name}" } else { "Now: ${now.mode}, $model, $effort" }, false) })
 }
 
 priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {

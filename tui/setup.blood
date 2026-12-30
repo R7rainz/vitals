@@ -6,14 +6,14 @@ pub const EFFORTS: Vec<str> = ["low", "medium", "high", "xhigh", "max"]
 /// The word for leaving it to the account.
 const USUAL: str = "default"
 
-/// Going through the efforts is one change, not one for each step.
+/// Going through the modes is one change, not one for each step.
 const CALM_MS: u64 = 700
 
-/// An effort picked with a key. It is shown at once, sent when the person stops, and gone when the daemon has answered.
-pub struct Wish { pub id: str, pub effort: str, pub at: u64, pub sent: bool = false }
+/// A mode picked with a key. It is shown at once, sent when the person stops, and gone when the daemon has answered.
+pub struct Wish { pub id: str, pub mode: str, pub at: u64, pub sent: bool = false }
 
 /// What was chosen for a chat before it has an agent.
-pub struct Fresh { pub dir: str = "", pub name: str = "", pub model: str = "", pub effort: str = "", pub own_copy: bool = false }
+pub struct Fresh { pub dir: str = "", pub name: str = "", pub model: str = "", pub effort: str = "", pub mode: str = "", pub own_copy: bool = false }
 
 /// The model of the open chat. Empty means the account decides.
 fn App.model_now(a: App) -> str {
@@ -24,23 +24,35 @@ fn App.model_now(a: App) -> str {
 }
 
 fn App.effort_now(a: App) -> str {
-    if a.wish is .Some(w) && w.id == a.cursor { return w.effort.clone() }
     let i = a.find(a.cursor) ?? return if a.setup.effort.is_empty() { a.settings.effort.clone() } else { a.setup.effort.clone() }
     a.agents[i].effort.clone()
 }
 
-/// The next effort, after the highest the lowest again.
-fn App.next_effort(mut a: App) {
-    let now = a.effort_now()
-    let next: u64 = 0
-    for i in 0..EFFORTS.len() { if EFFORTS[i] == now { next = (i + 1) % EFFORTS.len() } }
-    if a.find(a.cursor) is .None { a.setup.effort = EFFORTS[next].clone() } else {
-        a.settle_wish(true)
-        a.wish = .Some(Wish { id: a.cursor.clone(), effort: EFFORTS[next].clone(), at: a.now })
-    }
+fn App.mode_now(a: App) -> str {
+    if a.wish is .Some(w) && w.id == a.cursor { return w.mode.clone() }
+    let i = a.find(a.cursor) ?? return if a.setup.mode.is_empty() { a.settings.mode.clone() } else { a.setup.mode.clone() }
+    a.agents[i].mode.clone()
 }
 
-/// Sends the picked effort once the person has stopped, or right away before something that needs it.
+fn App.next_mode(mut a: App) {
+    let next = vitals.core.next_mode(a.mode_now())
+    let .Some(i) = a.find(a.cursor) else {
+        a.setup.mode = next
+        return
+    }
+    a.settle_wish(true)
+    a.wish = .Some(Wish { id: a.cursor.clone(), mode: next.clone(), at: a.now })
+    // At rest the tag says it all.
+    if a.agents[i].is_busy() { a.say(about_mode(next, "next", true), false) }
+}
+
+/// What a mode means for this chat, and from when on.
+priv fn about_mode(mode: str, turn: str, busy: bool) -> str {
+    let what = if mode == vitals.core.PLAN { "Plan: it reads and shows you a plan, and changes nothing" } else { "Auto: it works by itself" }
+    "$what, from your $turn message${if busy { ". What runs now ends as it began" } else { "" }}"
+}
+
+/// Sends the picked mode once the person has stopped, or right away before something that needs it.
 fn App.settle_wish(mut a: App, other: bool) {
     let .Some(w) = a.wish else { return }
     // Another step for the same agent takes the place of this one.
@@ -48,14 +60,14 @@ fn App.settle_wish(mut a: App, other: bool) {
     a.send_wish()
 }
 
-/// Also before a message goes out, so it is already answered with the new effort.
+/// Also before a message goes out, so it is already answered in the new mode.
 fn App.send_wish(mut a: App) {
     let .Some(w) = a.wish else { return }
     if w.sent { return }
-    let (id, effort, at) = (w.id.clone(), w.effort.clone(), w.at)
-    let same = a.find(id) is .Some(i) && a.agents[i].effort == effort
-    a.wish = if same { .None } else { .Some(Wish { id: id.clone(), effort: effort.clone(), at, sent: true }) }
-    if !same { a.calls.push(.SetUp { id, body: body_of([("effort", effort)]) }) }
+    let (id, mode, at) = (w.id.clone(), w.mode.clone(), w.at)
+    let same = a.find(id) is .Some(i) && a.agents[i].mode == mode
+    a.wish = if same { .None } else { .Some(Wish { id: id.clone(), mode: mode.clone(), at, sent: true }) }
+    if !same { a.calls.push(.SetUp { id, body: body_of([("mode", mode)]) }) }
 }
 
 priv fn body_of(parts: Vec<(str, str)>) -> str {
@@ -64,13 +76,19 @@ priv fn body_of(parts: Vec<(str, str)>) -> str {
     std.json.encode(body)
 }
 
-/// `what` is `model`, `effort` or `name`, the command that was used. The words decide: an effort after `/model` is an
+/// `what` is `model`, `effort`, `mode` or `name`, the command that was used. The words decide: an effort after `/model` is an
 /// effort. A word that is neither changes nothing.
 /// Returns whether it was understood.
 fn App.choose(mut a: App, what: str, words: str) -> bool {
     if what == "name" {
         a.set_up([("name", words.clone())])
         return true
+    }
+    if what == "mode" {
+        let mode = std.text.ascii_lower_str(words.trim())
+        let why = vitals.core.mode_problem(mode)
+        if why.is_empty() { a.set_up([("mode", mode)]) } else { a.say(clean(why, false), true) }
+        return why.is_empty()
     }
     let parts: Vec<(str, str)> = []
     for word in words.split(" ") {
@@ -104,10 +122,11 @@ fn App.unknown(a: App, what: str, word: str) -> str {
 priv fn App.set_up(mut a: App, parts: Vec<(str, str)>) {
     let .Some(i) = a.find(a.cursor) else {
         let (model, effort) = (a.setup.model.clone(), a.setup.effort.clone())
-        for (what, value) in parts { match what { "model" => a.setup.model = value.clone(), "effort" => a.setup.effort = value.clone(), _ => a.setup.name = value.clone() } }
+        for (what, value) in parts { match what { "model" => a.setup.model = value.clone(), "effort" => a.setup.effort = value.clone(), "mode" => a.setup.mode = value.clone(), _ => a.setup.name = value.clone() } }
+        if parts.any({ p => p.0 == "mode" }) { return a.say(about_mode(a.setup.mode, "first", false), false) }
         return a.say(changes(model != a.setup.model, effort != a.setup.effort, a.setup.model, a.setup.effort, "first"), false)
     }
-    // An effort from the keys that was not sent yet comes first, so the newer choice wins.
+    // A mode from the keys that was not sent yet comes first, so the newer choice wins.
     a.send_wish()
     a.wish = .None
     a.calls.push(.SetUp { id: a.agents[i].id.clone(), body: body_of(parts) })
@@ -123,6 +142,7 @@ fn App.set_up_done(mut a: App, call: Call, id: str, text: str) {
     if a.update(text) { a.list_changed(a.row_at()) }
     // With a key the line under the box has shown it already.
     if by_key { return }
+    if was.mode != now.mode { return a.say(about_mode(now.mode, "next", now.is_busy()), false) }
     a.say(if was.name != now.name { "Name: ${clean(now.name, false)}" } else { changes(was.model != now.model, was.effort != now.effort, now.model, now.effort, "next") }, false)
 }
 
@@ -165,6 +185,7 @@ fn App.setup_form(a: App) -> Form {
         text_field("name", "Name", facts, 1, name)
         text_field("model", "Model", "Such as opus, sonnet or haiku. Empty: the account decides", 1, model)
         choice_field("effort", "Effort", "How long it thinks", efforts, at)
+        choice_field("mode", "Mode", "auto works by itself. plan reads and shows you a plan first", vitals.core.MODES.clone(), if a.mode_now() == vitals.core.PLAN { 1 } else { 0 })
     ].to_vec()
     if a.find(a.cursor) is .None { fields.push(choice_field("own_copy", "Works in", "A copy cannot collide with other agents. Needs a Git project.", ["the folder itself", "a copy of its own"], if a.setup.own_copy { 1 } else { 0 })) }
     fields.push(choice_field("also", "Model and effort are for", "", ["this chat", "this and all new chats"], 0))
@@ -172,7 +193,7 @@ fn App.setup_form(a: App) -> Form {
 }
 
 /// What the filled-in form changes about its agent, as the daemon takes it.
-fn setup_body(f: Form) -> str { std.json.encode(vitals.core.Setup { name: f.value("name"), model: f.value("model"), effort: effort_of(f) }) }
+fn setup_body(f: Form) -> str { std.json.encode(vitals.core.Setup { name: f.value("name"), model: f.value("model"), effort: effort_of(f), mode: f.value("mode") }) }
 
 priv fn effort_of(f: Form) -> str { if f.value("effort") == USUAL { "" } else { f.value("effort") } }
 
@@ -196,7 +217,7 @@ fn App.save_setup(mut a: App, move f: Form) {
     }
     a.wish = .None
     if id.is_empty() {
-        a.setup = Fresh { dir: a.setup.dir.clone(), name: f.value("name"), model: f.value("model"), effort: effort_of(f), own_copy: f.value("own_copy") != "the folder itself" }
+        a.setup = Fresh { dir: a.setup.dir.clone(), name: f.value("name"), model: f.value("model"), effort: effort_of(f), mode: f.value("mode"), own_copy: f.value("own_copy") != "the folder itself" }
         a.form = .None
         return
     }

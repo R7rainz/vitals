@@ -4,6 +4,15 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
+### New
+
+- `plan`: a chat that reads and searches, changes nothing and shows you a plan. Say yes and it carries the plan out. Shift+Tab changes between `auto` and `plan`, and `/mode` does too.
+
+### Changed
+
+- Shift+Tab no longer goes through the efforts. `/effort` and a click on its tag still do.
+- A step that Claude Code did not let through says `REFUSED` instead of `FAILED`.
+
 ## 0.1.0 (2026-12-30)
 
 The first version.
