@@ -98,6 +98,30 @@ test "changes can be undone after a clean-up of the project's Git, older ones to
     }
 }
 
+test "a file that was staged and never committed can come back after a clean-up, also after a failed save" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "echo three days > thesis; echo 1 > x; git add .; touch -t 202001010000 thesis x work")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "git rm -qf thesis; $CLEAN_UP; echo x > .gitignore")?
+        // The list of files is damaged. What was saved so far must not look deleted, although a new rule ignores it.
+        std.sys.write_text("$home/agents/a1/saves/index", "broken")?
+        let after = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, before, after)) == "A\t.gitignore\nD\tthesis"
+        std.sys.write_text("$home/agents/a1/saves/index", "broken")?
+        assert said(try save_files(home, a, false)) == after
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "cat thesis x; [ ! -e .gitignore ]")? == "three days\n1"
+        // Nothing is copied twice.
+        let count = saves_sh(home, "ls agents/a1/saves/kept/pack | wc -l")?
+        for _ in 0..3 { let _ = said(try save_files(home, a, true)) }
+        assert saves_sh(home, "ls agents/a1/saves/kept/pack | wc -l")? == count
+    }
+}
+
 /// Makes everything named after it 31 days old.
 const AGE: str = "perl -e 'utime time - 31 * 86400, time - 31 * 86400, $$_ for @ARGV'"
 

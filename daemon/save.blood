@@ -17,14 +17,13 @@ pub fn save_files(home: str, a: vitals.core.Agent, starts: bool) -> str needs { 
     let s = open_saves(home, a)?
     // Left by a Git that was killed. Only one thread at a time works for an agent, so it is nobody's.
     std.sys.Fs.remove("${s.store}/index.lock") ?? ()
-    match (try s.save(starts)) {
-        .Ok(commit) => commit.clone()
-        .Err(e) => {
-            if !starts { fail e.clone() }
-            // A clean-up of the project's Git can remove objects we borrowed. Reading every file again brings them back.
+    s.save(starts) catch {
+        CopyError { .. } => {
+            // A clean-up of the project's Git can remove what we borrowed. Reading every file again brings it back. The
+            // list of files comes from the last save point, so nothing that was saved so far looks deleted.
             std.sys.Fs.remove("${s.store}/index") ?? ()
-            let _ = s.git(["update-ref", "-d", "refs/heads/saves"])?
-            s.save(true)?
+            let _ = s.git(["read-tree", "refs/heads/saves"]) ?? ""
+            s.save(starts)?
         }
     }
 }
@@ -55,18 +54,28 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     let tree = s.git(["write-tree", "--missing-ok"])?
     // Git trusts what it noted about files that did not change. A clean-up of the project's Git may have removed the
     // versions we borrowed. While the turn runs that only matters for files it changes, so then it is no failure.
-    if starts { let _ = s.git(["rev-list", "--objects", "--quiet", tree.clone()])? }
+    if starts {
+        let _ = s.git(["rev-list", "--objects", "--quiet", tree.clone()])?
+        // Nothing in the project holds on to a file that was staged and never committed.
+        let head = git(s.root, ["rev-parse", "-q", "--verify", "HEAD^{tree}"]) ?? ""
+        if tree != head { s.own(s.objects(if head.is_empty() { tree.clone() } else { "$tree ^$head" })?) ?? () }
+    }
     let last = s.git(["rev-parse", "-q", "--verify", "refs/heads/saves"]) ?? ""
-    if !last.is_empty() && s.git(["rev-parse", "$last^{tree}"])? == tree {
+    let last_tree = if last.is_empty() { "" } else { s.git(["rev-parse", "-q", "--verify", "$last^{tree}"]) ?? "" }
+    if last_tree == tree {
         if starts { s.note_modes(last)? }
         return last
     }
-    let args: Vec<str> = ["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree, "-m", "Files saved by Vitals"]
-    if !last.is_empty() { args.push("-p"); args.push(last.clone()) }
+    let args: Vec<str> = ["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree.clone(), "-m", "Files saved by Vitals"]
+    if !last_tree.is_empty() { args.push("-p"); args.push(last.clone()) }
     let commit = s.git(args)?
     let _ = s.git(["update-ref", "refs/heads/saves", commit.clone()])?
-    // Only an undo after such a clean-up depends on it.
-    s.own(commit, last) ?? ()
+    // An undo of this change needs both versions of every changed file. All folders, because later save points are
+    // compared with this one. Only what comes after a clean-up depends on it, so a failure is no reason to stop.
+    let sides: Vec<str> = if last_tree.is_empty() { ["--filter=blob:none $tree"] } else { ["$tree ^$last_tree", "$last_tree ^$tree"] }
+    let needed = ""
+    for side in sides { needed.push(s.objects(side) ?? "") }
+    s.own(needed) ?? ()
     if starts { s.note_modes(commit)? }
     commit
 }
@@ -79,28 +88,41 @@ priv fn Saves.add_ignored(s: Saves, names: Vec<str>) needs { std.sys.Fs, std.sys
         if (try std.sys.Fs.lstat("${s.root}/$path")) is .Ok(info) && info.kind is .Dir { continue }
         text.push("$path\0")
     }
-    if !text.is_empty() { s.feed(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], text)? }
+    if !text.is_empty() { let _ = s.feed([], ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], text)? }
 }
 
-/// Copies from the project's Git what an undo of this change needs: both versions of every changed file, and all
-/// folders, because a later save point is compared with this one. Files that never change stay borrowed.
-priv fn Saves.own(s: Saves, commit: str, last: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let list = "rev-list --objects --no-object-names --missing=allow-any"
-    let ids = if last.is_empty() { s.files("$list --filter=blob:none $commit")? } else {
-        "${s.files("$list $commit^{tree} ^$last^{tree}")?}${s.files("$list $last^{tree} ^$commit^{tree}")?}"
+/// The ids of the files and folders that `what` names, one per line, as far as they still exist.
+priv fn Saves.objects(s: Saves, what: str) -> str needs { std.sys.Process } fails { CopyError } {
+    s.files("rev-list --objects --no-object-names --missing=allow-any $what")?
+}
+
+/// Copies these from the project's Git, where a clean-up may remove them, unless we have them already. Files that are
+/// committed and never change stay borrowed.
+priv fn Saves.own(s: Saves, ids: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let asked = ""
+    for id in ids.split("\n") {
+        if id.len() > 2 && !(std.sys.Fs.exists("${s.store}/objects/${id[0..2]}/${id[2..id.len()]}") ?? false) { asked.push("$id\n") }
     }
-    s.feed(["pack-objects", "-q", "--non-empty", "${s.store}/objects/pack/pack"], ids)?
+    if asked.is_empty() { return }
+    let borrowed = ""
+    // Looks only at what was copied before.
+    for line in s.feed(["GIT_OBJECT_DIRECTORY=${s.store}/kept"], ["cat-file", "--batch-check"], asked)?.lines() {
+        if line.ends_with(" missing") { borrowed.push("${line.replace(" missing", "")}\n") }
+    }
+    if !borrowed.is_empty() { let _ = s.feed([], ["pack-objects", "-q", "${s.store}/kept/pack/pack"], borrowed)? }
 }
 
 /// Runs Git with `text` as its input, from a file: thousands of names do not fit on a command line.
-priv fn Saves.feed(s: Saves, args: Vec<str>, text: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+priv fn Saves.feed(s: Saves, env: Vec<str>, args: Vec<str>, text: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let input = "${s.store}/input"
     write_saved(input, text)?
     let git = s.command(args)
     let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", "exec \"$$@\" < \"$$0\"", input, git.program.clone()]
+    cmd.args = ["-c", "exec /usr/bin/env \"$$@\" < \"$$0\"", input]
+    for x in env { cmd.args.push(x.clone()) }
+    cmd.args.push(git.program.clone())
     for x in git.args { cmd.args.push(x.clone()) }
-    let _ = run_git(cmd)?
+    run_git(cmd)?
 }
 
 /// `names` without those behind a folder that is now a link. They are no longer part of the project, and Git gives up
@@ -269,8 +291,9 @@ priv fn open_saves(home: str, a: vitals.core.Agent) -> Saves needs { std.sys.Fs,
     std.sys.Fs.make_dir_all("${s.store}/objects/info") catch { e => fail unsaved(e) }
     write_saved("${s.store}/info/attributes", EXACT)?
     write_saved("${s.store}/info/exclude", std.sys.Fs.read_text(git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])?) ?? "")?
-    // What the project's own store already holds is not stored twice. Git keeps such objects for two weeks after last use.
-    write_saved("${s.store}/objects/info/alternates", "${git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])?}\n")?
+    // What the project's own store already holds is not stored twice, except what `Saves.own` copies to `kept`.
+    write_saved("${s.store}/objects/info/alternates", "../kept\n${git(s.root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])?}\n")?
+    std.sys.Fs.make_dir_all("${s.store}/kept/pack") catch { e => fail unsaved(e) }
     write_saved("${s.store}/ready", s.root)?
     s
 }
