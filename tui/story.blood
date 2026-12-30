@@ -20,14 +20,14 @@ pub struct Item {
     pub seq: u64 = 0
     pub ts: u64 = 0
     pub text: str = ""
-    /// Who asked, what a turn took, `yes` in a question that got one, or why a step came to nothing.
+    /// Who asked, what a turn took, `yes` or `no` in a question that got one, or why a step came to nothing.
     pub why: str = ""
     /// Which call a result belongs to.
     pub call: str = ""
     pub tool: str = ""
     /// The real name of the tool, the lines it changed, and how many.
     pub name: str = ""
-    /// What a command is for, as the agent says.
+    /// What a command is for, as the agent says. In the question before a step: what that works on.
     pub about: str = ""
     pub diff: str = ""
     pub count: str = ""
@@ -168,11 +168,14 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     }
     if e.kind == "setup" { return s.add_setup(e) }
     if e.kind == "answer" {
-        if s.question() is .Some(i) && e.ok { s.items[i].why = "yes" }
+        if s.question() is .Some(i) { s.items[i].why = if e.ok { "yes" } else { "no" } }
         s.end_question()
         s.answer_step(e.ok)
         // A bare no says nothing that the question does not show now.
-        if !e.ok && std.text.ascii_lower_str(e.text).trim() != "no" { s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, text: "You said: ${clean(e.text, true)}" }) }
+        if !e.ok && std.text.ascii_lower_str(e.text).trim() != "no" {
+            s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call: WITH_NO.clone(), text: "You said: ${clean(e.text, true)}" })
+            s.items[s.items.len() - 1].gap = false
+        }
         // The step runs now, and that can take long.
         if s.pulse is .Some(p) {
             s.items[p].state = .Running
@@ -226,7 +229,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.items[p].state = .Ok
         s.items[p].took = if s.asked > 0 { since(s.asked, e.ts) } else { 0 }
     }
-    if acts && e.why == vitals.core.STEP { s.ask_step(e.detail) }
+    let about = if acts && e.why == vitals.core.STEP { s.ask_step(e.detail) } else { "" }
     if kind is .Ended | .Failed {
         let beats = s.pulse is .Some(p) && !s.items[p].beats.is_empty()
         why = s.end_turn(e.ts)
@@ -247,7 +250,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.dir = e.detail.clone()
     }
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
-    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
+    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
 }
 
@@ -391,6 +394,7 @@ fn Story.touch(mut s: Story, at: u64) { s.changed = std.num.min<u64>(s.changed, 
 pub fn Story.has(s: Story, at: u64, query: str) -> (bool, bool) {
     let i = s.items[at]
     if i.kind is .Fold | .Pulse { return (false, false) }
+    if i.is_answered() && !i.open { return (false, !places_of(i.text, query).is_empty()) }
     let shown = !places_of(i.text, query).is_empty()
     let inside = i.kind is .Step | .Note | .Warning && (!places_of(i.input, query).is_empty() || !places_of(i.diff, query).is_empty() || !places_of(i.output, query).is_empty())
     (shown, inside)

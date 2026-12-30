@@ -228,9 +228,12 @@ Questions and failures always stand open. If you would rather see every step all
 The agent asks in the chat, and a Mac notification tells you. Click the notification to open that chat. Type your answer, or press Esc and
 then `y` when a yes is enough.
 
-Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, Enter
-reads on first and answers at the end. Whatever else you write goes to the agent, and under the question stands
-"Nothing was changed".
+Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, the row over
+the box says so, as in "↓ 24 more lines of this plan. Enter reads on". A yes counts only once you have seen the end. Whatever else you write
+goes to the agent, and under the question stands "Nothing was changed".
+
+Afterwards such a question is one row, as in `▸ You said yes: npm test`. Click it to see all of it again, or press Esc, go there with the arrow
+keys and press Enter.
 
 ### Say it better
 
@@ -246,6 +249,9 @@ A chat is in one of three modes. The first tag under the box says which, and Shi
 | `auto` | Works by itself |
 | `plan` | Reads, searches and thinks, and changes nothing. A question gets an answer, and work gets a plan first |
 | `ask` | Works, and asks you before each file it changes and each command it runs |
+
+**`ask` is for a delicate place**, such as a live server or files you cannot get back. It asks several times even for a small task, so nobody would
+want to work an hour like that. For everything else take `plan`, where you say yes once, or `auto`.
 
 Under a plan the agent asks whether to carry it out. Type `yes`, or press Esc and then `y`: the chat goes back to `auto` and works with that
 plan. Whatever else you write is what you want changed in it.

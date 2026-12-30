@@ -19,18 +19,48 @@ fn Story.hear(mut s: Story, text: str, from: str) {
     if from is "" | "you" && is_yes(text) && s.question() is .Some(i) { s.items[i].why = "yes" }
 }
 
-/// The step in `detail` waits for the person's word. Only its call and the pulse can say so, the question comes after both.
-fn Story.ask_step(mut s: Story, detail: str) {
-    let step = std.json.Value.parse(detail) ?? return
+/// A question that a yes acts on, once that is decided. It folds to one row. Others stay, because the answer says nothing without them.
+fn Item.is_answered(i: Item) -> bool { i.kind is .Question && i.wants_yes && !(i.state is .Running) }
+
+/// That row: `You said yes: npm test`.
+fn Item.answer_row(i: Item) -> str {
+    let said = if i.why == "yes" { "You said yes" } else if i.why == "no" { "You said no" } else { "You did not say yes" }
+    if !i.about.is_empty() { return "$said: ${i.about}" }
+    // The first row asks and the next one says what. A plan is too long for that.
+    let rows = [l.clone() for l in i.text.lines() if !l.trim().is_empty()]
+    "$said: ${std.text.join(rows[0..std.num.min<u64>(rows.len(), if i.name == "plan" { 1 } else { 2 })].to_vec(), " ")}"
+}
+
+/// Whether the row of an answered question stands right above item `at`, so that several stand together. What the person wrote
+/// with a no belongs to its row.
+fn Story.is_after_answer(s: Story, at: u64) -> bool {
+    loop (i: u64 = at) {
+        if i == 0 { break false }
+        let x = s.items[i - 1]
+        if x.hidden || x.is_work() || x.kind is .Note && x.call == WITH_NO { continue(i - 1) }
+        break x.is_answered()
+    }
+}
+
+/// Marks the note with what the person wrote instead of a yes.
+const WITH_NO: str = "with a no"
+
+/// The step in `detail` waits for the person's word. Its call and the pulse say so, and the question comes after both. Returns
+/// what it works on.
+fn Story.ask_step(mut s: Story, detail: str) -> str {
+    let step = std.json.Value.parse(detail) ?? return ""
     let w = work_of(vitals.engines.text_at(step, "tool"), vitals.engines.text_at(step, "input"), s.dir)
     if s.pulse is .Some(p) { s.items[p].tally.asks = .Some(ink_of_tool(w.name)) }
     for i in s.first_waiting()..s.items.len() {
         let x = s.items[i]
         if x.kind is .Step && x.state is .Running && x.name == w.name && x.text == w.on {
             s.items[i].wants_yes = true
-            return s.touch(i)
+            s.touch(i)
+            break
         }
     }
+    // A file alone does not say that it changes.
+    if ink_of_tool(w.name) is .Change { "change ${w.on}" } else { w.on.clone() }
 }
 
 /// A step got its answer. With a no it stays as it is until its result comes.
@@ -53,6 +83,7 @@ fn Story.end_question(mut s: Story) {
         if i == 0 || s.items[i - 1].kind is .Asked { return }
         if s.items[i - 1].kind is .Question && s.items[i - 1].state is .Running {
             s.items[i - 1].state = if s.items[i - 1].wants_yes && s.items[i - 1].why != "yes" { .Failed } else { .Ok }
+            if s.items[i - 1].wants_yes && s.is_after_answer(i - 1) { s.items[i - 1].gap = false }
             s.touch(i - 1)
         }
         continue(i - 1)

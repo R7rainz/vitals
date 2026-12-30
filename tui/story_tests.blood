@@ -285,6 +285,36 @@ test "a step that waits for a yes did not run yet, and a no is no failure" {
     assert steps_told(s).starts_with("ran 2 commands, ") && steps_told(s).ends_with("RAN one | ASKED two") && !steps_told(s).contains("asks for")
 }
 
+priv fn rows(s: Story) -> str { std.text.join([text_of(lines_of(Item { gap: false, ..i.clone() }, Name {}, Look {}, 60)) for i in s.items if i.kind is .Question | .Note], "\n") }
+
+test "an answered question is one row, with all of it behind that" {
+    let s = Story.new("a", 0)
+    let _ = s.fill([ev(1, "user", "Go"), does(2, "c1", "git push"), asks_about(3, "git push")])
+    assert rows(s).starts_with("? Run this command?\n") && !s.items[s.question() ?? 0].is_answered()
+    let _ = s.fill([vitals.core.Event { call: "3", ..ev(4, "answer", "yes") }])
+    assert rows(s) == "▸ You said yes: git push"
+    let _ = s.fill([does(5, "c2", "rm x"), asks_about(6, "rm x"), vitals.core.Event { call: "6", ok: false, ..ev(7, "answer", "keep it") }])
+    assert rows(s) == "▸ You said yes: git push\n▸ You said no: rm x\nYou said: keep it"
+    // They stand together, and only the first has a blank row before it. The step between them is folded away.
+    assert [i.gap for i in s.items if i.kind is .Question | .Note] == [true, false, false]
+    let _ = s.fill([vitals.core.Event { tool: "Edit", call: "c3", detail: "{\"file_path\":\"a.txt\"}", ..ev(8, "tool", "") }, vitals.core.Event { why: "step", detail: std.json.encode(Wanted { tool: "Edit", input: "{\"file_path\":\"a.txt\"}" }), ..ev(9, "need", "Change this file?") }])
+    assert s.items[s.items.len() - 1].gap
+    let _ = s.fill([vitals.core.Event { call: "9", ..ev(10, "answer", "yes") }])
+    assert rows(s).ends_with("\n▸ You said yes: change a.txt") && !s.items[s.items.len() - 1].gap
+    // The search finds what is behind it, and the person can open it.
+    let at: u64 = 3
+    assert s.items[at].kind is .Question && s.has(at, "let it") == (false, true)
+    s.toggle(at)
+    assert rows(s).starts_with("▾ Run this command?\n  \n  Command: git push\n") && s.has(at, "let it") == (true, false)
+    // Without a step the question itself says what it was, and a question for words stays as it is.
+    let t = Story.new("a", 0)
+    let _ = t.fill([wish(1), sent(2, "user", "you", "yes"), wish(3), sent(4, "user", "you", "Later"), ev(5, "need", "Which colour?"), sent(6, "user", "you", "Red")])
+    assert rows(t) == "▸ You said yes: Change this setting? notify.need: false → t…\n▸ You did not say yes: Change this setting? notify.need: fa…\n  Nothing was changed\n? Which colour?"
+    let p = Story.new("a", 0)
+    let _ = p.fill([vitals.core.Event { why: vitals.core.PLAN, detail: "{}", ..ev(1, "need", "Carry out this plan?\n\n# Steps\n\n1. One\n\nAnswer yes to carry it out.") }, sent(2, "user", "you", "yes")])
+    assert rows(p) == "▸ You said yes: Carry out this plan?"
+}
+
 @derive(std.Json)
 priv struct Wanted { tool: str, input: str }
 

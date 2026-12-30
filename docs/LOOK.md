@@ -50,7 +50,10 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
   its bar nor its tag is red.
 - **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
 - **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
-- **A question that waited for a yes** and got none ends with a row of its own in bright letters: "Nothing was changed".
+- **A question that waited for a yes** folds to one row once it is decided: "You said yes: npm test". Enter or a click opens it. One that got
+  neither a yes nor a plain no has a row of its own under that, in bright letters: "Nothing was changed".
+- **Such a question that is longer than the screen** starts at its top. The free row over the box says in pink how much is left and which key
+  reads on, and the box says how to answer. A small window says the first of these in the box.
 - **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
 - **Helpers** stand inside the chat of their lead, as a score. See below.
 

@@ -50,6 +50,9 @@ What works, how it was checked, and what does not work yet. Update it with the c
 5. **A last independent attack** on the merged version, then the whole product by hand.
 6. **The first release.** `release.yml` builds and tests the downloads and only drafts it.
 
+**Next for `ask`: one yes for all steps of a kind**, such as every `npm test` of this turn. A small task takes about 4 questions, which is too many for
+an hour of work.
+
 `main` takes only pull requests whose tests passed on a Mac and on both kinds of Linux.
 
 Known limit for now: a command that detaches itself completely survives Stop (finding 17).

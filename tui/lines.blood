@@ -79,16 +79,18 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         }
         .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures], look.counting))
         .Question => {
+            let folded = item.is_answered() && !item.open
             let body: Vec<Line> = []
             // What a yes does is shown to the letter, so no text in it can hide or dress up as another part. A plan is only read.
-            if item.wants_yes && item.name != "plan" { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2, [], look.counting) }
+            if folded { body.push(Line { pieces: [Piece { text: ui.tokens.fit(item.answer_row(), width - 2, .Right), ink: .Soft }] }) } else if item.wants_yes && item.name != "plan" { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2, [], look.counting) }
             if !body.is_empty() {
+                let sign = if folded { "▸" } else if item.is_answered() { "▾" } else { look.needs_you.clone() }
                 body[0].indent = std.u64.saturating_sub(body[0].indent, 2)
-                body[0].pieces.insert(0, Piece { text: "${look.needs_you} ", ink: if item.state is .Running { .Ask } else { .Soft } }) ?? ()
+                body[0].pieces.insert(0, Piece { text: "$sign ", ink: if item.state is .Running { .Ask } else { .Soft } }) ?? ()
             }
             out.append_move(move body)
-            // Any other text than a yes closes it, and nobody else says what that means.
-            if item.state is .Failed { out.push(Line { indent: 2, mute: true, pieces: [Piece { text: "Nothing was changed", ink: .Strong }] }) }
+            // Any other text than a yes closes it, and nobody else says what that means. After a plain no everybody knows.
+            if item.state is .Failed && item.why != "no" { out.push(Line { indent: 2, mute: true, pieces: [Piece { text: "Nothing was changed", ink: .Strong }] }) }
         }
         .Note | .Warning => if item.name == "check" {
             let good = item.kind is .Note
