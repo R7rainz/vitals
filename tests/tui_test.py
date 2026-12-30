@@ -405,7 +405,7 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         app.keys("/")
-        self.see(app, "/settings every setting")
+        self.see(app, "/model")
         app.keys("sett", ENTER)
         self.see(app, "notify.need true")
         app.keys("notify.need", ENTER)

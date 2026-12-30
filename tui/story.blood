@@ -138,7 +138,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
             return
         }
     }
-    let text = clean(e.text, true)
+    let acts = e.kind == "need" && !e.detail.is_empty()
+    let text = if acts { bare(e.text) } else { clean(e.text, true) }
     if e.kind == "user" {
         // With an answer the agent also reads what others sent meanwhile, though the answer does not repeat it.
         let answers = s.question() is .Some(_)
@@ -183,7 +184,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         text = "Own copy of the project, on branch $text"
         s.dir = e.detail.clone()
     }
-    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok, wants_yes: e.kind == "need" && !e.detail.is_empty() })
+    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
 }
 
 /// What the turn took and used, as words. Steps that never got a result will not get one any more.
