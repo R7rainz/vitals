@@ -136,6 +136,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   that one keeps its rights.
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
+- **A new key in an update can switch off somebody's settings.** `w` for closing a chat clashed with a person's own `w`, and with a clash all of
+  `vitals.lua` is left out. A new key gives way to one the person picked: see `gives_way` in `config/catalog.blood`.
 
 ## A new computer does not have `~/.local/bin` in its PATH
 
