@@ -1,0 +1,165 @@
+/// The commands of the message box: what `/` offers while a name is typed, and what each one does. A skill is sent as it
+/// was typed, because Vitals runs it. How the list looks is in box.blood.
+namespace vitals.tui
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Command { pub name: str, pub about: str = "" }
+
+/// Those that say nothing without a word after them.
+priv fn needs_text(name: str) -> bool { name is "model" | "effort" | "name" }
+
+/// What the app itself can do right now.
+fn App.own_commands(a: App) -> Vec<Command> {
+    let out: Vec<Command> = [
+        Command { name: "new", about: "an empty chat, or one that starts with the text after it" }
+        Command { name: "agents", about: "find another chat" }
+        Command { name: "model", about: "the model for this chat, such as /model opus" }
+        Command { name: "effort", about: "how hard it thinks: low, medium, high, xhigh or max" }
+    ]
+    if a.find(a.cursor) is .Some(_) {
+        out.append_move([
+            Command { name: "name", about: "another name for this chat" }
+            Command { name: "undo", about: "take back the last change of files" }
+            Command { name: "review", about: "a second agent reviews the changes" }
+            Command { name: "check", about: "the command that proves the work" }
+        ])
+    }
+    out.append_move([
+        Command { name: "account", about: "your accounts" }
+        Command { name: "settings", about: "every setting, to read and to change" }
+        Command { name: "help", about: "every key that works right now" }
+    ])
+    out
+}
+
+/// What fits the name being typed, best first. Empty when none is typed.
+pub fn App.offered(a: App) -> Vec<Command> {
+    if a.offer_off || !a.is_writing() { return [] }
+    let text = a.box.input.text()
+    if !text.starts_with("/") || text.contains(" ") || text.contains("\n") { return [] }
+    let all = a.own_commands()
+    for s in a.skills { all.push(s.clone()) }
+    if text.len() == 1 { return all }
+    let names = [c.name.clone() for c in all]
+    let m = fuzzy.Matcher.new(.Smart)
+    [all[r.index].clone() for r in m.rank_lines(text[1..].clone(), names.view_of(), 0, .Fuzzy)]
+}
+
+/// A key while the list is open. Returns whether it was one for the list.
+fn App.offer_key(mut a: App, code: u32, mods: u8) -> bool {
+    let all = a.offered()
+    if all.is_empty() { return false }
+    let at = std.num.min<u64>(a.offer_at, all.len() - 1)
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    if code == terminal.KEY_DOWN || ctrl && code == 'n' { a.offer_at = std.num.min<u64>(at + 1, all.len() - 1) }
+    else if code == terminal.KEY_UP || ctrl && code == 'p' { a.offer_at = std.u64.saturating_sub(at, 1) }
+    else if code == terminal.KEY_ESCAPE { a.offer_off = true }
+    else if code == terminal.KEY_TAB { a.put_in_box("/${all[at].name} ") }
+    else if code == terminal.KEY_ENTER && mods == 0 { a.take_command(all[at].name) }
+    else { return false }
+    true
+}
+
+/// Runs the command, or waits for the word it needs.
+pub fn App.take_command(mut a: App, name: str) {
+    if needs_text(name) { return a.put_in_box("/$name ") }
+    a.put_in_box("/$name")
+    a.send()
+}
+
+/// Does what a message that starts with `/` asks for. Returns `false` when it is a message for the agent after all.
+fn App.obey(mut a: App, text: str) -> bool {
+    if !text.starts_with("/") { return false }
+    let end = 1
+    while end < text.len() && is_name(text.byte(end)) { end += 1 }
+    // A path, or a lone slash.
+    if end == 1 || end < text.len() && text.byte(end) != ' ' && text.byte(end) != '\n' { return false }
+    let name = text[1..end].clone()
+    let rest = text[end..].trim()
+    if a.skills.any({ s => s.name == name }) && !a.own_commands().any({ c => c.name == name }) { return false }
+    if !a.own_commands().any({ c => c.name == name }) {
+        a.say("There is no /$name. Put a blank before it to send it as text", true)
+        return true
+    }
+    if needs_text(name) && rest.is_empty() {
+        a.say("Write what it should be after /$name", true)
+        return true
+    }
+    a.put_in_box("")
+    match name {
+        "new" => {
+            a.new_chat()
+            a.load_box()
+            if !rest.is_empty() {
+                a.put_in_box(rest)
+                a.send()
+            }
+        }
+        "agents" => a.open_picker(.Agents)
+        "model" | "effort" | "name" => a.set_up(name, rest)
+        "account" => {
+            a.accounts = .Some([])
+            a.calls.push(.Accounts)
+        }
+        "settings" => a.open_picker(.Settings)
+        _ => {
+            // These answer with a question or a page of keys, so letters are keys again.
+            a.writing = false
+            match name {
+                "undo" => a.undo()
+                "review" => a.review()
+                "check" => a.calls.push(.Check { id: a.cursor.clone() })
+                _ => a.menu = true
+            }
+        }
+    }
+    true
+}
+
+priv fn is_name(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' }
+
+/// Model, effort or name of the open chat. One that has no agent yet keeps them for its first message.
+priv fn App.set_up(mut a: App, what: str, value: str) {
+    if a.fresh {
+        if what == "model" { a.fresh_model = value.clone() } else { a.fresh_effort = value.clone() }
+        return a.say("This chat starts with $what $value", false)
+    }
+    let given: Map<str, str> = Map.new()
+    given.insert(what.clone(), value.clone())
+    a.calls.push(.SetUp { id: a.cursor.clone(), body: std.json.encode(given) })
+}
+
+/// Asks for the skills of the open chat's folder, once for each folder.
+fn App.ask_skills(mut a: App) {
+    let dir = if a.find(a.cursor) is .Some(i) { a.agents[i].dir.clone() } else { a.here.clone() }
+    if a.skills_of == dir || !(a.link is .Online) { return }
+    a.skills_of = dir.clone()
+    a.skills = []
+    a.calls.push(.Skills { dir })
+}
+
+// Settings
+
+pub fn App.setting_choices(a: App) -> Vec<Choice> {
+    [{
+        let value = vitals.config.value_of(a.settings, k.name)
+        // Without a value of its own the default counts, and that may be one in words.
+        Choice { key: k.name.clone(), text: "${fill(k.name, 18)}  ${fill(if value.is_empty() { k.default } else { value }, 12)}  ${k.about}" }
+    } for k in vitals.config.knobs()]
+}
+
+/// Enter on a setting: true and false change places, anything else is typed.
+fn App.change_setting(mut a: App, name: str) {
+    let now = vitals.config.value_of(a.settings, name)
+    if now == "true" || now == "false" { return a.set_setting(name, if now == "true" { "false" } else { "true" }) }
+    if a.picker is .Some(p) {
+        let next = p.clone()
+        next.edit(name, now)
+        a.picker = .Some(next)
+    }
+}
+
+/// An empty `value` puts the default back. Vitals checks it, and says what is wrong.
+fn App.set_setting(mut a: App, name: str, value: str) {
+    try { a.calls.push(.SetConfig { line: vitals.config.line_for(name, value)? }) } catch { vitals.config.Refused { message } => a.say(message, true) }
+}

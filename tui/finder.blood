@@ -10,6 +10,7 @@ pub fn App.open_picker(mut a: App, seek: Seek) {
         .Agents => Picker.open(seek, "Find an agent", a.agent_choices())
         .Folders => Picker.open(seek, "Pick a folder", a.folder_choices())
         .Histories => Picker.open(seek, "Search every history", [])
+        .Settings => Picker.open(seek, "Settings", a.setting_choices())
     })
 }
 
@@ -45,6 +46,15 @@ priv fn App.newest_first(a: App) -> Vec<u64> {
 }
 
 pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
+    if p.seek is .Settings {
+        if !p.editing.is_empty() && code == terminal.KEY_ENTER { return a.set_setting(p.editing, p.input.text().trim()) }
+        if !p.editing.is_empty() && code == terminal.KEY_ESCAPE {
+            p.end_edit()
+            a.picker = .Some(p)
+            return
+        }
+        if p.editing.is_empty() && p.input.is_empty() && code == terminal.KEY_BACKSPACE && p.held() is .Some(c) { return a.set_setting(c.key, "") }
+    }
     let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
     a.picker = .Some(p.clone())
     match act {
@@ -57,6 +67,7 @@ pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
 
 pub fn App.take_choice(mut a: App, p: Picker) {
     let c = p.held() ?? return
+    if p.seek is .Settings { return a.change_setting(c.key) }
     a.picker = .None
     match p.seek {
         .Agents => {
@@ -70,6 +81,7 @@ pub fn App.take_choice(mut a: App, p: Picker) {
             a.form = .Some(next)
         }
         .Histories => a.go_to_hit(c, p.input.text())
+        .Settings => {}
     }
 }
 

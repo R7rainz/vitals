@@ -384,6 +384,28 @@ class Tui(unittest.TestCase):
         app.size = (24, 120)
         self.see(app, f"step {other.lower()}")
 
+    def test_commands_and_settings(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("/")
+        self.see(app, "/settings every setting")
+        app.keys("sett", ENTER)
+        self.see(app, "notify.need true")
+        app.keys("notify.need", ENTER)
+        self.see(app, "notify.need false")
+        self.assertFalse(self.call("GET", "/api/config")["notify"]["need"])
+        app.keys(*"\x7f" * len("notify.need"), "slots", ENTER, "\x7f", "99", ENTER)
+        self.see(app, "slots = 99")  # what was typed stays
+        self.assertEqual(self.call("GET", "/api/config")["slots"], 8)
+        app.keys("\x7f", "\x7f", "3", ENTER)
+        self.until(lambda: self.call("GET", "/api/config")["slots"] == 3)
+        app.keys(*"\x7f" * len("slots"), "\x7f")  # nothing typed any more: the lit one goes back to its default
+        self.until(lambda: self.call("GET", "/api/config")["slots"] == 8)
+        app.keys(ESC, "/new step from a command", ENTER)
+        self.until(lambda: self.call("GET", "/api/state")["agents"])
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        self.until(lambda: self.said(id) == ["step from a command"])
+
     def test_new_lines_as_each_terminal_sends_them(self):
         app = self.open()
         self.see(app, "No agents yet")
