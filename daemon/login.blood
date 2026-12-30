@@ -1,0 +1,222 @@
+/// Logging in from the app: runs Claude Code's own login without a terminal and passes on the link it prints. One at a time, on
+/// a thread of its own. The link and the code are kept in memory for the screen of the person and go nowhere else: no event, no
+/// log, no file. No tool of an agent leads here.
+namespace vitals.daemon
+
+/// Longest that a login waits for the person.
+const LOGIN_MS: u64 = 10 * 60_000
+/// Most of what Claude Code prints that is kept.
+const MAX_SAID: u64 = 64_000
+const TICK_NS: u64 = 200_000_000
+/// Stands in front of the field for the code, without a line of its own.
+const ASKS: str = "Paste code here if prompted >"
+
+@derive(std.Json)
+pub struct LoginView {
+    pub id: str
+    /// It becomes an account of its own when it works.
+    pub is_new: bool
+    /// `starting`, `waiting` for the browser or a code, `checking`, `works`, `failed`, or `ended` by the person or the time.
+    pub state: str = "starting"
+    pub link: str = ""
+    /// One sentence for the person.
+    pub text: str = "Claude Code is starting"
+    /// When it gives up, in Unix milliseconds.
+    pub until: u64 = 0
+}
+
+pub fn LoginView.is_open(v: LoginView) -> bool { v.state == "starting" || v.state == "waiting" || v.state == "checking" }
+
+pub struct LoginJob { number: u64, id: str, dir: str, is_new: bool, until: u64 }
+
+/// What the person wants from the login that runs.
+pub enum Word { Nothing, Code(str), GiveUp }
+
+pub shareable service Logins {
+    /// Starts one. An open one ends for it.
+    fn start(id: str, dir: str, is_new: bool, until: u64) -> LoginView;
+    fn view(id: str) -> Option<LoginView>;
+    /// Hands over the code from the browser. `false` when no login waits for one.
+    fn give_code(id: str, code: str) -> bool;
+    fn give_up(id: str);
+    /// The other side: the next one to run, and what the person says meanwhile. `.None` once Vitals is closing.
+    fn take() -> Option<LoginJob>;
+    fn word(number: u64) -> Word;
+    /// Notes how it stands. `false` when another one took its place.
+    fn stands(number: u64, state: str, link: str, text: str) -> bool;
+    fn close();
+}
+
+priv struct LoginState { number: u64 = 0, view: Option<LoginView> = .None, word: Word = .Nothing, closed: bool = false }
+
+pub layer Logins.Live: Logins {
+    let state: std.sync.Shared<std.sync.Mutex<LoginState>> = no_login()
+    let line: std.sync.Channel<LoginJob> = new_login_line()
+    defer release_login_line(move line)
+
+    fn start(id: str, dir: str, is_new: bool, until: u64) -> LoginView {
+        let (number, view) = std.sync.Shared.with_mutex(state, { mut s =>
+            let view = LoginView { id: id.clone(), is_new, until }
+            s.number += 1
+            s.view = .Some(view.clone())
+            s.word = .Nothing
+            (s.number, view)
+        })
+        let _ = line.try_send(LoginJob { number, id: id.clone(), dir: dir.clone(), is_new, until })
+        view
+    }
+    fn view(id: str) -> Option<LoginView> {
+        std.sync.Shared.with_mutex(state, { s => if s.view is .Some(v) && v.id == id { Option<LoginView>.Some(v.clone()) } else { Option<LoginView>.None } })
+    }
+    fn give_code(id: str, code: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if !(s.view is .Some(v) && v.id == id && v.state == "waiting") { return false }
+            s.word = .Code(code.clone())
+            true
+        })
+    }
+    fn give_up(id: str) {
+        std.sync.Shared.with_mutex(state, { mut s => if s.view is .Some(v) && v.id == id && v.is_open() { s.word = .GiveUp } })
+    }
+    fn take() -> Option<LoginJob> { (try line.recv()).ok() }
+    fn word(number: u64) -> Word {
+        std.sync.Shared.with_mutex(state, { mut s => if s.closed || s.number != number { Word.GiveUp } else { std.mem.replace(mut s.word, .Nothing) } })
+    }
+    fn stands(number: u64, state_word: str, link: str, text: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if s.number != number { return false }
+            if s.view is .Some(v) { s.view = .Some(LoginView { state: state_word.clone(), link: link.clone(), text: text.clone(), ..v.clone() }) }
+            true
+        })
+    }
+    fn close() {
+        std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
+        std.sync.Channel.close(line)
+    }
+}
+
+priv fn no_login() -> std.sync.Shared<std.sync.Mutex<LoginState>> { std.sync.Shared.new_mutex(LoginState {}) }
+priv fn new_login_line() -> std.sync.Channel<LoginJob> { std.sync.Channel.new(0) }
+priv fn release_login_line(move line: std.sync.Channel<LoginJob>) { std.sync.Channel.release(move line) }
+
+/// Opens the login for the account `id`, or for a new one with that name. An empty `id` takes the next free name.
+pub fn open_login(id: str) -> LoginView needs { Logins, http.SseHub, vitals.core.Hub, std.sys.Fs, std.sys.Clock } fails { No } {
+    let home = vitals.core.Hub.home()
+    let all = vitals.accounts.load(home) catch { _ => fail No { status: 500, message: "The account list (accounts.json) is damaged. Fix or delete it." } }
+    let name = if id.is_empty() { vitals.accounts.free_name(all) } else { id.clone() }
+    if !vitals.core.is_safe_id(name) { fail No { status: 422, message: "A name may only use a to z, 0 to 9 and -, up to 64 characters" } }
+    let old = all.find({ a => a.id == name })
+    if old is .Some(a) && a.kind != "claude" { fail No { status: 422, message: "$name is an API key account. Change its key instead" } }
+    let dir = if old is .Some(a) { a.config_dir.clone() } else {
+        vitals.accounts.login_dir(home, name) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The folder for this login could not be made ($kind)" } }
+    }
+    let view = Logins.start(name, dir, old is .None, vitals.core.now_ms() + LOGIN_MS)
+    tell_login(name, view.state)
+    view
+}
+
+/// Tells the open apps, without the link.
+priv fn tell_login(id: str, state: str) needs { http.SseHub } {
+    let _ = http.SseHub.publish("all", http.SseFrame { event: "login", data: "{\"id\":${std.json.encode(id)},\"state\":\"$state\"}" })
+}
+
+/// `vars` is the environment of the daemon.
+pub fn login_loop(vars: Vec<(str, str)>) needs { Logins, Schedule, Notices, http.SseHub, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    while Logins.take() is .Some(job) {
+        let (state, text) = run_login(job, vars)
+        if Logins.stands(job.number, state, "", text) { tell_login(job.id, state) }
+        if state != "works" { continue }
+        // Work that waited for an account goes on. The person hears of it whoever did it, because an account reads their chats.
+        Schedule.look()
+        announce("Logged in", text, "")
+    }
+}
+
+/// How it ended, and the sentence for the person.
+priv fn run_login(job: LoginJob, vars: Vec<(str, str)>) -> (str, str) needs { Logins, http.SseHub, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    // Pressed twice, or given up before its turn came.
+    if Logins.word(job.number) is .GiveUp { return ("ended", "Given up. Nothing was changed.") }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = std.sys.Stream.MergeStdout
+    let child = std.sys.spawn_io(vitals.accounts.claude_command(["auth", "login"], job.dir, vars), options) catch {
+        _ => return ("failed", "Claude Code could not be started. Install it first: https://claude.com/claude-code")
+    }
+    let (said, code, link) = (std.bytes.Bytes.new(), "", "")
+    loop {
+        match Logins.word(job.number) {
+            .GiveUp => {
+                child.abort()
+                return ("ended", "Given up. Nothing was changed.")
+            }
+            .Code(given) => {
+                code = given.clone()
+                let _ = try child.write_all("$code\n")
+                if Logins.stands(job.number, "checking", "", "Claude Code checks the code") { tell_login(job.id, "checking") }
+            }
+            .Nothing => {}
+        }
+        if vitals.core.now_ms() >= job.until {
+            child.abort()
+            return ("ended", "Nobody finished the login within 10 minutes. Nothing was changed.")
+        }
+        let got = try child.read_stdout_within(mut said, TICK_NS)
+        if got is .Err(e) {
+            if e.kind is std.sys.IoKind.TimedOut { continue }
+            break
+        }
+        if got is .Ok(n) && n == 0 { break }
+        if said.len() > MAX_SAID {
+            child.abort()
+            return ("failed", "Claude Code said more than a login ever does. Try it in a terminal: vitals login ${job.id}")
+        }
+        if link.is_empty() && link_in(said.to_str() ?? "") is .Some(l) {
+            link = l
+            if Logins.stands(job.number, "waiting", link, "Finish the login in the browser. Choose the account that ${job.id} is to be.") { tell_login(job.id, "waiting") }
+        }
+    }
+    let exit = child.wait() ?? std.sys.Exit.Unknown
+    let reason = reason_in(said.to_str() ?? "", code)
+    // Whoever was logged in there before still is after a refusal, so the folder alone does not tell.
+    if !(exit is .Code { code: 0 }) || !reason.is_empty() { return ("failed", if reason.is_empty() { "Claude Code ended without a login. Nothing was changed." } else { reason }) }
+    finish_login(job, vars)
+}
+
+/// Whether it really works is only what Claude Code says about the folder afterwards.
+priv fn finish_login(job: LoginJob, vars: Vec<(str, str)>) -> (str, str) needs { vitals.core.Hub, std.sys.Fs, std.sys.Process } {
+    let home = vitals.core.Hub.home()
+    let now = vitals.accounts.login_of(job.dir, vars)
+    if !now.works { return ("failed", "${job.id} is not logged in. Nothing was changed.") }
+    let all = vitals.accounts.load(home) ?? return ("failed", "The account list (accounts.json) is damaged. Fix or delete it.")
+    let old = all.find({ a => a.id == job.id })
+    if job.is_new && old is .Some(_) { return ("failed", "There is another account called ${job.id} by now. Choose another name.") }
+    if job.is_new && vitals.accounts.same_login(all, now, vars) is .Some(a) {
+        return ("failed", "This is the same login as ${a.id} (${now.email}), and both would share one limit. Log out of claude.ai in the browser, then try again and choose another account.")
+    }
+    let account = if old is .Some(a) { a.again() } else { vitals.accounts.NewAccount { id: job.id.clone(), kind: "claude", config_dir: job.dir.clone() } }
+    vitals.accounts.put(home, account) catch { _ => return ("failed", "The login works, but the account could not be saved. Is the disk full?") }
+    ("works", if job.is_new { "${job.id} is added, after the other accounts." } else { "${job.id} works again." })
+}
+
+/// The first whole link to a login page of Claude. Anything else that is printed is no link to offer.
+fn link_in(said: str) -> Option<str> {
+    let parts = said.split("https://")
+    for i in 1..parts.len() {
+        let end: u64 = 0
+        while end < parts[i].len() && parts[i].byte(end) > ' ' && parts[i].byte(end) != '"' && parts[i].byte(end) < 127 { end += 1 }
+        // The rest may still be on its way.
+        if end == parts[i].len() { continue }
+        let rest = parts[i][0..end].clone()
+        let host = rest.split("/")[0].clone()
+        for ours in ["claude.ai", "claude.com", "anthropic.com"] { if host == ours || host.ends_with(".$ours") { return .Some("https://$rest") } }
+    }
+    .None
+}
+
+/// Why Claude Code refused, in its own words, or nothing. `code` never comes back in it, and no link.
+fn reason_in(said: str, code: str) -> str {
+    let last = ""
+    for l in said.replace(ASKS, "\n").lines() { if l.trim().starts_with("Couldn't log in") || l.trim().starts_with("Login failed") { last = l.trim() } }
+    if last.is_empty() { return "" }
+    if last.contains("://") || (!code.is_empty() && last.contains(code)) { return "Claude Code refused the login. Start it again." }
+    vitals.engines.clip(vitals.core.headline(last), 300)
+}

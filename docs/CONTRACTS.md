@@ -199,6 +199,25 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 - **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
 - One notification says that work stands still, as soon as nobody works any more, and one that it goes on, however many agents wait.
 
+### Logging in from the app
+
+`POST /api/accounts/{id}/login` logs a Claude Code account in again, or adds a new one under that name. `POST /api/accounts/login` takes the
+next free name. Vitals runs Claude Code's own login in the folder of that account and passes on the link it prints. One runs at a time, and a new
+one takes the place of the old. The answer is a `LoginView`, `{id,is_new,state,link,text,until}`, and `GET` of the same address shows it later:
+
+| `state` | Meaning |
+|---|---|
+| `starting` | no link yet |
+| `waiting` | `link` is there. Claude Code has opened the browser itself, which mostly finishes the login alone. When the browser shows a code, `POST /api/accounts/{id}/login/code` with `{code}`. Claude Code does not say which of the two will happen |
+| `checking` | the code is being checked |
+| `works` | the account is added or works again, and agents that waited go on |
+| `failed` | `text` says why, also when it is the same login as another account. Nothing was changed |
+| `ended` | given up with `DELETE`, or after 10 minutes |
+
+The stream says `event: login` with `{id,state}`. The link and the code are only in these answers and in the memory of the daemon, never in
+events, histories, logs or files. No tool of an agent leads here. But an agent with a shell runs as the same user and can read the key
+of the API, so a finished login is always announced to the person, whoever did it.
+
 ## Widgets and usage
 
 `GET /api/widgets` answers at once with what is known. A field that nobody knows is left out, never 0. Ask at most every 5 s, and only

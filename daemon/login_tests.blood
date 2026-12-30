@@ -1,0 +1,44 @@
+namespace vitals.daemon
+
+const LINK: str = "https://claude.ai/oauth/authorize?code=true&state=abc"
+
+/// What Claude Code 2.1.358 prints.
+priv fn printed(link: str) -> str { "Opening browser to sign in…\nIf the browser didn't open, visit:\n\u{1b}]8;;$link\u{07}$link\u{1b}]8;;\u{07}\nPaste code here if prompted > " }
+
+test "the link is found once it is whole, and only one to Claude is offered" {
+    assert link_in(printed(LINK)) == .Some(LINK)
+    assert link_in("visit:\nhttps://claude.ai/oauth/auth") is .None && link_in("") is .None
+    for bad in ["https://evil.example/claude.ai", "https://claude.ai.evil.example/x", "https://notclaude.ai/x", "https://claude.ai@evil.example/x", "http://claude.ai/x"] { assert link_in(printed(bad)) is .None }
+    assert link_in(printed("https://platform.claude.com/x?a=1")) == .Some("https://platform.claude.com/x?a=1")
+    assert link_in("See https://example.com/help \n${printed(LINK)}") == .Some(LINK)
+}
+
+test "a refusal is told in the words of Claude Code, but never with the code or a link" {
+    let refused = "${printed(LINK)}Couldn't log in: That code wasn't accepted. Sign in again to get a new code.\n"
+    assert reason_in(refused, "secret-code") == "Couldn't log in: That code wasn't accepted. Sign in again to get a new code."
+    assert reason_in(printed(LINK), "x").is_empty()
+    assert !reason_in("${printed(LINK)}Couldn't log in: secret-code is wrong\n", "secret-code").contains("secret-code")
+    assert !reason_in("${printed(LINK)}Couldn't log in, visit $LINK\n", "").contains("https")
+}
+
+test "one login at a time, and the person's words reach only the one they are meant for" {
+    provide { Logins.Live } {
+        assert Logins.start("work", "/x", true, 9).state == "starting"
+        assert Logins.take() is .Some(first) && first.id == "work"
+        assert !Logins.give_code("work", "c")
+        assert Logins.stands(1, "waiting", LINK, "Go on")
+        assert Logins.view("work") is .Some(v) && v.link == LINK && Logins.view("main") is .None
+        assert !Logins.give_code("main", "c") && Logins.give_code("work", "c")
+        assert Logins.word(1) is .Code(c) && c == "c" && Logins.word(1) is .Nothing
+        // Another one takes its place.
+        let _ = Logins.start("main", "", false, 9)
+        assert Logins.word(1) is .GiveUp && !Logins.stands(1, "works", "", "x") && Logins.word(2) is .Nothing
+        assert Logins.view("work") is .None && Logins.view("main") is .Some(v) && v.link.is_empty()
+        Logins.give_up("work")
+        assert Logins.word(2) is .Nothing
+        Logins.give_up("main")
+        assert Logins.word(2) is .GiveUp
+        Logins.close()
+        assert Logins.word(2) is .GiveUp
+    }
+}

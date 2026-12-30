@@ -35,10 +35,12 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
     defer signals.close() ?? ()
     let slots = vitals.config.load(home).slots
     let user = vitals.core.user_dir()
+    // Read here, because threads cannot.
+    let vars = std.sys.Env.vars()
     let planned = vitals.automations.load(home, vitals.core.now_ms()) catch {
         _ => fail CannotStart { message: "The list of automations ($home/automations.json) cannot be read. Fix or delete it" }
     }
-    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, Monitor.Live, Schedule.Live(home, planned), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
+    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, Monitor.Live, Logins.Live, Schedule.Live(home, planned), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
         let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port }) catch {
             _ => fail CannotStart { message: "Port $port is taken. Choose another with --port" }
         }
@@ -58,6 +60,7 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
             let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(at) } }
             let notices = fork { notice_loop(home, at) }
             let machine = fork { machine_loop() }
+            let logins = fork { login_loop(vars) }
             let planner = fork { schedule_loop(user) }
             provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, slots, user) } {
                 try { server.run_on_signals(signals)? } catch {
@@ -71,6 +74,8 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
             for a in vitals.core.Hub.all() { if a.is_busy() || Queue.is_busy(a.id) { vitals.core.Hub.ask_stop(a.id) } }
             workers.join_ok()
             commands.join_ok()
+            Logins.close()
+            logins.join_ok()
             Monitor.close()
             machine.join_ok()
             Notices.end()
