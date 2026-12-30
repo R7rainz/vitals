@@ -13,6 +13,9 @@ const GET_CLAUDE: str = "curl -fsSL https://claude.ai/install.sh | bash"
 const EXPLAIN: str = "Read this project and tell me in ten lines what it does, how to start it, how to test it, and what I should know before I change anything. Change nothing."
 const FIND: str = "Look through this project and tell me the three problems most worth fixing, the worst first, each with its file, line and proof. Change nothing. Then ask me which one to fix."
 
+/// One heartbeat, drawn in dots. The line goes on flat to the edge of the window.
+const BEAT: [str; 3] = ["⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⢣", "⠀⠀⣀⣀⠀⠀⠀⠀⢠⠇⠈⣇⠀⠀⠀⠀⠀⣀⡠⠤⣀⡀", "⠉⠉⠁⠀⠉⠉⠉⠙⠋⠀⠀⠸⡤⠏⠉⠉⠉⠁⠀⠀⠀⠉"]
+
 enum Does { Say(str), LogIn, Key, Install, Again }
 
 struct First { text: str, about: str, does: Does }
@@ -26,7 +29,7 @@ fn App.firsts(a: App) -> Vec<First> {
         "login" => [First { text: "Log in to Claude Code", about: "opens your browser", does: .LogIn }, key]
         "missing" => [First { text: "Get Claude Code", about: "copies the line that installs it, for another terminal", does: .Install }, First { text: "Look again", about: "once it is installed", does: .Again }, key]
         _ => {
-            let yours = First { text: "Make Vitals yours", about: "an agent looks at how you work and offers three changes", does: .Say("/setup") }
+            let yours = First { text: "Make Vitals yours", about: "an agent sees how you work, offers three changes", does: .Say("/setup") }
             // There the first two would read everything the person has.
             if a.here == a.user_home { return [yours] }
             [
@@ -90,7 +93,7 @@ fn App.welcome_lines(a: App) -> Vec<Line> {
     let home = a.here == a.user_home
     let out: Vec<Line> = [
         Line { pieces: [Piece { text: "Welcome to Vitals", ink: .Strong }] }
-        Line { pieces: [Piece { text: if home { "You are in your home folder. Better go to a project first, and start vitals there" } else { "You talk to agents here. They work in ${short_dir(a.here, a.user_home)}" }, ink: .Soft }] }
+        Line { pieces: [Piece { text: if home { "This is your home folder. Better start vitals in a project" } else { "You talk to agents here. They work in ${short_dir(a.here, a.user_home)}" }, ink: .Soft }] }
         Line {}
     ]
     out.push(Line { pieces: match a.welcome.state {
@@ -103,16 +106,33 @@ fn App.welcome_lines(a: App) -> Vec<Line> {
     out
 }
 
+/// A flat line until an agent can work, then a heartbeat.
+fn App.pulse(a: App, width: u64) -> Vec<Line> {
+    let room = std.u64.saturating_sub(width, a.before() + a.margin())
+    let edge = Piece { text: std.text.repeat(" ", a.before()) }
+    let beats = a.welcome.state == "ready"
+    let out: Vec<Line> = []
+    for i in 0..3 {
+        let drawn = if beats { BEAT[i].clone() } else { "" }
+        let rest = if i == 2 { std.text.repeat("⠉", std.u64.saturating_sub(room, drawn.char_count())) } else { "" }
+        out.push(Line { pieces: [edge.clone(), Piece { text: drawn, ink: .Live }, Piece { text: rest, ink: if beats { .Live } else { .Faint } }] })
+    }
+    out.push(Line {})
+    out
+}
+
 fn App.draw_welcome(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let rows = a.talk_rows()
     let (head, firsts) = (a.welcome_lines(), a.firsts())
     let edge = std.text.repeat(" ", a.before())
     let foot = "Or type what you want done. / shows every command"
     let all = head.len() + firsts.len() + 2
+    let pulse = if rows > all + 6 { a.pulse(width) } else { [] }
     v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
         // Without room the choices are what counts.
         let skip = std.num.min<u64>(std.u64.saturating_sub(all, rows), head.len())
-        for _ in 0..std.u64.saturating_sub(rows, all) / 2 { a.line(mut v, t, width, false, []) }
+        for _ in 0..std.u64.saturating_sub(rows, all + pulse.len()) / 2 { a.line(mut v, t, width, false, []) }
+        for l in pulse { a.line(mut v, t, width, false, l.pieces) }
         for l in head[skip..] {
             let parts: Vec<Piece> = [Piece { text: edge.clone() }]
             for p in l.pieces { parts.push(p.clone()) }
