@@ -22,6 +22,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Review by a fresh agent | works | `tests/daemon_test.py`, `tests/real_claude.py review` |
 | Web reading, browser | works. Small models may still skip a row when they filter by eye | unit tests, `tests/real_claude.py skill`: right in 3 of 4 runs with rows, the 4th skipped one of 8 |
 | Prompt check, suggestions, Lua settings | works | unit tests, `tests/daemon_test.py` |
+| Keeping the Mac awake while an agent works | works with the lid open. A closed lid still puts it to sleep | `tests/daemon_test.py` |
 | Mac notifications | sent. Nobody has yet confirmed seeing the banner | unit tests |
 
 ## Next, in this order

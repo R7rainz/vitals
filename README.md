@@ -15,6 +15,7 @@ Talk to an agent in your terminal, let it lead a team of others, and keep many c
 | Work is lost when the computer dies | Every step is on disk when it happens. A cut-off agent goes on from where it was |
 | An account hits its limit mid-task | Accounts have an order, and work moves to the next healthy one |
 | Hidden startup tokens | Agents start lean, and tokens are counted for each one |
+| The laptop falls asleep in the middle of the work | A Mac stays awake while an agent works, and only then. `vitals.awake = false` turns it off |
 | "Done" is only the agent's word | Vitals runs your project's own check and sends failed work back, up to 3 times |
 | A bad attempt is hard to clean up | Any turn can be undone, without touching your branch or staged files (Git projects) |
 
