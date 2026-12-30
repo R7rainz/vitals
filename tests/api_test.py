@@ -336,6 +336,7 @@ class Api(unittest.TestCase):
         lines = lambda: open(began).read().splitlines() if os.path.exists(began) else []
         one = self.start()
         self.until(lambda: len(lines()) == 1)
+        time.sleep(2)  # the first turn starts without a look at the computer, which follows at once
         two = self.start()
         agent = lambda id: next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)
         self.until(lambda: agent(two)["held"])

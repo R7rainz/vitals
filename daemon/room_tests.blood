@@ -51,7 +51,13 @@ test "a waiting command is asked for again only after news, and one look is enou
         defer handle.release()
         provide { Room.Live(handle) } {
             assert Room.look_is_due(10_000) && !Room.look_is_due(10_000 + LOOK_MS - 1) && Room.look_is_due(10_000 + LOOK_MS)
-            Room.seen(Strain { cores: 4, load: 9.0 })
+            // After a rest nobody slips past while the first look is taken.
+            for x in ["x", "y"] { assert Room.turn_may_start(x, false, 90_000) }
+            assert !Room.is_known(90_000) && !Room.turn_may_start("z", false, 90_000)
+            Room.seen(Strain { cores: 4 }, 90_000)
+            assert Room.is_known(90_001) && Room.turn_may_start("z", false, 90_001)
+            for x in ["x", "y", "z"] { Room.turn_ended(x) }
+            Room.seen(Strain { cores: 4, load: 9.0 }, 90_002)
             assert Room.command_may_start("a", "1", 7, 0) && !Room.command_may_start("b", "1", 8, 0)
             assert !Room.has_news(8) && Room.command_on(8) == .Some(("b", "1")) && Room.has_command("a") && !Room.has_command("b")
             Room.command_ended("a", "1")

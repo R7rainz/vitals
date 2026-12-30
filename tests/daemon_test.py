@@ -1629,6 +1629,7 @@ exit 1
         computer.pretend(self.home, computer.BUSY)
         a, b = self.new("slow " * 40), self.new("slow " * 40)
         self.assertTrue(self.until(lambda: self.agent(a)["state"] == self.agent(b)["state"] == "working"))
+        time.sleep(2)  # the first turns start without a look at the computer, which follows at once
 
         def ask(id, call, key=self.key):
             line = http.client.HTTPConnection("127.0.0.1", PORT, timeout=8)
