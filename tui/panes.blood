@@ -196,19 +196,21 @@ fn App.draw_accounts(a: App, mut v: tui.View<Msg>, t: tui.Theme, list: Vec<vital
     let width = a.width
     v.col(width: .Fill, height: .Fill) { mut v =>
         let title = std.num.clamp<u64>(width / 4, 12, 30)
+        let kind: u64 = 18
+        for x in list { kind = std.num.max<u64>(kind, std.num.min<u64>(kind_of(x).str_width(), width / 3)) }
         for i in 0..list.len() {
             let x = list[i]
             let here = i == a.account_at
             let health = health_of(x, a.tokens_on(x.id), a.now)
             let ink: Ink = match x.state { "ready" => .Live, "off" => .Soft, _ => .Bad }
             let sign = match x.state { "ready" => a.look.working.clone(), "off" => a.look.queued.clone(), _ => a.look.failed.clone() }
-            let room = std.u64.saturating_sub(width, title + 27)
+            let room = std.u64.saturating_sub(width, title + kind + 9)
             a.line(mut v, t, width, here, [
                 Piece { text: if here { a.look.cursor.clone() } else { " " }, ink: .Mark }
                 Piece { text: "${pad_left("${i + 1}", 2)} ", ink: .Soft }
                 Piece { text: "$sign ", ink }
                 Piece { text: pad(title_of(x), title), ink: .Strong }
-                Piece { text: " ${pad(kind_of(x), 18)} ", ink: .Soft }
+                Piece { text: " ${pad(kind_of(x), kind)} ", ink: .Soft }
                 Piece { text: ui.tokens.fit(health, room, .Right), ink: if x.state is "ready" | "off" { .Text } else { .Bad } }
             ])
             v.on_click(Msg.Click { on: .Account { at: i } })

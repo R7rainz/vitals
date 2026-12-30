@@ -1,0 +1,54 @@
+namespace vitals.accounts
+
+/// `email` is logged in to the folder `dir`, or nobody when it is empty.
+priv fn log_in(dir: str, email: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$dir/.claude.json", std.bytes.of_str(if email.is_empty() { "{}" } else { "{\"oauthAccount\":{\"emailAddress\":\"$email\",\"organizationUuid\":\"o1\"}}" }))?
+}
+
+priv fn used_up() -> vitals.core.Event { vitals.core.Event { kind: "account", account: "claude", detail: r#"{"reason":"limit","until":9000}"# } }
+
+test "a limit belongs to the login that a turn began with, and to nobody who logs in after it" {
+    provide { std.sys.Host } {
+        for (began_as, now_is, next, learned, stays) in [
+            ("one@example.com", "one@example.com", "one@example.com", true, true)
+            ("one@example.com", "two@example.com", "two@example.com", false, false)
+            ("one@example.com", "one@example.com", "two@example.com", true, false)
+            // In doubt it is noted, so that a failed login shows. It goes as soon as somebody is known to be there.
+            ("one@example.com", "", "one@example.com", true, true), ("one@example.com", "", "two@example.com", true, false)
+            ("", "", "", true, true), ("", "", "one@example.com", true, false), ("", "one@example.com", "one@example.com", false, false)
+        ] {
+            let tmp = std.test.TempDir.with_prefix("vitals")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let home = tmp.path().clone()
+            let vars: Vec<(str, str)> = [("HOME", home.clone())]
+            std.sys.Fs.write("$home/key", std.bytes.of_str("secret"))?
+            log_in(home, began_as)?
+            let (began, _) = settle(home, vars)
+            log_in(home, now_is)?
+            note_since(home, used_up(), 100, began)?
+            assert (list(home, 100)?[0].state == "limit") == learned
+            log_in(home, next)?
+            // Again and again, as each turn and each start of Vitals does it.
+            assert [settle(home, vars).1 for _ in 0..3] == [learned && !stays, false, false]
+            assert (list(home, 100)?[0].state == "limit") == stays
+            let file = std.sys.Fs.read_text("$home/health.json") ?? ""
+            assert !file.contains("example.com") && file.contains("holder") == (stays && !began_as.is_empty())
+        }
+    }
+}
+
+test "an account in another folder by now learns nothing from the turn before, and a key has no login to compare" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        std.sys.Fs.write("$home/key", std.bytes.of_str("secret"))?
+        log_in(home, "one@example.com")?
+        let (began, _) = settle(home, [("HOME", home.clone())])
+        note_since(home, vitals.core.Event { account: "shop", ..used_up() }, 100, began)?
+        assert load_health(home).len() == 1
+        put(home, NewAccount { id: "claude", kind: "claude", config_dir: "$home/other" })?
+        note_since(home, used_up(), 100, began)?
+        assert list(home, 100)?[0].state == "ready"
+    }
+}

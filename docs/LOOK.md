@@ -105,6 +105,7 @@ the dots for it the heartbeat is drawn with lines.
     Readme check                   10m
 
 
+    you@example.com
     5h limit  64%
 ```
 
@@ -114,7 +115,7 @@ the dots for it the heartbeat is drawn with lines.
   soft. Helpers stand two columns in under their lead.
 - Left and Right fold a team. A folded lead says how many it hides, and "asks you" when one of those does.
 - **Order:** `tui/tree.blood`. While the keys are in the list everybody keeps the place, so no row moves away under them.
-- Two numbers stand at its foot, in line with the last row of the app.
+- The login of the open chat and its limits stand at its foot, in line with the last row of the app.
 
 ## Your agents
 
@@ -180,19 +181,20 @@ The numbers are widgets. The person chooses which: with `/widgets` (Enter switch
 `vitals.lua`, where the order is theirs too:
 
 ```lua
-vitals.widgets = "limits tokens"
+vitals.widgets = "account limits tokens"
 ```
 
 | Name | Shows |
 |---|---|
 | `asks`, `working`, `failed`, `cut_off`, `queued`, `agents` | how many agents are in which state, and how many there are |
-| `limits` | how much of each limit is used, of the account this chat works with: `5h limit  64%`, and from 80% on until when |
+| `account` | whose login this chat works with: the mail address, at most 32 cells, or the name of an API key. In a new chat, the one its first turn would take |
+| `limits` | how much of each limit of that account is used: `5h limit  64%`, and from 80% on until when |
 | `spend` | today's cost over all agents. With a subscription nothing is charged for it, so it is `today, worth`, and `today` with an API key |
 | `tokens` | what this chat has used |
 | `computer`, `vitals`, `load` | the processor of the whole computer, the memory of Vitals itself, and that of the agents with all they started |
 
-- They stand at the foot of the list, one row each, two at most until the person picks some. With the list closed they stand in the last row, and
-  where that is too narrow the last one stays the longest. Who asks is always at the top instead.
+- They stand at the foot of the list, one row each, three at most until the person picks some. With the list closed they stand in the last row, and
+  where that is too narrow the last one stays the longest. An address loses its end first, and never what stands before the `@`. Who asks is always at the top instead.
 - A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown. `/usage` has all the numbers.
 - A number is red from 90% on, limits from 80%.
 - What a widget needs is asked for only while it is on, at most every 15 s, and only when something is drawn anyway. There is no timer.

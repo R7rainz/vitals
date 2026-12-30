@@ -8,7 +8,10 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - When an agent leads helpers, they stand under the name of the chat: who they are, how far they are and what they do now. `/settings team beside` puts them back at the side.
 - `Ctrl+L` opens and closes the list of your agents, also while you type.
 - Five themes, `mint`, `blue`, `orange`, `rose` and `light`: `/settings theme.name` shows each on the whole app while you choose. Your own colours still win.
-- The numbers moved from the top to the foot of the list, and show only your limit until you choose more with `/widgets`.
+- The numbers moved from the top to the foot of the list, and show only your login and its limits until you choose more with `/widgets`.
+- The foot of the list shows the mail address of the login the open chat works with, over its limits. With the list closed it stands at the bottom right. `/account` and `/usage` show it for each login. It is saved nowhere, and `/widgets account` hides it. If you chose your own numbers with `/widgets` before, switch `account` on there.
+- Log in to another Claude account when yours is used up, and your chats go on with it, also when you did that in a terminal or while Vitals was closed. Before, the new login could be taken for used up as well, and everything waited for days.
+- When work moves on to another account, the chat says that it is a login: "Goes on with the login work, because the login main is used up until 15:40".
 
 ## 0.1.0 (2026-12-30)
 

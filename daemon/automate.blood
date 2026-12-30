@@ -12,10 +12,12 @@ const MAX_REMINDERS: u64 = 5
 const CONDITION_SECONDS: u64 = 60
 const TRY_AGAIN_MS: u64 = 60_000
 
-/// `user` is the person's own folder.
-pub fn schedule_loop(user: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+/// `user` is the person's own folder, `vars` our own environment.
+pub fn schedule_loop(user: str, vars: Vec<(str, str)>) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     // After a restart the person knows already.
     let standing = Standing { told: vitals.core.Hub.all().any({ a => a.paused }) }
+    // Somebody else may have logged in while Vitals was closed.
+    let _ = vitals.accounts.settle(vitals.core.Hub.home(), vars)
     look_at_paused(user, mut standing)
     while Schedule.sleep() {
         look_at_paused(user, mut standing)
@@ -146,7 +148,7 @@ priv fn run_condition(id: str, port: u64)
     if !blocked.is_empty() { return update(id, .Skipped(blocked)) }
     let ended = run_part(vitals.engines.Turn {
         agent: "$AUTOMATION$id", dir, prompt: "", check: a.only_if.clone(), check_seconds: CONDITION_SECONDS, home: vitals.core.Hub.home(), port,
-    })
+    }, [])
     let now = vitals.core.now_ms()
     // Closing is not an answer. It is asked again at the next start.
     if Queue.is_closed() { return update(id, .Later { until: now, note: "Vitals closed before it started" }) }
