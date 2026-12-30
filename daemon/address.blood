@@ -1,0 +1,218 @@
+/// Whose login each Claude account is: the mail address, as `claude auth status` tells it. It is personal, so it is kept in memory and
+/// given only to the app: never to an event, a file, a log or an agent. Claude Code is asked on a thread of its own, so nobody waits
+/// for it, and only when somebody looks or something may have changed. It is a whole program, so never once for each agent.
+namespace vitals.daemon
+
+/// Shortest time between two questions about one login because of turns, which many agents may take with it.
+const TURNS_MS: u64 = 60_000
+/// The same while the person looks at the list of accounts.
+const LIST_MS: u64 = 5_000
+/// How long an answer may take. It is there in 0.1 s, but not on a computer that has no room.
+const ANSWER_MS: u64 = 20_000
+
+/// Why an address may be needed, or may be another one by now.
+pub enum Cause {
+    /// An app shows the numbers. It asks for them again and again, so without a sign of a change nobody asks Claude Code.
+    Shown
+    /// The person looks at the list of accounts.
+    Listed
+    /// This account was added, changed or logged in again.
+    Changed(str)
+    /// A turn begins or ends with this account.
+    Turn(str)
+}
+
+pub struct Known { pub id: str, pub dir: str, pub login: vitals.accounts.Login }
+
+pub shareable service Addresses {
+    /// Never waits. What it brings comes later, on the stream as `accounts`.
+    fn look(why: Cause);
+    fn known() -> Vec<Known>;
+    /// The other side: the next cause, or `Timeout` after `ms`. 0 is no end.
+    fn next(ms: u64) -> Result<Cause, std.sync.RecvTimeoutError>;
+    fn found(all: Vec<Known>);
+    fn is_closed() -> bool;
+    fn close();
+}
+
+pub layer Addresses.Live: Addresses {
+    let state: std.sync.Shared<std.sync.Mutex<Vec<Known>>> = no_addresses()
+    let line: std.sync.Channel<Cause> = new_address_line()
+    defer release_address_line(move line)
+
+    fn look(why: Cause) { let _ = line.try_send(why.clone()) }
+    fn known() -> Vec<Known> { std.sync.Shared.with_mutex(state, { s => s.clone() }) }
+    fn next(ms: u64) -> Result<Cause, std.sync.RecvTimeoutError> {
+        if ms > 0 { return line.recv_timeout(ms * 1_000_000) }
+        match try line.recv() {
+            .Ok(why) => .Ok(why)
+            .Err(_) => .Err(.Closed)
+        }
+    }
+    fn found(all: Vec<Known>) { std.sync.Shared.with_mutex(state, { mut s => s = all.clone() }) }
+    fn is_closed() -> bool { std.sync.Channel.is_closed(line) }
+    fn close() { std.sync.Channel.close(line) }
+}
+
+priv fn no_addresses() -> std.sync.Shared<std.sync.Mutex<Vec<Known>>> { std.sync.Shared.new_mutex([]) }
+priv fn new_address_line() -> std.sync.Channel<Cause> { std.sync.Channel.new(0) }
+priv fn release_address_line(move line: std.sync.Channel<Cause>) { std.sync.Channel.release(move line) }
+
+/// What the thread remembers of one login.
+struct Watched {
+    id: str
+    dir: str
+    /// When Claude Code was asked last, and whether a turn wants it asked again once `TURNS_MS` are over.
+    at: u64
+    owed: bool = false
+    /// The file that hints at a change, as it was then. See `vitals.accounts.profile_mark`.
+    saved: i64 = 0
+    mark: str = ""
+    login: vitals.accounts.Login = vitals.accounts.Login { works: false }
+    /// The last clear answer, to tell somebody else from no answer.
+    last: vitals.accounts.Login = vitals.accounts.Login { works: false }
+}
+
+/// Whether Claude Code is to be asked about `x` now, without a hint that somebody else logged in. `why` is empty when only the time has passed.
+fn is_due(mut x: Watched, why: Option<Cause>, now: u64) -> bool {
+    let rested = vitals.core.has_passed(x.at, now, TURNS_MS)
+    match why {
+        .None => x.owed && rested
+        .Some(.Shown) => false
+        .Some(.Listed) => vitals.core.has_passed(x.at, now, LIST_MS)
+        .Some(.Changed(id)) => id == x.id
+        .Some(.Turn(id)) => {
+            if id == x.id && !rested { x.owed = true }
+            id == x.id && rested
+        }
+    }
+}
+
+/// How long until the first question that a turn wants is due. 0 when none is wanted.
+fn rest_of(seen: Vec<Watched>, now: u64) -> u64 {
+    let wait: u64 = 0
+    for x in seen { if x.owed { wait = sooner(wait, if vitals.core.has_passed(x.at, now, TURNS_MS) { 1 } else { x.at + TURNS_MS - now }) } }
+    wait
+}
+
+/// `vars` is the environment of the daemon.
+pub fn address_loop(vars: Vec<(str, str)>) needs { Addresses, Schedule, http.SseHub, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let seen: Vec<Watched> = []
+    loop {
+        let why: Option<Cause> = match Addresses.next(rest_of(seen, vitals.core.now_ms())) {
+            .Ok(c) => .Some(c.clone())
+            .Err(.Timeout) => .None
+            .Err(.Closed) => return
+        }
+        renew(mut seen, why, vars)
+    }
+}
+
+/// Asks about every login for which it is time, one after the other, and tells the open apps when one is another now.
+fn renew(mut seen: Vec<Watched>, why: Option<Cause>, vars: Vec<(str, str)>) needs { Addresses, Schedule, http.SseHub, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let home = vitals.core.Hub.home()
+    let all = (vitals.accounts.load(home) ?? []).filter { a => a.kind == "claude" }
+    let before = seen.len()
+    seen.retain({ x => all.any({ a => a.id == x.id && a.config_dir == x.dir }) })
+    if seen.len() < before { tell_known(seen) }
+    // All of them before the first question, which can take its time: a wrong address is worse than none.
+    let moved = clear_moved(mut seen, vars)
+    if !moved.is_empty() || all.any({ a => !seen.any({ x => x.id == a.id }) }) {
+        // Work that waited for the one before may go on with this one.
+        if vitals.accounts.settle(home, vars).1 { Schedule.look() }
+    }
+    if !moved.is_empty() {
+        tell_known(seen)
+        let _ = http.SseHub.publish("all", http.SseFrame { event: "accounts", data: "changed" })
+    }
+    for a in all {
+        if Addresses.is_closed() { return }
+        let path = vitals.accounts.profile_path(a.config_dir, vars)
+        let at = seen.find_index({ x => x.id == a.id })
+        if at is .Some(i) {
+            if !moved.contains(a.id) && !is_due(mut seen[i], why, vitals.core.now_ms()) { continue }
+        } else {
+            // Nobody looks at it yet. A turn in a script needs no address.
+            if why is .Some(.Turn(_)) { continue }
+            seen.push(Watched { id: a.id.clone(), dir: a.config_dir.clone(), at: 0 })
+        }
+        let i = at ?? seen.len() - 1
+        let old = seen[i].clone()
+        // Before the question, so whoever logs in meanwhile is seen the next time.
+        let next = Watched { at: vitals.core.now_ms(), owed: false, saved: saved_at(path), mark: vitals.accounts.profile_mark(path), login: ask_login(a.config_dir, vars), ..old.clone() }
+        if next.login.works || next.login.nobody { next.last = next.login.clone() }
+        seen[i] = next.clone()
+        if next.login == old.login { continue }
+        tell_known(seen)
+        if is_other(old.last, next.login) {
+            vitals.accounts.forget_health(home, a.id) ?? ()
+            Schedule.look()
+        }
+        let _ = http.SseHub.publish("all", http.SseFrame { event: "accounts", data: "changed" })
+    }
+}
+
+priv fn saved_at(path: str) -> i64 needs { std.sys.Fs } { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.modified.ns } else { 0 } }
+
+/// Takes away each address where another one is logged in by what the file says. Returns those accounts.
+priv fn clear_moved(mut seen: Vec<Watched>, vars: Vec<(str, str)>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for i in 0..seen.len() {
+        let path = vitals.accounts.profile_path(seen[i].dir, vars)
+        let saved = saved_at(path)
+        // Claude Code writes this file all the time, mostly about other things.
+        if saved != seen[i].saved && vitals.accounts.profile_mark(path) != seen[i].mark {
+            seen[i].login = vitals.accounts.Login { works: false }
+            out.push(seen[i].id.clone())
+        }
+        seen[i].saved = saved
+    }
+    out
+}
+
+priv fn tell_known(seen: Vec<Watched>) needs { Addresses } { Addresses.found([Known { id: x.id.clone(), dir: x.dir.clone(), login: x.login.clone() } for x in seen]) }
+
+/// `login_of` for this thread: Vitals can close in the middle of it, and an endless answer ends.
+priv fn ask_login(dir: str, vars: Vec<(str, str)>) -> vitals.accounts.Login needs { Addresses, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let nothing = vitals.accounts.Login { works: false }
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = std.sys.StdinMode.Null
+    options.stderr = std.sys.Stream.Null
+    let child = std.sys.spawn_io(vitals.accounts.claude_command(["auth", "status"], dir, vars), options) catch { _ => return nothing }
+    let (said, began) = (std.bytes.Bytes.new(), vitals.core.now_ms())
+    loop {
+        if Addresses.is_closed() || vitals.core.has_passed(began, vitals.core.now_ms(), ANSWER_MS) || said.len() > MAX_SAID {
+            child.abort()
+            return nothing
+        }
+        match try child.read_stdout_within(mut said, TICK_NS) {
+            .Ok(n) => if n == 0 { break }
+            .Err(e) => if !(e.kind is std.sys.IoKind.TimedOut) { break }
+        }
+    }
+    // It has said all. How it ends does not matter: with 1 when nobody is logged in.
+    child.abort()
+    vitals.accounts.read_login(said.to_str() ?? "")
+}
+
+/// Whether somebody logged in outside Vitals, so that the limits are those of another login.
+fn is_other(old: vitals.accounts.Login, new: vitals.accounts.Login) -> bool { new.works && (old.nobody || old.works && (old.email != new.email || old.org != new.org)) }
+
+/// What the app calls the login of account `id`: its address, and the organisation too where another login has the same address.
+fn who_is(id: str, all: Vec<Known>) -> str {
+    let .Some(k) = all.find({ x => x.id == id }) else { return "" }
+    let (email, team) = (vitals.core.headline(k.login.email), vitals.core.headline(k.login.org_name))
+    let twice = all.any({ x => x.id != id && x.login.email == k.login.email && x.login.org != k.login.org })
+    if email.is_empty() || team.is_empty() || !twice { email } else { "$email ($team)" }
+}
+
+/// The list as the app gets it. An account where nobody is logged in says so before a turn has failed on it.
+fn with_addresses(all: Vec<vitals.accounts.AccountView>) -> Vec<vitals.accounts.AccountView> needs { Addresses } {
+    // An account that was given another folder a moment ago is another login.
+    let known = Addresses.known().filter { k => all.any({ a => a.id == k.id && a.config_dir == k.dir }) }
+    [vitals.accounts.AccountView {
+        who: who_is(a.id, known)
+        state: if a.state == "ready" && known.any({ k => k.id == a.id && k.login.nobody }) { "login" } else { a.state.clone() }
+        ..a.clone()
+    } for a in all]
+}

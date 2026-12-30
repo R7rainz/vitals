@@ -3,7 +3,17 @@ namespace vitals.daemon
 
 /// How full one account is.
 @derive(std.Json)
-pub struct Limits { pub id: str, pub label: str, pub kind: str, pub state: str, pub resets: u64, pub windows: Vec<vitals.accounts.Window> }
+pub struct Limits {
+    pub id: str
+    pub label: str
+    pub kind: str
+    pub state: str
+    pub resets: u64
+    pub windows: Vec<vitals.accounts.Window>
+    /// As in `AccountView`.
+    @std.Json(omit_empty: true)
+    pub who: str = ""
+}
 
 @derive(std.Json)
 pub struct Widgets {
@@ -14,29 +24,34 @@ pub struct Widgets {
 }
 
 /// All that the widgets and the usage page show. Nothing here is worked out before somebody asks.
-pub fn widgets() -> Widgets needs { Monitor, vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
+pub fn widgets() -> Widgets needs { Addresses, Monitor, vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
     let (home, now) = (vitals.core.Hub.home(), vitals.core.now_ms())
     // A damaged list is told by the call for the accounts.
-    let all = vitals.accounts.list(home, now / 1000) ?? []
+    let all = with_addresses(vitals.accounts.list(home, now / 1000) ?? [])
+    Addresses.look(.Shown)
     Widgets {
-        limits: [Limits { id: a.id.clone(), label: a.label.clone(), kind: a.kind.clone(), state: a.state.clone(), resets: a.resets, windows: a.windows.clone() } for a in all]
+        limits: [Limits { id: a.id.clone(), label: a.label.clone(), kind: a.kind.clone(), state: a.state.clone(), resets: a.resets, windows: a.windows.clone(), who: a.who.clone() } for a in all]
         spend: vitals.insight.spend_of(home, [(a.id.clone(), if a.label.is_empty() { a.id.clone() } else { a.label.clone() }) for a in all], now)
         machine: Monitor.newest(now)
     }
 }
 
 /// Changes the account list when asked to, then answers with the list as it is now.
-pub fn accounts(route: u32, req: http.Request) -> http.Response needs { Schedule, vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
+pub fn accounts(route: u32, req: http.Request) -> http.Response needs { Addresses, Schedule, vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
     let home = vitals.core.Hub.home()
     try {
         match route {
-            R_ACCOUNT_PUT => vitals.accounts.put(home, req.json<vitals.accounts.NewAccount>()?)?
+            R_ACCOUNT_PUT => {
+                let ask = req.json<vitals.accounts.NewAccount>()?
+                vitals.accounts.put(home, ask)?
+                Addresses.look(.Changed(ask.id.clone()))
+            }
             R_ACCOUNT_ORDER => vitals.accounts.reorder(home, req.json<Vec<str>>()?)?
             R_ACCOUNT_DELETE => vitals.accounts.remove(home, req.param(0) ?? "")?
-            _ => {}
+            _ => Addresses.look(.Listed)
         }
         if route != R_ACCOUNTS { Schedule.look() }
-        http.Response.json(200, vitals.accounts.list(home, vitals.core.now_ms() / 1000)?)
+        http.Response.json(200, with_addresses(vitals.accounts.list(home, vitals.core.now_ms() / 1000)?))
     } catch {
         vitals.accounts.Refused { message } => problem(422, message)
         http.Answered { .. } => problem(422, "The request is not in the expected form")

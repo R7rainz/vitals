@@ -4,9 +4,10 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-### New
-
 - Go on with a chat from jcode or Claude Code. `vitals resume` and `/resume` show those chats beside your own, with branch, messages and size. Enter brings a copy here, with all of its history, and the original stays as it is. One from Claude Code goes on as the same conversation when its login is an account here.
+- The top of a chat shows the mail address of the login it works with, next to its limits. `/account` and `/usage` show it for each login. It is saved nowhere, and `/widgets account` hides it. If you chose your own numbers with `/widgets` before, switch `account` on there.
+- Log in to another Claude account when yours is used up, and your chats go on with it, also when you did that in a terminal or while Vitals was closed. Before, the new login could be taken for used up as well, and everything waited for days.
+- When work moves on to another account, the chat says that it is a login: "Goes on with the login work, because the login main is used up until 15:40".
 
 ## 0.1.0 (2026-12-30)
 

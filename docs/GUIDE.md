@@ -171,7 +171,7 @@ missing before you send it.
 
 | Place | What you see |
 |---|---|
-| The top | The name of the chat, a bar for each step of its work with the newest at the right, and numbers: who asks you, your limits, what today cost, the tokens of this chat, how busy the computer is. `/widgets` chooses which |
+| The top | The name of the chat, a bar for each step of its work with the newest at the right, and numbers: who asks you, whose login this chat uses and how much of its limits, what today cost, the tokens of this chat, how busy the computer is. `/widgets` chooses which |
 | The middle | What was said. Your messages stand on blue, with their time |
 | The line with `›` | Where you type |
 | The last row | The model, how hard it thinks, the folder and the branch, and the keys that matter now |
@@ -626,6 +626,17 @@ the page shows a code, paste it into the app. A chat that waits for a login says
 In the browser, choose the account you want to add. The same command with a name you already have logs that one in again. A login that turns
 out to be one you have already is not added, because both would share one limit: log out of claude.ai in the browser first, then try again.
 
+### See which login is used
+
+The top of a chat shows the mail address of the login it works with, next to its limits. A new chat shows the login it would use, and an API key
+its name. `/account` and `/usage` show the address of each login. When two logins have the same address, the name of the organisation stands behind it.
+
+When you log in to another account in a terminal, the app shows the new address within a minute, and at once when you open `/account`.
+When Claude Code does not tell who is logged in, no address is shown.
+
+Vitals keeps the address in memory only: it is in no chat and no file, and agents are not told. To hide it, for example before you share your
+screen, type `/widgets account` and press Enter. The same shows it again.
+
 ### Add an API key
 
 1. Type `/account` and press Enter. Choose `all`.
@@ -641,7 +652,7 @@ The key is kept in a file only your user can read, and is never shown again.
 vitals usage
 ```
 
-`/usage` shows the same in the app: how full each limit is and when it starts over, a chart of the tokens and the money of each of the last 7 days, which
+`/usage` shows the same in the app, and the address of each login: how full each limit is and when it starts over, a chart of the tokens and the money of each of the last 7 days, which
 accounts, models and chats used them, and how busy the computer is. A `~` before money means that nobody charges you for it. It is what your subscription would have cost with an API key.
 
 `/account` lists the accounts in the order in which they are used: `-` moves one up, `+` moves it down. When all of them are
@@ -893,7 +904,7 @@ fixed.
 |---|---|---|
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `hints` | The line of keys at the bottom | true |
-| `widgets` | The numbers at the top, in your order. `none` is none | asks working failed queued limits spend tokens computer |
+| `widgets` | The numbers at the top, in your order. `none` is none | asks working failed queued limits account spend tokens computer |
 
 ### Helpers
 
@@ -906,7 +917,7 @@ fixed.
 ### Numbers at the top
 
 `/widgets` switches them on and off. In the file, name them in the order you want: `vitals.widgets = "asks limits tokens"`. Where the window is
-narrow, the last ones go first.
+narrow, those that do not fit are left out, the last ones first.
 
 | Name | What it shows |
 |---|---|
@@ -915,7 +926,8 @@ narrow, the last ones go first.
 | `failed` | How many agents failed |
 | `cut_off` | How many agents were cut off in the middle |
 | `queued` | How many agents wait for their turn |
-| `limits` | How much of each limit of your account is used. Red from 80% on |
+| `limits` | How much of each limit of that account is used. Red from 80% on |
+| `account` | Whose login this chat works with: its mail address, or the name of an API key. In a new chat, the one it would use |
 | `spend` | What all agents cost today |
 | `tokens` | What this chat has used |
 | `computer` | How busy the computer is |
@@ -1009,7 +1021,7 @@ vitals.theme.bad = "#B81427"
 - Once a day, while the app is open, it asks GitHub for the newest version. That request says nothing about you or your work, but GitHub sees
   your internet address, as with every page you open. `/settings updates off` ends it. Then
   Vitals asks only when you open `/update` or run `vitals update`.
-- It runs your own Claude Code and never reads its login. Your API keys are replaced by a stand-in in everything Vitals saves or shows.
+- It runs your own Claude Code and never reads the secret of its login, only who is logged in. That address is shown to you and saved nowhere. Your API keys are replaced by a stand-in in everything Vitals saves or shows.
 - Everything Vitals keeps is in `~/.vitals`. Copy that folder to back it up, but share it with nobody: your API keys are in it.
 
 ## When something is wrong

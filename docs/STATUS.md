@@ -10,6 +10,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Moving to the next account | works with test accounts | `tests/daemon_test.py`. Not yet seen with a real expired login |
 | Account list, order and health | works | unit tests, `tests/daemon_test.py` |
 | Several Claude Code logins | adding, switching with the whole conversation, waiting until one is free, going on by itself. Not yet seen with two real logins | `accounts/*_tests.blood`, `tests/daemon_test.py` with stand-in logins |
+| Whose login a chat uses, by its address | in the top row, `/account` and `/usage`. A login in another terminal is noticed. Tried with stand-ins, and the answers of the real `claude auth status` (2.1.358) with a made-up login. Not yet seen with two real logins | `daemon/address_tests.blood`, `tests/daemon_test.py` |
 | Login from inside the app | the link and the code line show in the chat, and waiting work goes on. No real login was made with it yet | unit tests, `tests/daemon_test.py` |
 | Usage page and numbers at the top | limits, tokens, money and the computer, `/usage`, `vitals usage`, `/widgets`. API keys show tokens without a price | unit tests, `tests/daemon_test.py` |
 | Going on with a chat from jcode or Claude Code | works. jcode: a real Haiku went on in a made-up long chat, knew the last answer and found what was said long before. Claude Code: the real program went on in the same conversation with a made-up model, which got all of it, also while the chat was open and at work in Claude Code itself. Copies of real chats, the largest with 251 MB, came over whole, with the originals unchanged. Known gaps: a command that was run with `!` in Claude Code and what it printed do not come along, only the answer to it. A chat that was deleted here, taken over again and then brought back is there twice. The last line of a journal of jcode that a crash cut off before its line end is lost without a word. Not proven: orders hidden in an old chat with other models than Haiku, and memory on Linux | `elsewhere/*_tests.blood`, `tui/chats_tests.blood`, `tests/daemon_test.py` |
@@ -56,4 +57,11 @@ an hour of work.
 
 `main` takes only pull requests whose tests passed on a Mac and on both kinds of Linux.
 
-Known limit for now: a command that detaches itself completely survives Stop (finding 17).
+Known limits for now:
+
+- A command that detaches itself completely survives Stop (finding 17).
+- A trusted project whose Claude settings have an `apiKeyHelper` pays with that key, while the top row still names the login.
+- A `.claude.json` that is a link is not read. A login in another terminal is then seen only in `/account`, and one made while Vitals was closed or
+  during a turn can still get the limit of the one before.
+- With a `.claude.json` of 20 MB Vitals takes 100 MB of memory once it has read it.
+- Several windows with the list of accounts open, and a Claude Code that is slow and answers differently each time: they keep each other asking.

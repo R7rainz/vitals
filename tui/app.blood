@@ -132,6 +132,8 @@ pub struct App {
     pub numbers_at: u64 = 0
     /// How many agents worked then.
     pub busy_before: u64 = 0
+    /// Whether the accounts to choose from were on the screen then.
+    pub accounts_before: bool = false
     /// A whole page is open, from this line on: `sheet`. See usage.blood and updates.blood.
     pub page: Option<u64> = .None
     pub sheet: Sheet = .Usage
@@ -330,6 +332,10 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 // It opens the chat, so that has to be in the list by then.
                 if listed { a.list_changed(a.row_at()) }
                 if a.taken(data) { changed = true }
+            }
+            .Frame { name: "accounts", .. } => {
+                a.accounts_changed()
+                changed = true
             }
             .Frame { name: "notice", data } => if (try std.json.decode<vitals.insight.Notice>(data)) is .Ok(n) {
                 a.say(clean("${n.title}: ${n.text}", false), false)
