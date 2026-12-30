@@ -48,6 +48,17 @@ pub fn claude_command(words: Vec<str>, dir: str, vars: Vec<(str, str)>) -> std.s
     cmd
 }
 
+/// `ready`, `login` when nobody is logged in there, or `missing` without Claude Code. In doubt `ready`: the first turn will tell.
+pub fn claude_state(dir: str, vars: Vec<(str, str)>) -> str needs { std.sys.Process } {
+    let cmd = claude_command(["auth", "status"], dir, vars)
+    cmd.timeout_ns = 20_000_000_000
+    match try std.sys.Process.run_status(cmd) {
+        .Ok(out) => if out.stdout.contains("\"loggedIn\"") && !read_login(out.stdout).works { "login" } else { "ready" }
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => "missing"
+        .Err(_) => "ready"
+    }
+}
+
 /// Who is logged in there, as Claude Code says it.
 pub fn login_of(dir: str, vars: Vec<(str, str)>) -> Login needs { std.sys.Process } {
     let cmd = claude_command(["auth", "status"], dir, vars)
