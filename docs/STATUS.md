@@ -14,7 +14,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Usage page and numbers at the top | limits, tokens, money and the computer, `/usage`, `vitals usage`, `/widgets`. API keys show tokens without a price | unit tests, `tests/daemon_test.py` |
 | Commands without the app | `continue`, `resume`, `run`, `list`, `stop`, `usage`, `update`, `restart` | unit tests, `tests/daemon_test.py`, tried by hand |
 | All agents on one screen | works | `tui/agents_tests.blood`, `tests/tui_test.py` |
-| Lean start | an agent's first request is 8,831 tokens on Opus 5.6, tools included. A plain Claude Code with many connectors: 42,472 on Haiku 5.5 | measured by hand, one run each, 2026-12-30 |
+| Lean start | an agent's first request is 8,831 tokens on Opus 5.6, tools included | measured by hand, one run, 2026-12-30 |
 | Small and quick at rest | text on the screen after 18 ms, 7 MB with one window and 17 MB with five. jcode 1.12.0: 92 ms, 37 and 82 MB. Claude Code 2.1.358: 440 ms, 50 and 249 MB. While an agent with a Claude login answers, Claude Code runs underneath and its memory comes on top. That is not measured yet | by hand on a busy Mac (load 13), the middle of three runs, 2026-12-30, nothing sent to a model |
 | Stop ends everything the turn started | works | `tests/daemon_test.py`, and a real Claude Code command |
 | API key accounts | work against a fake server, both API styles, with file, shell and team tools | `tests/api_test.py`. Never tried with a real key or a real provider |

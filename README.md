@@ -32,7 +32,7 @@ At rest, on the same Mac, on the same afternoon. The lowest number wins.
 
 <sub>Middle of three runs on a busy computer, 2026-12-30, with nothing asked of a model. Vitals and jcode with empty profiles, their
 background part already running. With a Claude login, Vitals runs Claude Code underneath while an agent answers, and that memory
-comes on top. <a href="docs/STATUS.md">What else was measured, and what was not</a>.</sub>
+comes on top. <a href="docs/PROOF.md">Measure it yourself, and see what proves each promise below</a>.</sub>
 
 ## What it does about the usual trouble
 
