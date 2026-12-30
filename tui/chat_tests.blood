@@ -226,6 +226,22 @@ test "the line under the box keeps the branch whole, however long the folder" {
     }
 }
 
+test "an agent with its own copy names the project, not the folder of the copy" {
+    let app = ready(80)
+    let i = app.find("a") ?? 0
+    app.agents[i].dir = "/data/copies/ad5585efe68ce"
+    app.agents[i].project = "/work/shop"
+    app.agents[i].branch = "card-tests"
+    app.go("a")
+    app.write()
+    assert picture(mut app, 80, false).contains("shop   card-tests") && !picture(mut app, 80, false).contains("ad5585")
+    // Held back, it shows how long it waits and no beat.
+    app.agents[i].held = true
+    let _ = app.on_key('l', terminal.MOD_CTRL)
+    let row = [l.clone() for l in picture(mut app, 80, false).lines() if l.contains("› Agent a")]
+    assert row.len() == 1 && row[0].contains("waiting 9s") && !row[0].contains("⠤")
+}
+
 test "the box grows with the text, and the conversation keeps its room" {
     let app = ready(80)
     app.go("a")

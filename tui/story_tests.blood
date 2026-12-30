@@ -63,7 +63,7 @@ test "events are never lost and never doubled" {
 test "a finished turn that asked something waits for the answer" {
     let s = Story.new("a1", 0)
     let _ = s.fill([ev(1, "user", "Go"), ev(2, "need", "Which one?"), ev(3, "done", "")])
-    assert shown(s) == "Asked: Go | Question: Which one? | Ended: "
+    assert shown(s) == "Asked: Go | Question: Which one?"
 }
 
 test "text from an agent cannot steer the terminal" {
@@ -131,6 +131,20 @@ test "a question shows by itself, and the call that asked it only when it failed
         let _ = s.fill([ev(6, "user", "This")])
         assert s.items[at].state is .Ok
     }
+}
+
+test "what a turn led to stands before the question it ended with" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), ev(2, "need", "Which one?"), vitals.core.Event { detail: "M\ta.txt", ..ev(3, "changed", "1 file changed") }, vitals.core.Event { ok: false, ..ev(4, "check", "Not proved: `npm test` failed") }, ev(5, "done", "Finished")])
+    assert shown(s) == "Asked: Go | Note: 1 file changed | Warning: Not proved: `npm test` failed | Question: Which one?"
+    assert [i.gap for i in s.items if i.kind is .Note | .Warning] == [true, false] && s.question() is .Some(_)
+    // Once it has its answer, what comes later stands below again.
+    let _ = s.fill([ev(6, "user", "This"), vitals.core.Event { detail: "M\tb.txt", ..ev(7, "changed", "1 file changed") }])
+    assert shown(s).ends_with("Question: Which one? | Asked: This | Note: 1 file changed")
+    // Alone in the chat it is no trouble either.
+    let first = Story.new("a1", 0)
+    let _ = first.fill([ev(1, "need", "Which one?"), ev(2, "changed", "1 file changed")])
+    assert shown(first) == "Note: 1 file changed | Question: Which one?"
 }
 
 test "a message for a working agent waits apart until its turn starts, and a stop drops only those of other agents" {

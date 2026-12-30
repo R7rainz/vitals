@@ -252,7 +252,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.dir = e.detail.clone()
     }
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
-    let _ = s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts, count: if e.kind == "changed" { s.counts_of(output) } else { "" } })
+    // How long a turn without any work took is only of use to who points at its time.
+    let _ = s.push(Item { hidden: kind is .Ended && text.is_empty(), pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts, count: if e.kind == "changed" { s.counts_of(output) } else { "" } })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
 }
 
@@ -406,6 +407,14 @@ priv fn Story.row_down(mut s: Story) {
 
 /// Adds an item and returns its place. Words and work go before the row of their turn. What a turn came to, and a question, go after it.
 fn Story.push(mut s: Story, move item: Item) -> u64 {
+    if item.kind is .Note | .Warning && s.question() is .Some(q) {
+        // An open question stays the last thing to read.
+        item.gap = q == 0 || !(s.items[q - 1].kind is .Note | .Warning | .Told)
+        s.touch(q)
+        if s.pulse is .Some(p) && p >= q { s.pulse = .Some(p + 1) }
+        let _ = try s.items.insert(q, move item)
+        return q
+    }
     let row: Option<Item> = .None
     if (item.kind is .Say | .Live | .Wrote || item.is_work()) && s.pulse is .Some(p) {
         s.touch(p)
