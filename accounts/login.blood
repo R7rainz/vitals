@@ -38,3 +38,27 @@ pub fn Account.again(a: Account) -> NewAccount {
         api: a.api.clone(), base_url: a.base_url.clone(), model: a.model.clone(),
     }
 }
+
+/// The `claude` of the login in `dir`. `vars` is our own environment, handed over because threads cannot read it.
+pub fn claude_command(words: Vec<str>, dir: str, vars: Vec<(str, str)>) -> std.sys.Command {
+    let program = vars.find({ v => v.0 == "VITALS_CLAUDE" })
+    let cmd = std.sys.command(if program is .Some(p) { p.1.clone() } else { "claude" })
+    cmd.args = words.clone()
+    cmd.env = .Some(vitals.engines.claude_env(vars, dir))
+    cmd
+}
+
+/// Who is logged in there, as Claude Code says it.
+pub fn login_of(dir: str, vars: Vec<(str, str)>) -> Login needs { std.sys.Process } {
+    let cmd = claude_command(["auth", "status"], dir, vars)
+    cmd.timeout_ns = 20_000_000_000
+    // It ends with 1 when nobody is logged in, and says so all the same.
+    let out = std.sys.Process.run_status(cmd) ?? return Login { works: false }
+    read_login(out.stdout)
+}
+
+/// The account that `new` is already, if there is one. Adding it again would only share one limit.
+pub fn same_login(all: Vec<Account>, new: Login, vars: Vec<(str, str)>) -> Option<Account> needs { std.sys.Process } {
+    for a in all { if a.kind == "claude" && login_of(a.config_dir, vars).is_same(new) { return .Some(a.clone()) } }
+    .None
+}
