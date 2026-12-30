@@ -138,6 +138,11 @@ esac
         self.assertEqual(len(listed.splitlines()), 3, listed)
         self.assertRegex(listed.splitlines()[0], r"^ask .*Which colour do you want\?$")  # who asks is on top
 
+        used = run("usage").stdout
+        self.assertRegex(used, r"(?m)^Limits\n  one +no limit known yet$")
+        self.assertRegex(used, r"(?m)^  everything +\d+ +\d+$")
+        self.assertIn("step say", used)
+
         slow = self.new("slow slow slow step")
         self.wait(slow, "working")
         self.assertIn("no chat called", run("stop", "nothing").stderr)

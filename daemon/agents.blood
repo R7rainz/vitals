@@ -202,6 +202,8 @@ pub fn stop_agent(agent: vitals.core.Agent, by: str) needs { Schedule, vitals.co
     let family: Vec<vitals.core.Agent> = [agent.clone()]
     family.append_cloned(helpers)
     for a in family { if a.after.is_empty() && (a.state == "queued" || a.paused) { say_stopped(a.id) } }
+    // The planner may have let one go on just before that, and its new turn forgot the first stop.
+    for a in family { if a.paused { vitals.core.Hub.ask_stop(a.id) } }
     call_off_waiting(family, "Stopped before it started")
     // Whoever stops a helper need not be woken to hear that it stopped.
     if !by.is_empty() && by == agent.parent { vitals.core.Hub.heard(agent.id) }

@@ -44,6 +44,9 @@ pub enum Call {
     Automations
     SetAutomation { body: str }
     RunAutomation { id: str }
+    /// What Vitals would change, learned from how it is used.
+    Tips
+    TakeTip { id: str, accept: bool }
     DeleteAutomation { id: str }
     /// Into the clipboard of the Mac.
     Copy { text: str }
@@ -195,6 +198,8 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { 
         .Automations => vitals.tools.get(at, "/api/automations")?
         .SetAutomation { body } => vitals.tools.post(at, "/api/automations", body)?
         .RunAutomation { id } => vitals.tools.post(at, "/api/automations/$id/run", "{}")?
+        .Tips => vitals.tools.get(at, "/api/insights")?
+        .TakeTip { id, accept } => vitals.tools.post(at, "/api/insights/$id", "{\"accept\":$accept}")?
         .DeleteAutomation { id } => vitals.tools.delete(at, "/api/automations/$id")?
         .SetConfig { line } => vitals.tools.post(at, "/api/config", std.json.encode(NewLine { line: line.clone() }))?
         .SetUp { id, body } => vitals.tools.post(at, "/api/agents/$id", body)?

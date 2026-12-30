@@ -93,6 +93,7 @@ pub struct App {
     pub models: Vec<vitals.accounts.ModelView> = []
     pub known_accounts: Vec<vitals.accounts.AccountView> = []
     pub automations: Vec<vitals.automations.Automation> = []
+    pub tips: Vec<vitals.insight.Suggestion> = []
     /// The line of a list that a click opened, while the box keeps what is in it.
     pub asked: str = ""
     /// Commands that ran in this window, and how often each was used at all.
@@ -434,6 +435,12 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say("${first_words(clean(x.name, false), 40)} is ${if x.enabled { "on" } else { "off" }}", false)
             a.calls.push(.Automations)
         }
+        .Tips => a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
+        .TakeTip { accept, .. } => {
+            a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
+            a.say(if accept { "Done. /settings shows it, and changes it back" } else { "Vitals will not suggest that again" }, false)
+            a.calls.push(.Settings)
+        }
         .RunAutomation { .. } => a.say("It runs now, in a chat of its own", false)
         .DeleteAutomation { .. } => {
             a.say("Deleted. Its chats stay", false)
@@ -477,7 +484,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations { return }
+    if call is .Models | .Automations | .Tips { return }
     // What was typed for it comes back.
     if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
     // What was shown at once was not taken.

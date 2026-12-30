@@ -252,3 +252,28 @@ test "an automation is run, switched and only deleted after a yes" {
     press(mut app, "y")
     assert app.calls == [Call.DeleteAutomation { id: "x1" }]
 }
+
+test "a weak prompt comes back better, and is not sent" {
+    let app = App { here: "/p", link: .Online, writing: true, pane: .Story, fresh: true }
+    app.load_box()
+    app.put_in_box("/improve the login is broken")
+    app.send()
+    assert app.outbox.is_empty() && app.box.text().contains("the login is broken") && app.box.text() != "the login is broken"
+    assert app.note.contains(" of 100. ")
+    app.put_in_box("/improve run the tests")
+    app.send()
+    assert app.box.text() == "run the tests" && app.note.starts_with("Nothing is missing")
+}
+
+test "a suggestion is taken or refused from the list" {
+    let app = App { here: "/p", link: .Online, writing: true, pane: .Story, fresh: true }
+    app.tips = [vitals.insight.Suggestion { id: "model-opus", text: "Use opus for new agents", evidence: "Picked 5 times", change: "vitals.model = \"opus\"" }]
+    app.load_box()
+    app.put_in_box("/suggestions ")
+    assert app.offered()[0].text == "Use opus for new agents"
+    app.put_in_box("/tips Use opus for new agents ")
+    let rows = app.offered()
+    assert rows.len() == 2 && rows[0].about.contains("vitals.model")
+    app.take_offer(rows[1], true)
+    assert app.calls.any({ c => c == Call.TakeTip { id: "model-opus", accept: false } })
+}

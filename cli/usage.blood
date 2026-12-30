@@ -1,0 +1,70 @@
+/// `vitals usage`: how full every account is, and what the agents used. The same numbers as `/usage` in the app.
+namespace vitals
+
+/// Cells of the bar for one limit.
+const BAR: u64 = 24
+/// Most models and chats that are listed.
+const MOST: u64 = 5
+
+priv fn usage(at: vitals.tools.Caller) -> u8 needs { http.Client, std.sys.Host, std.tasks.Tasks } {
+    try {
+        reach(at)?
+        let w = std.json.decode<vitals.daemon.Widgets>(vitals.tools.get(at, "/api/widgets")?) ?? return no("Vitals answered in an unknown form. Is it another version?")
+        for l in usage_lines(w, vitals.core.now_ms()) { say(l) }
+        0
+    } catch { vitals.tools.DaemonError { message, .. } => no(message) }
+}
+
+fn usage_lines(w: vitals.daemon.Widgets, now: u64) -> Vec<str> needs { std.sys.Clock } {
+    let out: Vec<str> = ["Limits"]
+    if w.limits.is_empty() { out.push("  no accounts yet. Add one with: vitals login") }
+    for a in w.limits {
+        let name = vitals.tui.clean(if a.label.is_empty() { a.id } else { a.label }, false)
+        let state = match a.state {
+            "ready" => ""
+            "off" => "switched off"
+            "login" => if a.kind == "claude" { "needs a login: vitals login ${a.id}" } else { "needs a new key" }
+            "limit" => "used up${until_text(a.resets, now)}"
+            _ => "did not answer, next try${until_text(a.resets, now)}"
+        }
+        let rows = [(window_name(x), x.clone()) for x in a.windows if !(x.scoped && x.models.is_empty())]
+        if !state.is_empty() || rows.is_empty() { out.push("  ${column(name, 18)}${if state.is_empty() { "no limit known yet" } else { state }}") }
+        for i in 0..rows.len() {
+            let (what, x) = rows[i]
+            let percent = (x.used * 100.0).round().to_u64()
+            let full = std.num.min<u64>(percent * BAR / 100, BAR)
+            out.push("  ${column(if i == 0 && state.is_empty() { name } else { "" }, 18)}${column(what, 18)}${std.text.repeat("█", full)}${std.text.repeat("░", BAR - full)}  ${vitals.tui.pad_left("$percent%", 4)}${until_text(x.resets, now)}")
+        }
+    }
+    out.push("")
+    out.push("${column("Used", 30)}${vitals.tui.pad_left("today", 20)}${vitals.tui.pad_left("7 days", 20)}")
+    out.push(used_line("everything", w.spend.today, w.spend.week))
+    for (title, parts) in [("By account", w.spend.accounts.clone()), ("By model", w.spend.models.clone()), ("By chat", w.spend.chats.clone())] {
+        if parts.is_empty() { continue }
+        out.push("")
+        out.push(title.clone())
+        for i in 0..std.num.min<u64>(parts.len(), MOST) { out.push(used_line(vitals.tui.clean(if parts[i].name.is_empty() { parts[i].id } else { parts[i].name }, false), parts[i].today, parts[i].week)) }
+    }
+    if w.spend.week.worth is .Some(_) {
+        out.push("")
+        out.push("With ~ is what a subscription would have cost with an API key. Nobody charges you for that.")
+    }
+    out
+}
+
+priv fn window_name(w: vitals.accounts.Window) -> str { if w.scoped { std.text.join(w.models, " and ") } else { match w.name { "five_hour" => "5 hours", "seven_day" => "7 days", _ => w.name.replace("_", " ") } } }
+
+priv fn used_line(name: str, today: vitals.insight.Sum, week: vitals.insight.Sum) -> str { "  ${column(name, 28)}${vitals.tui.pad_left(sum_text(today), 20)}${vitals.tui.pad_left(sum_text(week), 20)}" }
+
+/// `38.6k  $4.20`, with `~` before money that nobody is charged.
+fn sum_text(s: vitals.insight.Sum) -> str {
+    let tokens = s.tokens_in + s.tokens_out
+    if tokens == 0 { return "-" }
+    let money = if s.paid is .Some(p) { "  ${dollars(p)}" } else if s.worth is .Some(p) { "  ~${dollars(p)}" } else { "" }
+    "${vitals.tui.short(tokens)}$money"
+}
+
+fn dollars(micros: u64) -> str {
+    let cents = (micros + 5_000) / 10_000
+    "$$${cents / 100}.${cents % 100 / 10}${cents % 10}"
+}
