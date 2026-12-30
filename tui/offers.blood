@@ -351,9 +351,13 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
             a.calls.push(.Accounts)
         }
         .Automation { id, what } => {
+            if what == "delete" {
+                let name = [first_words(clean(x.name, false), 30) for x in a.automations if x.id == id].get_cloned(0) ?? ""
+                a.confirm = .Some(.DeleteAutomation { id: id.clone(), name })
+                return
+            }
             a.calls.push(match what {
                 "run" => Call.RunAutomation { id: id.clone() }
-                "delete" => Call.DeleteAutomation { id: id.clone() }
                 _ => Call.SetAutomation { body: std.json.encode(Switch { id: id.clone(), enabled: what == "on" }) }
             })
         }

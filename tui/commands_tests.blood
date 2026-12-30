@@ -231,3 +231,24 @@ test "a new chat starts where Vitals did, or in the folder picked for it, and on
     app.new_chat()
     assert app.dir_now() == app.here
 }
+
+test "an automation is run, switched and only deleted after a yes" {
+    let app = writing_to("a")
+    app.automations = [vitals.automations.Automation { id: "x1", name: "Morning issues", when: "every weekday 09:00", next: 9 }]
+    press(mut app, "/automations ")
+    enter(mut app)
+    assert app.box.input.text() == "/automations Morning issues " && commands_of(app) == "run now switch off delete"
+    press(mut app, "off")
+    enter(mut app)
+    assert app.calls == [Call.SetAutomation { body: "{\"id\":\"x1\",\"enabled\":false}" }]
+    app.calls.clear()
+    press(mut app, "/automations Morning issues del")
+    enter(mut app)
+    assert app.calls.is_empty() && picture(mut app, 80, false).contains("Delete \"Morning issues\"?")
+    press(mut app, "n")
+    assert app.calls.is_empty() && app.confirm is .None
+    press(mut app, "/automations Morning issues del")
+    enter(mut app)
+    press(mut app, "y")
+    assert app.calls == [Call.DeleteAutomation { id: "x1" }]
+}
