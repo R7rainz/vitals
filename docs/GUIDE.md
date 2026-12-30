@@ -27,20 +27,15 @@ Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITE
 
 ## Start
 
-You need a Mac with Apple silicon, or Linux with Clang 16 or newer, `git`, and one of these: Claude Code, installed and logged in, or an
-API key. Nobody has used it on Linux for long.
-
-There is no finished download yet, so for now you build it:
+You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer (such as Ubuntu 22.04 or Debian 12), `git`, and
+one of these: Claude Code, installed and logged in, or an API key. Nobody has used it on Linux by hand yet.
 
 ```sh
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
-git clone https://github.com/R7rainz/vitals && cd vitals
-./build.sh
-mkdir -p ~/.local/bin && ln -s "$PWD/vitals" ~/.local/bin/vitals
+curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
 ```
 
-The first line installs Blood, the language it is written in. The third takes a few minutes and is quiet until it is done. The last one
-lets you start `vitals` from any folder. Once the first release is out, one line will do all of this.
+It checks the download and puts two programs into `~/.local/bin`, nothing else. Would you rather build it yourself?
+[CONTRIBUTING.md](../CONTRIBUTING.md) shows how.
 
 If your terminal says `command not found: vitals`, run this, and add the same line to `~/.zshrc` (Bash: `~/.bashrc`), so that new windows
 know it too:
@@ -353,9 +348,10 @@ see all of it.
 
 ## Many chats at once
 
-Each chat is an agent of its own. One that waits for you is a file on disk without a process, so having many open costs little.
+Each chat is an agent of its own. One that is done is a file on disk without a process, so having many open costs little. In `ask`, a chat
+that waits for your yes keeps its process.
 
-| At work at the same time | Processes of a chat that waits |
+| At work at the same time | Processes of a chat that is done |
 |---|---|
 | 8 agents | 0 |
 
@@ -986,7 +982,7 @@ vitals.theme.bad = "#B81427"
 | What you see | What to do |
 |---|---|
 | `command not found: vitals` | Your terminal does not look in `~/.local/bin`. Add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new window |
-| The installer says a file "could not be downloaded" | There is no release for your computer yet. [Build it yourself](../README.md#start) |
+| The installer says a file "could not be downloaded" | Check your connection and run it again. If it stays like this, [build it yourself](../CONTRIBUTING.md) |
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
 | An agent waits "for a free slot" | 8 agents work already, and the one place more for your own messages is taken too. It starts when one is done, yours first. `/settings slots 12` and then `vitals restart` allow more |

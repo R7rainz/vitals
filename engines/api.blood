@@ -29,6 +29,8 @@ priv struct Talk {
     file: str
     skills: Vec<vitals.skills.Skill>
     kinds: Vec<vitals.config.Kind> = []
+    /// An agent started this one.
+    helper: bool = false
 }
 
 pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
@@ -55,7 +57,7 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
         turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir, turn.role),
         model: if turn.model.is_empty() { account.model.clone() } else { turn.model.clone() },
         last: turn.accounts.get_cloned(turn.accounts.len() - 1) == .Some(account.id.clone()), messages, file,
-        skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents,
+        skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents, helper: vitals.core.is_helper(turn.home, turn.agent),
     }
     try {
         // Rewritten once per turn, which also drops a line that a crash left half written.
@@ -192,7 +194,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
 }
 
 priv fn request_for(t: Talk) -> Request {
-    let tools = vitals.tools.all_tools(t.skills, t.kinds, t.turn.mode)
+    let tools = vitals.tools.all_tools(t.skills, t.kinds, t.turn.mode, t.helper)
     let dir = vitals.core.agent_dir(t.turn.home, t.turn.agent)
     if t.openai {
         return Request {
