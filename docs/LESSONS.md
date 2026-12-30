@@ -99,6 +99,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Closing Vitals looked like the person pressing Stop.** One signal with two meanings lost waiting work. Ask why
   something stopped before deciding what it means.
 
+- **Even `git ls-files` starts programs that the project's own `.git` names, and that can come from a stranger.** The watcher of
+  files, hooks, and fetching what is said to be missing did it before every turn. Start Git only through `quiet_git`, and do not
+  believe `--show-toplevel` alone: the project can name any folder there.
 - **One tracked file in an ignored folder ended every save point.** Git lists such a folder as one name until its index
   holds a file from it, then file by file, and refuses to exclude what it ignores anyway. Fill the index first, then list.
 - **Whether a turn could be undone after `git gc` depended on timing.** `git write-tree` does not look for versions of files
@@ -141,6 +144,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
 - **A new key in an update can switch off somebody's settings.** `w` for closing a chat clashed with a person's own `w`, and with a clash all of
   `vitals.lua` is left out. A new key gives way to one the person picked: see `gives_way` in `config/catalog.blood`.
+
+- **Git believes a folder about which project it belongs to.** A `.git` file, a link or a `commondir` can name anybody's project, and the
+  saved check of that project then ran in the stranger's folder. Ask `vitals.core.project_at`, which also asks the project.
 
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.

@@ -83,3 +83,34 @@ test "what a project tells Git LFS to start counts only for a person who has it"
         ]
     }
 }
+
+test "filters that would show up only in the copy do not get past the question" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, """
+            echo '* filter=x' > .git/info/attributes; git config remote.o.url somewhere
+            printf '[filter "x"]\nsmudge = "echo x >> %s/../ran; cat"\n' "$$PWD" > ../far
+            """)?
+        for (i, when) in [(1u64, "onbranch:vitals/**"), (2u64, "gitdir:**/worktrees/**"), (3u64, "hasconfig:remote.*.url:some*")] {
+            // The end of this shows that the trap works.
+            let _ = saves_sh(a.dir, "git config 'includeIf.$when.path' \"$$PWD/../far\"; git worktree add -q -b vitals/t$i ../t$i; rm ../ran")?
+            let refused = try make_copy(home, a)
+            assert refused is .Err(e) && e.message.contains("/trust") && e.message.contains("includeif.")
+            assert !std.sys.Fs.exists("${tmp.path()}/ran")?
+            let _ = saves_sh(a.dir, "git config --unset 'includeIf.$when.path'")?
+        }
+        // Git copies `config.worktree`, and from there the same path leads to another file.
+        let _ = saves_sh(a.dir, """
+            cp ../far .git/far; git config core.repositoryformatversion 1; git config extensions.worktreeConfig true
+            git config --file .git/config.worktree include.path ../../far; rm ../far; git worktree add -q -b vitals/t4 ../t4; rm ../ran
+            """)?
+        let refused = try make_copy(home, a)
+        assert refused is .Err(e) && e.message.contains("include.path") && !std.sys.Fs.exists("${tmp.path()}/ran")?
+        // What `.git/config` includes leads to the same file everywhere, so the question sees all of it.
+        let _ = saves_sh(a.dir, "rm .git/config.worktree; echo '[user]' > .git/mine; git config include.path mine")?
+        assert make_copy(home, a)?.1 == "vitals/${a.id}"
+    }
+}
