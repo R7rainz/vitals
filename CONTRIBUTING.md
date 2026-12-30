@@ -16,7 +16,8 @@ git clone https://github.com/R7rainz/vitals && cd vitals
 ./build.sh && python3 tests/look.py
 ```
 
-The last line shows the real app with made-up agents (it needs `tmux`). To use your own build beside an installed Vitals, give it a
+The last line shows the real app with made-up agents (it needs `tmux`). To start your build from any folder:
+`mkdir -p ~/.local/bin && ln -s "$PWD/vitals" ~/.local/bin/vitals`. To use your own build beside an installed Vitals, give it a
 home and a port of its own: `VITALS_HOME=/tmp/vitals-dev ./vitals --port 7900`.
 
 New to Blood? So is everybody. `~/.blood/bin/blood guide` explains the language, and any file in `core/` is a fair example of it.

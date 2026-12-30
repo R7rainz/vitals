@@ -23,10 +23,11 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Ask: a yes or no before each change and command | the real Claude Code with a scripted model asks about each of them, also in a trusted project. Nothing that the project's Claude settings name runs there, at a no or at a yes: tried with hooks, a login helper, a library, another shell and more. Our side of it was tried with a stand-in for Claude Code. Tried once by us, with Haiku on small tasks: about 4 questions for each, a yes let one step go, and after a no it did what was asked instead | `tests/real_trust.py`, `tools/all_tests.blood`, `tests/daemon_test.py`, `tests/api_test.py`, `tests/tui_test.py` |
 | Auto and plan, and a yes that carries the plan out | the tools are really gone: tried with the real Claude Code and a scripted model, also in a trusted project that allows more. Tried once by us, with Haiku: it only read, showed a useful plan and carried it out after the yes. No real refusal in auto was seen yet | `tools/all_tests.blood`, `tests/daemon_test.py` with a stand-in for Claude Code, `tests/tui_test.py` |
 | Settings changed by asking an agent | works, only in a turn the person started | `tests/daemon_test.py`, `tests/real_claude.py settings` |
-| Installer, `/update`, `vitals update` and `vitals restart` | work with a made-up release. There is no real release yet | `tests/install_test.py`, `tests/update_test.py`, `tests/daemon_test.py` |
+| Installer, `/update`, `vitals update` and `vitals restart` | work with a made-up release. 0.1.0 is the first real one, so nobody has updated from one real release to the next yet | `tests/install_test.py`, `tests/update_test.py`, `tests/daemon_test.py` |
 | Linux, on ARM and on Intel or AMD | the daemon, accounts, tools and installer pass the same tests as on a Mac. Nobody has used it by hand. It needs a system with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12. Nothing keeps the computer awake there, and battery and heat stay unknown. Notifications go through `notify-send` and were never seen on a real desktop | GitHub, for every change |
 | Agents starting other agents | works | `tests/real_claude.py team`: a real lead, two helpers, one report |
 | Helpers inside the chat of their lead | works, tried with a real lead and three helpers on a Mac | `tui/team_tests.blood`, `tests/tui_test.py` |
+| How far a helper is, by its own list of tasks | the numbers are on record and in the API, no screen shows them yet. Tried with the real Claude Code and a stand-in for our server: Sonnet kept its list up to date in long work, unasked. Haiku made none in 9 tries | `core/progress_tests.blood`, `core/store_tests.blood` |
 | Helpers in panes of the terminal | tried in Rex with a real lead and two helpers. tmux has only had its commands tried, WezTerm, Kitty and Zellij nothing yet | `panes/panes_tests.blood`, `tests/tui_test.py` with a pretend `rex` and `tmux` |
 | Helpers that wait for other helpers | works with the test engine. Not yet tried with a real lead | `core/hub_tests.blood`, `tests/daemon_test.py` |
 | Automations and reminders | work with the test engine, only while Vitals is running. Not yet seen over a real night with a sleeping Mac | `automations/*_tests.blood` with a set clock, `tests/daemon_test.py` |
@@ -49,7 +50,6 @@ What works, how it was checked, and what does not work yet. Update it with the c
    provider, a night of automations.
 4. **Memory and processor use** while agents work, with 0, 12 and 50 agents, on a quiet computer.
 5. **A last independent attack** on the merged version, then the whole product by hand.
-6. **The first release.** `release.yml` builds and tests the downloads and only drafts it.
 
 **Next for `ask`: one yes for all steps of a kind**, such as every `npm test` of this turn. A small task takes about 4 questions, which is too many for
 an hour of work.

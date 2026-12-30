@@ -65,6 +65,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   safety check of auto mode is missing there.
 - **Usage reports and update checks held every turn open for 0.9 s after its answer.**
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` ends that. It also drops five tools we do not use (plugins, push messages).
+- **Claude Code 2.1.358 has no `TodoWrite` any more.** Its `TaskCreate` and `TaskUpdate` add 6,450 characters to every request and need one call for
+  each task, and in one long try each Haiku and Sonnet used neither. `show_progress` of our own takes the whole list at once, for 173 tokens, also from API agents.
 - **`"alwaysLoad": true` on our MCP server saves a round trip per turn** for 500 tokens. `ENABLE_TOOL_SEARCH=false` does the
   same for everything and costs 19,000 tokens, so it is not worth it.
 - **Built-in tools are most of the start.** `--tools Bash,Read,Edit,Write,WebSearch` took the first request from 23,360 to
@@ -100,6 +102,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **A held `y` said yes to five commands, and nobody had seen four of them.** Each question came up under the key, and many terminals send a held
   key as new presses. A yes needs a question that was on the screen for a moment and a key that was up before. Hold down every key that decides
   something, with a script, 30 times a second.
+- **The clock was set back an hour, and for an hour no yes counted and nobody looked how busy the computer was.** Each wait said "not yet", because
+  the time it began lay ahead. Ask `vitals.core.has_passed`, never compare a noted time with `now` yourself, and test with a clock that jumps back.
 - **Asked for what process 0 has started, the answer is every process on the computer.** `roots_of` in `core/stop.blood` never
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet

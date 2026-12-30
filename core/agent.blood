@@ -71,6 +71,9 @@ pub struct Agent {
     pub turns: u64 = 0
     pub steps: u64 = 0
     pub failed_steps: u64 = 0
+    /// How many tasks of its own list are done, and how many it has. 0 and 0 without a list. See progress.blood.
+    pub tasks_done: u64 = 0
+    pub tasks: u64 = 0
     /// The newest steps, two letters each, and when the last one began. See beat.blood.
     pub beats: str = ""
     pub beat_from: u64 = 0
@@ -119,9 +122,10 @@ pub fn Agent.takes(a: Agent, e: Event) -> bool {
     true
 }
 
-/// The event without what `apply` never looks at: what a step was given, what it brought, and the reasoning. That is most of a history.
+/// The event without what `apply` never looks at: what a step was given, except for its list of tasks, what it brought, and the reasoning.
+/// That is most of a history.
 fn Event.for_record(e: Event) -> Event {
-    if !(e.kind is "tool" | "result" | "think") { return e.clone() }
+    if !(e.kind is "tool" | "result" | "think") || e.shows_progress() { return e.clone() }
     Event { text: if e.kind == "tool" { e.text.clone() } else { "" }, detail: "", ..e.clone() }
 }
 
@@ -150,6 +154,11 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
             let continues = a.state == "needs_you" || a.cut_off || was_paused || e.why.starts_with("reminder:")
             if !continues || a.parent.is_empty() || a.asked_by != a.parent { a.asked_by = e.why.clone() }
+            // Its list was about other work, unless it goes on with that.
+            if !continues && e.why != "helpers" {
+                a.tasks_done = 0
+                a.tasks = 0
+            }
             // The person asked for every run of an automation, so its count starts anew.
             a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
             a.state = "queued"
@@ -170,8 +179,16 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "tool" => {
             a.steps += 1
             a.beat(e.tool, e.ts)
-            // The question is what the person has to see.
-            if a.state != "needs_you" { a.doing = e.text.clone() }
+            // A list of tasks says how far it is, not what it does, and may come last of several steps at once.
+            if e.shows_progress() {
+                if progress_in(e.detail) is .Some((done, all)) {
+                    a.tasks_done = done
+                    a.tasks = all
+                }
+            } else if a.state != "needs_you" {
+                // The question is what the person has to see.
+                a.doing = e.text.clone()
+            }
         }
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
         "result" => {

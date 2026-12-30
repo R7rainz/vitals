@@ -5,7 +5,7 @@ namespace vitals.tools
 /// All that a chat has which may change nothing. A tool that is not named here is not given to it and does not run for it, so a
 /// new one stays out until somebody decides that it only reads. A question changes nothing either.
 const READS: Vec<str> = [
-    "read_file", "search_files", "fetch_page", "extract", "open_page", "use_skill", "list_agents", "ask_person", "offer_plan", "look_back"
+    "read_file", "search_files", "fetch_page", "extract", "open_page", "use_skill", "list_agents", "ask_person", "offer_plan", "show_progress", "look_back"
 ]
 
 pub fn reads_only(name: str) -> bool { READS.contains(name) }
@@ -19,14 +19,19 @@ priv fn barred(name: str, input: str, caller: Caller) -> Option<ToolOutput> {
     .Some(ToolOutput { ok: false, text: "This chat is in plan mode, so $name does not run. Put it into the plan. Only the person can change the mode.", refused: true })
 }
 
-/// `elsewhere` is whether the chat began in another program.
-pub fn shared_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.Kind>, mode: str, elsewhere: bool = false) -> Vec<Tool> {
+/// `helper` is whether an agent started the one that gets them. Then somebody watches how far it is, see `tools/progress.blood`, and it can start
+/// no helpers of its own, so it does not pay for the tools that would refuse it. `elsewhere` is whether the chat began in another program.
+pub fn shared_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.Kind>, mode: str, helper: bool = false, elsewhere: bool = false) -> Vec<Tool> {
     let all = team_tools(kinds)
     all.append_move(move web_tools())
     all.append_move(move browser_tools())
     all.append_move(move skill_tools(skills))
     all.append_move(move settings_tools())
     all.append_move(move automation_tools())
+    if helper {
+        all = (move all).filter { t => !(t.name is "start_helper" | "stop_helper") }
+        all.append_move(move progress_tools())
+    }
     if elsewhere { all.append_move(move look_back_tools()) }
     if mode == vitals.core.PLAN { all.append_move(move plan_tools()) }
     if mode == vitals.core.ASK { all.append_move(move ask_tools()) }
@@ -41,6 +46,7 @@ pub fn run_shared(name: str, input: str, dir: str, skills: Vec<vitals.skills.Ski
     if run_plan(name, input, caller) is .Some(out) { return out }
     if run_ask(name, input, caller) is .Some(out) { return out }
     if asked_no(saves_picture(name, input), name, input, caller) is .Some(no) { return no }
+    if run_progress(name, input) is .Some(out) { return out }
     if run_team(name, input, caller) is .Some(out) { return out }
     if run_web(name, input, dir) is .Some(out) { return out }
     if run_browser(name, input, dir) is .Some(out) { return out }
@@ -51,11 +57,11 @@ pub fn run_shared(name: str, input: str, dir: str, skills: Vec<vitals.skills.Ski
     ToolOutput.bad("There is no tool called $name")
 }
 
-pub fn all_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.Kind>, mode: str, elsewhere: bool = false) -> Vec<Tool> {
+pub fn all_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.Kind>, mode: str, helper: bool = false, elsewhere: bool = false) -> Vec<Tool> {
     let all = files_tools()
     all.append_move(move shell_tools())
     // `allow_step` is for Claude Code. With our own tools the asking happens in `run_tool`.
-    all.append_move(move shared_tools(skills, kinds, mode, elsewhere).filter { t => t.name != "allow_step" })
+    all.append_move(move shared_tools(skills, kinds, mode, helper, elsewhere).filter { t => t.name != "allow_step" })
     for_mode(mode, move all)
 }
 

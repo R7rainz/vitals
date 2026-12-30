@@ -12,7 +12,6 @@ pub fn each_begun(home: str, id: str, kinds: Vec<str>, take: Event -> bool) need
     if !std.sys.Fs.exists(path)? { return }
     let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
     defer std.sys.Fs.close_quiet(move fd)
-    let marks = ["\"kind\":\"$k\"" for k in kinds]
     let (at, head, whole): (u64, std.bytes.Bytes, bool) = (0, std.bytes.Bytes.new(), true)
     loop {
         let piece = std.bytes.Bytes.new()
@@ -27,8 +26,7 @@ pub fn each_begun(home: str, id: str, kinds: Vec<str>, take: Event -> bool) need
             head.push_bytes(data[from..std.num.min<u64>(end, from + room)])
             if end == data.len() { break }
             let line = text_of(head.view_of())
-            // Inside of a text these quotes have a sign before them.
-            if marks.any({ m => line.contains(m) }) && begun(line, whole) is .Some(e) && !take(e) { return }
+            if begun(line, whole) is .Some(e) && kinds.contains(e.kind) && !take(e) { return }
             head = std.bytes.Bytes.new()
             whole = true
             from = end + 1
@@ -39,6 +37,8 @@ pub fn each_begun(home: str, id: str, kinds: Vec<str>, take: Event -> bool) need
 /// The event in the beginning of a line, which is cut inside of a text. What may be cut in two at its end goes too.
 fn begun(line: str, whole: bool) -> Option<Event> {
     if whole { return (try Event.from_line(line)).ok() }
+    // Half a letter became this sign.
+    let line = std.text.replace(line, "\u{FFFD}", "")
     for less in 0..14u64 {
         let end = line.floor_char_boundary(std.u64.saturating_sub(line.len(), less))
         if (try Event.from_line("${line[0..end]}\"}")) is .Ok(e) { return .Some(e) }
