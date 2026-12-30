@@ -19,6 +19,23 @@ test "what the person waits for is taken first, and a turn that waits for the co
     }
 }
 
+test "one thread takes only what the person waits for, and gives back what follows from others" {
+    provide { Queue.Live } {
+        assert Queue.submit(Job { agent: "a", prompt: "a", from: "lead" }) && Queue.submit(Job { agent: "b", prompt: "b", from: "lead" })
+        assert !Queue.submit(Job { agent: "b", prompt: "mine", from: "you" }) && Queue.submit(Job { agent: "c", prompt: "c", from: "you" })
+        assert Queue.take_yours() is .Some(j) && j.agent == "b"
+        assert Queue.take_yours() is .Some(j) && j.agent == "c"
+        assert !Queue.submit(Job { agent: "c", prompt: "more", from: "lead" })
+        let .Some(more) = Queue.finish("c") else { assert false; return }
+        assert !Queue.is_yours(more) && Queue.give_back(more) && Queue.is_busy("c")
+        // Two words are left over from what the other thread took. They are no jobs.
+        assert Queue.take() is .Some(j) && j.prompt == "more"
+        assert Queue.take() is .Some(j) && j.agent == "a"
+        Queue.close()
+        assert !Queue.give_back(more) && Queue.take() is .None && Queue.take_yours() is .None
+    }
+}
+
 test "a job for a busy agent waits, and the commands of automations have a line of their own" {
     provide { Queue.Live } {
         assert Queue.submit(Job { agent: "h", prompt: "one", from: "you" })

@@ -1685,7 +1685,7 @@ exit 1
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
     def test_your_message_gets_the_slot_of_a_turn_that_waits(self):
-        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer."""
+        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer. So is the one place more."""
         self.proc.terminate(), self.proc.wait(20)
         with open(f"{self.home}/vitals.lua", "a") as f:
             f.write("\nvitals.slots = 3\n")
@@ -1695,14 +1695,38 @@ exit 1
         self.assertTrue(self.until(lambda: self.agent(lead)["state"] == self.agent(other)["state"] == "working"))
         helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
         self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
-        mine = self.new("step")
+        first, mine = self.new("slow " * 40), self.new("step")
         self.wait(mine, "idle", seconds=10)
+        self.assertEqual(self.agent(first)["state"], "working")
         self.assertEqual((self.agent(helper)["state"], self.agent(helper)["held"]), ("queued", True))
         self.assertEqual(self.agent(lead)["state"], "working")
         # A message for the one that waits lets it go on, although nothing has ended.
         self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
         self.assertTrue(self.until(lambda: self.agent(helper)["turns"] == 2 and self.agent(helper)["state"] == "idle", seconds=10))
         self.assertEqual((self.kinds(helper).count("user"), self.agent(lead)["state"]), (2, "working"))
+
+    def test_one_place_more_is_only_for_what_you_send(self):
+        """The computer is calm, and all three slots are taken by turns that really work."""
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 3\n")
+        self.start()
+        def helper(prompt):
+            return self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": prompt, "parent": lead})[1]["id"]
+        lead = self.new("slow " * 40)
+        busy = [lead, helper("slow " * 40), helper("slow " * 40)]
+        self.assertTrue(self.until(lambda: all(self.agent(id)["state"] == "working" for id in busy)))
+        waits = helper("step")
+        for _ in range(2):  # the place is free again afterwards
+            self.wait(self.new("step"), "idle", seconds=5)
+        self.assertEqual((self.agent(waits)["state"], self.agent(waits)["doing"]), ("queued", "Waiting for a free slot"))
+        # With that place taken too, the next message of the person waits as well, and goes before the helper.
+        first, second = self.new("slow " * 40), self.new("slow " * 40)
+        self.wait(first, "working", seconds=5)
+        self.assertEqual((self.agent(second)["state"], self.agent(second)["doing"]), ("queued", "Waiting for a free slot"))
+        self.call("POST", f"/api/agents/{busy[2]}/stop")
+        self.wait(second, "working", seconds=5)
+        self.assertEqual(self.agent(waits)["state"], "queued")
 
     def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
         """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
