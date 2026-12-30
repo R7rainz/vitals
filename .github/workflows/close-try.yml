@@ -1,29 +1,31 @@
-# A try on one Linux computer, not for `main`. Builds once and runs what a closed chat can break.
+# An experiment, not for `main`. The program is the one of `main` at 8784a42, so nothing is built and nothing of this branch is in it.
 name: close-try
 on:
   push:
     branches: [close-try]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: close-try
   cancel-in-progress: true
 jobs:
-  try:
+  look:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
-          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: ./build.sh
-      - run: python3 tests/daemon_test.py -k close -k question_is -k deleted -k plan -k asks_before
-      - if: ${{ !cancelled() }}
-        run: python3 tests/tui_test.py
-      - if: ${{ !cancelled() }}
-        run: python3 tests/daemon_test.py
-      - if: ${{ !cancelled() }}
-        run: python3 tests/api_test.py
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vitals-linux-arm64
+          run-id: 52778681089 # main, 8784a42
+          github-token: ${{ github.token }}
+      - run: VITALS_RELEASE_URL="file://$PWD" VITALS_BIN_DIR="$PWD" sh install.sh
+      - run: python3 tests/slow_look.py 0 5 api_test
+      - run: python3 tests/slow_look.py 1.5 5 api_test
+      - run: python3 tests/slow_look.py 0 5 api_test_fixed
+      - run: python3 tests/slow_look.py 1.5 5 api_test_fixed
+      - run: python3 tests/slow_look.py 4 5 api_test_fixed
+      - run: python3 tests/api_test_fixed.py
