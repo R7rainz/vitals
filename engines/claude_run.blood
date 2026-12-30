@@ -4,7 +4,15 @@ namespace vitals.engines
 /// Lines longer than this are dropped instead of growing without end.
 const MAX_LINE: u64 = 16 * 1024 * 1024
 
+/// One turn. Without the wanted model, which may be the choice of a kind of agent, the account's usual one does the work.
 pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    let ending = run_once(turn, account)
+    if turn.model.is_empty() || !(ending is .Failed(why) && why.starts_with(NO_MODEL)) { return ending }
+    emit(vitals.core.Event.of("note", "${label_of(account)} does not have ${turn.model}, so it uses its usual model"))
+    run_once(Turn { model: "", ..turn.clone() }, account)
+}
+
+priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let cmd = std.sys.command(std.sys.Env.var("VITALS_CLAUDE") ?? "claude")
     cmd.args = claude_args(turn, account.id, mcp_config(turn))
     cmd.cwd = turn.dir.clone()

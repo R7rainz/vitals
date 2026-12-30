@@ -15,6 +15,9 @@ decide something, use ask_person and end your turn.
 /// a turn ends its process, so a wake-up or a schedule set inside it never comes. Helpers, web pages and skills are ours.
 const BUILT_IN: str = "Bash,Read,Edit,Write,WebSearch"
 
+/// How Claude Code begins when the account has no such model. It has asked nobody and used no tokens then.
+const NO_MODEL: str = "There's an issue with the selected model"
+
 /// What `translate` has learned so far in this turn.
 pub struct ClaudeRead {
     pub account: str
@@ -33,7 +36,7 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
     if !mcp_config.is_empty() {
-        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", "mcp__vitals", "--append-system-prompt", HOUSE_RULES.clone()] {
+        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", "mcp__vitals", "--append-system-prompt", if turn.role.is_empty() { HOUSE_RULES.clone() } else { "$HOUSE_RULES\n${turn.role}" }] {
             args.push(part.clone())
         }
     }
@@ -78,7 +81,8 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     for i in 0..content.len() {
         let .Some(block) = content.at_view(i) else { continue }
         match text_at(block, "type") {
-            "text" => out.push(vitals.core.Event.of("say", text_at(block, "text")))
+            // Claude Code says this in the model's place. The next try without that model gives the answer.
+            "text" => if !text_at(block, "text").starts_with(NO_MODEL) { out.push(vitals.core.Event.of("say", text_at(block, "text"))) }
             "thinking" => {
                 let thought = text_at(block, "thinking")
                 if !thought.is_empty() { out.push(vitals.core.Event.of("think", thought)) }

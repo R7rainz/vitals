@@ -24,8 +24,9 @@ pub fn only_for_the_person(me: vitals.core.Agent, what: str) fails { No } {
     if me.asked_by != "you" { fail No { status: 403, message: "The person did not start this turn. Only they can ask for this, in a message of their own" } }
 }
 
-/// Settings that decide what the person gets to hear. The others only change how Vitals looks and how it works.
-pub fn setting_needs_yes(name: str) -> bool { name.starts_with("notify.") }
+/// Settings that decide what the person gets to hear, or that later agents get as an instruction. The others only change how
+/// Vitals looks and how it works.
+pub fn setting_needs_yes(name: str) -> bool { name.starts_with("notify.") || name.starts_with("agents.") }
 
 /// Tells the person that something lasting was changed, in the app and as a notification. No setting turns this off, and it
 /// says so whoever did it: an agent with a shell can read the key and get past our tools.
@@ -104,7 +105,9 @@ priv fn check_line(home: str, line: str) -> vitals.config.Settings needs { vital
         vitals.config.Refused { message } => fail No { status: 422, message }
         std.sys.IoError { kind, .. } => fail No { status: 500, message: "vitals.lua cannot be read ($kind)" }
     }
-    if after.model != vitals.config.load(home).model { let _ = checked(after.model, "")? }
+    let before = vitals.config.load(home)
+    if after.model != before.model { let _ = checked(after.model, "")? }
+    for k in after.agents { if !before.agents.any({ b => b.name == k.name && b.model == k.model }) { let _ = checked(k.model, "")? } }
     after
 }
 
@@ -124,8 +127,17 @@ priv fn question_for(wish: Wish) -> str needs { Schedule, vitals.core.Hub, std.s
         let home = vitals.core.Hub.home()
         let line = setting_line(wish)?
         let after = check_line(home, line)?
-        let text = part(wish.setting, vitals.config.value_of(vitals.config.load(home), wish.setting), vitals.config.value_of(after, wish.setting))?
-        return "Change this setting?\n\n$text\n\nAnswer yes to change it."
+        let before = vitals.config.load(home)
+        let parts: Vec<str> = []
+        let names: Vec<str> = if wish.setting.starts_with("agents.") { vitals.config.kind_settings(wish.setting) } else { [wish.setting.clone()] }
+        for name in names {
+            let (was, now) = (vitals.config.value_of(before, name), vitals.config.value_of(after, name))
+            if was != now { parts.push(part(name, was, now)?) }
+        }
+        if parts.is_empty() { fail No { status: 422, message: "${wish.setting} is like that already" } }
+        // Without the part `about` there is no such kind.
+        let gone = wish.setting.starts_with("agents.") && vitals.config.value_of(after, names[0]).is_empty()
+        return "${if gone { "Switch off this kind of agent?" } else { "Change this setting?" }}\n\n${std.text.join(parts, "\n\n")}\n\nAnswer yes to change it."
     }
     let (old, now, verb) = if wish.save is .Some(ask) {
         let old = Schedule.find(ask.id)

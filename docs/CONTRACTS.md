@@ -105,12 +105,13 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 - Built in: `quick` for lookups and mechanical work (`claude-haiku-5-5`, `low`) and `reviewer` for checking finished work
   (`claude-opus-5-6`, `xhigh`). A part that is not given keeps its built-in value. `vitals.agents.quick = false` switches one off,
   and `= {}` puts it back.
-- As a setting, a part is `agents.NAME.PART`, such as `agents.reviewer.effort`, and a whole kind is `agents.NAME` with `false` or
-  empty. `line_for` in `config/catalog.blood` writes the line for `POST /api/config`, also for a kind that does not exist yet.
+- As a setting, a part is `agents.NAME.PART`, such as `agents.reviewer.effort`. A whole kind is `agents.NAME`, with `false`, with
+  nothing, or with the parts to change as JSON, such as `{"about":"runs the tests","effort":"low"}`. `line_for` in `config/catalog.blood` writes the line for `POST /api/config`, also for a kind that does not exist yet.
 - `model` and `effort` are read when an agent starts and are then its own, so a change counts for new agents. `prompt` is read
   at each turn.
 - What the caller asks for, such as `model` in `POST /api/agents`, wins over the kind.
-- When an account does not have the model, its usual one is used, and a `note` or `status` says so. It is never a failure.
+- When an account does not have the model of a kind, its usual one is used, and a `note` says so. It is never a failure. A model
+  that the caller names is checked as always.
 - `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
 
 ## Models and efforts
@@ -183,7 +184,8 @@ whatever the person writes next, after their text and under the name of its send
 has read every waiting `message` that is not from `you`. A yes that needs no turn is followed by a `user` event of its own for them,
 with the last sender as `why`. A restart of Vitals changes none of this.
 
-The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear.
+The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear, or
+`vitals.agents.*`, because later agents get it as an instruction. One question can hold all parts of a kind.
 
 ## Helpers that wait for others
 

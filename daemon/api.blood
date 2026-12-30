@@ -382,7 +382,11 @@ priv fn review(agent: vitals.core.Agent) -> http.Response
     if occupied(agent) { return problem(409, "${agent.name} is still working. Review it when it is done") }
     let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 0, MAX_EVENTS) ?? []
     let .Some(text) = review_prompt(events, "${vitals.core.agent_dir(vitals.core.Hub.home(), agent.id)}/saves") else { return problem(422, "${agent.name} has changed no files, so there is nothing to review") }
-    let made = start_agent(NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), model: agent.model.clone(), effort: agent.effort.clone() }) catch {
+    let wish = NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), kind: "reviewer" }
+    if !vitals.config.load(vitals.core.Hub.home()).agents.any({ k => k.name == wish.kind }) {
+        wish = NewAgent { kind: "", model: agent.model.clone(), effort: agent.effort.clone(), ..wish }
+    }
+    let made = start_agent(wish) catch {
         No { status, message } => return problem(status, message)
     }
     http.Response.json(200, made)

@@ -155,13 +155,14 @@ pub fn value_of(s: Settings, name: str) -> str {
         "theme.bad" => s.theme.bad.clone()
         "theme.need" => s.theme.need.clone()
         "theme.hit" => s.theme.hit.clone()
-        _ => if name.starts_with("keys.") { s.keys.lookup(name[5..name.len()].clone()) ?? "" } else { "" }
+        _ => if name.starts_with("agents.") { kind_value(s.agents, name) } else if name.starts_with("keys.") { s.keys.lookup(name[5..name.len()].clone()) ?? "" } else { "" }
     }
 }
 
 /// The line of Lua that gives the setting called `name` this value, where empty means the default. Only
 /// a known name gets through, and the value cannot be anything but a value.
 pub fn line_for(name: str, value: str) -> str fails { Refused } {
+    if name.starts_with("agents.") { return kind_line(name, value)? }
     let .Some(knob) = knobs().find({ k => k.name == name }) else {
         fail Refused { message: "There is no setting called ${clip(name, 60)}. show_settings lists them all" }
     }
@@ -173,8 +174,6 @@ pub fn line_for(name: str, value: str) -> str fails { Refused } {
         if !fits { fail Refused { message: "vitals.$name takes ${if name == "slots" { "a whole number" } else { "true or false" }}" } }
         return "vitals.$name = $word"
     }
-    for i in 0..value.len() {
-        if value.byte(i) < 32 { fail Refused { message: "A value must be one line of plain text" } }
-    }
-    "vitals.$name = \"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+    if value.contains("\n") { fail Refused { message: "A value must be one line of plain text" } }
+    "vitals.$name = ${quoted(value)?}"
 }

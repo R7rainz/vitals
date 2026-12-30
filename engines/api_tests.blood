@@ -68,12 +68,12 @@ test "a cut-off reply never runs its last call, and a broken input keeps the con
 test "both request bodies are valid JSON and leave out extras when asked" {
     let messages: Vec<str> = [r#"{"role":"user","content":"hi"}"#]
     for extras in [true, false] {
-        let a = std.json.Value.parse(anthropic_body("m", "high", "be \"kind\"", messages, vitals.tools.all_tools([]), extras))?
+        let a = std.json.Value.parse(anthropic_body("m", "high", "be \"kind\"", messages, vitals.tools.all_tools([], []), extras))?
         assert text_at(a, "system") == "be \"kind\""
         assert a.get_view("thinking") is .Some(_) == extras
         assert a.get_view("output_config") is .Some(_) == extras
         assert a.get("tools")?.at(0)?.get("input_schema")?.is_object()
-        let o = std.json.Value.parse(openai_body("m", "high", "sys", messages, vitals.tools.all_tools([]), extras))?
+        let o = std.json.Value.parse(openai_body("m", "high", "sys", messages, vitals.tools.all_tools([], []), extras))?
         assert o.get("messages")?.len() == 2
         assert o.get_view("stream_options") is .Some(_) == extras
         assert o.get_view("reasoning_effort") is .Some(_) == extras
@@ -136,6 +136,7 @@ test "each kind of failure leads to the right next move" {
     assert verdict(t, 402, "", 1) == "limit 0"
     assert verdict(t, 400, r#"{"error":{"message":"Your credit balance is too low"}}"#, 1) == "limit 0"
     assert verdict(t, 404, "", 1) == "own model"
+    assert verdict(t, 400, r#"{"error":{"message":"claude-x is not a valid model ID"}}"#, 1) == "own model"
     assert verdict(t, 400, r#"{"error":{"message":"prompt is too long: 9 > 8"}}"#, 1) == "forget"
     assert verdict(t, 400, "thinking is not supported", 1) == "simpler"
     assert verdict(t, 503, "", 1) == "again 2"

@@ -15,6 +15,8 @@ pub struct NewAgent {
     pub model: str = ""
     pub effort: str = ""
     pub own_copy: bool = false
+    /// The kind of agent to start it as.
+    pub kind: str = ""
     /// Helpers of the same lead that have to finish first.
     pub after: Vec<str> = []
 }
@@ -30,16 +32,18 @@ pub fn checked(model: str, effort: str) -> (str, str) needs { vitals.core.Hub, s
 }
 
 /// Starts an agent, with a first turn when there is a prompt.
-pub fn start_agent(ask: NewAgent) -> vitals.core.Agent
+pub fn start_agent(wish: NewAgent) -> vitals.core.Agent
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { No }
 {
+    // The caller's own words are checked. A kind may name a model that no account has: then the usual one does the work.
+    let (own_model, own_effort) = checked(wish.model, wish.effort)?
+    let ask = with_kind(NewAgent { model: own_model, effort: own_effort, ..wish.clone() })?
     let .Some(dir) = real_folder(ask.dir) else { fail No { status: 422, message: "This folder does not exist: ${ask.dir}" } }
-    let (model, effort) = checked(ask.model, ask.effort)?
     let id = vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }
     let agent = vitals.core.Agent {
         id: "a$id", name: if ask.name.is_empty() { "Agent" } else { ask.name.clone() },
-        dir, parent: ask.parent.clone(), model, effort, own_copy: ask.own_copy,
-        created: vitals.core.now_ms(),
+        dir, parent: ask.parent.clone(), model: ask.model.clone(), effort: ask.effort.clone(), own_copy: ask.own_copy,
+        kind: ask.kind.clone(), created: vitals.core.now_ms(),
     }
     vitals.core.Hub.add(agent) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The agent could not be saved ($kind)" } }
     if ask.after.is_empty() && ask.prompt.trim().is_empty() { publish_agent(agent.id) } else {
@@ -54,6 +58,20 @@ pub fn start_agent(ask: NewAgent) -> vitals.core.Agent
         if !ask.after.is_empty() { report_helpers(ask.parent) }
     }
     vitals.core.Hub.find(agent.id) ?? agent
+}
+
+/// The wish with what its kind adds. What was asked for in so many words stays, and what neither says is as with the lead.
+priv fn with_kind(ask: NewAgent) -> NewAgent needs { vitals.core.Hub, std.sys.Fs } fails { No } {
+    if ask.kind.is_empty() { return ask.clone() }
+    let all = vitals.config.load(vitals.core.Hub.home()).agents
+    let .Some(k) = all.find({ k => k.name == ask.kind }) else {
+        fail No { status: 422, message: "There is no kind of agent called ${vitals.core.headline(ask.kind)}. There are: ${std.text.join([k.name.clone() for k in all], ", ")}" }
+    }
+    let lead = vitals.core.Hub.find(ask.parent) ?? vitals.core.Agent { id: "", name: "", dir: "" }
+    NewAgent {
+        model: picked(ask.model, picked(k.model, lead.model)), effort: picked(ask.effort, picked(k.effort, lead.effort)), own_copy: ask.own_copy || k.own_copy,
+        ..ask.clone()
+    }
 }
 
 /// The folder behind `path`, following shortcuts, because `stat` describes a shortcut and not its target.
