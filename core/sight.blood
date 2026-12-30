@@ -1,0 +1,37 @@
+/// Text that somebody else wrote, made safe to read in a sentence of ours: nothing in it is hidden or passes for our own words.
+/// It cleans nothing for the terminal, which the app does with everything it shows.
+namespace vitals.core
+
+/// `text` with the code of each character that shows as nothing or as a blank, so none can carry words past the person.
+/// They are not refused, because emoji and some scripts are written with them.
+pub fn in_sight(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if is_unseen(c) {
+            let code = std.bytes.Bytes.new()
+            code.push_hex(c.to_u64(), 4, .Lower)
+            out.push("\\u{${code.to_str() ?? ""}}")
+        } else { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+/// Controls except the tab and the line break, what Unicode lists as ignorable when drawn, other blanks than the space, and what has no agreed look.
+const UNSEEN: Vec<(u32, u32)> = [
+    (0x0, 0x8), (0xb, 0x1f), (0x7f, 0xa0), (0xad, 0xad), (0x34f, 0x34f), (0x61c, 0x61c), (0x115f, 0x1160), (0x1680, 0x1680), (0x17b4, 0x17b5), (0x180b, 0x180f)
+    (0x2000, 0x200f), (0x2028, 0x202f), (0x205f, 0x206f), (0x2800, 0x2800), (0x3000, 0x3000), (0x3164, 0x3164), (0xe000, 0xf8ff)
+    (0xfe00, 0xfe0f), (0xfeff, 0xfeff), (0xffa0, 0xffa0), (0xfff0, 0xfffb), (0xfffe, 0xffff), (0x1bca0, 0x1bca3), (0x1d173, 0x1d17a)
+    (0xe0000, 0x10ffff)
+]
+
+priv fn is_unseen(c: u32) -> bool { !(c >= 0x20 && c < 0x7f) && UNSEEN.any({ r => c >= r.0 && c <= r.1 }) }
+
+/// Longer names lose their middle. A path keeps the name of its file.
+const NAME: u64 = 80
+
+/// The name of a file or a setting that a stranger may have chosen, as one short word in a sentence.
+pub fn name_in_sight(name: str) -> str {
+    let all = in_sight(name).replace("\n", "\\n").replace("\t", "\\t").replace("`", "'")
+    if all.len() <= NAME { return "`$all`" }
+    "`${all[..all.floor_char_boundary(NAME / 2)]}…${all[all.floor_char_boundary(all.len() - NAME / 2)..]}`"
+}
