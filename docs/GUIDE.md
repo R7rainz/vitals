@@ -39,8 +39,15 @@ git clone https://github.com/R7rainz/vitals && cd vitals
 mkdir -p ~/.local/bin && ln -s "$PWD/vitals" ~/.local/bin/vitals
 ```
 
-The first line installs Blood, the language it is written in. The last one lets you start `vitals` from any folder, if your terminal looks
-for programs in `~/.local/bin`. Once the first release is out, one line will do all of this.
+The first line installs Blood, the language it is written in. The third takes a few minutes and is quiet until it is done. The last one
+lets you start `vitals` from any folder. Once the first release is out, one line will do all of this.
+
+If your terminal says `command not found: vitals`, run this, and add the same line to `~/.zshrc` (Bash: `~/.bashrc`), so that new windows
+know it too:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
 
 ### Your first chat
 

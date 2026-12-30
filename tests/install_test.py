@@ -1,6 +1,7 @@
-"""Checks install.sh against a made-up release in a temporary folder, with a temporary HOME. No network and no build.
+"""Checks install.sh against a made-up release in a temporary folder, with a temporary HOME, and what release.sh packs. No network
+and no build.
 Usage: python3 tests/install_test.py"""
-import hashlib, os, platform, subprocess, tarfile, tempfile, unittest
+import hashlib, os, platform, shutil, subprocess, tarfile, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET = {("Darwin", "arm64"): "macos-arm64", ("Linux", "aarch64"): "linux-arm64", ("Linux", "x86_64"): "linux-x64"}.get((platform.system(), platform.machine()))
@@ -109,6 +110,51 @@ class Install(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("could not be written to. Nothing was installed.", r.stderr)
         self.assertEqual(self.installed(), set())
+
+
+@unittest.skipIf(TARGET is None, "there is no download for this computer")
+class Release(unittest.TestCase):
+    """release.sh in a copy of the project, with a pretend Blood that is there in two versions."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="vitals-release-")
+        os.mkdir(f"{self.dir}/tools")
+        for name in ("release.sh", "build.sh", "tools/get_bgrep.sh", "LICENSE"):
+            shutil.copy(f"{ROOT}/{name}", f"{self.dir}/{name}")
+        write(f"{self.dir}/package.blood", 'Package {\n    toolchain: "1.0.0"\n}\n')
+        write(f"{self.dir}/bgrep", "a program")
+        write(f"{self.dir}/bgrep-LICENSE.txt", "its licence")
+        self.blood = f"{self.dir}/home/.blood"
+        for version in ("1.0.0", "2.0.0"):
+            os.makedirs(f"{self.blood}/toolchains/v{version}")
+            write(f"{self.blood}/toolchains/v{version}/blood", "#!/bin/sh\necho program >vitals\n")
+            for name in ("LICENSE", "UNICODE-LICENSE.txt", "THIRD-PARTY-NOTICES.md"):
+                write(f"{self.blood}/toolchains/v{version}/{name}", f"{name} of {version}\n")
+        os.symlink("toolchains/v2.0.0", f"{self.blood}/default")
+        os.mkdir(f"{self.blood}/bin")
+        os.symlink("../default/blood", f"{self.blood}/bin/blood")
+        self.archive = f"{self.dir}/dist/vitals-{TARGET}.tar.gz"
+
+    def release(self):
+        return subprocess.run(["sh", f"{self.dir}/release.sh"], env={"HOME": f"{self.dir}/home", "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+
+    def test_the_notices_of_the_blood_that_builds_travel_with_it(self):
+        r = self.release()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with tarfile.open(self.archive) as tar:
+            self.assertEqual(set(tar.getnames()), {"vitals", "LICENSE", "bgrep", "bgrep-LICENSE.txt", "THIRD-PARTY-NOTICES.md"})
+            notices = tar.extractfile("THIRD-PARTY-NOTICES.md").read().decode()
+        self.assertEqual(notices, "LICENSE of 1.0.0\nUNICODE-LICENSE.txt of 1.0.0\nTHIRD-PARTY-NOTICES.md of 1.0.0\n")
+
+    def test_there_is_no_release_without_them(self):
+        for name in ("LICENSE", "UNICODE-LICENSE.txt", "THIRD-PARTY-NOTICES.md"):
+            file = f"{self.blood}/toolchains/v1.0.0/{name}"
+            os.rename(file, file + ".away")
+            r = self.release()
+            os.rename(file + ".away", file)
+            self.assertEqual(r.returncode, 1, name)
+            self.assertIn("the notices of Blood are missing", r.stderr)
+            self.assertFalse(os.path.exists(self.archive), name)
 
 
 if __name__ == "__main__":

@@ -144,6 +144,22 @@ test "a message for a working agent waits apart until its turn starts, and a sto
     assert s.waiting.is_empty() && shown(s).ends_with("Asked: And the docs")
 }
 
+test "what came while no account was free is read with the next thing it is told, whatever that says" {
+    let later = vitals.core.Event { why: "you", ..ev(3, "message", "${WAITS}And the docs") }
+    let theirs = vitals.core.Event { why: "a2", ..ev(4, "message", "${WAITS}And hurry") }
+    for stopped in [false, true] {
+        let s = Story.new("a1", 0)
+        let _ = s.fill([ev(1, "user", "Go"), ev(2, "paused", "Waits for main"), later.clone(), theirs.clone()])
+        assert s.waits_long && s.waiting.len() == 2
+        if stopped {
+            let _ = s.fill([ev(5, "stopped", "Stopped")])
+            assert s.waits_long && s.waiting == [Waiting { text: "And the docs", from: "you" }]
+        }
+        let _ = s.fill([ev(if stopped { 6 } else { 5 }, "user", "Goes on with main")])
+        assert !s.waits_long && s.waiting.is_empty()
+    }
+}
+
 fn looks(s: Story) -> str {
     let out: Vec<Line> = []
     for i in s.items { out.append_move(lines_of(i, Name { text: "opus" }, Look {}, 60)) }

@@ -52,13 +52,18 @@ def turn():
 
 
 def team():
+    """In one shared folder. Each file must be in the change of the helper that wrote it, and not in the lead's."""
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one", "--allow-empty"]):
+        subprocess.run(["git", "-C", work, *args], check=True)
     start("Lead", "Use two helpers at the same time. One writes a two-line poem about rain to rain.txt, the other a two-line "
                   "poem about sun to sun.txt. When they are done, read both files and tell me which you like better.")
     settle()
     for a in agents():
         print(f"\n{a['name']} ({a['id']}) parent={a['parent'] or '-'} {a['state']} turns={a['turns']} steps={a['steps']}")
         show(a["id"])
-    print("\nfiles:", sorted(os.listdir(work)))
+    changes = {a["name"]: [e["detail"] for e in call(f"/api/agents/{a['id']}/events") if e["kind"] == "changed"] for a in agents()}
+    print("\nfiles:", sorted(os.listdir(work)), "| changes:", changes)
+    assert not changes["Lead"] and sorted(c for one in changes.values() for c in one) == ["A\train.txt", "A\tsun.txt"], "not each its own"
 
 
 def stop():
