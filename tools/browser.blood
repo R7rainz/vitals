@@ -19,13 +19,8 @@ pub fn browser_tools() -> Vec<Tool> {
     [
         Tool {
             name: "open_page",
-            about: "Like fetch_page, in a real browser with JavaScript. Slower: use it when fetch_page finds little. It cannot click or type.",
-            schema: r#"{"type":"object","properties":{"url":{"type":"string"},"part":{"type":"integer"}},"required":["url"]}"#,
-        },
-        Tool {
-            name: "screenshot",
-            about: "Save a picture of a web page in your folder.",
-            schema: r#"{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}"#,
+            about: "fetch_page in a real browser, with JavaScript. Slower, for when that finds little. It cannot click or type.",
+            schema: r#"{"type":"object","properties":{"url":{"type":"string"},"part":{"type":"integer"},"picture":{"type":"boolean","description":"Save a picture of it in your folder instead"}},"required":["url"]}"#,
         },
     ]
 }
@@ -35,8 +30,7 @@ pub fn run_browser(name: str, raw: str, dir: str) -> Option<ToolOutput>
 {
     let input = std.json.Value.parse(raw) ?? std.json.Value.Null
     match name {
-        "open_page" => .Some(open_page(input))
-        "screenshot" => .Some(screenshot(input, dir))
+        "open_page" => .Some(if input.get_view("picture") is .Some(p) && p.as_bool() == .Some(true) { screenshot(input, dir) } else { open_page(input) })
         _ => .None
     }
 }
