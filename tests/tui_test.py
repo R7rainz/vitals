@@ -1,13 +1,25 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import base64, ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
+import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
+
+import computer
 
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-with socket.socket() as probe:  # a free one, because several people test at once
-    probe.bind(("127.0.0.1", 0))
-    PORT = int(os.environ.get("VITALS_TEST_PORT", probe.getsockname()[1]))
+
+
+def free_port():
+    """Free, because several people test at once. Below the ones the system gives to any program, which could take it while
+    Vitals starts anew."""
+    while True:
+        port = random.randrange(20000, 30000)
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", port)):
+                return port
+
+
+PORT = int(os.environ.get("VITALS_TEST_PORT") or free_port())
 ESC, ENTER, DOWN = "\x1b", "\r", "\x1b[B"
 # What must be undone when the app ends: other screen, mouse, focus, paste, hidden cursor.
 MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": "h"}
@@ -52,7 +64,7 @@ class App:
             os.chdir("/tmp")
             as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
-                      {"PATH": os.environ["PATH"], "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+                      {"PATH": computer.pretend(home), "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
 
     def resize(self, height):
@@ -127,10 +139,15 @@ class Tui(unittest.TestCase):
         return [int(p) for p in out.split()]
 
     def kill_daemon(self):
-        for p in self.daemon():
-            os.kill(p, signal.SIGKILL)
+        """Also one that does not listen yet. It would meet the next test with the key of this one."""
         end = time.time() + 5
-        while self.daemon() and time.time() < end:
+        while pids := subprocess.run(["pgrep", "-f", f"serve --port {PORT}$"], capture_output=True, text=True).stdout.split():
+            self.assertLess(time.time(), end, "a Vitals of this test does not end")
+            for p in pids:
+                try:
+                    os.kill(int(p), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             time.sleep(0.05)
 
     def see(self, app, text, seconds=8):

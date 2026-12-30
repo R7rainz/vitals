@@ -1,18 +1,13 @@
 """Checks how Vitals finds out about a new version and installs it, with a made-up release server on this machine. No network and no AI
 account needed. The new version is this one with another number in it.
 Usage: ./build.sh && python3 tests/update_test.py"""
-import hashlib, http.server, json, os, shutil, socket, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.request, warnings
+import hashlib, http.server, json, os, shutil, subprocess, sys, tarfile, tempfile, threading, time, unittest, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, f"{ROOT}/tools")
 import changelog, install_test, tui_test
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+from tui_test import free_port
 
 
 def section(version, text="- something"):
