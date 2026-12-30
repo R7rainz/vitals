@@ -29,7 +29,7 @@ priv fn until(happened: || -> bool from { happened }) -> bool needs { std.sys.Cl
 priv fn answer_it(home: str, id: str, other: str, now: u64) needs { Room, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     assert until({ => vitals.core.Hub.find(id) is .Some(a) && a.asks_step })
     // While the person thinks another turn has the slot, another one the place, and another command may start.
-    assert Queue.take(1) is .Some(j) && j.agent == other
+    assert Queue.take() is .Some(j) && j.agent == other
     assert Room.turn_may_start("t2", false, now) && Room.command_may_start("x", "1", 7, now) && !Room.has_command(id)
     let asked = vitals.core.Hub.find(id) ?? vitals.core.Agent { id: "", name: "", dir: "" }
     assert (try answered(asked, "yes", asked.question)) is .Ok(true)
@@ -63,11 +63,13 @@ test "a question holds up nobody, and its command starts only after the yes and 
                 }
                 // Also after a failed check, or the test would never end.
                 defer handle.shutdown()
+                Queue.limit(1)
                 // Our own tool, and what Claude Code calls before its own.
                 for (id, other, ours) in [("a1", "b1", true), ("a2", "b2", false)] {
                     let now = vitals.core.now_ms()
-                    for x in [id.clone(), other.clone()] { assert (try send(x, "Go", "you")) is .Ok(_) }
-                    assert Queue.take(1) is .Some(j) && j.agent == id
+                    assert (try send(id, "Go", "you")) is .Ok(_)
+                    assert Queue.take() is .Some(j) && j.agent == id
+                    assert Queue.submit(Job { agent: other.clone(), prompt: "", from: "lead" })
                     Room.seen(.Some(Strain { cores: 4, load: 9.0 }), now)
                     assert Room.turn_may_start(id, true, now) && Room.turn_may_start("t1", false, now) && !Room.turn_may_start("t2", false, now)
                     publish(vitals.core.Event { kind: "status", agent: id.clone(), text: "Starting" })
@@ -82,7 +84,10 @@ test "a question holds up nobody, and its command starts only after the yes and 
                     assert ours || out.text.starts_with("{\"behavior\":\"allow\"")
                     Room.command_ended(id, "")
                     for x in ["t1", "t2"] { Room.turn_ended(x) }
-                    for x in [id.clone(), other.clone()] { assert Queue.finish(x) is .None }
+                    for x in [id.clone(), other.clone()] {
+                        assert Queue.finish(x) is .None
+                        Queue.free(x)
+                    }
                 }
                 handle.shutdown()
                 web.join_ok()
