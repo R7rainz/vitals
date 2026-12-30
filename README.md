@@ -42,7 +42,7 @@ comes on top. <a href="docs/STATUS.md">What else was measured, and what was not<
 | **"It says it is done."** | Vitals runs your project's own check and sends failed work back, up to 3 times |
 | **"Oh no. Not that file."** | `/undo` takes back any turn in a Git project, and leaves your branch and staged files alone |
 | **"Limit reached."** | Put your accounts in an order, and the work moves on to the next one |
-| **"My laptop died."** | Every step is on the disk when it happens. A cut-off agent goes on from where it was |
+| **"My laptop died."** | Every step is on the disk when it happens. One key lets a cut-off agent go on from where it was |
 | **"It fell asleep at 90%."** | A Mac stays awake while an agent works, and only then |
 | **"Why is my fan so loud?"** | An agent that waits is a file, not a process |
 
@@ -87,7 +87,7 @@ flowchart LR
     daemon --> b[an API]
 ```
 
-Close the app and the agents go on. Kill all of it, and at the next start they go on from the last finished step.
+Close the app and the agents go on. Kill all of it, and at the next start one key lets them go on from the last finished step.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) tells the rest, and why.
 
 ## Safety
@@ -97,7 +97,7 @@ Close the app and the agents go on. Kill all of it, and at the next start they g
   agent with a shell can still edit files, those of Vitals too.
 - Stop ends what an agent started. A program that cuts itself loose on purpose, as some servers do, can go on after a crash of
   Vitals.
-- Vitals listens on this computer only, behind a key. It never reads your Claude Code login, and it hides your API keys in
+- Vitals listens on this computer only, behind a key. It never reads your Claude Code login, and API keys you add are in private files of their own, hidden in
   everything it saves or shows.
 
 ## Build it with us
