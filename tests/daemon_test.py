@@ -873,11 +873,13 @@ esac
     def claude_that(self, does):
         """Starts Vitals with a stand-in for Claude Code that calls our tools as that does, with exactly the command it was given
         for them. Returns what its runs noted in `seen`."""
-        fake, log = f"{self.home}/fake-claude", f"{self.home}/log"
+        fake, log = f"{self.home}/fake-claude", f"{self.home}/runs"
+        open(log, "w").close()
         with open(fake, "w") as f:
             f.write(f"""#!{sys.executable}
 import json, subprocess, sys
 args, prompt = sys.argv[1:], sys.stdin.read()
+print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
 after = lambda word: args[args.index(word) + 1]
 server = json.loads(after("--mcp-config"))["mcpServers"]["vitals"]
 p = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
