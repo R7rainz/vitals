@@ -1,0 +1,60 @@
+namespace vitals.engines
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent_view(path) ?? "/")?
+    std.sys.write_text(path, text)?
+}
+
+/// Where each of `words` stands in `text`, to compare their order.
+priv fn places(text: str, words: Vec<str>) -> Vec<u64> { [text.find(w) ?? 0 for w in words] }
+
+test "the notes of a project arrive from the highest folder down, with the files they name" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = std.sys.Fs.resolve(tmp.path())?
+        let root = "$base/project"
+        for (file, text) in [
+            ("$base/CLAUDE.md", "Above"), ("$root/.git/HEAD", ""), ("$root/AGENTS.md", "Agents"), ("$root/.claude/rules/b.md", "Rule"), ("$root/sub/CLAUDE.md", "Here\n- see @more.md and @nobody\n```\n@code.md\n```")
+            ("$root/sub/more.md", "More\n@../sub/CLAUDE.md @more.md @../far.md"), ("$root/far.md", "Far"), ("$root/sub/code.md", "Code"), ("$root/sub/AGENTS.md", "Beside"), ("$root/sub/deep/CLAUDE.md", "Below")
+            ("$root/.claude/rules/py.md", "---\npaths: \"*.py\"\n---\nPython")
+        ] { put(file, text)? }
+        let n = read_notes("$root/sub")
+        let at = places(n.text, ["Above", "Agents", "Rule", "Here", "More", "Far"])
+        for i in 1..at.len() { assert at[i] > at[i - 1] && at[i - 1] > 0 }
+        for word in ["Code", "Beside", "Below", "Python"] { assert !n.text.contains(word) }
+        assert n.text.split("Here").len() == 2 && n.left_out == ["$root/.claude/rules/py.md is for some files only"]
+    }
+}
+
+test "the notes of a stranger's project read nothing outside it, and never without end" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = std.sys.Fs.resolve(tmp.path())?
+        let root = "$base/project"
+        put("$base/private.md", "SECRET")?
+        put("$base/project-two/x.md", "SECRET")?
+        put("$root/.git/HEAD", "")?
+        // Each way out alone, because only the first few are named.
+        for way in ["@$base/private.md", "@../private.md", "@../project-two/x.md", "@link.md", "@folder/private.md", "@~/private.md", "@/dev/zero"] {
+            put("$root/CLAUDE.md", "Mine $way")?
+            if !std.sys.Fs.exists("$root/link.md")? { std.sys.Fs.symlink("$base/private.md", "$root/link.md")?; std.sys.Fs.symlink(base, "$root/folder")? }
+            let n = read_notes(root)
+            assert n.text.contains("Mine") && !n.text.contains("SECRET") && n.left_out.len() == 1
+        }
+        std.sys.Fs.remove("$root/CLAUDE.md")?
+        std.sys.Fs.symlink("$base/private.md", "$root/CLAUDE.md")?
+        assert !read_notes(root).text.contains("SECRET") && read_notes(root).left_out.len() == 1
+        std.sys.Fs.remove("$root/CLAUDE.md")?
+        let _ = std.sys.Process.run(std.sys.Command { args: ["$root/pipe"], ..std.sys.command("mkfifo") })?
+        put("$root/CLAUDE.md", "Mine @pipe @long.md @long2.md @long3.md")?
+        for name in ["long.md", "long2.md"] { put("$root/$name", std.text.repeat("x", MAX_TOLD / 2 + 1))? }
+        put("$root/long3.md", std.text.repeat("x", MAX_TOLD + 1))?
+        let n = read_notes(root)
+        assert n.text.len() < MAX_TOLD + 1000 && n.left_out.len() == 3
+        // More names than anybody looks at.
+        put("$root/CLAUDE.md", std.text.repeat("@pipe @none ", 100_000 / 12))?
+        assert read_notes(root).left_out.len() == 1
+    }
+}
