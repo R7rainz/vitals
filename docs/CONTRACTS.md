@@ -145,7 +145,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay |
 | `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
-| `POST /api/agents/{id}/stop` | | Agent. Its helpers stop too |
+| `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it | Agent. Its helpers stop too, and its reminders are gone |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
