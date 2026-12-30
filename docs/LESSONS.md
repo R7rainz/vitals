@@ -56,6 +56,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   first. `disableAllHooks` in `--settings` ends that, also for a project that sets it to false. `tests/real_trust.py` tries it.
 - **In Claude Code a `cd` moves the next command too**, so a question "Command: rm -r build" did not say where. `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`
   in the `env` of `--settings` starts each one in the project, and Claude Code tells the model so. Before a yes counts, list every field a tool can get.
+- **A project's `env` works like a hook.** `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_ENV_FILE` in its settings ran a script of the project with every
+  command that got a yes, though its hooks were off. An empty value in `--settings` wins. `PATH` still counts, and GUIDE says so.
 - **Claude Code gives up on a tool of ours that says nothing for long**, so a question to the person would have failed by itself. A `timeout` for the
   server in `--mcp-config` replaces that limit. To try it, set `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` low: it looks only every half minute.
 - **Any program can play the model:** `ANTHROPIC_BASE_URL` on a small local server showed all of this without a login or tokens. Only the

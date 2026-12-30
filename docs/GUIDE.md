@@ -268,12 +268,14 @@ plan. Whatever else you write is what you want changed in it.
 - **Only you change the mode.** No tool of an agent can. An agent in `auto` works with your rights though, so Vitals cannot stop one that
   goes around its tools.
 
-In `ask` the question shows the command, or the file and the text that changes. A long text is cut there, and the step above the question has more
-of it. Answer `yes`, or press Esc and then `y`, and the same turn goes on. Anything else is a no: that step does not run, and the agent
-reads what you wrote.
+In `ask` the question shows the command, or the file and the text that changes. Answer `yes`, or press Esc and then `y`, and the same turn goes
+on. Anything else is a no: that step does not run, and the agent reads what you wrote.
+
+A long text is cut in the question, and it says so. Ctrl+O shows the step above with more of it, up to about 32,000 characters. Of a change that is
+longer it shows nothing. Say no to that one and ask for smaller steps.
 
 **The question also says what you would not see from that**: that the text changes everywhere in the file, and in how many places. That a file
-is there already and gets replaced as a whole. That a link leads to another file, or that the file is outside the project. That a command goes on
+is there already and gets replaced as a whole, or emptied. That a link leads to another file, or that the file is outside the project. That a command goes on
 in the background, or runs without the sandbox of Claude Code. And whatever else the step was given that Vitals does not know.
 
 - **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow.
@@ -282,6 +284,8 @@ in the background, or runs without the sandbox of Claude Code. And whatever else
   in your place. Nobody has tried that yet.
 - **The hooks of a project do not run in `ask`**, also when you trust it, because a hook can say yes in your place. So a formatter that the
   project starts after each change does not run there either. In `auto` and `plan` the hooks of a project you trust run by themselves.
+- **A project you trust still decides what a command means.** Its files say what `npm test` does, and its Claude Code settings can say where a program
+  such as `npm` is looked for (`PATH`). The question shows the command, not what is behind it.
 - **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.
 - **While it waits for your answer other agents go on.** It does not count as one of the agents at work, unless more questions are open than
   `slots` allows agents. Its turn is still running, so the Mac stays awake for it, and Ctrl+C stops it.

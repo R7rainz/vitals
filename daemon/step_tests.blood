@@ -46,9 +46,11 @@ test "what is in the file already, a link and another folder are said" {
         // The project behind a link is still the project.
         assert asks_in("$base/door", "Edit", everywhere("$base/door/a.txt")).contains("a.txt\nText: one → two\nPlaces: 3\n\n")
         assert asks_in(dir, "Write", "{\"file_path\":\"a.txt\",\"content\":\"x\"}").starts_with("Replace all of this file?\n\nFile: a.txt\nUntil now: 2 lines\nText: x\n\n")
+        assert asks_in(dir, "Write", "{\"file_path\":\"a.txt\",\"content\":\"\"}").starts_with("Empty this file?\n\nFile: a.txt\nUntil now: 2 lines\nText: (nothing)\n\n")
         let real = std.sys.Fs.resolve(base)?
         assert asks_in(dir, "Edit", everywhere("link.txt")).contains("File: link.txt\nLeads to: $real/other.txt\nPlace: outside the project\nText: one → two\nPlaces: 3\n")
         assert asks_in(dir, "Edit", everywhere("near.txt")).contains("File: near.txt\nLeads to: $real/work/a.txt\nText: ")
+        assert asks_in(dir, "Edit", everywhere("sub/../a.txt")).contains("File: sub/../a.txt\nText: one → two\nPlaces: 3\n")
         assert asks_in(dir, "Write", "{\"file_path\":\"../new.txt\",\"content\":\"x\"}").starts_with("Write this new file?\n\nFile: ../new.txt\nPlace: outside the project\nText: x\n")
     }
 }
@@ -67,8 +69,13 @@ test "a change far down in a long text is in the question" {
         let same = "the same line\\n".repeat(200)
         let text = asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"${same}keep it\",\"new_string\":\"${same}drop it\"}")
         assert text.contains("Text until now:\n> ... 2800 bytes before this stay\n> keep it\nText from now on:\n> ... 2800 bytes before this stay\n> drop it\n")
-        // On one line there is no better place to begin.
-        assert asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"${"x".repeat(2000)}a\",\"new_string\":\"${"x".repeat(2000)}b\"}").contains("more bytes")
+        // One long line, such as a file made small, begins shortly before the change. No letter is cut in half, also where two begin alike.
+        for (letters, was, now) in [("x", "a", "b"), ("\\\"n\\\":1,", "keep", "drop"), ("ü", "é", "è"), ("界", "a", ""), ("🙂", "", "b")] {
+            let line = letters.repeat(1700)
+            let text = asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"$line$was$line\",\"new_string\":\"$line$now$line\"}")
+            let near = letters.replace("\\", "").repeat(4)
+            assert text.contains("bytes before this stay\n") && text.contains("$near$was$near") && text.contains("$near$now$near") && text.contains("more bytes")
+        }
     }
 }
 

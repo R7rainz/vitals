@@ -277,6 +277,7 @@ test "a step that waits for a yes did not run yet, and a no is no failure" {
     let no = vitals.core.Event { call: "c2", tool: "Bash", ok: false, why: vitals.core.REFUSED, detail: "${vitals.core.SAID_NO}. Do not", ..ev(9, "result", "") }
     let _ = s.fill([vitals.core.Event { call: "7", ok: false, ..ev(8, "answer", "no") }, no.clone()])
     assert steps_told(s) == "ran 1 command, you said no | RAN make | REFUSED rm x"
+    for i in s.items { if i.is_no() { assert !lines_of(Item { shut: false, took: 3000, ..i.clone() }, Name {}, Look {}, 60)[0].pieces.any({ p => p.ink is .Bad }) } }
     // What Claude Code holds back by itself, and what broke, did go wrong.
     let _ = s.fill([does(10, "c3", "ls"), vitals.core.Event { call: "c3", seq: 11, detail: "Too risky", ..no.clone() }])
     assert steps_told(s).ends_with("RAN make | REFUSED rm x | REFUSED ls") && steps_told(s).starts_with("ran 1 command, you said no, 1 failed, red | ")

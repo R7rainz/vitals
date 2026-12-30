@@ -59,9 +59,9 @@ fn step_question(step: NextStep, dir: str) -> str needs { std.sys.Fs } fails { N
         "write" | "write_file" => {
             let text = vitals.engines.clip(vitals.engines.text_at(v, "content"), MAX_FILE_TEXT)
             let real = real_file(file, dir)
-            let asks = if std.sys.Fs.exists(real) ?? true { "Replace all of this file?" } else { "Write this new file?" }
+            let asks = if !(std.sys.Fs.exists(real) ?? true) { "Write this new file?" } else if text.is_empty() { "Empty this file?" } else { "Replace all of this file?" }
             let had = if file_now(real) is .Some(old) { "Until now: ${lines_in(old)}" } else { "" }
-            (asks, [place(file, dir)?, had, part("Text", text, text)?, others(v, ["file_path", "content", "description"])?])
+            (asks, [place(file, dir)?, had, if text.is_empty() { "Text: (nothing)" } else { part("Text", text, text)? }, others(v, ["file_path", "content", "description"])?])
         }
         _ => ("Let it use ${vitals.core.headline(step.tool)}?", [part("With", vitals.engines.clip(step.input, MAX_FILE_TEXT), vitals.engines.clip(step.input, MAX_FILE_TEXT))?])
     }
@@ -113,7 +113,11 @@ priv fn lines_in(text: str) -> str {
     if n == 1 { "1 line" } else { "$n lines" }
 }
 
-/// A long text begins with the first line that changes. Cut from its start, the change itself could be missing.
+/// Bytes that show where in a long line a change is.
+const NEARBY: u64 = 60
+
+/// A long text begins with the first line that changes, or shortly before the change where that line is long. Cut from its start,
+/// the change itself could be missing.
 priv fn from_change(old: str, new: str) -> (str, str) {
     if old.len() <= MAX_FILE_TEXT && new.len() <= MAX_FILE_TEXT { return (old.clone(), new.clone()) }
     let (same, line): (u64, u64) = (0, 0)
@@ -121,6 +125,8 @@ priv fn from_change(old: str, new: str) -> (str, str) {
         same += 1
         if old.byte(same - 1) == '\n' { line = same }
     }
-    let before = if line > 0 { "... $line bytes before this stay\n" } else { "" }
-    (vitals.engines.clip("$before${old[line..]}", MAX_FILE_TEXT), vitals.engines.clip("$before${new[line..]}", MAX_FILE_TEXT))
+    // Both are the same up to there, so a letter of several bytes begins at the same place in both.
+    let start = if same - line > NEARBY { old.floor_char_boundary(same - NEARBY) } else { line }
+    let before = if start > 0 { "... $start bytes before this stay\n" } else { "" }
+    (vitals.engines.clip("$before${old[start..]}", MAX_FILE_TEXT), vitals.engines.clip("$before${new[start..]}", MAX_FILE_TEXT))
 }
