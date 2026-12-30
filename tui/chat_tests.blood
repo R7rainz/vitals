@@ -161,6 +161,17 @@ test "Ctrl+C never closes the app by surprise" {
     assert asked.confirm is .Some(_) && asked.on_key('c', terminal.MOD_CTRL) is .Redraw && asked.confirm is .None
 }
 
+test "the line under the box keeps the branch whole, however long the folder" {
+    for w in [60u16, 80, 100] {
+        let app = ready(w.to_u64())
+        app.agents[app.find("a") ?? 0].dir = "/work/a-folder-with-a-long-name/and-another-one/shop"
+        app.go("a")
+        press(mut app, "i")
+        app.branches.insert("/work/a-folder-with-a-long-name/and-another-one/shop", "feature/login")
+        assert picture(mut app, w, false).contains("(feature/login)")
+    }
+}
+
 test "the box grows with the text, and the conversation keeps its room" {
     let app = ready(80)
     app.go("a")
