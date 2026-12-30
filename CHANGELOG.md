@@ -4,7 +4,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-Nothing yet.
+- When work moves on to another account, the chat says that it is a login: "Goes on with the login work, because the login main is used up until 15:40".
 
 ## 0.1.0 (2026-12-30)
 

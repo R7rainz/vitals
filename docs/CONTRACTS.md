@@ -17,7 +17,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters, `why` = `refused` when Claude Code did not let it through |
 | `usage` | tokens and cost | token fields, `account`, `model`, `detail` = `paid` when an API key is charged |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
-| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
+| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with the login work-2, because the login main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
 | `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |

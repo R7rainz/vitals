@@ -174,22 +174,25 @@ priv fn check(ask: NewAccount) fails { Refused } {
 /// The name the person gave it.
 pub fn Account.shown(a: Account) -> str { if a.label.is_empty() { a.id.clone() } else { a.label.clone() } }
 
-/// Why an account does not answer, as in `main is used up until 15:40`. `until` is Unix seconds, `now` Unix milliseconds.
+/// The same in a sentence. Beside others a name alone would not say that it is a login.
+priv fn Account.named(a: Account) -> str { if a.kind == "claude" { "the login ${a.shown()}" } else { a.shown() } }
+
+/// Why an account does not answer, as in `the login main is used up until 15:40`. `until` is Unix seconds, `now` Unix milliseconds.
 /// `model` is empty unless only that one is used up.
 pub fn down_text(a: Account, reason: str, until: u64, model: str, now: u64) -> str needs { std.sys.Clock } {
     let when = if until * 1000 > now { " until ${vitals.core.time_text(until * 1000, now)}" } else { "" }
     let what = if model.is_empty() { "" } else { " for $model" }
     match reason {
         "login" => "${a.shown()} needs a new login"
-        "limit" => "${a.shown()} is used up$what$when"
-        "full" => "${a.shown()} is almost used up$what$when"
-        "off" => "${a.shown()} is switched off"
-        _ => "${a.shown()} is not answering"
+        "limit" => "${a.named()} is used up$what$when"
+        "full" => "${a.named()} is almost used up$what$when"
+        "off" => "${a.named()} is switched off"
+        _ => "${a.named()} is not answering"
     }
 }
 
 pub fn switch_text(to: Account, from: Account, reason: str, until: u64, model: str, now: u64) -> str needs { std.sys.Clock } {
-    "Goes on with ${to.shown()}, because ${down_text(from, reason, until, model, now)}"
+    "Goes on with ${to.named()}, because ${down_text(from, reason, until, model, now)}"
 }
 
 /// What has to happen before an account can serve again.
@@ -232,7 +235,7 @@ pub fn free_for(home: str, now: u64, model: str, current: str) -> Option<Account
 
 /// What the person reads when work goes on with `to` that was done by the account `from`. `now` is Unix milliseconds.
 pub fn goes_on_text(home: str, from: str, to: Account, model: str, now: u64) -> str needs { std.sys.Fs, std.sys.Clock } {
-    let plain = "Goes on with ${to.shown()}"
+    let plain = "Goes on with ${to.named()}"
     if from == to.id { return plain }
     let .Some(old) = (load(home) ?? return plain).find({ a => a.id == from }) else { return plain }
     if !old.enabled { return switch_text(to, old, "off", 0, "", now) }

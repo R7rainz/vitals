@@ -1310,7 +1310,7 @@ out(type="result", is_error=False, result="Done")
             self.assertTrue(os.path.exists(f"{self.home}/{login}/projects/-tmp/{first['session']}.jsonl"))
         lines = [e["text"] for e in self.events(id, "account")]
         self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r"^Goes on with work, because main is used up until \d+ ... \d\d:\d\d$")
+        self.assertRegex(lines[0], r"^Goes on with the login work, because the login main is used up until \d+ ... \d\d:\d\d$")
         # It stays there also when the first one is free again, because its conversation is cached there. A new chat does not.
         self.put("main/limit", "")
         self.call("POST", "/api/accounts", {"id": "main", "kind": "claude", "config_dir": f"{self.home}/main"})
@@ -1356,7 +1356,7 @@ out(type="result", is_error=False, result="Done")
         self.call("POST", "/api/accounts", {"id": "work", "kind": "claude", "config_dir": f"{self.home}/work"})
         for id in ids[:2]:
             self.wait(id, "idle")
-            self.assertTrue(self.events(id, "user")[-1]["text"].startswith("Goes on with work"))
+            self.assertTrue(self.events(id, "user")[-1]["text"].startswith("Goes on with the login work"))
             self.assertEqual(self.events(id, "say")[-1]["text"], "Done by work")
         prompt = next(p for _, p in self.asked("work") if "In blue" in p)
         self.assertIn("Paint room 0", prompt)

@@ -154,10 +154,11 @@ test "what an agent waits for, and what is said when it goes on" {
         put(home, NewAccount { id: "work", kind: "claude", config_dir: "/tmp/second" })?
         let work = (load(home)?).find({ a => a.id == "work" }) ?? Account { id: "", kind: "" }
         provide { Noon } {
-            assert goes_on_text(home, "main", work, "", now * 1000) == "Goes on with work, because main needs a new login"
-            assert goes_on_text(home, "work", work, "", now * 1000) == "Goes on with work" && goes_on_text(home, "gone", work, "", now * 1000) == "Goes on with work"
+            assert goes_on_text(home, "main", work, "", now * 1000) == "Goes on with the login work, because main needs a new login"
+            assert goes_on_text(home, "work", work, "", now * 1000) == "Goes on with the login work" && goes_on_text(home, "gone", work, "", now * 1000) == "Goes on with the login work"
             fell(home, "main", r#"{"reason":"limit","until":50000}"#)?
-            assert goes_on_text(home, "main", work, "", now * 1000) == "Goes on with work, because main is used up until 13:53"
+            assert goes_on_text(home, "main", work, "", now * 1000) == "Goes on with the login work, because the login main is used up until 13:53"
+            assert switch_text(Account { id: "k", kind: "api", label: "Mine" }, work, "off", 0, "", 0) == "Goes on with Mine, because the login work is switched off"
         }
         put(home, NewAccount { id: "main", kind: "claude", enabled: false })?
         put(home, NewAccount { id: "work", kind: "claude", config_dir: "/tmp/second", enabled: false })?
