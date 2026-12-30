@@ -54,15 +54,17 @@ test "helpers, runs of programs and empty sessions are no chats of a person" {
         for (messages, rest, is_one) in [
             (TALK.clone(), AFTER.clone(), true)
             (TALK.clone(), "$AFTER,\"system_prompt\":\"You judge.\"", false)
-            (task.clone(), AFTER.clone(), false)
+            // A helper is told apart, see below.
+            (task.clone(), AFTER.clone(), true)
             // The person wrote to it.
             ("$task$typed", AFTER.clone(), true)
             ("", AFTER.clone(), false)
             (TALK[0..200].clone(), "", false)
         ] {
             let home = session("s1", messages, rest, "")
-            let found = look_at(files_in(Places { jcode: "$home/jcode" })[0]) is .Some(_)
-            assert found == is_one
+            let found = look_at(files_in(Places { jcode: "$home/jcode" })[0])
+            assert found is .Some(_) == is_one
+            if found is .Some(c) { assert c.helper == (messages == task) }
             std.sys.Fs.remove_tree(home) ?? ()
         }
     }

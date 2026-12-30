@@ -1,0 +1,103 @@
+namespace vitals.elsewhere
+
+const ID: str = "0a1b2c3d-1111-4222-8333-444455556666"
+
+/// A line of a session: `more` stands beside the message.
+priv fn line_of(kind: str, content: str, second: u64, more: str) -> str {
+    let model = if kind == "assistant" { ",\"model\":\"claude-opus-5-6\"" } else { "" }
+    "{\"parentUuid\":null,\"type\":\"$kind\",\"message\":{\"role\":\"$kind\"$model,\"content\":$content},\"cwd\":\"/work/shop\",\"gitBranch\":\"till\",\"entrypoint\":\"cli\",\"timestamp\":\"2026-12-01T10:00:0${second}Z\"$more}\n"
+}
+
+priv fn a_talk_of_claude() -> str {
+    std.text.join([
+        "{\"type\":\"mode\",\"mode\":\"normal\"}\n"
+        line_of("user", "\"Look at this: <b>\"", 0, ",\"isMeta\":true")
+        line_of("user", "\"Fix the till\"", 1, "")
+        "{\"type\":\"ai-title\",\"aiTitle\":\"Till rounding\"}\n"
+        line_of("assistant", "[{\"type\":\"thinking\",\"thinking\":\"Hm\",\"signature\":\"x\"}]", 2, "")
+        line_of("assistant", "[{\"type\":\"text\",\"text\":\"I look.\"}]", 2, "")
+        line_of("assistant", "[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"npm test\",\"description\":\"Run the tests\"}}]", 3, "")
+        line_of("user", "[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"1 failed\",\"is_error\":true}]", 4, "")
+        line_of("assistant", "[{\"type\":\"text\",\"text\":\"Somewhere else\"}]", 4, ",\"isSidechain\":true")
+        line_of("user", "\"This session is being continued. The till rounds.\"", 5, ",\"isCompactSummary\":true")
+        line_of("user", "\"<command-name>/compact</command-name>\"", 5, "")
+        line_of("user", "[{\"type\":\"text\",\"text\":\"[Request interrupted by user]\"}]", 6, "")
+        line_of("user", "[{\"type\":\"image\",\"source\":{}},{\"type\":\"text\",\"text\":\"[Image #1] Go on\"}]", 7, "").replace("/work/shop", "/work/shop/src")
+        line_of("assistant", "[{\"type\":\"text\",\"text\":\"Done.\"}]", 8, "")
+        line_of("assistant", "[{\"type\":\"text\",\"text\":\"API Error: 429\"}]", 9, "").replace("claude-opus-5-6", NO_REAL_MODEL)
+        "{\"type\":\"user\",\"mess"
+    ], "")
+}
+
+priv fn kept_as(text: str, name: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    let home = "/tmp/vitals-elsewhere-${vitals.core.random_hex(6) ?? "x"}"
+    std.sys.Fs.make_dir_all("$home/projects/-work-shop") ?? ()
+    std.sys.Fs.write("$home/projects/-work-shop/$name.jsonl", std.bytes.of_str(text)) ?? ()
+    home
+}
+
+test "a chat of Claude Code is listed with what its file says, under the name the person gave it" {
+    provide { std.sys.Host } {
+        for (own, title) in [("", "Till rounding"), ("{\"type\":\"custom-title\",\"customTitle\":\"My till\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"Till rounding\"}\n", "My till")] {
+            let home = kept_as("$own${a_talk_of_claude()}", ID)
+            let places = Places { claude: ["/nowhere", home.clone()] }
+            let f = files_in(places)[0]
+            let c = look_at(f) ?? Chat { source: "", id: "" }
+            assert c.title == title && c.id == ID && c.source == CLAUDE && c.dir == "/work/shop" && c.branch == "till" && c.model == "claude-opus-5-6" && !c.helper
+            assert c.asked == "[Image #1] Go on" && c.answer == "Done."
+            assert file_of(places, CLAUDE, ID) is .Some(_) && file_of(places, CLAUDE, "../$ID") is .None
+            std.sys.Fs.remove_tree(home) ?? ()
+        }
+    }
+}
+
+test "what happened in a chat of Claude Code comes in our words, also before it was made shorter" {
+    provide { std.sys.Host } {
+        let home = kept_as(a_talk_of_claude(), ID)
+        let all: Vec<vitals.core.Event> = []
+        let told = read_chat(file_of(Places { claude: [home.clone()] }, CLAUDE, ID) ?? Found { source: "", id: "", path: "" }, { some => all.append_move(some.clone()); true })?
+        assert std.text.join([e.kind.clone() for e in all], " ") == "user think say tool result stopped user say done"
+        assert all[0].text == "Fix the till" && all[0].ts == 1_796_119_201_000 && all[3].text == "Run the tests" && all[3].why == "npm test" && !all[4].ok
+        assert all[6].text.contains("a picture that did not come along") && told.summary.contains("The till rounds.")
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}
+
+test "what programs and side agents did with Claude Code is no chat of a person, and neither is one without a word" {
+    provide { std.sys.Host } {
+        for (text, name) in [
+            // Vitals starts it like this too.
+            (a_talk_of_claude().replace("\"entrypoint\":\"cli\"", "\"entrypoint\":\"sdk-cli\""), ID.clone())
+            (a_talk_of_claude(), "agent-a1b2c3d4")
+            ("{\"type\":\"mode\",\"mode\":\"normal\"}\n", ID.clone())
+            (line_of("user", "\"<command-name>/clear</command-name>\"", 1, ""), ID.clone())
+        ] {
+            let home = kept_as(text, name)
+            let found = [look_at(f) is .Some(_) for f in files_in(Places { claude: [home.clone()] })]
+            assert found.all({ x => !x })
+            std.sys.Fs.remove_tree(home) ?? ()
+        }
+    }
+}
+
+test "a command of the project counts as what the person wrote, and one of Claude Code itself does not" {
+    assert as_typed("<command-message>ship</command-message>\n<command-name>/ship</command-name>\n<command-args>the till</command-args>") == "/ship the till"
+    assert as_typed("<command-message>ship</command-message>\n<command-name>/ship</command-name>") == "/ship"
+    let m = std.json.Value.parse("{\"role\":\"user\",\"content\":\"<command-name>/model</command-name>\\n<command-message>model</command-message>\\n<command-args>opus</command-args>\"}")?
+    assert words_in(m).is_empty()
+}
+
+test "a chat that jcode took over from Claude Code is there once, until the original goes on" {
+    provide { std.sys.Host } {
+        let home = kept_as(a_talk_of_claude(), ID)
+        std.sys.Fs.make_dir_all("$home/jcode/sessions") ?? ()
+        let places = Places { jcode: "$home/jcode", claude: [home.clone()] }
+        assert [f.source.clone() for f in files_in(places)] == [CLAUDE.clone()]
+        std.sys.Fs.write("$home/jcode/sessions/imported_cc_$ID.json", std.bytes.of_str("{}")) ?? ()
+        assert [f.source.clone() for f in files_in(places)] == [JCODE.clone()]
+        std.sys.Clock.sleep(std.time.millis(20))
+        std.sys.Fs.write("$home/projects/-work-shop/$ID.jsonl", std.bytes.of_str(a_talk_of_claude())) ?? ()
+        assert files_in(places).len() == 2
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}

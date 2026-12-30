@@ -40,7 +40,7 @@ class Daemon(unittest.TestCase):
         self.proc.wait()
 
     def start(self, umask=-1):
-        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home), "JCODE_HOME": f"{self.home}/jcode"}  # never the real chats of whoever runs this
+        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home), "JCODE_HOME": f"{self.home}/jcode", "CLAUDE_CONFIG_DIR": f"{self.home}/usual"}  # never the real chats of whoever runs this
         with open(f"{self.home}/log", "a") as log:
             self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
         for _ in range(600):
@@ -1223,11 +1223,13 @@ has = lambda name: open(f"{d}/{name}").read() if os.path.exists(f"{d}/{name}") e
 def out(**v): print(json.dumps(v), flush=True)
 def bad(**v): out(type="result", is_error=True, **v); sys.exit(1)
 old = args[args.index("--resume") + 1] if "--resume" in args else ""
-id, folder = old or str(uuid.uuid4()), f"{d}/projects/-tmp"
+fork = "--fork-session" in args
+id, folder = old if old and not fork else str(uuid.uuid4()), f"{d}/projects/-tmp"
 os.makedirs(folder, exist_ok=True)
 with open(f"{d}/asked", "a") as f: f.write(json.dumps([old, prompt]) + "\\n")
-if old and not os.path.exists(f"{folder}/{id}.jsonl"): bad(errors=[f"No conversation found with session ID: {old}"])
+if old and not os.path.exists(f"{folder}/{old}.jsonl"): bad(errors=[f"No conversation found with session ID: {old}"])
 if old and has("stranger"): bad(result="API Error: 400 This conversation cannot be continued")
+if fork: open(f"{folder}/{id}.jsonl", "w").write(open(f"{folder}/{old}.jsonl").read())
 with open(f"{folder}/{id}.jsonl", "a") as f: f.write(json.dumps(prompt) + "\\n")
 out(type="system", subtype="init", session_id=id, model="claude-opus-5-6")
 if has("out"): bad(result="Not logged in. Please run /login")
@@ -1460,6 +1462,28 @@ out(type="result", is_error=False, result="Done")
         self.call("POST", f"/api/agents/{a['id']}/prompt", {"text": "step"})
         self.until(lambda: here("s1")["turns"] == 2 and here("s1")["state"] == "idle")
         self.assertEqual(read(), before)
+
+    def test_a_chat_of_claude_code_goes_on_as_the_same_conversation(self):
+        self.two_logins()
+        id, folder, shop = "0a1b2c3d-1111-4222-8333-444455556666", f"{self.home}/work/projects/-tmp", f"{self.home}/shop"
+        os.makedirs(folder), os.makedirs(shop)
+        line = lambda who, words: json.dumps({"type": who, "entrypoint": "cli", "cwd": shop, "timestamp": "2026-12-01T10:00:00Z", "message": {"role": who, "content": words}}) + "\n"
+        whole = line("user", "Fix the till") + line("assistant", [{"type": "text", "text": "It is fixed."}])
+        self.put(f"work/projects/-tmp/{id}.jsonl", whole)
+        self.assertEqual([(c["source"], c["title"], c["answer"]) for c in self.call("GET", "/api/elsewhere")[1]["chats"]], [("claude", "Fix the till", "It is fixed.")])
+        self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "claude", "id": id})[0], 202)
+        here = lambda: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"claude:{id}"), None)
+        self.until(here)
+        said = []
+        for turns, words in ((2, "And now?"), (3, "And then?")):
+            said.append(here()["session"])
+            self.call("POST", f"/api/agents/{here()['id']}/prompt", {"text": words})
+            self.until(lambda: here()["turns"] == turns and here()["state"] == "idle")
+        # The login that has it goes on with it, first with the original and then with one of its own.
+        self.assertEqual((self.asked("work"), self.asked("main"), said[0]), ([[id, "And now?"], [said[1], "And then?"]], [], id))
+        self.assertNotEqual(said[1], id)
+        self.assertEqual(self.read(f"{folder}/{id}.jsonl"), whole)
+        self.assertTrue(self.read(f"{folder}/{said[1]}.jsonl").startswith(whole))
 
     def test_a_restart_keeps_history_and_marks_cut_off_turns(self):
         done, cut = self.new("step"), self.new("slow slow slow slow slow slow")

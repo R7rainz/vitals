@@ -413,19 +413,23 @@ The list has this folder first, then the other folders, then what you closed. It
 known, how many messages it has, how large it is and when it was used last. Under the one you are on you read what you wrote last and the last
 answer. Type to search in names, folders, branches and models.
 
-### Go on with a chat from jcode
+### Go on with a chat from jcode or Claude Code
 
-Do you have chats in [jcode](https://github.com/1jehuang/jcode)? They stand in the same list, with `jcode` behind their name. Press Enter on
-one: Vitals makes a copy with all of its history and opens it, and you write the next message. The chat then says "This chat goes on here. The
-original in jcode stays as it is", and how much the agent knows.
+Do you have chats in [jcode](https://github.com/1jehuang/jcode) or Claude Code? They stand in the same list, with `jcode` or `Claude` behind
+their name. Press Enter on one: Vitals makes a copy with all of its history and opens it, and you write the next message. The chat then says
+"This chat goes on here. The original in jcode stays as it is", and how much the agent knows.
 
-- A long chat does not fit into a model. The agent gets the newest part word for word, the summary that jcode wrote about the older part when
-  there is one, and a tool to search the rest. You see all of it.
-- Vitals only reads the files of jcode: to show this list, to find a chat you ask for, and on the first screen, to offer you one. It never
-  changes them. What you do in one of the two from then on does not come to the other.
-- The list leaves out helpers of jcode, runs that a program started, and empty ones. A chat you took over is there once, as the one in Vitals.
-- The copy starts with your usual mode and model. Pictures do not come along, and `/undo` does not reach what was done in jcode.
-- jcode keeps its files in `~/.jcode`. For another place start Vitals with `JCODE_HOME` set.
+- A chat from Claude Code goes on as the same conversation when one of your accounts here is the login it was made with. The agent then knows
+  what it knew there. Claude Code gives the conversation a new id for that, so the original is not touched.
+- Any other long chat does not fit into a model. The agent gets the newest part word for word, the summary that the other program wrote about the
+  older part when there is one, and a tool to search the rest. You see all of it. The same happens when Claude Code has cleaned the original away.
+- Vitals only reads the files of the other program: to show this list, to find a chat you ask for, and on the first screen, to offer you one. It
+  never changes them. What you do in one of the two from then on does not come to the other.
+- Chats of helpers in jcode show in grey when you search for them, also by the name jcode gave them, such as `owl`. The list leaves out runs that a
+  program started, side agents of Claude Code, and empty chats. A chat you took over is there once, as the one in Vitals.
+- The copy starts with your usual mode and model. Pictures do not show in it, and `/undo` does not reach what was done in the other program.
+- jcode keeps its files in `~/.jcode`, and Claude Code in `~/.claude`. For another place start Vitals with `JCODE_HOME` or `CLAUDE_CONFIG_DIR`
+  set. The folders of your Claude accounts in Vitals count too.
 
 ### Two agents in one folder
 
@@ -674,7 +678,6 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/helpers` | The helpers of this chat, and what each one did. Tab too. With a name behind it, that helper |
 | `/pane` | A helper or another chat in a [pane of the terminal](#see-them-work-in-panes-of-the-terminal) |
 | `/chats` | Go to another chat |
-| `/resume` | Find any chat and go on, [also one from jcode](#go-on-with-a-chat-from-jcode). With a name behind it, that one |
 
 ### By themselves
 
@@ -707,6 +710,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/resume` | Find any chat and go on, [also one from jcode or Claude Code](#go-on-with-a-chat-from-jcode-or-claude-code). With a name behind it, that one |
 | `/closed` | [Find a chat you closed](#close-a-chat) |
 | `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
@@ -734,8 +738,8 @@ Skills and commands you already made for Claude Code are in the list too. Vitals
 |---|---|
 | `vitals` | Opens the app where you left it |
 | `vitals "fix the login"` | Opens a new chat that starts with this. One word alone needs `vitals new` |
-| `vitals continue` | Goes on with the newest chat of this folder. Without one it takes the newest from jcode. Short: `-c` |
-| `vitals resume [name]` | Opens the chat with this name, or lets you pick one, also from jcode. Yours in Vitals come first. Short: `-r` |
+| `vitals continue` | Goes on with the newest chat of this folder. Without one it takes the newest from jcode or Claude Code. Short: `-c` |
+| `vitals resume [name]` | Opens the chat with this name, or lets you pick one, also from jcode or Claude Code. Yours in Vitals come first. Short: `-r` |
 | `vitals new` | Opens an empty chat |
 
 ### Without the app

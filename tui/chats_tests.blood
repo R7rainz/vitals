@@ -158,3 +158,17 @@ test "undo says that it does not reach what another program did" {
     app.skills_here = true
     assert app.obey("/undo") && app.note == "/undo has nothing to do here yet. What was done in jcode stays"
 }
+
+test "helpers of other programs only show to somebody who searches, and are found by the name jcode gave them" {
+    let app = at_home(100)
+    let owl = vitals.elsewhere.Chat { name: "owl", helper: true, ..other("s1", "Round the till", "/Users/me/work", 6000) }
+    app.open_picker(.Agents)
+    comes(mut app, [owl.clone()], 0)
+    assert !rows_now(app).contains("s1") && picture(mut app, 100, false).contains("3 of 3")
+    press(mut app, "owl")
+    assert rows_now(app) == "jcode:s1" && picture(mut app, 100, false).contains("a helper in jcode owl")
+    assert started(.Newest, [vitals.elsewhere.Chat { dir: "/work", ..owl.clone() }]).note.contains("no chat in this folder")
+    let both: Vec<vitals.elsewhere.Chat> = [owl.clone(), vitals.elsewhere.Chat { name: "fox", ..other("s2", "Round the bill", "/else", 5000) }]
+    // One of a person wins.
+    for (word, id) in [("Round the", "s2"), ("OWL", "s1"), ("fox", "s2")] { assert started(.Named { word: word.clone() }, both).calls.contains(Call.TakeOver { source: "jcode", id: id.clone() }) }
+}

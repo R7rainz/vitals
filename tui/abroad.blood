@@ -38,7 +38,18 @@ priv fn App.needs_more(a: App) -> bool {
 }
 
 /// The newest of this folder.
-fn App.other_here(a: App) -> Option<vitals.elsewhere.Chat> { a.abroad.chats.find({ c => c.dir == a.here }) }
+fn App.other_here(a: App) -> Option<vitals.elsewhere.Chat> { a.abroad.chats.find({ c => c.dir == a.here && !c.helper }) }
+
+/// Those that `word` names: by title, or by what jcode calls them. Those of helpers only when there is no other.
+fn App.others_called(a: App, word: str) -> Vec<str> {
+    for helper in [false, true] {
+        let some = a.abroad.chats.filter { c => c.helper == helper }
+        let found = vitals.core.called([vitals.core.Agent { id: c.id.clone(), name: c.title.clone(), dir: "" } for c in some], word)
+        if found.is_empty() { found = [i for i in 0..some.len() if std.text.ascii_lower_str(some[i].name) == std.text.ascii_lower_str(word.trim())] }
+        if !found.is_empty() { return [vitals.daemon.key_of(some[i].source, some[i].id) for i in found] }
+    }
+    []
+}
 
 fn App.others_came(mut a: App, text: str) {
     let page = std.json.decode<vitals.daemon.Page>(text) ?? vitals.daemon.Page {}
@@ -87,8 +98,8 @@ priv fn App.hunt_abroad(mut a: App) {
             if !still { return a.abroad.hunt = .None }
             if !a.abroad.whole { return }
             a.abroad.hunt = .None
-            let found = vitals.core.called([vitals.core.Agent { id: c.id.clone(), name: c.title.clone(), dir: "" } for c in a.abroad.chats], word)
-            if found.len() == 1 { return a.take_over(vitals.daemon.key_of(a.abroad.chats[found[0]].source, a.abroad.chats[found[0]].id)) }
+            let found = a.others_called(word)
+            if found.len() == 1 { return a.take_over(found[0]) }
             if !found.is_empty() { return }
             a.picker = .None
             a.say("There is no chat called \"${clean(word, false)}\"${if a.fresh { ". This is a new one" } else { "" }}", true)

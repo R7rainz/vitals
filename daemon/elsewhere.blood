@@ -88,17 +88,34 @@ pub layer Others.Live: Others {
     }
 }
 
+/// With the folders that accounts of ours have for Claude Code. The first one of `places` is for those without a folder of their own.
+fn all_places(places: vitals.elsewhere.Places) -> vitals.elsewhere.Places needs { vitals.core.Hub, std.sys.Fs } {
+    let claude = places.claude.clone()
+    for a in vitals.accounts.load(vitals.core.Hub.home()) ?? [] { if a.kind == "claude" && !a.config_dir.is_empty() && !claude.contains(a.config_dir) { claude.push(a.config_dir.clone()) } }
+    vitals.elsewhere.Places { claude, jcode: places.jcode.clone() }
+}
+
+/// The account whose folder this chat of Claude Code lies in. Only that one can go on with the conversation itself.
+fn owner_of(places: vitals.elsewhere.Places, f: vitals.elsewhere.Found) -> str needs { vitals.core.Hub, std.sys.Fs } {
+    if f.source != vitals.elsewhere.CLAUDE { return "" }
+    for a in vitals.accounts.load(vitals.core.Hub.home()) ?? [] {
+        let folder = if a.config_dir.is_empty() { places.claude.get_cloned(0) ?? "" } else { a.config_dir.clone() }
+        if a.kind == "claude" && f.path.starts_with("$folder/projects/") { return a.id.clone() }
+    }
+    ""
+}
+
 pub fn others_loop(places: vitals.elsewhere.Places) needs { Others, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     while Others.next() is .Some(errand) {
         match errand {
             .Bring(key) => {
-                let taken = try { Taken { of: key.clone(), id: bring_over(places, key)? } } catch { No { message, .. } => Taken { of: key.clone(), problem: message } }
+                let taken = try { Taken { of: key.clone(), id: bring_over(all_places(places), key)? } } catch { No { message, .. } => Taken { of: key.clone(), problem: message } }
                 Others.brought(key)
                 if !taken.id.is_empty() { publish_agent(taken.id) }
                 let _ = http.SseHub.publish("all", http.SseFrame { event: "taken", data: std.json.encode(taken) })
             }
             .Count(key) => {
-                let found = count_messages(places, key)
+                let found = count_messages(all_places(places), key)
                 Others.brought(key)
                 if found is .Some(f) {
                     Others.learn(f)
@@ -132,7 +149,9 @@ priv fn bring_over(places: vitals.elsewhere.Places, key: str) -> str needs { vit
     }
     if vitals.core.now_ms() < f.when + LATELY_MS { more.push("It was at work in $from a moment ago, and what happens there from now on does not come here") }
     let id = vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }
+    let owner = owner_of(places, f)
     let made = vitals.core.Agent {
+        session: if owner.is_empty() { "" } else { f.id.clone() }, session_account: owner,
         id: "a$id", name: if chat.title.is_empty() { "Chat from $from" } else { chat.title.clone() }, dir, origin: key.clone(),
         mode: vitals.config.load(home).mode, created: vitals.core.now_ms(),
     }
@@ -196,6 +215,7 @@ fn elsewhere(route: u32, req: http.Request, places: vitals.elsewhere.Places) -> 
     needs { Others, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio }
 {
     let query = std.bytes.to_str(req.query()) ?? ""
+    let places = all_places(places)
     try {
         match route {
             R_FACTS => {

@@ -233,3 +233,11 @@ test "the hook asks for room for its own agent, and does not get the key" {
     assert hook.contains("\"http://127.0.0.1:7717/room/a1/${vitals.core.room_pass("the-key", "a1")}\"")
     assert !hook.contains("the-key")
 }
+
+test "a conversation of the person goes on under an id of its own, and only that one" {
+    let turn = Turn { agent: "a", dir: "/", home: "/", prompt: "x", session: "s1", session_account: "one", origin: "claude:s1" }
+    assert claude_args(turn, "one", "", false, "/r").contains("--fork-session")
+    // From then on it is ours. Without going on there is nothing to fork.
+    assert !claude_args(Turn { session: "s2", ..turn.clone() }, "one", "", false, "/r").contains("--fork-session")
+    assert !claude_args(turn, "two", "", false, "/r").contains("--fork-session")
+}

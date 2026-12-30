@@ -1,0 +1,167 @@
+/// Messages in the form of Anthropic's API, which jcode and Claude Code both keep: what was said in one, by whom, and what happened in it.
+/// And what a list says about a chat, put together from a few of its messages.
+namespace vitals.elsewhere
+
+/// How texts begin that a program wrote in the person's place.
+const NOT_THEIRS: Vec<str> = [
+    "<system-reminder>", "[Attached image", "[Imported ", "[auto]", "[lane updated", "<task-notification>", "<command-", "<local-command", "<bash-", "Caveat:",
+]
+const INTERRUPTED: Vec<str> = ["[User interrupted", "[Request interrupted"]
+
+/// jcode's names for tools that we show in a way of their own.
+const SAME_TOOL: Vec<(str, str)> = [("bash", "Bash"), ("read", "Read"), ("write", "Write"), ("edit", "MultiEdit"), ("grep", "Grep"), ("glob", "Glob"), ("webfetch", "WebFetch")]
+
+/// What stands beside the messages.
+struct About {
+    title: str = ""
+    dir: str = ""
+    branch: str = ""
+    model: str = ""
+    /// Whether a program started it, and no person.
+    by_program: bool = false
+    summary: str = ""
+}
+
+/// A chat as the list needs it: from the beginning of its file, then from the end. What comes later counts. `began` is what the person wrote
+/// first, and `task` what another agent asked for, when this is a helper's.
+struct Glimpse { about: About = About {}, began: str = "", asked: str = "", answer: str = "", task: str = "" }
+
+fn Glimpse.hear(mut g: Glimpse, m: std.json.Value) {
+    let said = words_in(m)
+    if said.is_empty() { return }
+    if vitals.engines.text_at(m, "role") != "user" { return g.answer = glance(said, MAX_GLANCE) }
+    if said.contains(HELPERS_TASK) { return g.task = glance(said, MAX_GLANCE) }
+    g.asked = glance(said, MAX_GLANCE)
+    if g.began.is_empty() { g.began = g.asked.clone() }
+}
+
+/// `.None` when nobody asked for anything in it.
+fn Glimpse.chat(g: Glimpse, f: Found) -> Option<Chat> {
+    let asked = if g.asked.is_empty() { g.began.clone() } else { g.asked.clone() }
+    if g.about.by_program || asked.is_empty() && g.task.is_empty() { return .None }
+    let first = if g.began.is_empty() { g.task.clone() } else { g.began.clone() }
+    .Some(Chat {
+        source: f.source.clone(), id: f.id.clone(), when: f.when, bytes: f.bytes,
+        title: if g.about.title.is_empty() { glance(first, MAX_TITLE) } else { g.about.title.clone() },
+        // When a person wrote to it after its task, it is theirs all the same.
+        helper: asked.is_empty(), asked: if asked.is_empty() { g.task.clone() } else { asked },
+        dir: g.about.dir.clone(), branch: g.about.branch.clone(), model: g.about.model.clone(), answer: g.answer.clone(),
+    })
+}
+
+/// What is known while a chat is read from its beginning.
+struct Reading {
+    turns: Turns = Turns {}
+    /// Tools by the id of the call, because a result only carries that.
+    tools: Map<str, str> = Map.new()
+}
+
+/// One message as what happened in it. Unknown parts give nothing: the formats grow over time.
+fn Reading.take(mut r: Reading, m: std.json.Value, ts: u64, mut out: Vec<vitals.core.Event>) {
+    let theirs = vitals.engines.text_at(m, "role") == "user"
+    if theirs {
+        if texts_in(m).any({ t => INTERRUPTED.any({ s => t.starts_with(s) }) }) { r.turns.stop(ts, mut out) }
+        let said = words_in(m)
+        if !said.is_empty() { r.turns.prompt(with_pictures(said, m), ts, mut out) }
+    }
+    let .Some(content) = m.get_view("content") else { return }
+    if !theirs && content.as_str() is .Some(s) && !s.trim().is_empty() { r.turns.add(vitals.core.Event.of("say", s), ts, mut out) }
+    for i in 0..content.len() {
+        let .Some(block) = content.at_view(i) else { continue }
+        if r.event_of(block, theirs) is .Some(e) { r.turns.add(e, ts, mut out) }
+    }
+}
+
+fn Reading.event_of(mut r: Reading, block: std.json.Value, theirs: bool) -> Option<vitals.core.Event> {
+    match vitals.engines.text_at(block, "type") {
+        "text" => {
+            let said = vitals.engines.text_at(block, "text")
+            if theirs || said.trim().is_empty() { .None } else { .Some(vitals.core.Event.of("say", said)) }
+        }
+        "anthropic_thinking" | "thinking" => {
+            let thought = vitals.engines.text_at(block, "thinking")
+            if thought.trim().is_empty() { .None } else { .Some(vitals.core.Event.of("think", thought)) }
+        }
+        "tool_use" => {
+            let (name, id) = (vitals.engines.text_at(block, "name"), vitals.engines.text_at(block, "id"))
+            let known = SAME_TOOL.find({ t => t.0 == name })
+            let tool = if known is .Some(t) { t.1.clone() } else { name }
+            r.tools.insert(id.clone(), tool.clone())
+            let input = if block.get_view("input") is .Some(x) { with_reason(x) } else { "" }
+            let (text, why) = vitals.engines.describe(tool, input)
+            .Some(vitals.core.Event { kind: "tool", text, why, tool, detail: vitals.engines.clip(input, vitals.engines.MAX_INPUT), call: id })
+        }
+        "tool_result" => {
+            let id = vitals.engines.text_at(block, "tool_use_id")
+            let bad = block.get_view("is_error") is .Some(b) && b.as_bool() == .Some(true)
+            .Some(vitals.core.Event { kind: "result", ok: !bad, call: id.clone(), tool: r.tools.remove(id) ?? "", detail: vitals.engines.clip(vitals.engines.result_text(block), vitals.engines.MAX_DETAIL) })
+        }
+        _ => .None
+    }
+}
+
+/// jcode calls the reason of a step `intent`, and we `description`.
+fn with_reason(input: std.json.Value) -> str {
+    let why = vitals.engines.text_at(input, "intent")
+    if why.is_empty() || input.get_view("description") is .Some(_) { return input.encode() }
+    let .Object { keys, values } = input else { return input.encode() }
+    let (k, v) = (keys.clone(), values.clone())
+    k.push("description")
+    v.push(std.json.Value.parse(std.json.encode(why)) ?? return input.encode())
+    std.json.Value.Object { keys: k, values: v }.encode()
+}
+
+/// The texts of a message. Its content is one text, or a list of parts.
+fn texts_in(m: std.json.Value) -> Vec<str> {
+    let .Some(content) = m.get_view("content") else { return [] }
+    if content.as_str() is .Some(s) { return [s.trim().clone()] }
+    let out: Vec<str> = []
+    for i in 0..content.len() {
+        if content.at_view(i) is .Some(b) && vitals.engines.text_at(b, "type") == "text" { out.push(vitals.engines.text_at(b, "text").trim().clone()) }
+    }
+    out
+}
+
+/// What the person or the agent wrote in this message, without what a program added in their place.
+fn words_in(m: std.json.Value) -> str {
+    let theirs = vitals.engines.text_at(m, "role") == "user"
+    let all = if theirs { [as_typed(t) for t in texts_in(m)] } else { texts_in(m) }
+    std.text.join([t.clone() for t in all if !t.is_empty() && !(theirs && (NOT_THEIRS.any({ s => t.starts_with(s) }) || INTERRUPTED.any({ s => t.starts_with(s) })))], "\n\n")
+}
+
+/// `/ship the till`, which Claude Code writes down in marks. Those of its own commands, such as `/clear`, begin with the name, and no agent
+/// ever got them.
+fn as_typed(text: str) -> str {
+    if !text.starts_with("<command-message>") { return text.clone() }
+    "${between(text, "<command-name>", "</command-name>")} ${between(text, "<command-args>", "</command-args>")}".trim().clone()
+}
+
+priv fn between(text: str, start: str, end: str) -> str {
+    let from = text.split_once(start) ?? return ""
+    let to = from.after.split_once(end) ?? return ""
+    to.before.trim().clone()
+}
+
+/// Pictures do not come along, and the person sees where one was.
+fn with_pictures(said: str, m: std.json.Value) -> str {
+    let n: u64 = 0
+    if m.get_view("content") is .Some(content) { for i in 0..content.len() { if content.at_view(i) is .Some(b) && vitals.engines.text_at(b, "type") is "image" | "video" { n += 1 } } }
+    if n == 0 { said.clone() } else { "$said\n\n[${if n == 1 { "a picture that" } else { "$n pictures that" }} did not come along]" }
+}
+
+/// Gives `take` the JSON objects of a file that has one in each line, a few at a time, until it says `false`. Returns whether it never did. A
+/// last line that is still being written is left out.
+fn each_line(path: str, take: Vec<std.json.Value> -> bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let (at, pending): (u64, std.bytes.Bytes) = (0, std.bytes.Bytes.new())
+    loop {
+        let piece = piece_of(fd, at, BLOCK)?
+        if piece.is_empty() { return true }
+        at += piece.len()
+        pending.push_bytes(piece.view_of())
+        let all: Vec<std.json.Value> = []
+        for line in vitals.core.take_lines(mut pending, MAX_VALUE) { if (try std.json.Value.parse(line)) is .Ok(v) { all.push(v) } }
+        if !take(all) { return false }
+    }
+}

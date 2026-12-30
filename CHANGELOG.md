@@ -6,7 +6,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### New
 
-- Go on with a chat from jcode. `vitals resume` and `/resume` show those chats beside your own, with branch, messages and size. Enter brings a copy here, with all of its history, and the original stays as it is.
+- Go on with a chat from jcode or Claude Code. `vitals resume` and `/resume` show those chats beside your own, with branch, messages and size. Enter brings a copy here, with all of its history, and the original stays as it is. One from Claude Code goes on as the same conversation when its login is an account here.
 
 ## 0.1.0 (2026-12-30)
 

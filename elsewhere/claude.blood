@@ -1,0 +1,104 @@
+/// Reads the chats of Claude Code: `projects/<folder>/<id>.jsonl` in each of its config folders, one JSON object in each line. A file there can
+/// have more than 500 MB, so it is never held as a whole.
+namespace vitals.elsewhere
+
+/// Claude Code says this in the model's place, such as that a limit is reached.
+const NO_REAL_MODEL: str = "<synthetic>"
+
+/// Those of side agents lie beside them under other names.
+fn is_session_id(id: str) -> bool { id.len() == 36 && is_file_word(id) && id.byte(8) == '-' && id.byte(13) == '-' && id.byte(18) == '-' && id.byte(23) == '-' }
+
+fn claude_files(home: str) -> Vec<Found> needs { std.sys.Fs } {
+    let out: Vec<Found> = []
+    for project in std.sys.Fs.list("$home/projects") ?? [] {
+        for entry in std.sys.Fs.list("$home/projects/${project.name}") ?? [] {
+            let id = std.text.strip_suffix(entry.name, ".jsonl") ?? continue
+            if is_session_id(id) && claude_at("$home/projects/${project.name}", id) is .Some(f) { out.push(f) }
+        }
+    }
+    out
+}
+
+fn claude_file(home: str, id: str) -> Option<Found> needs { std.sys.Fs } {
+    if !is_session_id(id) { return .None }
+    for project in std.sys.Fs.list("$home/projects") ?? [] { if claude_at("$home/projects/${project.name}", id) is .Some(f) { return .Some(f) } }
+    .None
+}
+
+priv fn claude_at(folder: str, id: str) -> Option<Found> needs { std.sys.Fs } {
+    let path = "$folder/$id.jsonl"
+    let (when, bytes) = facts_of(path) ?? return .None
+    .Some(Found { source: CLAUDE.clone(), id: id.clone(), path, when, bytes })
+}
+
+fn look_at_claude(f: Found) -> Option<Chat> needs { std.sys.Fs } {
+    let g = Glimpse {}
+    // The person's own name for it wins over the one that Claude Code found.
+    let named = false
+    try {
+        for v in first_lines(f.path, EDGE)? { g.take_claude(v, mut named) }
+        // Those of the beginning are not the last ones. In a short chat they come once more.
+        g.asked = ""
+        g.answer = ""
+        let len = EDGE
+        while !g.about.by_program {
+            for line in last_lines(f.path, len)? { if (try std.json.Value.parse(line)) is .Ok(v) { g.take_claude(v, mut named) } }
+            if !g.answer.is_empty() && !g.asked.is_empty() || len >= f.bytes || len >= FAR { break }
+            len *= 4
+        }
+    } catch { std.sys.IoError { .. } => return .None }
+    g.chat(f)
+}
+
+fn Glimpse.take_claude(mut g: Glimpse, v: std.json.Value, mut named: bool) {
+    if is_set(v, "isSidechain") { return }
+    // Vitals starts it this way too.
+    if vitals.engines.text_at(v, "entrypoint").starts_with("sdk") { g.about.by_program = true }
+    // Where it began, because there Claude Code keeps it. An agent may walk into other folders later.
+    if g.about.dir.is_empty() { g.about.dir = vitals.engines.text_at(v, "cwd") }
+    let branch = vitals.engines.text_at(v, "gitBranch")
+    // Git's word for being on none.
+    if !branch.is_empty() && branch != "HEAD" { g.about.branch = branch }
+    match vitals.engines.text_at(v, "type") {
+        "custom-title" => {
+            let title = glance(vitals.engines.text_at(v, "customTitle"), MAX_TITLE)
+            if !title.is_empty() { g.about.title = title; named = true }
+        }
+        "ai-title" => {
+            let title = glance(vitals.engines.text_at(v, "aiTitle"), MAX_TITLE)
+            if !title.is_empty() && !named { g.about.title = title }
+        }
+        "user" | "assistant" => if said_in(v) is .Some(m) {
+            let model = vitals.engines.text_at(m, "model")
+            if !model.is_empty() { g.about.model = model }
+            g.hear(m)
+        }
+        _ => {}
+    }
+}
+
+/// The message in this line, when the person or the model wrote it.
+priv fn said_in(v: std.json.Value) -> Option<std.json.Value> {
+    if is_set(v, "isSidechain") || is_set(v, "isMeta") || is_set(v, "isCompactSummary") || !(vitals.engines.text_at(v, "type") is "user" | "assistant") { return .None }
+    let .Some(m) = v.get_view("message") else { return .None }
+    if vitals.engines.text_at(m, "model") == NO_REAL_MODEL { .None } else { .Some(m.to_owned()) }
+}
+
+priv fn is_set(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(b) && b.as_bool() == .Some(true) }
+
+fn read_claude(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (r, told) = (Reading {}, Told {})
+    let whole = each_line(f.path, { all =>
+        let out: Vec<vitals.core.Event> = []
+        for v in all {
+            // It goes on in the same file after it made room, so nothing is missing before this.
+            if is_set(v, "isCompactSummary") && v.get_view("message") is .Some(m) { told.summary = std.text.join(texts_in(m), "\n\n") }
+            if said_in(v) is .Some(m) { r.take(m, moment(vitals.engines.text_at(v, "timestamp")), mut out) }
+        }
+        out.is_empty() || take(out)
+    })?
+    let out: Vec<vitals.core.Event> = []
+    r.turns.end(mut out)
+    if whole && !out.is_empty() { let _ = take(out) }
+    told
+}

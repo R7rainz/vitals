@@ -18,8 +18,10 @@ struct ChatRow {
     branch: str = ""
     dir: str = ""
     model: str = ""
-    /// What it does right now, for one of ours.
+    /// What it does right now, for one of ours, or what its own program calls it.
     words: str = ""
+    /// Of another agent. Quiet, and only there for somebody who searches.
+    helper: bool = false
     used: u64 = 0
     messages: u64 = 0
     bytes: u64 = 0
@@ -74,9 +76,11 @@ fn App.row_of_ours(a: App, x: vitals.core.Agent) -> ChatRow {
 
 fn App.row_of_other(a: App, c: vitals.elsewhere.Chat) -> ChatRow {
     let key = vitals.daemon.key_of(c.source, c.id)
+    let source = vitals.elsewhere.source_name(c.source)
     ChatRow {
         messages: if a.abroad.facts.get_cloned(key) is .Some(f) { f.messages } else { 0 }
-        key, title: clean(c.title, false), from: vitals.elsewhere.source_name(c.source), branch: clean(c.branch, false), dir: short_dir(c.dir, a.user_home), model: model_name(c.model)
+        key, title: clean(c.title, false), from: if c.helper { "helper" } else if c.source == vitals.elsewhere.CLAUDE { "Claude" } else { source.clone() }, helper: c.helper, branch: clean(c.branch, false), dir: short_dir(c.dir, a.user_home), model: model_name(c.model)
+        words: if c.helper { "a helper in $source ${c.name}".trim().clone() } else if c.name.is_empty() { "" } else { "${clean(c.name, false)} in $source" }
         used: c.when, bytes: c.bytes, group: if c.dir == a.here { .Here } else { .Elsewhere }, asked: clean(c.asked, false), answer: clean(c.answer, false),
     }
 }
@@ -84,7 +88,7 @@ fn App.row_of_other(a: App, c: vitals.elsewhere.Chat) -> ChatRow {
 /// What can be searched. The first three have a column.
 fn ChatRow.cells(r: ChatRow) -> [str; 6] { [r.title.clone(), r.from.clone(), r.branch.clone(), r.dir.clone(), r.model.clone(), r.words.clone()] }
 
-fn ChatRow.choice(r: ChatRow) -> Choice { Choice { key: r.key.clone(), text: std.text.join(r.cells().to_vec(), "  ") } }
+fn ChatRow.choice(r: ChatRow) -> Choice { Choice { key: r.key.clone(), hidden: r.helper, text: std.text.join(r.cells().to_vec(), "  ") } }
 
 fn App.row_called(a: App, key: str) -> Option<ChatRow> {
     if a.find(key) is .Some(i) { return .Some(a.row_of_ours(a.agents[i])) }
@@ -151,7 +155,7 @@ priv fn App.chat_cells(a: App, r: ChatRow, c: Columns, room: u64, query: str, he
         let end = begins + if text == cells[k] { text.len() } else { std.u64.saturating_sub(text.len(), "…".len()) }
         if widths[k] > 0 {
             if k > 0 { out.push(Piece { text: "  " }) }
-            out.append_move(lit_up(text, [x - begins for x in places if x >= begins && x < end], if k > 0 { .Soft } else if held { .Strong } else { .Text }))
+            out.append_move(lit_up(text, [x - begins for x in places if x >= begins && x < end], if k > 0 || r.helper && !held { .Soft } else if held { .Strong } else { .Text }))
             out.push(Piece { text: std.text.repeat(" ", std.u64.saturating_sub(widths[k], text.str_width())) })
         }
         begins += cells[k].len() + 2

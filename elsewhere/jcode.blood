@@ -8,15 +8,6 @@ const JOURNAL: str = ".journal.jsonl"
 /// jcode writes this into the first prompt of a helper. A helper has no other mark.
 const HELPERS_TASK: str = "Authoritative assigned todo lane:"
 
-/// How texts begin that jcode wrote in the person's place.
-const NOT_THEIRS: Vec<str> = [
-    "<system-reminder>", "[Attached image", "[Imported ", "[auto]", "[lane updated", "<task-notification>", "<command-", "<local-command", "Caveat:",
-]
-const INTERRUPTED: Vec<str> = ["[User interrupted", "[Request interrupted"]
-
-/// jcode's names for tools that we show in a way of their own.
-const SAME_TOOL: Vec<(str, str)> = [("bash", "Bash"), ("read", "Read"), ("write", "Write"), ("edit", "MultiEdit"), ("grep", "Grep"), ("glob", "Glob"), ("webfetch", "WebFetch")]
-
 fn jcode_files(home: str) -> Vec<Found> needs { std.sys.Fs } {
     let out: Vec<Found> = []
     for entry in std.sys.Fs.list("$home/sessions") ?? [] {
@@ -35,17 +26,7 @@ fn jcode_file(home: str, id: str) -> Option<Found> needs { std.sys.Fs } {
 
 fn journal_of(f: Found) -> str { "${f.path[0..f.path.len() - ".json".len()]}$JOURNAL" }
 
-/// What stands beside the messages. The journal repeats all of it with every line, so the newest counts.
-struct About {
-    title: str = ""
-    dir: str = ""
-    branch: str = ""
-    model: str = ""
-    /// Whether a program gave it instructions of its own, which no chat of a person has.
-    by_program: bool = false
-    summary: str = ""
-}
-
+/// The journal repeats all of what stands beside the messages with every line, so the newest counts.
 fn About.take(mut a: About, key: str, v: std.json.Value) {
     let text = v.as_str() ?? ""
     match key {
@@ -69,19 +50,6 @@ fn About.take(mut a: About, key: str, v: std.json.Value) {
 
 fn About.take_meta(mut a: About, meta: std.json.Value) {
     for key in ["title", "working_dir", "model", "system_prompt", "compaction"] { if meta.get_view(key) is .Some(v) { a.take(key, v) } }
-}
-
-/// A chat as the list needs it: from the beginning of its file, then from the end, and from the end of the journal. What comes later counts.
-/// `began` is what the person wrote first.
-struct Glimpse { about: About = About {}, began: str = "", asked: str = "", answer: str = "" }
-
-fn Glimpse.take(mut g: Glimpse, m: std.json.Value) {
-    let said = jcode_words(m)
-    if said.is_empty() { return }
-    if vitals.engines.text_at(m, "role") != "user" { return g.answer = glance(said, MAX_GLANCE) }
-    if said.contains(HELPERS_TASK) { return }
-    g.asked = glance(said, MAX_GLANCE)
-    if g.began.is_empty() { g.began = g.asked.clone() }
 }
 
 fn look_at_jcode(f: Found) -> Option<Chat> needs { std.sys.Fs } {
@@ -108,25 +76,21 @@ fn look_at_jcode(f: Found) -> Option<Chat> needs { std.sys.Fs } {
             for line in last_lines(journal_of(f), EDGE)? { if (try std.json.Value.parse(line)) is .Ok(v) { g.take_line(v) } }
         }
     } catch { std.sys.IoError { .. } => return .None }
-    // A helper's task is not written by a person. When somebody wrote to it after that, it is theirs all the same.
-    if g.about.by_program || g.asked.is_empty() { return .None }
-    .Some(Chat {
-        source: f.source.clone(), id: f.id.clone(), when: f.when, bytes: f.bytes,
-        title: if g.about.title.is_empty() { glance(g.began, MAX_TITLE) } else { g.about.title.clone() },
-        dir: g.about.dir.clone(), branch: g.about.branch.clone(), model: g.about.model.clone(), asked: g.asked.clone(), answer: g.answer.clone(),
-    })
+    let c = g.chat(f) ?? return .None
+    // `session_owl_1798…`: jcode shows this word as the chat's name.
+    .Some(Chat { name: std.text.split(f.id, "_").get_cloned(1) ?? "", ..c })
 }
 
 fn Glimpse.take_part(mut g: Glimpse, p: Part) {
     let v = std.json.Value.parse(p.text) ?? return
-    if p.key == MESSAGES { g.take(v) } else { g.about.take(p.key, v) }
+    if p.key == MESSAGES { if !by_jcode(v) { g.hear(v) } } else { g.about.take(p.key, v) }
 }
 
 /// One line of the journal.
 fn Glimpse.take_line(mut g: Glimpse, v: std.json.Value) {
     if v.get_view("meta") is .Some(meta) { g.about.take_meta(meta) }
     if v.get_view("append_env_snapshots") is .Some(s) { g.about.take("env_snapshots", s) }
-    if v.get_view("append_messages") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(m) { g.take(m) } } }
+    if v.get_view("append_messages") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(m) && !by_jcode(m) { g.hear(m) } } }
 }
 
 /// Where the first whole message begins. Inside of a text these quotes would have a sign before them, so no text can pass for it.
@@ -161,125 +125,28 @@ fn read_jcode(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs { st
     }
     if std.sys.Fs.exists(journal_of(f))? && !r.take_journal(journal_of(f), take)? { return r.told(walk.left_out) }
     let out: Vec<vitals.core.Event> = []
-    r.turns.end(mut out)
+    r.read.turns.end(mut out)
     if !out.is_empty() { let _ = take(out) }
     r.told(walk.left_out)
 }
 
 /// What is known while a chat is read from its beginning.
-struct JcodeRead {
-    about: About = About {}
-    turns: Turns = Turns {}
-    /// Tools by the id of the call, because a result only carries that.
-    tools: Map<str, str> = Map.new()
-}
+struct JcodeRead { about: About = About {}, read: Reading = Reading {} }
 
 fn JcodeRead.told(r: JcodeRead, left_out: u64) -> Told { Told { summary: r.about.summary.clone(), left_out } }
 
 fn JcodeRead.take_journal(mut r: JcodeRead, path: str, take: Vec<vitals.core.Event> -> bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
-    defer std.sys.Fs.close_quiet(move fd)
-    let (at, pending): (u64, std.bytes.Bytes) = (0, std.bytes.Bytes.new())
-    loop {
-        let piece = piece_of(fd, at, BLOCK)?
-        // A line that is still being written has no end yet and is left out.
-        if piece.is_empty() { return true }
-        at += piece.len()
-        pending.push_bytes(piece.view_of())
+    each_line(path, { all =>
         let out: Vec<vitals.core.Event> = []
-        for line in vitals.core.take_lines(mut pending, MAX_VALUE) {
-            let v = std.json.Value.parse(line) ?? continue
+        for v in all {
             if v.get_view("meta") is .Some(meta) { r.about.take_meta(meta) }
-            if v.get_view("append_messages") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(m) { r.take(m, mut out) } } }
+            if v.get_view("append_messages") is .Some(more) { for i in 0..more.len() { if more.at_view(i) is .Some(m) { r.take(m, mut out) } } }
         }
-        if !out.is_empty() && !take(out) { return false }
-    }
+        out.is_empty() || take(out)
+    })?
 }
 
-/// One message of jcode as what happened in it. Unknown parts give nothing: the format grows over time.
-fn JcodeRead.take(mut r: JcodeRead, m: std.json.Value, mut out: Vec<vitals.core.Event>) {
-    let ts = moment(vitals.engines.text_at(m, "timestamp"))
-    let theirs = vitals.engines.text_at(m, "role") == "user"
-    if theirs {
-        if is_interrupted(m) { r.turns.stop(ts, mut out) }
-        let said = jcode_words(m)
-        if !said.is_empty() { r.turns.prompt(with_pictures(said, m), ts, mut out) }
-    }
-    if m.get_view("content") is .Some(content) {
-        for i in 0..content.len() {
-            let .Some(block) = content.at_view(i) else { continue }
-            if r.event_of(block, theirs) is .Some(e) { r.turns.add(e, ts, mut out) }
-        }
-    }
-}
+fn JcodeRead.take(mut r: JcodeRead, m: std.json.Value, mut out: Vec<vitals.core.Event>) { if !by_jcode(m) { r.read.take(m, moment(vitals.engines.text_at(m, "timestamp")), mut out) } }
 
-fn JcodeRead.event_of(mut r: JcodeRead, block: std.json.Value, theirs: bool) -> Option<vitals.core.Event> {
-    match vitals.engines.text_at(block, "type") {
-        "text" => {
-            let said = vitals.engines.text_at(block, "text")
-            if theirs || said.trim().is_empty() { .None } else { .Some(vitals.core.Event.of("say", said)) }
-        }
-        "anthropic_thinking" | "thinking" => {
-            let thought = vitals.engines.text_at(block, "thinking")
-            if thought.trim().is_empty() { .None } else { .Some(vitals.core.Event.of("think", thought)) }
-        }
-        "tool_use" => {
-            let (name, id) = (vitals.engines.text_at(block, "name"), vitals.engines.text_at(block, "id"))
-            let known = SAME_TOOL.find({ t => t.0 == name })
-            let tool = if known is .Some(t) { t.1.clone() } else { name }
-            r.tools.insert(id.clone(), tool.clone())
-            let input = if block.get_view("input") is .Some(x) { with_reason(x) } else { "" }
-            let (text, why) = vitals.engines.describe(tool, input)
-            .Some(vitals.core.Event { kind: "tool", text, why, tool, detail: vitals.engines.clip(input, vitals.engines.MAX_INPUT), call: id })
-        }
-        "tool_result" => {
-            let id = vitals.engines.text_at(block, "tool_use_id")
-            let bad = block.get_view("is_error") is .Some(b) && b.as_bool() == .Some(true)
-            .Some(vitals.core.Event { kind: "result", ok: !bad, call: id.clone(), tool: r.tools.remove(id) ?? "", detail: vitals.engines.clip(vitals.engines.result_text(block), vitals.engines.MAX_DETAIL) })
-        }
-        _ => .None
-    }
-}
-
-/// jcode calls the reason of a step `intent`, and we `description`.
-fn with_reason(input: std.json.Value) -> str {
-    let why = vitals.engines.text_at(input, "intent")
-    if why.is_empty() || input.get_view("description") is .Some(_) { return input.encode() }
-    let .Object { keys, values } = input else { return input.encode() }
-    let (k, v) = (keys.clone(), values.clone())
-    k.push("description")
-    v.push(std.json.Value.parse(std.json.encode(why)) ?? return input.encode())
-    std.json.Value.Object { keys: k, values: v }.encode()
-}
-
-/// What the person or the agent wrote in this message, without what jcode added in their place.
-fn jcode_words(m: std.json.Value) -> str {
-    // Such as `system` or `background_task`: nobody typed those.
-    if !vitals.engines.text_at(m, "display_role").is_empty() { return "" }
-    let .Some(content) = m.get_view("content") else { return "" }
-    let theirs = vitals.engines.text_at(m, "role") == "user"
-    let parts: Vec<str> = []
-    for i in 0..content.len() {
-        let .Some(block) = content.at_view(i) else { continue }
-        if vitals.engines.text_at(block, "type") != "text" { continue }
-        let text = vitals.engines.text_at(block, "text").trim()
-        if text.is_empty() || theirs && (NOT_THEIRS.any({ s => text.starts_with(s) }) || INTERRUPTED.any({ s => text.starts_with(s) })) { continue }
-        parts.push(text)
-    }
-    std.text.join(parts, "\n\n")
-}
-
-fn is_interrupted(m: std.json.Value) -> bool {
-    let .Some(content) = m.get_view("content") else { return false }
-    for i in 0..content.len() {
-        if content.at_view(i) is .Some(b) && INTERRUPTED.any({ s => vitals.engines.text_at(b, "text").trim().starts_with(s) }) { return true }
-    }
-    false
-}
-
-/// Pictures do not come along, and the person sees where one was.
-fn with_pictures(said: str, m: std.json.Value) -> str {
-    let n: u64 = 0
-    if m.get_view("content") is .Some(content) { for i in 0..content.len() { if content.at_view(i) is .Some(b) && vitals.engines.text_at(b, "type") is "image" | "video" { n += 1 } } }
-    if n == 0 { said.clone() } else { "$said\n\n[${if n == 1 { "a picture that" } else { "$n pictures that" }} did not come along]" }
-}
+/// Such as `system` or `background_task`: nobody typed those.
+fn by_jcode(m: std.json.Value) -> bool { !vitals.engines.text_at(m, "display_role").is_empty() }

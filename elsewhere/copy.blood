@@ -64,8 +64,10 @@ Files may have changed since then, so look at one again before you change it.
 }
 
 /// What the person reads where the chat goes on.
-fn goes_on(k: Known, from: str, summary: str) -> str {
+/// `same` is whether the engine goes on with the conversation itself.
+fn goes_on(k: Known, from: str, summary: str, same: bool = false) -> str {
     let start = "This chat goes on here. The original in $from stays as it is."
+    if same { return "$start Its agent has the same conversation" }
     if k.newest == k.all { return "$start The agent knows all of it" }
     "$start The agent knows the last ${grouped(k.newest)} of ${grouped(k.all)} messages${if summary.is_empty() { "" } else { " and what $from noted about the older ones" }}, and can look up the rest"
 }
@@ -117,7 +119,7 @@ pub fn copy_chat(home: str, made: vitals.core.Agent, f: Found, more: str) -> vit
     })?
     if trouble is .Some(err) { fail err }
     let from = source_name(f.source)
-    let text = std.text.join([s.clone() for s in [goes_on(c.known, from, told.summary), more.clone()] if !s.is_empty()], ". ")
+    let text = std.text.join([s.clone() for s in [goes_on(c.known, from, told.summary, !made.session.is_empty()), more.clone()] if !s.is_empty()], ". ")
     let note = vitals.core.Event { kind: "note", why: vitals.core.ELSEWHERE, ts: vitals.core.now_ms(), text }
     c.put(fd, [note])?
     std.sys.Fs.sync(fd, .Stable)?
