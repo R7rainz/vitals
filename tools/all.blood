@@ -5,8 +5,7 @@ namespace vitals.tools
 /// All that a chat has which may change nothing. A tool that is not named here is not given to it and does not run for it, so a
 /// new one stays out until somebody decides that it only reads. A question changes nothing either.
 const READS: Vec<str> = [
-    "read_file", "search_files", "fetch_page", "find_links", "extract", "open_page", "use_skill", "show_settings", "list_automations", "list_agents", "ask_person"
-    "offer_plan"
+    "read_file", "search_files", "fetch_page", "extract", "open_page", "use_skill", "list_agents", "ask_person", "offer_plan"
 ]
 
 pub fn reads_only(name: str) -> bool { READS.contains(name) }
@@ -15,8 +14,8 @@ pub fn reads_only(name: str) -> bool { READS.contains(name) }
 priv fn for_mode(mode: str, move tools: Vec<Tool>) -> Vec<Tool> { if vitals.core.only_reads(mode) { tools.filter { t => reads_only(t.name) } } else { tools } }
 
 /// Also asked when a tool runs, because models call tools they were not given.
-priv fn barred(name: str, caller: Caller) -> Option<ToolOutput> {
-    if !vitals.core.only_reads(caller.mode) || reads_only(name) { return .None }
+priv fn barred(name: str, input: str, caller: Caller) -> Option<ToolOutput> {
+    if !vitals.core.only_reads(caller.mode) || (reads_only(name) && !saves_picture(name, input)) { return .None }
     .Some(ToolOutput.bad("This chat is in plan mode, so $name does not run. Put it into the plan. Only the person can change the mode."))
 }
 
@@ -35,7 +34,7 @@ pub fn shared_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.K
 pub fn run_shared(name: str, input: str, dir: str, skills: Vec<vitals.skills.Skill>, caller: Caller) -> ToolOutput
     needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Clock, std.sys.Net }
 {
-    if barred(name, caller) is .Some(no) { return no }
+    if barred(name, input, caller) is .Some(no) { return no }
     if run_plan(name, input, caller) is .Some(out) { return out }
     if run_team(name, input, caller) is .Some(out) { return out }
     if run_web(name, input, dir) is .Some(out) { return out }
@@ -57,7 +56,7 @@ pub fn all_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.Kind
 pub fn run_tool(name: str, input: str, dir: str, skills: Vec<vitals.skills.Skill>, caller: Caller) -> ToolOutput
     needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Clock, std.sys.Net }
 {
-    if barred(name, caller) is .Some(no) { return no }
+    if barred(name, input, caller) is .Some(no) { return no }
     if run_files(name, input, dir) is .Some(out) { return out }
     if run_shell(name, input, dir) is .Some(out) { return out }
     run_shared(name, input, dir, skills, caller)

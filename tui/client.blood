@@ -4,7 +4,9 @@ namespace vitals.tui
 
 /// Shortest time between two batches of news, so a busy daemon costs at most 10 redraws a second.
 const BATCH: std.time.Duration = std.time.millis(100)
-/// Wait before looking for the daemon again.
+/// Wait before looking for the daemon again: a moment at first, because one that was just started answers soon.
+const SOON: std.time.Duration = std.time.millis(50)
+const SOON_TRIES: u64 = 40
 const RETRY: std.time.Duration = std.time.millis(500)
 /// Most news handed over at once.
 const MAX_BATCH: u64 = 4096
@@ -129,13 +131,15 @@ pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
     needs { http.Client, std.sys.Random, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
 {
     defer std.sync.Sink.release(move news)
+    let tries: u64 = 0
     while !std.tasks.scope_cancelled() {
-        let foreign = try { follow(at, news)?; false } catch {
+        tries += 1
+        let foreign = try { follow(at, news)?; tries = 0; false } catch {
             vitals.tools.DaemonError { status, .. } => status > 0
             _ => false
         }
         if news.send(Signal.Offline { foreign }) is .Err(_) { return }
-        let _ = try std.tasks.sleep(RETRY)
+        let _ = try std.tasks.sleep(if tries < SOON_TRIES { SOON } else { RETRY })
     }
 }
 

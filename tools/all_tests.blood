@@ -6,8 +6,8 @@ test "what is sent with every request stays under 2,000 tokens" {
         size += t.name.len() + t.about.len() + t.schema.len()
         let _ = std.json.Value.parse(t.schema)?
     }
-    // About 4 characters are one token.
-    assert size < 8000
+    // They are close to 2.1 characters for one token, counted with Haiku. The skills come on top, 240 bytes at most for each.
+    assert size < 4_250
     // Kinds of the person's own are listed too.
     let mine = vitals.config.built_in_kinds()
     mine.push(vitals.config.Kind { name: "tester", about: "runs the tests" })
@@ -18,16 +18,20 @@ test "a chat that only plans gets no tool that changes anything, and calling one
     let kinds = vitals.config.built_in_kinds()
     let names = [t.name.clone() for t in all_tools([], kinds, "plan")]
     for t in all_tools([], kinds, "auto") {
-        let changes = t.name is "write_file" | "edit_file" | "run_command" | "screenshot" | "start_helper" | "stop_helper" | "message_agent" | "change_setting" | "remind_me" | "save_automation" | "delete_automation"
+        let changes = t.name is "write_file" | "edit_file" | "run_command" | "start_helper" | "stop_helper" | "message_agent" | "change_setting" | "remind_me" | "save_automation"
         // A new tool has to be put on one of the two sides.
         assert names.contains(t.name) != changes
-        assert barred(t.name, Caller { agent: "a", home: "/", port: 0, mode: "plan" }) is .Some(_) == changes
-        assert barred(t.name, Caller { agent: "a", home: "/", port: 0 }) is .None
+        assert barred(t.name, "{}", Caller { agent: "a", home: "/", port: 0, mode: "plan" }) is .Some(_) == changes
+        assert barred(t.name, "{}", Caller { agent: "a", home: "/", port: 0 }) is .None
     }
     // The other way round it is only in the way.
     assert names.contains("offer_plan") && !all_tools([], kinds, "auto").any({ t => t.name == "offer_plan" })
     // A mode that only a newer Vitals knows is no reason to let everything through.
-    assert barred("run_command", Caller { agent: "a", home: "/", port: 0, mode: "ask" }) is .Some(_)
+    assert barred("run_command", "{}", Caller { agent: "a", home: "/", port: 0, mode: "ask" }) is .Some(_)
+    // One tool, and only with this it writes a file.
+    for (input, saves) in [("{\"url\":\"x\",\"picture\":true}", true), ("{\"url\":\"x\",\"picture\":false}", false), ("{\"url\":\"x\"}", false)] {
+        assert barred("open_page", input, Caller { agent: "a", home: "/", port: 0, mode: "plan" }) is .Some(_) == saves
+    }
 }
 
 test "a tool that is barred does not run" {

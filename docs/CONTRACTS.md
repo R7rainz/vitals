@@ -68,8 +68,8 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
   when the name is not in this group
 
 Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
-`show_settings` and `change_setting`, which only a turn the person started may use, and no helper can), `automations`
-(`list_automations`, `save_automation`, `delete_automation` under the same rule, and `remind_me` for everyone). They are joined in
+`change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
+`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
@@ -343,7 +343,7 @@ folder during a turn counts as that turn's, so agents that edit side by side sho
 `vitals.slots = 8`, `vitals.theme.accent = "#0a7"`. A missing file means the defaults. A broken one means the defaults
 plus `error` in `GET /api/config`, which the page shows.
 
-The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
+The full list, with what each one does and its default, is `config/catalog.blood`. It is what `change_setting` lists.
 
 - `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.hints`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
