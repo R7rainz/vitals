@@ -41,6 +41,7 @@ pub struct Reader {
     /// Where such a search began, to go back when it finds nothing.
     pub home: Option<Place> = .None
     pub width: u64 = 0
+    priv tight: bool = false
 }
 
 pub fn Reader.none() -> Reader { Reader { story: Story.new("", 0), heights: tui.VList.new(64) } }
@@ -82,8 +83,9 @@ pub fn Reader.ask(mut r: Reader, mut calls: Vec<Call>) {
 
 /// Brings the heights up to date. Must run before anything is drawn or moved.
 pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
-    if width != r.width {
+    if width != r.width || look.tight != r.tight {
         r.width = width
+        r.tight = look.tight
         r.story.changed = 0
     }
     let follow = r.heights.is_following_tail()
@@ -94,7 +96,7 @@ pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
     let n = r.story.items.len()
     r.heights.truncate(n)
     for i in std.num.min<u64>(r.story.changed, n)..n {
-        let h = lines_of(r.story.items[i], "", look, width).len().to_i64()
+        let h = lines_of(r.story.items[i], Name {}, look, width).len().to_i64()
         let _ = if i < r.heights.len() { r.heights.set_height(i, h) } else { r.heights.push(h) }
     }
     r.story.changed = n
@@ -134,9 +136,10 @@ pub fn Reader.can_pick(r: Reader, i: u64) -> bool {
     if x.kind is .Fold { !x.text.is_empty() } else { x.kind is .Step | .Think | .Asked | .Wrote || !x.output.is_empty() }
 }
 
-/// The line the person sees for item `i`: its first one that is not blank.
+/// The line the person sees for item `i`: its first one with something of its own on it.
 priv fn Reader.title_of(r: Reader, i: u64) -> i64 {
-    r.heights.top(i) + if r.story.items[i].gap { 1 } else { 0 }
+    let x = r.story.items[i]
+    r.heights.top(i) + (if x.gap { 1 } else { 0 }) + (if x.starts || x.kind is .Asked | .Wrote && !r.tight { 1 } else { 0 })
 }
 
 priv fn Reader.sees(r: Reader, line: i64) -> bool {
@@ -189,6 +192,12 @@ pub fn Reader.at_start(r: Reader) -> bool { r.heights.visible_range(r.page, 0).o
 
 pub fn Reader.at_end(r: Reader) -> bool { r.heights.visible_range(r.page, 0).offset_y + r.page >= r.heights.total_rows() }
 
+/// Says when there is more out of sight, or what is searched for.
+pub fn Reader.place_words(r: Reader) -> str {
+    let place = if !r.story.loaded { "Loading" } else if r.at_start() && r.story.from > 0 { "↑ shows older events" } else if !r.heights.is_following_tail() || r.story.is_past { "End shows the newest" } else { "" }
+    if r.search.is_empty() { place } else { "searching: ${ui.tokens.fit(clean(r.search, false), 20, .Right)}   $place" }
+}
+
 /// Unfolds or folds the picked item.
 pub fn Reader.toggle(mut r: Reader) {
     if r.picked is .Some(i) {
@@ -236,7 +245,7 @@ pub fn Reader.land(mut r: Reader, at: u64, look: Look) {
     let long = r.story.items[at].kind is .Asked | .Wrote
     if (!shown || long) && !r.story.items[at].open { r.story.toggle(at) }
     let line: i64 = 0
-    let lines = lines_of(r.story.items[at], "", look, std.num.max<u64>(r.width, 20))
+    let lines = lines_of(r.story.items[at], Name {}, look, std.num.max<u64>(r.width, 20))
     for i in 0..lines.len() {
         if !places_of(join_text(lines[i].pieces), r.search).is_empty() {
             line = i.to_i64()

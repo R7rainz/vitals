@@ -96,14 +96,17 @@ priv fn packed(groups: Vec<Group>, most: u64) -> Vec<Vec<Cell>> {
     }
 }
 
-priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>(a.width / CELL, 1)) }
+priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>((a.width - a.margin() + 1) / CELL, 1)) }
 
 /// `(rows on the screen, rows in all)`
 fn App.menu_size(a: App) -> (u64, u64) {
     let rows: u64 = 0
     for c in a.menu_columns() { rows = std.num.max<u64>(rows, c.len()) }
-    (std.num.min<u64>(rows, a.height - 4), rows)
+    (std.num.min<u64>(rows, a.height - a.menu_air() - 2), rows)
 }
+
+/// Blank rows above and below.
+priv fn App.menu_air(a: App) -> u64 { if a.is_roomy() { 2 } else { 0 } }
 
 /// A key while the menu is open. Returns whether it still has to do its action.
 fn App.menu_key(mut a: App, code: u32) -> bool {
@@ -123,12 +126,13 @@ fn App.draw_menu(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let columns = a.menu_columns()
     let (seen, rows) = a.menu_size()
     let top = std.num.min<u64>(a.menu_top, rows - seen)
-    let width = std.num.min<u64>(a.width / columns.len(), 40)
+    let width = std.num.min<u64>((a.width - a.margin() + 1) / columns.len(), 40)
     // Above the bottom line.
-    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 2).to_i16(), width: wide(a.width), height: wide(seen + 1), background: t.overlay, backdrop: false) { mut v =>
-        a.line(mut v, t, a.width, false, [Piece { text: std.text.repeat("─", a.width), ink: .Soft }])
+    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 1 - a.menu_air()).to_i16(), width: wide(a.width), height: wide(seen + a.menu_air()), background: t.overlay, backdrop: false) { mut v =>
+        if a.is_roomy() { a.line(mut v, t, a.width, false, []) }
         for r in top..top + seen {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                v.spacer(wide(a.margin() - 1), .fixed(1))
                 for c in columns {
                     let parts: Vec<Piece> = []
                     let code: u32 = 0

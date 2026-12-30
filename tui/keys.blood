@@ -186,7 +186,7 @@ pub fn way_of(code: u32) -> Way {
 // The list
 
 priv fn App.list_key(mut a: App, code: u32) {
-    let page = std.num.max<u64>(a.body_rows(), 2).to_i64() - 1
+    let page = std.num.max<u64>(a.list_rows(), 2).to_i64() - 1
     match way_of(code) {
         .Up => a.move_cursor(-1)
         .Down => a.move_cursor(1)
@@ -279,11 +279,11 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
     if a.reader.is_open() && col >= a.list_width() {
         // The column under the mouse moves, whichever is in focus.
         let back = a.focus
-        if a.is_split() { a.turn_to(std.num.min<u64>(std.u64.saturating_sub(col, a.body_left()) / (a.column_width(0) + 1), a.columns.len() - 1)) }
+        if a.is_split() { a.turn_to(std.num.min<u64>(std.u64.saturating_sub(col, a.body_left()) / (a.column_width(0) + BETWEEN), a.columns.len() - 1)) }
         if by < 0 && a.reader.at_start() { a.earlier() } else if by > 0 && a.reader.at_end() { a.later() } else { a.reader.scroll(by) }
         a.turn_to(back)
     } else {
-        a.top = std.num.clamp<i64>(a.top.to_i64() + by, 0, std.num.max<i64>(a.rows.len().to_i64() - a.body_rows().to_i64(), 0)).to_u64()
+        a.top = std.num.clamp<i64>(a.top.to_i64() + by, 0, std.num.max<i64>(a.rows.len().to_i64() - a.list_rows().to_i64(), 0)).to_u64()
         a.free_top = true
     }
     .Redraw
