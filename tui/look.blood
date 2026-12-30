@@ -37,10 +37,8 @@ pub enum Ground { None, Lit, Panel, You, Ask, Code, Plus, Minus }
 /// The bars of a pulse, from the lowest.
 const BARS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
 
-/// Names of agents. Red would look like a failure, and pink like something that waits for the person.
-const VOICES: [u32; 6] = [0x5CE1F2, 0x2EE6A6, 0xB79BFF, 0x4C9DFF, 0x8FD9C4, 0xA9B8FF]
-
 /// The colours of a monitor on black, the same in every terminal, each readable on every ground here. docs/LOOK.md says what they mean.
+/// Every other colour is made from these, so it still fits when the person sets a light ground.
 pub struct Look {
     pub ground: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x000000)
     pub text: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xD9DEDC)
@@ -51,9 +49,6 @@ pub struct Look {
     pub you: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x0D1D33)
     /// Ground of text selected with the mouse.
     pub selected: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1F4068)
-    /// Grounds of new and old lines, faint enough to read the accents on.
-    pub plus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x06231A)
-    pub minus: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x2A0E13)
     /// Ground of the line the cursor is on, and of fields.
     pub line: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x1B2422)
     pub live: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x2EE6A6)
@@ -219,10 +214,10 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
         .Past => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, 120) }
         .New => tui.Style { foreground: l.strong, background: ui.tokens.PackedColor.tint(l.ground, l.live, WORDS) }
         .Gone => tui.Style { foreground: l.strong, background: ui.tokens.PackedColor.tint(l.ground, l.bad, WORDS) }
-        .Voice { n } => tui.Style { foreground: ui.tokens.PackedColor.hex(VOICES[if n == 0 { 0 } else { (n - 1) % (VOICES.len() - 1) + 1 }]), bold: true }
-        .Need => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.need, bold: true }
-        .Proved => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.live, bold: true }
-        .Wrong => tui.Style { foreground: ui.tokens.PackedColor.hex(0x000000), background: l.bad, bold: true }
+        .Voice { n } => tui.Style { foreground: l.voice(n), bold: true }
+        .Need => tui.Style { foreground: l.ground, background: l.need, bold: true }
+        .Proved => tui.Style { foreground: l.ground, background: l.live, bold: true }
+        .Wrong => tui.Style { foreground: l.ground, background: l.bad, bold: true }
         .Tag { of } => {
             let c = match of { .Looked => l.mark, .Changed => l.live, .Ran => l.ran, .Others => l.hit, .Quiet => l.soft, .Bad => l.bad }
             tui.Style { foreground: c, background: ui.tokens.PackedColor.tint(l.ground, c, FAINT), bold: true }
@@ -230,15 +225,30 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     }
 }
 
+/// Names of agents. Red would look like a failure, and pink like something that waits for the person.
+priv fn Look.voice(l: Look, n: u64) -> ui.tokens.PackedColor {
+    match if n == 0 { 0 } else { (n - 1) % 5 + 1 } {
+        0 => l.hit
+        1 => l.live
+        2 => l.ran
+        3 => l.mark
+        4 => ui.tokens.PackedColor.tint(l.live, l.text, PALE)
+        _ => ui.tokens.PackedColor.tint(l.mark, l.text, PALE)
+    }
+}
+
 /// How much of its colour the ground of a tag has, of 255.
 const FAINT: u8 = 44
-/// The same for the words that changed in a line.
+/// The same for new and old lines, whose quiet text must stay readable, and for the words that changed in them.
+const LINES: u8 = 36
 const WORDS: u8 = 105
+/// How much of the text's colour the last names have.
+const PALE: u8 = 145
 
-/// The colour behind a row.
 /// `style` for text that is selected.
 pub fn Look.chosen(l: Look, move style: tui.Style, t: tui.Theme) -> tui.Style { if t.depth is .Mono { tui.Style { reverse: true, ..style } } else { tui.Style { background: l.selected, ..style } } }
 
+/// The colour behind a row.
 pub fn Look.ground_of(l: Look, g: Ground, t: tui.Theme) -> ui.tokens.PackedColor {
     if t.depth is .Mono { return if g is .Lit { t.selected } else { ui.tokens.PackedColor.default() } }
     match g {
@@ -247,8 +257,8 @@ pub fn Look.ground_of(l: Look, g: Ground, t: tui.Theme) -> ui.tokens.PackedColor
         .Panel | .Code => l.panel
         .You => l.you
         .Ask => ui.tokens.PackedColor.tint(l.ground, l.need, FAINT)
-        .Plus => l.plus
-        .Minus => l.minus
+        .Plus => ui.tokens.PackedColor.tint(l.ground, l.live, LINES)
+        .Minus => ui.tokens.PackedColor.tint(l.ground, l.bad, LINES)
     }
 }
 

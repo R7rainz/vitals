@@ -922,6 +922,27 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | `theme.you` | The ground of your own messages | `#0D1D33` |
 | `theme.selected` | The ground of text you select | `#1F4068` |
 
+The grounds of changed lines and tags, and the names of agents, are made from these.
+
+Vitals is black until you change that. For a light look, put this into `~/.vitals/vitals.lua` and open the app again:
+
+```lua
+vitals.theme.background = "#FFFFFF"
+vitals.theme.panel = "#F1F3F2"
+vitals.theme.line = "#E3E8E6"
+vitals.theme.you = "#DCE9FB"
+vitals.theme.selected = "#B9D4F7"
+vitals.theme.text = "#1E2423"
+vitals.theme.strong = "#000000"
+vitals.theme.soft = "#56615E"
+vitals.theme.accent = "#0A56C8"
+vitals.theme.live = "#006B4B"
+vitals.theme.ran = "#633AC6"
+vitals.theme.hit = "#00667E"
+vitals.theme.need = "#B0186A"
+vitals.theme.bad = "#B81427"
+```
+
 ### Keys you can move
 
 `keys.` and the name from [Keys](#keys), such as `keys.stop`. A key is one character, `tab` or `space`. Vitals keeps Enter, Esc, the arrows, `j`,

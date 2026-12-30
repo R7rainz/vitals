@@ -18,6 +18,8 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    where they belong to.
 6. **Colour means a kind, never decoration.** Blue: looked at. Green: changed, alive, proved. Violet: ran, and the model. Cyan: other
    agents, code in a text. Inside code they mean parts of the code. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
+   Every colour is a setting or made from settings, so it also fits a light ground. Text has a contrast of at least 4.5 to 1 on changed lines and
+   tags, and `tui/look_tests.blood` works that out for black and for the light look in the guide.
 7. **Tags.** One word in capitals on a dim ground of its colour, seven letters wide, says what a step was: `READ`, `CHANGED`, `RAN`,
    `RUNS`, `FOUND`, `THOUGHT`, `FAILED`. A tag on the full colour is a result: `PROVED` green, `FAILED` red, `ASKS YOU` pink.
 8. **Numbers** stand under a tiny label: the label soft and in capitals, the number bright and bold, its unit soft.
@@ -127,8 +129,8 @@ Numbers that people compare are drawn, and the number itself always stands besid
   and red from 90% on. Parts of a week are bars in a darker green, without the line.
 - **Days are columns**, fine to an eighth of a row: today in full green, the days before darker, a day without use a flat line. `/usage` has
   tokens and money for each of the 7 days, side by side from about 140 columns on, else one under the other.
-- **Changed lines** keep their sign and a faint green or red ground, the code in its colours. The words that differ are white on a stronger
-  ground. Lines are compared word by word, and only when at least a third is the same. While heights are
+- **Changed lines** keep their sign and a faint green or red ground, the code in its colours. The words that differ are in the strongest text
+  colour on a stronger ground. Lines are compared word by word, and only when at least a third is the same. While heights are
   measured, and in lines that start folded, nothing gets a colour.
 - **Code** has the words of its language in violet, what is called in blue, text in green, numbers in cyan and comments soft. It goes by the
   name after the three backticks or the ending of the file. `tui/code.blood` knows twelve families of languages. It looks at words, it does not

@@ -41,3 +41,34 @@ test "every key and colour in the list of settings has its place here" {
         }
     }
 }
+
+/// The light colours in docs/GUIDE.md.
+priv fn light_look() -> Look {
+    let (l, wrong) = Look.of(vitals.config.Settings { theme: vitals.config.Theme {
+        background: "#FFFFFF", text: "#1E2423", strong: "#000000", soft: "#56615E", panel: "#F1F3F2", line: "#E3E8E6", you: "#DCE9FB", selected: "#B9D4F7"
+        accent: "#0A56C8", live: "#006B4B", ran: "#633AC6", hit: "#00667E", need: "#B0186A", bad: "#B81427"
+    } })
+    assert wrong.is_empty()
+    l
+}
+
+priv fn contrast(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> f32 { ui.tokens.contrast_ratio(a.raw() & 0xFFFFFF, b.raw() & 0xFFFFFF) }
+
+test "every text can be read on its ground, on black and on white" {
+    assert contrast(Look {}.ground, Look {}.strong) > 20.9
+    for l in [Look {}, light_look()] {
+        let t = l.theme(.Truecolor)
+        for ground in [Ground.Plus, .Minus, .Panel, .You, .Ask] {
+            for ink in [Ink.Text, .Soft, .Word, .Called, .Code, .Live, .Bad] { assert contrast(l.pen(ink, t).foreground, l.ground_of(ground, t)) >= 4.5 }
+        }
+        // These bring their own ground.
+        for ink in [Ink.New, .Gone, .Need, .Proved, .Wrong, .Tag { of: .Looked }, .Tag { of: .Changed }, .Tag { of: .Ran }, .Tag { of: .Others }, .Tag { of: .Quiet }, .Tag { of: .Bad }] {
+            let s = l.pen(ink, t)
+            assert contrast(s.foreground, s.background) >= 4.5
+        }
+        for n in 0..6u64 {
+            for ground in [l.ground, l.panel, l.line] { assert contrast(l.pen(.Voice { n }, t).foreground, ground) >= 4.5 }
+            for m in 0..n { assert l.pen(.Voice { n }, t).foreground != l.pen(.Voice { n: m }, t).foreground }
+        }
+    }
+}
