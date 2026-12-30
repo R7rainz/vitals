@@ -1,6 +1,12 @@
 namespace vitals.tui
 
-fn commands_of(a: App) -> str { std.text.join([c.name.clone() for c in a.offered()], " ") }
+fn commands_of(a: App) -> str { std.text.join([o.text.clone() for o in a.offered()], " ") }
+
+/// The row Enter would take.
+fn lit(a: App) -> str {
+    let rows = a.offered()
+    if rows.is_empty() { "" } else { rows[a.lit_offer(rows)].text.clone() }
+}
 
 fn writing_to(id: str) -> App {
     let app = ready(80)
@@ -16,19 +22,107 @@ fn writing_to(id: str) -> App {
 test "a slash offers the commands, letters narrow them down, and Esc only puts the list away" {
     let app = writing_to("a")
     press(mut app, "/")
-    assert commands_of(app).contains("new") && commands_of(app).contains("settings") && picture(mut app, 80, false).contains("/review")
+    let text = picture(mut app, 80, false)
+    assert commands_of(app).contains("/new") && commands_of(app).contains("/settings") && text.contains("/review") && text.contains("more")
     press(mut app, "sett")
-    assert commands_of(app).starts_with("settings")
-    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert commands_of(app).starts_with("/settings")
+    key(mut app, terminal.KEY_ESCAPE)
     assert app.offered().is_empty() && app.is_writing() && app.box.input.text() == "/sett"
     press(mut app, "i")
     assert !app.offered().is_empty()
-    enter(mut app)
-    assert app.picker is .Some(p) && p.seek is .Settings && app.box.input.is_empty()
     // A slash in the middle of a message is only a slash.
     let other = writing_to("a")
     press(mut other, "either/or")
     assert other.offered().is_empty()
+}
+
+test "a name and then its value, each with one Enter, and the arrows go round" {
+    let app = writing_to("a")
+    press(mut app, "/mo")
+    assert lit(app) == "/model"
+    enter(mut app)
+    assert lit(app) == "default" && commands_of(app).starts_with("default opus sonnet haiku")
+    key(mut app, terminal.KEY_UP)
+    assert lit(app) == "haiku"
+    let _ = app.on_key('j', terminal.MOD_CTRL)
+    let _ = app.on_key('j', terminal.MOD_CTRL)
+    assert lit(app) == "opus"
+    enter(mut app)
+    assert app.calls == [Call.SetUp { id: "a", body: "{\"model\":\"opus\"}" }] && app.box.input.is_empty()
+    // Without an Enter in between, and an effort after the model.
+    let typed = writing_to("a")
+    press(mut typed, "/model o")
+    assert lit(typed) == "opus"
+    key(mut typed, terminal.KEY_TAB)
+    assert typed.box.input.text() == "/model opus"
+    press(mut typed, " x")
+    assert lit(typed) == "xhigh"
+    enter(mut typed)
+    assert typed.calls == [Call.SetUp { id: "a", body: "{\"model\":\"opus\",\"effort\":\"xhigh\"}" }]
+    // A word of the other command is found too, and says so.
+    let other = writing_to("a")
+    press(mut other, "/model xh")
+    assert other.offered()[0].text == "xhigh" && other.offered()[0].about.starts_with("the effort.")
+}
+
+test "a slip in a name offers what was meant, and Enter takes it" {
+    let app = writing_to("a")
+    press(mut app, "/modle")
+    assert commands_of(app) == "/model" && picture(mut app, 80, false).contains("did you mean this?")
+    enter(mut app)
+    assert app.box.input.text() == "/model " && lit(app) == "default"
+    let whole = writing_to("a")
+    press(mut whole, "/modle opus")
+    enter(mut whole)
+    assert whole.calls == [Call.SetUp { id: "a", body: "{\"model\":\"opus\"}" }]
+    let none = writing_to("a")
+    press(mut none, "/zzzz")
+    assert none.offered().is_empty()
+}
+
+test "words that are missing stand behind the caret, and Backspace goes back a level" {
+    let app = writing_to("a")
+    app.skills = [Skill { name: "remind", about: "x", from: "vitals" }]
+    press(mut app, "/rem")
+    enter(mut app)
+    assert app.box.input.text() == "/remind " && picture(mut app, 80, false).contains("20m check the build")
+    enter(mut app)
+    assert app.outbox.is_empty() && app.note == "Say what after /remind, such as: 20m check the build" && picture(mut app, 80, false).contains("/remind")
+    press(mut app, "1")
+    assert !picture(mut app, 80, false).contains("20m check the build")
+    for _ in 0..2 { key(mut app, terminal.KEY_BACKSPACE) }
+    assert app.box.input.text() == "/" && !app.offered().is_empty()
+    press(mut app, "settings awake ")
+    key(mut app, terminal.KEY_BACKSPACE)
+    assert app.box.input.text() == "/settings " && app.offered().len() > 20
+    key(mut app, terminal.KEY_BACKSPACE)
+    assert app.box.input.text() == "/"
+}
+
+test "what is used often stands on top, and Up brings a command back" {
+    let app = writing_to("a")
+    for _ in 0..3 {
+        press(mut app, "/copy chat")
+        enter(mut app)
+    }
+    press(mut app, "/")
+    assert app.offered()[0].text == "/copy" && app.offered()[0].group == "Often"
+    key(mut app, terminal.KEY_BACKSPACE)
+    key(mut app, terminal.KEY_UP)
+    assert app.box.input.text() == "/copy chat"
+}
+
+test "a click on the model opens its list without touching the message" {
+    let app = writing_to("a")
+    press(mut app, "half a message")
+    let _ = app.on_msg(.Click { on: .Model })
+    press(mut app, "son")
+    assert lit(app) == "sonnet" && picture(mut app, 80, false).contains("half a message")
+    enter(mut app)
+    assert app.calls.contains(Call.SetUp { id: "a", body: "{\"model\":\"sonnet\"}" }) && app.box.input.text() == "half a message" && app.asked.is_empty()
+    let _ = app.on_msg(.Click { on: .Effort })
+    key(mut app, terminal.KEY_ESCAPE)
+    assert app.offered().is_empty() && app.is_writing()
 }
 
 test "a path is a message, and a command that does not exist stays in the box" {
@@ -39,7 +133,11 @@ test "a path is a message, and a command that does not exist stays in the box" {
     let typo = writing_to("a")
     press(mut typo, "/revew now")
     enter(mut typo)
-    assert typo.outbox.is_empty() && typo.box.input.text() == "/revew now" && typo.note.contains("There is no /revew")
+    assert typo.outbox.is_empty() && typo.note.contains("Review it when it is done")
+    let none = writing_to("a")
+    press(mut none, "/qqqqq now")
+    enter(mut none)
+    assert none.outbox.is_empty() && none.box.input.text() == "/qqqqq now" && none.note.contains("There is no /qqqqq")
     let meant = writing_to("a")
     press(mut meant, " /revew now")
     enter(mut meant)
@@ -71,11 +169,12 @@ test "a skill is offered by its name and sent as it was typed" {
     app.skills_of = ""
     press(mut app, "/x")
     let ask = Call.Skills { dir: "/work" }
-    assert app.calls == [ask.clone(), Call.Accounts]
+    assert app.calls.contains(ask)
+    let asked = app.calls.len()
     let _ = app.on_msg(.Answer { call: ask, text: "[{\"name\":\"xray\",\"about\":\"Looks closely\"}]" })
-    assert commands_of(app).contains("xray")
+    assert commands_of(app).contains("/xray")
     press(mut app, "ray")
-    assert app.calls.len() == 2
+    assert app.calls.len() == asked
     let _ = app.on_key(terminal.KEY_TAB, 0)
     press(mut app, "at the login")
     enter(mut app)
@@ -91,31 +190,65 @@ test "undo and check from the box ask like their keys do" {
     assert app.form is .Some(_)
 }
 
-test "a setting flips or is typed in place, and Backspace puts the default back" {
+test "a setting is picked, then its value, and default puts the usual one back" {
     let app = writing_to("a")
-    press(mut app, "/settings")
+    press(mut app, "/settings aw")
     enter(mut app)
-    press(mut app, "awake")
+    assert app.box.input.text() == "/settings awake " && lit(app) == "true"
+    key(mut app, terminal.KEY_DOWN)
     enter(mut app)
-    assert app.calls == [Call.SetConfig { line: "vitals.awake = false" }]
+    assert app.calls == [Call.SetConfig { line: "vitals.awake = false" }] && app.box.input.is_empty()
     let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.config.Settings { awake: false }) })
-    assert app.picker is .Some(p) && p.held() is .Some(c) && c.text.contains("false")
+    assert app.note == "Saved: awake = false" && !app.settings.awake
     app.calls.clear()
-    for _ in 0..5 { let _ = app.on_key(terminal.KEY_BACKSPACE, 0) }
-    press(mut app, "effort")
+    // One that can be anything starts from what it is.
+    press(mut app, "/settings slo")
     enter(mut app)
-    press(mut app, "low")
+    assert app.box.input.text() == "/settings slots 8"
+    key(mut app, terminal.KEY_BACKSPACE)
+    press(mut app, "99")
     enter(mut app)
-    let low = Call.SetConfig { line: "vitals.effort = \"low\"" }
-    assert app.calls == [low.clone()]
-    // Refused: what was typed stays, and the reason is on the screen.
-    let _ = app.on_msg(.Refused { call: low, why: "No such effort" })
-    assert app.picker is .Some(p) && p.editing == "effort" && p.input.text() == "low" && app.note == "No such effort"
-    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
-    assert app.picker is .Some(p) && p.editing.is_empty() && p.input.text() == "effort"
-    for _ in 0..6 { let _ = app.on_key(terminal.KEY_BACKSPACE, 0) }
+    let sent = Call.SetConfig { line: "vitals.slots = 99" }
+    assert app.calls == [sent.clone()]
+    // Refused: what was typed comes back, and the reason is on the screen.
+    let _ = app.on_msg(.Refused { call: sent, why: "At most 64" })
+    assert app.box.input.text() == "/settings slots 99" && app.note == "At most 64"
     app.calls.clear()
-    let first = if app.picker is .Some(p) && p.held() is .Some(c) { c.key.clone() } else { "" }
-    let _ = app.on_key(terminal.KEY_BACKSPACE, 0)
-    assert !first.is_empty() && app.calls.len() == 1 && app.calls[0] is .SetConfig { line } && line.starts_with("vitals.$first")
+    app.put_in_box("")
+    press(mut app, "/settings slots default")
+    enter(mut app)
+    assert app.calls.len() == 1
+}
+
+test "a new chat starts where Vitals did, or in the folder picked for it, and only that one" {
+    let app = writing_to("a")
+    app.agents[0].dir = "/Users/me/other"
+    press(mut app, "/new ")
+    assert app.offered().len() >= 2 && app.offered()[1].about == "where this chat works"
+    key(mut app, terminal.KEY_DOWN)
+    enter(mut app)
+    assert app.fresh && app.dir_now() == "/Users/me/other" && app.box.input.is_empty()
+    app.new_chat()
+    assert app.dir_now() == app.here
+}
+
+test "an automation is run, switched and only deleted after a yes" {
+    let app = writing_to("a")
+    app.automations = [vitals.automations.Automation { id: "x1", name: "Morning issues", when: "every weekday 09:00", next: 9 }]
+    press(mut app, "/automations ")
+    enter(mut app)
+    assert app.box.input.text() == "/automations Morning issues " && commands_of(app) == "run now switch off delete"
+    press(mut app, "off")
+    enter(mut app)
+    assert app.calls == [Call.SetAutomation { body: "{\"id\":\"x1\",\"enabled\":false}" }]
+    app.calls.clear()
+    press(mut app, "/automations Morning issues del")
+    enter(mut app)
+    assert app.calls.is_empty() && picture(mut app, 80, false).contains("Delete \"Morning issues\"?")
+    press(mut app, "n")
+    assert app.calls.is_empty() && app.confirm is .None
+    press(mut app, "/automations Morning issues del")
+    enter(mut app)
+    press(mut app, "y")
+    assert app.calls == [Call.DeleteAutomation { id: "x1" }]
 }

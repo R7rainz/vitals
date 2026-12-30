@@ -4,7 +4,6 @@ namespace vitals.tui
 /// Rows for choices in the finder.
 pub fn App.picker_rows(a: App) -> u64 {
     // The chat has to stay in sight above the list of its messages.
-    if a.picker is .Some(p) && p.seek is .Models | .Efforts { return std.num.min<u64>(std.num.max<u64>(p.all.len(), 3), std.num.max<u64>(std.u64.saturating_sub(a.height, 8), 3)) }
     let part: u64 = if a.picker is .Some(p) && p.seek is .Messages { 45 } else { 68 }
     std.num.max<u64>(std.u64.saturating_sub(a.height * part / 100, 4), 3)
 }
@@ -13,7 +12,7 @@ fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
     let width = if a.width < 120 { a.width } else { a.width * 78 / 100 }
     let inner = width - 4
     let rows = a.picker_rows()
-    let query = if p.editing.is_empty() { p.input.text() } else { p.query.clone() }
+    let query = p.input.text()
     let low = p.seek is .Messages
     v.overlay("picker", anchor: if low { .Absolute } else { .Center }, offset_x: if low { ((a.width - width) / 2).to_i16() } else { 0 }, offset_y: if low { std.u64.saturating_sub(a.height, rows + 5).to_i16() } else { 0 }, width: wide(width), height: wide(rows + 4), background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
         let count = if p.seek is .Histories { plural(p.shown.len(), "hit") } else { "${p.shown.len()} of ${p.all.len()}" }
@@ -21,7 +20,7 @@ fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
             Piece { text: pad(p.title, std.u64.saturating_sub(inner, count.str_width())), ink: .Strong }
             Piece { text: count, ink: .Soft }
         ])
-        a.draw_line_input(mut v, t, if p.editing.is_empty() { "> " } else { "${p.editing} = " }, p.input, inner)
+        a.draw_line_input(mut v, t, "> ", p.input, inner)
         if p.shown.is_empty() { a.line(mut v, t, inner, false, [Piece { text: "  ${a.why_empty(p)}", ink: .Soft }]) }
         let top = std.u64.saturating_sub(p.at + 1, rows)
         for i in top..std.num.min<u64>(top + rows, p.shown.len()) {
@@ -58,7 +57,6 @@ priv fn App.why_empty(a: App, p: Picker) -> str {
     let typed = p.input.text().trim().len()
     if p.seek is .Histories && typed < LEAST { return "Type words that an agent wrote, was asked or did" }
     if p.seek is .Histories && !a.searching.is_empty() { return "Searching..." }
-    if p.seek is .Helpers && typed == 0 { return "This chat has no helpers" }
     if typed > 0 { "Nothing fits" } else if p.seek is .Folders { "No agent has worked in a folder yet" } else { "No agents yet" }
 }
 

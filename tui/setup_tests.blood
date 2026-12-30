@@ -16,22 +16,27 @@ test "Shift+Tab goes through the efforts at once, and sends only where it stops"
     assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"effort\":\"high\"}" } && app.calls[1] is .Prompt { .. }
 }
 
-test "model without a word opens a list with the current one marked, and any name can be typed" {
+test "model without a word lists what there is, with the current one marked, and Enter takes the lit one" {
     let app = writing_to("a")
+    app.agents[0].model = "sonnet"
     press(mut app, "/model")
     enter(mut app)
-    assert app.picker is .Some(p) && p.seek is .Models && p.all.len() >= 4
-    press(mut app, "sonn")
+    assert app.picker is .None && app.box.input.text() == "/model "
+    let rows = app.offered()
+    assert rows[app.lit_offer(rows)].text == "sonnet" && rows[app.lit_offer(rows)].now
+    press(mut app, "op")
     enter(mut app)
-    assert app.picker is .None && app.calls == [Call.SetUp { id: "a", body: "{\"model\":\"sonnet\"}" }]
-    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.core.Agent { model: "sonnet", ..some_agent("a", "working") }) })
-    assert app.note == "Model: sonnet, from your next message" && app.model_now() == "sonnet"
+    assert app.box.input.is_empty() && app.calls == [Call.SetUp { id: "a", body: "{\"model\":\"opus\"}" }]
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.core.Agent { model: "opus", ..some_agent("a", "working") }) })
+    assert app.note == "Model: opus, from your next message" && app.model_now() == "opus"
 }
+
+fn for_test(name: str, from: str) -> vitals.accounts.ModelView { vitals.accounts.ModelView { name: name.clone(), from: from.clone() } }
 
 fn told(command: str) -> App {
     let app = writing_to("a")
     app.agents[0].model = "opus"
-    app.account_models = ["deep-one"]
+    app.models = [for_test("opus", "claude"), for_test("sonnet", "claude"), for_test("haiku", "claude"), for_test("deep-one", "account")]
     press(mut app, command)
     enter(mut app)
     app
@@ -50,19 +55,20 @@ test "a word is taken for what it is, whichever command it follows, and an unkno
     let app = told("/model xhigh")
     let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.core.Agent { model: "opus", effort: "xhigh", ..some_agent("a", "working") }) })
     assert app.note == "Effort: xhigh, model stays opus" && app.effort_now() == "xhigh"
-    for (command, why) in [("/model foo", "No model called foo. Pick one of these"), ("/model sonet", "No model called sonet. Did you mean sonnet?"), ("/effort hihg", "No effort called hihg. Did you mean high?"), ("/model opus foo", "No model called foo. Pick one of these")] {
+    for (command, why) in [("/model foo", "No model called foo. Pick one of these"), ("/effort hihg", "No effort called hihg. Did you mean high?"), ("/model opus foo", "No model called foo. Pick one of these")] {
         let app = told(command)
-        assert app.calls.is_empty() && app.note == why && app.picker is .Some(_) && picture(mut app, 80, false).contains(why)
+        assert app.calls.is_empty() && app.note == why && !app.offered().is_empty() && picture(mut app, 80, false).contains(why)
     }
+    // A letter is missing, but the list shows what Enter takes.
+    assert told("/model sonet").calls == [Call.SetUp { id: "a", body: "{\"model\":\"sonnet\"}" }]
     // The same check where the chat has no agent yet.
     let new = writing_to("a")
     press(mut new, "/new")
     enter(mut new)
     press(mut new, "/model foo")
     enter(mut new)
-    assert new.setup.model.is_empty() && new.picker is .Some(_)
-    let _ = new.on_key(terminal.KEY_ESCAPE, 0)
-    press(mut new, "/model opus xhigh")
+    assert new.setup.model.is_empty() && new.box.input.text() == "/model "
+    press(mut new, "opus xhigh")
     enter(mut new)
     assert new.setup.model == "opus" && new.setup.effort == "xhigh" && new.note == "Model: opus, effort: xhigh, from your first message"
 }
@@ -115,19 +121,22 @@ test "an answer names the question it is for, and one key says yes to what was r
     assert other.calls.contains(Call.Prompt { id: "b", text: "red", question: 5 })
 }
 
-test "a yes to a question longer than the screen waits until all of it was there" {
+test "a question longer than the screen starts at its top, Enter reads on, and only the end lets a yes through" {
     let app = ready(80)
     app.go("b")
-    has_said(mut app, [asked(4, "Save this?\n${std.text.repeat("> a line\n", 60)}Answer yes to save it.", "{\"delete\":\"x\"}")])
-    let _ = picture(mut app, 80, false)
+    has_said(mut app, [asked(4, "Save this?\n${std.text.repeat("> a line\n", 30)}Answer yes to save it.", "{\"delete\":\"x\"}")])
+    assert picture(mut app, 80, false).contains("Save this?")
     app.calls.clear()
-    press(mut app, "y")
-    assert app.calls.is_empty() && picture(mut app, 80, false).contains("Save this?")
-    press(mut app, "y")
-    assert app.calls.is_empty()
-    for _ in 0..8 { let _ = app.on_key(terminal.KEY_PAGE_DOWN, 0); let _ = picture(mut app, 80, false) }
-    press(mut app, "y")
-    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
+    press(mut app, "iyes")
+    enter(mut app)
+    assert app.calls.is_empty() && app.note.starts_with("Enter reads on (2 of ") && app.box.input.text() == "yes"
+    let tries: u64 = 0
+    while app.calls.is_empty() && tries < 9 {
+        let _ = picture(mut app, 80, false)
+        enter(mut app)
+        tries += 1
+    }
+    assert tries < 5 && app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
 }
 
 test "a chat is named after what is asked, not after the command" {
