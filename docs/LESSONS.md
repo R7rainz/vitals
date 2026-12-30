@@ -59,6 +59,10 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   was a stop. Change plans with small updates, never a full replacement while workers run, and say what changed and why.
 - **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
 
+- **A killed runner left its engine writing, beside the next one.** What lost its parent cannot be found afterwards, and Apple's own
+  programs (`sh`, `sleep`) hide their environment, so a mark there does not help. Note number and start time while it runs.
+- **Asked for what process 0 has started, the answer is every process on the computer.** `roots_of` in `core/stop.blood` never
+  begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
   engine too. A child should watch something that closes when its parent dies.
 - **`pgrep` for a common command finds other people's.** A test waited for `sleep 20`, found a stranger's, and went on too

@@ -6,25 +6,59 @@ const SIGTERM: i32 = 15
 const SIGKILL: i32 = 9
 /// Time to finish politely before being killed.
 const GRACE_MS: u64 = 1200
+/// How often to look again for what was started meanwhile.
+const ROUNDS: u64 = 5
 
-/// Asks `root` and all its descendants to end, then kills what is left. The caller still reaps `root`.
-pub fn stop_tree(root: u64) needs { std.sys.Process, std.sys.Clock } { stop_family(root, true) }
+/// One process. Its number is given to another one some day, so it is only the same with the same start.
+@derive(std.Json, std.Eq)
+pub struct Seen {
+    pub pid: u64
+    pub start: str
+}
+
+/// A line of the process table.
+struct Row { pid: u64, parent: u64, group: u64, start: str }
+
+/// Asks `root` and everything it started to end, then kills what is left. The caller still reaps `root`, which is 0 when it
+/// is long gone. `seen` is what `look` found while it ran: what has lost its parent since can only be found by that.
+/// Returns what could not be ended.
+pub fn stop_tree(root: u64, seen: Vec<Seen>) -> Vec<Seen> needs { std.sys.Process, std.sys.Clock } { stop_family(root, true, seen) }
 
 /// The same for everything below `root`, but not `root` itself.
-pub fn stop_below(root: u64) needs { std.sys.Process, std.sys.Clock } { stop_family(root, false) }
+pub fn stop_below(root: u64) needs { std.sys.Process, std.sys.Clock } { let _ = stop_family(root, false, []) }
+
+/// `root` and everything it has started so far. `seen` is the answer of the last look.
+pub fn look(root: u64, seen: Vec<Seen>) -> Vec<Seen> needs { std.sys.Process } {
+    let rows = process_table()
+    if rows.is_empty() { return seen.clone() }
+    let roots = roots_of(rows, root, seen)
+    let groups = group_of(root)
+    let all = family(rows, roots, mut groups, std.sys.Process.pid().to_u64())
+    all.append_move(move roots)
+    [Seen { pid: r.pid, start: r.start.clone() } for r in rows if all.contains(r.pid)]
+}
 
 /// Looks again until nothing is left, for what was started meanwhile. A process whose parent has ended is no longer
 /// below `root`, but still in the group it was started in, so groups seen once are remembered.
-priv fn stop_family(root: u64, with_root: bool) needs { std.sys.Process, std.sys.Clock } {
-    let groups: Vec<u64> = []
+priv fn stop_family(root: u64, with_root: bool, seen: Vec<Seen>) -> Vec<Seen> needs { std.sys.Process, std.sys.Clock } {
+    let groups = group_of(root)
     let me = std.sys.Process.pid().to_u64()
-    for _ in 0..5 {
-        let left = family(process_table(), root, mut groups, me)
-        if with_root { left.push(root) }
-        left = left.filter { pid => is_running(pid) }
-        if left.is_empty() { return }
-        end_all(left)
+    let left = seen.clone()
+    for _ in 0..ROUNDS {
+        let rows = process_table()
+        if rows.is_empty() {
+            // Memory may be short for a moment. Not knowing is not the same as nothing being left.
+            std.sys.Clock.sleep(std.time.Duration { ns: 200_000_000 })
+            continue
+        }
+        let roots = roots_of(rows, root, seen)
+        let all = family(rows, roots, mut groups, me)
+        if with_root { all.append_move(move roots) }
+        left = [Seen { pid, start: if rows.find({ r => r.pid == pid }) is .Some(r) { r.start.clone() } else { "" } } for pid in all if is_running(pid)]
+        if left.is_empty() { return left }
+        end_all([s.pid for s in left])
     }
+    left.filter { s => is_running(s.pid) }
 }
 
 priv fn end_all(all: Vec<u64>) needs { std.sys.Process, std.sys.Clock } {
@@ -38,46 +72,65 @@ priv fn end_all(all: Vec<u64>) needs { std.sys.Process, std.sys.Clock } {
 }
 
 /// Signal 0 only asks whether the process exists. A finished child that its parent has not collected yet still does, so
-/// `ps` has to say whether it is one of those (`Z`).
+/// `ps` has to say whether it is one of those (`Z`). In doubt it runs: a refusal means that it belongs to somebody else.
 priv fn is_running(pid: u64) -> bool needs { std.sys.Process } {
-    if (try std.sys.Process.kill(pid, 0)).is_err() { return false }
+    if (try std.sys.Process.kill(pid, 0)) is .Err(e) && e.code == std.os.ESRCH { return false }
     let cmd = std.sys.command("ps")
     cmd.args = ["-o", "stat=", "-p", "$pid"]
-    let state = (std.sys.Process.run(cmd) catch { _ => return false }).stdout.trim()
+    let out = std.sys.Process.run_status(cmd) catch { _ => return true }
+    let state = out.stdout.trim()
     !state.is_empty() && !state.starts_with("Z")
 }
 
-priv fn process_table() -> str needs { std.sys.Process } {
-    let cmd = std.sys.command("ps")
-    cmd.args = ["-axo", "pid=,ppid=,pgid="]
-    (std.sys.Process.run(cmd) catch { _ => return "" }).stdout.clone()
+/// Empty when `ps` cannot be asked.
+priv fn process_table() -> Vec<Row> needs { std.sys.Process } {
+    // The start is compared as text, also after a restart from a terminal with another language or time zone.
+    let cmd = std.sys.command("env")
+    cmd.args = ["LC_ALL=C", "TZ=UTC", "ps", "-axo", "pid=,ppid=,pgid=,lstart="]
+    rows_of((std.sys.Process.run(cmd) catch { _ => return [] }).stdout)
 }
 
-/// Every process below `root`, and what else is in their groups, but never `me` or the group I am in when that is not
-/// also the group of `root`. `table` has lines of `pid ppid pgid`. `groups` gains the groups found.
-pub fn family(table: str, root: u64, mut groups: Vec<u64>, me: u64) -> Vec<u64> {
-    let all: Vec<(u64, u64, u64)> = []
+/// Lines of `pid ppid pgid start`, where the start has spaces in it.
+fn rows_of(table: str) -> Vec<Row> {
+    let out: Vec<Row> = []
     for line in table.lines() {
-        let n: Vec<u64> = []
-        for word in line.split(" ") { if !word.is_empty() { n.push(std.num.parse_u64(word) ?? 0) } }
-        if n.len() == 3 { all.push((n[0], n[1], n[2])) }
+        let words = line.split(" ").filter { w => !w.is_empty() }
+        if words.len() < 3 { continue }
+        let n = [std.num.parse_u64(w) ?? 0 for w in words.slice(0, 3)]
+        out.push(Row { pid: n[0], parent: n[1], group: n[2], start: std.text.join(words.slice(3, words.len()), " ") })
     }
+    out
+}
+
+/// Where to begin: `root`, and those of `seen` that are still the same process. Never 0 or 1, because every process on the
+/// computer comes from those, and all of them would be ended.
+fn roots_of(rows: Vec<Row>, root: u64, seen: Vec<Seen>) -> Vec<u64> {
+    let out = [r.pid for r in rows if r.pid > 1 && r.pid != root && seen.any({ s => s.pid == r.pid && s.start == r.start })]
+    if root > 1 { out.push(root) }
+    out
+}
+
+/// Vitals starts every runner as the head of a group.
+priv fn group_of(root: u64) -> Vec<u64> { if root > 1 { [root] } else { [] } }
+
+/// Every process below `roots`, and what else is in their groups, but never `me` or the group I am in when I am not one
+/// of the roots. `groups` gains the groups found.
+fn family(rows: Vec<Row>, roots: Vec<u64>, mut groups: Vec<u64>, me: u64) -> Vec<u64> {
     let mine: u64 = 0
-    for (pid, _, group) in all { if pid == me && me != root { mine = group } }
+    for r in rows { if r.pid == me && !roots.contains(me) { mine = r.group } }
     let found: Vec<u64> = []
-    let next: Vec<u64> = [root]
+    let next = roots.clone()
     while (try next.pop()).ok() is .Some(parent) {
-        for (pid, ppid, group) in all {
-            if pid == root && group > 1 && group != mine && !groups.contains(group) { groups.push(group) }
-            if ppid == parent && pid != root && !found.contains(pid) {
-                found.push(pid)
-                next.push(pid)
-                if group > 1 && group != mine && !groups.contains(group) { groups.push(group) }
+        for r in rows {
+            let is_root = roots.contains(r.pid)
+            let is_new = r.parent == parent && !is_root && r.pid != me && !found.contains(r.pid)
+            if is_new {
+                found.push(r.pid)
+                next.push(r.pid)
             }
+            if (is_new || is_root) && r.group > 1 && r.group != mine && !groups.contains(r.group) { groups.push(r.group) }
         }
     }
-    for (pid, _, group) in all {
-        if groups.contains(group) && pid != root && pid != me && !found.contains(pid) { found.push(pid) }
-    }
+    for r in rows { if groups.contains(r.group) && !roots.contains(r.pid) && r.pid != me && !found.contains(r.pid) { found.push(r.pid) } }
     found
 }
