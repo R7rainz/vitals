@@ -11,8 +11,6 @@ struct Strain { cores: u64 = 0, load: f64 = 0.0, free: f64 = 1.0, hot: bool = fa
 const LOADS: (f64, f64) = (1.5, 1.0)
 const FREE: (f64, f64) = (0.1, 0.15)
 
-// shortcut: the load is an average over a minute, so many commands that begin in the same moment all start. Count them as
-// they start when that turns out to hurt.
 fn is_busy(was: bool, s: Strain) -> bool {
     s.hot || s.load > (if was { LOADS.1 } else { LOADS.0 }) || s.free < (if was { FREE.1 } else { FREE.0 })
 }
@@ -29,7 +27,7 @@ fn gentle(cmd: std.sys.Command, home: str) -> std.sys.Command needs { std.sys.Fs
 /// For everybody who watches a turn or waits for one. Whoever comes first after `LOOK_MS` looks for all.
 fn look_if_due() needs { Room, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if !Room.look_is_due(vitals.core.now_ms()) { return }
-    let strain = if vitals.config.load(vitals.core.Hub.home()).calm { look_at_strain() } else { Strain {} }
+    let strain = if vitals.config.load(vitals.core.Hub.home()).calm { Option<Strain>.Some(look_at_strain()) } else { Option<Strain>.None }
     Room.seen(strain, vitals.core.now_ms())
 }
 

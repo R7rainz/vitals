@@ -276,6 +276,9 @@ So that many agents do not choke it. `vitals.calm = false` switches all of this 
   hot. Calm again is a load below 1, 15% free and no heat. Vitals looks every 5 seconds, and only while a turn runs.
 - **Commands** then take turns, oldest first: one for every 4 cores, and always one. The project's check is such a command too. One that
   runs already is left alone.
+- **Many at once.** The load notices a command only after a while, and a team begins together. So also while it is calm, only one command
+  for every 2 cores may have begun in the last 30 seconds, and always two. Older ones do not count, so a command that runs for hours
+  holds up nobody.
 - **Turns** then wait as well, but 2 always go on. What the person sent goes before what agents sent.
 - Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
   ended it. A command that Claude Code puts in the background gives its place back at once.

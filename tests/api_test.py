@@ -362,11 +362,11 @@ class Api(unittest.TestCase):
     def test_nobody_waits_on_a_calm_computer_or_with_the_brake_off(self):
         self.accounts("first")
         nice = ("run_command", {"command": "ps -o nice= -p $$", "description": "Look"})
-        for load, line, more in ((computer.CALM, "vitals.calm = true", 10), (computer.BUSY, "vitals.calm = false", 0)):
+        for load, line, more, many in ((computer.CALM, "vitals.calm = true", 10, 2), (computer.BUSY, "vitals.calm = false", 0, 5)):
             computer.pretend(self.home, load)
             self.assertEqual(self.call("POST", "/api/config", {"line": line})[1]["calm"], more > 0)
-            Model.script = {"first": [anthropic(nice, pause=1) for _ in range(3)] + [anthropic("Ready") for _ in range(3)]}
-            for id in [self.start() for _ in range(3)]:
+            Model.script = {"first": [anthropic(nice, pause=1) for _ in range(many)] + [anthropic("Ready") for _ in range(many)]}
+            for id in [self.start() for _ in range(many)]:
                 self.wait(id, "idle")
                 events = self.events(id)
                 self.assertNotIn("busy", [e["kind"] for e in events])
