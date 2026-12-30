@@ -104,6 +104,8 @@ class Tui(unittest.TestCase):
         os.mkdir(f"{self.home}/data", 0o700)
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
         self.apps = []
 
     def tearDown(self):
@@ -198,6 +200,26 @@ class Tui(unittest.TestCase):
         app.keys(ENTER)
         self.see(app, "searching: mauve")
         self.see(app, "step mauve")
+
+    def test_work_from_the_overview(self):
+        app = self.open(width=110)
+        self.see(app, "No agents yet")
+        ids = {}
+        for name in ("Painter", "Baker"):
+            ids[name] = self.new(name, "step")
+            self.until(lambda: self.agent(ids[name])["state"] == "idle")
+        app.keys("\x07", "@painter step red", ENTER)  # Ctrl+G
+        self.until(lambda: self.said(ids["Painter"]) == ["step", "step red"])
+        self.see(app, "Your agents")  # no chat was opened for it
+        picture = f"{self.home}/My shop.png"
+        open(picture, "w").close()
+        self.chat(app, "Baker")
+        app.keys("\x1b[200~" + picture.replace(" ", "\\ ") + " \x1b[201~")  # as a terminal pastes a dropped file
+        self.see(app, "[picture My shop.png]")
+        app.keys("step this", ENTER)
+        self.until(lambda: self.said(ids["Baker"])[-1] == f'"{picture}" step this')
+        app.keys("\x1b9")  # Alt+9
+        self.see(app, "There is no agent 9")
 
     def test_answer_a_question(self):
         app = self.open()
@@ -405,7 +427,9 @@ class Tui(unittest.TestCase):
         app = self.open(words=["step from outside"])
         self.see(app, "Test answer from one", 15)
         self.new("Painter", "step mauve")
-        self.new("Paint shop", "step teal")
+        self.until(lambda: all(a["state"] == "idle" for a in self.call("GET", "/api/state")["agents"]))
+        id = self.new("Paint shop", "step teal")
+        self.until(lambda: self.agent(id)["state"] == "idle")
         self.see(self.open(words=["-c"]), "step teal")
         self.see(self.open(words=["resume", "painter"]), "step mauve")
         app = self.open(words=["resume", "paint"])

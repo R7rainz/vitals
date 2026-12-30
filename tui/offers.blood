@@ -21,6 +21,8 @@ pub enum Run {
     Tip { id: str, accept: bool }
     Login { id: str }
     Widget { name: str }
+    /// Lights that agent on the overview, so what is typed goes there.
+    Light { id: str }
 }
 
 pub struct Offer {
@@ -46,6 +48,7 @@ priv fn App.command_line(a: App) -> str { if a.asked.is_empty() { a.box.input.te
 pub fn App.offered(a: App) -> Vec<Offer> {
     if a.asked.is_empty() && (a.offer_off || !a.is_writing()) { return [] }
     let text = a.command_line()
+    if a.is_overview() && a.asked.is_empty() && text.starts_with("@") { return a.offer_people(text[1..].clone()) }
     if !text.starts_with("/") || text.contains("\n") { return [] }
     let end = text.find_from(" ", 0) ?? text.len()
     let (name, all) = (text[1..end].clone(), a.all_commands())
@@ -312,10 +315,11 @@ fn App.ghost(a: App) -> str {
 /// A key while a command is typed. Returns whether it was one for the list.
 fn App.offer_key(mut a: App, code: u32, mods: u8) -> bool {
     let text = a.command_line()
-    if !text.starts_with("/") { return false }
+    let to_agent = a.is_overview() && a.asked.is_empty() && text.starts_with("@")
+    if !text.starts_with("/") && !to_agent { return false }
     let in_box = a.asked.is_empty()
     // Back to the list before, not letter by letter through a name that was picked.
-    if code == terminal.KEY_BACKSPACE && text.len() > 1 && text.ends_with(" ") && (!in_box || a.box.input.caret() == text.len()) {
+    if !to_agent && code == terminal.KEY_BACKSPACE && text.len() > 1 && text.ends_with(" ") && (!in_box || a.box.input.caret() == text.len()) {
         let words = text.trim()
         let to: u64 = 0
         for i in 0..words.len() { if words.byte(i) == ' ' { to = i + 1 } }
@@ -330,8 +334,8 @@ fn App.offer_key(mut a: App, code: u32, mods: u8) -> bool {
     else if rows.is_empty() { return a.asked_key(code, mods) }
     else if code == terminal.KEY_DOWN || ctrl && (code == 'n' || code == 'j') { a.offer_at = .Some((at + 1) % rows.len()) }
     else if code == terminal.KEY_UP || ctrl && (code == 'p' || code == 'k') { a.offer_at = .Some((at + rows.len() - 1) % rows.len()) }
-    else if code == terminal.KEY_TAB && mods == 0 { a.write_line(rows[at].fill, in_box) }
-    else if code == terminal.KEY_ENTER && mods == 0 { a.take_offer(rows[at], in_box) }
+    else if code == terminal.KEY_TAB && mods == 0 && !to_agent { a.write_line(rows[at].fill, in_box) }
+    else if (code == terminal.KEY_ENTER || code == terminal.KEY_TAB) && mods == 0 { a.take_offer(rows[at], in_box) }
     else { return a.asked_key(code, mods) }
     true
 }
@@ -387,6 +391,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
         }
         .Tip { id, accept } => a.calls.push(.TakeTip { id: id.clone(), accept })
         .Login { id } => a.start_login(id)
+        .Light { id } => a.go(id)
         .Automation { id, what } => {
             if what == "delete" {
                 let name = [first_words(clean(x.name, false), 30) for x in a.automations if x.id == id].get_cloned(0) ?? ""

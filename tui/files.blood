@@ -1,0 +1,112 @@
+/// Files and pictures for a message. A terminal pastes the path of a file that is dropped on it, and a picture on the clipboard is
+/// saved as a file first. The agent gets the path and opens it with its own tools, so nothing here reads what is in a file.
+namespace vitals.tui
+
+/// A file, by its path and what it is called in the message box.
+pub struct Attached { pub path: str, pub label: str }
+
+const PICTURES: Vec<str> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp", "svg"]
+/// Longer text is no list of files, and is not worth asking the disk about.
+const MOST_PATHS: u64 = 8000
+
+/// The files that `raw` names. None unless it is nothing but paths and each of them is there, so text that only looks like a path
+/// stays text.
+pub fn files_in(raw: str) -> Vec<Attached> needs { std.sys.Fs } {
+    if raw.len() > MOST_PATHS { return [] }
+    // As it stands first: copied paths have their blanks as they are.
+    if attached(raw.trim()) is .Some(one) { return [one] }
+    let out: Vec<Attached> = []
+    for word in split_words(raw) { out.push(attached(word) ?? return []) }
+    out
+}
+
+priv fn attached(name: str) -> Option<Attached> needs { std.sys.Fs } {
+    let path = if name.starts_with("file://") { local(name["file://".len()..].clone()) ?? return .None } else { name.clone() }
+    // `/new` is a command, and `/tmp` is hardly ever meant.
+    if !path.starts_with("/") || !path[1..].contains("/") { return .None }
+    for c in path.chars() { if c < ' ' || c == 0x7f { return .None } }
+    let info = std.sys.Fs.lstat(path) ?? return .None
+    .Some(Attached { path: path.clone(), label: label_of(path, info.kind is .Dir) })
+}
+
+/// The path in a `file://` link, which may name this computer before it.
+priv fn local(rest: str) -> Option<str> {
+    let from = rest.find_from("/", 0) ?? return .None
+    let out = ""
+    let good = try { std.enc.push_percent_decode(mut out, rest[from..].clone())?; true } catch { std.Malformed { .. } => false }
+    if good { .Some(out) } else { .None }
+}
+
+fn label_of(path: str, folder: bool) -> str {
+    let name = last_part(if path.ends_with("/") { path[0..path.len() - 1].clone() } else { path })
+    let low = std.text.ascii_lower_str(name)
+    "[${if folder { "folder" } else if PICTURES.any({ p => low.ends_with(".$p") }) { "picture" } else { "file" }} $name]"
+}
+
+/// The words of `raw` as a shell reads them: a backslash or quotes keep a blank inside a word.
+fn split_words(raw: str) -> Vec<str> {
+    let (out, word): (Vec<str>, Vec<u8>) = ([], [])
+    let (quote, escaped): (u8, bool) = (0, false)
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if escaped {
+            word.push(b)
+            escaped = false
+        } else if b == '\\' && quote != '\'' { escaped = true }
+        else if quote != 0 { if b == quote { quote = 0 } else { word.push(b) } }
+        else if b == '\'' || b == '"' { quote = b }
+        else if b == ' ' || b == '\n' || b == '\r' || b == '\t' {
+            if !word.is_empty() { out.push(std.text.from_utf8_lossy(word)) }
+            word = []
+        } else { word.push(b) }
+    }
+    if !word.is_empty() { out.push(std.text.from_utf8_lossy(word)) }
+    out
+}
+
+/// Quoted where it has blanks, so the agent sees where it ends.
+priv fn sent_as(path: str) -> str { if path.contains(" ") { "\"$path\"" } else { path.clone() } }
+
+/// Puts files into the box, each as one word.
+fn Box.attach(mut b: Box, files: Vec<Attached>) {
+    for f in files {
+        b.stand_in(sent_as(f.path), f.label)
+        let _ = b.input.insert(" ")
+    }
+}
+
+/// Asks for the picture on the clipboard. It comes back as a path.
+fn App.ask_picture(mut a: App) {
+    a.writing = true
+    a.load_box()
+    a.calls.push(.Picture { of: a.cursor.clone() })
+}
+
+/// The picture is a file now. When the person went on to another agent it waits with the message it was meant for.
+fn App.picture_came(mut a: App, of: str, path: str) {
+    if a.box.of != .Some(of.clone()) {
+        let draft = a.drafts.get_cloned(of) ?? ""
+        a.drafts.insert(of.clone(), "$draft ${sent_as(path)}".trim().clone())
+        return
+    }
+    a.box.attach([Attached { path: path.clone(), label: "[picture]" }])
+    a.keep_box()
+}
+
+/// Saves the picture on the clipboard of this computer under `home` and answers with its path.
+/// shortcut: these files stay until somebody deletes them, clear old ones when they take real room.
+fn save_picture(home: str, remote: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { vitals.tools.DaemonError } {
+    if remote { fail vitals.tools.DaemonError { message: "Over ssh the picture is on the other computer. Copy the file here, then paste its path" } }
+    if !(std.sys.Fs.exists("/usr/bin/osascript") ?? false) { fail vitals.tools.DaemonError { message: "Pictures can be pasted only on a Mac. Drop the file on the window instead" } }
+    let path = "$home/pictures/${vitals.core.now_ms()}.png"
+    try {
+        if !std.sys.Fs.exists("$home/pictures")? { std.sys.Fs.create_dir_mode("$home/pictures", 448)? } // 0700: only the owner
+        let cmd = std.sys.command("/usr/bin/osascript")
+        cmd.args = ["-e", "on run argv", "-e", "set d to the clipboard as «class PNGf»", "-e", "set f to open for access POSIX file (item 1 of argv) with write permission", "-e", "write d to f", "-e", "close access f", "-e", "end run", path.clone()]
+        let _ = std.sys.Process.run(cmd)?
+        path
+    } catch {
+        std.sys.Nonzero { .. } => fail vitals.tools.DaemonError { message: "There is no picture on the clipboard" }
+        std.sys.IoError { kind, .. } => fail vitals.tools.DaemonError { message: "The picture could not be saved ($kind)" }
+    }
+}

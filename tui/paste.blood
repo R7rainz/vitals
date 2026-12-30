@@ -1,4 +1,4 @@
-/// Long text in the message box. It stands there as one word, such as `[pasted 312 lines]`, so the box stays small and
+/// Long text in the message box, and files. It stands there as one word, such as `[pasted 312 lines]`, so the box stays small and
 /// quick, and is sent and saved whole. In the box's own text such a word is one letter that nobody can type.
 namespace vitals.tui
 
@@ -27,7 +27,7 @@ priv fn label(text: str) -> str {
 priv fn Box.written(b: Box, raw: str, whole: bool) -> str {
     if b.pastes.is_empty() { return raw.clone() }
     let out = raw.clone()
-    for i in 0..b.pastes.len() { out = out.replace(std.text.from_scalar(FIRST + i.to_u32()), if whole { b.pastes[i].clone() } else { label(b.pastes[i]) }) }
+    for i in 0..b.pastes.len() { out = out.replace(std.text.from_scalar(FIRST + i.to_u32()), if whole { b.pastes[i].0.clone() } else { clean(b.pastes[i].1, false) }) }
     out
 }
 
@@ -50,8 +50,11 @@ fn Box.fill(mut b: Box, text: str) {
     } else { b.input.set_text(text.clone()) }
 }
 
-priv fn Box.add(mut b: Box, text: str) {
-    b.pastes.push(text.clone())
+priv fn Box.add(mut b: Box, text: str) { b.stand_in(text, label(text)) }
+
+/// Puts in one word that stands for `text`.
+fn Box.stand_in(mut b: Box, text: str, word: str) {
+    b.pastes.push((text.clone(), word.clone()))
     let _ = b.input.insert(std.text.from_scalar(FIRST + (b.pastes.len() - 1).to_u32()))
 }
 
@@ -67,7 +70,7 @@ fn Box.unfold(mut b: Box) -> bool {
     let at = b.input.caret()
     for i in 0..b.pastes.len() {
         if raw[at..].starts_with(std.text.from_scalar(FIRST + i.to_u32())) {
-            let _ = b.input.replace_range(at, at + LETTER, b.pastes[i])
+            let _ = b.input.replace_range(at, at + LETTER, b.pastes[i].0)
             return true
         }
     }

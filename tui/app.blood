@@ -151,6 +151,8 @@ pub struct App {
     pub note_is_bad: bool = false
     /// The line about agents that were cut off was put away.
     pub cut_seen: bool = false
+    /// The files that the text being pasted right now names.
+    pub dropped: Vec<Attached> = []
     /// Messages that were typed and not sent, by agent. The one for a new agent has an empty name.
     pub drafts: Map<str, str> = Map.new()
     /// Whether a key led to the drawing that comes next.
@@ -414,12 +416,13 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             let more = if from_box { a.box.text() } else { "" }
             if !more.is_empty() { a.put_in_box("") }
             a.go(new.id)
-            a.write()
+            if !a.is_overview() { a.write() }
             a.load_box()
             if !more.is_empty() { a.put_in_box(more) }
         }
-        .Prompt { .. } => {
+        .Prompt { id, .. } => {
             let _ = a.message_done(call, true)
+            if a.is_overview() { a.say("Sent to ${a.name_of(id)}", false) }
             if a.update(text) { a.list_changed(a.row_at()) }
         }
         .Stop { id } => {
@@ -481,6 +484,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.calls.push(.Automations)
         }
         // What changed is an event of the agent.
+        .Picture { of } => a.picture_came(of, text)
         .Copy { text: what } => {
             let by_terminal = !text.is_empty()
             if by_terminal { a.to_terminal = .Some(what.clone()) }
@@ -514,7 +518,7 @@ priv fn App.unsure(mut a: App, call: Call, why: str) {
 priv fn App.refused(mut a: App, call: Call, why: str) {
     if call is .Load { id, .. } | .Part { id, .. } && a.not_loaded(call, id) && !(a.link is .Online) { return }
     if call is .Search { .. } { a.searching = "" }
-    if a.message_done(call, false) { return a.say(why, true) }
+    if a.message_done(call, false) { return if !a.read_first(call) { a.say(why, true) } }
     // An older Vitals knows no skills. The other commands still work.
     if call is .Skills { .. } {
         a.skills_here = true

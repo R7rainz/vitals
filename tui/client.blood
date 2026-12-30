@@ -52,6 +52,8 @@ pub enum Call {
     DeleteAutomation { id: str }
     /// Into the clipboard of the Mac.
     Copy { text: str }
+    /// The picture on the clipboard, for the message to agent `of`.
+    Picture { of: str }
     Accounts
     SaveAccount { body: str }
     OrderAccounts { body: str }
@@ -173,7 +175,7 @@ pub fn hand_over(news: std.sync.Channel<Signal>, move inbox: std.sync.Sink<Msg>,
 
 /// Makes the calls the app asks for, one after the other.
 pub fn make_calls(at: vitals.tools.Caller, to: Clipboard, calls: std.sync.Channel<Call>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
-    needs { http.Client, terminal.TermWakeSys, std.sys.Random, std.sys.Fs, std.sys.Process }
+    needs { http.Client, terminal.TermWakeSys, std.sys.Random, std.sys.Fs, std.sys.Process, std.sys.Clock }
 {
     defer std.sync.Sink.release(move inbox)
     loop {
@@ -188,10 +190,11 @@ pub fn make_calls(at: vitals.tools.Caller, to: Clipboard, calls: std.sync.Channe
     }
 }
 
-priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Process } fails { vitals.tools.DaemonError } {
+priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { vitals.tools.DaemonError } {
     match call {
         .Start => start_daemon(at)?
         .Copy { text } => copy(to, text)
+        .Picture { .. } => save_picture(at.home, to.remote)?
         .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
         .Part { id, before, limit } => vitals.tools.get(at, "/api/agents/$id/events?before=$before&limit=$limit")?
         .Search { words } => {

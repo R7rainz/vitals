@@ -186,6 +186,11 @@ clicks take a word, three a paragraph. Point at a block of code and click `copy`
 Without a mouse, `/copy` takes the last answer, `/copy code` its last block of code, `/copy chat` the whole chat. To select as your
 terminal does it, hold Option while you drag (Shift on Linux).
 
+### Pictures and files
+
+Drop a picture or any file on the window, or paste its path. It shows as `[picture shop.png]`, and the agent gets the path and opens it.
+Ctrl+V takes a picture you copied, such as a screenshot (on a Mac). Vitals keeps those in `pictures` in its data folder.
+
 ### Paste
 
 A long text you paste shows as `[pasted 312 lines]` and is sent whole. Press Backspace to take it out, or move onto it and press Enter to
@@ -204,7 +209,10 @@ More agents than that wait for their turn. The setting is `slots`.
 ### See all of them
 
 Ctrl+G or `/agents` shows every agent on one screen: its newest steps as bars, what it does now, and what it needs. Whoever asks you
-something is always on top. The arrows choose one, Enter opens it.
+something is always on top.
+
+You can work from here without opening a chat. The arrows choose an agent, then type and press Enter: the message or the answer goes to that
+one. Enter without a text opens its chat.
 
 ```text scene pulse=bbgbgvg,bbvgvbrvgvgvv,bbbbvb,bvbbgvbvgv
  ?  Page and styles                                                    ▂     shop          ASKS YOU
@@ -220,10 +228,15 @@ something is always on top. The arrows choose one, Enter opens it.
     Finished Its check passed                     ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▆▄█▄▆█
 ```
 
+- `@name` and a message write to another one. Type only `@` to see the names.
+- Go up past the first agent and type to start a new one.
+- Press Esc for the keys that stop, undo, review or delete the chosen agent, and `i` to write again.
+
 ### Go from one to another
 
 - `/new` starts another chat, and `/new fix the login page` one that starts right away. `/new` and a blank lists folders to start in.
 - Ctrl+F finds a chat by name, folder or what it is doing. `/chats` lists them too.
+- Ctrl+1 to Ctrl+9 go to the agent with that number, from almost every screen. In a terminal that does not send these, use Alt.
 - After Esc, `Tab` goes to the next one that asks or failed, and `e` opens and closes the list of chats.
 - After Esc, `v` shows several side by side in a wide window.
 
@@ -289,7 +302,7 @@ In Rex, tmux, WezTerm, Zellij and Kitty (with `allow_remote_control` and `listen
 terminal beside it, two at a time. A pane is the whole app on that helper, so you can type to it. It closes a few seconds after the helper is
 done, unless you used it. A helper that failed or asks you something keeps its pane.
 
-- `/pane` opens a helper or another chat in a pane, and so does `P` in the list and in Ctrl+G. A pane you opened stays.
+- `/pane` opens a helper or another chat in a pane, and so does Esc and then `P` in the list and in Ctrl+G. A pane you opened stays.
 - `/settings panes ask` only tells you that a helper works, `off` does nothing by itself. `panes_most` is how many open at once.
 - **Your terminal has no panes?** `/pane` offers to set up tmux. It shows the command, such as `brew install tmux`, runs it only after your
   yes, and then goes on in tmux with the same chat. `v` after Esc shows chats side by side without any of that.
@@ -526,6 +539,8 @@ names.
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+G` | All agents on one screen |
 | `Ctrl+F` | Finds a chat |
+| `Ctrl+1` to `Ctrl+9` | The agent with that number. `Alt` and the number does the same |
+| `Ctrl+V` | Puts in a picture you copied, on a Mac |
 | `Alt+Up`, `Alt+Down` | Your message before this one, and the one after |
 | `PgUp`, `PgDn` | A page up or down |
 | `Esc` | Single keys, as below |
