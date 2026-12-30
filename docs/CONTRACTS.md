@@ -25,7 +25,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
 | `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
 | `note` | something the person should know. Changes nothing | `text` |
-| `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
+| `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `why` = `you`, empty when it came from its lead, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
 | `closed` | the chat left every list, with all it has | `why` = `you` or the lead that did it, `text` |
@@ -326,11 +326,15 @@ those that still wait.
 A closed chat is one with `Agent.closed` set, to `you` or to the id of its lead. Nothing else about it changes: no file moves, and it
 stays in `GET /api/state`, so whoever shows a list leaves it out. It opens by itself when anybody gives it work, a reminder or an
 automation too. All of them go through `opened` in `daemon/close.blood`, which first gives a helper the stricter one of its own mode and its
-lead's, as for one that comes back from the deleted chats.
+lead's. A chat that comes back from the deleted ones is open too, with an `opened` event of the person.
 
-A lead closes a helper with `stop_helper` once that has finished. Refused, with the reason, for a helper that works, waits, asks
-something, failed or was cut off, that has a reminder or an automation, that the person wrote to, or that the person has open. An app
-says what it shows with a shared lock on `<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. No tool deletes.
+A lead closes a helper with `stop_helper` once that has finished. On one that works, the first call stops it and drops its reminder, and a
+second one closes it. Refused, with the reason, for a helper that works, waits, asks something, failed or was cut off, whose check fails, that
+has a reminder or an automation, that the person has open, or that they ever used themselves: wrote to it, opened it, brought it back from the
+deleted chats, changed its name or settings, or undid what it did. An app says what it shows with a shared lock on
+`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. When a lead is faster than that lock, the app opens the chat
+again. No tool deletes. A closed lead opens by itself when one of its helpers brings a result.
+
 The person can close every chat in which no turn runs. An open question stays in it, but one about a step (`asks_step`) belongs to a turn that
 runs, so that turn has to end first. The mode stays too, and a change of the lead's mode goes on to its closed helpers. A lead no longer waits
 for a helper that the person closed, and hears how far it came. One that waits for the result of that helper does not start.

@@ -45,6 +45,12 @@ fn App.put_closed(mut a: App, new: vitals.core.Agent) -> bool {
     let before = a.row_at()
     if a.find(new.id) is .Some(i) {
         if new.last_seq < a.agents[i].last_seq { return false }
+        // Its lead was faster than the word that it is on this screen.
+        if new.closed != "you" && a.shown() == new.id {
+            a.agents[i] = vitals.core.Agent { closed: "", ..new.clone() }
+            a.calls.push(.OpenAgain { id: new.id.clone() })
+            return true
+        }
         let _ = try a.agents.remove(i)
     }
     a.closed.push(new.clone())
