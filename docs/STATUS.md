@@ -11,7 +11,9 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Account list, order and health | works | unit tests, `tests/daemon_test.py` |
 | Stop ends everything the turn started | works | `tests/daemon_test.py`, and a real Claude Code command |
 | API key accounts | work against a fake server, both API styles, with file, shell and team tools | `tests/api_test.py`. Never tried with a real key or a real provider |
-| Web page | paused, not served | |
+| Terminal app | works on a Mac: list, timeline, side by side, fuzzy find, search, undo, review, check, accounts | `tests/tui_test.py` drives the real program |
+| Settings changed by asking an agent | works, only in a turn the person started | `tests/daemon_test.py`, `tests/real_claude.py settings` |
+| Installer | works with a made-up release. There is no real release yet | `tests/install_test.py` |
 | Agents starting other agents | works | `tests/real_claude.py team`: a real lead, two helpers, one report |
 | An agent in its own Git copy | works with the test engine | `tests/daemon_test.py` |
 | Work proved by the project's own check, sent back up to 3 times | works | `tests/daemon_test.py`, and `tests/real_claude.py proof`: a real agent broke a rule, was sent back and fixed it |
@@ -23,14 +25,14 @@ What works, how it was checked, and what does not work yet. Update it with the c
 
 ## Next, in this order
 
-Written at the end of 2026-12-29. Numbers like R5 are from `tests/review/REPORT.md` on the review branch.
+Numbers like R5 are from `tests/review/REPORT.md` on the review branch.
 
-1. **Finish the pull request from `terminal-app-and-settings`:** the terminal app, settings by asking an agent, the installer, the
-   contribution rules and the test workflow. Before it can be opened: run `blood test` on it, merge the app branch and get
-   `tests/tui_test.py` to pass (13 of 14 there, and the fix for the last one has not been run), and see the workflow pass on GitHub. It has never run. Then require it for `main`.
-2. **A full disk while a turn ends:** the last event cannot be saved, so the agent shows as working until the next prompt or restart.
-3. **Stop is slow** when Git hangs: up to a minute (R16).
-4. **In the app:** undo, review and check are built on the app branch. Then split view, and memory and CPU with 0, 12 and 50 agents.
-5. A second attack on the undo changes, the whole product on a quiet computer, a licence, then the first release.
+1. **Finish pull request #1:** the key menu and the quieter screen in the app, then all tests green on GitHub. After that the
+   tests become required for `main`.
+2. **A last independent attack** on the merged version, then the whole product by hand on a quiet computer.
+3. **A licence, then the first release.**
+4. **A full disk while a turn ends:** the last event cannot be saved, so the agent shows as working until the next prompt or restart.
+5. **Stop and closing are slow** when Git hangs: up to a minute (R16).
+6. **Memory and CPU** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
 
 Known limit for now: a command that detaches itself completely survives Stop (finding 17).
