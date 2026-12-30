@@ -724,7 +724,7 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | An agent waits "for a free slot" | 8 agents work already. It starts when one is done. `/settings slots 12` and then `vitals restart` allow more |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
-| "Port ... belongs to a Vitals with another data folder" | Start with `vitals --port 7900` or another free number |
+| "Port ... belongs to another program, or to a Vitals with other data" | Start with `vitals --port 7900` or another free number |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
 | Alt+Enter does not make a new line | Your terminal keeps that key. Type `\` at the end of the line, then Enter |
 | Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |
