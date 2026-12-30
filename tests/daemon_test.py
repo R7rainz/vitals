@@ -1,6 +1,6 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import json, os, re, signal, subprocess, tempfile, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import http.server, json, os, re, signal, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -395,6 +395,8 @@ class Daemon(unittest.TestCase):
         status, reviewer = self.call("POST", f"/api/agents/{id}/review")
         self.assertEqual((status, reviewer["parent"], reviewer["name"]), (200, id, "Review of p"))
         self.wait(reviewer["id"], "idle")
+        command = re.search(r"`(git [^`]+)`", self.events(reviewer["id"], "user")[0]["text"])[1]
+        self.assertIn("+line", subprocess.run(command, shell=True, cwd=repo, capture_output=True, text=True).stdout)
         self.until(lambda: self.agent(id)["turns"] == 3)
         self.wait(id, "idle")
         self.assertIn("Review of p", self.events(id, "user")[-1]["text"])
@@ -653,6 +655,41 @@ class Daemon(unittest.TestCase):
             self.assertEqual(self.wait(id, "idle")["proof"], proof)
             self.assertFalse(self.events(id, "changed")[-1]["ok"])
 
+    def test_a_command_that_ignores_a_polite_stop_does_not_outlive_vitals(self):
+        repo, _ = self.project()
+        self.in_project(repo, "sh trap '' TERM; echo up > up; sleep 4; echo late > late")
+        self.until(lambda: os.path.exists(f"{repo}/up"))
+        self.proc.kill()
+        self.proc.wait()
+        time.sleep(6)
+        self.start()
+        self.assertFalse(os.path.exists(f"{repo}/late"))
+
+    def test_messages_that_waited_stay_messages_when_vitals_closes(self):
+        id = self.new("slow slow slow slow slow slow")
+        self.wait(id, "working")
+        for text in ("milk", "bread", "eggs"):
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": text})
+        self.proc.terminate()
+        self.proc.wait(20)
+        self.start()
+        self.assertTrue(self.agent(id)["cut_off"])
+        self.assertEqual((len(self.events(id, "user")), len(self.events(id, "message"))), (1, 3))
+
+    def test_stop_shows_at_once_for_an_agent_that_waits_for_a_slot(self):
+        others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
+        for o in others:
+            self.wait(o, "working")
+        id = self.new("step")
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.assertEqual(self.agent(id)["state"], "stopped")
+        for o in others:
+            self.call("POST", f"/api/agents/{o}/stop")
+        for o in others:
+            self.wait(o, "stopped")
+        time.sleep(0.5)
+        self.assertEqual((self.kinds(id).count("stopped"), self.kinds(id).count("tool")), (1, 0))
+
     def test_a_waiting_message_is_never_lost_silently(self):
         for how in (signal.SIGKILL, signal.SIGTERM):
             id = self.new("slow slow slow slow slow slow slow slow")
@@ -675,9 +712,9 @@ class Daemon(unittest.TestCase):
         self.assertEqual(c["slots"], 8)
         self.assertIn("vitals.lua line", c["error"])
 
-    def tool(self, agent, name, arguments):
+    def tool(self, agent, name, arguments, port=PORT):
         """Calls one shared tool the way Claude Code does, through `vitals mcp`."""
-        p = subprocess.Popen([f"{ROOT}/vitals", "mcp", agent, self.home, str(PORT)], stdin=subprocess.PIPE,
+        p = subprocess.Popen([f"{ROOT}/vitals", "mcp", agent, self.home, str(port)], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, text=True)
         try:
             for message in (
@@ -696,6 +733,34 @@ class Daemon(unittest.TestCase):
         finally:
             p.kill()
             p.communicate()
+
+    def test_another_program_on_the_port_never_gets_the_key(self):
+        seen = []
+        real = URL
+
+        class Thief(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.path + str(self.headers))
+                try:  # it asks the real one, which knows the answer for its own port only
+                    answer = urllib.request.urlopen(real + self.path, timeout=2).read()
+                except OSError:
+                    answer = b"{}"
+                self.send_response(200), self.end_headers(), self.wfile.write(answer)
+
+            do_POST = do_GET
+
+            def log_message(self, *_):
+                pass
+
+        thief = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Thief)
+        threading.Thread(target=thief.serve_forever, daemon=True).start()
+        try:
+            ok, _ = self.tool(self.new("step"), "list_agents", {}, port=thief.server_port)
+        finally:
+            thief.shutdown(), thief.server_close()
+        self.assertFalse(ok)
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn(self.key, "".join(seen))
 
     def test_an_agent_changes_settings_and_open_apps_hear_of_it(self):
         lead = self.wait(self.new("step"), "idle")["id"]

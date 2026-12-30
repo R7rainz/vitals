@@ -77,6 +77,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **The daemon tests failed in 2 of 5 runs on a busy Mac.** They gave up after 10 seconds, and the computer had paused them
   for longer. Tests now count how often they looked, not the time. Real bugs hid among those failures, so read each one.
 - **`clip` is for people: it adds a line break and `... 28 more bytes`.** It named folders that way. Cut names with `[0..n]`.
+- **Leaving a program early spared what it was still stopping.** The runner ended with its engine, so a command that ignored
+  the polite request lived on. Whoever stops things must be the last to leave.
+
+- **Every review came back clean, because the reviewer could not see the change.** Save points had moved to another store and
+  the prompt still named the old place. Test a prompt by running the commands in it.
 
 ## Working in lanes
 

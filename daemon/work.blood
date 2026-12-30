@@ -35,9 +35,12 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, Notices, http.SseHub
         let next: Option<Job> = .Some(move first)
         while next is .Some(job) {
             run_job(job, port)
+            if Queue.is_closed() {
+                close_job(job)
+                break
+            }
             // Pressed in the very last moment. Without this it would be dropped, and a waiting message would start a turn.
-            // Closing presses it for everyone, which is not the person's wish to end this work.
-            if vitals.core.Hub.take_stop(job.agent) && !Queue.is_closed() { tell(job.agent, "stopped", "Stopped") }
+            if vitals.core.Hub.take_stop(job.agent) { tell(job.agent, "stopped", "Stopped") }
             if vitals.core.Hub.find(job.agent) is .Some(a) && a.state == "stopped" { Queue.forget(job.agent) }
             next = Queue.finish(job.agent)
             if !(next is .Some(_)) { report_to_lead(job.agent) }
@@ -49,13 +52,28 @@ pub fn work_loop(port: u64) needs { Queue, vitals.core.Hub, Notices, http.SseHub
     }
 }
 
+/// The end of a job while Vitals closes. What waits behind it stays a message, which `go_on` passes on. As a turn of
+/// its own it would push the request before it out of sight.
+priv fn close_job(job: Job) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let waits = Queue.finish(job.agent) is .Some(_)
+    let .Some(a) = vitals.core.Hub.find(job.agent) else { return }
+    if a.cut_off { return }
+    if waits && job.undo == 0 { return cut_off(a.id, "Vitals closed before it read your last message. It can go on from here.") }
+    report_to_lead(a.id)
+}
+
+/// For a turn that never began. The API may have said so already, as soon as the person pressed Stop.
+pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    if vitals.core.Hub.find(id) is .Some(a) && a.state != "stopped" { tell(id, "stopped", "Stopped before it started") }
+}
+
 priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
     if Queue.is_closed() && job.undo > 0 { return tell(agent.id, "error", "The undo did not happen, because Vitals closed. Press it again.") }
     if Queue.is_closed() { return cut_off(agent.id, "Vitals closed before this started. It can go on from here.") }
     // Asked after closing, which stops everyone: that is not the person's wish to end this work.
-    if vitals.core.Hub.take_stop(agent.id) { return tell(agent.id, "stopped", "Stopped before it started") }
+    if vitals.core.Hub.take_stop(agent.id) { return say_stopped(agent.id) }
     if agent.own_copy && agent.branch.is_empty() {
         let (dir, branch) = make_copy(vitals.core.Hub.home(), agent) catch {
             CopyError { message } => return tell(agent.id, "error", message)
@@ -79,7 +97,13 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
     let command = check_of(home, agent.dir)
     let after = before.clone()
     let verdict: Option<vitals.core.Event> = .None
-    let prompt = with_undo_note(job.prompt, vitals.core.read_events(home, agent.id, 0, 0, 60) ?? [])
+    let recent = vitals.core.read_events(home, agent.id, 0, 0, 500) ?? []
+    let prompt = with_undo_note(with_unread(job.prompt, recent), recent)
+    // Pressed while the files were being saved.
+    if vitals.core.Hub.take_stop(agent.id) && !Queue.is_closed() {
+        note_turn(home, agent, "")
+        return say_stopped(agent.id)
+    }
     let ending = vitals.core.Event.of("done", "Finished")
     let sent_back: u64 = 0
     loop {

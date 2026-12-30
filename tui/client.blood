@@ -73,12 +73,12 @@ struct Command { command: str }
 
 /// Follows the live stream and connects again whenever it ends. Returns when the app closes.
 pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
-    needs { http.Client, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
+    needs { http.Client, std.sys.Random, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
 {
     defer std.sync.Sink.release(move news)
     while !std.tasks.scope_cancelled() {
         let foreign = try { follow(at, news)?; false } catch {
-            vitals.tools.DaemonError { .. } => true
+            vitals.tools.DaemonError { status, .. } => status > 0
             _ => false
         }
         if news.send(Signal.Offline { foreign }) is .Err(_) { return }
@@ -88,12 +88,12 @@ pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
 
 /// One connection, until it breaks.
 priv fn follow(at: vitals.tools.Caller, news: std.sync.Sink<Signal>)
-    needs { http.Client, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs }
+    needs { http.Client, std.sys.Random, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs }
     fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.Malformed, vitals.tools.DaemonError }
 {
-    let key = std.sys.Fs.read_text("${at.home}/key")?
+    let key = vitals.tools.key_for(at)?
     let ask = http.ClientRequest.get("http://127.0.0.1:${at.port}/api/stream").with_timeout(http.ClientTimeout.streaming())
-        .with_header("Authorization", "Bearer ${key.trim()}")?
+        .with_header("Authorization", "Bearer $key")?
     let stream = http.HttpStream.open(ask, http.StreamConfig { allow_http: true, allow_private_ips: true })?
     defer http.HttpStream.close(move stream)
     let state = vitals.tools.get(at, "/api/state")?
@@ -132,7 +132,7 @@ pub fn hand_over(news: std.sync.Channel<Signal>, move inbox: std.sync.Sink<Msg>,
 
 /// Makes the calls the app asks for, one after the other.
 pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
-    needs { http.Client, terminal.TermWakeSys, std.sys.Fs, std.sys.Process }
+    needs { http.Client, terminal.TermWakeSys, std.sys.Random, std.sys.Fs, std.sys.Process }
 {
     defer std.sync.Sink.release(move inbox)
     loop {
@@ -147,7 +147,7 @@ pub fn make_calls(at: vitals.tools.Caller, calls: std.sync.Channel<Call>, move i
     }
 }
 
-priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, std.sys.Fs, std.sys.Process } fails { vitals.tools.DaemonError } {
+priv fn make(at: vitals.tools.Caller, call: Call) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Process } fails { vitals.tools.DaemonError } {
     match call {
         .Start => start_daemon(at)?
         .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
