@@ -3,33 +3,72 @@
 namespace vitals.tui
 
 @derive(std.Json, std.Eq, std.Show)
-pub struct Command { pub name: str, pub about: str = "" }
+pub struct Command {
+    pub name: str
+    pub about: str = ""
+    /// Whose skill it is: `you`, `project` or `vitals`.
+    pub from: str = ""
+    /// What comes after the name, as an example.
+    pub takes: str = ""
+    /// The heading it stands under.
+    pub group: str = ""
+}
+
+priv fn command(group: str, name: str, takes: str, about: str) -> Command { Command { name: name.clone(), about: about.clone(), takes: takes.clone(), group: group.clone() } }
 
 /// Those that say nothing without a word after them.
-priv fn needs_text(name: str) -> bool { name is "model" | "effort" | "name" }
+priv fn needs_text(name: str) -> bool { name is "name" | "team" | "plan" | "automate" | "remind" }
 
 /// What the app itself can do right now.
 fn App.own_commands(a: App) -> Vec<Command> {
-    let out: Vec<Command> = [
-        Command { name: "new", about: "an empty chat, or one that starts with the text after it" }
-        Command { name: "agents", about: "find another chat" }
-        Command { name: "model", about: "the model for this chat, such as /model opus" }
-        Command { name: "effort", about: "how hard it thinks: low, medium, high, xhigh or max" }
-    ]
-    if a.find(a.cursor) is .Some(_) {
+    let there = a.find(a.cursor) is .Some(_)
+    let out: Vec<Command> = []
+    if there { out.push(command("Agents", "review", "", "a second agent reviews the changes")) }
+    if a.helpers_of(a.cursor).1 > 0 { out.push(command("Agents", "helpers", "", "the helpers of this chat")) }
+    out.append_move([
+        command("This chat", "model", "opus", "which model works here")
+        command("This chat", "effort", "high", "how long it thinks. Shift+Tab goes through them")
+        command("This chat", "agent", "", "everything about this agent on one screen")
+    ])
+    if there {
         out.append_move([
-            Command { name: "name", about: "another name for this chat" }
-            Command { name: "timeline", about: "your messages, to go back to one" }
-            Command { name: "undo", about: "take back the last change of files" }
-            Command { name: "review", about: "a second agent reviews the changes" }
-            Command { name: "check", about: "the command that proves the work" }
+            command("This chat", "timeline", "", "your messages, to go back to one")
+            command("This chat", "undo", "", "take back the last change of files")
+            command("This chat", "check", "", "the command that proves the work")
+            command("This chat", "name", "a new name", "another name for this chat")
         ])
     }
     out.append_move([
-        Command { name: "account", about: "your accounts" }
-        Command { name: "settings", about: "every setting, to read and to change" }
-        Command { name: "help", about: "every key that works right now" }
+        command("Vitals", "new", "", "an empty chat, or one that starts with the text after it")
+        command("Vitals", "chats", "", "find another chat")
+        command("Vitals", "settings", "", "every setting, to read and to change")
+        command("Vitals", "account", "", "your accounts")
+        command("Vitals", "help", "", "every key that works right now")
     ])
+    out
+}
+
+/// Everything, in the order it is shown: work for agents first, the person's own skills last.
+fn App.all_commands(a: App) -> Vec<Command> {
+    let own = a.own_commands()
+    let (first, last): (Vec<Command>, Vec<Command>) = ([], [])
+    for s in a.skills {
+        // The app's own commands win over a skill of the same name.
+        if own.any({ c => c.name == s.name }) { continue }
+        match s.name {
+            "team" => first.push(Command { group: "Agents", takes: "the goal", ..s.clone() })
+            "plan" => first.push(Command { group: "Agents", takes: "the task", ..s.clone() })
+            "automate" => first.push(Command { group: "By themselves", takes: "what and when", ..s.clone() })
+            "remind" => first.push(Command { group: "By themselves", takes: "20m check the build", ..s.clone() })
+            _ => last.push(Command { group: if s.from == "project" { "Skills of this project" } else if s.from == "vitals" { "Skills of Vitals" } else { "Your skills" }, ..s.clone() })
+        }
+    }
+    let all: Vec<Command> = []
+    for c in first { all.push(c.clone()) }
+    for c in own { all.push(c.clone()) }
+    for c in last { all.push(c.clone()) }
+    let out: Vec<Command> = []
+    for g in ["Agents", "By themselves", "This chat", "Vitals", "Your skills", "Skills of this project", "Skills of Vitals"] { for c in all { if c.group == g { out.push(c.clone()) } } }
     out
 }
 
@@ -38,8 +77,7 @@ pub fn App.offered(a: App) -> Vec<Command> {
     if a.offer_off || !a.is_writing() { return [] }
     let text = a.box.input.text()
     if !text.starts_with("/") || text.contains(" ") || text.contains("\n") { return [] }
-    let all = a.own_commands()
-    for s in a.skills { all.push(s.clone()) }
+    let all = a.all_commands()
     if text.len() == 1 { return all }
     let names = [c.name.clone() for c in all]
     let m = fuzzy.Matcher.new(.Smart)
@@ -68,24 +106,42 @@ pub fn App.take_command(mut a: App, name: str) {
     a.send()
 }
 
-/// Does what a message that starts with `/` asks for. Returns `false` when it is a message for the agent after all.
-fn App.obey(mut a: App, text: str) -> bool {
-    if !text.starts_with("/") { return false }
+priv fn is_name(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' }
+
+/// `/name` at the start of a message, and where it ends. Not a path, and not a lone slash.
+fn command_in(text: str) -> Option<(str, u64)> {
+    if !text.starts_with("/") { return .None }
     let end = 1
     while end < text.len() && is_name(text.byte(end)) { end += 1 }
-    // A path, or a lone slash.
-    if end == 1 || end < text.len() && text.byte(end) != ' ' && text.byte(end) != '\n' { return false }
-    let name = text[1..end].clone()
+    if end == 1 || end < text.len() && text.byte(end) != ' ' && text.byte(end) != '\n' { return .None }
+    .Some((text[1..end].clone(), end))
+}
+
+/// A name for a chat that starts with `text`: what is asked for, not the command it is asked with.
+fn chat_name(text: str) -> str {
+    let (name, end) = command_in(text) ?? return first_words(text, 28)
     let rest = text[end..].trim()
-    if a.skills.any({ s => s.name == name }) && !a.own_commands().any({ c => c.name == name }) { return false }
-    if !a.own_commands().any({ c => c.name == name }) {
-        a.say("There is no /$name. Put a blank before it to send it as text", true)
+    first_words(if rest.is_empty() { name } else { rest }, 28)
+}
+
+/// Does what a message that starts with `/` asks for. Returns `false` when it is a message for the agent after all.
+fn App.obey(mut a: App, text: str) -> bool {
+    let (name, end) = command_in(text) ?? return false
+    let rest = text[end..].trim()
+    let mine = name == "agents" || a.own_commands().any({ c => c.name == name })
+    let skill = !mine && a.skills.any({ s => s.name == name })
+    if !mine && !skill {
+        // One that was pasted, or typed faster than the list came.
+        let late = !a.skills_here
+        a.ask_skills()
+        a.say(if late { "Looking for /$name. Press Enter again in a moment" } else { "There is no /$name. Put a blank before it to send it as text" }, true)
         return true
     }
     if needs_text(name) && rest.is_empty() {
-        a.say("Write what it should be after /$name", true)
+        a.say("Write what it is about after /$name", true)
         return true
     }
+    if skill { return false }
     a.put_in_box("")
     match name {
         "new" => {
@@ -96,39 +152,29 @@ fn App.obey(mut a: App, text: str) -> bool {
                 a.send()
             }
         }
-        "agents" => a.open_picker(.Agents)
-        "model" | "effort" | "name" => a.set_up(name, rest)
+        // The second name is what it was called at first.
+        "chats" | "agents" => a.open_picker(.Agents)
+        "helpers" => a.open_picker(.Helpers)
+        "model" | "effort" => if rest.is_empty() { a.open_picker(if name == "model" { .Models } else { .Efforts }) } else { a.choose(name, rest) }
+        "name" => a.choose(name, rest)
+        "agent" => a.form = .Some(a.setup_form())
         "account" => {
             a.accounts = .Some([])
             a.calls.push(.Accounts)
         }
         "settings" => a.open_picker(.Settings)
         "timeline" => a.open_timeline()
+        "undo" => a.undo()
+        "review" => a.review()
+        "check" => a.calls.push(.Check { id: a.cursor.clone() })
         _ => {
-            // These answer with a question or a page of keys, so letters are keys again.
+            // The next key is one of those shown, not a letter for the box.
             a.writing = false
-            match name {
-                "undo" => a.undo()
-                "review" => a.review()
-                "check" => a.calls.push(.Check { id: a.cursor.clone() })
-                _ => a.menu = true
-            }
+            a.menu = true
+            a.menu_top = 0
         }
     }
     true
-}
-
-priv fn is_name(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' }
-
-/// Model, effort or name of the open chat. One that has no agent yet keeps them for its first message.
-priv fn App.set_up(mut a: App, what: str, value: str) {
-    if a.fresh {
-        if what == "model" { a.fresh_model = value.clone() } else { a.fresh_effort = value.clone() }
-        return a.say("This chat starts with $what $value", false)
-    }
-    let given: Map<str, str> = Map.new()
-    given.insert(what.clone(), value.clone())
-    a.calls.push(.SetUp { id: a.cursor.clone(), body: std.json.encode(given) })
 }
 
 /// Asks for the skills of the open chat's folder, once for each folder.
@@ -137,6 +183,7 @@ fn App.ask_skills(mut a: App) {
     if a.skills_of == dir || !(a.link is .Online) { return }
     a.skills_of = dir.clone()
     a.skills = []
+    a.skills_here = false
     a.calls.push(.Skills { dir })
 }
 

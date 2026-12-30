@@ -7,7 +7,8 @@ const AGAIN_MS: u64 = 2000
 
 /// A message on its way. The one for an agent that does not exist yet has an empty `id`.
 @derive(std.Eq, std.Show)
-pub struct Outgoing { pub id: str, pub text: str, pub sent: bool = false }
+/// `question` is the one that was on the screen when it was written, so a yes never answers another one.
+pub struct Outgoing { pub id: str, pub text: str, pub question: u64 = 0, pub sent: bool = false }
 
 pub struct Box {
     pub input: tui.TextInputState = tui.TextInputState.multiline()
@@ -140,11 +141,42 @@ fn App.send(mut a: App) {
     if text.is_empty() { return }
     // The first message makes the agent. A second one before that would make another.
     if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
-    a.outbox.push(Outgoing { id: a.cursor.clone(), text })
+    if a.asks_yes() && std.text.ascii_lower_str(text) is "yes" | "yes." | "y" | "ok" && !a.has_read_question() { return }
+    a.flush_wish()
+    a.outbox.push(Outgoing { id: a.cursor.clone(), text, question: a.question_here() })
     a.box.back = 0
     a.put_in_box("")
     a.send_waiting()
     if a.reader.is_open() { a.to_newest() }
+}
+
+/// The number of the open question in this chat, 0 when there is none.
+priv fn App.question_here(a: App) -> u64 { if a.reader.story.id == a.cursor && a.find(a.cursor) is .Some(k) && a.agents[k].state == "needs_you" && a.reader.story.question() is .Some(i) { a.reader.story.items[i].seq } else { 0 } }
+
+/// Whether one key can answer: the open question says what a yes does.
+fn App.asks_yes(a: App) -> bool { a.has_box() && a.find(a.cursor) is .Some(i) && a.agents[i].state == "needs_you" && a.reader.story.id == a.cursor && a.reader.story.question() is .Some(q) && a.reader.story.items[q].wants_yes }
+
+/// Whether all of the open question has been on the screen. Otherwise it goes to the start of it and says so.
+fn App.has_read_question(mut a: App) -> bool {
+    let i = a.reader.story.question() ?? return false
+    let (seq, top, tall) = (a.reader.story.items[i].seq, a.reader.heights.top(i), a.reader.heights.height(i))
+    let from = a.reader.heights.visible_range(a.reader.page, 0).offset_y
+    if from + a.reader.page >= top + tall && (from <= top || a.read_from_start == seq) { return true }
+    a.read_from_start = seq
+    // So the keys that scroll move the question, not the list beside it.
+    a.start_reading()
+    a.reader.heights.set_follow_tail(false, a.reader.page)
+    a.reader.place = .Some(Place { seq, row: 0, open: [key_of(x) for x in a.reader.story.items if x.open] })
+    a.say("Read the question to its end, then answer again", false)
+    false
+}
+
+/// Yes, with one key, to a question that does something at once.
+fn App.say_yes(mut a: App) {
+    if !a.has_read_question() { return }
+    a.outbox.push(Outgoing { id: a.cursor.clone(), text: "yes", question: a.question_here() })
+    a.send_waiting()
+    a.to_newest()
 }
 
 /// Sends what waits for a connection.
@@ -153,15 +185,15 @@ fn App.send_waiting(mut a: App) {
     for i in 0..a.outbox.len() {
         if a.outbox[i].sent { continue }
         a.outbox[i].sent = true
-        let (id, text) = (a.outbox[i].id.clone(), a.outbox[i].text.clone())
-        a.calls.push(if id.is_empty() { Call.Create { body: std.json.encode(NewAgent { name: first_words(text, 28), dir: a.here.clone(), prompt: text, own_copy: false, model: a.fresh_model.clone(), effort: a.fresh_effort.clone() }) } } else { Call.Prompt { id, text } })
+        let (id, text, question) = (a.outbox[i].id.clone(), a.outbox[i].text.clone(), a.outbox[i].question)
+        a.calls.push(if id.is_empty() { Call.Create { body: std.json.encode(NewAgent { name: if a.setup.name.is_empty() { chat_name(text) } else { a.setup.name.clone() }, dir: a.here.clone(), prompt: text, own_copy: a.setup.own_copy, model: a.setup.model.clone(), effort: a.setup.effort.clone() }) } } else { Call.Prompt { id, text, question } })
     }
 }
 
 /// `(agent, message)` of a call that carries one.
 fn message_of(call: Call) -> Option<(str, str)> {
     match call {
-        .Prompt { id, text } => .Some((id.clone(), text.clone()))
+        .Prompt { id, text, .. } => .Some((id.clone(), text.clone()))
         .Create { body } => {
             let new = std.json.decode<NewAgent>(body) ?? return .None
             .Some(("", new.prompt.clone()))

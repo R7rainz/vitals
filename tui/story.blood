@@ -34,6 +34,8 @@ pub struct Item {
     pub took: u64 = 0
     /// Unfolded by the person.
     pub open: bool = false
+    /// A yes does it at once. What it does stands in the question.
+    pub wants_yes: bool = false
     /// A list of changed files that can be taken back.
     pub can_undo: bool = false
     /// Folded away.
@@ -172,7 +174,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         text = "Own copy of the project, on branch $text"
         s.dir = e.detail.clone()
     }
-    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok })
+    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, can_undo: e.kind == "changed" && e.ok, wants_yes: e.kind == "need" && !e.detail.is_empty() })
 }
 
 /// What the turn took and used, as words. Steps that never got a result will not get one any more.
@@ -185,6 +187,15 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
     s.asked = 0
     std.text.join(facts, "   ")
+}
+
+/// The question the person has not answered yet.
+pub fn Story.question(s: Story) -> Option<u64> {
+    loop (i: u64 = s.items.len()) {
+        if i == 0 || s.items[i - 1].kind is .Asked { break .None }
+        if s.items[i - 1].kind is .Question { break if s.items[i - 1].state is .Running { .Some(i - 1) } else { .None } }
+        continue(i - 1)
+    }
 }
 
 /// A question is open until somebody writes to the agent.

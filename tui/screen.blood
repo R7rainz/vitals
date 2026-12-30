@@ -37,6 +37,7 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
         if a.has_both() { a.show_beside() } else if a.pane is .List { a.leave_reader() }
     }
     a.look.tight = !a.is_roomy()
+    a.settle_wish(false)
     a.load_box()
     let rows = std.num.max<u64>(std.u64.saturating_sub(a.body_rows(), a.head_rows()), 1)
     if a.reader.is_open() { a.reader.measure(a.look, a.text_width(), a.talk_rows()) }
@@ -337,7 +338,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         if p.seek is .Settings {
             out.push(hint("Enter", terminal.KEY_ENTER, if p.editing.is_empty() { "change" } else { "save" }))
             if p.editing.is_empty() { out.push(hint("Backspace", terminal.KEY_BACKSPACE, "default")) }
-        } else { out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else if p.seek is .Messages { "stay there" } else { "open" })) }
+        } else { out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders | .Models | .Efforts { "use" } else if p.seek is .Messages { "stay there" } else { "open" })) }
         if p.seek is .Messages { return [out[0].clone(), hint("Ctrl+E", 0, "write it again"), hint("Ctrl+Y", 0, "copy"), hint("Ctrl+Z", 0, "undo its files"), hint("Esc", terminal.KEY_ESCAPE, "back")] }
         out.push(hint("↑↓", 0, "choose"))
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
@@ -358,10 +359,11 @@ pub fn App.hints(a: App) -> Vec<Hint> {
     if !a.offered().is_empty() { return [hint("Enter", terminal.KEY_ENTER, "run"), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
     if a.is_writing() {
         out.push(hint("/", '/', "commands"))
+        out.push(hint("Shift+Tab", 0, "effort"))
         if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { out.push(hint("Ctrl+C", 0, "stop")) }
         out.push(hint("Alt+Enter", 0, "new line"))
         out.push(hint("Esc", terminal.KEY_ESCAPE, "keys"))
-        out.push(hint("Ctrl+F", 0, "find an agent"))
+        out.push(hint("Ctrl+F", 0, "find a chat"))
         return out
     }
     if a.accounts is .Some(list) {
@@ -378,6 +380,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         out.push(hint("Esc", terminal.KEY_ESCAPE, "end the search"))
     } else {
         let reading = a.pane is .Story
+        if a.asks_yes() { out.push(hint("y", 'y', "yes")) }
         if a.asking() is .Some(_) { out.push(letter(k.answer, "answer")) }
         if a.find(a.cursor) is .Some(i) {
             if !reading { out.push(hint("Enter", terminal.KEY_ENTER, "open")) } else if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) }

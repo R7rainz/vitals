@@ -73,8 +73,8 @@ pub struct App {
     /// An empty chat is open. Its first message starts an agent.
     pub fresh: bool = false
     /// Model and effort for that agent.
-    pub fresh_model: str = ""
-    pub fresh_effort: str = ""
+    pub setup: Fresh = Fresh {}
+    pub wish: Option<Wish> = .None
     /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
     pub offer_at: u64 = 0
     pub offer_off: bool = false
@@ -86,6 +86,10 @@ pub struct App {
     /// Skills of the folder `skills_of`.
     pub skills: Vec<Command> = []
     pub skills_of: str = ""
+    /// Whether they have come.
+    pub skills_here: bool = false
+    /// The question that was shown from its start because it is longer than the screen.
+    pub read_from_start: u64 = 0
     pub settings: vitals.config.Settings = vitals.config.Settings {}
     /// Choose the chat to begin with when the first list of agents comes.
     pub opening: bool = false
@@ -329,7 +333,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Create => {
             let from_box = a.message_done(call, true)
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
-            if !from_box { a.was_sent(call) }
+            if !from_box { a.was_sent(call) } else { a.setup = Fresh {} }
             let _ = a.put(new)
             a.list_changed(a.row_at())
             // Not when the person went on to something else.
@@ -383,10 +387,22 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             }
             a.dress(text)
         }
-        .Skills { .. } => a.skills = std.json.decode<Vec<Command>>(text) ?? []
+        .State => {
+            let now = std.json.decode<Overview>(text) ?? return
+            let before = a.row_at()
+            for x in now.agents { let _ = a.put(x) }
+            a.list_changed(before)
+        }
+        .Skills { .. } => {
+            a.skills = std.json.decode<Vec<Command>>(text) ?? []
+            a.skills_here = true
+        }
         // What changed is an event of the agent.
         .Copy { .. } => a.say("Copied", false)
-        .SetUp { .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
+        .SetUp { .. } => {
+            a.was_sent(call)
+            if a.update(text) { a.list_changed(a.row_at()) }
+        }
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
             if call is .SaveAccount { .. } { a.was_sent(call) }
@@ -413,7 +429,12 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
     if call is .Search { .. } { a.searching = "" }
     if a.message_done(call, false) { return a.say(why, true) }
     // An older Vitals knows no skills. The other commands still work.
-    if call is .Skills { .. } { return }
+    if call is .Skills { .. } {
+        a.skills_here = true
+        return
+    }
+    // What was shown at once was not taken. The daemon has the truth.
+    if call is .SetUp { .. } { a.calls.push(.State) }
     if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
         return

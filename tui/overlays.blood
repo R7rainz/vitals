@@ -4,6 +4,7 @@ namespace vitals.tui
 /// Rows for choices in the finder.
 pub fn App.picker_rows(a: App) -> u64 {
     // The chat has to stay in sight above the list of its messages.
+    if a.picker is .Some(p) && p.seek is .Models | .Efforts { return std.num.min<u64>(std.num.max<u64>(p.all.len(), 3), std.num.max<u64>(std.u64.saturating_sub(a.height, 8), 3)) }
     let part: u64 = if a.picker is .Some(p) && p.seek is .Messages { 45 } else { 68 }
     std.num.max<u64>(std.u64.saturating_sub(a.height * part / 100, 4), 3)
 }
@@ -57,6 +58,8 @@ priv fn App.why_empty(a: App, p: Picker) -> str {
     let typed = p.input.text().trim().len()
     if p.seek is .Histories && typed < LEAST { return "Type words that an agent wrote, was asked or did" }
     if p.seek is .Histories && !a.searching.is_empty() { return "Searching..." }
+    if p.seek is .Models { return "Enter uses it as it is typed" }
+    if p.seek is .Helpers && typed == 0 { return "This chat has no helpers" }
     if typed > 0 { "Nothing fits" } else if p.seek is .Folders { "No agent has worked in a folder yet" } else { "No agents yet" }
 }
 

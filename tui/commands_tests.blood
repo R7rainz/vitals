@@ -6,6 +6,7 @@ fn writing_to(id: str) -> App {
     let app = ready(80)
     app.link = .Online
     app.skills_of = "/work"
+    app.skills_here = true
     app.go(id)
     press(mut app, "i")
     app.calls.clear()
@@ -34,7 +35,7 @@ test "a path is a message, and a command that does not exist stays in the box" {
     let app = writing_to("a")
     press(mut app, "/tmp/log.txt is full")
     enter(mut app)
-    assert app.calls.contains(Call.Prompt { id: "a", text: "/tmp/log.txt is full" })
+    assert app.calls.contains(Call.Prompt { id: "a", text: "/tmp/log.txt is full", question: 0 })
     let typo = writing_to("a")
     press(mut typo, "/revew now")
     enter(mut typo)
@@ -42,7 +43,7 @@ test "a path is a message, and a command that does not exist stays in the box" {
     let meant = writing_to("a")
     press(mut meant, " /revew now")
     enter(mut meant)
-    assert meant.calls.contains(Call.Prompt { id: "a", text: "/revew now" })
+    assert meant.calls.contains(Call.Prompt { id: "a", text: "/revew now", question: 0 })
 }
 
 test "a new chat can start with its message, on the model chosen for it" {
@@ -60,10 +61,7 @@ test "a new chat can start with its message, on the model chosen for it" {
     assert body.contains("\"prompt\":\"Fix the login\"") && body.contains("\"model\":\"opus\"")
     // An agent that is there is told at once.
     let there = writing_to("a")
-    press(mut there, "/effort")
-    enter(mut there)
-    assert there.box.input.text() == "/effort " && there.calls.is_empty()
-    press(mut there, "high")
+    press(mut there, "/effort high")
     enter(mut there)
     assert there.calls == [Call.SetUp { id: "a", body: "{\"effort\":\"high\"}" }]
 }
@@ -81,14 +79,14 @@ test "a skill is offered by its name and sent as it was typed" {
     let _ = app.on_key(terminal.KEY_TAB, 0)
     press(mut app, "at the login")
     enter(mut app)
-    assert app.calls.contains(Call.Prompt { id: "a", text: "/xray at the login" })
+    assert app.calls.contains(Call.Prompt { id: "a", text: "/xray at the login", question: 0 })
 }
 
 test "undo and check from the box ask like their keys do" {
     let app = writing_to("c")
     press(mut app, "/check")
     enter(mut app)
-    assert app.calls.contains(Call.Check { id: "c" }) && !app.is_writing()
+    assert app.calls.contains(Call.Check { id: "c" })
     let _ = app.on_msg(.Answer { call: .Check { id: "c" }, text: "{\"command\":\"npm test\"}" })
     assert app.form is .Some(_)
 }
