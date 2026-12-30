@@ -1,0 +1,48 @@
+/// Saved lists that cannot be read: puts them aside, so that Vitals starts, nobody writes over them, and the person hears it once.
+/// Not for `accounts.json`: without it work would go to an account that nobody chose, so each turn asks to repair it instead.
+/// Not for `health.json` either, which is learned again by itself.
+namespace vitals.daemon
+
+/// Moves them to `<home>/damaged`, before anything loads or writes them. Returns what they were. One that cannot be moved stays.
+pub fn put_aside(home: str, now: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let lost: Vec<str> = []
+    for (file, what, bad) in [
+        ("automations.json", "automations", is_damaged<Vec<vitals.automations.Automation>>("$home/automations.json")),
+        ("checks.json", "project checks", is_damaged<Map<str, str>>("$home/checks.json")),
+        ("spend.json", "usage of the last days", is_damaged<Vec<vitals.insight.Used>>("$home/spend.json")),
+    ] {
+        if !bad { continue }
+        try {
+            std.sys.Fs.make_dir_all("$home/damaged")?
+            std.sys.Fs.rename("$home/$file", "$home/damaged/$now-$file")?
+            lost.push(what.clone())
+        } catch {
+            err => std.sys.Stdio.eprintln("vitals: $file is damaged and could not be put aside: $err")
+        }
+    }
+    lost
+}
+
+/// Whether the file is there and holds no `T`.
+priv fn is_damaged<T: std.Json>(file: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(file) ?? false) { return false }
+    let text = std.sys.Fs.read_text(file) ?? return true
+    (try std.json.decode<T>(text)).is_err()
+}
+
+/// What the person should know, or nothing. Short, because the app has one line for it. `chats` could not be read.
+pub fn damage_text(home: str, lost: Vec<str>, chats: u64) -> str {
+    let parts: Vec<str> = []
+    if chats > 0 { parts.push(if chats == 1 { "1 chat cannot be read and is not shown" } else { "$chats chats cannot be read and are not shown" }) }
+    if !lost.is_empty() { parts.push("${std.text.join(lost, ", ")} start empty, the old files are in $home/damaged") }
+    std.text.join(parts, ". ")
+}
+
+/// Says it as soon as an app is open, and then never again.
+pub fn tell_damage(text: str) needs { Queue, http.SseHub, std.sys.Clock } {
+    if text.is_empty() { return }
+    let data = std.json.encode(vitals.insight.Notice { title: "Damaged files", text: text.clone(), agent: "" })
+    while !Queue.is_closed() && http.SseHub.publish("all", http.SseFrame { event: "notice", data: data.clone() }) == 0 {
+        std.sys.Clock.sleep(std.time.Duration { ns: 500_000_000 })
+    }
+}

@@ -6,19 +6,21 @@ namespace vitals.daemon
 @derive(std.Show)
 pub struct CannotStart { message: str }
 
-/// The key and the saved agents. Repairs files, so only with the lock.
-priv fn prepare(home: str) -> (str, Vec<vitals.core.Agent>)
+/// The key, the saved agents and how many could not be read. Repairs files, so only with the lock.
+priv fn prepare(home: str) -> (str, Vec<vitals.core.Agent>, u64)
     needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.os.Errno }
 {
     let key_file = "$home/key"
-    if !std.sys.Fs.exists(key_file)? {
+    // A disk that was full at the first start leaves an empty one, and then nobody gets in.
+    if (std.sys.Fs.read_text(key_file) ?? "").trim().is_empty() {
+        if std.sys.Fs.exists(key_file)? { std.sys.Fs.remove(key_file)? }
         std.sys.Fs.write(key_file, std.bytes.of_str(vitals.core.random_hex(32)?))? // new files are 0600
     }
     let bad: Vec<str> = []
     let agents = vitals.core.load_agents(home, mut bad)?
     for id in bad { std.sys.Stdio.eprintln("vitals: agent $id could not be read and was left out") }
     for a in agents { vitals.core.repair_events(home, a.id)? }
-    (std.sys.Fs.read_text(key_file)?.trim(), agents)
+    (std.sys.Fs.read_text(key_file)?.trim(), agents, bad.len())
 }
 
 /// How long a new Vitals waits for one that is closing. That one answers nobody any more, but still ends its agents.
@@ -41,7 +43,9 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
     let home = vitals.core.home_dir()
     let lock = only_one(home)?
     defer std.sys.Fs.Lock.release(move lock)
-    let (key, agents) = prepare(home)?
+    let (key, agents, unread) = prepare(home)?
+    let damage = damage_text(home, put_aside(home, vitals.core.now_ms()), unread)
+    if !damage.is_empty() { std.sys.Stdio.eprintln("vitals: damaged files: $damage") }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     let slots = vitals.config.load(home).slots
@@ -73,6 +77,7 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
             let machine = fork { machine_loop() }
             let logins = fork { login_loop(vars) }
             let planner = fork { schedule_loop(user) }
+            let teller = fork { tell_damage(damage) }
             provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, slots, user) } {
                 try { server.run_on_signals(signals)? } catch {
                     _ => std.sys.Stdio.eprintln("vitals: the web server stopped")
@@ -91,6 +96,7 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
             machine.join_ok()
             Notices.end()
             notices.join_ok()
+            teller.join_ok()
         }
     }
 }

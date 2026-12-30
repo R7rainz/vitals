@@ -133,6 +133,9 @@ One check (`accounts/models.blood`) for every way in: starting or changing an ag
 An automation is a prompt that runs by itself. A reminder is one that an agent sets to wake its own chat once. Both are in
 `<home>/automations.json`, in one list, and run only while Vitals is running.
 
+When that file, `checks.json` or `spend.json` cannot be read at a start, it is moved to `<home>/damaged` and starts empty. The first
+app that opens gets a `notice` about it. A damaged `accounts.json` stays where it is, and each turn asks to repair it.
+
 | Field | Meaning |
 |---|---|
 | `id`, `name`, `prompt` | |
