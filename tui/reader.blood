@@ -51,6 +51,8 @@ pub struct Reader {
     priv drawn: bool = false
     priv cell_wide: u64 = 0
     priv cell_high: u64 = 0
+    /// Rows of long items in sight, so they are not laid out again for every frame.
+    pub kept: Vec<Kept> = []
 }
 
 pub fn Reader.none() -> Reader { Reader { story: Story.new("", 0), heights: tui.VList.new(64) } }
@@ -110,6 +112,8 @@ pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
     let n = r.story.items.len()
     r.heights.truncate(n)
     if r.story.changed < n {
+        let from = r.story.changed
+        r.kept.retain({ k => k.at < from })
         let counting = Look { counting: true, ..look.clone() }
         for i in r.story.changed..n {
             let h = lines_of(r.story.items[i], Name {}, counting, width).len().to_i64()
@@ -124,6 +128,7 @@ pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
         r.heights.set_follow_tail(true, r.page)
     }
     if r.picked is .Some(i) && !r.can_pick(i) { r.picked = .None }
+    r.keep_rows(look)
 }
 
 /// The first item made from event `seq` or a later one.

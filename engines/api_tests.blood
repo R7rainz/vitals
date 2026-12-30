@@ -174,3 +174,10 @@ test "a stand-in key of a local server does not garble what is said" {
     assert without_key("{\"text\":\"text for ollama\"}", "text") == "{\"text\":\"text for ollama\"}"
     assert without_key("use sk-1234567890ab now", "sk-1234567890ab") == "use [key hidden] now"
 }
+
+test "token counts that no reply can reach are capped" {
+    let (open, _) = play(true, [r#"{"choices":[],"usage":{"prompt_tokens":18446744073709551615,"completion_tokens":18446744073709551615,"prompt_tokens_details":{"cached_tokens":18446744073709551615}}}"#])
+    assert (open.tokens_in, open.tokens_out, open.tokens_cached) == (MAX_COUNT, MAX_COUNT, MAX_COUNT)
+    let (own, _) = play(false, [r#"{"type":"message_start","message":{"usage":{"input_tokens":18446744073709551615,"cache_read_input_tokens":18446744073709551615}}}"#])
+    assert (own.tokens_in, own.tokens_cached) == (2 * MAX_COUNT, MAX_COUNT)
+}

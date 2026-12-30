@@ -190,18 +190,18 @@ priv fn day_lines(s: vitals.insight.Spend, width: u64, mut out: Vec<Line>) {
 /// `Wed`, of a date.
 priv fn day_name(day: str) -> str { std.time.weekday_short(std.time.weekday(std.time.parse_date(day) ?? return "")) }
 
-priv fn short_dollars(micros: u64) -> str { "$$${short((micros + 500_000) / 1_000_000)}" }
+priv fn short_dollars(micros: u64) -> str { "$$${short(std.u64.saturating_add(micros, 500_000) / 1_000_000)}" }
 
 /// `38.6k   $4.20`, with `~` before money that nobody is charged.
 fn sum_text(s: vitals.insight.Sum) -> str {
-    let tokens = s.tokens_in + s.tokens_out
+    let tokens = std.u64.saturating_add(s.tokens_in, s.tokens_out)
     if tokens == 0 { return "-" }
     let money = if s.paid is .Some(p) { "  ${dollars(p)}" } else if s.worth is .Some(p) { "  ~${dollars(p)}" } else { "" }
     "${short(tokens)}$money"
 }
 
 fn dollars(micros: u64) -> str {
-    let cents = (micros + 5_000) / 10_000
+    let cents = std.u64.saturating_add(micros, 5_000) / 10_000
     "$$${cents / 100}.${cents % 100 / 10}${cents % 10}"
 }
 

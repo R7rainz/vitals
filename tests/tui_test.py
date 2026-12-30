@@ -313,6 +313,18 @@ class Tui(unittest.TestCase):
         app.keys("R", "y")
         self.see(app, "Review of")
 
+    def test_a_question_without_a_yes_says_that_nothing_was_changed(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Baker", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Baker")
+        self.see(app, "Test answer")
+        self.call("POST", "/api/config", {"by": id, "name": "notify.helpers", "value": "true"})
+        self.see(app, "Change this setting?")
+        app.keys("step", ENTER)
+        self.see(app, "Nothing was changed")
+
     def test_undo_takes_back_changed_files(self):
         repo = self.project()
         app = self.open()
@@ -674,8 +686,11 @@ if os.fork() == 0:
         lead = self.new("Lead", "step")
         self.see(app, "1 agent")
         self.chat(app, "Lead")
-        ids = [self.helper(lead, name) for name in ("One", "Two", "Three")]
-        self.until(lambda: app.read(0.1) is not None and len(self.ran()) == 2, 30)
+        ids = []
+        for name in ("One", "Two", "Three"):
+            ids.append(self.helper(lead, name))
+            # Whoever works first gets the first pane, and that is not always who was started first.
+            self.until(lambda: app.read(0.1) is not None and len(self.ran()) == min(len(ids), 2), 30)
         first, second = self.ran()
         self.assertEqual(first[:12], ["rex", "split", "-b", "block:me", "--split=right", "--ratio=60", "--focus=false", "--shell=none", "-c", os.path.realpath("/tmp"), "--", "/usr/bin/env"])
         self.assertIn(f"VITALS_HOME={os.path.realpath(self.home)}/data", first)
