@@ -9,18 +9,18 @@ from tui_test import Tui, squeeze
 MAC = sys.platform == "darwin"
 # (Mac, Linux). A Mac counts what belongs to the process alone, Linux also the parts of the program itself that are in use.
 LIMITS = {
-    "app at rest, MB": (0, 0),
-    "background at rest, MB": (0, 0),
-    "app with 12 idle agents, MB": (0, 0),
-    "background with 12 idle agents, MB": (0, 0),
+    "app at rest, MB": (4.5, 7),
+    "background at rest, MB": (5, 7),
+    "app with 12 idle agents, MB": (5.5, 7.5),
+    "background with 12 idle agents, MB": (7.5, 8.5),
     "app with a chat of 6 MB, MB": (0, 0),
     "background with a chat of 6 MB, MB": (0, 0),
     "background at the end of a turn beside 45 MB, at most, MB": (0, 0),
     "background 15 s after it, MB": (0, 0),
-    "first text, ms": (0, 0),
-    "letter in a chat of 6 MB, ms": (0, 0),
-    "app at rest, % of a processor": (0, 0),
-    "background at rest, % of a processor": (0, 0),
+    "first text, ms": (100, 100),
+    "letter under an answer of 1 MB, ms": (0, 0),
+    "app at rest, % of a processor": (1, 1),
+    "background at rest, % of a processor": (1, 1),
 }
 
 if MAC:
@@ -65,8 +65,8 @@ def spent(pid):
         return sum(int(n) for n in f.read().rsplit(")", 1)[1].split()[11:13]) / os.sysconf("SC_CLK_TCK")
 
 
-def history(home, id, size):
-    """A conversation of about `size` bytes on the disk: requests, edits, commands and answers."""
+def history(home, id, size, answer="It is right now."):
+    """A conversation of about `size` bytes on the disk: requests, edits, commands and answers. `answer` is the last one."""
     events, written = [], 0
 
     def add(kind, **more):
@@ -84,6 +84,9 @@ def history(home, id, size):
             add("result", tool="Bash", call=f"b{n}-{i}", detail="a line of output\n" * 200)
         add("say", text="It is **right** now, and `price.py` has a test.\n\n" + "- a point that goes on in the next line of a narrow window, as they often do\n" * 8)
         add("done", text="Finished")
+    add("user", text="Is it right?", why="you")
+    add("say", text=answer)
+    add("done", text="Finished")
     os.makedirs(f"{home}/data/agents/{id}", mode=0o700)
     with open(f"{home}/data/agents/{id}/events.jsonl", "w") as f:
         f.writelines(events)
@@ -151,10 +154,13 @@ class Budget(Tui):
         self.holds(**{"first text, ms": statistics.median(took)})
 
     def test_a_long_chat(self):
-        history(self.home, "long", 6e6)
+        # Code and tables cost the most to draw, and the last answer is on the screen while the letters are typed.
+        code, table = "```python\n" + "total = sum(price(n) for n in cart)  # with the discount\n" * 9000 + "```\n\n", "| Item | Price |\n|---|---|\n" + "| A part of the shop | 49 |\n" * 18000
+        history(self.home, "long", 6e6, f"{code}{table}\nHere ends the long answer.")
         app = self.open(width=120, height=40)
         self.see(app, "What")
         self.chat(app, "The long talk")
+        self.see(app, "Here ends the long answer.", 30)
         measured = self.sizes(app, "with a chat of 6 MB")
         took = []
         for i in range(60):
@@ -167,7 +173,7 @@ class Budget(Tui):
                 if select.select([app.fd], [], [], 1)[0]:
                     got += os.read(app.fd, 65536).decode("utf-8", "replace")
             took.append((time.perf_counter() - began) * 1000)
-        self.holds(**measured, **{"letter in a chat of 6 MB, ms": statistics.median(took)})
+        self.holds(**measured, **{"letter under an answer of 1 MB, ms": statistics.median(took)})
 
     def test_a_turn_beside_a_long_history(self):
         """Both work in one project, so the end of the turn has to find out whose changes are whose."""
@@ -192,7 +198,10 @@ class Budget(Tui):
         self.holds(**{"background at the end of a turn beside 45 MB, at most, MB": statistics.median(most), "background 15 s after it, MB": memory(background)})
 
 
-del Tui  # its own tests run from its own file
+for name in dir(Tui):  # the tests of the app itself run from their own file
+    if name.startswith("test_"):
+        setattr(Budget, name, None)
+del Tui
 
 if __name__ == "__main__":
     unittest.main(warnings="ignore")
