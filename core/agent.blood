@@ -72,10 +72,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
-            // An answer to a question, a push after a cut or its own reminder continues the asker's work, so the asker still
-            // hears the result. Not when that is the person: what an agent may do in their name ends with their turn.
+            // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
+            // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
             let continues = a.state == "needs_you" || a.cut_off || e.why.starts_with("reminder:")
-            if !continues || a.asked_by.is_empty() || a.asked_by == "you" { a.asked_by = e.why.clone() }
+            if !continues || a.parent.is_empty() || a.asked_by != a.parent { a.asked_by = e.why.clone() }
             // The person asked for every run of an automation, so its count starts anew.
             a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
             a.state = "queued"
