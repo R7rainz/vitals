@@ -205,7 +205,7 @@ class Crowd(Measure):
                 other.stop()
                 self.assertFalse(agents.failed)
                 slept = self.asleep(agents)
-                print(f"| {count} | {calm} | {before:.1f} | {two(other.took)} | {two(letters, 1)} | {two(look.wanting, 1)} | {two(look.memory, 1)} | {two(agents.waits, 2)} | {agents.took:.0f} | {by_hand * count:.0f} | {slept:.1f} | {agents.held} | {' '.join(sorted(look.nice))} |", flush=True)
+                print(f"| {count} | {calm} | {before:.1f} | {two(other.took)} | {two(letters, 1)}, {sum(ms > 100 for ms in letters)} of {len(letters)} over 100 | {two(look.wanting, 1)} | {two(look.memory, 1)} | {two(agents.waits, 2)} | {agents.took:.0f} | {by_hand * count:.0f} | {slept:.1f} | {agents.held} | {' '.join(sorted(look.nice))} |", flush=True)
 
 
 if __name__ == "__main__":
