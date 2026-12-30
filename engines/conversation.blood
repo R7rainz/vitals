@@ -50,8 +50,12 @@ pub fn summary_of(events: Vec<vitals.core.Event>) -> str {
             "user" => {
                 // The words of Vitals itself when it lets work go on.
                 if vitals.core.is_go_on(e) { continue }
-                if first.is_empty() { first = clip(e.text, MAX_REQUEST) } else { words.push("From ${if e.why == "you" { "the person" } else { e.why.clone() }}: ${clip(e.text, if e.why == "you" { MAX_WORDS } else { 1_000 })}") }
+                let said = written(e.why, e.text)
+                // It waited as a message first.
+                if (try words.index_of(said)) is .Ok(i) { let _ = try words.remove(i) }
+                if first.is_empty() { first = clip(e.text, MAX_REQUEST) } else { words.push(said) }
             }
+            "message" => if e.mail() is .Some(text) { words.push(written(e.why, text)) }
             "say" => {
                 answer = clip(e.text, MAX_WORDS)
                 steps.push("Said: ${clip(e.text, 600)}")
@@ -73,6 +77,8 @@ pub fn summary_of(events: Vec<vitals.core.Event>) -> str {
     if answer.len() > 600 { parts.push("## The newest answer in full\n$answer") }
     std.text.join(parts, "\n\n")
 }
+
+priv fn written(by: str, text: str) -> str { "From ${if by == "you" { "the person" } else { by.clone() }}: ${clip(text, if by == "you" { MAX_WORDS } else { 1_000 })}" }
 
 priv fn newest(lines: Vec<str>, max: u64) -> str {
     let from = if lines.len() > max { lines.len() - max } else { 0 }
