@@ -1,9 +1,10 @@
 """Many agents at once, each with a command that keeps several cores busy, as builds do. Measures what the person feels and whether
 the work gets done, without and with `calm`. No network and no AI account needed. It loads the computer fully for minutes, so it
 is for GitHub's computers. Usage: ./build.sh && python3 tests/crowd_test.py"""
-import os, statistics, subprocess, sys, threading, time, unittest
+import hashlib, hmac, os, statistics, subprocess, sys, threading, time, unittest
 
 from budget_test import Measure, memory
+from tui_test import PORT
 
 CROWDS = (8, 20)
 CORES = os.cpu_count()
@@ -72,24 +73,21 @@ class Other(Beside):
 
 
 class Agents(threading.Thread):
-    """`count` agents that each do their steps, and one more that runs short commands until all are done."""
-    def __init__(self, test, name, count):
+    """All but the last of the agents `ids` do their steps. The last one runs short commands until all are done."""
+    def __init__(self, test, name, ids):
         super().__init__(daemon=True)
-        self.test, self.name_, self.count = test, name, count
+        self.test, self.name_, self.ids = test, name, ids
         self.waits, self.failed, self.took, self.held = [], [], 0, 0
-        self.asked, self.number, self.ids = {}, 0, []
+        self.asked, self.number = {}, 0
         self.start()
 
     def give(self, id, step):
-        """Starts a command as a turn of agent `id`, or of a new agent. It leaves a file, whose time tells when it was through."""
+        """Starts a command as a turn of agent `id`. It leaves a file, whose time tells when it was through."""
         self.number += 1
         file = f"{self.test.home}/work/{self.name_}-{self.number}"
-        command = f"sh for i in 1 2 3 4; do {sys.executable} {self.test.work} {self.test.second} & done; wait; touch {file}" if step == "long" else f"sh touch {file}"
-        body = {"text": command} if id else {"name": f"Page {self.number} of {self.name_}", "dir": f"{self.test.home}/work", "prompt": command}
-        began = time.time()
-        id = self.test.call("POST", f"/api/agents/{id}/prompt" if id else "/api/agents", body)["id"]
-        self.asked[id] = (step, file, began)
-        return id
+        work = f"for i in 1 2 3 4; do {sys.executable} {self.test.work} {self.test.second} & done; wait; " if step == "long" else ""
+        self.asked[id] = (step, file, time.time())
+        self.test.command(id, f"{work}touch {file}")
 
     def is_through(self, id):
         step, file, began = self.asked[id]
@@ -107,11 +105,13 @@ class Agents(threading.Thread):
 
     def work(self):
         began = time.time()
-        left = {self.give("", "long"): list(STEPS) for _ in range(self.count)}
-        self.ids = list(left)
-        quick = self.give("", "short")
+        *ids, quick = self.ids
+        left = {id: list(STEPS) for id in ids}
+        for id in ids:
+            self.give(id, "long")
+        self.give(quick, "short")
         while left:
-            self.test.assertLess(time.time() - began, 400, f"{len(left)} of {self.count} agents are not done")
+            self.test.assertLess(time.time() - began, 400, f"{len(left)} of {len(ids)} agents are not done")
             time.sleep(0.1)
             states = {a["id"]: a for a in self.test.call("GET", "/api/state")["agents"]}
             self.held = max(self.held, sum(a.get("held", False) for a in states.values()))
@@ -147,6 +147,15 @@ class Crowd(Measure):
         with open(f"{self.home}/data/vitals.lua", "a") as f:
             f.write(line)
 
+    def command(self, id, command):
+        """Has agent `id` run it. Before, it asks for room as Claude Code does before each command."""
+        with open(f"{self.home}/data/key") as f:
+            key = f.read().strip()
+        self.asks = getattr(self, "asks", 0) + 1
+        room = f"http://127.0.0.1:{PORT}/room/{id}/{hmac.new(key.encode(), f'vitals room {id}'.encode(), 'sha256').hexdigest()}"
+        ask = f"""curl -fsS -m 300 -H 'Content-Type: application/json' -d '{{"tool_use_id":"c{self.asks}"}}' {room} || exit 1"""
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": f"sh {ask}; {command}"})
+
     def by_hand(self):
         """Seconds that the long commands of one agent add on a full computer, when no Vitals starts them."""
         began = time.time()
@@ -166,7 +175,7 @@ class Crowd(Measure):
         began = time.time()
         files = [f"{self.home}/work/{agents.name_}-slept-{i}" for i in range(6)]
         for id, file in zip(agents.ids, files):
-            self.call("POST", f"/api/agents/{id}/prompt", {"text": f"sh sleep 3; touch {file}"})
+            self.command(id, f"sleep 3; touch {file}")
         self.until(lambda: all(os.path.exists(f) for f in files), 120)
         return time.time() - began
 
@@ -174,6 +183,8 @@ class Crowd(Measure):
         # The real load decides here. Other tests put a calm computer in front of the PATH.
         app = self.open(width=120, height=40, env={"PATH": os.environ["PATH"]})
         self.see(app, "What")
+        ids = [self.call("POST", "/api/agents", {"name": f"Page {i} of the shop", "dir": f"{self.home}/work", "prompt": "step"})["id"] for i in range(max(CROWDS) + 1)]
+        self.idle()
         alone = Other(self.work, str(self.second // 10))
         letters = self.letters(app, 30, 0.2)
         alone.stop()
@@ -186,7 +197,7 @@ class Crowd(Measure):
             for calm in ("false", "true"):
                 self.set(f"vitals.calm = {calm}\n")
                 before = self.quiet(app)
-                agents = Agents(self, f"{count}-{calm}", count)
+                agents = Agents(self, f"{count}-{calm}", ids[:count + 1])
                 look, other, letters = Look(app.pid, self.daemon()[0]), Other(self.work, str(self.second // 10)), []
                 while agents.is_alive():
                     letters += self.letters(app, 5, 0.3)
