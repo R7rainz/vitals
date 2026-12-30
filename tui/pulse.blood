@@ -18,7 +18,11 @@ pub struct Beat {
 
 /// What the steps of a turn did, to say it in words.
 @derive(Copy, std.Eq, std.Show)
-pub struct Tally { pub looked: u64 = 0, pub searched: u64 = 0, pub changed: u64 = 0, pub ran: u64 = 0, pub helpers: u64 = 0, pub others: u64 = 0, pub failed: u64 = 0 }
+pub struct Tally {
+    pub looked: u64 = 0, pub searched: u64 = 0, pub changed: u64 = 0, pub ran: u64 = 0, pub helpers: u64 = 0, pub others: u64 = 0, pub failed: u64 = 0
+    /// Steps the person said no to, and the kind of the one that waits for their word now.
+    pub no: u64 = 0, pub asks: Option<Ink> = .None
+}
 
 /// The bars, at most `most`. Neighbours that share one give it the height of the longest, and a failure gives it the colour.
 /// `now` is the clock for a step that still runs.
@@ -87,7 +91,9 @@ pub fn words_of(t: Tally) -> Vec<Piece> {
     if t.ran > 0 { out.push(Piece { text: "ran ${many(t.ran, "command", "commands")}", ink: .Run }) }
     if t.helpers > 0 { out.push(Piece { text: "started ${many(t.helpers, "helper", "helpers")}", ink: .Team }) }
     if t.others > 0 { out.push(Piece { text: "used ${many(t.others, "other tool", "other tools")}", ink: .Team }) }
+    if t.no > 0 { out.push(Piece { text: if t.no == 1 { "you said no" } else { "you said no ${t.no} times" }, ink: .Soft }) }
     if t.failed > 0 { out.push(Piece { text: "${t.failed} failed", ink: .Bad }) }
+    if t.asks is .Some(kind) { out.push(Piece { text: "asks for 1 ${match kind { .Run => "command", .Change => "change", _ => "step" }}", ink: .Ask }) }
     out
 }
 
@@ -108,8 +114,8 @@ pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64) -> Li
         }
     } else {
         let words = words_of(item.tally)
-        // What went wrong is said before anything else when not all of it fits.
-        let kept = if item.tally.failed > 0 { 3 + words[words.len() - 1].text.str_width() } else { 0 }
+        // What went wrong, or what it waits for, is said before anything else when not all of it fits.
+        let kept = if item.tally.failed > 0 || item.tally.asks is .Some(_) { 3 + words[words.len() - 1].text.str_width() } else { 0 }
         for i in 0..words.len() {
             let last = i + 1 == words.len() && kept > 0
             let need = 3 + words[i].text.str_width()

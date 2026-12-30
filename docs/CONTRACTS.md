@@ -25,9 +25,11 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
 | `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
 | `note` | something the person should know. Changes nothing | `text` |
-| `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
+| `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `why` = `you`, empty when it came from its lead, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
+| `closed` | the chat left every list, with all it has | `why` = `you` or the lead that did it, `text` |
+| `opened` | it is back in the lists, because somebody opened it or has something for it, which then follows. A `user` or a `message` event alone opens it too | `why` = `you`, or who has something for it |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What surely is another agent's work in the same folder is left out: a new file that still is as that one wrote it, and everything this one did not name when it ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
@@ -139,10 +141,13 @@ A kind is a named way to work: which model, how much effort, which extra instruc
   Claude Code runs with `--permission-mode plan` and without its shell and editors. Our tools say `readOnlyHint` there, or it would refuse them.
 - In `ask` a step waits inside its own turn. `needs_you` with `asks_step` true means that, and `Agent.is_running` covers it. `is_asking` is a
   question whose answer starts the next turn. Our own tools ask in `tools/ask.blood`. Claude Code runs with `--permission-mode manual` and calls our
-  `allow_step`, and `ASK_ALWAYS` as its `--settings` makes it ask also for what the project allows. It switches the project's hooks off too, because Claude Code takes
-  the first answer, and a `PermissionRequest` hook is faster than a person. One question at a time, `Agent.takes`
-  decides. No answer, an error or a stop counts as a no.
-- What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache.
+  `allow_step`. The project's own Claude settings never count there, also in a trusted project (`settings_count` in `engines/claude_run.blood`): what
+  they name could run beside the step or after a no. `ASK_ALWAYS` as its `--settings` is a second wall against that. One question at a time,
+  `Agent.takes` decides. No answer, an error or a stop counts as a no.
+- **A yes is for what the question shows, and for nothing else.** `step_question` in `daemon/step.blood` names all that a step does, and every field of
+  its input that it does not know. Each command starts in the project, because the question cannot know where an earlier `cd` went.
+- What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache. One change
+  of mode still costs that cache: into or out of `ask` in a trusted project, because the notes then come from the other side.
 
 ## Models and efforts
 
@@ -272,14 +277,16 @@ A look costs about 46 ms of processor time and one at the battery 11 ms more, me
 ## A project's own Claude settings
 
 `.claude/settings.json` in the folder of a chat can run commands and send a login to another address, and Claude Code does not ask about
-it when it is started by a program. So it counts only for a project that the person trusts. `trust_of` in `core/trust.blood` decides
-that, and nothing else does. The runner asks it before every start of Claude Code, whatever started the turn.
+it when it is started by a program. So it counts only for a project that the person trusts, and never in a turn in `ask`. `trust_of` in
+`core/trust.blood` decides about the trust, and nothing else does. The runner asks it before every start of Claude Code, whatever started
+the turn.
 
-- **Without trust Claude Code gets no settings files at all**, also when the project has none: it takes one that appears during a turn.
+- **Without trust, and always in `ask`, Claude Code gets no settings files at all**, also when the project has none: it takes one that
+  appears during a turn.
   Vitals then hands over the notes itself: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` and what they name with `@`, or
   `AGENTS.md` where a folder has no `CLAUDE.md`, from the highest folder down. Only plain files that really lie in the project are
   read, 100 KB in all. A `note` names what was left out. Rules for some files only and the notes of deeper folders are not handed over.
-- **With trust** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
+- **With trust, in `auto` and `plan`,** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
   tried is in docs/LESSONS.md.
 - The answers are in `<home>/trust.json`, by the real path of the project. A copy that `git worktree` made counts as its original, when the
   original knows that copy. A project inside a project is one of its own.
@@ -318,6 +325,24 @@ If one of them fails, is stopped or is deleted, it does not start: it is `stoppe
 with the other results. One that was cut off, asks the person or has a reminder is not finished yet. An id that is not such a
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.
+
+## Closed chats
+
+A closed chat is one with `Agent.closed` set, to `you` or to the id of its lead. Nothing else about it changes: no file moves, and it
+stays in `GET /api/state`, so whoever shows a list leaves it out. It opens by itself when anybody gives it work, a reminder or an
+automation too. All of them go through `opened` in `daemon/close.blood`, which first gives a helper the stricter one of its own mode and its
+lead's. A chat that comes back from the deleted ones is open too, with an `opened` event of the person.
+
+A lead closes a helper with `stop_helper` once that has finished. On one that works, the first call stops it and drops its reminder, and a
+second one closes it. Refused, with the reason, for a helper that works, waits, asks something, failed or was cut off, whose check fails, that
+has a reminder or an automation, that the person has open, or that they ever used themselves: wrote to it, opened it, brought it back from the
+deleted chats, changed its name or settings, or undid what it did. An app says what it shows with a shared lock on
+`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. When a lead is faster than that lock, the app opens the chat
+again. No tool deletes. A closed lead opens by itself when one of its helpers brings a result.
+
+The person can close every chat in which no turn runs. An open question stays in it, but one about a step (`asks_step`) belongs to a turn that
+runs, so that turn has to end first. The mode stays too, and a change of the lead's mode goes on to its closed helpers. A lead no longer waits
+for a helper that the person closed, and hears how far it came. One that waits for the result of that helper does not start.
 
 ## Slots
 
@@ -398,6 +423,8 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed}`, see "A project's own Claude settings" |
 | `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
+| `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |
+| `POST /api/agents/{id}/open` | | the Agent, in the lists again |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
 | `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |
 | `POST /api/deleted/{id}` | | the Agent, back with its history. What did not come back with it, such as a reminder, is a `note` in the chat. 404 when it is not there any more, 422 when it cannot be read. Open apps get `event: agent` |

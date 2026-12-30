@@ -143,9 +143,32 @@ test "a chat that only plans gets no shell and no editor, and is told how to han
     assert rules_text(turn, "").contains(HOUSE_RULES)
 }
 
+/// The settings files that Claude Code gets in a turn with this mode.
+priv fn sources(home: str, mode: str) -> str needs { std.sys.Fs } {
+    let turn = Turn { agent: "a", dir: "$home/work", prompt: "go", home: home.clone(), mode: mode.clone() }
+    let args = claude_args(turn, "one", "{}", settings_count(turn), "/r")
+    args[(args.index_of("--setting-sources") ?? 0) + 1].clone()
+}
+
+test "a trusted project's own settings count in every mode but ask" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.sys.Fs.resolve(tmp.path())?
+        std.sys.Fs.make_dir_all("$home/work/.claude")?
+        std.sys.write_text("$home/work/${vitals.core.OWN_SETTINGS}", "{}")?
+        for mode in ["auto", "plan", "ask"] { assert sources(home, mode) == "" }
+        vitals.core.set_trust(home, "$home/work", true, vitals.core.trust_of(home, "$home/work").seen)?
+        assert sources(home, "auto") == "project" && sources(home, "plan") == "project" && sources(home, "ask") == ""
+    }
+}
+
 test "a chat that asks lets our own tool answer for each step, and a no is no failure" {
     let args = std.text.join(claude_args(Turn { agent: "a", dir: "/", prompt: "go", home: "/", mode: "ask" }, "one", "{}", true, "/r"), " ")
     assert args.contains("--tools Bash,Read,Edit,Write,WebSearch --permission-mode manual ") && args.contains(" --settings $ASK_ALWAYS ") && args.contains("--permission-prompt-tool mcp__vitals__allow_step")
+    // A command that starts where an earlier one went to would do something else than its question says. What the person put around their
+    // own commands stays.
+    assert ASK_ALWAYS.contains("\"env\":{\"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR\":\"1\"}")
     // A project's hook would answer in the person's place. In the other modes it runs, once the project is trusted.
     assert ASK_ALWAYS.contains("\"disableAllHooks\":true") && !std.text.join(claude_args(Turn { agent: "a", dir: "/", prompt: "go", home: "/", mode: "auto" }, "one", "{}", true, "/r"), " ").contains("disableAllHooks")
     // Without our tools nobody could be asked, and Claude Code refuses by itself.

@@ -21,6 +21,7 @@ def free_port():
 
 PORT = int(os.environ.get("VITALS_TEST_PORT") or free_port())
 ESC, ENTER, DOWN = "\x1b", "\r", "\x1b[B"
+LOOK = 0.8  # what comes up takes no yes in its first moment, see PAUSE_MS in tui/keys.blood
 # What must be undone when the app ends: other screen, mouse, focus, paste, hidden cursor.
 MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": "h"}
 
@@ -226,6 +227,34 @@ class Tui(unittest.TestCase):
         app.keys("step again", ENTER)
         self.until(lambda: self.said(self.call("GET", "/api/state")["agents"][0]["id"]) == ["step mauve", "step again"])
 
+    def test_a_closed_chat_leaves_every_window_and_opens_again(self):
+        app = self.open()
+        app.keys("step mauve", ENTER)
+        self.see(app, "Test answer from one", 15)
+        other = self.open()
+        self.see(other, "1 agent")
+        app.keys("/close", ENTER)
+        self.see(app, "step mauve is closed. /closed shows it")
+        self.gone(other, "1 agent")
+        app.keys("/closed", ENTER)
+        self.see(app, "Closed chats")
+        app.keys(ENTER)
+        self.see(app, "Test answer from one")
+        self.see(other, "1 agent")
+        # The window holds the lock of the chat it shows, so no lead closes that. It lets go when a list covers the chat.
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+
+        def held():
+            with open(f"{self.home}/data/agents/{id}/.shown.lock") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return False
+                except BlockingIOError:
+                    return True
+        self.until(held)
+        app.keys("\x07")  # Ctrl+G
+        self.until(lambda: not held())
+
     def test_find_an_agent_and_search_every_history(self):
         app = self.open()
         self.see(app, "No agents yet")
@@ -342,7 +371,7 @@ class Tui(unittest.TestCase):
         self.assertIn(squeeze("edits you made yourself"), shown)
         self.assertIn(squeeze("new half.txt"), shown)
         self.assertTrue(os.path.exists(f"{repo}/half.txt"))
-        app.read(0.6)  # the warning takes no answer in its first half second
+        app.read(LOOK)
         app.keys("y")
         self.see(app, "Undone")
         self.see(app, f"{self.home}/data/undone")
@@ -383,6 +412,7 @@ class Tui(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/plan", {"text": "**Goal** one button"})
         self.see(app, "Carry out this plan?")
         self.see(app, "Goal one button")
+        app.read(LOOK)
         app.keys("yes", ENTER)
         self.until(lambda: self.said(id) == ["step", "yes"])
         self.assertEqual(self.agent(id)["mode"], "auto")
@@ -404,6 +434,7 @@ class Tui(unittest.TestCase):
         self.see(app, "Run this command?")
         self.see(app, "npm test")
         self.assertTrue(answer(first)["waits"])
+        app.read(LOOK)
         app.keys("yes", ENTER)
         self.until(lambda: answer(first) == {"waits": False, "yes": True, "said": "yes"})
         second = asks("rm notes")
@@ -453,6 +484,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
                 self.until(lambda: os.path.exists(read) and open(read).read().endswith("bake"))
                 self.call("POST", "/api/config", {"by": id, "name": "notify.helpers", "value": "true"})
                 self.see(app, "Change this setting?")
+                app.read(LOOK)
                 app.keys(answer, ENTER)
                 self.until(lambda: any(e["kind"] == "message" for e in self.call("GET", f"/api/agents/{id}/events")))
                 self.assertEqual(self.agent(id)["turns"], 1)

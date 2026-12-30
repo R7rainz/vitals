@@ -38,6 +38,8 @@ pub struct Agent {
     pub unattended: u64 = 0
     /// Helpers it waits for before it starts.
     pub after: Vec<str> = []
+    /// Who closed it: `you` or its lead. Empty while it is open. A closed one is in no list, and keeps everything it has.
+    pub closed: str = ""
     /// When its next reminder comes, in Unix milliseconds, 0 for none. Until then its work is not finished.
     pub wakes: u64 = 0
     /// Number of the question the person has not answered yet, which is the `seq` of its `need` event. 0 for none.
@@ -95,11 +97,18 @@ pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "que
 /// The same, or that turn waits for the person's word on its next step.
 pub fn Agent.is_running(a: Agent) -> bool { a.is_busy() || a.asks_step }
 
+/// Whether it is at rest and nothing is left to do: no question, no reminder, nothing that failed or can go on.
+pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "stopped") && !a.cut_off && a.wakes == 0 }
+
+/// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does.
+pub fn Agent.is_pending(a: Agent) -> bool { a.is_running() || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
+
 /// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
 /// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
 pub fn Agent.takes(a: Agent, e: Event) -> bool {
     if e.kind == "paused" || (e.kind == "need" && e.why == NO_ACCOUNT) { return a.is_busy() || a.paused }
     if e.kind == "user" && !e.account.is_empty() { return a.paused }
+    if e.kind == "closed" { return a.closed.is_empty() && !a.is_running() && (e.why == "you" || a.is_finished()) }
     // One at a time, so a yes is never about a step the person did not see.
     if e.kind == "need" && e.why == STEP { return a.is_busy() }
     if e.kind == "answer" { return a.asks_step && e.call == "${a.question}" }
@@ -127,7 +136,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT
         a.resumes = 0
     }
+    // Whoever gives it work opens it again.
+    if e.kind is "user" | "message" | "opened" { a.closed = "" }
     match e.kind {
+        "closed" => a.closed = e.why.clone()
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
@@ -161,8 +173,9 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         }
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
         "result" => {
-            if !e.ok { a.failed_steps += 1 }
-            a.beat_ends(e.ok, e.ts)
+            let fine = e.ok || is_no(e.why, e.detail)
+            if !fine { a.failed_steps += 1 }
+            a.beat_ends(fine, e.ts)
         }
         "usage" => {
             a.tokens_in = std.u64.saturating_add(a.tokens_in, e.tokens_in)

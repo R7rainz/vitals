@@ -20,14 +20,14 @@ pub struct Item {
     pub seq: u64 = 0
     pub ts: u64 = 0
     pub text: str = ""
-    /// Who asked, what a turn took, `yes` in a question that got one, or why a step came to nothing.
+    /// Who asked, what a turn took, `yes` or `no` in a question that got one, or why a step came to nothing.
     pub why: str = ""
     /// Which call a result belongs to.
     pub call: str = ""
     pub tool: str = ""
     /// The real name of the tool, the lines it changed, and how many.
     pub name: str = ""
-    /// What a command is for, as the agent says.
+    /// What a command is for, as the agent says. In the question before a step: what that works on.
     pub about: str = ""
     pub diff: str = ""
     pub count: str = ""
@@ -38,7 +38,7 @@ pub struct Item {
     pub took: u64 = 0
     /// Unfolded by the person.
     pub open: bool = false
-    /// A yes does it at once. What it does stands in the question.
+    /// A yes does it at once. What it does stands in the question. In a step: it waits for that yes.
     pub wants_yes: bool = false
     /// A list of changed files that can be taken back.
     pub can_undo: bool = false
@@ -144,9 +144,9 @@ pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
 
 priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
     // These can come while it still waits. The first of any other kind says that it runs.
-    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused" | "busy") { s.items[p].began = e.ts }
+    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused" | "closed" | "opened" | "busy") { s.items[p].began = e.ts }
     match e.kind {
-        "limit" | "session" | "busy" => {}
+        "limit" | "session" | "opened" | "busy" => {}
         "tool" => s.add_step(e)
         "think" => s.add_thought(e)
         "result" => s.end_step(e)
@@ -168,10 +168,14 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     }
     if e.kind == "setup" { return s.add_setup(e) }
     if e.kind == "answer" {
-        if s.question() is .Some(i) && e.ok { s.items[i].why = "yes" }
+        if s.question() is .Some(i) { s.items[i].why = if e.ok { "yes" } else { "no" } }
         s.end_question()
+        s.answer_step(e.ok)
         // A bare no says nothing that the question does not show now.
-        if !e.ok && std.text.ascii_lower_str(e.text).trim() != "no" { s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, text: "You said: ${clean(e.text, true)}" }) }
+        if !e.ok && std.text.ascii_lower_str(e.text).trim() != "no" {
+            s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call: WITH_NO.clone(), text: "You said: ${clean(e.text, true)}" })
+            s.items[s.items.len() - 1].gap = false
+        }
         // The step runs now, and that can take long.
         if s.pulse is .Some(p) {
             s.items[p].state = .Running
@@ -225,6 +229,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.items[p].state = .Ok
         s.items[p].took = if s.asked > 0 { since(s.asked, e.ts) } else { 0 }
     }
+    let about = if acts && e.why == vitals.core.STEP { s.ask_step(e.detail) } else { "" }
     if kind is .Ended | .Failed {
         let beats = s.pulse is .Some(p) && !s.items[p].beats.is_empty()
         why = s.end_turn(e.ts)
@@ -245,7 +250,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.dir = e.detail.clone()
     }
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
-    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
+    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
 }
 
@@ -254,9 +259,12 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
     for i in s.first_waiting()..s.items.len() {
         if s.items[i].kind is .Step && s.items[i].state is .Running {
             s.items[i].state = .Unknown
+            // It ran as long as nobody was asked about it.
+            if s.pulse is .Some(p) && !s.items[i].wants_yes && ink_of_tool(s.items[i].name) is .Run { s.items[p].tally.ran += 1 }
             s.touch(i)
         }
     }
+    if s.pulse is .Some(p) { s.items[p].tally.asks = .None }
     let facts: Vec<str> = []
     // The pulse says how long it took, when there is one.
     if !s.rest(ts) && s.asked > 0 { facts.push(span(since(s.asked, ts))) }
@@ -266,7 +274,7 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
 }
 
 /// Where the current turn starts.
-priv fn Story.first_waiting(s: Story) -> u64 {
+fn Story.first_waiting(s: Story) -> u64 {
     loop (i: u64 = s.items.len()) {
         if i == 0 { break 0 }
         if s.items[i - 1].kind is .Asked { break i }
@@ -386,6 +394,7 @@ fn Story.touch(mut s: Story, at: u64) { s.changed = std.num.min<u64>(s.changed, 
 pub fn Story.has(s: Story, at: u64, query: str) -> (bool, bool) {
     let i = s.items[at]
     if i.kind is .Fold | .Pulse { return (false, false) }
+    if i.is_answered() && !i.open { return (false, !places_of(i.text, query).is_empty()) }
     let shown = !places_of(i.text, query).is_empty()
     let inside = i.kind is .Step | .Note | .Warning && (!places_of(i.input, query).is_empty() || !places_of(i.diff, query).is_empty() || !places_of(i.output, query).is_empty())
     (shown, inside)

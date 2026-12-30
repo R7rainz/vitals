@@ -54,6 +54,8 @@ const R_DELETE_FOR_GOOD: u32 = 51
 const R_PLAN: u32 = 52
 const R_STEP: u32 = 53
 const R_STEP_ANSWER: u32 = 54
+const R_CLOSE_CHAT: u32 = 55
+const R_OPEN_CHAT: u32 = 56
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -152,6 +154,8 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/close", R_CLOSE)?
     b.add(.Post, "/api/agents/{id}/show", R_SHOW)?
     b.add(.Delete, "/api/agents/{id}", R_DELETE)?
+    b.add(.Post, "/api/agents/{id}/close", R_CLOSE_CHAT)?
+    b.add(.Post, "/api/agents/{id}/open", R_OPEN_CHAT)?
     b.add(.Get, "/api/deleted", R_DELETED)?
     b.add(.Post, "/api/deleted/{id}", R_BRING_BACK)?
     b.add(.Delete, "/api/deleted/{id}", R_DELETE_FOR_GOOD)?
@@ -191,7 +195,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         R_CREATE => create(req)
         R_CONTINUE_ALL => {
             for a in vitals.core.Hub.all() {
-                if a.cut_off { go_on(a, user) catch { No { status, message } => return problem(status, message) } }
+                if a.cut_off && a.closed.is_empty() { go_on(a, user) catch { No { status, message } => return problem(status, message) } }
             }
             http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
         }
@@ -235,7 +239,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
         R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
-        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
+        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
@@ -262,6 +266,8 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
                     if agent.paused { Schedule.look() }
                     current(agent.id)
                 }
+                R_CLOSE_CHAT => close_chat(req, agent)
+                R_OPEN_CHAT => open_chat(agent)
                 R_CHECK | R_CHECK_SET => check(meta.route_id, req, agent)
                 R_TRUST | R_TRUST_SET => trust(meta.route_id, req, agent)
                 R_UNDO => undo(req, agent)

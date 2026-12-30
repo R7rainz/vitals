@@ -29,7 +29,11 @@ priv fn bring_back(id: str) -> vitals.core.Agent
     if find_deleted(id)?.name.is_empty() { fail No { status: 422, message: "This chat cannot be read, so it cannot come back. Its files stay in ${vitals.core.deleted_dir(home)}" } }
     let back = vitals.core.Hub.take_back(id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The chat could not be brought back ($kind)" } }
     let .Some(a) = back else { fail No { status: 409, message: "The chat could not be brought back. Is it open already?" } }
-    try { follow_lead(a)? } catch {
+    try {
+        follow_lead(a)?
+        // Also for one that was not closed, so its lead sees that the person wants it.
+        must_save(vitals.core.Event { kind: "opened", agent: id.clone(), why: "you" })?
+    } catch {
         No { status, message } => {
             // Rather gone again than freer than its lead.
             vitals.core.Hub.put_aside(id) ?? ()

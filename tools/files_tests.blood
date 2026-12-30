@@ -49,6 +49,11 @@ test "nothing outside the folder is reachable, also not through links" {
         assert file_tool(dir, "search_files", r#"{"pattern":"private"}"#) == "Nothing matches"
         assert std.sys.Fs.read_text("$base/secret")? == "private"
         assert !std.sys.Fs.exists("$base/not-there-yet")?
+        // `..` behind a link is the folder that the name says, which is what the question in ask mode shows.
+        std.sys.Fs.make_dir_all("$dir/far/deep")?
+        std.sys.Fs.symlink("$dir/far/deep", "$dir/near")?
+        assert file_tool(dir, "write_file", r#"{"file_path":"near/../x.txt","content":"x"}"#) == "Created near/../x.txt"
+        assert std.sys.Fs.exists("$dir/x.txt")? && !std.sys.Fs.exists("$dir/far/x.txt")?
     }
 }
 

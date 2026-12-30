@@ -21,12 +21,16 @@ pub fn claude_program(vars: Vec<(str, str)>) -> str needs { std.sys.Fs } {
     if std.sys.Fs.exists(installed) ?? false { installed } else { "claude" }
 }
 
+/// Whether the project's own Claude settings count in this turn. Never in `ask`: a hook, a login helper, another shell or a library that they
+/// name would run beside what the person was asked about, or after their no. No list of such names is ever complete.
+fn settings_count(turn: Turn) -> bool needs { std.sys.Fs } { turn.mode != vitals.core.ASK && vitals.core.trust_of(turn.home, turn.dir).on }
+
 /// One turn. Without the wanted model, which may be the choice of a kind of agent, the account's usual one does the work.
 pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    let trusted = vitals.core.trust_of(turn.home, turn.dir).on
+    let trusted = settings_count(turn)
     let notes = if trusted { Notes {} } else { read_notes(turn.dir) }
     if !notes.left_out.is_empty() && turn.session.is_empty() {
-        emit(vitals.core.Event.of("note", "The agent does not get these notes of the project: ${std.text.join(notes.left_out, ", ")}. After /trust Claude Code reads the notes itself"))
+        emit(vitals.core.Event.of("note", "The agent does not get these notes of the project: ${std.text.join(notes.left_out, ", ")}. After /trust Claude Code reads the notes itself, but not in `ask`"))
     }
     // In a file, because everybody on this computer can see what a program is started with, and because that has a limit.
     let rules = "${vitals.core.agent_dir(turn.home, turn.agent)}/rules.md"

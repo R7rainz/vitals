@@ -1,0 +1,118 @@
+namespace vitals.tui
+
+/// The chat `c` with these helpers of it, and `a` that works.
+priv fn with_helpers(helpers: Vec<vitals.core.Agent>) -> App {
+    let app = ready(80)
+    let all = [some_agent("a", "working"), some_agent("c", "idle")].to_vec()
+    for h in helpers { all.push(vitals.core.Agent { parent: "c", ..h.clone() }) }
+    let _ = app.on_msg(online(all))
+    app.go("c")
+    app.pane = .Story
+    app.writing = false
+    app.calls.clear()
+    app
+}
+
+priv fn closed_one(id: str) -> vitals.core.Agent { vitals.core.Agent { closed: "you", last_seq: 5, ..some_agent(id, "idle") } }
+
+test "a chat closes at once, leaves the lists and is found again" {
+    let app = with_helpers([])
+    let _ = app.on_key('w', 0)
+    assert app.calls == [Call.Close { id: "c", only: false }] && app.confirm is .None
+    app.calls.clear()
+    let _ = app.on_msg(frame("agent", std.json.encode(closed_one("c"))))
+    let _ = app.on_msg(.Answer { call: .Close { id: "c", only: false }, text: "{\"closed\":1}" })
+    assert app.find("c") is .None && app.cursor == "a" && app.note == "Agent c is closed. /closed shows it"
+    app.open_picker(.Closed)
+    assert picture(mut app, 80, false).contains("Closed chats")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.cursor == "c" && app.find("c") is .Some(_) && app.closed.is_empty() && app.calls.contains(Call.OpenAgain { id: "c" })
+}
+
+test "a held key closes one chat and not the next ones too" {
+    let app = with_helpers([])
+    app.now = 20_000
+    for i in 0..40u64 {
+        app.now += 33
+        let _ = app.on_event(.Key { code: app.look.keys.close, mods: 0, kind: terminal.KEY_PRESS }, [])
+    }
+    assert app.calls == [Call.Close { id: "c", only: false }] && app.note == "Let go of w before you close another one"
+    app.now += PAUSE_MS
+    let _ = app.on_event(.Key { code: app.look.keys.close, mods: 0, kind: terminal.KEY_PRESS }, [])
+    assert app.calls.len() == 2
+}
+
+test "helpers close after one question that says how many" {
+    let app = with_helpers([some_agent("h1", "idle"), some_agent("h2", "idle"), some_agent("h3", "failed")])
+    app.close_chat("helpers")
+    assert app.confirm == .Some(.Close { id: "c", count: 2, only: true }) && app.calls.is_empty()
+    assert picture(mut app, 80, false).contains("Close 2 finished helpers? /closed shows them")
+    let _ = app.on_key('y', 0)
+    assert app.calls == [Call.Close { id: "c", only: true }]
+    app.calls.clear()
+    app.close_chat("")
+    assert app.confirm == .Some(.Close { id: "c", count: 3, only: false })
+    assert picture(mut app, 80, false).contains("Close \"Agent c\" and its 3 helpers?")
+}
+
+test "nothing that works is closed" {
+    // The second waits for a yes to its next step, in a turn that runs.
+    for h in [some_agent("h1", "working"), vitals.core.Agent { asks_step: true, ..some_agent("h1", "needs_you") }] {
+        let app = with_helpers([h.clone()])
+        app.close_chat("")
+        assert app.calls.is_empty() && app.confirm is .None && app.note == "Stop Agent c first, then close it"
+        app.close_chat("helpers")
+        assert app.calls.is_empty() && app.confirm is .None && app.note == "No helper of Agent c has finished"
+    }
+}
+
+test "work from elsewhere brings a closed chat back into the list" {
+    let app = with_helpers([])
+    let _ = app.on_msg(online([some_agent("a", "working"), closed_one("c")]))
+    assert app.agents.len() == 1 && app.closed.len() == 1 && app.name_of("c") == "Agent c"
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 6, turns: 2, ..some_agent("c", "working") })))
+    assert app.agents.len() == 2 && app.closed.is_empty()
+}
+
+test "a chat on the screen that its lead closes opens itself again" {
+    // In a list that hides it, or when the person closed it in another window, it goes.
+    for (by, hidden, stays) in [("c", false, true), ("c", true, false), ("you", false, false)] {
+        let app = with_helpers([some_agent("h1", "idle")])
+        app.go("h1")
+        app.pane = .Story
+        if hidden { app.open_overview() }
+        app.calls.clear()
+        let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { parent: "c", closed: by.clone(), ..closed_one("h1") })))
+        assert app.find("h1") is .Some(_) == stays && app.closed.is_empty() == stays
+        assert app.calls.contains(Call.OpenAgain { id: "h1" }) == stays && (app.cursor == "h1") == stays
+    }
+}
+
+test "the name of a closed chat opens it, but not in a pane that opened by itself" {
+    for (mark, there) in [("", true), ("auto Rex 1", false)] {
+        let app = App { here: "/work", opening: true, start: .Named { word: "Agent c" }, beside: Beside { mark: mark.clone(), ready: true } }
+        app.fit(80, 24, 10_000)
+        let _ = app.on_msg(online([some_agent("a", "working"), closed_one("c")]))
+        assert app.calls.contains(Call.OpenAgain { id: "c" }) == there
+        app.fit(80, 24, 60_000)
+        assert app.calls.contains(Call.Leave) == !there
+    }
+}
+
+test "a window says which chat it shows, a pane that opened by itself only once it is used" {
+    let app = with_helpers([])
+    assert app.shown() == "c"
+    app.beside.mark = "auto Rex 1"
+    assert app.shown().is_empty()
+    app.beside.touched = true
+    assert app.shown() == "c"
+    // The list beside the chat leaves it on the screen, a list in its place does not.
+    app.list_open = true
+    for (width, there) in [(160u64, "c"), (60, "")] {
+        app.fit(width, 24, 10_000)
+        app.go_to_list()
+        assert app.shown() == there
+    }
+    app.open_overview()
+    assert app.shown().is_empty()
+}

@@ -228,9 +228,15 @@ Questions and failures always stand open. If you would rather see every step all
 The agent asks in the chat, and a Mac notification tells you. Click the notification to open that chat. Type your answer, or press Esc and
 then `y` when a yes is enough.
 
-Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, Enter
-reads on first and answers at the end. Whatever else you write goes to the agent, and under the question stands
-"Nothing was changed".
+Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, the row over
+the box says so, as in "↓ 24 more lines of this plan. Enter reads on". A yes counts only once you have seen the end. Whatever else you write
+goes to the agent, and under the question stands "Nothing was changed".
+
+In the first 0.7 seconds after such a question came up a yes does not count, because it was meant for something else. A key that you hold down
+says yes once, and not to the next question too.
+
+Afterwards such a question is one row, as in `▸ You said yes: npm test`. Click it to see all of it again, or press Esc, go there with the arrow
+keys and press Enter.
 
 ### Say it better
 
@@ -247,6 +253,9 @@ A chat is in one of three modes. The first tag under the box says which, and Shi
 | `plan` | Reads, searches and thinks, and changes nothing. A question gets an answer, and work gets a plan first |
 | `ask` | Works, and asks you before each file it changes and each command it runs |
 
+**`ask` is for a delicate place**, such as a live server or files you cannot get back. It asks several times even for a small task, so nobody would
+want to work an hour like that. For everything else take `plan`, where you say yes once, or `auto`.
+
 Under a plan the agent asks whether to carry it out. Type `yes`, or press Esc and then `y`: the chat goes back to `auto` and works with that
 plan. Whatever else you write is what you want changed in it.
 
@@ -262,13 +271,30 @@ plan. Whatever else you write is what you want changed in it.
 - **Only you change the mode.** No tool of an agent can. An agent in `auto` works with your rights though, so Vitals cannot stop one that
   goes around its tools.
 
-In `ask` the question shows the command, or the file and the text that changes. A long text is cut there, and the step above the question has more
-of it. Answer `yes`, or press Esc and then `y`, and the same turn goes on. Anything else is a no: that step does not run, and the agent
-reads what you wrote.
+In `ask` the question shows the command, or the file and the text that changes. Answer `yes`, or press Esc and then `y`, and the same turn goes
+on. Anything else is a no: that step does not run, and the agent reads what you wrote.
+
+A long text is cut in the question, and it says so. Ctrl+O shows the step above with more of it, up to about 32,000 characters. Of a change that is
+longer it shows nothing. Say no to that one and ask for smaller steps.
+
+**The question also says what you would not see from that**: that the text changes everywhere in the file, and in how many places. That a file
+is there already and gets replaced as a whole, or emptied. That a link leads to another file, or that the file is outside the project. That a command goes on
+in the background, or runs without the sandbox of Claude Code. And whatever else the step was given that Vitals does not know.
 
 - **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow.
-- **The hooks of a project do not run in `ask`**, also when you trust it, because a hook can say yes in your place. So a formatter that the
-  project starts after each change does not run there either. In `auto` and `plan` the hooks of a project you trust run by themselves.
+- **Every command starts in the project's folder.** A `cd` counts only inside its own command, so an earlier one cannot move a later one elsewhere.
+- **The settings that a company puts on your computer for Claude Code** (managed settings) count in every mode, also here. A hook in them could say yes
+  in your place. Nobody has tried that yet.
+- **Nothing that the project's Claude Code settings name runs in `ask`**, also when you trust the project. A hook could say yes in your place, and
+  other settings there can start a program beside the command you saw. So a formatter that the project starts after each change does not run
+  either. In `auto` and `plan` these settings count once you trust the project, and its hooks run by themselves.
+- **You also miss what is useful in them**: the project's variables (`env`), its model and its style. The project's rules for single files and the
+  `CLAUDE.md` of deeper folders do not arrive by themselves.
+- **What the project forbids does not count either.** When its settings say that no agent may read `.env`, an agent in `ask` still can, and
+  reading does not ask you.
+- **After `/trust` the project's Git filters can run without a question**, when a helper gets a copy of its own. They belong to Git and not to
+  the Claude Code settings. See [Safety](#safety).
+- **The project's files still decide what a command means**, such as what `npm test` does. The question shows the command, not what is behind it.
 - **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.
 - **While it waits for your answer other agents go on.** It does not count as one of the agents at work, unless more questions are open than
   `slots` allows agents. Its turn is still running, so the Mac stays awake for it, and Ctrl+C stops it.
@@ -387,6 +413,16 @@ it. The third shows all of them.
 
 They could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It then works on a Git branch of its
 own, `vitals/` and its id. The branch stays when you delete the chat. This needs a Git project.
+
+### Close a chat
+
+Press Esc, then `w`, or write `/close`. The chat leaves the list with its helpers, and nothing of it is lost: `/closed`, `vitals resume` and the
+search still find it. Open it, or write to it, and it is back.
+
+- `/close helpers` closes only the helpers of this chat that have finished.
+- An agent can close its own helpers once they have finished, and its chat then says how many. It cannot close one that failed or whose check
+  fails, that asks you something, that you have open, or that you ever used yourself: wrote to it, opened it, named it or undid its work.
+- A closed chat opens by itself when one of its helpers brings a result.
 
 ### Delete a chat, and bring it back
 
@@ -642,7 +678,8 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
-| `/trust` | Lets the project's own Claude settings and Git filters run. `/trust off` takes it back |
+| `/trust` | Lets the project's own Claude settings (not in `ask`) and Git filters run. `/trust off` takes it back |
+| `/close` | [Takes this chat off the list](#close-a-chat). `/close helpers` only its finished helpers |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
 
@@ -651,6 +688,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/closed` | [Find a chat you closed](#close-a-chat) |
 | `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
@@ -750,6 +788,7 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | `m` | Name, model and effort | `agent` |
 | `y` | Copy the last answer, or what you picked | `copy` |
 | `Y` | Copy only the code in it | `copy_code` |
+| `w` | Close the chat. `/closed` shows it | `close` |
 | `x` | Delete the agent. `/deleted` brings it back | `delete` |
 | `c` | Open the accounts | `accounts` |
 | `S` | Start Vitals again when it is gone | `start_again` |
@@ -883,6 +922,27 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | `theme.you` | The ground of your own messages | `#0D1D33` |
 | `theme.selected` | The ground of text you select | `#1F4068` |
 
+The grounds of changed lines and tags, and the names of agents, are made from these.
+
+Vitals is black until you change that. For a light look, put this into `~/.vitals/vitals.lua` and open the app again:
+
+```lua
+vitals.theme.background = "#FFFFFF"
+vitals.theme.panel = "#F1F3F2"
+vitals.theme.line = "#E3E8E6"
+vitals.theme.you = "#DCE9FB"
+vitals.theme.selected = "#B9D4F7"
+vitals.theme.text = "#1E2423"
+vitals.theme.strong = "#000000"
+vitals.theme.soft = "#56615E"
+vitals.theme.accent = "#0A56C8"
+vitals.theme.live = "#006B4B"
+vitals.theme.ran = "#633AC6"
+vitals.theme.hit = "#00667E"
+vitals.theme.need = "#B0186A"
+vitals.theme.bad = "#B81427"
+```
+
 ### Keys you can move
 
 `keys.` and the name from [Keys](#keys), such as `keys.stop`. A key is one character, `tab` or `space`. Vitals keeps Enter, Esc, the arrows, `j`,
@@ -892,10 +952,13 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 
 - An agent works with your rights in your folders. Vitals is not a sandbox. Use one for code you do not trust.
 - A project can bring its own Claude settings, in `.claude/settings.json`. They can run commands on your computer, so they are off until you
-  say yes with `/trust`. A note in the chat tells you when a project has some. Until then its hooks and permissions do not count, and
+  say yes with `/trust`. In [`ask`](#auto-plan-or-ask) they stay off after that too. A note in the chat tells you when a project has some.
+  While they are off, its hooks and permissions do not count, and
   Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
 - Your own Claude Code settings, in `~/.claude/settings.json`, do not count in Vitals, in any mode: neither what they allow nor their hooks.
+  Settings that a company puts on the whole computer for Claude Code do count, in every mode. By its documentation they stand above ours,
+  so a hook in them could answer in your place, also in `ask`. We have not tried that.
 - Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
   not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
 - The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
@@ -927,12 +990,12 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
 | An agent waits "for a free slot" | 8 agents work already, and the one place more for your own messages is taken too. It starts when one is done, yours first. `/settings slots 12` and then `vitals restart` allow more |
-| An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. `/settings calm false` switches it off |
+| An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. Many commands at once also start in turns when it is not busy, even if they only wait, for example for a network: 12 of them that take 20 seconds each were done after about 70 seconds on 4 cores and 50 on 10. `/settings calm false` switches it off |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
 | "Port ... belongs to another program, or to a Vitals with other data" | Start with `vitals --port 7900` or another free number |
-| The hooks or permissions of a project do nothing | They wait for your yes: `/trust`, see [Safety](#safety) |
+| The hooks or permissions of a project do nothing | They wait for your yes: `/trust`, see [Safety](#safety). In `ask` they never count |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
 | Alt+Enter does not make a new line | Your terminal keeps that key. Type `\` at the end of the line, then Enter |
 | Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |

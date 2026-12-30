@@ -36,10 +36,15 @@ test "the row says what the steps came to, and in a narrow place first what went
     let wide = join_text(pulse_row(item, false, "", 0, 90).pieces)
     assert wide.starts_with("▁▁   looked at 2 files   changed 1   ran 4 commands   1 failed   ") && wide.ends_with(" 38s") && wide.str_width() == 90
     assert join_text(words_of(Tally { changed: 1, ran: 1, searched: 1 })) == "searched oncechanged 1 fileran 1 command"
+    let waits = Item { tally: Tally { no: 1, asks: .Some(Ink.Run), ..item.tally }, ..item.clone() }
+    assert join_text(pulse_row(waits, false, "", 0, 120).pieces).contains("ran 4 commands   you said no   1 failed   asks for 1 command   ")
+    assert join_text(words_of(Tally { no: 2, asks: .Some(Ink.Change) })) == "you said no 2 timesasks for 1 change"
     for width in 1..120 {
-        let text = join_text(pulse_row(item, false, "", 0, width).pieces)
-        assert text.str_width() <= std.num.max<u64>(width, 6)
-        if width >= 20 { assert text.contains("1 failed") && text.ends_with("38s") }
+        for (x, last, least) in [(item.clone(), "1 failed", 20u64), (waits.clone(), "asks for 1 command", 34)] {
+            let text = join_text(pulse_row(x, false, "", 0, width).pieces)
+            assert text.str_width() <= std.num.max<u64>(width, 6)
+            if width >= least { assert text.contains(last) && text.ends_with("38s") }
+        }
     }
 }
 

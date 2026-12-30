@@ -37,7 +37,7 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,
-  `--disable-slash-commands` and `--setting-sources`, which is `project` only for a project the person trusts.
+  `--disable-slash-commands` and `--setting-sources`, which is `project` only for a project the person trusts, and never in `ask`.
 - **With `-p` Claude Code never asks whether a folder is trusted, and it takes settings that appear while it works.** We passed
   `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
   `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
@@ -54,6 +54,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   that switches the sandbox on still got commands through, until `sandbox.autoAllowBashIfSandboxed` was false too. Try each way with a control run.
 - **A `PermissionRequest` hook answers beside `--permission-prompt-tool`, and the first answer counts** (2.1.358, 2026-12-30). A person is never the
   first. `disableAllHooks` in `--settings` ends that, also for a project that sets it to false. `tests/real_trust.py` tries it.
+- **In Claude Code a `cd` moves the next command too**, so a question "Command: rm -r build" did not say where. `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`
+  in the `env` of `--settings` starts each one in the project, and Claude Code tells the model so. Before a yes counts, list every field a tool can get.
+- **A project's `env` works like a hook, and so does more in its settings.** We emptied `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_ENV_FILE` in `ask`.
+  Then `apiKeyHelper` and `DYLD_INSERT_LIBRARIES` still ran something at a no, and `SHELL`, `ZDOTDIR` and `BASH_ENV` at a yes. Do not go on with
+  such a list: `ask` gets `--setting-sources ""`.
 - **Claude Code gives up on a tool of ours that says nothing for long**, so a question to the person would have failed by itself. A `timeout` for the
   server in `--mcp-config` replaces that limit. To try it, set `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` low: it looks only every half minute.
 - **Any program can play the model:** `ANTHROPIC_BASE_URL` on a small local server showed all of this without a login or tokens. Only the
@@ -92,6 +97,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **A killed runner left its engine writing, beside the next one.** What lost its parent cannot be found afterwards, and Apple's own
   programs (`sh`, `sleep`) hide their environment, so a mark there does not help. Note number and start time while it runs.
+- **A held `y` said yes to five commands, and nobody had seen four of them.** Each question came up under the key, and many terminals send a held
+  key as new presses. A yes needs a question that was on the screen for a moment and a key that was up before. Hold down every key that decides
+  something, with a script, 30 times a second.
 - **Asked for what process 0 has started, the answer is every process on the computer.** `roots_of` in `core/stop.blood` never
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
@@ -120,6 +128,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   it thinks are unchanged, so what the clean-up had removed was missed only later. Check with `git rev-list --objects`.
 - **The daemon tests failed in 2 of 5 runs on a busy Mac.** They gave up after 10 seconds, and the computer had paused them
   for longer. Tests now count how often they looked, not the time. Real bugs hid among those failures, so read each one.
+- **A test wanted one of two commands to wait on a busy computer, and failed once on a Mac.** Until the first look at the computer has
+  ended, two may start. With a look 16 ms slower it failed every time. Start three, or wait for the look before you start the second.
 - **`clip` is for people: it adds a line break and `... 28 more bytes`.** It named folders that way. Cut names with `[0..n]`.
 - **Leaving a program early spared what it was still stopping.** The runner ended with its engine, so a command that ignored
   the polite request lived on. Whoever stops things must be the last to leave.
@@ -157,6 +167,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   that one keeps its rights.
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
+- **A new key in an update can switch off somebody's settings.** `w` for closing a chat clashed with a person's own `w`, and with a clash all of
+  `vitals.lua` is left out. A new key gives way to one the person picked: see `gives_way` in `config/catalog.blood`.
+
 - **Git believes a folder about which project it belongs to.** A `.git` file, a link or a `commondir` can name anybody's project, and the
   saved check of that project then ran in the stranger's folder. Ask `vitals.core.project_at`, which also asks the project.
 

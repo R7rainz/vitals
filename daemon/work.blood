@@ -30,7 +30,7 @@ pub fn must_save(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.Ss
             fail No { status: 507, message: "Nothing was done, because this could not be saved: $why" }
         }
     }
-    if !saved { fail No { status: 409, message: "Nothing was done, because this chat was stopped or deleted a moment ago" } }
+    if !saved { fail No { status: 409, message: "Nothing was done, because this chat was stopped, deleted or given work a moment ago" } }
 }
 
 /// "No space left on device", on a Mac and on Linux.
@@ -223,6 +223,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Ro
     }
     if !unsure.is_empty() { publish_unsure(agent.id, unsure) } else if after != before { publish_own_change(agent, before, after, began, "") }
     note_turn(home, agent, "")
+    tell_closed(agent.id, began)
     if verdict is .Some(v) { publish(vitals.core.Event { agent: agent.id.clone(), ..v.clone() }) }
     // Closing Vitals stops the turn, but nobody asked for this work to end.
     if ending.kind == "stopped" && Queue.is_closed() {
