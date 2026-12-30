@@ -52,6 +52,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         defer std.sync.Channel.release(move panes)
         let files = std.sync.Channel.new<Call>(0)
         defer std.sync.Channel.release(move files)
+        let shown = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move shown)
         let beats = std.sync.Channel.new<i64>(1)
         defer std.sync.Channel.release(move beats)
         let mux = terminal.caps_from_env().mux
@@ -68,6 +70,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
             // Pictures and an update have a queue of their own, so none of them holds up a message.
             let filer = fork { make_calls(at, clipboard, vars, files, inbox.sink(), waker) }
             let pane_opener = fork { keep_panes(opener, panes, inbox.sink(), waker) }
+            let shower = fork { vitals.core.hold_shown(at.home, shown) }
             let clock = fork { keep_time(beats, inbox.sink(), waker) }
             let status = tui.run(
                 mut screen, mut app, config, wake, inbox,
@@ -81,6 +84,10 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     a.draw(mut v)
                     // A new size can open a timeline.
                     send_calls(mut a, calls, panes, files)
+                    if a.shown() != a.shown_told {
+                        a.shown_told = a.shown()
+                        let _ = shown.try_send(a.shown_told.clone())
+                    }
                     a.save_drafts(at.home, false)
                     // A pane is not where the person left the app.
                     if a.beside.mark.is_empty() { a.save_view(at.home) }
@@ -114,6 +121,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
             pane_opener.cancel()
             filer.cancel()
             clock.cancel()
+            shower.cancel()
             status
         }
         // It never drew anything, which is so only without a terminal.

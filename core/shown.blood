@@ -1,0 +1,36 @@
+/// Which chats a window shows. It holds a lock in the folder of its chat for as long as it does, so nobody has to guess, also after
+/// a crash of either side.
+namespace vitals.core
+
+priv fn shown_path(home: str, id: str) -> str { "${agent_dir(home, id)}/shown" }
+
+/// The file that `std.sys.Fs.Lock` keeps beside that path. Nothing is ever at the path itself.
+priv fn lock_file(home: str, id: str) -> str { "${agent_dir(home, id)}/.shown.lock" }
+
+/// For a window, on a thread of its own: shows the chat whose id came last through `ids`, none for an empty one.
+pub fn hold_shown(home: str, ids: std.sync.Channel<str>) needs { std.sys.Fs } {
+    let id = ids.recv() ?? return
+    loop {
+        // Several windows can show the same one.
+        if is_safe_id(id) && (try std.sys.Fs.lock_path(shown_path(home, id), .Shared)) is .Ok(lock) {
+            let next = (try ids.recv()).ok()
+            std.sys.Fs.Lock.release(move lock)
+            id = next ?? return
+            continue
+        }
+        // None is shown, or it was deleted a moment ago, or there is no room for the file.
+        id = ids.recv() ?? return
+    }
+}
+
+pub fn is_shown(home: str, id: str) -> bool needs { std.sys.Fs } {
+    // Without the file nobody ever showed it, and a look must not make one.
+    if !is_safe_id(id) || !(std.sys.Fs.exists(lock_file(home, id)) ?? true) { return false }
+    match std.sys.Fs.try_lock_path(shown_path(home, id)) ?? .None {
+        .Some(lock) => {
+            std.sys.Fs.Lock.release(move lock)
+            false
+        }
+        .None => true
+    }
+}

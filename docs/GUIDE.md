@@ -409,6 +409,16 @@ it. The third shows all of them.
 They could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It then works on a Git branch of its
 own, `vitals/` and its id. The branch stays when you delete the chat. This needs a Git project.
 
+### Close a chat
+
+Press Esc, then `w`, or write `/close`. The chat leaves the list with its helpers, and nothing of it is lost: `/closed`, `vitals resume` and the
+search still find it. Open it, or write to it, and it is back.
+
+- `/close helpers` closes only the helpers of this chat that have finished.
+- An agent can close its own helpers once they have finished, and its chat then says how many. It cannot close one that failed or whose check
+  fails, that asks you something, that you have open, or that you ever used yourself: wrote to it, opened it, named it or undid its work.
+- A closed chat opens by itself when one of its helpers brings a result.
+
 ### Delete a chat, and bring it back
 
 Press Esc, then `x`. Vitals asks first. **`/deleted` brings it back**, with every message, its changes to undo and what you had typed. It goes on
@@ -664,6 +674,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
 | `/trust` | Lets the project's own Claude settings (not in `ask`) and Git filters run. `/trust off` takes it back |
+| `/close` | [Takes this chat off the list](#close-a-chat). `/close helpers` only its finished helpers |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
 
@@ -672,6 +683,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/closed` | [Find a chat you closed](#close-a-chat) |
 | `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
@@ -771,6 +783,7 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | `m` | Name, model and effort | `agent` |
 | `y` | Copy the last answer, or what you picked | `copy` |
 | `Y` | Copy only the code in it | `copy_code` |
+| `w` | Close the chat. `/closed` shows it | `close` |
 | `x` | Delete the agent. `/deleted` brings it back | `delete` |
 | `c` | Open the accounts | `accounts` |
 | `S` | Start Vitals again when it is gone | `start_again` |
@@ -918,6 +931,8 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
   Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
 - Your own Claude Code settings, in `~/.claude/settings.json`, do not count in Vitals, in any mode: neither what they allow nor their hooks.
+  Settings that a company puts on the whole computer for Claude Code do count, in every mode. By its documentation they stand above ours,
+  so a hook in them could answer in your place, also in `ask`. We have not tried that.
 - Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
   not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
 - The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
@@ -949,7 +964,7 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
 | An agent waits "for a free slot" | 8 agents work already, and the one place more for your own messages is taken too. It starts when one is done, yours first. `/settings slots 12` and then `vitals restart` allow more |
-| An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. `/settings calm false` switches it off |
+| An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. Many commands at once also start in turns when it is not busy, even if they only wait, for example for a network: 12 of them that take 20 seconds each were done after about 70 seconds on 4 cores and 50 on 10. `/settings calm false` switches it off |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |

@@ -118,6 +118,46 @@ test "work for a lead stays work for that lead, whoever pushes it on" {
     assert h.asked_by == "you"
 }
 
+test "a finished chat closes with all it has, and work opens it" {
+    let h = Agent { id: "h", name: "H", dir: "/", parent: "a" }
+    h.apply(at(1000, 1, "user", "Do it"))
+    let by_lead = Event { why: "a", ..at(2000, 9, "closed", "Closed") }
+    let by_person = Event { why: "you", ..by_lead.clone() }
+    assert !h.takes(by_lead) && !h.takes(by_person)
+    h.apply(at(1500, 2, "done", "It is ready"))
+    assert h.is_finished() && h.takes(by_lead)
+    let before = h.clone()
+    h.apply(by_lead)
+    assert h.closed == "a" && !h.takes(by_person)
+    assert std.json.encode(Agent { closed: "", last_seq: before.last_seq, updated: before.updated, ..h.clone() }) == std.json.encode(before)
+    for kind in ["user", "message", "opened"] {
+        let x = h.clone()
+        x.apply(at(3000, 10, kind, "More"))
+        assert x.closed.is_empty()
+    }
+    // What the person may still want to see. They can close it, its lead cannot.
+    for x in [Agent { state: "failed", ..before.clone() }, Agent { state: "needs_you", ..before.clone() }, Agent { cut_off: true, state: "stopped", ..before.clone() }, Agent { wakes: 9000, ..before.clone() }] {
+        assert !x.takes(by_lead) && x.takes(by_person)
+    }
+    // A step is asked about in a turn that runs, so nobody closes it.
+    let asks = Agent { state: "needs_you", asks_step: true, ..before.clone() }
+    assert !asks.takes(by_lead) && !asks.takes(by_person)
+}
+
+test "a closed chat keeps its mode, and one that its lead gets goes for it too" {
+    let h = Agent { id: "h", name: "H", dir: "/", parent: "a", mode: PLAN }
+    h.apply(Event { why: PLAN, ..at(1000, 1, "need", "Carry out this plan?") })
+    h.apply(Event { why: "you", ..at(2000, 2, "closed", "Closed") })
+    assert h.closed == "you" && h.mode == PLAN && h.question == 1
+    h.apply(Event { detail: std.json.encode(Setup { name: "H", model: "", effort: "", mode: ASK }), ..at(3000, 3, "setup", "") })
+    assert h.closed == "you" && h.mode == ASK
+    let same = std.json.decode<Agent>(std.json.encode(h))?
+    assert same.closed == "you" && same.mode == ASK && same.question == 1
+    // The mode the person saw comes with what opens it.
+    h.apply(Event { why: "you", mode: PLAN, ..at(4000, 4, "user", "Go on") })
+    assert h.closed.is_empty() && h.mode == ASK && h.turn_mode == PLAN
+}
+
 test "an agent without an account waits, and waiting is not work" {
     let a = Agent { id: "a", name: "A", dir: "/", parent: "lead" }
     a.apply(Event { why: "lead", ..at(1000, 1, "user", "hi") })

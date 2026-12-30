@@ -96,6 +96,8 @@ pub struct Keys {
     pub reply: u32 = 'r'
     pub stop: u32 = 's'
     pub delete: u32 = 'x'
+    /// Takes the chat off every list. Nothing of it goes.
+    pub close: u32 = 'w'
     /// Lets an agent that was cut off go on, or all of them.
     pub go_on: u32 = 'o'
     pub go_on_all: u32 = 'C'
@@ -283,12 +285,15 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
     }
     for (name, text) in s.keys.entries() {
         let code = vitals.config.key_code(text)
-        if code != 0 { l.keys.set(name, code) }
+        if code == 0 { continue }
+        // It gives way, see `gives_way` in config/catalog.blood.
+        if code == l.keys.close { l.keys.close = 0 }
+        l.keys.set(name, code)
     }
     (l, wrong)
 }
 
-fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.write, k.reply, k.stop, k.delete, k.go_on, k.go_on_all, k.undo, k.review, k.check, k.split, k.list, k.pane, k.accounts, k.quit, k.menu, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again, k.previous_ask, k.next_ask, k.timeline, k.agent, k.copy, k.copy_code] }
+fn Keys.all(k: Keys) -> Vec<u32> { [k.new, k.answer, k.write, k.reply, k.stop, k.delete, k.close, k.go_on, k.go_on_all, k.undo, k.review, k.check, k.split, k.list, k.pane, k.accounts, k.quit, k.menu, k.help, k.find, k.search, k.search_all, k.next, k.previous, k.last, k.waiting, k.next_hit, k.previous_hit, k.change, k.switch, k.fixed, k.earlier, k.later, k.start_again, k.previous_ask, k.next_ask, k.timeline, k.agent, k.copy, k.copy_code] }
 
 fn Keys.set(mut k: Keys, name: str, code: u32) {
     match name {
@@ -298,6 +303,7 @@ fn Keys.set(mut k: Keys, name: str, code: u32) {
         "reply" => k.reply = code
         "stop" => k.stop = code
         "delete" => k.delete = code
+        "close" => k.close = code
         "go_on" => k.go_on = code
         "go_on_all" => k.go_on_all = code
         "undo" => k.undo = code

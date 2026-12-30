@@ -164,6 +164,37 @@ test "a helper that comes back may do no more than its lead does by now, and nei
     }
 }
 
+test "a closed helper that opens again may do no more than its lead does by now, whatever opens it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            for (id, over, mode) in [("lead", "", "ask"), ("h", "lead", "ask"), ("other", "", "auto")] { vitals.core.Hub.add(vitals.core.Agent { parent: over.clone(), ..in_mode(id, mode) })? }
+            // Its turn runs in `ask` all the time, whatever the person picks for the next one.
+            send("lead", "go", "you")?
+            assert Queue.take() is .Some(j) && j.agent == "lead"
+            for by in ["the person", "you", "lead", "other"] {
+                set_mode_of("lead", "ask")?
+                publish(vitals.core.Event { kind: "closed", agent: "h", why: "you" })
+                set_mode_of("lead", "auto")?
+                assert vitals.core.Hub.find("h") is .Some(h) && h.closed == "you" && h.mode == "auto"
+                if by == "the person" { let _ = open_chat(vitals.core.Hub.find("h") ?? in_mode("h", "")) } else {
+                    send("h", "go on", by, "", "auto")?
+                    assert Queue.take() is .Some(j) && j.agent == "h" && j.mode == (if by == "other" { "auto" } else { "ask" })
+                    publish(vitals.core.Event { kind: "done", agent: "h" })
+                    assert Queue.finish("h") is .None
+                }
+                assert vitals.core.Hub.find("h") is .Some(h) && h.closed.is_empty() && h.mode == "ask"
+            }
+            // What an agent writes opens any chat, but no freer than the turn that wrote it. The chat itself stays as it was.
+            publish(vitals.core.Event { kind: "closed", agent: "other", why: "you" })
+            send("other", "touch it", "lead")?
+            assert Queue.take() is .Some(j) && j.agent == "other" && j.mode == "ask"
+            assert vitals.core.Hub.find("other") is .Some(o) && o.closed.is_empty() && o.mode == "auto" && o.turn_mode == "ask"
+        }
+    }
+}
+
 test "a turn never allows more than the person saw when they wrote, and neither does a helper it starts" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

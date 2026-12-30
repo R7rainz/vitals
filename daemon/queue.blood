@@ -22,12 +22,14 @@ pub shareable service Queue {
     fn submit(job: Job) -> bool;
     /// Waits for the next job, what the person waits for before the rest. `.None` once the daemon is closing.
     fn take() -> Option<Job>;
-    /// The thread that took a job of `agent` is done with it, or gave it back.
+    /// The thread that took a job of `agent` is done with it, or gave it back. It has to call `take` next: nobody else looks for a waiting
+    /// job.
     fn free(agent: str);
     /// The turn of `agent` waits for the person's word on its next step. Until `goes_on` it does not count as one that runs.
     fn asks_person(agent: str);
     fn goes_on(agent: str);
-    /// How many turns run at once from now on. One more may run when no slot is free, but only what the person waits for.
+    /// How many turns run at once. One more may run when no slot is free, but only what the person waits for. Call it before the
+    /// threads start: it wakes none that sleep.
     fn limit(slots: u64);
     /// Whether the person waits for `job`: they sent it, or something of theirs waits behind it.
     fn is_yours(job: Job) -> bool;

@@ -34,6 +34,7 @@ priv fn actions() -> Vec<Action> {
         ("reply", "r", MAIN, "the same as write")
         ("stop", "s", MAIN, "stop the agent")
         ("delete", "x", MAIN | ACCOUNTS, "delete the agent or account")
+        ("close", "w", MAIN, "close the chat, it stays in /closed")
         ("accounts", "c", MAIN, "open the accounts screen")
         ("quit", "q", MAIN | ACCOUNTS, "close the app")
         ("menu", "space", MAIN | ACCOUNTS, "show every key that works right now")
@@ -145,6 +146,9 @@ pub fn widgets() -> Vec<(str, str)> {
 
 pub const USUAL_WIDGETS: str = "asks working failed queued limits spend tokens computer"
 
+/// `close` came when people had picked their keys already. An update must not refuse those, so it has no key where they took `w`.
+priv fn gives_way(set: Map<str, str>, a: Action, b: Action) -> bool { a.name == "close" && set.lookup(a.name) is .None && set.lookup(b.name) is .Some(_) }
+
 priv fn knob(name: str, about: str, default: str) -> Knob { Knob { name: name.clone(), about: about.clone(), default: default.clone() } }
 
 /// The first two actions that ended up on one key on a screen they share, as a sentence.
@@ -159,7 +163,7 @@ fn key_clash(set: Map<str, str>) -> Option<str> {
     let used = [set.lookup(a.name) ?? a.default.clone() for a in all]
     for i in 0..all.len() {
         for j in i + 1..all.len() {
-            if all[i].screens & all[j].screens != 0 && key_code(used[i]) == key_code(used[j]) {
+            if all[i].screens & all[j].screens != 0 && key_code(used[i]) == key_code(used[j]) && !gives_way(set, all[i], all[j]) && !gives_way(set, all[j], all[i]) {
                 return .Some("vitals.keys.${all[i].name} and vitals.keys.${all[j].name} are both \"${used[i]}\". Give one of them another key first")
             }
         }
