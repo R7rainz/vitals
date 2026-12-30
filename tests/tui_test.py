@@ -254,7 +254,7 @@ class Tui(unittest.TestCase):
         app.keys(ESC, "S")
         self.see(app, "1 agent was cut off", 12)
         self.chat(app, "Painter")
-        self.see(app, "CHANGED work.txt")
+        self.see(app, "CHANGED new half.txt")
         app.keys(ESC, "u", "y")
         shown = self.see(app, "undo anyway")
         self.assertIn(squeeze("edits you made yourself"), shown)
