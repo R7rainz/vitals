@@ -157,19 +157,20 @@ The numbers at the top are widgets. The person chooses which: with `/widgets` (E
 once), by asking an agent, or in `vitals.lua`, where the order is theirs too:
 
 ```lua
-vitals.widgets = "asks working failed queued limits spend tokens computer"
+vitals.widgets = "asks working failed queued limits account spend tokens computer"
 ```
 
 | Name | Shows |
 |---|---|
 | `asks`, `working`, `failed`, `cut_off`, `queued`, `agents` | how many agents are in which state, and how many there are |
-| `limits` | how much of each limit is used, of the account this chat works with: `5H LIMIT` over `64%`, and `UNTIL 15:30` as the label from 80% on |
+| `limits` | how much of each limit of that account is used: `5H LIMIT` over `64%`, and `UNTIL 15:30` as the label from 80% on |
+| `account` | whose login this chat works with: the mail address, at most 32 cells with its end cut, or the name of an API key. In a new chat, the one its first turn would take |
 | `spend` | today's cost over all agents. With a subscription nothing is charged for it, so the label is `TODAY, WORTH`, and `TODAY` with an API key |
 | `tokens` | what this chat has used |
 | `computer`, `vitals`, `load` | the processor of the whole computer, the memory of Vitals itself, and that of the agents with all they started |
 
 - A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown.
-- Where the row is too narrow, the last ones in the list go first. The list is the order of importance.
+- The list is the order of importance. Where the row is too narrow, one that does not fit is left out, and a shorter one behind it may still stand there.
 - Each has two forms: a label over a number, and a few words for a low window. `/usage` has all the numbers.
 - A number is red from 90% on, limits from 80%.
 - What a widget needs is asked for only while it is on, at most every 15 s, and only when something is drawn anyway. There is no timer.

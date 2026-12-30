@@ -1,15 +1,23 @@
 /// Several Claude Code logins side by side. Each is a config folder of its own under `<home>/logins`, and Claude Code keeps what
-/// it holds. All we ever see is what `claude auth status` says, never a token.
+/// it holds. All we ever see is what `claude auth status` says and which address its `.claude.json` names, never a token.
 namespace vitals.accounts
 
-/// What `claude auth status` says, as far as it matters here.
+/// What `claude auth status` says, as far as it matters here. There is no address when something else than a login pays, such as a key.
 @derive(std.Eq, std.Show)
-pub struct Login { pub works: bool, pub email: str = "", pub org: str = "" }
+pub struct Login {
+    pub works: bool
+    pub email: str = ""
+    /// The number of its organisation, and what people call that.
+    pub org: str = ""
+    pub org_name: str = ""
+    /// It said plainly that nobody is logged in. Without this and `works` it gave no answer.
+    pub nobody: bool = false
+}
 
 pub fn read_login(status: str) -> Login {
     let v = std.json.Value.parse(status) ?? return Login { works: false }
-    let works = if v.get_view("loggedIn") is .Some(x) { x.as_bool() ?? false } else { false }
-    Login { works, email: word_at(v, "email"), org: word_at(v, "orgId") }
+    let says: Option<bool> = if v.get_view("loggedIn") is .Some(x) { x.as_bool() } else { .None }
+    Login { works: says == .Some(true), email: word_at(v, "email"), org: word_at(v, "orgId"), org_name: word_at(v, "orgName"), nobody: says == .Some(false) }
 }
 
 priv fn word_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
@@ -68,6 +76,26 @@ pub fn login_of(dir: str, vars: Vec<(str, str)>) -> Login needs { std.sys.Fs, st
     // It ends with 1 when nobody is logged in, and says so all the same.
     let out = std.sys.Process.run_status(cmd) ?? return Login { works: false }
     read_login(out.stdout)
+}
+
+/// The largest one that is read. Claude Code keeps what it knows of every project in it.
+const MAX_PROFILE: u64 = 32 * 1024 * 1024
+
+/// The file in which Claude Code notes who is logged in to the folder `dir`, beside much else.
+pub fn profile_path(dir: str, vars: Vec<(str, str)>) -> str {
+    let (home, folder) = ("", dir.clone())
+    for (key, value) in vars {
+        if key == "HOME" { home = value.clone() }
+        if key == "CLAUDE_CONFIG_DIR" && dir.is_empty() { folder = value.clone() }
+    }
+    "${if folder.is_empty() { home } else { folder }}/.claude.json"
+}
+
+/// Changes when somebody else logs in there. Only a hint for when to ask, because nobody promises that this file stays as it is.
+pub fn profile_mark(path: str) -> str needs { std.sys.Fs } {
+    let text = (std.sys.Fs.read_regular_bounded(path, MAX_PROFILE) ?? return "").to_str() ?? return ""
+    let v = std.json.Value.parse(text) ?? return ""
+    if v.get_view("oauthAccount") is .Some(x) { "${word_at(x, "emailAddress")} ${word_at(x, "organizationUuid")}" } else { "" }
 }
 
 /// The account that `new` is already, if there is one. Adding it again would only share one limit.
