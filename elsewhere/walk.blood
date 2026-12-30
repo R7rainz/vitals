@@ -1,0 +1,97 @@
+/// Reads one JSON object that can be far larger than the memory anybody should use: it takes the file in pieces and gives back each value
+/// right inside the object, and of one long list each entry by itself. It knows nothing about chats, files or what the values mean.
+namespace vitals.elsewhere
+
+/// A longer value is left out instead of growing without end. Mostly a picture.
+pub const MAX_VALUE: u64 = 16 * 1024 * 1024
+
+/// One value in JSON. `key` is its name, which for an entry of the long list is the name of that list.
+pub struct Part { pub key: str, pub text: str }
+
+pub struct Walk {
+    /// The key of the list whose entries come one by one.
+    list: str
+    pub in_list: bool = false
+    /// The name of the value that comes next, empty while that name itself comes next.
+    key: str = ""
+    pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// How far `pending` was looked at, and where in it the value begins that is being read.
+    at: u64 = 0
+    from: Option<u64> = .None
+    depth: u64 = 0
+    in_text: bool = false
+    /// Whether the value is too long, so only its end is looked for.
+    skips: bool = false
+    /// How many values were too long.
+    pub left_out: u64 = 0
+}
+
+/// From the first byte of the object.
+pub fn Walk.whole(list: str) -> Walk { Walk { list: list.clone() } }
+
+/// From the first byte of an entry of the list, for whoever reads only the end of a file.
+pub fn Walk.inside(list: str) -> Walk { Walk { list: list.clone(), key: list.clone(), in_list: true } }
+
+/// Takes the next bytes of the file and returns every value that ends in them.
+pub fn Walk.add(mut w: Walk, block: [u8]) -> Vec<Part> {
+    let out: Vec<Part> = []
+    w.pending.push_bytes(block)
+    let data = w.pending.view_of()
+    let (at, from, depth, in_text, len) = (w.at, w.from, w.depth, w.in_text, data.len())
+    let (key, in_list) = (w.key.clone(), w.in_list)
+    while at < len {
+        if in_text {
+            // Nearly all of such a file is inside of texts, so this has to be quick.
+            at = std.bytes.find_byte2(data, at, len, '"', '\\')
+            if at >= len { break }
+            if data[at] == '\\' {
+                // What it stands before may be in the next piece.
+                if at + 1 >= len { break }
+                at += 2
+                continue
+            }
+            in_text = false
+            at += 1
+            if depth > 0 { continue }
+            // A text by itself: the name of a value, or a value.
+        } else {
+            let c = data[at]
+            if from is .None {
+                if c == '[' && key == w.list && !in_list { in_list = true; at += 1; continue }
+                if c == ']' && in_list { in_list = false; key = ""; at += 1; continue }
+                // The object itself begins and ends here too.
+                let between = c == ',' || c == ':' || c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '}' || c == ']' || (c == '{' && key.is_empty())
+                if between { at += 1; continue }
+                from = .Some(at)
+            }
+            if c == '"' { in_text = true; at += 1; continue }
+            if c == '{' || c == '[' { depth += 1; at += 1; continue }
+            if c == '}' || c == ']' {
+                if depth > 1 { depth -= 1; at += 1; continue }
+                // The end of the value, or of what is around a bare number.
+                if depth == 1 { depth = 0; at += 1 }
+            } else if depth > 0 || !(c == ',' || c == ' ' || c == '\n' || c == '\r' || c == '\t') { at += 1; continue }
+        }
+        // Here a value has ended just before `at`.
+        let start = from ?? at
+        let text = if w.skips { "" } else { std.bytes.to_str(data[start..at]) ?? "" }
+        if key.is_empty() { key = std.json.decode<str>(text) ?? "?" } else {
+            if w.skips { w.left_out += 1 } else { out.push(Part { key: key.clone(), text }) }
+            if !in_list { key = "" }
+        }
+        w.skips = false
+        from = .None
+    }
+    w.key = key
+    w.in_list = in_list
+    w.depth = depth
+    w.in_text = in_text
+    // What is done with goes, and also what is too long to keep.
+    let start = from ?? at
+    if at - start > MAX_VALUE { w.skips = true }
+    let gone = if w.skips { at } else { start }
+    w.from = if from is .Some(_) { .Some(0) } else { .None }
+    w.at = at - gone
+    w.pending.consume(gone)
+    out
+}

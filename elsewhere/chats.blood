@@ -1,0 +1,153 @@
+/// Chats that other programs keep on this computer, so that one of them can go on here: which there are, what the list says about each, and
+/// what happened in one. Reads only, never writes, moves or locks anything of theirs. What they hold is foreign text: nothing in it is ever
+/// run or taken for an answer. Each program has a reader of its own, such as jcode.blood, and nothing else here knows their formats.
+namespace vitals.elsewhere
+
+/// The programs, as `Chat.source` names them, and as a person reads it.
+pub const JCODE: str = "jcode"
+
+pub fn source_name(source: str) -> str { if source == JCODE { "jcode" } else { source.clone() } }
+
+/// Where the programs keep their chats. An empty one is not looked at.
+pub struct Places { pub jcode: str = "" }
+
+/// A file that may hold a chat, by its name and what the disk says about it.
+pub struct Found { pub source: str, pub id: str, pub path: str, pub when: u64 = 0, pub bytes: u64 = 0 }
+
+/// What the list says about a chat. What nobody knows stays empty.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Chat {
+    pub source: str
+    pub id: str
+    pub title: str = ""
+    pub dir: str = ""
+    /// The Git branch it was last on, only when its file says so. The one the folder is on today may be another.
+    pub branch: str = ""
+    pub model: str = ""
+    /// When its file last changed, in Unix milliseconds, and how large it is.
+    pub when: u64 = 0
+    pub bytes: u64 = 0
+    /// The beginning of what the person wrote last, and of the last answer.
+    pub asked: str = ""
+    pub answer: str = ""
+}
+
+/// What only reading all of a chat tells.
+pub struct Told {
+    /// What its own program wrote down about the older part, when the whole had become too long for the model.
+    pub summary: str = ""
+    /// How many values were too long to be read.
+    pub left_out: u64 = 0
+}
+
+/// Files are read in pieces of this size, and this much of the beginning and of the end tells what the list says.
+const BLOCK: u64 = 256 * 1024
+const EDGE: u64 = 64 * 1024
+/// The end of a file is looked at up to here when nothing useful is nearer.
+const FAR: u64 = 4 * 1024 * 1024
+
+/// Longest title, and longest beginning of a message in a list.
+const MAX_TITLE: u64 = 100
+pub const MAX_GLANCE: u64 = 600
+
+/// Every file that may hold a chat, the one that changed last on top. Only names and times are looked at, so this takes a moment for thousands.
+pub fn files_in(places: Places) -> Vec<Found> needs { std.sys.Fs } {
+    let out = if places.jcode.is_empty() { [] } else { jcode_files(places.jcode) }
+    out.sort_by({ (x: Found, y: Found) -> std.Ordering => y.when.cmp(x.when) })
+    out
+}
+
+/// The file of one chat, `.None` when there is none.
+pub fn file_of(places: Places, source: str, id: str) -> Option<Found> needs { std.sys.Fs } {
+    if !is_file_word(id) { return .None }
+    if source == JCODE && !places.jcode.is_empty() { jcode_file(places.jcode, id) } else { .None }
+}
+
+/// What the list says about it. `.None` when it holds no chat of a person: a helper's, one that a program started, or an empty one.
+pub fn look_at(f: Found) -> Option<Chat> needs { std.sys.Fs } { if f.source == JCODE { look_at_jcode(f) } else { .None } }
+
+/// Gives `take` everything that happened in the chat, oldest first and a few at a time, until it says `false`.
+pub fn read_chat(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs { std.sys.Fs } fails { std.sys.IoError } { read_jcode(f, take)? }
+
+// For every reader. `glance` is for whoever shows a beginning too.
+
+/// Turns a chat of another program into ours: each prompt starts a turn, and the turn before it has ended then.
+struct Turns { works: bool = false, at: u64 = 0 }
+
+fn Turns.prompt(mut t: Turns, text: str, ts: u64, mut out: Vec<vitals.core.Event>) {
+    t.end(mut out)
+    t.works = true
+    t.at = std.num.max(t.at, ts)
+    out.push(vitals.core.Event { kind: "user", ts: t.at, text: text.clone(), why: "you" })
+}
+
+/// Anything the agent did. Times never go back, whatever the file says.
+fn Turns.add(mut t: Turns, e: vitals.core.Event, ts: u64, mut out: Vec<vitals.core.Event>) {
+    t.at = std.num.max(t.at, ts)
+    out.push(vitals.core.Event { ts: t.at, ..e.clone() })
+}
+
+fn Turns.stop(mut t: Turns, ts: u64, mut out: Vec<vitals.core.Event>) {
+    if !t.works { return }
+    t.works = false
+    t.add(vitals.core.Event { kind: "stopped", text: "Stopped", why: "you" }, ts, mut out)
+}
+
+fn Turns.end(mut t: Turns, mut out: Vec<vitals.core.Event>) {
+    if !t.works { return }
+    t.works = false
+    out.push(vitals.core.Event { kind: "done", ts: t.at, text: "Finished" })
+}
+
+/// Unix milliseconds of a time such as `2026-12-30T16:50:55.337Z`, 0 when it is none.
+fn moment(text: str) -> u64 {
+    let t = std.time.parse_rfc3339(text) ?? return 0
+    if t.ns < 0 { 0 } else { (t.ns / 1_000_000).to_u64() }
+}
+
+/// The beginning of a text as one line, for a title or a glance at a message.
+pub fn glance(text: str, max: u64) -> str {
+    let near: view str = text[0..text.floor_char_boundary(std.num.min<u64>(text.len(), max * 2))]
+    let line = std.text.join(std.text.split_whitespace(near), " ")
+    let shown = ""
+    for c in line.chars() { if c >= 32 && c != 127 { shown.push(std.text.from_scalar(c)) } }
+    if shown.len() <= max { return shown }
+    "${shown[0..shown.floor_char_boundary(max - 3)]}…"
+}
+
+/// Fit to be a part of a file's name without leading anywhere else.
+fn is_file_word(id: str) -> bool {
+    if id.is_empty() || id.len() > 200 || id.starts_with(".") { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') { return false }
+    }
+    true
+}
+
+/// When it last changed and how large it is. `.None` for what is no plain file.
+fn facts_of(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? return .None
+    if !(info.kind is .File) { return .None }
+    .Some((if info.modified.ns < 0 { 0 } else { (info.modified.ns / 1_000_000).to_u64() }, info.len))
+}
+
+/// `len` bytes from `at`, fewer at the end of the file.
+fn piece_of(fd: std.os.Fd, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    while out.len() < len { if std.sys.Fs.read_at(fd, at + out.len(), len - out.len(), mut out)? == 0 { break } }
+    out
+}
+
+/// The complete lines in the last `len` bytes of a file.
+fn last_lines(path: str, len: u64) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let from = std.u64.saturating_sub(size, len)
+    let piece = piece_of(fd, from, len)?
+    let lines = vitals.core.take_lines(mut piece, 0)
+    // The first one began before.
+    if from > 0 && !lines.is_empty() { let _ = try lines.remove(0) }
+    lines
+}

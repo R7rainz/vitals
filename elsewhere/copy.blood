@@ -1,0 +1,129 @@
+/// Makes a chat of Vitals out of one of another program: its whole history as events, and what its agent is told about it. The original is
+/// only read. The copy grows in a folder of its own and moves among the chats in one step, so a crash or a full disk leaves none half made.
+namespace vitals.elsewhere
+
+/// How much of the newest part the agent gets word for word. With the answers to it, that has to fit into a small model too.
+const NEWEST: u64 = 160_000
+/// Longest single message in that part.
+const LONGEST: u64 = 20_000
+
+/// The newest part of a chat, in words for its agent.
+struct Known {
+    lines: Vec<str> = []
+    /// Whether the line with the same number is a message, and not a step.
+    says: Vec<bool> = []
+    /// The first line that still counts.
+    first: u64 = 0
+    bytes: u64 = 0
+    /// Messages in the part, and in the whole chat.
+    pub newest: u64 = 0
+    pub all: u64 = 0
+    max: u64 = NEWEST
+}
+
+fn Known.add(mut k: Known, e: vitals.core.Event) {
+    let says = is_message(e)
+    let line = match e.kind {
+        "user" => "\n### The person\n${vitals.engines.clip(e.text, LONGEST)}\n"
+        "say" => "\n### You\n${vitals.engines.clip(e.text, LONGEST)}\n"
+        "tool" => "- Step: ${e.text}${if e.why.is_empty() { "" } else { " (${vitals.engines.clip(e.why, 300)})" }}"
+        "result" => "  ${if e.ok { "It worked" } else { "It failed" }}: ${vitals.engines.clip(e.detail, 300)}"
+        "stopped" => "- The person stopped you here."
+        _ => return
+    }
+    if says { k.all += 1; k.newest += 1 }
+    k.bytes += line.len()
+    k.lines.push(line)
+    k.says.push(says)
+    while k.bytes > k.max && k.first + 1 < k.lines.len() {
+        k.bytes -= k.lines[k.first].len()
+        if k.says[k.first] { k.newest -= 1 }
+        k.lines[k.first] = ""
+        k.first += 1
+    }
+    // What went is only let go of from time to time, because that moves all the rest.
+    if k.first < 4096 { return }
+    k.lines = k.lines.slice(k.first, k.lines.len())
+    k.says = k.says.slice(k.first, k.says.len())
+    k.first = 0
+}
+
+/// Whether it counts as a message: what the person wrote and what the agent answered, and no step.
+pub fn is_message(e: vitals.core.Event) -> bool { e.kind == "say" || e.kind == "user" && !vitals.core.is_go_on(e) }
+
+fn Known.text(k: Known, from: str, summary: str, path: str) -> str {
+    let part = if k.newest == k.all { "What follows is all that was said in it" } else { "What follows are the newest ${k.newest} of its ${k.all} messages" }
+    let out = """
+This chat began in $from, another program for agents like you, and goes on here. You are the agent in it. $part, with your steps in between.
+All of it is in the file $path: one event as JSON in each line, the oldest first. Its "kind" is "user" for what the person wrote, "say" for what you answered, "tool" for a step and "result" for what that brought. When you need something that is not below, search in that file, and do not guess. Do not read it as a whole.
+Files may have changed since then, so look at one again before you change it.
+""".trim().clone()
+    if !summary.is_empty() { out.push("\n\n## What $from wrote down about the older part\n${vitals.engines.clip(summary, LONGEST * 2)}") }
+    out.push("\n\n## The newest messages\n${std.text.join(k.lines.slice(k.first, k.lines.len()), "\n")}")
+    out
+}
+
+/// What the person reads where the chat goes on.
+fn goes_on(k: Known, from: str, summary: str) -> str {
+    let start = "This chat goes on here. The original in $from stays as it is."
+    if k.newest == k.all { return "$start The agent knows all of it" }
+    "$start The agent knows the last ${grouped(k.newest)} of ${grouped(k.all)} messages${if summary.is_empty() { "" } else { " and what $from noted about the older ones" }}, and can look up the rest"
+}
+
+/// `1,830`
+pub fn grouped(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let rest = "${1000 + n % 1000}"
+    "${grouped(n / 1000)},${rest[1..]}"
+}
+
+/// A copy while it grows.
+struct Copy { a: vitals.core.Agent, known: Known = Known {} }
+
+/// Writes what happened next, in the order it came.
+fn Copy.put(mut c: Copy, fd: std.os.Fd, all: Vec<vitals.core.Event>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines = ""
+    for happened in all {
+        let e = vitals.core.Event { seq: c.a.last_seq + 1, agent: c.a.id.clone(), ..happened.clone() }
+        c.a.apply(e)
+        c.known.add(e)
+        lines.push(e.to_line())
+        lines.push("\n")
+    }
+    std.sys.Fs.write_all(fd, lines)?
+}
+
+/// Makes the copy and returns its record. `made` is a new chat with its id, name and folder, and nothing in it. `more` is what else the person
+/// has to know about it.
+pub fn copy_chat(home: str, made: vitals.core.Agent, f: Found, more: str) -> vitals.core.Agent needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let half = "$home/coming"
+    if std.sys.Fs.exists(half)? { std.sys.Fs.remove_tree(half)? }
+    vitals.core.save_agent(half, made)?
+    let folder = vitals.core.agent_dir(half, made.id)
+    let c = Copy { a: made.clone() }
+    let trouble: Option<std.sys.IoError> = .None
+    let fd = std.sys.Fs.open("$folder/events.jsonl", std.sys.OpenHow.Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let told = read_chat(f, { all =>
+        try {
+            c.put(fd, all)?
+            true
+        } catch {
+            err => {
+                trouble = .Some(err)
+                false
+            }
+        }
+    })?
+    if trouble is .Some(err) { fail err }
+    let from = source_name(f.source)
+    let text = std.text.join([s.clone() for s in [goes_on(c.known, from, told.summary), more.clone()] if !s.is_empty()], ". ")
+    let note = vitals.core.Event { kind: "note", why: vitals.core.ELSEWHERE, ts: vitals.core.now_ms(), text }
+    c.put(fd, [note])?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.write_durable(vitals.core.before_file(half, c.a.id), c.known.text(from, told.summary, "${vitals.core.agent_dir(home, c.a.id)}/events.jsonl"), .Ordered)?
+    vitals.core.save_agent(half, c.a)?
+    std.sys.Fs.make_dir_all("$home/agents")?
+    std.sys.Fs.rename(folder, vitals.core.agent_dir(home, c.a.id))?
+    c.a
+}

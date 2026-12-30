@@ -1,0 +1,122 @@
+namespace vitals.elsewhere
+
+/// A made-up home with one session of jcode. `rest` is what stands after the messages.
+priv fn session(id: str, messages: str, rest: str, journal: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    let home = "/tmp/vitals-elsewhere-${vitals.core.random_hex(6) ?? "x"}"
+    std.sys.Fs.make_dir_all("$home/jcode/sessions") ?? ()
+    std.sys.Fs.write("$home/jcode/sessions/$id.json", std.bytes.of_str("{\"id\":\"$id\",\"parent_id\":null,\"title\":\"Fix the till\",\"created_at\":\"2026-12-01T10:00:00Z\",\"messages\":[$messages]$rest}")) ?? ()
+    if !journal.is_empty() { std.sys.Fs.write("$home/jcode/sessions/$id.journal.jsonl", std.bytes.of_str(journal)) ?? () }
+    home
+}
+
+const AFTER: str = r#","model":"claude-opus-5-6","is_canary":false,"working_dir":"/work/shop","env_snapshots":[{"working_dir":"/no","working_git":null},{"working_dir":"/no","working_git":{"root":"/work/shop","branch":"till","dirty":true}}]"#
+const TALK: str = r#"{"id":"message_1","role":"user","content":[{"type":"text","text":"<system-reminder>\nThe date"}],"display_role":"system","timestamp":"2026-12-01T10:00:00Z"},{"id":"message_2","role":"user","content":[{"type":"text","text":"Fix the {\"id\":\"till\"} please"},{"type":"image","media_type":"image/png","data":"AAAA"}],"timestamp":"2026-12-01T10:00:01.5Z"},{"id":"message_3","role":"assistant","content":[{"type":"anthropic_thinking","thinking":"Hm","signature":"x"},{"type":"text","text":"I look."},{"type":"tool_use","id":"t1","name":"bash","input":{"command":"npm test","intent":"Run the tests"}}],"timestamp":"2026-12-01T10:00:03Z"},{"id":"message_4","role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"1 failed","is_error":true}],"timestamp":"2026-12-01T10:00:09Z"},{"id":"message_5","role":"assistant","content":[{"type":"text","text":"It is the rounding."},{"type":"new_thing","x":1}],"timestamp":"2026-12-01T10:00:12Z"}"#
+const LATER: str = "{\"meta\":{\"title\":\"Fix the rounding\",\"working_dir\":\"/work/shop\",\"compaction\":{\"summary_text\":\"The till rounds.\",\"compacted_count\":4}},\"append_messages\":[{\"id\":\"message_6\",\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Go on\"}],\"timestamp\":\"2026-12-02T08:00:00Z\"},{\"id\":\"message_7\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Done.\"}],\"timestamp\":\"2026-12-02T08:00:05Z\"}]}\n{\"meta\":{\"title\":\"half wri"
+
+priv fn told_events(home: str, id: str) -> Vec<vitals.core.Event> needs { std.sys.Fs } {
+    let out: Vec<vitals.core.Event> = []
+    let f = file_of(Places { jcode: "$home/jcode" }, JCODE, id) ?? return out
+    let _ = try read_chat(f, { all => out.append_move(all.clone()); true })
+    out
+}
+
+test "a chat of jcode is listed with what its file says" {
+    provide { std.sys.Host } {
+        let home = session("session_a_1", TALK, AFTER, LATER)
+        let places = Places { jcode: "$home/jcode" }
+        let files = files_in(places)
+        assert files.len() == 1
+        let c = look_at(files[0]) ?? Chat { source: "", id: "" }
+        assert c.id == "session_a_1" && c.title == "Fix the rounding" && c.dir == "/work/shop" && c.branch == "till" && c.model == "claude-opus-5-6"
+        assert c.asked == "Go on" && c.answer == "Done." && c.bytes == files[0].bytes && c.when > 0
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}
+
+test "what happened in a chat of jcode comes in our words, with its own times" {
+    provide { std.sys.Host } {
+        let home = session("session_a_1", TALK, AFTER, LATER)
+        let all = told_events(home, "session_a_1")
+        assert std.text.join([e.kind.clone() for e in all], " ") == "user think say tool result say done user say done"
+        assert all[0].text == "Fix the {\"id\":\"till\"} please\n\n[a picture that did not come along]" && all[0].why == "you" && all[0].ts == 1_796_119_201_500
+        assert all[3].text == "Run the tests" && all[3].why == "npm test" && all[3].tool == "Bash"
+        assert !all[4].ok && all[4].tool == "Bash" && all[4].detail == "1 failed" && all[4].call == "t1"
+        // A turn ends with the last thing in it, and not when the next one begins.
+        assert all[6].ts == all[5].ts && all[7].ts > all[6].ts
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}
+
+test "helpers, runs of programs and empty sessions are no chats of a person" {
+    provide { std.sys.Host } {
+        let task = r#"{"id":"message_1","role":"user","content":[{"type":"text","text":"Do it.\n\nAuthoritative assigned todo lane:\n- a"}],"timestamp":"2026-12-01T10:00:01Z"},{"id":"message_2","role":"assistant","content":[{"type":"text","text":"Yes."}],"timestamp":"2026-12-01T10:00:03Z"}"#
+        let typed = r#",{"id":"message_3","role":"user","content":[{"type":"text","text":"And the docs?"}],"timestamp":"2026-12-01T11:00:01Z"}"#
+        for (messages, rest, is_one) in [
+            (TALK.clone(), AFTER.clone(), true)
+            (TALK.clone(), "$AFTER,\"system_prompt\":\"You judge.\"", false)
+            (task.clone(), AFTER.clone(), false)
+            // The person wrote to it.
+            ("$task$typed", AFTER.clone(), true)
+            ("", AFTER.clone(), false)
+            (TALK[0..200].clone(), "", false)
+        ] {
+            let home = session("s1", messages, rest, "")
+            let found = look_at(files_in(Places { jcode: "$home/jcode" })[0]) is .Some(_)
+            assert found == is_one
+            std.sys.Fs.remove_tree(home) ?? ()
+        }
+    }
+}
+
+test "a long last message does not hide what stands behind it" {
+    provide { std.sys.Host } {
+        let long = std.text.repeat("long words ", 30_000)
+        let last = ",{\"id\":\"message_9\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"$long\"}],\"timestamp\":\"2026-12-01T10:01:00Z\"}"
+        let home = session("s1", "$TALK$last", AFTER, "")
+        let c = look_at(files_in(Places { jcode: "$home/jcode" })[0]) ?? Chat { source: "", id: "" }
+        assert c.dir == "/work/shop" && c.answer.starts_with("long words long") && c.answer.len() < 700
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}
+
+test "no name leads out of the folder" {
+    provide { std.sys.Host } {
+        for id in ["", "../x", "a/b", ".x", "a\n"] { assert file_of(Places { jcode: "/tmp" }, JCODE, id) is .None }
+    }
+}
+
+priv fn new_chat(id: str) -> vitals.core.Agent { vitals.core.Agent { id: id.clone(), name: "Fix the rounding", dir: "/work/shop", origin: "jcode:s1" } }
+
+test "a copy holds the whole history, and its agent knows it" {
+    provide { std.sys.Host } {
+        let home = session("s1", TALK, AFTER, LATER)
+        let f = file_of(Places { jcode: "$home/jcode" }, JCODE, "s1") ?? Found { source: "", id: "", path: "" }
+        let a = copy_chat(home, new_chat("a1"), f, "Its folder is gone")?
+        assert a.state == "idle" && a.turns == 2 && a.steps == 1 && a.failed_steps == 1 && a.last_seq == 11
+        let events = vitals.core.read_events(home, "a1", 0, 0, 100)?
+        assert events.len() == 11 && events[0].seq == 1 && events[10].kind == "note" && events[10].why == vitals.core.ELSEWHERE
+        assert events[10].text == "This chat goes on here. The original in jcode stays as it is. The agent knows all of it. Its folder is gone"
+        let before = std.sys.Fs.read_text(vitals.core.before_file(home, "a1"))?
+        for part in ["is all that was said", "$home/agents/a1/events.jsonl", "The till rounds.", "### The person\nGo on", "### You\nIt is the rounding.", "- Step: Run the tests (npm test)", "It failed: 1 failed"] { assert before.contains(part) }
+        // Read again after a start, it is the same.
+        let bad: Vec<str> = []
+        let again = vitals.core.load_agents(home, mut bad)?
+        assert bad.is_empty() && again.len() == 1 && again[0].origin == "jcode:s1" && again[0].last_seq == 11
+        assert !(std.sys.Fs.exists("$home/coming/agents/a1")?)
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}
+
+test "of a long chat the agent gets the newest part, and both are told how much that is" {
+    let k = Known { max: 1000 }
+    for i in 0..5000u64 {
+        k.add(vitals.core.Event { kind: "user", text: "Question $i" })
+        k.add(vitals.core.Event { kind: "tool", text: "Reading a file" })
+        k.add(vitals.core.Event { kind: "say", text: "Answer $i" })
+    }
+    assert k.all == 10_000 && k.newest > 10 && k.newest < 60 && k.bytes <= 1000 && k.lines.len() < 5000
+    let text = k.text("jcode", "What came first.", "/x")
+    assert text.contains("the newest ${k.newest} of its 10000 messages") && text.contains("Answer 4999") && !text.contains("Answer 4000\n") && text.contains("What came first.")
+    assert goes_on(k, "jcode", "x").contains("knows the last ${k.newest} of 10,000 messages and what jcode noted about the older ones")
+    assert grouped(7) == "7" && grouped(1830) == "1,830" && grouped(1_000_004) == "1,000,004"
+}
