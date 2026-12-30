@@ -843,8 +843,8 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
   So a project's Git hooks do not run when an agent gets a copy of its own, and nothing is downloaded for it. In a project that you
   cloned without all its files, a copy may therefore fail.
 - File filters change files when Git fills a copy, as Git LFS does. Yours run as always. When the settings inside the project's `.git` folder
-  name some, an agent gets a copy of its own only after `/trust`. A clone never brings such settings, but tools such as `git-crypt`
-  write them there.
+  name some, or include other settings under a condition, an agent gets a copy of its own only after `/trust`. A clone never brings such
+  settings, but tools such as `git-crypt` write them there.
 - Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
   shell can still edit files, those of Vitals too.
 - Such a question shows everything to the letter. A character you could not see is written as its code, such as `\u{200d}`.

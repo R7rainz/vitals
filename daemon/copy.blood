@@ -17,7 +17,7 @@ pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.
     }
     let named = own_filters(a.dir)?
     if !named.is_empty() && !vitals.core.trust_of(home, a.dir).on {
-        fail CopyError { message: "This project brings its own Git filters (${std.text.join([vitals.core.name_in_sight(f) for f in named.slice(0, std.num.min<u64>(named.len(), 3))], ", ")}). They run a program for the files of a copy, so there is no copy before you trust the project. `/trust` does that, then send your prompt again. A chat without its own copy works as it is" }
+        fail CopyError { message: "The Git settings inside this project can start programs for the files of a copy (${std.text.join([vitals.core.name_in_sight(f) for f in named.slice(0, std.num.min<u64>(named.len(), 3))], ", ")}), so there is no copy before you trust the project. `/trust` does that, then send your prompt again. A chat without its own copy works as it is" }
     }
     let root = "$home/worktrees"
     std.sys.Fs.make_dir_all(root) catch { e => fail CopyError { message: "The folder for copies cannot be made: $e" } }
@@ -29,11 +29,16 @@ pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.
 }
 
 /// Filters that the Git settings in the project name, and not those of the person. Git runs their programs whenever it fills a copy or
-/// compares its files.
+/// compares its files. Settings that count only under a condition are named too: they can hold filters that show up only in the copy.
+/// So can those that `config.worktree` includes, because Git copies that file, and a relative path in it then leads elsewhere.
 priv fn own_filters(dir: str) -> Vec<str> needs { std.sys.Process } fails { CopyError } {
     let out: Vec<str> = []
     for line in git(dir, ["config", "--list", "--show-scope", "--name-only"])?.lines() {
-        for scope in ["local\t", "worktree\t"] { if line.starts_with("${scope}filter.") { out.push(line[scope.len()..].clone()) } }
+        for scope in ["local\t", "worktree\t"] {
+            if !line.starts_with(scope) { continue }
+            let key = line[scope.len()..]
+            if key.starts_with("filter.") || key.starts_with("includeif.") || (scope == "worktree\t" && key.starts_with("include.")) { out.push(key.clone()) }
+        }
     }
     out
 }
