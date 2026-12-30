@@ -3,8 +3,9 @@ namespace vitals.tools
 
 /// Claude Code cuts tool descriptions at 2,048 characters.
 const MAX_LIST: u64 = 1900
-/// Every request pays for this. Enough to see when a skill is of use, its own text has the rest.
+/// Every request pays for this: what a skill does, and when to use it. Its own text has the rest.
 const MAX_ABOUT: u64 = 80
+const MAX_WHEN: u64 = 160
 
 @derive(std.Json)
 struct UseSkill { name: str }
@@ -25,12 +26,19 @@ pub fn skill_tools(skills: Vec<vitals.skills.Skill>) -> Vec<Tool> {
     }]
 }
 
-/// The first sentence, or as many whole words of it as fit.
+/// The first sentence, and the one that begins with "Use". Without that one a model does not know when to take the skill.
 fn brief(about: str) -> str {
-    let end = if (try about.find(". ")) is .Ok(at) { at + 1 } else { about.len() }
-    let line = std.text.join(about[0..end].split_whitespace(), " ")
-    if line.len() <= MAX_ABOUT { return line }
-    let kept = line[0..line.floor_char_boundary(MAX_ABOUT)].clone()
+    let all = std.text.join(about.split_whitespace(), " ")
+    let what = first_sentence(all, MAX_ABOUT)
+    let at = all.find(". Use ") ?? return what
+    "$what ${first_sentence(all[at + 2..all.len()].clone(), MAX_WHEN)}"
+}
+
+/// As many whole words of it as fit.
+priv fn first_sentence(text: str, most: u64) -> str {
+    let end = if (try text.find(". ")) is .Ok(at) { at + 1 } else { text.len() }
+    if end <= most { return text[0..end].clone() }
+    let kept = text[0..text.floor_char_boundary(most)].clone()
     "${kept[0..kept.rfind(" ") ?? kept.len()]}…"
 }
 
