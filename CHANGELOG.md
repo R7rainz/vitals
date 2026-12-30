@@ -4,39 +4,43 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-### New
-
-- `/deleted` brings back a chat you deleted, with all of its history. Deleted chats stay on your disk until you delete them for good there.
-- `plan`: a chat that reads and searches, changes nothing and shows you a plan. Say yes and it carries the plan out. Shift+Tab goes through the modes, and `/mode` does too.
-- `ask`: a chat that asks you before each file it changes and each command it runs. With a yes it goes on. With anything else that step does not run, and the agent reads what you wrote.
-
-### Changed
-
-- Shift+Tab no longer goes through the efforts. `/effort` and a click on its tag still do.
-- A step that Claude Code did not let through says `REFUSED` instead of `FAILED`.
+Nothing yet.
 
 ## 0.1.0 (2026-12-30)
 
-The first version.
+The first version, for Macs with Apple silicon and for Linux.
 
-### New
+### What it does
 
 - Talk to coding agents in your terminal, with a Claude Code login or an API key. You see their own words, commands, changes and output.
-- Many chats at once. `Ctrl+G` shows all of them: who works, who is done and who needs you.
-- `/team` lets an agent lead helpers. Each helper is a chat of its own that you can read and talk to.
-- Vitals can run your project's own check after the work, and sends failed work back up to 3 times. `/review` lets a second agent look for faults.
+- Run many chats at once. `Ctrl+G` shows all of them: who works, who is done and who needs you.
+- Choose how much an agent may do, with Shift+Tab or `/mode`. In `auto` it works by itself. In `plan` it reads, changes nothing and shows you a plan, and carries it out after your yes. In `ask` it waits for your yes before each file it changes and each command it runs.
 - `/undo` takes back the files a message changed, in Git projects.
-- `/automate` runs something again and again, and `/remind` comes back to it later. Both only while Vitals is running.
+- Let Vitals run your project's own check after the work. Failed work goes back to the agent, up to 3 times. `/review` lets a second agent look for faults.
+- `/team` lets an agent lead helpers. Each helper is a chat of its own that you can read and talk to.
 - Put your accounts in an order, and the work moves on to the next one when a limit is reached.
 - Every step is saved when it happens. After a crash an agent can go on from the last finished one.
+- Your own programs go first. While the computer is busy, the agents take turns.
+- A project's own Claude settings and Git filters count only after you say `/trust`.
+- `/deleted` brings back a chat you deleted, with all of its history.
+- `/automate` runs something again and again, and `/remind` comes back to it later. Both only while Vitals is running.
 - Change colours, keys and the numbers at the top with `/settings`, or by asking an agent.
 - Vitals says when a new version is out. `/update` shows what is new and installs it when you say yes.
 
+### Before you start
+
+- Vitals is early. So is Blood, the language it is written in, which calls itself pre-alpha. Expect faults, and keep your work in Git.
+- Vitals was made with the help of AI agents.
+- An agent works with your rights, in your folders. Vitals is not a sandbox.
+
 ### Not proven yet
 
-- Linux. All tests pass there, but nobody has used it by hand.
-- API keys. They work with a made-up service, and were never tried with a real one.
+- `plan` and `ask` with a real model. Both were tried with the real Claude Code and a model that follows a script.
+- Linux by hand. The tests pass there, but nobody has used it.
+- API keys with a real provider. They work with a made-up one.
 - Two real Claude Code logins, and a login made inside the app.
 - Automations through a whole night, with a Mac that falls asleep.
+- An update from one real release to the next.
+- Its safety, by somebody from outside. So far only we have attacked it.
 
-An agent works with your rights, in your folders. Vitals is not a sandbox.
+[What works and how it was checked](https://github.com/R7rainz/vitals/blob/main/docs/STATUS.md). [What we attacked and what we did not](https://github.com/R7rainz/vitals/blob/main/SECURITY.md).
