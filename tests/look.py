@@ -81,7 +81,7 @@ def write_helpers():
     for n in range(want.helpers + 1):
         id, name = (f"h{n}", HELPERS[(n - 1) % 8]) if n else ("lead", "Shop checkout")
         at = began = now - 180_000 + (15_000 + n * 1000 if n else 0)
-        events = [{"kind": "user", "ts": at, "text": f"Build this part: {name}" if n else "Build the checkout with a team", "why": "helpers" if n else "you"}]
+        events = [{"kind": "user", "ts": at, "text": f"Build this part: {name}" if n else "Build the checkout with a team", "why": "lead" if n else "you"}]
         end = now - 5000 - n * 2000 if n else began + 14_000
         while at < end:
             tool, given, usual = steps[chance.choice([0, 0, 1, 2, 2, 3])]
@@ -128,7 +128,7 @@ def end_daemon():
 
 
 def show(title):
-    print(f"\n----- {title}\n" + tmux("capture-pane", "-p", *(["-e"] if want.colour else []), "-t", "v"), flush=True)
+    print(f"\n----- {title}\n" + tmux("capture-pane", "-p", *(["-e", "-N"] if want.colour else []), "-t", "v"), flush=True)
 
 
 tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], "-c", repo, f"VITALS_HOME={home} {ROOT}/vitals --port {PORT}")

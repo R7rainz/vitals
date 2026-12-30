@@ -198,16 +198,21 @@ test "/helpers goes to the team as Tab does, and a name with it picks one" {
     assert app.cursor == "h1" && app.is_lit() && app.team.chosen
 }
 
-/// The time for 60 letters, each with its own drawing, in milliseconds.
+/// The time for ten letters, each with its own drawing, in milliseconds. The fastest ten of 60, because tests run beside each other
+/// and beside whatever else the computer does.
 fn typing_ms(mut a: App, w: u16, h: u16) -> u64 needs { std.sys.Clock } {
     let t = tui.TestApp.new<Msg>(w, h)
-    let from = vitals.core.now_ms()
-    for i in 0u64..60 {
-        press(mut a, "x")
-        a.fit(w.to_u64(), h.to_u64(), 100_000 + i * 20)
-        t.draw { mut v => a.draw(mut v) }
+    let best = u64.MAX
+    for n in 0u64..6 {
+        let from = vitals.core.now_ms()
+        for i in 0u64..10 {
+            press(mut a, "x")
+            a.fit(w.to_u64(), h.to_u64(), 100_000 + (n * 10 + i) * 20)
+            t.draw { mut v => a.draw(mut v) }
+        }
+        best = std.num.min<u64>(best, vitals.core.now_ms() - from)
     }
-    vitals.core.now_ms() - from
+    best
 }
 
 /// The chat `a` with 8 helpers that ran 150 commands each.
@@ -227,11 +232,10 @@ fn busy_team() -> App {
 
 test "eight busy helpers with long histories do not make typing slow" {
     provide { std.sys.Host } {
-        let (alone, app) = (leading([], 200, 55), busy_team())
+        let app = busy_team()
         assert app.columns.len() == 9 && app.columns[1].story.items.len() > 150
-        let (before, with) = (typing_ms(mut alone, 200, 55), typing_ms(mut app, 200, 55))
-        // A frame at 60 a second has 16 ms. Tests run on a computer that is busy with others.
-        assert with < before + 60 * 16
+        // A frame at 60 a second has 16 ms.
+        assert typing_ms(mut app, 200, 55) < 10 * 16
     }
 }
 
