@@ -11,12 +11,13 @@ TICK = os.sysconf("SC_CLK_TCK")
 
 class Agents(crowd_test.Agents):
     """Notes when each long command began, and lets the person rest between two messages."""
-    last = 0.0
+    def is_through(self, id):
+        # Nobody else waits for that. `took` is set once all are done.
+        if id == self.ids[-1] and not self.took and time.time() - self.asked[id][2] < PACE:
+            return False
+        return super().is_through(id)
 
     def give(self, id, step):
-        if id == self.ids[-1] and step == "short":
-            time.sleep(max(0.0, min(PACE, self.last + PACE - time.time())))
-            self.last = time.time()
         self.number += 1
         file = f"{self.test.home}/work/{self.name_}-{self.number}"
         work = f"touch {file}-began; for i in 1 2 3 4; do {crowd_test.sys.executable} {self.test.work} {self.test.second} & done; wait; " if step == "long" else ""
