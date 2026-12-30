@@ -1,19 +1,34 @@
-"""Compares Vitals with plain Claude Code: the same real task, then opening and memory. The task costs a little, so it is run by hand.
-Usage: ./build.sh && python3 tests/compare.py [task|open]... Settings: VITALS_TEST_MODEL, VITALS_RUNS (3)
-`as installed` is Claude Code with whatever this person added to it. `no add-ons` is the same program in its safe mode."""
-import json, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request
+"""Compares Vitals, jcode and Claude Code on this computer, the same way for all. Run it by hand, on a computer with nothing else to do.
+Usage: ./build.sh && python3 tests/compare.py [rest|typing|work|first]...
+  rest    starting, and memory and processor time with nothing asked. About 4 minutes a run
+  typing  how long a typed letter takes to show
+  work    a small real task by one and by five agents: memory, time, tokens, price. Needs a Claude Code login, and costs a little
+  first   how much an agent reads before it does anything. Needs the login too
+Without words: `rest` and `typing`, which need no account and send nothing to a model. A program that is not installed is left out.
+Settings: VITALS_RUNS (10 for rest, 3 for the others), VITALS_TEST_MODEL, VITALS_BIN (./vitals). How it is fair: docs/NUMBERS.md"""
+import datetime, json, os, select, shutil, socket, statistics, subprocess, sys, time, urllib.request, warnings
 
-from tui_test import PORT, ROOT, App, squeeze
+from meter import CODES, Profile, Watch, Window, computer, rest
 
+warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VITALS = os.path.abspath(os.environ.get("VITALS_BIN", f"{ROOT}/vitals"))
 MODEL = os.environ.get("VITALS_TEST_MODEL", "claude-haiku-5-5")
-RUNS = int(os.environ.get("VITALS_RUNS", "3"))
-PLAIN = {"Claude Code, as installed": [], "Claude Code, no add-ons": ["--safe-mode"]}
+REST = 60  # seconds. jcode gives half of its memory back after about 30, so a shorter look would be unfair to it
 TASK = "Shipping should be free from 5 items on, but 5 items still cost 49. Fix it in price.py and prove that it works."
 QUIET = "vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n"
+CLEAN, INSTALLED = "Claude Code, no add-ons", "Claude Code, as installed"
 
 
-def shop():
-    work = tempfile.mkdtemp(prefix="vitals-compare-")
+def runs(usual):
+    return int(os.environ.get("VITALS_RUNS", usual))
+
+
+def project(p, name="work"):
+    """A small Git project with a fault in it."""
+    work = f"{p.dir}/{name}"
+    os.mkdir(work)
     with open(f"{work}/price.py", "w") as f:
         f.write('def price(quantity):\n    return quantity * 99\n\n\ndef shipping(quantity):\n    """Free from 5 items on."""\n    return 0 if quantity > 5 else 49\n')
     for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"]):
@@ -26,139 +41,262 @@ def right(work):
     return subprocess.run([sys.executable, "-B", "-c", test], cwd=work, capture_output=True).returncode == 0
 
 
-def new_home():
-    home = tempfile.mkdtemp(prefix="vitals-compare-home-")
-    os.mkdir(f"{home}/data", 0o700)
-    with open(f"{home}/data/vitals.lua", "w") as f:
+# How each one starts in a throwaway profile, past the questions it asks a newcomer, and without a login: the command and its settings.
+
+def start_vitals(p):
+    os.mkdir(f"{p.dir}/v", 0o700)
+    with open(f"{p.dir}/v/vitals.lua", "w") as f:
         f.write(QUIET)
-    return home
+    with socket.socket() as probe:  # a free one
+        probe.bind(("127.0.0.1", 0))
+        p.port = probe.getsockname()[1]
+    return [VITALS, "--port", str(p.port)], {"VITALS_HOME": f"{p.dir}/v"}
 
 
-def call(home, path, body=None):
-    with open(f"{home}/data/key") as f:
-        head = {"Authorization": f"Bearer {f.read()}"}
-    data = None if body is None else json.dumps(body).encode()
-    with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data, head), timeout=10) as r:
-        return json.loads(r.read())
+def start_jcode(p):
+    os.mkdir(f"{p.dir}/r", 0o700)
+    # A made-up key: it is never used, and without one jcode stays at its login page.
+    return ["jcode", "--no-update", "--socket", f"{p.dir}/r/s.sock"], {"JCODE_HOME": f"{p.dir}/j", "JCODE_RUNTIME_DIR": f"{p.dir}/r", "JCODE_NO_TELEMETRY": "1", "ANTHROPIC_API_KEY": "none"}
 
 
-def with_vitals(home, work):
-    id = call(home, "/api/agents", {"name": "Compare", "dir": work, "model": MODEL, "prompt": TASK})["id"]
+def start_claude(p):
+    os.mkdir(f"{p.dir}/c")
+    with open(f"{p.dir}/c/.claude.json", "w") as f:
+        json.dump({"hasCompletedOnboarding": True, "theme": "dark", "projects": {f"{p.dir}/work": {"hasTrustDialogAccepted": True}}}, f)
+    return ["claude", "--safe-mode"], {"CLAUDE_CONFIG_DIR": f"{p.dir}/c"}
+
+
+def start_installed(p):
+    return ["claude"], {**login(), "CLAUDE_CODE_SANDBOXED": "1"}  # so it does not ask whether to trust the throwaway folder
+
+
+TOOLS = {"Vitals": start_vitals, "jcode": start_jcode, CLEAN: start_claude, INSTALLED: start_installed}
+
+
+def installed(names):
+    return [n for n in names if os.path.exists(VITALS) or n != "Vitals" if shutil.which(n.split()[0].lower()) or n == "Vitals"]
+
+
+def login():
+    """What says which login to use, for the parts that need the person's own."""
+    return {k: os.environ[k] for k in ("CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN") if k in os.environ}
+
+
+class Tool:
+    """One program in a profile of its own."""
+    def __init__(self, name, **more):
+        self.profile = Profile()
+        project(self.profile)
+        self.cmd, env = TOOLS[name](self.profile)
+        if name == "Vitals" and not more:  # without a login, like the others
+            more = {"CLAUDE_CONFIG_DIR": f"{self.profile.dir}/c"}
+        self.env = self.profile.env(**env, **more)
+
+    def open(self):
+        """A new window, and `(first text, ready for typing)` in milliseconds."""
+        w = Window(self.profile, self.cmd, f"{self.profile.dir}/work", self.env)
+        return w, w.opens()
+
+    def call(self, path, body=None):
+        with open(f"{self.profile.dir}/v/key") as f:
+            head = {"Authorization": f"Bearer {f.read()}"}
+        data = None if body is None else json.dumps(body).encode()
+        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{self.profile.port}{path}", data, head), timeout=10) as r:
+            return json.loads(r.read())
+
+
+def cell(values, unit, digits=0):
+    """The middle one, and the lowest and the highest."""
+    low, middle, high = (f"{v:,.{digits}f}" for v in (min(values), statistics.median(values), max(values)))
+    return f"{middle} {unit} ({low} to {high})"
+
+
+def table(title, heads, rows):
+    print(f"\n### {title}\n\n| | {' | '.join(heads)} |\n|---{'|---:' * len(heads)}|")
+    for name, cells in rows.items():
+        print(f"| {name} | {' | '.join(cells)} |")
+    print(flush=True)
+
+
+def said(text):
+    print(f"{datetime.datetime.now():%H:%M:%S} {text}, load {os.getloadavg()[0]:.1f}", file=sys.stderr, flush=True)
+
+
+def at_rest():
+    count, names = runs(10), installed(TOOLS)
+    seen = {n: [[] for _ in range(7)] for n in names}
+    for run in range(count):
+        said(f"rest, run {run + 1} of {count}")
+        tools, windows = {n: Tool(n) for n in names}, []
+        try:
+            for name, t in tools.items():  # one after the other, and each has time to finish what it does after its start
+                t.first, took = t.open()
+                rest([t.first], 3)
+                seen[name][0].append(took[0]), seen[name][1].append(took[1])
+            for name, t in tools.items():  # what stays in the background is running now
+                t.first.shut()
+                time.sleep(1)
+                w, took = t.open()
+                windows.append(w)
+                rest(windows, 3)
+                seen[name][2].append(took[0]), seen[name][3].append(took[1])
+            rest(windows, REST)
+            for name, t in tools.items():
+                seen[name][4].append(t.profile.memory())
+            for _ in range(4):
+                windows += [t.open()[0] for t in tools.values()]
+            rest(windows, REST)
+            for name, t in tools.items():
+                seen[name][5].append(t.profile.memory())
+            before = {name: t.profile.seconds() for name, t in tools.items()}
+            rest(windows, 60)
+            for name, t in tools.items():
+                seen[name][6].append((t.profile.seconds() - before[name]) * 1000)
+        finally:
+            for t in tools.values():
+                t.profile.end()
+    how = f"middle of {count} runs (lowest to highest)"
+    table(f"Starting, {how}", ["First text, first start", "Ready for typing, first start", "First text, later", "Ready for typing, later"],
+          {n: [cell(v, "ms") for v in s[:4]] for n, s in seen.items()})
+    table(f"At rest, all processes, {how}", ["Memory, 1 window", "Memory, 5 windows", "Processor time in a minute, 5 windows"],
+          {n: [cell(s[4], "MB", 1), cell(s[5], "MB", 1), cell(s[6], "ms")] for n, s in seen.items()})
+
+
+def write_history(t, turns, answer):
+    """A conversation on the disk with answers, edits and commands, in the folder the window opens in."""
+    events = []
+
+    def add(kind, **more):
+        events.append({"seq": len(events) + 1, "ts": 1_700_000_000_000 + len(events) * 1000, "agent": "long", "kind": kind, **more})
+
+    for i in range(turns):
+        add("user", text=f"Request {i}: make the total right and test it", why="you")
+        add("tool", tool="Edit", call=f"e{i}", text="Edit", detail=json.dumps({"file_path": "/tmp/price.py", "old_string": "a line of code\n" * 20, "new_string": "a line of code\n" * 10 + "another line\n" * 10}))
+        add("result", tool="Edit", call=f"e{i}", detail="ok")
+        add("tool", tool="Bash", call=f"b{i}", text="Bash", detail=json.dumps({"command": "python3 -m unittest"}))
+        add("result", tool="Bash", call=f"b{i}", detail="a line of output\n" * 60)
+        add("say", text="It is **right** now, and `price.py` has a test.\n\n" + "- a point that is long enough to go on in the next line of a narrow window, as they often do\n" * (8 if i < turns - 1 else answer))
+        add("done", text="Finished")
+    home = f"{t.profile.dir}/v/agents/long"
+    os.makedirs(home, mode=0o700)
+    with open(f"{home}/events.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in events)
+    with open(f"{home}/agent.json", "w") as f:
+        json.dump({"id": "long", "name": "Long talk", "dir": f"{t.profile.dir}/work", "state": "idle", "turns": turns, "last_seq": len(events), "created": 1, "updated": events[-1]["ts"]}, f)
+
+
+def shows_after(w, letter):
+    """Milliseconds until the letter is in what the program draws."""
+    began, got = time.perf_counter(), b""
+    w.type(letter)
+    while time.perf_counter() < began + 10:
+        if select.select([w.fd], [], [], 0.5)[0]:
+            got += os.read(w.fd, 65536)
+            if letter in CODES.sub(b"", got).decode("utf-8", "ignore"):
+                return (time.perf_counter() - began) * 1000
+    raise AssertionError(f"{letter} never showed")
+
+
+def typing():
+    count, letters = runs(3), 100
+    chats = {n: (n, 0, 0) for n in installed([n for n in TOOLS if n != INSTALLED])}
+    chats["Vitals, after 250 requests"] = ("Vitals", 250, 8)
+    chats["Vitals, under an answer of 1 MB"] = ("Vitals", 1, 11_000)
+    seen = {name: [] for name in chats}
+    for run in range(count):
+        for name, (tool, turns, answer) in chats.items():
+            said(f"typing, run {run + 1} of {count}, {name}")
+            t = Tool(tool)
+            try:
+                if turns:
+                    write_history(t, turns, answer)
+                w = t.open()[0]
+                rest([w], 5)
+                assert not turns or "anarrowwindow" in w.text(), f"the long talk is not open:\n{w.text()[-600:]}"
+                for i in range(letters):
+                    rest([w], 0.03)  # so nothing drawn before can be taken for the answer
+                    seen[name].append(shows_after(w, chr(0x4E00 + i)))  # each one only once, so an old one cannot be taken for it
+            finally:
+                t.profile.end()
+    table(f"A typed letter, until it shows: middle of {count * letters} letters (lowest to highest)", ["In a new chat, or as named", "19 of 20 within"],
+          {n: [cell(v, "ms", 1), f"{sorted(v)[len(v) * 19 // 20 - 1]:.1f} ms"] for n, v in seen.items()})
+
+
+def with_vitals(t, works, prompt):
+    ids = [t.call("/api/agents", {"name": f"Agent {i}", "dir": work, "model": MODEL, "prompt": prompt})["id"] for i, work in enumerate(works)]
     while True:
-        a = next(a for a in call(home, "/api/state")["agents"] if a["id"] == id)
-        if a["state"] not in ("queued", "working"):
-            return a["tokens_in"], a["tokens_out"], a["cost_micros"] / 1e6
+        agents = [a for a in t.call("/api/state")["agents"] if a["id"] in ids]
+        if not any(a["state"] in ("queued", "working") for a in agents):
+            return [sum(a[k] for a in agents) for k in ("tokens_in", "tokens_out")] + [sum(a["cost_micros"] for a in agents) / 1e6]
         time.sleep(0.05)
 
 
-def with_claude(flags, work):
-    cmd = ["claude", "-p", TASK, "--model", MODEL, "--permission-mode", "auto", "--output-format", "json", *flags]
-    got = json.loads(subprocess.run(cmd, cwd=work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300).stdout)
-    u = got["usage"]
-    read = u["input_tokens"] + u["cache_read_input_tokens"] + u["cache_creation_input_tokens"]
-    return read, u["output_tokens"], got["total_cost_usd"]
+def with_claude(t, works, prompt):
+    flags = [] if t.cmd == ["claude"] else ["--safe-mode"]
+    cmd = ["claude", "-p", prompt, "--model", MODEL, "--permission-mode", "auto", "--output-format", "json", *flags]
+    all = [subprocess.Popen(cmd, cwd=work, env=t.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True) for work in works]
+    total = [0, 0, 0]
+    for one in all:
+        got = json.loads(one.communicate(timeout=600)[0])
+        u = got["usage"]
+        for i, more in enumerate((u["input_tokens"] + u["cache_read_input_tokens"] + u["cache_creation_input_tokens"], u["output_tokens"], got["total_cost_usd"])):
+            total[i] += more
+    return total
 
 
-def task():
-    home = new_home()
-    server = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env={**os.environ, "VITALS_HOME": f"{home}/data"}, stderr=subprocess.DEVNULL)
-    time.sleep(1)
-    ways = {"Vitals": lambda work: with_vitals(home, work), **{n: lambda work, f=f: with_claude(f, work) for n, f in PLAIN.items()}}
-    seen = {name: [] for name in ways}
+def asked(name, prompt, agents):
+    """One question to that many agents at once, each in a project of its own: seconds, memory at its highest and in the middle, tokens
+    read and written, dollars, and how many got it right."""
+    t = Tool("Vitals" if name == "Vitals" else INSTALLED, **login(), VCMP_LOGIN="own")
     try:
-        for _ in range(RUNS):  # in turns, so a slow minute at the provider hits all of them
-            for name, way in ways.items():
-                work, began = shop(), time.time()
-                used = way(work)
-                seen[name].append((time.time() - began, *used, right(work)))
+        if name == "Vitals":
+            rest([t.open()[0]], 3)  # a person has a window open too
+        elif name == CLEAN:
+            t.cmd = ["claude", "--safe-mode"]
+        works = [project(t.profile, f"work{i}") for i in range(agents)]
+        watch, began = Watch(t.profile), time.time()
+        used = (with_vitals if name == "Vitals" else with_claude)(t, works, prompt)
+        took, memory = time.time() - began, watch.stop()
+        return took, max(memory), statistics.median(memory), *used, sum(right(w) for w in works)
     finally:
-        server.terminate()
-        server.wait(15)
-    print(f"One bug fixed and proven, {MODEL}, {RUNS} runs each, the middle one shown\n\n| | Right | Time | Tokens read | Tokens written | Price |\n|---|---|---|---|---|---|")
-    for name, runs in seen.items():
-        took, read, wrote, price = (statistics.median(r[i] for r in runs) for i in range(4))
-        print(f"| {name} | {sum(r[4] for r in runs)} of {RUNS} | {took:.1f} s | {read:,.0f} | {wrote:,.0f} | ${price:.4f} |")
+        t.profile.end()
 
 
-def family(pid):
-    """A process and everything it started: their ids, and their memory in MB."""
-    rows = [r.split() for r in subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout.splitlines()]
-    ours, size = {str(pid)}, 0
-    while len(ours) != size:
-        size = len(ours)
-        ours |= {p for p, parent, _ in rows if parent in ours}
-    if sys.platform != "darwin":
-        return [int(p) for p in ours], sum(int(rss) for p, _, rss in rows if p in ours) / 1024
-    # `ps` leaves out what a busy Mac has squeezed or moved to the disk, which made five chats look smaller than one.
-    told = subprocess.run(["footprint", "--noCategories", *ours], capture_output=True, text=True).stdout
-    sizes = re.findall(r"^\s*phys_footprint: ([\d.]+) (B|KB|MB|GB)", told, re.M)
-    assert len(sizes) > 0, told
-    return [int(p) for p in ours], sum(float(n) * {"B": 1 / 1024 ** 2, "KB": 1 / 1024, "MB": 1, "GB": 1024}[unit] for n, unit in sizes)
+def at_work():
+    count, names = runs(3), installed(["Vitals", CLEAN, INSTALLED])
+    for agents in (1, 5):
+        seen = {n: [] for n in names}
+        for run in range(count):  # in turns, so a slow minute at the provider hits all of them
+            for name in names:
+                said(f"work, {agents} at once, run {run + 1} of {count}, {name}")
+                seen[name].append(asked(name, TASK, agents))
+        table(f"One fault repaired and proven by each of {agents}, {MODEL}, middle of {count} runs (lowest to highest)",
+              ["Right", "Time", "Memory, highest", "Memory, middle", "Tokens read", "Tokens written", "Price"],
+              {n: [f"{sum(s[6] for s in got)} of {agents * count}", *(cell([s[i] for s in got], unit, digits) for i, unit, digits in ((0, "s", 1), (1, "MB", 0), (2, "MB", 0), (3, "", 0), (4, "", 0), (5, "$", 4)))]
+               for n, got in seen.items()})
 
 
-class Plain(App):
-    """Claude Code in a pretend terminal, with the person's own login. Nothing is typed, so nothing is sent."""
-    def __init__(self, flags, work):
-        import pty
-        self.size, self.out = (40, 120), ""
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            os.chdir(work)
-            os.execvp("claude", ["claude", *flags])
-        self.resize(40)
-
-    def close(self):
-        ids = family(self.pid)[0]  # its helpers would live on
-        super().close()
-        for p in ids:
-            try:
-                os.kill(p, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+def first_request():
+    count, names = runs(3), installed(["Vitals", CLEAN, INSTALLED])
+    seen = {n: [] for n in names}
+    for run in range(count):
+        for name in names:
+            said(f"first request, run {run + 1} of {count}, {name}")
+            seen[name].append(asked(name, "Say only: ok", 1)[3])
+    table(f"What is read for the first answer, {MODEL}, middle of {count} runs (lowest to highest)", ["Tokens"], {n: [cell(v, "")] for n, v in seen.items()})
 
 
-def first_text(app):
-    """Seconds until there is something to read on the screen."""
+def version(cmd):
+    return subprocess.run(cmd, capture_output=True, text=True).stdout.strip().splitlines()[0]
+
+
+if __name__ == "__main__":
+    parts = {"rest": at_rest, "typing": typing, "work": at_work, "first": first_request}
     began = time.time()
-    while len(squeeze(app.out)) < 20 and time.time() < began + 30:
-        app.read(0.01)
-    return time.time() - began
-
-
-def opening():
-    print("\nOpening and memory at rest\n\n| | Text on the screen after | Memory, 1 chat | Memory, 5 chats |\n|---|---|---|---|")
-    home = new_home()
-    with open(f"{home}/data/accounts.json", "w") as f:
-        json.dump([{"id": "one", "kind": "test"}], f)
-    first = App(home, width=120, height=40)  # starts the daemon, which every later start finds running
-    first.read(3)
-    first.close()
-    server = int(subprocess.run(["lsof", "-nP", "-t", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True, text=True).stdout.split()[0])
-    sizes = []
-    for chats in (1, 5):
-        while len(call(home, "/api/state")["agents"]) < chats:
-            call(home, "/api/agents", {"name": "Chat", "dir": home, "prompt": "step"})
-        time.sleep(2)
-        app = App(home, width=120, height=40)
-        took = first_text(app) if chats == 1 else took
-        app.read(8)
-        sizes.append(family(app.pid)[1] + family(server)[1])
-        app.close()
-    os.kill(server, signal.SIGTERM)
-    print(f"| Vitals | {took * 1000:.0f} ms | {sizes[0]:.0f} MB | {sizes[1]:.0f} MB |", flush=True)
-    for name, flags in PLAIN.items():
-        apps, sizes = [], []
-        for chats in (1, 5):
-            while len(apps) < chats:
-                apps.append(Plain(flags, shop()))
-                took = first_text(apps[-1]) if len(apps) == 1 else took
-            for app in apps:
-                app.read(8 / chats)
-            sizes.append(sum(family(a.pid)[1] for a in apps))
-        for app in apps:
-            app.close()
-        print(f"| {name} | {took * 1000:.0f} ms | {sizes[0]:.0f} MB | {sizes[1]:.0f} MB |", flush=True)
-
-
-for part in sys.argv[1:] or ["task", "open"]:
-    {"task": task, "open": opening}[part]()
+    print(f"{datetime.date.today()}, {computer()}")
+    for name in installed(["Vitals", "jcode", "Claude Code"]):
+        print(f"- {version([VITALS if name == 'Vitals' else name.split()[0].lower(), '--version'])}")
+    print(f"- load {os.getloadavg()[0]:.1f} at the start" + (", so this computer is busy and the numbers are worse than they could be" if os.getloadavg()[0] > 3 else ""), flush=True)
+    for part in sys.argv[1:] or ["rest", "typing"]:
+        parts[part]()
+    print(f"Load {os.getloadavg()[0]:.1f} at the end, after {(time.time() - began) / 60:.0f} minutes")
