@@ -119,3 +119,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   before anybody gets it.
 - **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
   Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.
+
+## Starting and closing
+
+- **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
+  only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
