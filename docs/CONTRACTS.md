@@ -295,8 +295,9 @@ automation too.
 
 A lead closes a helper with `stop_helper` once that has finished. Refused, with the reason, for a helper that works, waits, asks
 something, failed or was cut off, that has a reminder or an automation, that the person wrote to, or that the person has open. An app
-says what it shows with a shared lock on `<home>/agents/<id>/shown`, so a crash of either side leaves nothing behind. No tool deletes.
-The person can close all but a chat that works or asks something. A lead then no longer waits for a helper that was cut off.
+says what it shows with a shared lock on `<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. No tool deletes.
+The person can close every chat in which nothing works right now. An open question stays in it. A lead no longer waits for a helper that
+the person closed, and hears how far it came. One that waits for the result of that helper does not start.
 
 ## HTTP API
 

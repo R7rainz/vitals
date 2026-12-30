@@ -1981,7 +1981,7 @@ exit 1
             self.assertIn("is closed", text)
         self.assertNotIn(one, self.tool(lead, "list_agents", {})[1])
         self.wait(lead, "idle")
-        self.assertEqual([e["text"] for e in self.events(lead, "note")], ["Closed 2 finished helpers. /closed shows them"])
+        self.assertEqual(self.events(lead, "note")[-1]["text"], "Closed 2 finished helpers. /closed shows them")
         self.proc.send_signal(signal.SIGKILL), self.proc.wait(), self.start()
         now, own = self.agent(one), ("closed", "last_seq", "updated")
         self.assertEqual({k: v for k, v in now.items() if k not in own}, {k: v for k, v in was.items() if k not in own})
@@ -2003,7 +2003,7 @@ exit 1
         self.assertTrue(self.until(lambda: self.agent(theirs)["turns"] == 2 and self.agent(theirs)["state"] == "idle"))
         self.assertTrue(self.tool(wakes, "remind_me", {"when": "in 20m", "text": "x"})[0])
         self.plan(agent=plans)
-        with open(f"{self.home}/agents/{seen}/shown", "w") as window:
+        with open(f"{self.home}/agents/{seen}/.shown.lock", "w") as window:
             fcntl.flock(window, fcntl.LOCK_SH)
             for id, why in ((failed, "failed"), (asks, "asks the person"), (theirs, "wrote to"), (seen, "has step open"),
                             (wakes, "has a reminder"), (plans, "runs by itself"), (stranger, "not one of your helpers")):
@@ -2015,7 +2015,8 @@ exit 1
     def test_the_person_closes_a_chat_with_its_helpers_and_opens_it_again(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         self.assertEqual(self.call("POST", f"/api/agents/{lead}/close?only=helpers")[0], 409)
-        failed, done = self.helper(lead, "fail"), self.helper(lead, "step")
+        # The test engine does what it reads, also in the report to the lead. So the names say nothing of it.
+        failed, done = self.helper(lead, "fail", name="One"), self.helper(lead, "step")
         self.wait(failed, "failed"), self.wait(done, "idle")
         self.assertTrue(self.until(lambda: self.agent(lead)["turns"] > 1 and self.agent(lead)["state"] == "idle"))
         self.assertEqual(self.call("POST", f"/api/agents/{lead}/close?only=helpers"), (200, {"closed": 1}))
@@ -2028,15 +2029,19 @@ exit 1
         self.wait(lead, "working")
         self.assertEqual((self.call("POST", f"/api/agents/{lead}/close")[0], self.closed(lead)), (409, ""))
 
-    def test_a_question_is_answered_or_stopped_before_its_chat_closes(self):
+    def test_a_lead_hears_of_a_question_that_the_person_closed(self):
         lead = self.wait(self.new("step"), "idle")["id"]
-        asks = self.helper(lead, "ask")
+        asks = self.helper(lead, "ask", name="Painter")
         self.wait(asks, "needs_you")
-        for id in (asks, lead):
-            self.assertEqual((self.call("POST", f"/api/agents/{id}/close")[0], self.closed(id)), (409, ""))
-        self.call("POST", f"/api/agents/{asks}/stop")
-        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2))
-        self.assertEqual(self.call("POST", f"/api/agents/{asks}/close")[0], 200)
+        self.assertEqual(self.agent(lead)["turns"], 1)
+        self.assertEqual(self.call("POST", f"/api/agents/{asks}/close"), (200, {"closed": 1}))
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "idle"))
+        self.assertIn("was closed by the person while it asked: Which colour", self.events(lead, "user")[1]["text"])
+        # The question is still there, and an answer opens the chat.
+        self.assertEqual((self.agent(asks)["state"], self.closed(asks)), ("needs_you", "you"))
+        self.call("POST", f"/api/agents/{asks}/prompt", {"text": "step", "question": self.agent(asks)["question"]})
+        self.assertTrue(self.until(lambda: self.agent(asks)["state"] == "idle"))
+        self.assertEqual(self.closed(asks), "")
 
     def deleted(self):
         status, chats = self.call("GET", "/api/deleted")

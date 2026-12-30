@@ -223,9 +223,9 @@ class Tui(unittest.TestCase):
         app.keys(ENTER)
         self.see(app, "Test answer from one")
         self.see(other, "1 agent")
-        # The window holds the lock of the chat it shows.
+        # The window holds the lock of the chat it shows, so no lead closes that.
         id = self.call("GET", "/api/state")["agents"][0]["id"]
-        with open(f"{self.home}/agents/{id}/shown") as f:
+        with open(f"{self.home}/agents/{id}/.shown.lock") as f:
             self.assertRaises(BlockingIOError, fcntl.flock, f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_find_an_agent_and_search_every_history(self):
