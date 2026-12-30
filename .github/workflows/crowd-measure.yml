@@ -8,14 +8,14 @@ permissions:
   actions: read
 env:
   OLD: 52764709380 # main, 9850d77
-  NEW: 52765211430 # idle-waits, bfb6516
+  NEW: 52767486035 # idle-waits, 0a73da3
 jobs:
   duel:
     strategy:
       fail-fast: false
       matrix:
         target: [linux-x64, linux-arm64]
-        what: [builds, waits, small]
+        what: [ninth]
         include:
           - { target: linux-x64, runner: ubuntu-24.04 }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
@@ -49,7 +49,8 @@ jobs:
         env: { PACE: 1, ROUNDS: 3 }
       - if: matrix.what == 'small'
         run: python3 tests/duel.py Duel.test_sleepers
-      - if: ${{ !cancelled() && matrix.what == 'small' }}
+      - if: ${{ !cancelled() && (matrix.what == 'small' || matrix.what == 'ninth') }}
         run: |
           cp new/bin/* .
           python3 tests/ninth.py
+          for i in 1 2; do python3 tests/ninth.py Ninth.test_b_held_turns_have_the_places; done

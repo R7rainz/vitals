@@ -37,7 +37,7 @@ class Ninth(unittest.TestCase):
         lead = self.wait(self.new("step"), "idle")["id"]
         self.burners = [subprocess.Popen([sys.executable, "-c", "while True: pass"], start_new_session=True) for _ in range(2 * CORES)]
         computer.pretend(self.home, computer.BUSY)
-        time.sleep(12)  # Vitals looks every 5 seconds
+        time.sleep(16)  # Vitals trusts its last look for 15 seconds, and that one was calm
         self.eight = [self.call("POST", "/api/agents", {"name": f"Helper {i}", "dir": "/tmp", "prompt": "slow " * 200, "parent": lead})[1]["id"] for i in range(8)]
         self.assertTrue(self.until(lambda: self.states().count("held") >= 5 and "working" in self.states(), seconds=60), self.states())
         took = []
