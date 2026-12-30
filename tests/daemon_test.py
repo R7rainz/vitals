@@ -1,6 +1,6 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import http.server, json, os, re, shutil, signal, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -833,6 +833,22 @@ wait
         self.assertFalse(ok)
         self.assertEqual(len(seen), 1)
         self.assertNotIn(self.key, "".join(seen))
+
+    @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
+    def test_the_mac_stays_awake_only_while_an_agent_works(self):
+        def held():
+            rows = subprocess.check_output(["ps", "-axo", "ppid=,command="], text=True).splitlines()
+            return [r for r in rows if r.split()[0] == str(self.proc.pid) and "caffeinate -i -w" in r]
+        id = self.new("slow slow slow")
+        self.wait(id, "working")
+        self.assertTrue(self.until(held))
+        self.wait(id, "idle")
+        self.assertTrue(self.until(lambda: not held()))
+        self.assertEqual(self.call("POST", "/api/config", {"line": "vitals.awake = false"})[1]["awake"], False)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow"})
+        self.wait(id, "working")
+        time.sleep(0.5)
+        self.assertEqual(held(), [])
 
     def test_an_agent_changes_settings_and_open_apps_hear_of_it(self):
         lead = self.wait(self.new("step"), "idle")["id"]

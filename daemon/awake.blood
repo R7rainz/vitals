@@ -1,0 +1,19 @@
+/// Keeps a Mac from falling asleep while an agent works, with the system's own `caffeinate`. The screen may still turn
+/// off, and closing the lid still puts it to sleep. Elsewhere this does nothing.
+namespace vitals.daemon
+
+/// Holds the Mac awake until the process `pid` ends, also when Vitals itself is gone by then. `.None` when the person
+/// switched it off with `vitals.awake = false`, or this is no Mac. Give it to `let_sleep` at the end.
+fn keep_awake(home: str, pid: u64) -> Option<std.sys.IoChild> needs { std.sys.Fs, std.sys.Process } {
+    if !vitals.config.load(home).awake { return .None }
+    let cmd = std.sys.command("/usr/bin/caffeinate")
+    cmd.args = ["-i", "-w", "$pid"]
+    (try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())).ok()
+}
+
+fn let_sleep(move awake: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    match move awake {
+        .Some(c) => c.abort()
+        .None => ()
+    }
+}

@@ -11,6 +11,10 @@ start_helper: say what each is for, then end your turn. You are woken with their
 decide something, use ask_person and end your turn.
 """
 
+/// The only built-in tools an agent gets. The other 17 cost 14,500 tokens per request. Several could not even work here:
+/// a turn ends its process, so a wake-up or a schedule set inside it never comes. Helpers, web pages and skills are ours.
+const BUILT_IN: str = "Bash,Read,Edit,Write,WebSearch"
+
 /// What `translate` has learned so far in this turn.
 pub struct ClaudeRead {
     pub account: str
@@ -23,7 +27,7 @@ pub struct ClaudeRead {
 pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
     let args: Vec<str> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-        "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
+        "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands", "--tools", BUILT_IN.clone(),
         "--permission-mode", "auto",
     ]
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
