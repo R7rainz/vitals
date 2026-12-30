@@ -59,20 +59,23 @@ fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     }
 }
 
-fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    let width = a.story_width()
-    let i = a.find(a.reader.story.id) ?? return
+/// Timeline `r` in column `column`.
+fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64) {
+    let i = a.find(r.story.id) ?? return
+    let here = a.pane is .Story && column == a.focus
     let x = a.agents[i]
     let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
     let time = time_of(x, a.now)
     let name = a.name_of(x.id)
-    let state = " ${a.look.sign(state_of(x))} $word "
+    // Side by side, a mark shows which one the keys work on.
+    let lit = here && a.is_split()
+    let state = "${if lit { a.look.cursor } else { " " }}${a.look.sign(state_of(x))} $word "
     let room = std.u64.saturating_sub(width, state.str_width() + time.str_width() + 3)
     let title = ui.tokens.fit(name, room, .Right)
     let rest = std.u64.saturating_sub(room, title.str_width() + 2)
-    a.line(mut v, t, width, false, [
+    a.line(mut v, t, width, lit, [
         Piece { text: state, ink: ink_of(state_of(x)) }
-        Piece { text: " $title", ink: .Strong }
+        Piece { text: " $title", ink: if a.is_split() && !lit { .Text } else { .Strong } }
         Piece { text: "  ${pad(doing, rest)} ", ink: .Soft }
         Piece { text: time, ink: .Soft }
     ])
@@ -85,13 +88,12 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if !x.model.is_empty() { facts.push(clean(x.model, false)) }
     if !x.account.is_empty() { facts.push("via ${clean(x.account, false)}") }
     a.line(mut v, t, width, false, [Piece { text: " ${ui.tokens.fit(std.text.join(facts, ", "), width - 2, .Right)}", ink: .Soft }])
-    a.draw_place(mut v, t, width)
-    a.draw_items(mut v, t, width)
+    a.draw_place(mut v, t, r, width)
+    a.draw_items(mut v, t, r, width, column, here)
 }
 
 /// The line under the head. Says when older or newer events are out of sight.
-priv fn App.draw_place(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
-    let r = a.reader
+priv fn App.draw_place(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64) {
     let text = if !r.story.loaded { " Loading " } else if r.at_start() && r.story.from > 0 { " ↑ shows older events " } else if !r.heights.is_following_tail() || r.story.is_past { " End shows the newest " } else { "" }
     if !r.search.is_empty() { text = " searching: ${ui.tokens.fit(clean(r.search, false), 20, .Right)} $text" }
     let right = std.num.min<u64>(2, width)
@@ -99,19 +101,18 @@ priv fn App.draw_place(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat("─", left)}$text${std.text.repeat("─", right)}", ink: .Soft }])
 }
 
-priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
-    let r = a.reader
+priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64, here: bool) {
     let range = r.heights.visible_range(r.page, 0)
     let skip = range.offset_y - range.first_y
     let left = r.page
     for i in range.first..range.end {
         let item = r.story.items[i]
         let who = if item.kind is .Asked | .Wrote { a.who(item.why) } else { "" }
-        let picked = a.pane is .Story && r.picked is .Some(p) && p == i
+        let picked = here && r.picked is .Some(p) && p == i
         let first = true
         for l in lines_of(item, who, a.look, width - 2, a.now) {
             let blank = l.pieces.is_empty()
-            let lit = (picked || a.pane is .Story && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold)) && first && !blank
+            let lit = (picked || here && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold)) && first && !blank
             if !blank { first = false }
             if skip > 0 {
                 skip -= 1
@@ -122,7 +123,7 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             let parts: Vec<Piece> = [Piece { text: "${if lit { a.look.cursor } else { " " }}${std.text.repeat(" ", l.indent)}", ink: .Mark }]
             parts.append_move(light(l.pieces, r.search))
             a.line(mut v, t, width, lit, parts)
-            if r.can_pick(i) { v.on_click(Msg.Click { on: .Item { at: i } }) }
+            if r.can_pick(i) { v.on_click(Msg.Click { on: .Item { column, at: i } }) }
         }
     }
 }
@@ -179,7 +180,7 @@ fn App.draw_form(a: App, mut v: tui.View<Msg>, t: tui.Theme, f: Form) {
     let width = if reply { a.story_width() } else { std.num.min<u64>(a.width, 84) }
     let inner = width - 4
     let height = form_height(f, a.height)
-    let left = if reply { a.width - width } else { (a.width - width) / 2 }
+    let left = if reply { a.story_left() } else { (a.width - width) / 2 }
     let top = if reply { std.u64.saturating_sub(a.height, height + 1) } else { std.u64.saturating_sub(a.height, height) / 2 }
     v.overlay("form", anchor: .Absolute, offset_x: left.to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height),
         background: t.overlay, border: .Rounded, border_color: a.look.pen(.Mark, t).foreground, padding: .x(1), backdrop: false) { mut v =>

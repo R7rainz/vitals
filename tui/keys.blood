@@ -100,6 +100,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
             return .Redraw
         }
     }
+    if a.columns.len() > 1 && (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT) {
+        a.step_column(code == terminal.KEY_RIGHT)
+        return .Redraw
+    }
     match code {
         c if c == k.find => a.open_picker(.Agents)
         c if c == k.search_all => a.open_picker(.Histories)
@@ -119,6 +123,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.review => a.review()
         c if c == k.check => if !a.cursor.is_empty() { a.calls.push(.Check { id: a.cursor.clone() }) }
         c if c == k.go_on_all => if a.cut_count() > 0 { a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
+        c if c == k.split => a.toggle_split()
         c if c == k.accounts => {
             a.accounts = .Some([])
             a.calls.push(.Accounts)
@@ -220,6 +225,7 @@ priv fn App.story_key(mut a: App, code: u32) {
 }
 
 priv fn App.leave_story(mut a: App) {
+    a.end_split()
     a.pane = .List
     // Beside the list it stays in sight. Otherwise its memory is given back.
     if !a.is_wide() { a.leave_reader() }
@@ -249,8 +255,12 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
         return .Redraw
     }
     if a.form is .Some(_) || a.accounts is .Some(_) || a.help { return .None }
-    if a.reader.is_open() && (!a.is_wide() || col >= a.list_width()) {
+    if a.reader.is_open() && (!a.is_wide() || a.is_split() || col >= a.list_width()) {
+        // The column under the mouse moves, whichever is in focus.
+        let back = a.focus
+        if a.is_split() { a.turn_to(col / (a.column_width(0) + 1)) }
         if by < 0 && a.reader.at_start() { a.earlier() } else if by > 0 && a.reader.at_end() { a.later() } else { a.reader.scroll(by) }
+        a.turn_to(back)
     } else {
         a.top = std.num.clamp<i64>(a.top.to_i64() + by, 0, std.num.max<i64>(a.rows.len().to_i64() - a.list_rows().to_i64(), 0)).to_u64()
         a.free_top = true
@@ -265,8 +275,10 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
             a.jump_to(row)
             if !a.is_wide() { a.start_reading() }
         }
-        .Item { at } => {
+        .Column { at } => if at < a.columns.len() { a.go(a.id_in(at)) }
+        .Item { column, at } => {
             a.pane = .Story
+            if column < a.columns.len() { a.go(a.id_in(column)) }
             if a.reader.can_pick(at) {
                 a.reader.picked = .Some(at)
                 a.reader.toggle()
@@ -323,8 +335,14 @@ fn App.reply(mut a: App) {
 }
 
 priv fn App.stop(mut a: App) {
-    let i = a.find(a.cursor) ?? return
-    if a.agents[i].is_busy() { a.confirm = .Some(.Stop { id: a.cursor.clone() }) } else { a.say("${a.name_of(a.cursor)} is not working", false) }
+    if a.can_stop(a.cursor) { a.confirm = .Some(.Stop { id: a.cursor.clone() }) } else if !a.cursor.is_empty() { a.say("${a.name_of(a.cursor)} is not working", false) }
+}
+
+/// Whether a stop can end something: its turn, which may go on after a question, or that of a helper.
+pub fn App.can_stop(a: App, id: str) -> bool {
+    let i = a.find(id) ?? return false
+    let (busy, _) = a.helpers_of(id)
+    a.agents[i].is_busy() || a.agents[i].state == "needs_you" || busy > 0
 }
 
 priv fn App.delete(mut a: App) {

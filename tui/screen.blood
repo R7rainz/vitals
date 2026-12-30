@@ -11,15 +11,18 @@ pub struct Hint { pub key: str, pub code: u32, pub label: str }
 /// Takes the size of the screen and brings everything that depends on it up to date. Runs before every frame.
 pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
     let was_wide = a.is_wide()
+    let same = a.width == width
     a.width = width
     a.height = height
     a.now = now
-    if a.is_wide() != was_wide {
+    if a.split { if !same { a.fill_columns() } } else if a.is_wide() != was_wide {
         if a.is_wide() { a.show_beside() } else if a.pane is .List { a.reader = Reader.none() }
     }
     // While a message is typed the timeline ends above it, so the question stays in sight.
     let covered = if a.form is .Some(f) && f.goal is .Reply { .. } { form_height(f, height) } else { 0 }
-    if a.reader.is_open() { a.reader.measure(a.look, a.story_width() - 2, std.u64.saturating_sub(a.body_rows(), STORY_HEAD + covered)) }
+    let rows = std.u64.saturating_sub(a.body_rows(), STORY_HEAD)
+    if a.reader.is_open() { a.reader.measure(a.look, a.story_width() - 2, std.u64.saturating_sub(rows, covered)) }
+    for i in 0..a.columns.len() { if a.columns[i].is_open() { a.columns[i].measure(a.look, a.column_width(i) - 2, rows) } }
     let page = std.num.max<u64>(a.list_rows(), 1)
     if !a.free_top {
         let at = a.row_at()
@@ -39,7 +42,11 @@ pub fn App.list_rows(a: App) -> u64 { std.u64.saturating_sub(a.body_rows(), 1) }
 
 pub fn App.list_width(a: App) -> u64 { if a.is_wide() { std.num.clamp<u64>(a.width * 45 / 100, 56, 90) } else { a.width } }
 
-pub fn App.story_width(a: App) -> u64 { if a.is_wide() { a.width - a.list_width() - 1 } else { a.width } }
+/// Width of the timeline in focus.
+pub fn App.story_width(a: App) -> u64 { if a.is_split() { a.column_width(a.focus) } else if a.is_wide() { a.width - a.list_width() - 1 } else { a.width } }
+
+/// Where the timeline in focus starts.
+pub fn App.story_left(a: App) -> u64 { if a.is_split() { a.focus * (a.column_width(0) + 1) } else { a.width - a.story_width() } }
 
 pub fn App.draw(a: App, mut v: tui.View<Msg>) {
     let t = a.look.theme(v.color_depth())
@@ -70,12 +77,25 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
 priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.accounts is .Some(list) { return a.draw_accounts(mut v, t, list) }
     if !a.is_wide() {
-        return if a.pane is .Story && a.reader.is_open() { a.draw_story(mut v, t) } else { a.draw_list(mut v, t) }
+        return if a.pane is .Story && a.reader.is_open() { a.draw_story(mut v, t, a.reader, a.width, 0) } else { a.draw_list(mut v, t) }
     }
+    if a.is_split() { return a.draw_columns(mut v, t) }
     v.row(width: .Fill, height: .Fill) { mut v =>
         v.col(width: wide(a.list_width()), height: .Fill) { mut v => a.draw_list(mut v, t) }
         v.divider(axis: .Vertical, foreground: t.border)
-        v.col(width: wide(a.story_width()), height: .Fill) { mut v => if a.reader.is_open() { a.draw_story(mut v, t) } }
+        v.col(width: wide(a.story_width()), height: .Fill) { mut v => if a.reader.is_open() { a.draw_story(mut v, t, a.reader, a.story_width(), 0) } }
+    }
+}
+
+/// Timelines side by side. A click on one brings it into focus.
+priv fn App.draw_columns(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    v.row(width: .Fill, height: .Fill) { mut v =>
+        for i in 0..a.columns.len() {
+            if i > 0 { v.divider(axis: .Vertical, foreground: t.border) }
+            let width = a.column_width(i)
+            v.col(width: wide(width), height: .Fill) { mut v => a.draw_story(mut v, t, if i == a.focus { a.reader } else { a.columns[i] }, width, i) }
+            v.on_click(Msg.Click { on: .Column { at: i } })
+        }
     }
 }
 
@@ -136,7 +156,10 @@ pub fn App.trouble(a: App) -> str {
 priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.confirm is .Some(c) {
         let text = match c {
-            .Stop { id } => "Stop ${a.name_of(id)}?"
+            .Stop { id } => {
+                let (busy, _) = a.helpers_of(id)
+                "Stop ${a.name_of(id)}${if busy > 0 { " and its helpers" } else { "" }}?"
+            }
             .Delete { id } => "Delete ${a.name_of(id)} and its history?"
             .DeleteAccount { id } => "Remove the account $id?"
             .Review { id } => "Start a second agent that reviews the changes of ${a.name_of(id)}?"
@@ -208,15 +231,17 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         return out
     }
     if reading { out.push(hint("Esc", terminal.KEY_ESCAPE, "back")) }
+    if a.columns.len() > 1 { out.push(hint("← →", 0, "other agent")) }
     if a.find(a.cursor) is .Some(i) {
         if reading { if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) } } else { out.push(hint("Enter", terminal.KEY_ENTER, "open")) }
         if a.agents[i].cut_off { out.push(letter(k.go_on, "go on")) }
         out.push(letter(k.reply, if a.agents[i].state == "needs_you" { "answer" } else { "message" }))
-        if a.agents[i].is_busy() { out.push(letter(k.stop, "stop")) } else { out.push(letter(k.delete, "delete")) }
+        out.push(if a.can_stop(a.cursor) { letter(k.stop, "stop") } else { letter(k.delete, "delete") })
     }
     if reading && a.reader.change() is .Some(_) { out.push(letter(k.undo, "undo")) }
     if reading { out.push(letter(k.search, "search")) } else { out.push(letter(k.new, "new agent")) }
     out.push(letter(k.find, "find"))
+    if a.is_wide() && a.agents.len() > 1 { out.push(letter(k.split, if a.split { "one agent" } else { "side by side" })) }
     out.push(letter(k.help, "all keys"))
     out.push(letter(k.quit, "quit"))
     out

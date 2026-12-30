@@ -1,0 +1,96 @@
+namespace vitals.tui
+
+/// A connected app with four agents, `a` working and `b` asking, side by side on a screen of `width` by 24.
+fn side_by_side(width: u64) -> App {
+    let app = App {}
+    app.fit(width, 24, 10_000)
+    let _ = app.on_msg(online([some_agent("a", "working"), some_agent("b", "needs_you"), some_agent("c", "idle"), some_agent("d", "idle")]))
+    app.go("a")
+    press(mut app, "v")
+    app.fit(width, 24, 10_000)
+    app
+}
+
+fn in_columns(a: App) -> Vec<str> { [a.id_in(i) for i in 0..a.columns.len()] }
+
+fn said_by(id: str, seq: u64, text: str) -> str { vitals.core.Event { seq, agent: id.clone(), kind: "say", text: text.clone() }.to_line() }
+
+/// Answers every load that waits with one event per agent.
+fn answer_loads(mut a: App) {
+    let calls = a.calls.clone()
+    a.calls.clear()
+    for c in calls {
+        if c is .Load { id, .. } { let _ = a.on_msg(.Answer { call: c.clone(), text: "[${said_by(id, 1, "Hello from $id")}]" }) }
+    }
+}
+
+test "side by side shows as many agents as fit, those that need the person or work first" {
+    let app = side_by_side(120)
+    assert in_columns(app) == ["a", "b"] && app.cursor == "a"
+    app.fit(180, 24, 10_000)
+    assert app.columns.len() == 3 && in_columns(app)[0] == "a" && in_columns(app)[1] == "b"
+    let sum: u64 = 0
+    for i in 0..3 { sum += app.column_width(i) }
+    assert sum + 2 == 180
+}
+
+test "every column gets its own events, live and loaded" {
+    let app = side_by_side(120)
+    answer_loads(mut app)
+    let _ = app.on_msg(frame("event", said_by("b", 2, "Live from b")))
+    let _ = app.on_msg(frame("event", said_by("c", 2, "Nobody looks")))
+    let text = picture(mut app, 120, false)
+    assert text.contains("Hello from a") && text.contains("Hello from b") && text.contains("Live from b") && !text.contains("Nobody looks")
+    assert app.cursor == "a" && app.focus == 0
+}
+
+test "keys work on the agent in focus, and the arrows change it" {
+    let app = side_by_side(120)
+    answer_loads(mut app)
+    press(mut app, "sy")
+    assert app.calls == [Call.Stop { id: "a" }]
+    let _ = app.on_key(terminal.KEY_RIGHT, 0)
+    assert app.cursor == "b" && app.reader.story.id == "b"
+    press(mut app, "rYes")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.calls.contains(Call.Prompt { id: "b", text: "Yes" })
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    let _ = app.on_key(terminal.KEY_RIGHT, 0)
+    assert app.cursor == "a" && in_columns(app) == ["a", "b"]
+}
+
+test "going to an agent uses its column when it has one, else the one in focus" {
+    let app = side_by_side(120)
+    app.go("b")
+    assert app.focus == 1 && in_columns(app) == ["a", "b"]
+    app.go("c")
+    assert app.focus == 1 && in_columns(app) == ["a", "c"]
+    let _ = app.on_msg(.Click { on: .Column { at: 0 } })
+    assert app.cursor == "a"
+}
+
+test "a small window falls back to the agent in focus, and a wider one brings the others back" {
+    let app = side_by_side(120)
+    let _ = app.on_key(terminal.KEY_RIGHT, 0)
+    let text = picture(mut app, 80, false)
+    assert app.reader.story.id == "b" && text.contains("Agent b") && !text.contains("Agent a")
+    let _ = picture(mut app, 120, false)
+    assert app.columns.len() == 2 && app.cursor == "b"
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert !app.split && app.columns.is_empty() && picture(mut app, 120, false).contains("doing")
+}
+
+test "a column whose agent was deleted goes to another one, and the last agent ends it" {
+    let app = side_by_side(120)
+    let _ = app.on_msg(frame("gone", "a"))
+    assert app.columns.len() == 2 && !in_columns(app).contains("a") && in_columns(app).contains(app.cursor) && app.reader.is_open()
+    for id in ["b", "c", "d"] { let _ = app.on_msg(frame("gone", id)) }
+    assert !app.split && !app.reader.is_open() && app.pane is .List
+    let _ = picture(mut app, 120, false)
+}
+
+test "side by side needs room and a second agent" {
+    let app = ready(80)
+    press(mut app, "v")
+    assert !app.split && app.note.contains("120")
+}

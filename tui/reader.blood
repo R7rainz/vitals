@@ -68,6 +68,18 @@ pub fn Reader.call(r: Reader) -> Call {
     .Load { id: r.story.id.clone(), after: r.story.last }
 }
 
+/// Asks for the events it needs next. At most one such call is on its way.
+pub fn Reader.ask(mut r: Reader, mut calls: Vec<Call>) {
+    if r.waiting is .Some(_) {
+        r.behind = true
+        return
+    }
+    let call = r.call()
+    r.waiting = .Some(call.clone())
+    r.behind = false
+    calls.push(call)
+}
+
 /// Brings the heights up to date. Must run before anything is drawn or moved.
 pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
     if width != r.width {

@@ -332,6 +332,38 @@ class Tui(unittest.TestCase):
                     found = re.findall(rf"\x1b\[\?(?:\d+;)*{mode}(?:;\d+)*([hl])", app.out)
                     self.assertEqual(found[-1:], [off], f"mode {mode}")
 
+    def test_side_by_side(self):
+        app = self.open(width=120)
+        self.see(app, "No agents yet")
+        slow = "slow " * 30
+        ids = {n: self.new(n, f"step {n.lower()} {slow}") for n in ("Painter", "Baker")}
+        self.see(app, "2 working")
+        app.keys("v")
+        shown = self.see(app, "one agent")
+        for word in ("step painter", "step baker"):
+            self.assertIn(squeeze(word), shown)
+        self.call("POST", f"/api/agents/{ids['Painter']}/need", {"text": "Which mauve?"})
+        self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
+        shown = self.see(app, "Which bread?")
+        self.assertIn(squeeze("Which mauve?"), shown)
+        app.keys("[" if "▌?AsksyouBaker" in shown else "]")  # whichever was in focus, now the other one
+        first = "Baker" if "▌?AsksyouBaker" in shown else "Painter"
+        other = "Painter" if first == "Baker" else "Baker"
+        self.see(app, f"▌? Asks you {other}")
+        app.keys("\x1b[D")
+        self.see(app, f"▌? Asks you {first}")
+        app.keys("s", "y")
+        end = time.time() + 5
+        while self.agent(ids[first])["state"] == "working" and time.time() < end:
+            app.read(0.05)
+        self.assertEqual(self.agent(ids[first])["state"], "stopped")
+        self.assertNotEqual(self.agent(ids[other])["state"], "stopped")
+        app.size = (24, 80)
+        shown = self.see(app, first)
+        self.assertNotIn(other.lower(), shown)
+        app.size = (24, 120)
+        self.see(app, f"step {other.lower()}")
+
     def test_agent_text_cannot_steer_the_terminal(self):
         app = self.open()
         self.see(app, "No agents yet")
