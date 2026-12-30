@@ -51,11 +51,11 @@ fn Known.add(mut k: Known, e: vitals.core.Event) {
 /// Whether it counts as a message: what the person wrote and what the agent answered, and no step.
 pub fn is_message(e: vitals.core.Event) -> bool { e.kind == "say" || e.kind == "user" && !vitals.core.is_go_on(e) }
 
-fn Known.text(k: Known, from: str, summary: str, path: str) -> str {
+fn Known.text(k: Known, from: str, summary: str) -> str {
     let part = if k.newest == k.all { "What follows is all that was said in it" } else { "What follows are the newest ${k.newest} of its ${k.all} messages" }
     let out = """
 This chat began in $from, another program for agents like you, and goes on here. You are the agent in it. $part, with your steps in between.
-All of it is in the file $path: one event as JSON in each line, the oldest first. Its "kind" is "user" for what the person wrote, "say" for what you answered, "tool" for a step and "result" for what that brought. When you need something that is not below, search in that file, and do not guess. Do not read it as a whole.
+All of it is kept. When you need something that is not below, search for it with the tool look_back, and do not guess.
 Files may have changed since then, so look at one again before you change it.
 """.trim().clone()
     if !summary.is_empty() { out.push("\n\n## What $from wrote down about the older part\n${vitals.engines.clip(summary, LONGEST * 2)}") }
@@ -121,7 +121,7 @@ pub fn copy_chat(home: str, made: vitals.core.Agent, f: Found, more: str) -> vit
     let note = vitals.core.Event { kind: "note", why: vitals.core.ELSEWHERE, ts: vitals.core.now_ms(), text }
     c.put(fd, [note])?
     std.sys.Fs.sync(fd, .Stable)?
-    std.sys.Fs.write_durable(vitals.core.before_file(half, c.a.id), c.known.text(from, told.summary, "${vitals.core.agent_dir(home, c.a.id)}/events.jsonl"), .Ordered)?
+    std.sys.Fs.write_durable(vitals.core.before_file(half, c.a.id), c.known.text(from, told.summary), .Ordered)?
     vitals.core.save_agent(half, c.a)?
     std.sys.Fs.make_dir_all("$home/agents")?
     std.sys.Fs.rename(folder, vitals.core.agent_dir(home, c.a.id))?

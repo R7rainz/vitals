@@ -1,0 +1,58 @@
+/// Lets an agent look into the part of its chat that it was not told word for word: what happened in another program, before the chat came
+/// here. Only such a chat gets the tool. It reads this one history, and nothing else.
+namespace vitals.tools
+
+/// Bytes of all places a search gives, of one thing in an answer, and of the place that was asked for by its number.
+const MOST: u64 = 24_000
+const SHORT: u64 = 1_200
+const LONG: u64 = 18_000
+/// Steps before and after such a place.
+const AROUND: u64 = 8
+
+@derive(std.Json)
+struct LookBack { words: str = "", around: u64 = 0 }
+
+pub fn began_elsewhere(home: str, agent: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(vitals.core.before_file(home, agent)) ?? false }
+
+pub fn look_back_tools() -> Vec<Tool> {
+    [Tool {
+        name: "look_back"
+        about: "Search all that was said and done in this chat, also long ago. Gives the newest places that hold all of the words, each with its number. With `around` and such a number you read what stands before and after it."
+        schema: r#"{"type":"object","properties":{"words":{"type":"string"},"around":{"type":"integer"}}}"#
+    }]
+}
+
+pub fn run_look_back(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { std.sys.Fs } {
+    if name != "look_back" { return .None }
+    let ask = std.json.decode<LookBack>(input) ?? LookBack {}
+    let words = [w.clone() for w in std.text.split_whitespace(std.text.lower(ask.words))]
+    if words.is_empty() && ask.around == 0 { return .Some(ToolOutput.bad("look_back needs words to search for, or in `around` the number of a place it gave you")) }
+    let found: Vec<str> = []
+    let size: u64 = 0
+    let read = try vitals.core.walk_back(caller.home, caller.agent, { e =>
+        if ask.around > 0 && e.seq + AROUND < ask.around { return false }
+        let text = as_told(e)
+        let fits = if ask.around > 0 { e.seq <= ask.around + AROUND } else { let low = std.text.lower(text); words.all({ w => low.contains(w) }) }
+        if text.is_empty() || !fits { return true }
+        let part = "${e.seq}. ${vitals.engines.clip(text, if e.seq == ask.around { LONG } else { SHORT })}"
+        if ask.around == 0 { size += part.len() }
+        found.push(part)
+        size < MOST
+    })
+    if read is .Err(_) { return .Some(ToolOutput.bad("The history of this chat cannot be read right now")) }
+    if found.is_empty() { return .Some(ToolOutput.good("Nothing in this chat has all of that")) }
+    found.reverse()
+    .Some(ToolOutput.good("${if size >= MOST { "There is more than fits here. These are the newest.\n\n" } else { "" }}${std.text.join(found, "\n\n")}"))
+}
+
+/// Empty for what tells nothing about the work, such as an earlier search in here.
+priv fn as_told(e: vitals.core.Event) -> str {
+    if e.tool.ends_with("look_back") { return "" }
+    match e.kind {
+        "user" => "The person: ${e.text}"
+        "say" => "You: ${e.text}"
+        "tool" => "Your step: ${e.text} ${e.why}"
+        "result" => "It ${if e.ok { "brought" } else { "failed" }}: ${e.detail}"
+        _ => ""
+    }
+}
