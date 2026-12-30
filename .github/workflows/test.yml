@@ -10,20 +10,21 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+# A job waits for all of a matrix, and Macs are often busy. So Linux and Mac are apart, and Linux tells what it found minutes
+# earlier. `main` asks for each job by its name, such as `tui (linux-x64)`, so the names must stay.
 jobs:
-  build:
+  build-linux:
     name: build (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
         # A program needs the C library it was built with, or a newer one, so the oldest Linux with the Clang 16 that Blood needs.
-        include: &computers
-          - { target: macos-arm64, runner: macos-15 }
+        include: &linux
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
           - { target: linux-x64, runner: ubuntu-24.04 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
-    steps:
+    steps: &build
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -41,20 +42,29 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - run: blood test
-  test:
+  build-mac:
+    name: build (${{ matrix.target }})
+    strategy:
+      matrix:
+        include: &mac
+          - { target: macos-arm64, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps: *build
+  test-linux:
     name: ${{ matrix.suite }} (${{ matrix.target }})
-    needs: build
+    needs: build-linux
     # Also when `blood test` failed, because these still tell something. Without a program the download ends them at once.
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        target: [macos-arm64, linux-arm64, linux-x64]
-        suite: [daemon, api, tui, install]
-        include: *computers
+        target: [linux-arm64, linux-x64]
+        suite: &suites [daemon, api, tui, install]
+        include: *linux
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
-    steps:
+    steps: &test
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -64,3 +74,16 @@ jobs:
       - name: Install it the way a person does
         run: VITALS_RELEASE_URL="file://$PWD" VITALS_BIN_DIR="$PWD" sh install.sh
       - run: python3 tests/${{ matrix.suite }}_test.py
+  test-mac:
+    name: ${{ matrix.suite }} (${{ matrix.target }})
+    needs: build-mac
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macos-arm64]
+        suite: *suites
+        include: *mac
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps: *test
