@@ -68,9 +68,16 @@ pub fn project_at(dir: str) -> (str, str) needs { std.sys.Fs } {
     let real = std.sys.Fs.resolve(dir) ?? return (dir.clone(), dir.clone())
     let at = real.clone()
     loop {
-        if std.sys.Fs.exists("$at/.git") ?? false { return (at.clone(), original_of(at)) }
+        if has_git(at) { return (at.clone(), original_of(at)) }
         at = std.path.parent(at) ?? return (real.clone(), real)
     }
+}
+
+/// Whether a project begins at `dir`. Git walks past a `.git` folder without a `HEAD`, such as an empty one. In doubt yes, because then
+/// `dir` does not count as a part of the project around it.
+pub fn has_git(dir: str) -> bool needs { std.sys.Fs } {
+    // Not through a link, which may lead nowhere and still be good for Git. A `.git` file has nothing in it, which is another failure.
+    match try std.sys.Fs.lstat("$dir/.git/HEAD") { .Ok(_) => true, .Err(e) => !(e.kind is .NotFound) }
 }
 
 /// A copy made by `git worktree` names its original in a file. That counts only when the original knows the copy too: a stranger's

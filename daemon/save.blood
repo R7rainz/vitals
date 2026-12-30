@@ -326,7 +326,7 @@ pub fn project_root(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails
 priv fn root_by(program: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let root = git_from(program, dir, ["rev-parse", "--show-toplevel"]) catch { CopyError { .. } => fail CopyError { message: "$dir is not in a Git project" } }
     let at = std.sys.Fs.resolve(dir) ?? fail CopyError { message: "$dir is gone" }
-    while !(std.sys.Fs.exists("$at/.git") ?? false) { at = std.path.parent(at) ?? fail CopyError { message: "$dir is not in a Git project" } }
+    while !vitals.core.has_git(at) { at = std.path.parent(at) ?? fail CopyError { message: "$dir is not in a Git project" } }
     // Not by name: a Mac takes `Work` and `work` for the same folder.
     let same = if (try std.sys.Fs.stat(at)) is .Ok(a) && (try std.sys.Fs.stat(root)) is .Ok(b) { a.file_id() == b.file_id() } else { false }
     if !same { fail CopyError { message: "The Git settings of this project name another folder as its top: $root" } }
