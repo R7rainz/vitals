@@ -335,7 +335,7 @@ class Api(unittest.TestCase):
         began = f"{self.dir}/began"
         heavy = f"echo $$ $(ps -o nice= -p $$) >> {began}; while [ ! -e {self.dir}/go ]; do sleep 0.1; done; echo ran"
         order = ("run_command", {"command": heavy, "description": "Heavy"})
-        Model.script = {"first": [anthropic(order), anthropic(order), anthropic("Ready")]}
+        Model.script = {"first": [anthropic(order), anthropic(order), anthropic("Ready"), anthropic("Ready")]}
         lines = lambda: open(began).read().splitlines() if os.path.exists(began) else []
         one = self.start()
         self.until(lambda: len(lines()) == 1)
@@ -344,10 +344,12 @@ class Api(unittest.TestCase):
         agent = lambda id: next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)
         self.until(lambda: agent(two)["held"])
         self.assertEqual((agent(two)["state"], agent(two)["doing"], agent(one)["held"], len(lines())), ("working", agent(one)["doing"], False, 1))
-        # A third turn does not even begin, and Stop does not wait for its place.
+        # A third turn begins when the person asks for it. One from an agent does not, and Stop does not wait for its place.
         three = self.start()
+        self.wait(three, "idle", seconds=5)
+        self.call("POST", f"/api/agents/{three}/prompt", {"text": "Go on", "from": two})
         self.until(lambda: agent(three)["held"])
-        self.assertEqual((agent(three)["state"], len(Model.seen)), ("queued", 2))
+        self.assertEqual((agent(three)["state"], len(Model.seen)), ("queued", 3))
         self.call("POST", f"/api/agents/{three}/stop")
         self.wait(three, "stopped", seconds=3)
         # All of it runs behind what the person does.

@@ -283,7 +283,8 @@ So that many agents do not choke it. `vitals.calm = false` switches all of this 
   command for every 2 cores may have begun in the last 10 seconds, and always two. Older ones do not count, so a command that runs for
   hours holds up nobody.
 - **Quick commands never wait**, such as `ls`, `grep` or `git status`. `QUICK` in `daemon/calm.blood` lists them.
-- **Turns** then wait as well, but 2 always go on. What the person sent goes before what agents sent.
+- **Turns** then wait as well, but 2 always go on. What the person sent starts at once, and only its commands take turns. When memory is
+  short it waits too, before what agents sent.
 - Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
   ended it. A command that Claude Code puts in the background gives its place back at once.
 

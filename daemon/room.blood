@@ -4,7 +4,7 @@ namespace vitals.daemon
 
 /// Nobody waits longer, whatever the computer does. Below the 5 minutes after which some programs give up on a silent answer.
 const LONGEST_WAIT_MS: u64 = 240_000
-/// How many turns go on while the computer is busy.
+/// How many turns go on while the computer is busy. More when the person asked for them.
 const TURNS_ON: u64 = 2
 /// While it is busy, one command for each of this many cores, and always one.
 const CORES_PER_COMMAND: u64 = 4
@@ -76,7 +76,7 @@ pub shareable service Room {
 }
 
 /// `looked` is when the last look began, `known` when one last ended.
-priv struct RoomState { turns: Line, commands: Line, off: bool, busy: bool, load: f64, cores: u64, looked: u64, known: u64, news: u64 }
+priv struct RoomState { turns: Line, commands: Line, off: bool, busy: bool, short: bool, load: f64, cores: u64, looked: u64, known: u64, news: u64 }
 
 priv fn RoomState.is_known(s: RoomState, now: u64) -> bool { s.known + 3 * LOOK_MS > now }
 
@@ -92,7 +92,10 @@ pub layer Room.Live(server: http.ServerHandle): Room {
 
     fn turn_may_start(agent: str, first: bool, now: u64) -> bool {
         std.sync.Shared.with_mutex(state, { mut s =>
-            let limit = if s.busy || !s.is_known(now) { Limit { most: TURNS_ON } } else { NO_LIMIT }
+            // What the person waits for starts at once, and its commands take turns like all others. Only when memory is short it
+            // waits too, because one more engine would then slow down everything.
+            let free = if first { !s.short } else { !s.busy && s.is_known(now) }
+            let limit = if free { NO_LIMIT } else { Limit { most: TURNS_ON } }
             s.turns.ask(Place { agent: agent.clone(), first }, limit, now)
         })
     }
@@ -128,6 +131,7 @@ pub layer Room.Live(server: http.ServerHandle): Room {
             r.off = s is .None
             let was = r.busy
             r.busy = false
+            r.short = s is .Some(x) && is_short(r.short, x)
             if s is .Some(x) {
                 // Only two looks in a row tell what happened between them.
                 r.busy = is_busy(was, x, if r.known + 2 * LOOK_MS > now { load_now(r.load, x.load) } else { x.load })
@@ -142,5 +146,5 @@ pub layer Room.Live(server: http.ServerHandle): Room {
 }
 
 priv fn empty_room() -> std.sync.Shared<std.sync.Mutex<RoomState>> {
-    std.sync.Shared.new_mutex(RoomState { turns: Line {}, commands: Line {}, off: false, busy: false, load: 0.0, cores: 0, looked: 0, known: 0, news: 0 })
+    std.sync.Shared.new_mutex(RoomState { turns: Line {}, commands: Line {}, off: false, busy: false, short: false, load: 0.0, cores: 0, looked: 0, known: 0, news: 0 })
 }
