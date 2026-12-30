@@ -5,6 +5,8 @@ namespace vitals.tui
 /// The largest file, and the most pixels on a side that are handed to the terminal as they are.
 const MOST_BYTES: u64 = 20_000_000
 const MOST_PIXELS: u64 = 2000
+/// The most pixels of a file that is opened at all. A small file can hold so many that a copy of it takes gigabytes of memory.
+const MOST_IN_ALL: u64 = 50_000_000
 /// The longer side of a smaller copy.
 const COPY_PIXELS: u64 = 1600
 /// Copies that are kept. The oldest go first.
@@ -38,7 +40,11 @@ fn look_at(home: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std
     try {
         let own = size_in(path)?
         if own is .Some((w, h)) && w <= MOST_PIXELS && h <= MOST_PIXELS { return shot(path, (w, h), info.len) }
+        if own is .Some(size) && too_many(size) { fail no("has more than 50 million pixels") }
         if !std.sys.Fs.exists(SIPS)? { fail no("cannot be shown on this computer") }
+        // Other kinds than PNG tell their size without being opened, too.
+        let told = own ?? told_size(sips(["-g", "pixelWidth", "-g", "pixelHeight", path.clone()])?) ?? fail no("is no picture")
+        if too_many(told) { fail no("has more than 50 million pixels") }
         let png = copy_of(home, path, "${info.modified.ns}-${info.len}")?
         let size = size_in(png)? ?? fail no("is no picture")
         // As large as the file itself, so a smaller copy is not drawn smaller.
@@ -47,6 +53,18 @@ fn look_at(home: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std
         std.sys.IoError { .. } | std.sys.Nonzero { .. } => fail no("cannot be read")
         _ => ?
     }
+}
+
+priv fn too_many(size: (u64, u64)) -> bool { size.0 > MOST_IN_ALL || size.1 > MOST_IN_ALL || size.0 * size.1 > MOST_IN_ALL }
+
+/// Width and height from the last two lines `sips` prints. The path stands above them, and a name can have lines of its own.
+fn told_size(text: str) -> Option<(u64, u64)> {
+    let lines = text.trim().lines()
+    if lines.len() < 3 { return .None }
+    let (w, h) = (lines[lines.len() - 2].trim(), lines[lines.len() - 1].trim())
+    if !w.starts_with("pixelWidth: ") || !h.starts_with("pixelHeight: ") { return .None }
+    let (wide, high) = (std.num.parse_u64(w["pixelWidth: ".len()..].clone()) ?? 0, std.num.parse_u64(h["pixelHeight: ".len()..].clone()) ?? 0)
+    if wide == 0 || high == 0 { .None } else { .Some((wide, high)) }
 }
 
 priv fn shot(png: str, size: (u64, u64), bytes: u64) -> str { std.json.encode(Shot { png: png.clone(), wide: size.0, high: size.1, bytes }) }
@@ -66,18 +84,18 @@ priv fn copy_of(home: str, path: str, version: str) -> str needs { std.sys.Fs, s
     for n in names { if n.ends_with("-$mark.png") { return "$folder/$n" } }
     for i in 0..std.u64.saturating_sub(names.len() + 1, COPIES) { let _ = try std.sys.Fs.remove("$folder/${names[i]}") }
     let to = "$folder/${vitals.core.now_ms()}-$mark.png"
-    sips(["-s", "format", "png", path.clone(), "--out", to.clone()])?
+    let _ = sips(["-s", "format", "png", path.clone(), "--out", to.clone()])?
     let (w, h) = size_in(to)? ?? fail no("is no picture")
     // Never made larger, which it would do as well.
-    if w > MOST_PIXELS || h > MOST_PIXELS { sips(["-Z", "$COPY_PIXELS", to.clone()])? }
+    if w > MOST_PIXELS || h > MOST_PIXELS { let _ = sips(["-Z", "$COPY_PIXELS", to.clone()])? }
     to
 }
 
-priv fn sips(args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn sips(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let cmd = std.sys.command(SIPS)
     cmd.args = args.clone()
     cmd.timeout_ns = 10_000_000_000
-    let _ = std.sys.Process.run(cmd)?
+    std.sys.Process.run(cmd)?.stdout
 }
 
 fn make_folder(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
