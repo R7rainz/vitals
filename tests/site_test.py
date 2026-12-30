@@ -1,6 +1,6 @@
 """Checks the documentation page: it can be made from the guide as it is, and a guide with a fault makes none.
 Usage: python3 tests/site_test.py"""
-import os, sys, unittest
+import os, re, sys, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, f"{ROOT}/docs/site")
@@ -37,6 +37,11 @@ class Site(unittest.TestCase):
         self.assertIn("setting hunts that is gone", gone)
         self.assertIn("setting slots is 8", self.wrong("After `vitals restart` | 8 |", "After `vitals restart` | 9 |"))
         self.assertIn("key u for undo", self.wrong("| `u` |", "| `U` |"))
+
+    def test_lines_to_paste_have_no_comment(self):
+        for name in ("README.md", "CONTRIBUTING.md", "docs/GUIDE.md"):  # the terminal of a Mac takes the words after # for arguments
+            for block in re.findall(r"^ *```sh\n(.*?)^ *```", build.read(name), re.M | re.S):
+                self.assertNotRegex(block, r"(?m)(^|\s)#", name)
 
     def test_text_is_never_markup(self):
         page, _ = build.build(GUIDE.replace("Talk to coding agents", "Talk <b>to</b> `<i>` agents"))
