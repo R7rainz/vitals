@@ -149,6 +149,9 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
         let _ = saves_sh("$home/undone", """
             chmod 777 .; outside=../../outside; mkdir -p $$outside/dir; echo mine > $$outside/dir/f
             mkdir a1-000000000001 a1-000000000002-7 a1-000000000003 a1-000000000004-x a1-important a1-importantone 'a1-000000000005 kept' ./-000000000006 my-000000000007-1-2 .a1-000000000008
+            mkdir 'a1-00000000000e
+            ... 28 more bytes' 'my notes
+            ... 28 more bytes'
             echo old > a1-000000000001/f; chmod 400 a1-000000000001/f; ln -s ../$$outside/dir a1-000000000001/away; ln $$outside/dir/f a1-000000000001/hard
             ln -s $$outside/dir a1-000000000009; echo file > a1-00000000000a; ln -s /nowhere a1-00000000000b
             """)?
@@ -157,7 +160,7 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
         let _ = saves_sh("$home/undone", "mv a1-${before[0..12]} new")?
         assert saves_sh("$home/undone", "LC_ALL=C ls -A")?.lines() == [
             "-000000000006", ".a1-000000000008", "a1-000000000004-x", "a1-000000000005 kept", "a1-000000000009", "a1-00000000000a"
-            "a1-00000000000b", "a1-00000000000c", "a1-00000000000d", "a1-important", "a1-importantone", "my-000000000007-1-2", "new"
+            "a1-00000000000b", "a1-00000000000c", "a1-00000000000d", "a1-important", "a1-importantone", "my notes", "... 28 more bytes", "my-000000000007-1-2", "new"
         ]
         assert saves_sh("${tmp.path()}/outside/dir", "ls; cat f; stat -f %Lp ../../home/undone")? == "f\nmine\n700"
 

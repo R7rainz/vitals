@@ -233,10 +233,12 @@ priv fn drop_old_copies(undone: str, newest: str) needs { std.sys.Fs } {
     }
 }
 
-/// Whether `Saves.keep` gives such names: an agent, 12 digits of a save point, and a number when that was taken.
+/// Whether `Saves.keep` gives such names: an agent, 12 digits of a save point, and a number when that was taken. The
+/// first ones also had a line break and `... 28 more bytes` at the end.
 priv fn is_undo_copy(name: str) -> bool {
-    let parts = name.split("-")
-    if parts.len() < 2 || parts.len() > 3 || parts[0].is_empty() || !vitals.core.is_safe_id(name) { return false }
+    let ours = if name.ends_with(" more bytes") { name.split("\n... ")[0].clone() } else { name.clone() }
+    let parts = ours.split("-")
+    if parts.len() < 2 || parts.len() > 3 || parts[0].is_empty() || !vitals.core.is_safe_id(ours) { return false }
     let save: Option<u64> = try std.num.parse_u64_radix(parts[1], 16)
     let count: Option<u64> = if parts.len() == 3 { try std.num.parse_u64(parts[2]) } else { .Some(1) }
     parts[1].len() == 12 && save is .Some(_) && count is .Some(_)
