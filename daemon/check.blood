@@ -20,12 +20,7 @@ pub fn check_of(home: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process 
 
 pub fn view_check(home: str, dir: str) -> CheckView needs { std.sys.Fs, std.sys.Process } {
     let root = project_root(dir) ?? ""
-    CheckView { command: check_of(home, dir), suggestion: suggest_check(root), project: main_folder(project_of(dir) ?? "", root) }
-}
-
-/// The original of all copies holds the shared `.git`. Without one, as in a submodule, `root` is as good as it gets.
-priv fn main_folder(shared: str, root: str) -> str {
-    if shared.ends_with("/.git") { shared[0..shared.len() - 5].clone() } else { root.clone() }
+    CheckView { command: check_of(home, dir), suggestion: suggest_check(root), project: if root.is_empty() { "" } else { vitals.core.project_at(dir).1 } }
 }
 
 /// An empty command removes the check.
@@ -36,9 +31,10 @@ pub fn set_check(home: str, dir: str, command: str) needs { std.sys.Fs, std.sys.
     std.sys.Fs.write_atomic("$home/checks.json", std.json.encode(all))?
 }
 
-/// The same for a project and every worktree of it.
-pub fn project_of(dir: str) -> str needs { std.sys.Process } fails { CopyError } {
-    git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+/// The same for a project and every worktree of it that the project knows. Git only says whether there is one.
+pub fn project_of(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let _ = git(dir, ["rev-parse", "--git-dir"])?
+    "${vitals.core.project_at(dir).1}/.git"
 }
 
 priv fn load_checks(home: str) -> Map<str, str> needs { std.sys.Fs } fails { CopyError } {

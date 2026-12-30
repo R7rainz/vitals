@@ -77,6 +77,15 @@ class Install(unittest.TestCase):
         self.assertIn("could not be downloaded. Nothing was installed.", r.stderr)
         self.assertEqual(self.installed(), set())
 
+    def test_only_https_is_used_without_a_mirror(self):
+        os.mkdir(f"{self.dir}/fake")
+        write(f"{self.dir}/fake/curl", f'#!/bin/sh\necho "$*" >>{self.dir}/asked\nexit 1\n')
+        env = {"HOME": self.home, "PATH": f"{self.dir}/fake:/usr/bin:/bin"}
+        r = subprocess.run(["sh", f"{ROOT}/install.sh"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, self.installed()), (1, set()))
+        with open(f"{self.dir}/asked") as f:
+            self.assertRegex(f.read(), r"^-fsSL --proto =https https://github.com/")
+
     def test_another_programs_bgrep_is_left_alone(self):
         os.makedirs(f"{self.home}/.local/bin")
         write(f"{self.home}/.local/bin/bgrep", "#!/bin/sh\necho someone else\n")

@@ -15,27 +15,73 @@ pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.
     let inside = git(a.dir, ["rev-parse", "--show-prefix"]) catch {
         CopyError { .. } => fail CopyError { message: "${a.dir} is not in a Git repository, so it cannot get its own copy" }
     }
+    let no = filters_wait(home, a.dir)?
+    if !no.is_empty() { fail CopyError { message: no } }
     let root = "$home/worktrees"
     std.sys.Fs.make_dir_all(root) catch { e => fail CopyError { message: "The folder for copies cannot be made: $e" } }
     let branch = "vitals/${a.id}"
     let path = "$root/${a.id}"
-    let made = try git(a.dir, ["worktree", "add", "-b", branch.clone(), path.clone()])
-    if made is .Err(e) { take_over(a, path, branch) catch { CopyError { .. } => fail CopyError { message: e.message.clone() } } }
+    let made = try add_copy(home, a.dir, ["-b", branch.clone(), path.clone()])
+    if made is .Err(e) { take_over(home, a, path, branch) catch { CopyError { .. } => fail CopyError { message: e.message.clone() } } }
     (if inside.is_empty() { path } else { "$path/$inside" }, branch)
+}
+
+/// The only `git worktree add`. Git fills a copy there and may start what the project names for that, so no way to a copy can forget to
+/// ask first.
+priv fn add_copy(home: str, dir: str, how: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let no = filters_wait(home, dir)?
+    if !no.is_empty() { fail CopyError { message: no } }
+    let args: Vec<str> = ["worktree", "add"]
+    args.append_cloned(how)
+    let _ = git(dir, args)?
+}
+
+/// Why there is no copy before the person trusts the project. Empty when nothing stands in the way.
+priv fn filters_wait(home: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let named = own_filters(dir)?
+    if named.is_empty() || vitals.core.trust_of(home, dir).on { return "" }
+    "The Git settings inside this project can start programs for the files of a copy (${std.text.join([vitals.core.name_in_sight(f) for f in named.slice(0, std.num.min<u64>(named.len(), 3))], ", ")}), so there is no copy before you trust the project. `/trust` does that, then send your prompt again. A chat without its own copy works as it is"
+}
+
+/// Settings in the project, and not those of the person, that can start programs when Git fills a copy or compares its files.
+priv fn own_filters(dir: str) -> Vec<str> needs { std.sys.Process } fails { CopyError } {
+    filters_in(git(dir, ["config", "--list", "--show-scope", "--name-only"])?)
+}
+
+/// Filters, first of all. Settings that count only under a condition are named too: they can hold filters that show up only in the copy.
+/// So can those that `config.worktree` includes, because Git copies that file, and a relative path in it then leads elsewhere.
+priv fn filters_in(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let has_lfs = list.lines().any({ l => !is_own(l) && l.contains("\tfilter.lfs.") })
+    for line in list.lines() {
+        if !is_own(line) { continue }
+        let key = line[(line.find("\t") ?? 0) + 1..]
+        if key.starts_with("filter.") || key.starts_with("includeif.") || line.starts_with("worktree\tinclude.") || (has_lfs && starts_from_lfs(key)) { out.push(key.clone()) }
+    }
+    out
+}
+
+/// The scope comes first. The others are those of the person and the computer.
+priv fn is_own(line: str) -> bool { line.starts_with("local\t") || line.starts_with("worktree\t") }
+
+/// Git LFS is a filter of the person, but it starts what these settings name: for the files themselves, or to log in for a download.
+/// `lfs.standalonetransferagent` only chooses among them. Its releases look for `customtransfer` anywhere in a name.
+priv fn starts_from_lfs(key: str) -> bool {
+    let k = key.lower()
+    k.starts_with("lfs.extension.") || k.contains("customtransfer") || k == "core.sshcommand" || k == "core.askpass" || (k.starts_with("credential.") && k.ends_with(".helper"))
 }
 
 /// Vitals can die after Git made the copy and before that was written down. Then the copy is there, but its agent does not
 /// know. Uses it as it is, because with a full disk the agent may have worked in it. Only what Git itself did not
 /// finish is made again.
-priv fn take_over(a: vitals.core.Agent, path: str, branch: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+priv fn take_over(home: str, a: vitals.core.Agent, path: str, branch: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let _ = git(a.dir, ["show-ref", "--verify", "refs/heads/$branch"])?
     let common = git(a.dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     // Git's own mark while it is still filling the folder.
     let unfinished = (std.sys.Fs.read_text("$common/worktrees/${a.id}/locked") ?? "").trim() == "initializing"
     if unfinished || !(std.sys.Fs.exists(path) ?? true) {
         std.sys.Fs.remove_tree(path) ?? ()
-        let _ = git(a.dir, ["worktree", "add", "--force", "--force", path.clone(), branch.clone()])?
-        return
+        return add_copy(home, a.dir, ["--force", "--force", path.clone(), branch.clone()])?
     }
     let its_common = git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     if its_common != common || git(path, ["symbolic-ref", "-q", "HEAD"])? != "refs/heads/$branch" {
@@ -48,6 +94,8 @@ priv fn take_over(a: vitals.core.Agent, path: str, branch: str) needs { std.sys.
 pub fn drop_copy(home: str, a: vitals.core.Agent, in_use: bool) -> str needs { std.sys.Fs, std.sys.Process } {
     let path = "$home/worktrees/${a.id}"
     if !(std.sys.Fs.exists(path) ?? true) { return "" }
+    // The trust can be gone by now, or the filters are new. Without them nobody can compare the files.
+    if !(own_filters(path) ?? return path).is_empty() && !vitals.core.trust_of(home, path).on { return path }
     // Said in full, because the person's Git settings can leave some of it out.
     let left = git(path, ["status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=none"]) ?? "unknown"
     // Any other letter is a file whose edits Git was told not to report.
@@ -65,7 +113,9 @@ fn copy_again(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sy
     let path = "$home/worktrees/${a.id}"
     if a.branch.is_empty() || (std.sys.Fs.exists(path) ?? true) { return "" }
     let why = if a.project.is_empty() { "Vitals did not keep where its project is" } else {
-        match (try git(a.project, ["worktree", "add", path.clone(), a.branch.clone()])) {
+        let no = filters_wait(home, a.project) ?? ""
+        if !no.is_empty() { return "You can read it, but it has no copy of its own now. $no." }
+        match (try add_copy(home, a.project, [path.clone(), a.branch.clone()])) {
             .Ok(_) => return ""
             .Err(e) => e.message.clone()
         }
@@ -75,11 +125,21 @@ fn copy_again(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sy
 
 priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { git_from("git", dir, args)? }
 
-priv fn git_from(program: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } {
-    let cmd = std.sys.command(program)
-    cmd.args = ["-C", dir.clone()]
-    for a in args { cmd.args.push(a.clone()) }
-    run_git(cmd)?
+priv fn git_from(program: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { run_git(in_project(program, dir, args))? }
+
+/// Git in a project. Its own settings there name programs that Git starts by itself, and the `.git` of a project can come from a stranger.
+priv fn in_project(program: str, dir: str, args: Vec<str>) -> std.sys.Command { quiet_git([], program, ["-C", dir.clone()], args) }
+
+/// The only place that starts Git. The watcher of files and the hooks stay off, nothing is fetched, and a folder that only looks like a
+/// repository is none. `env` are more variables for it, and `first` comes before `args`.
+/// File filters run only for an own copy, and those of the project only after `own_filters` was asked.
+priv fn quiet_git(env: Vec<str>, program: str, first: Vec<str>, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args = env.clone()
+    for a in ["GIT_ALLOW_PROTOCOL=none", program.clone(), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit"] { cmd.args.push(a.clone()) }
+    cmd.args.append_cloned(first)
+    cmd.args.append_cloned(args)
+    cmd
 }
 
 priv fn run_git(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { CopyError } {
