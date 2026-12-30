@@ -5,19 +5,21 @@ namespace vitals.engines
 const MAX_LINE: u64 = 16 * 1024 * 1024
 /// How much of what it wrote as errors is told when it gives no other reason.
 const MAX_SAID: u64 = 600
-/// The longest that its errors wait to be taken while no answer comes, and the longest wait for more of them at the end.
+/// The longest that its errors wait to be taken while no answer comes, the longest wait for more of them at the end, and how
+/// long they are taken after the end in all.
 const LOOK_NS: u64 = 1_000_000_000
 const LAST_LOOK_NS: u64 = 200_000_000
+const LAST_LOOKS_NS: u64 = 500_000_000
 
 /// One turn. Without the wanted model, which may be the choice of a kind of agent, the account's usual one does the work.
-pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let ending = run_once(turn, account)
     if turn.model.is_empty() || !(ending is .Failed(why) && why.starts_with(NO_MODEL)) { return ending }
     emit(vitals.core.Event.of("note", "${account.shown()} does not have ${turn.model}, so it uses its usual model"))
     run_once(Turn { model: "", ..turn.clone() }, account)
 }
 
-priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+priv fn run_once(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command(std.sys.Env.var("VITALS_CLAUDE") ?? "claude")
     cmd.args = claude_args(turn, account.id, mcp_config(turn))
     cmd.cwd = turn.dir.clone()
@@ -57,7 +59,7 @@ pub fn prompt_for(turn: Turn, account: str) -> str {
 
 /// Reads its answer to the end, and gives back the end of what it wrote as errors. Both at once, because it waits when nobody
 /// takes its errors.
-priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) -> std.bytes.Bytes needs { std.sys.Stdio } {
+priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) -> std.bytes.Bytes needs { std.sys.Stdio, std.sys.Clock } {
     let (pending, said, silent) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), false)
     loop {
         let got = try child.read_stdout_within(mut pending, LOOK_NS)
@@ -72,8 +74,9 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) -> std.byte
             .Err(e) => if !(e.kind is std.sys.IoKind.TimedOut) { break }
         }
     }
-    // What it started may keep this open, so not to the end.
-    while !silent && take_errors(mut child, mut said, LAST_LOOK_NS) {}
+    // What it started may keep this open and go on writing, so neither to the end nor for as long as something comes.
+    let end = std.sys.Clock.now() + LAST_LOOKS_NS
+    while !silent && std.sys.Clock.now() < end && take_errors(mut child, mut said, LAST_LOOK_NS) {}
     said
 }
 

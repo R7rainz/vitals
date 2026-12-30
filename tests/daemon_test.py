@@ -1389,6 +1389,31 @@ wait
         self.assertEqual(1, code)
         self.assertIn("the app needs a terminal", said)
 
+    def test_what_an_engine_leaves_running_does_not_hold_the_turn(self):
+        """Such as a server that writes to its log all the time: it still has the error output of the engine."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/bin/sh
+case "$(cat)" in *stay*) stay=yes;; esac
+(while :; do echo x >&2; sleep 0.05; done) > /dev/null &
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"It worked"}]}}'
+echo '{"type":"result","is_error":false,"result":"It worked"}'
+[ -z "$stay" ] || wait
+""")
+        os.chmod(fake, 0o755)
+        self.addCleanup(subprocess.run, ["pkill", "-9", "-f", fake])
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.again(fake)
+        self.wait(self.new("anything"), "idle", seconds=10)
+        id = self.new("stay")
+        self.until(lambda: "say" in self.kinds(id))
+        started = running(re.escape(fake), self.proc.pid)
+        self.assertEqual(2, len(started))
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped")
+        self.assertEqual([], alive(started))
+
     def test_an_engine_that_breaks_says_why(self):
         """More errors than a pipe holds must not stop it, and the end of them is what the person reads."""
         fake = f"{self.home}/fake-claude"
