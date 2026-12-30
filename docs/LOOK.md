@@ -6,7 +6,9 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 ## Rules
 
 1. **Speed first.** Everything is text cells, worked out from what is in memory. No timer of its own, no animation, no reading of a
-   history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in.
+   history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
+   item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
+   `Story.touch`.
 2. **The whole width.** Text starts at column 10 and ends 2 before the edge. Under 72 columns, and with chats side by side, the
    time column goes away.
 3. **Three places in a row.** Left: the time, or the sign of a state. Middle: words. Right edge: numbers.
@@ -46,6 +48,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
   long it took (`vitals.core.height_of`). A failed step is red. `Agent.beats` has the newest 60 of every agent.
 - **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
 - **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
+- **A question that waited for a yes** and got none ends with a row of its own in bright letters: "Nothing was changed".
 - **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
 - **Helpers** stand inside the chat of their lead, as a score. See below.
 
