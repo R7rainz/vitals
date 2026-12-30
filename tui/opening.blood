@@ -40,10 +40,16 @@ fn App.open_first(mut a: App) {
         }
         .Choose => {
             a.new_chat()
-            if a.agents.is_empty() { a.say("There are no chats yet. This is a new one", false) } else { a.open_picker(.Agents) }
+            if a.agents.is_empty() && a.closed.is_empty() { a.say("There are no chats yet. This is a new one", false) } else { a.open_picker(.Agents) }
         }
         .Named { word } => {
             let found = vitals.core.called(a.agents, word)
+            if found.is_empty() {
+                let closed = vitals.core.called(a.closed, word)
+                if closed.len() == 1 { a.open_again(a.closed[closed[0]].id.clone()) }
+                if !closed.is_empty() { found = vitals.core.called(a.agents, word) }
+                if closed.len() > 1 { found = closed }
+            }
             if found.len() == 1 { return a.enter(found[0]) }
             a.new_chat()
             if found.is_empty() { return a.say("There is no chat called \"${clean(word, false)}\". This is a new one", true) }

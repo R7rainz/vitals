@@ -32,6 +32,9 @@ pub enum Call {
     Deleted
     BringBack { id: str }
     Erase { id: str, name: str }
+    /// Closes a chat with its helpers, or with `only` just those that have finished. And opens it again.
+    Close { id: str, only: bool }
+    OpenAgain { id: str }
     GoOn { id: str }
     GoOnAll
     /// Takes back the change that event `seq` lists. `sure` only after the person read why the daemon asks again.
@@ -229,6 +232,8 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .Deleted => vitals.tools.get(at, "/api/deleted")?
         .BringBack { id } => vitals.tools.post(at, "/api/deleted/$id", "{}")?
         .Erase { id, .. } => vitals.tools.delete(at, "/api/deleted/$id")?
+        .Close { id, only } => vitals.tools.post(at, "/api/agents/$id/close${if only { "?only=helpers" } else { "" }}", "{}")?
+        .OpenAgain { id } => vitals.tools.post(at, "/api/agents/$id/open", "{}")?
         .GoOn { id } => vitals.tools.post(at, "/api/agents/$id/continue", "{}")?
         .GoOnAll => vitals.tools.post(at, "/api/continue", "{}")?
         .Undo { id, seq, sure } => vitals.tools.post(at, "/api/agents/$id/undo", if sure { "{\"seq\":$seq,\"sure\":true}" } else { "{\"seq\":$seq}" })?

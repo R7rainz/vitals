@@ -1,0 +1,74 @@
+/// Closing a chat: it leaves every list, and nothing of it is removed. It is open again when the person opens it, and as soon as
+/// anybody gives it work. Deleting is something else, see agents.blood.
+namespace vitals.daemon
+
+@derive(std.Json)
+struct Closed { closed: u64 }
+
+/// `by` is the lead that asks. Without it the person does: for the chat and all helpers under it, or with `only=helpers` for those
+/// that have finished.
+fn close_chat(req: http.Request, agent: vitals.core.Agent) -> http.Response
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+{
+    let query = std.bytes.to_str(req.query()) ?? ""
+    let by = std.url.query_param(query, "by") ?? ""
+    try {
+        settle(agent)
+        if !by.is_empty() {
+            let why = why_stays(vitals.core.Hub.find(agent.id) ?? agent, by)
+            if !why.is_empty() { fail No { status: 409, message: "$why, so it stays open" } }
+            close(agent.id, by)?
+            return http.Response.json(200, Closed { closed: 1 })
+        }
+        let only = (std.url.query_param(query, "only") ?? "") == "helpers"
+        let all = below(agent.id).filter { h => h.closed.is_empty() && (!only || h.is_finished()) }
+        if !only {
+            let busy = all.filter({ h => occupied(h) }).len()
+            if occupied(vitals.core.Hub.find(agent.id) ?? agent) { fail No { status: 409, message: "Stop ${agent.name} before closing it" } }
+            if busy > 0 { fail No { status: 409, message: "${if busy == 1 { "A helper" } else { "$busy helpers" }} of ${agent.name} still work. Stop them first, or close only those that have finished" } }
+        }
+        for h in all { close(h.id, "you")? }
+        if only {
+            if all.is_empty() { fail No { status: 409, message: "No helper of ${agent.name} has finished" } }
+            tell(agent.id, "note", closed_text(all.len()))
+        } else { close(agent.id, "you")? }
+        http.Response.json(200, Closed { closed: all.len() + if only { 0 } else { 1 } })
+    } catch { No { status, message } => problem(status, message) }
+}
+
+fn open_chat(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    if !agent.closed.is_empty() {
+        must_save(vitals.core.Event { kind: "opened", agent: agent.id.clone(), why: "you" }) catch { No { status, message } => return problem(status, message) }
+    }
+    current(agent.id)
+}
+
+priv fn close(id: str, by: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    must_save(vitals.core.Event { kind: "closed", agent: id.clone(), why: by.clone(), text: if by == "you" { "Closed" } else { "Closed by its lead" } })?
+}
+
+/// Why lead `by` may not close `h`, empty when it may. What the person may still want to see stays until they close it themselves.
+priv fn why_stays(h: vitals.core.Agent, by: str) -> str needs { Schedule, vitals.core.Hub, Queue, std.sys.Fs } {
+    let home = vitals.core.Hub.home()
+    if h.parent != by { return "${h.name} is not one of your helpers" }
+    if occupied(h) { return "${h.name} is working" }
+    if h.state == "needs_you" { return "${h.name} asks the person something" }
+    if h.cut_off { return "${h.name} was cut off and can go on" }
+    if h.state == "failed" { return "${h.name} failed, and the person should see that" }
+    if h.wakes > 0 { return "${h.name} has a reminder" }
+    if Schedule.all().any({ x => x.agent == h.id }) { return "Something runs by itself in ${h.name}" }
+    let theirs = vitals.core.kept_events(home, h.id, std.u64.MAX, { e => if (e.kind == "user" || e.kind == "message") && e.why == "you" { .Some(vitals.core.Event { kind: e.kind.clone() }) } else { .None } }) catch {
+        _ => return "The history of ${h.name} cannot be read"
+    }
+    if !theirs.is_empty() { return "The person wrote to ${h.name}" }
+    if vitals.core.is_shown(home, h.id) { return "The person has ${h.name} open" }
+    ""
+}
+
+/// One line in the chat of a lead at the end of its turn, for all helpers it closed since `began`.
+fn tell_closed(id: str, began: u64) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let n = vitals.core.Hub.all().filter({ h => h.parent == id && h.closed == id && h.updated >= began }).len()
+    if n > 0 { tell(id, "note", closed_text(n)) }
+}
+
+fn closed_text(n: u64) -> str { if n == 1 { "Closed 1 finished helper. /closed shows it" } else { "Closed $n finished helpers. /closed shows them" } }

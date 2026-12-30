@@ -12,19 +12,24 @@ pub fn App.open_picker(mut a: App, seek: Seek) {
         .Histories => Picker.open(seek, "Search every history", [])
         .Messages => Picker.open(seek, "Your messages", a.message_choices())
         .Deleted => Picker.open(seek, "Deleted chats", [])
+        .Closed => Picker.open(seek, "Closed chats", a.closed_choices())
     })
 }
 
-/// Every agent, the one that did something last on top. Name, state, folder and what it does can be searched.
+/// Every agent, the one that did something last on top, and then the closed ones. Name, state, folder and what it does can be searched.
 pub fn App.agent_choices(a: App) -> Vec<Choice> {
-    [{
-        let x = a.agents[i]
-        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-        Choice {
-            key: x.id.clone(), sign: a.sign_of(x), ink: ink_of(state_of(x)), side: time_of(x, a.now),
-            text: "${fill(clean(x.name, false), 20)}  ${fill(word, 8)}  ${fill(short_dir(x.dir, a.user_home), 16)}  $doing".trim().clone(),
-        }
-    } for i in a.newest_first()]
+    let out = [a.choice_of(a.agents[i]) for i in a.newest_first()]
+    out.append_move(a.closed_choices())
+    out
+}
+
+fn App.choice_of(a: App, x: vitals.core.Agent) -> Choice {
+    let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+    if !x.closed.is_empty() { word = "closed" }
+    Choice {
+        key: x.id.clone(), sign: a.sign_of(x), ink: if x.closed.is_empty() { ink_of(state_of(x)) } else { .Soft }, side: time_of(x, a.now),
+        text: "${fill(clean(x.name, false), 20)}  ${fill(word, 8)}  ${fill(short_dir(x.dir, a.user_home), 16)}  $doing".trim().clone(),
+    }
 }
 
 /// Each folder an agent worked in, the last used on top.
@@ -67,8 +72,9 @@ pub fn App.take_choice(mut a: App, p: Picker) {
     let c = p.held() ?? return
     a.picker = .None
     match p.seek {
-        .Agents => {
+        .Agents | .Closed => {
             a.accounts = .None
+            a.open_again(c.key)
             a.go(c.key)
             a.write()
         }
@@ -106,7 +112,7 @@ pub fn App.found(mut a: App, words: str, hits: Vec<vitals.core.Event>) {
         [Choice {
             key: e.agent.clone(), seq: e.seq, side: ago(e.ts, a.now),
             text: "${fill(a.name_of(e.agent), 16)}  ${near(std.text.join(std.text.split_whitespace(clean("${e.text} ${e.why}", false)), " "), words)}",
-        } for e in hits if a.find(e.agent) is .Some(_)]
+        } for e in hits if a.find(e.agent) is .Some(_) || a.closed_at(e.agent) is .Some(_)]
     }
     next.filter()
     a.picker = .Some(next)
@@ -126,6 +132,7 @@ priv fn App.go_to_hit(mut a: App, c: Choice, words: str) {
     a.accounts = .None
     a.pane = .Story
     a.writing = false
+    a.open_again(c.key)
     a.go(c.key)
     let first = std.text.split_whitespace(words)
     a.reader = Reader.around(c.key, c.seq, a.last_event(), Place { seq: c.seq, row: 3 })

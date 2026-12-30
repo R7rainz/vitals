@@ -5,7 +5,7 @@ namespace vitals.tui
 
 /// What follows a name. `Words` have to, `Maybe` can.
 @derive(Copy, std.Eq, std.Show)
-pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Pane, Message, Change, Folder, Automation, Part, Tip, Login, Widget }
+pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Pane, Message, Change, Folder, Automation, Part, Tip, Login, Widget, Closing }
 
 pub struct Command {
     pub name: str
@@ -56,8 +56,10 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: CHAT.clone(), name: "continue", about: "go on with work that stopped halfway" }
         Command { group: CHAT.clone(), name: "copy", about: "the last answer, its code, or the whole chat", takes: .Part }
         Command { group: CHAT.clone(), name: "check", about: "the command that proves the work is right" }
+        Command { group: CHAT.clone(), name: "close", about: "off every list, with nothing lost", takes: .Closing }
         Command { group: CHAT.clone(), name: "name", about: "another name for this chat", takes: .Words, example: "Invoice bug", also: ["rename"] }
         Command { group: APP.clone(), name: "new", about: "an empty chat, or one that starts with your words", takes: .Folder, also: ["clear"] }
+        Command { group: APP.clone(), name: "closed", about: "find a chat you closed" }
         Command { group: APP.clone(), name: "deleted", about: "bring back a chat you deleted" }
         Command { group: APP.clone(), name: "setup", about: "an agent fits Vitals to you and your project", takes: .Maybe, example: "calmer colours and fewer notifications", skill: true }
         Command { group: APP.clone(), name: "settings", about: "how Vitals looks and works", takes: .Setting, also: ["config"] }
@@ -78,7 +80,8 @@ priv fn App.can_use(a: App, c: Command) -> bool {
     if c.skill { return a.skills.any({ s => s.name == c.name }) }
     let there = a.find(a.cursor) is .Some(_)
     match c.name {
-        "review" | "copy" | "check" => there
+        "review" | "copy" | "check" | "close" => there
+        "closed" => !a.closed.is_empty()
         "pane" => a.agents.len() > if there { 1 } else { 0 } || !a.beside.place.has_panes()
         "timeline" => there && !a.reader.story.asks.is_empty()
         "undo" => there && a.reader.change() is .Some(_)
@@ -204,6 +207,8 @@ fn App.obey(mut a: App, text: str) -> bool {
         "quit" => a.leaving = true
         "agents" => a.open_overview()
         "deleted" => a.open_deleted()
+        "close" => a.close_chat(rest)
+        "closed" => a.open_picker(.Closed)
         // Without a team to show there is still the list of all it ever had.
         "helpers" if rest.is_empty() => if !a.switch_team() { a.write_line("/helpers ", in_box) }
         // Says why there is nothing to choose.
