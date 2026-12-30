@@ -15,6 +15,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Commands without the app | `continue`, `resume`, `run`, `list`, `stop`, `usage`, `update`, `restart` | unit tests, `tests/daemon_test.py`, tried by hand |
 | All agents on one screen | works | `tui/agents_tests.blood`, `tests/tui_test.py` |
 | Lean start | an agent's first request is 8,831 tokens on Opus 5.6, tools included. A plain Claude Code with many connectors: 42,472 on Haiku 5.5 | measured by hand, one run each, 2026-12-30 |
+| Small and quick at rest | text on the screen after 18 ms, 7 MB with one window and 17 MB with five. jcode 1.12.0: 92 ms, 37 and 82 MB. Claude Code 2.1.358: 440 ms, 50 and 249 MB. While an agent with a Claude login answers, Claude Code runs underneath and its memory comes on top. That is not measured yet | by hand on a busy Mac (load 13), the middle of three runs, 2026-12-30, nothing sent to a model |
 | Stop ends everything the turn started | works | `tests/daemon_test.py`, and a real Claude Code command |
 | API key accounts | work against a fake server, both API styles, with file, shell and team tools | `tests/api_test.py`. Never tried with a real key or a real provider |
 | Terminal app | works on a Mac: list, timeline, side by side, fuzzy find, search, undo, review, check, accounts | `tests/tui_test.py` drives the real program |
@@ -36,12 +37,14 @@ What works, how it was checked, and what does not work yet. Update it with the c
 
 ## Next, in this order
 
-1. **Faults in account switching** from the last review (R1 to R4 in `tests/review/REPORT.md` on the review branch): Stop has to
-   win against going on, and no message may get lost.
-2. **Panes** in the terminal the person uses, the documentation page, and writing to agents from the overview.
-3. **Real runs:** two real logins, `/team` with a real lead, an API key with a real provider, a night of automations.
-4. **A last independent attack** on the merged version, then the whole product by hand on a quiet computer.
-5. **A licence, then the first release.** `release.yml` builds and tests the downloads and only drafts it.
-6. **Memory and processor use** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
+1. **No message may get lost.** One sent while an agent waits for a login, followed by Stop, is never read (R4 in the last review).
+2. **The team beside the chat**, and the faults found by trying hard situations.
+3. **Real runs:** the same task with Vitals and with Claude Code, `/team` with a real lead, two real logins, an API key with a real
+   provider, a night of automations.
+4. **Memory and processor use** while agents work, with 0, 12 and 50 agents, on a quiet computer.
+5. **A last independent attack** on the merged version, then the whole product by hand.
+6. **A licence, then the first release.** `release.yml` builds and tests the downloads and only drafts it.
+
+`main` takes only pull requests whose tests passed on a Mac and on both kinds of Linux.
 
 Known limit for now: a command that detaches itself completely survives Stop (finding 17).
