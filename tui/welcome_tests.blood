@@ -33,6 +33,12 @@ test "the first start says what is missing and lets the person fix it there" {
     accounts_say(mut app, "claude")
     let _ = app.on_msg(.Answer { call: .ClaudeState { dir: "/logins/one" }, text: "ready" })
     let ready = picture(mut app, 100, false)
+    // The rows changed by themselves, so an Enter that was meant for the old ones starts nothing.
+    app.calls.clear()
+    press_key(mut app, terminal.KEY_ENTER)
+    assert app.calls.is_empty() && app.is_welcome()
+    press_key(mut app, terminal.KEY_DOWN)
+    assert app.welcome.lit && app.welcome.at == 0
     assert ready.contains("Explain this project") && ready.contains("⠙⠋")
 
     let bare = first_time("/Users/me/work")
@@ -41,6 +47,15 @@ test "the first start says what is missing and lets the person fix it there" {
     bare.calls.clear()
     press_key(mut bare, terminal.KEY_ENTER)
     assert bare.calls == [Call.Copy { text: GET_CLAUDE }]
+    // Look again, pressed twice in a row.
+    press_key(mut bare, terminal.KEY_DOWN)
+    bare.calls.clear()
+    press_key(mut bare, terminal.KEY_ENTER)
+    press_key(mut bare, terminal.KEY_ENTER)
+    assert bare.calls == [Call.Accounts]
+    let _ = bare.on_msg(.Answer { call: .ClaudeState { dir: "" }, text: "ready" })
+    press_key(mut bare, terminal.KEY_ENTER)
+    assert bare.calls == [Call.Accounts] && bare.is_welcome()
 }
 
 test "one key starts the first agent, and typing always wins" {
@@ -66,7 +81,7 @@ test "one key starts the first agent, and typing always wins" {
     let home = first_time("/Users/me")
     accounts_say(mut home, "api")
     let shown = picture(mut home, 100, false)
-    assert shown.contains("home folder") && shown.contains("Make Vitals yours") && !shown.contains("Explain this project")
+    assert shown.contains("holds everything") && shown.contains("Make Vitals yours") && !shown.contains("Explain this project")
 }
 
 test "a tip comes once, at its moment, and only after a welcome" {

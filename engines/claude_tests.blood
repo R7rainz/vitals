@@ -139,3 +139,18 @@ test "an account's own folder replaces the inherited one, and background traffic
     let shared = claude_env(ours, "")
     assert shared.contains("ANTHROPIC_API_KEY=k") && shared.contains("CLAUDE_CONFIG_DIR=/old") && shared.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 }
+
+test "Claude Code is found where its installer puts it, also when the PATH does not say so" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let vars: Vec<(str, str)> = [("HOME", home.clone()), ("PATH", "$home/nothing")]
+        assert claude_program(vars) == "claude"
+        for dir in ["$home/.local", "$home/.local/bin"] { std.sys.Fs.create_dir_mode(dir, 448)? }
+        std.sys.Fs.write("$home/.local/bin/claude", [])?
+        assert claude_program(vars) == "$home/.local/bin/claude"
+        vars.push(("VITALS_CLAUDE", "/own/claude"))
+        assert claude_program(vars) == "/own/claude"
+    }
+}
