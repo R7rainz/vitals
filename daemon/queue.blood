@@ -9,6 +9,8 @@ pub struct Job {
     pub from: str
     /// Number of the `changed` event to take back. 0 for an ordinary turn.
     pub undo: u64 = 0
+    /// So far it was only shown as a message. The `user` event is still to come when its turn starts.
+    pub late: bool = false
 }
 
 pub shareable service Queue {
@@ -21,6 +23,9 @@ pub shareable service Queue {
     fn take_command() -> Option<Job>;
     /// Says the agent's turn ended, and returns the prompt that was waiting for it, if any.
     fn finish(agent: str) -> Option<Job>;
+    /// The same for an agent that asks the person something. Only an answer goes on, from them or from `lead`. What other
+    /// agents sent leaves the line, because it comes with the answer: see `with_unread`.
+    fn finish_asking(agent: str, lead: str) -> Option<Job>;
     /// Whether the agent has a turn running or handed over.
     fn is_busy(agent: str) -> bool;
     /// Forgets what other agents sent to `agent` and it has not read yet. The person's own prompts stay.
@@ -56,7 +61,8 @@ pub layer Queue.Live: Queue {
             s.waiting.push(job.clone())
             false
         })
-        if now { let _ = (if job.agent.starts_with(AUTOMATION) { commands } else { line }).try_send(job.clone()) }
+        if now && job.agent.starts_with(AUTOMATION) { let _ = commands.try_send(job.clone()) }
+        if now && !job.agent.starts_with(AUTOMATION) { let _ = line.try_send(job.clone()) }
         now
     }
 
@@ -70,6 +76,21 @@ pub layer Queue.Live: Queue {
             }
             let _ = s.busy.remove(agent)
             Option<Job>.None
+        })
+    }
+
+    fn finish_asking(agent: str, lead: str) -> Option<Job> {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let next: Option<Job> = .None
+            for i in 0..s.waiting.len() {
+                if s.waiting[i].agent == agent && (s.waiting[i].from == "you" || s.waiting[i].from == lead) {
+                    next = (try s.waiting.remove(i)).ok()
+                    break
+                }
+            }
+            s.waiting = s.waiting.filter { j => j.agent != agent || j.from == "you" }
+            if next is .None { let _ = s.busy.remove(agent) }
+            next
         })
     }
 

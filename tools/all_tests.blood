@@ -2,10 +2,14 @@ namespace vitals.tools
 
 test "what is sent with every request stays under 2,000 tokens" {
     let size: u64 = 0
-    for t in shared_tools([]) {
+    for t in shared_tools([], vitals.config.built_in_kinds()) {
         size += t.name.len() + t.about.len() + t.schema.len()
         let _ = std.json.Value.parse(t.schema)?
     }
     // About 4 characters are one token.
     assert size < 8000
+    // Kinds of the person's own are listed too.
+    let mine = vitals.config.built_in_kinds()
+    mine.push(vitals.config.Kind { name: "tester", about: "runs the tests" })
+    assert shared_tools([], mine).any({ t => t.name == "start_helper" && t.schema.contains("tester (runs the tests)") })
 }

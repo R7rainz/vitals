@@ -19,7 +19,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>}` |
 | `account` | an account failed and the next one takes over | `account` = the failed one, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>}` |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
-| `message` | one agent wrote to another | `text`, `why` = the other agent |
+| `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` as for `user` |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `detail`: what a yes would do, for Vitals itself |
 | `note` | something the person should know. Changes nothing | `text` |
 | `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
@@ -28,7 +28,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. `why` = `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
-| `error` | the turn failed | `text` = what happened and what to do |
+| `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it |
 | `done` | the turn ended | `text` |
 
@@ -105,13 +105,27 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 - Built in: `quick` for lookups and mechanical work (`claude-haiku-5-5`, `low`) and `reviewer` for checking finished work
   (`claude-opus-5-6`, `xhigh`). A part that is not given keeps its built-in value. `vitals.agents.quick = false` switches one off,
   and `= {}` puts it back.
-- As a setting, a part is `agents.NAME.PART`, such as `agents.reviewer.effort`, and a whole kind is `agents.NAME` with `false` or
-  empty. `line_for` in `config/catalog.blood` writes the line for `POST /api/config`, also for a kind that does not exist yet.
+- As a setting, a part is `agents.NAME.PART`, such as `agents.reviewer.effort`. A whole kind is `agents.NAME`, with `false`, with
+  nothing, or with the parts to change as JSON, such as `{"about":"runs the tests","effort":"low"}`. `line_for` in `config/catalog.blood` writes the line for `POST /api/config`, also for a kind that does not exist yet.
 - `model` and `effort` are read when an agent starts and are then its own, so a change counts for new agents. `prompt` is read
   at each turn.
 - What the caller asks for, such as `model` in `POST /api/agents`, wins over the kind.
-- When an account does not have the model, its usual one is used, and a `note` or `status` says so. It is never a failure.
+- When an account does not have the model of a kind, its usual one is used, and a `note` says so. It is never a failure. A model
+  that the caller names is checked as always.
 - `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
+
+## Models and efforts
+
+One check (`accounts/models.blood`) for every way in: starting or changing an agent, helpers, automations and `vitals.lua`.
+
+- Efforts: `low`, `medium`, `high`, `xhigh`, `max`, or empty for the usual one.
+- A word that is an effort is never a model: "xhigh is an effort, not a model".
+- With a Claude Code account, a model is one of its short names (`opus`, `sonnet`, `haiku`, `fable`, `best`, `opusplan`,
+  `opus[1m]`, `sonnet[1m]`) or a name with `claude-` in it. With an API account any name without spaces is fine. An agent has no
+  account of its own, so a model that fits one of the accounts is accepted.
+- Empty and `default` are the usual model, and are kept as empty.
+- A wrong one is refused with 400 and one sentence, and nothing changes. Otherwise the answer carries what is really set.
+- In `vitals.lua` only what no account could use is an error, so removing an account does not break the file.
 
 ## Automations and reminders
 
@@ -134,7 +148,8 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 | `note` | the last thing to know about it, as a sentence: why a run was skipped, or why it is off. Show it |
 
 - One run at a time. While the last one is `going`, the next is skipped, and `note` says so. When the chat it goes on in is busy
-  with something else, the run waits for that instead.
+  with something else, or asks the person something, the run waits for that instead, and `note` says so. It then starts as soon as
+  the chat is free.
 - `next` moves on only when a run has started or was skipped. When Vitals is killed in between, the run comes once after the next
   start. It never comes twice.
 - What was missed while Vitals was off or the computer slept gives one run afterwards.
@@ -152,8 +167,8 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
   No setting turns that off.
 - A chat may change or delete only its own reminders, and a reminder stays one: once, without a command, in its own chat.
 - A reminder, which has no command and wakes only its own chat, may be set in any turn, also by a helper: 5 open ones per agent. Its turn counts as one without the
-  person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet. It also
-  comes when the chat waits for an answer, but not while the chat is cut off: then it waits for Continue.
+  person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet. While
+  the chat works, asks the person something or is cut off, the reminder waits, so it never closes a question.
 
 ## Answering a question
 
@@ -163,7 +178,14 @@ yes to what they have not seen. `yes`, `y` or `ok` to a question about an automa
 tokens. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
 goes to the agent as a prompt, and the question is closed.
 
-The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear.
+Only the person closes a question, or the lead when its helper asks. The word of a lead is an answer like any other, never a yes
+to a change. What other agents send meanwhile, the results of helpers too, waits as a `message`. It comes in one turn with
+whatever the person writes next, after their text and under the name of its sender. So the next `user` event means that the agent
+has read every waiting `message` that is not from `you`. A yes that needs no turn is followed by a `user` event of its own for them,
+with the last sender as `why`. A restart of Vitals changes none of this.
+
+The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear, or
+`vitals.agents.*`, because later agents get it as an instruction. One question can hold all parts of a kind.
 
 ## Helpers that wait for others
 
@@ -191,6 +213,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`. 422 for a `kind` that does not exist, with the names of those that do |
 | `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
 | `GET /api/skills?dir=FOLDER` | | `[{"name","about","from"}]`, one line each: the project's, then the person's own, then the built-in ones. `from` is `project`, `you` or `vitals` |
+| `GET /api/models` | | `{models:[{name,from,account}],efforts:["low",...]}` to offer. `from` is `claude` for a short name of Claude Code, `account` for the model of an API account, whose name is then in `account`, or `used` for one that an agent here has run on, newest first. Each name once |
 | `GET /api/automations` | | `[Automation]`, reminders too |
 | `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. For an agent 202 with `{question}` instead, when the person has to say yes first. 422 with a sentence when something is wrong with it, 403 when that agent may not |
 | `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |

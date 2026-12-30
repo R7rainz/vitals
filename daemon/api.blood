@@ -30,6 +30,7 @@ const R_CONFIG_SET: u32 = 27
 const R_HELLO: u32 = 28
 const R_SETUP: u32 = 29
 const R_SKILLS: u32 = 30
+const R_MODELS: u32 = 41
 const R_AUTOMATIONS: u32 = 31
 const R_AUTOMATION_PUT: u32 = 32
 const R_AUTOMATION_RUN: u32 = 33
@@ -95,6 +96,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchang
         b.add(.Get, "/api/insights", R_INSIGHTS)?
         b.add(.Post, "/api/insights/{id}", R_INSIGHT_ANSWER)?
         b.add(.Get, "/api/skills", R_SKILLS)?
+        b.add(.Get, "/api/models", R_MODELS)?
         b.add(.Get, "/api/automations", R_AUTOMATIONS)?
         b.add(.Post, "/api/automations", R_AUTOMATION_PUT)?
         b.add(.Post, "/api/automations/{id}/run", R_AUTOMATION_RUN)?
@@ -149,6 +151,12 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
             http.Response.json(200, found)
         }
         R_SKILLS => skills(std.url.query_param(std.bytes.to_str(req.query()) ?? "", "dir") ?? "", user)
+        R_MODELS => {
+            let agents = vitals.core.Hub.all()
+            agents.sort_by({ a, b => b.updated.cmp(a.updated) })
+            let all = vitals.accounts.load(vitals.core.Hub.home()) catch { _ => return problem(500, "The account list (accounts.json) is damaged. Fix or delete it.") }
+            http.Response.json(200, Offer { models: vitals.accounts.models_to_offer(all, [a.ran_on.clone() for a in agents]), efforts: vitals.accounts.EFFORTS.clone() })
+        }
         R_AUTOMATIONS | R_AUTOMATION_PUT | R_AUTOMATION_RUN | R_AUTOMATION_DELETE => automations(meta.route_id, req)
         R_CONFIG => http.Response.json(200, vitals.config.load(vitals.core.Hub.home()))
         R_CONFIG_SET => change_config(req)
@@ -204,6 +212,9 @@ priv fn events(req: http.Request, id: str) -> http.Response needs { vitals.core.
 
 @derive(std.Json)
 struct SkillView { name: str, about: str, from: str }
+
+@derive(std.Json)
+struct Offer { models: Vec<vitals.accounts.ModelView>, efforts: Vec<str> }
 
 @derive(std.Json)
 struct Nothing {}
@@ -371,7 +382,11 @@ priv fn review(agent: vitals.core.Agent) -> http.Response
     if occupied(agent) { return problem(409, "${agent.name} is still working. Review it when it is done") }
     let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 0, MAX_EVENTS) ?? []
     let .Some(text) = review_prompt(events, "${vitals.core.agent_dir(vitals.core.Hub.home(), agent.id)}/saves") else { return problem(422, "${agent.name} has changed no files, so there is nothing to review") }
-    let made = start_agent(NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), model: agent.model.clone(), effort: agent.effort.clone() }) catch {
+    let wish = NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), kind: "reviewer" }
+    if !vitals.config.load(vitals.core.Hub.home()).agents.any({ k => k.name == wish.kind }) {
+        wish = NewAgent { kind: "", model: agent.model.clone(), effort: agent.effort.clone(), ..wish }
+    }
+    let made = start_agent(wish) catch {
         No { status, message } => return problem(status, message)
     }
     http.Response.json(200, made)

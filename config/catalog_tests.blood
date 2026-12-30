@@ -82,6 +82,49 @@ test "every listed setting can be changed by its line and read back" {
     }
 }
 
+test "a kind of agent is made, changed, switched off and put back by one line each" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        assert std.text.join([k.name.clone() for k in load(home).agents], " ") == "quick reviewer"
+        add_line(home, line_for("agents.tester", r#"{"about":"runs the tests","effort":"low","prompt":"Say \"why\".\nThen stop.","own_copy":true}"#)?)?
+        add_line(home, line_for("agents.tester.model", "Haiku")?)?
+        let made = load(home).agents[2].clone()
+        assert made == Kind { name: "tester", about: "runs the tests", model: "haiku", effort: "low", prompt: "Say \"why\".\nThen stop.", own_copy: true }
+        // What is left out stays, and what is read can be written back.
+        add_line(home, line_for("agents.quick", r#"{"effort":"medium"}"#)?)?
+        let quick = load(home).agents[0].clone()
+        assert quick.effort == "medium" && quick.model == built_in_kinds()[0].model && quick.built_in
+        add_line(home, line_for("agents.tester", value_of(load(home), "agents.tester"))?)?
+        assert load(home).agents[2] == made
+        for name in ["quick", "tester"] { add_line(home, line_for("agents.$name", "false")?)? }
+        assert std.text.join([k.name.clone() for k in load(home).agents], " ") == "reviewer"
+        for name in ["quick", "tester"] { add_line(home, line_for("agents.$name", "")?)? }
+        assert std.json.encode(load(home)) == std.json.encode(Settings {})
+    }
+}
+
+test "a kind that is wrong is refused, naming the part" {
+    provide { std.sys.Host } {
+        for (bad, why) in [("Tester = { about = 'x' }", "cannot be the name"), ("tester = { model = 'opus' }", "needs about"), ("tester = 5", "must be a table"),
+            ("quick.model = 'xhigh'", "is an effort, not a model"), ("quick.effort = 'opus'", "agents.quick.effort"), ("quick.prompt = 5", "must be text"),
+            ("quick.about = 'a\\nb'", "one line"), ("quick.about = ('x'):rep(81)", "80 characters"), ("quick.prompt = ('x'):rep(4001)", "4000 characters"),
+            ("quick.own_copy = 'yes'", "agents.quick.own_copy"), ("quick.tools = 'none'", "agents.quick.tools")]
+        {
+            let got = said("vitals.agents.$bad\n")
+            assert got.starts_with("vitals.lua line 1: ") && got.contains(why)
+        }
+        assert said("for i = 1, 19 do vitals.agents['k' .. i] = { about = 'x' } end\n").contains("20 kinds")
+        assert said("for i = 1, 18 do vitals.agents['k' .. i] = { about = 'x' } end\n") == ""
+    }
+    // A name or a value cannot bring code with it.
+    for bad in ["agents.", "agents.x y.about", "agents.x.about.y", "agents.x.tools", "agents.x = 1 vitals.slots", "agents.X"] { assert line(bad, "1").starts_with("There is no setting called") }
+    assert line("agents.x", "os.exit()").contains("takes the parts to change")
+    assert line("agents.x", r#"{"about":"\"} os.exit() --"}"#) == "vitals.agents.x = vitals.agents.x or {}; vitals.agents.x.about = \"\\\"} os.exit() --\""
+    assert line("agents.x.own_copy", "os.exit()") == "agents.x.own_copy takes true or false"
+}
+
 /// The sentence `line_for` refuses with, or the line.
 priv fn line(name: str, value: str) -> str {
     try { line_for(name, value)? } catch { Refused { message } => message.clone() }

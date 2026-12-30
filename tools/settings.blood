@@ -3,7 +3,7 @@
 namespace vitals.tools
 
 /// Sent after the list, so a model does not have to guess what a value may be.
-const ALLOWED: str = "Colours: #rgb, #rrggbb or rgb(r, g, b). Keys: one character, tab or space. The app keeps Enter, Esc, the arrows, j, k and 1 to 9. Two actions on one screen cannot share a key."
+const ALLOWED: str = "Colours: #rgb, #rrggbb or rgb(r, g, b). Keys: one character, tab or space. The app keeps Enter, Esc, the arrows, j, k and 1 to 9. Two actions on one screen cannot share a key. Kinds of agents: agents.NAME takes the parts to change in one go, such as {\"about\":\"runs the tests\",\"model\":\"haiku\",\"effort\":\"low\",\"prompt\":\"...\",\"own_copy\":true}. A new name makes a new kind. false switches one off."
 
 @derive(std.Json)
 struct Change { name: str, value: str }
@@ -43,9 +43,16 @@ priv fn show_settings(caller: Caller) -> ToolOutput needs { http.Client, std.sys
         let shown = if value.is_empty() { "the default, ${k.default}" } else { "$value (default ${k.default})" }
         lines.push("${k.name} = $shown: ${k.about}")
     }
+    for k in now.agents {
+        let own = if k.own_copy { ", own copy" } else { "" }
+        let prompt = if k.prompt.is_empty() { "" } else { ". Instructions: ${k.prompt}" }
+        lines.push("agents.${k.name}: ${k.about}. Model ${named(k.model)}, effort ${named(k.effort)}$own$prompt")
+    }
     lines.push(ALLOWED.clone())
     ToolOutput.good(std.text.join(lines, "\n"))
 }
+
+priv fn named(value: str) -> str { if value.is_empty() { "the usual one" } else { value.clone() } }
 
 priv fn change_setting(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Change>(input) ?? return ToolOutput.bad("change_setting needs name and value")

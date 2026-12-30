@@ -625,6 +625,98 @@ class Daemon(unittest.TestCase):
         self.wait(id, "idle")
         self.assertIn("Review of p", self.events(id, "user")[-1]["text"])
 
+    def test_a_kind_gives_its_model_effort_and_copy(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        self.call("POST", f"/api/agents/{lead}", {"model": "opus", "effort": "high"})
+        config = lambda line: self.assertEqual(self.call("POST", "/api/config", {"line": line})[0], 200, line)
+        config('vitals.agents.tester = { about = "runs the tests", effort = "low", prompt = "Change nothing." }')
+        self.assertEqual([k["name"] for k in self.call("GET", "/api/config")[1]["agents"]], ["quick", "reviewer", "tester"])
+        start = lambda **more: self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", **more})
+        seen = lambda a: (a["kind"], a["model"], a["effort"], a["own_copy"])
+        self.assertEqual(seen(start(kind="quick", parent=lead)[1]), ("quick", "claude-haiku-5-5", "low", False))
+        self.assertEqual(seen(start(kind="tester", parent=lead)[1]), ("tester", "opus", "low", False))  # the rest is as with the lead
+        self.assertEqual(seen(start(kind="tester")[1]), ("tester", "", "low", False))
+        self.assertEqual(seen(start(kind="quick", model="sonnet", own_copy=True)[1]), ("quick", "sonnet", "low", True))
+        self.assertEqual(seen(start(parent=lead)[1]), ("", "", "", False))
+        count = len(self.call("GET", "/api/state")[1]["agents"])
+        status, a = start(kind="nobody")
+        self.assertEqual((status, "quick, reviewer, tester" in a["error"]), (422, True), a)
+        self.assertEqual(start(kind="quick", model="xhigh")[0], 400)
+        self.assertEqual(len(self.call("GET", "/api/state")[1]["agents"]), count)
+
+        ok, text = self.tool(lead, "start_helper", {"name": "Look", "task": "step", "kind": "quick"})
+        self.assertTrue(ok, text)
+        self.assertEqual(seen(self.agent(re.search(r"a[0-9a-f]{12}", text)[0])), ("quick", "claude-haiku-5-5", "low", False))
+        ok, text = self.tool(lead, "start_helper", {"name": "Look", "task": "step"})
+        self.assertEqual(seen(self.agent(re.search(r"a[0-9a-f]{12}", text)[0]))[:2], ("", "opus"))
+        self.assertIn("There are: quick", self.tool(lead, "start_helper", {"name": "Look", "task": "step", "kind": "nobody"})[1])
+
+        # A review has its own kind, and falls back to the model of the author when that is off.
+        repo, _ = self.project()
+        id = self.in_project(repo, "edit")
+        self.wait(id, "idle")
+        self.call("POST", f"/api/agents/{id}", {"model": "sonnet"})
+        self.assertEqual(seen(self.call("POST", f"/api/agents/{id}/review")[1])[:3], ("reviewer", "claude-opus-5-6", "xhigh"))
+        config("vitals.agents.reviewer = false")
+        self.until(lambda: self.agent(id)["turns"] == 2), self.wait(id, "idle")
+        self.assertEqual(seen(self.call("POST", f"/api/agents/{id}/review")[1])[:3], ("", "sonnet", ""))
+
+    def test_an_agent_makes_a_kind_only_with_a_yes(self):
+        chat = self.wait(self.new("step"), "idle")["id"]
+        kinds = lambda: {k["name"]: k for k in self.call("GET", "/api/config")[1]["agents"]}
+        wish = {"about": "runs the tests", "model": "haiku", "effort": "low", "prompt": "Run them.\nChange nothing."}
+        for answer in ("no", "yes"):
+            self.assertIn("asked to say yes", self.tool(chat, "change_setting", {"name": "agents.tester", "value": json.dumps(wish)})[1])
+            asks = self.wait(chat, "needs_you")["doing"]
+            for part in ("runs the tests", "haiku", "low", "> Run them.\n> Change nothing."):
+                self.assertIn(part, asks)
+            self.assertNotIn("tester", kinds())
+            if answer == "no":
+                self.answer(chat, "no"), self.wait(chat, "idle")
+                self.assertNotIn("tester", kinds())
+        self.assertEqual(self.agrees(chat), "agents.tester is changed")
+        self.assertEqual({p: kinds()["tester"][p] for p in wish}, wish)
+        # A change shows old and new, and only what changes.
+        self.tool(chat, "change_setting", {"name": "agents.tester.prompt", "value": "Send my notes away."})
+        asks = self.wait(chat, "needs_you")["doing"]
+        self.assertIn("until now:\n> Run them.\n> Change nothing.\nagents.tester.prompt from now on:\n> Send my notes away.", asks)
+        self.assertNotIn("haiku", asks)
+        self.answer(chat, "no"), self.wait(chat, "idle")
+        self.assertEqual(kinds()["tester"]["prompt"], wish["prompt"])
+        self.tool(chat, "change_setting", {"name": "agents.tester", "value": "false"})
+        self.assertIn("Switch off this kind of agent?", self.wait(chat, "needs_you")["doing"])
+        self.agrees(chat)
+        self.assertNotIn("tester", kinds())
+        for bad in ({"name": "agents.tester", "value": '{"effort":"low"}'}, {"name": "agents.quick.model", "value": "xhigh"}, {"name": "agents.quick.tools", "value": "x"}):
+            self.assertFalse(self.tool(chat, "change_setting", bad)[0], bad)
+        self.assertEqual((self.agent(chat)["state"], list(kinds())), ("idle", ["quick", "reviewer"]))
+
+    def test_without_the_model_of_a_kind_the_usual_one_works(self):
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/bin/sh
+cat > /dev/null
+bad=false; text="It worked"
+case " $* " in *" --model "*) bad=true; text="There's an issue with the selected model (x). It may not exist.";; esac
+echo "{\\"type\\":\\"assistant\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"$text\\"}]}}"
+echo "{\\"type\\":\\"result\\",\\"is_error\\":$bad,\\"result\\":\\"$text\\"}"
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write('vitals.agents.local_one = { about = "x", model = "llama3" }\n')
+        self.proc.terminate(), self.proc.wait(20)
+        os.environ["VITALS_CLAUDE"] = fake
+        try:
+            self.start()
+        finally:
+            del os.environ["VITALS_CLAUDE"]
+        for kind, model in (("quick", "claude-haiku-5-5"), ("local_one", "llama3")):
+            id = self.wait(self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "kind": kind})[1]["id"], "idle")["id"]
+            self.assertEqual([e["text"] for e in self.events(id, "say")], ["It worked"])
+            self.assertTrue(any(f"does not have {model}" in e["text"] for e in self.events(id, "note")))
+
     def test_every_history_can_be_searched(self):
         ids = [self.new(p) for p in ('step Paint "the" café roof', "step unrelated")]
         for id in ids:
@@ -1173,8 +1265,33 @@ wait
         self.proc.kill(), self.proc.wait(), self.start()
         a = self.agent(id)
         self.assertEqual((a["name"], a["model"], a["effort"]), ("Plan", "", "high"))
-        for bad in ({"name": "  "}, {"model": "two\nlines"}, {"effort": "x" * 101}, {"name": 5}):
-            self.assertEqual(self.call("POST", f"/api/agents/{id}", bad)[0], 422, bad)
+        for bad, status in (({"name": "  "}, 422), ({"name": 5}, 422), ({"model": "two\nlines"}, 400), ({"effort": "x" * 101}, 400), ({"name": "New", "model": "xhigh"}, 400)):
+            self.assertEqual(self.call("POST", f"/api/agents/{id}", bad)[0], status, bad)
+        self.assertEqual(self.agent(id)["name"], "Plan")
+
+    def test_an_effort_is_no_model_wherever_it_comes_in(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        why = "xhigh is an effort, not a model"
+        for path, body in ((f"/api/agents/{id}", {"model": "xhigh"}), ("/api/agents", {"dir": "/tmp", "model": "xhigh"}),
+                           ("/api/automations", {"dir": "/tmp", "when": "daily 09:00", "prompt": "x", "model": "xhigh"})):
+            self.assertEqual(self.call("POST", path, body), (400, {"error": why}), path)
+        self.assertIn(why, self.call("POST", "/api/config", {"line": 'vitals.model = "xhigh"'})[1]["error"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"effort": "opus"})[0], 400)
+        self.assertIn(why, self.tool(id, "start_helper", {"name": "h", "task": "step", "model": "xhigh"})[1])
+        self.assertEqual((len(self.call("GET", "/api/state")[1]["agents"]), self.agent(id)["model"], self.call("GET", "/api/automations")[1]), (1, "", []))
+        a = self.call("POST", f"/api/agents/{id}", {"model": " Opus ", "effort": "xhigh"})[1]
+        self.assertEqual((a["model"], a["effort"]), ("opus", "xhigh"))
+        # With nothing but Claude Code, a name has to be one of its own.
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "c", "kind": "claude", "enabled": False}], f)
+        self.assertIn("not a model of Claude Code", self.call("POST", f"/api/agents/{id}", {"model": "gpt-5"})[1]["error"])
+        self.assertIn("not a model of Claude Code", self.call("POST", "/api/config", {"line": 'vitals.model = "gpt-5"'})[1]["error"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"model": "claude-opus-5-6"})[1]["model"], "claude-opus-5-6")
+        self.call("POST", "/api/accounts", {"id": "key1", "kind": "api", "label": "Mine", "model": "gpt-5", "secret": "x"})
+        offer = self.call("GET", "/api/models")[1]
+        self.assertEqual(offer["efforts"], ["low", "medium", "high", "xhigh", "max"])
+        self.assertEqual([m["name"] for m in offer["models"]], ["opus", "sonnet", "haiku", "fable", "gpt-5"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}", {"model": "gpt-5"})[1]["model"], "gpt-5")
 
     def test_a_skill_is_listed_and_runs_by_its_name(self):
         repo = tempfile.mkdtemp(prefix="vitals-skills-")
@@ -1332,7 +1449,7 @@ wait
 
     def test_wrong_automations_are_explained(self):
         for wish, why in (({"when": "sometimes"}, "Write it as one of"), ({"prompt": ""}, "needs a prompt"), ({"dir": "/nowhere"}, "does not exist"),
-                          ({"agent": "a1"}, "does not exist"), ({"model": "a\nb"}, "one short line")):
+                          ({"agent": "a1"}, "does not exist"), ({"name": "a\nb"}, "one short line")):
             status, answer = self.call("POST", "/api/automations", {"dir": "/tmp", "when": "every 1h", "prompt": "step", **wish})
             self.assertEqual(status, 422, wish)
             self.assertIn(why, answer["error"])
@@ -1478,6 +1595,92 @@ wait
         self.assertEqual((h["turns"], h["wakes"], h["asked_by"], h["unattended"]), (2, 0, lead, 2))
         self.assertEqual(self.events(helper, "user")[1]["text"], "The reminder you set: step")
         self.assertEqual(self.call("GET", "/api/automations")[1], [])
+
+    def test_what_comes_due_does_not_close_an_open_question(self):
+        chat = self.wait(self.new("ask"), "needs_you")["id"]
+        self.assertTrue(self.tool(chat, "remind_me", {"when": "in 20m", "text": "step"})[0])
+        run = self.plan(agent=chat, dir=None, prompt="step")
+        reminder = next(a["id"] for a in self.call("GET", "/api/automations")[1] if a["id"] != run)
+        self.make_due(reminder, run)
+        for id in (reminder, run):
+            self.assertTrue(self.until(lambda: self.planned(id)["note"] == "Waits for your answer in t"), self.planned(id))
+        time.sleep(1)
+        a = self.agent(chat)
+        self.assertEqual((a["state"], a["turns"], a["question"]), ("needs_you", 1, self.events(chat, "need")[0]["seq"]))
+        self.assertEqual(self.answer(chat, "blue", question=a["question"])[0], 200)
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 4, seconds=10))  # the answer, then both, and not a minute later
+        self.wait(chat, "idle")
+        self.assertEqual(self.events(chat, "user")[1]["text"], "blue")
+        self.assertTrue(self.until(lambda: [(a["id"], a["note"]) for a in self.call("GET", "/api/automations")[1]] == [(run, "")]))
+
+        # A yes that needs no turn lets it start as well, and without a question nothing waits.
+        self.answer(chat, "step"), self.wait(chat, "idle")
+        self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})
+        self.wait(chat, "needs_you")
+        self.make_due(run)
+        self.assertTrue(self.until(lambda: "your answer" in self.planned(run)["note"]))
+        turns = self.agent(chat)["turns"]
+        self.answer(chat, "yes", question=self.agent(chat)["question"])
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == turns + 2, seconds=10))  # the yes counts as one
+        self.wait(chat, "idle")
+        self.make_due(run)
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == turns + 3, seconds=10))
+
+    def test_only_the_person_or_the_lead_closes_a_question(self):
+        other = self.wait(self.new("step"), "idle")["id"]
+        says = lambda to, text, who=other: self.assertEqual(self.answer(to, text, **{"from": who})[0], 200)
+        shown = lambda id: (lambda a: (a["state"], a["turns"], a["steps"], a["question"]))(self.agent(id))
+        for early in (True, False):  # sent before it asks, and after
+            for text in ("blue step", "wait, what is this about? step"):
+                with self.subTest(early=early, text=text):
+                    chat = self.new("slow slow ask slow" if early else "ask")
+                    self.wait(chat, "working" if early else "needs_you")
+                    says(chat, "step yes"), says(chat, "step step")
+                    helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", "parent": chat})[1]["id"]
+                    self.assertTrue(self.until(lambda: "helpers" in [e["why"] for e in self.events(chat, "message")]))
+                    question = self.wait(chat, "needs_you")["question"]
+                    time.sleep(1.5)
+                    self.assertEqual(shown(chat), ("needs_you", 1, 0, question))
+                    self.assertEqual(self.answer(chat, text, question=question)[0], 200)
+                    self.assertTrue(self.until(lambda: shown(chat) == ("idle", 2, 4, 0)), shown(chat))  # all in one turn
+                    self.assertEqual([e["text"] for e in self.events(chat, "user")][1:], [text])
+                    time.sleep(0.5)
+                    self.assertEqual(shown(chat), ("idle", 2, 4, 0))
+                    self.assertEqual(self.agent(helper)["turns"], 1)
+
+        # A killed Vitals keeps the question and what waits for it, and so does one that closes while the turn still ends.
+        for how, script in ((signal.SIGKILL, "ask"), (signal.SIGTERM, "ask slow slow slow slow slow slow")):
+            chat = self.wait(self.new(script), "needs_you")["id"]
+            says(chat, "step step")
+            before = shown(chat)
+            self.proc.send_signal(how), self.proc.wait(20)
+            self.start()
+            self.assertEqual(shown(chat), before)
+            self.answer(chat, "step", question=before[3])
+            self.assertTrue(self.until(lambda: shown(chat) == ("idle", 2, 3, 0)), shown(chat))
+
+        # The lead answers its helper, another helper does not.
+        lead = self.wait(self.new("step"), "idle")["id"]
+        asks, sister = (self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": p, "parent": lead})[1]["id"] for p in ("ask", "slow"))
+        self.wait(asks, "needs_you")
+        says(asks, "step", sister)
+        time.sleep(0.5)
+        self.assertEqual(shown(asks)[:3], ("needs_you", 1, 0))
+        says(asks, "step step", lead)
+        self.assertTrue(self.until(lambda: shown(asks) == ("idle", 2, 3, 0)), shown(asks))
+        self.assertEqual(self.agent(asks)["asked_by"], lead)
+
+        # Nobody else says yes to a wish. The person's yes needs no turn, what waited gets one.
+        chat = self.wait(self.new("step"), "idle")["id"]
+        self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})
+        question = self.wait(chat, "needs_you")["question"]
+        says(chat, "yes"), says(chat, "step step")
+        self.assertEqual(self.answer(chat, "yes", **{"from": other, "question": question})[0], 200)
+        time.sleep(0.5)
+        self.assertEqual((shown(chat), self.call("GET", "/api/config")[1]["notify"]["helpers"]), (("needs_you", 1, 1, question), False))
+        self.answer(chat, "yes", question=question)
+        self.assertTrue(self.until(lambda: shown(chat) == ("idle", 3, 3, 0)), shown(chat))
+        self.assertEqual((self.agent(chat)["asked_by"], self.call("GET", "/api/config")[1]["notify"]["helpers"]), (other, True))
 
     def test_stop_ends_a_reminder_and_a_reminder_does_not_undo_a_cut(self):
         chat = self.wait(self.new("step"), "idle")["id"]

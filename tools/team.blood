@@ -13,10 +13,10 @@ pub struct Caller {
 const MAX_HELPERS: u64 = 8
 
 @derive(std.Json)
-struct Start { name: str, task: str, own_copy: bool = false, model: str = "", after: Vec<str> = [] }
+struct Start { name: str, task: str, own_copy: bool = false, kind: str = "", model: str = "", after: Vec<str> = [] }
 
 @derive(std.Json)
-struct StartRequest { name: str, dir: str, prompt: str, parent: str, model: str, own_copy: bool, after: Vec<str> }
+struct StartRequest { name: str, dir: str, prompt: str, parent: str, kind: str, model: str, own_copy: bool, after: Vec<str> }
 
 @derive(std.Json)
 struct Say { agent: str, text: str }
@@ -33,12 +33,16 @@ struct AskRequest { text: str }
 @derive(std.Json)
 struct State { agents: Vec<vitals.core.Agent> }
 
-pub fn team_tools() -> Vec<Tool> {
+pub fn team_tools(kinds: Vec<vitals.config.Kind>) -> Vec<Tool> {
+    // Leads save the most by not giving simple work to an expensive model.
+    let choice = "The cheapest that can do it:"
+    for k in kinds { choice.push(" ${k.name} (${k.about}),") }
+    choice.push(" or none for one like you")
     [
         Tool {
             name: "start_helper"
             about: "Start another agent on a part that stands alone: a module, research, an independent review. Returns at once. Start all you need, then end your turn, never wait or poll: you are woken once, with every result."
-            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words the person will recognise"},"task":{"type":"string","description":"Everything the helper needs: goal, limits, and how to check it is done. It cannot see your conversation."},"own_copy":{"type":"boolean","description":"Its own Git branch and folder. Use it when several edit files at the same time"},"after":{"type":"array","items":{"type":"string"},"description":"Ids of helpers that must finish first. It gets their results"},"model":{"type":"string","description":"Leave out to use yours"}},"required":["name","task"]}"#
+            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words the person will recognise"},"task":{"type":"string","description":"Everything the helper needs: goal, limits, and how to check it is done. It cannot see your conversation."},"own_copy":{"type":"boolean","description":"Its own Git branch and folder. Use it when several edit files at the same time"},"after":{"type":"array","items":{"type":"string"},"description":"Ids of helpers that must finish first. It gets their results"},"kind":{"type":"string","description":"KINDS"}},"required":["name","task"]}"#.replace("\"KINDS\"", std.json.encode(choice))
         }
         Tool {
             name: "stop_helper"
@@ -84,7 +88,7 @@ priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Clie
     if running >= MAX_HELPERS { return ToolOutput.bad("You already have $MAX_HELPERS helpers running. End your turn. You are woken when they finish.") }
     let body = std.json.encode(StartRequest {
         name: want.name.clone(), dir: me.dir.clone(), prompt: want.task.clone(), parent: me.id.clone(),
-        model: if want.model.is_empty() { me.model.clone() } else { want.model.clone() }, own_copy: want.own_copy, after: want.after.clone(),
+        kind: want.kind.clone(), model: if want.model.is_empty() && want.kind.is_empty() { me.model.clone() } else { want.model.clone() }, own_copy: want.own_copy, after: want.after.clone(),
     })
     let made = post(caller, "/api/agents", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
     let id = (std.json.decode<vitals.core.Agent>(made) ?? me).id.clone()
