@@ -236,3 +236,11 @@ test "a question that waited for a yes says so when nothing was done" {
         assert [i.seq for i in s.items if text_of(lines_of(i, Name {}, Look {}, 40)).contains("Nothing was changed")] == those
     }
 }
+
+test "waiting for the computer is no line of the talk, and does not start the clock" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), vitals.core.Event { ok: false, ..ev(2, "busy", "") }])
+    assert shown(s) == "Asked: Go" && s.pulse is .Some(p) && s.items[p].began == 0
+    let _ = s.fill([ev(3, "status", "Starting")])
+    assert s.pulse is .Some(p) && s.items[p].began > 0
+}

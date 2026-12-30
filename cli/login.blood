@@ -13,7 +13,7 @@ priv fn login(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
         if !vitals.core.is_safe_id(name) { return no("a name may only use a to z, 0 to 9 and -, up to 64 characters") }
         let old = all.find({ a => a.id == name })
         if old is .Some(a) && a.kind != "claude" { return no("$name is an API key account. Change its key in the app") }
-        std.sys.Fs.make_dir_all(home)?
+        if !std.sys.Fs.exists(home)? { std.sys.Fs.create_dir_mode(home, 448)? } // 0700: only the owner
         let dir = if old is .Some(a) { a.config_dir.clone() } else { vitals.accounts.login_dir(home, name)? }
         say("Logging in \"$name\" with Claude Code. In the browser, choose the account that \"$name\" is to be.")
         let _ = with_terminal(vitals.accounts.claude_command(["auth", "login"], dir, std.sys.Env.vars())) catch { std.sys.IoError { .. } => return no("Claude Code could not be started. Install it first: https://claude.com/claude-code") }

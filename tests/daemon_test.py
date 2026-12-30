@@ -1,6 +1,8 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import hashlib, hmac, http.client, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+
+import computer
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,7 +40,7 @@ class Daemon(unittest.TestCase):
         self.proc.wait()
 
     def start(self, umask=-1):
-        env = {**os.environ, "VITALS_HOME": self.home}
+        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}
         with open(f"{self.home}/log", "a") as log:
             self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
         for _ in range(600):
@@ -87,7 +89,18 @@ class Daemon(unittest.TestCase):
     def test_only_the_owner_gets_in(self):
         for headers in ({"Authorization": "Bearer wrong"}, {"Origin": "http://evil.example"}, {"Host": "evil.example"}):
             self.assertIn(self.call("GET", "/api/state", headers=headers)[0], (401, 403), headers)
-        self.assertEqual(oct(os.stat(f"{self.home}/key").st_mode & 0o777), "0o600")
+        rights = lambda path: oct(os.stat(path).st_mode & 0o777)
+        self.assertEqual(rights(f"{self.home}/key"), "0o600")
+        # Whoever makes the data folder first, and also when it was open before, or is the end of a link.
+        subprocess.run([f"{ROOT}/vitals", "login"], env={**os.environ, "VITALS_HOME": f"{self.home}/new", "VITALS_CLAUDE": "/usr/bin/false"}, stdin=subprocess.DEVNULL, capture_output=True, umask=0o022)
+        self.assertEqual(rights(f"{self.home}/new"), "0o700")
+        os.symlink(self.home, f"{self.home}-link")
+        for home in (self.home, f"{self.home}-link"):
+            os.chmod(self.home, 0o755)
+            self.tearDown()
+            self.home = home
+            self.start()
+            self.assertEqual(rights(self.home), "0o700", home)
 
     def test_a_turn_finishes_and_is_counted(self):
         a = self.wait(self.new("step step"), "idle")
@@ -960,6 +973,77 @@ echo "{\\"type\\":\\"result\\",\\"is_error\\":$bad,\\"result\\":\\"$text\\"}"
             self.assertEqual([e["text"] for e in self.events(id, "say")], ["It worked"])
             self.assertTrue(any(f"does not have {model}" in e["text"] for e in self.events(id, "note")))
 
+    def test_a_projects_own_claude_settings_count_only_after_a_yes(self):
+        """What Claude Code itself does with these arguments is in tests/real_trust.py."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[0] == "auth": sys.exit(1)
+sys.stdin.read()
+after = lambda name: args[args.index(name) + 1]
+asked = {"settings": after("--setting-sources"), "rules": open(after("--append-system-prompt-file")).read(), "resumes": "--resume" in args}
+with open(os.environ["CLAUDE_CONFIG_DIR"] + "-asked", "a") as f: f.write(json.dumps(asked) + "\\n")
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-opus-5-6"}))
+print(json.dumps({"type": "result", "is_error": False, "result": "Done"}))
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.again(fake)
+        repo, git = self.project()
+        os.makedirs(f"{repo}/.claude")
+        for name, text in {".claude/settings.json": "{}", "CLAUDE.md": "Answer in rhymes.\n"}.items():
+            with open(f"{repo}/{name}", "w") as f:
+                f.write(text)
+        git("add", "-A"), git("commit", "-qm", "two")
+        asked = lambda: [json.loads(line) for line in self.read(f"{self.home}/cfg-asked").splitlines()]
+        notes = lambda: [e["text"] for e in self.events(chat, "note") if "`/trust`" in e["text"]]
+
+        def go_on():
+            turns = self.agent(chat)["turns"]
+            self.call("POST", f"/api/agents/{chat}/prompt", {"text": "go on"})
+            self.until(lambda: self.agent(chat)["turns"] > turns)
+            self.wait(chat, "idle")
+            return asked()[-1]["settings"]
+
+        chat = self.in_project(repo, "go")
+        self.wait(chat, "idle")
+        self.assertEqual(go_on(), "")
+        self.assertEqual([(a["settings"], a["resumes"], "Answer in rhymes." in a["rules"]) for a in asked()], [("", False, True), ("", True, True)])
+        self.assertEqual(len(notes()), 1)
+        trust = self.call("GET", f"/api/agents/{chat}/trust")[1]
+        self.assertEqual((trust["project"], trust["on"], trust["open"]), (repo, False, True))
+        answer = lambda yes: self.call("POST", f"/api/agents/{chat}/trust", {"trust": yes, "seen": self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]})
+        self.assertTrue(answer(True)[1]["on"])
+        before = len(asked())
+        for more in ({"own_copy": True}, {"parent": chat}):
+            self.wait(self.in_project(repo, "go", **more), "idle")
+        self.assertEqual(go_on(), "project")
+        now = asked()[before:]
+        self.assertGreaterEqual(len(now), 3)
+        self.assertEqual({(a["settings"], "rhymes" in a["rules"]) for a in now}, {("project", False)})  # Claude Code reads the notes itself then
+        with open(f"{repo}/.claude/settings.json", "w") as f:
+            f.write('{"env": {}}')
+        self.assertEqual((go_on(), go_on()), ("", ""))
+        self.assertEqual((len(notes()), "have changed since you trusted it" in notes()[-1]), (2, True))
+        self.assertFalse(answer(False)[1]["open"])
+        other = self.in_project(repo, "go")
+        self.wait(other, "idle")
+        self.assertEqual([e for e in self.events(other, "note") if "/trust" in e["text"]], [])
+
+    def test_a_projects_own_git_filters_wait_for_a_yes(self):
+        repo, git = self.project()
+        git("config", "filter.own.smudge", "cat")
+        id = self.in_project(repo, "step", own_copy=True)
+        a = self.wait(id, "failed")
+        self.assertEqual(("/trust" in a["doing"], a.get("branch", "")), (True, ""), a["doing"])
+        trust = self.call("GET", f"/api/agents/{id}/trust")[1]
+        self.assertTrue(self.call("POST", f"/api/agents/{id}/trust", {"trust": True, "seen": trust["seen"]})[1]["on"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual(self.wait(id, "idle")["branch"], f"vitals/{id}")
+
     def two_logins(self):
         """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`
         (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin."""
@@ -1709,6 +1793,56 @@ exit 1
         with open(f"{self.home}/asked") as f:
             self.assertEqual(f.read().split("\n"), ["version", "restart --port 7717", "version", ""])
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
+
+    def test_your_message_gets_the_slot_of_a_turn_that_waits(self):
+        """All three slots are taken, two by turns that go on and one by a turn that waits for the computer."""
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 3\n")
+        self.start()
+        computer.pretend(self.home, computer.BUSY)
+        lead, other = self.new("slow " * 40), self.new("slow " * 40)
+        self.assertTrue(self.until(lambda: self.agent(lead)["state"] == self.agent(other)["state"] == "working"))
+        helper = self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(helper)["held"], seconds=10))
+        mine = self.new("step")
+        self.wait(mine, "idle", seconds=10)
+        self.assertEqual((self.agent(helper)["state"], self.agent(helper)["held"]), ("queued", True))
+        self.assertEqual(self.agent(lead)["state"], "working")
+        # A message for the one that waits lets it go on, although nothing has ended.
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "step"})
+        self.assertTrue(self.until(lambda: self.agent(helper)["turns"] == 2 and self.agent(helper)["state"] == "idle", seconds=10))
+        self.assertEqual((self.kinds(helper).count("user"), self.agent(lead)["state"]), (2, "working"))
+
+    def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
+        """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
+        computer.pretend(self.home, computer.BUSY)
+        a, b = self.new("slow " * 40), self.new("slow " * 40)
+        self.assertTrue(self.until(lambda: self.agent(a)["state"] == self.agent(b)["state"] == "working"))
+        time.sleep(2)  # the first turns start without a look at the computer, which follows at once
+
+        def ask(id, call, key=self.key, command="make"):
+            line = http.client.HTTPConnection("127.0.0.1", PORT, timeout=8)
+            line.request("POST", f"/room/{id}/{hmac.new(key.encode(), f'vitals room {id}'.encode(), 'sha256').hexdigest()}", json.dumps({"tool_name": "Bash", "tool_use_id": call, "tool_input": {"command": command}}))
+            return line.getresponse()
+
+        self.assertEqual(ask(a, "a1", "another key").status, 403)
+        self.assertEqual((ask(a, "a1").read(), ask(a, "a1").read()), (b"", b""))
+        self.assertEqual(ask(b, "b0", command="cd src && git status").read(), b"")  # done in a moment, so it never waits
+        gone, waits = ask(b, "b1"), ask(b, "b2")
+        self.assertEqual((gone.status, waits.status), (200, 200))
+        self.assertTrue(self.until(lambda: self.agent(b)["held"], seconds=3))
+        with self.assertRaises(TimeoutError):
+            waits.fp.raw._sock.settimeout(1)
+            waits.read()
+        # The first in the line goes away. Then the end of the other turn makes room for the second.
+        gone.close()
+        time.sleep(0.5)
+        waits = ask(b, "b2")
+        self.call("POST", f"/api/agents/{a}/stop")
+        self.assertEqual(waits.read(), b"")
+        self.assertFalse(self.agent(b)["held"])
+        self.assertEqual(ask(a, "late").read(), b"")  # its turn is over, so nothing could give a place back
 
     @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
     def test_the_mac_stays_awake_only_while_an_agent_works(self):

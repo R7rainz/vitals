@@ -19,6 +19,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
+| `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out. `detail`: what a yes would do, for Vitals itself |
@@ -254,6 +255,28 @@ while something on the screen needs it.
 
 A look costs about 46 ms of processor time and one at the battery 11 ms more, measured on a busy Mac: with an open app about 1% of one core.
 
+## A project's own Claude settings
+
+`.claude/settings.json` in the folder of a chat can run commands and send a login to another address, and Claude Code does not ask about
+it when it is started by a program. So it counts only for a project that the person trusts. `trust_of` in `core/trust.blood` decides
+that, and nothing else does. The runner asks it before every start of Claude Code, whatever started the turn.
+
+- **Without trust Claude Code gets no settings files at all**, also when the project has none: it takes one that appears during a turn.
+  Vitals then hands over the notes itself: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` and what they name with `@`, or
+  `AGENTS.md` where a folder has no `CLAUDE.md`, from the highest folder down. Only plain files that really lie in the project are
+  read, 100 KB in all. A `note` names what was left out. Rules for some files only and the notes of deeper folders are not handed over.
+- **With trust** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
+  tried is in docs/LESSONS.md.
+- The answers are in `<home>/trust.json`, by the real path of the project. A copy that `git worktree` made counts as its original, when the
+  original knows that copy. A project inside a project is one of its own.
+- An answer holds for the settings as they were. `seen` is their fingerprint, `none` without a file. `on` tells whether they count from
+  the next turn on, `open` that the person has not answered for them, `changed` that they trusted the project with other ones.
+- The same yes lets file filters run that the project's own Git settings name, or could name through an `includeIf`,
+  and what those settings tell the Git LFS of the person to start.
+  `make_copy` in `daemon/copy.blood` asks for it, and without it that turn ends with an `error` that names `/trust`. It holds for all of
+  them, because a clone or a pull does not write those settings.
+- While it is `open`, a `note` says so once in each chat, with the fingerprint as `detail`. It holds nothing up. Helpers do not say it.
+
 ## Answering a question
 
 `Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
@@ -280,6 +303,34 @@ If one of them fails, is stopped or is deleted, it does not start: it is `stoppe
 with the other results. One that was cut off, asks the person or has a reminder is not finished yet. An id that is not such a
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.
+
+## While the computer is busy
+
+So that many agents do not choke it. `vitals.calm = false` switches all of this off.
+
+- **Lower priority.** A runner, and all it starts, runs with `nice` 10. So the person's own programs and Vitals itself go first.
+- **Busy** is a load of more than 1.5 for each core, less than 10% of the memory free, or a Mac that says it is hot. Calm again is a load
+  below 1, 15% free and no heat. The load is the higher one of the last minute's average and of this moment, which Vitals works out from
+  two averages. When fewer than half of the cores are wanted at this moment, the average does not count: it remembers a crowd for
+  minutes after it has gone. Vitals looks every 5 seconds, and only while a turn runs.
+- **Commands** then take turns, oldest first: one for every 4 cores, and always one. The project's check is such a command too. One that
+  runs already is left alone.
+- **Many at once.** A look notices a command only after it has begun, and a team begins together. So also while it is calm, only one
+  command for every 2 cores may have begun in the last 10 seconds, and always two. Older ones do not count, so a command that runs for
+  hours holds up nobody.
+- **Quick commands never wait**, such as `ls`, `grep` or `git status`. `QUICK` in `daemon/calm.blood` lists them.
+- **Turns** then wait as well, but 2 always go on. What the person sent starts at once, and only its commands take turns. When memory is
+  short it waits too, before what agents sent. A turn that waits gives its slot to what the person sent and goes back to the head of the line
+  for slots. A turn counts as the person's also when a message of theirs waits behind it.
+- Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
+  ended it. A command that Claude Code puts in the background gives its place back at once.
+
+A command asks with `POST /room/<agent>/<pass>` and `{"tool_use_id","tool_input":{"command"}}`, and **the end of the answer means that it may start**. While it has
+to wait, only the head of the answer comes. After any failure it starts too, but not when Vitals has
+ended: closing stops all runners before it lets go of these answers, and ours look whether Vitals still answers. Only a command of
+Claude Code may start when Vitals is killed. `<pass>` is `room_pass` in `core/home.blood`: it lets one
+agent's commands stand in the line and nothing more, because Claude Code gets it in its arguments, where others can read it.
+Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`.
 
 ## HTTP API
 
@@ -314,6 +365,8 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
+| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed}`, see "A project's own Claude settings" |
+| `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
@@ -326,12 +379,12 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | `{slots,model,effort,mode,awake,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `GET /api/config` | | `{slots,model,effort,mode,awake,calm,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
 
-`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts".
+`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts", `Agent.held` in "While the computer is busy".
 
 `Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be listed, or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
@@ -345,7 +398,7 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `change_setting` lists.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.hints`, `vitals.work`, `vitals.panes`,
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
   `rgb(r, g, b)`. Empty is the app's own colour.

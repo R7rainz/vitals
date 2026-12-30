@@ -38,20 +38,22 @@ pub struct ClaudeRead {
     pub refused: Vec<str> = []
 }
 
-/// The command for one turn. Lean on purpose: see "Claude Code as an engine" in docs/LESSONS.md.
-pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
+/// The command for one turn. Lean on purpose: see "Claude Code as an engine" in docs/LESSONS.md. `trusted` is whether the project's own
+/// settings count. Without that Claude Code gets no settings files at all, because it also takes one that appears during the turn.
+/// `rules` is a file with what the agent is told besides the prompt.
+pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rules: str) -> Vec<str> {
     let reads = vitals.core.only_reads(turn.mode)
     let args: Vec<str> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-        "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
-        "--permission-mode", if reads { "plan" } else { "auto" },
+        "--strict-mcp-config", "--setting-sources", if trusted { "project" } else { "" }, "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
+        "--permission-mode", if reads { "plan" } else { "auto" }, "--append-system-prompt-file", rules.clone(),
     ]
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
     if !mcp_config.is_empty() {
         // Nobody can be asked, and where auto mode has no safety check a search would be refused.
         let allowed = if reads { "mcp__vitals,WebSearch" } else { "mcp__vitals" }
-        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", allowed, "--append-system-prompt", if turn.role.is_empty() { HOUSE_RULES.clone() } else { "$HOUSE_RULES\n${turn.role}" }] {
+        for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", allowed] {
             args.push(part.clone())
         }
     }
@@ -61,6 +63,9 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
     }
     args
 }
+
+/// What the agent is told besides the prompt. `notes` are those of the project, which come last.
+pub fn rules_text(turn: Turn, notes: str) -> str { std.text.join([s.trim() for s in [HOUSE_RULES.clone(), turn.role.clone(), notes.clone()] if !s.is_empty()], "\n\n") }
 
 /// Turns one output line into events. Unknown lines give none: the format grows over time.
 pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {

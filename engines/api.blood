@@ -142,9 +142,12 @@ priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
     emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_INPUT), call: call.id.clone() })
     let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port, mode: t.turn.mode.clone() }
     let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
+    let may_run = call.name != "run_command" || vitals.tools.wait_for_room(caller, call.id, text_at(std.json.Value.parse(input) ?? std.json.Value.Null, "command"))
     // The daemon's own API is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
-    let out = provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) }
+    let out = if may_run {
+        provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) }
+    } else { vitals.tools.ToolOutput.bad("Vitals closed before this command could start, so it did not run") }
     let shown = clip(without_key(out.text, t.key), MAX_TOOL_TEXT)
     emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL), call: call.id.clone() })
     Outcome { id: call.id.clone(), ok: out.ok, text: shown }

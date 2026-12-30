@@ -120,27 +120,27 @@ test "the code of a failure counts more than its words" {
 
 test "only the account that owns a conversation resumes it" {
     let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", session: "s-1", session_account: "one", handoff: "did X" }
-    assert claude_args(turn, "one", "").contains("--resume")
-    assert !claude_args(turn, "two", "").contains("--resume")
+    assert claude_args(turn, "one", "", false, "/r").contains("--resume")
+    assert !claude_args(turn, "two", "", false, "/r").contains("--resume")
     assert prompt_for(turn, "one") == "go"
     assert prompt_for(turn, "two").contains("did X")
 }
 
 test "the instructions of a kind come after the house rules" {
     let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", role: "Change nothing." }
-    assert claude_args(turn, "one", "{}").contains("$HOUSE_RULES\nChange nothing.")
-    assert claude_args(Turn { role: "", ..turn.clone() }, "one", "{}").contains(HOUSE_RULES)
+    assert rules_text(turn, "Notes") == "${HOUSE_RULES.trim()}\n\nChange nothing.\n\nNotes"
+    assert rules_text(Turn { role: "", ..turn.clone() }, "") == HOUSE_RULES.trim()
 }
 
 test "a chat that only plans gets no shell and no editor, and is told how to hand over its plan" {
     let turn = Turn { agent: "a", dir: "/", prompt: "add a button", home: "/", mode: "plan" }
-    let args = std.text.join(claude_args(turn, "one", "{}"), " ")
-    assert args.contains("--tools Read,Grep,Glob,WebSearch --permission-mode plan") && args.contains("--allowedTools mcp__vitals,WebSearch ")
+    let args = std.text.join(claude_args(turn, "one", "{}", true, "/r"), " ")
+    assert args.contains("--tools Read,Grep,Glob,WebSearch --permission-mode plan") && args.ends_with("--allowedTools mcp__vitals,WebSearch")
     assert prompt_for(turn, "one").starts_with("add a button\n\n[Vitals: for this message") && prompt_for(turn, "one").contains("offer_plan")
     let auto = Turn { mode: "auto", ..turn.clone() }
-    assert std.text.join(claude_args(auto, "one", "{}"), " ").contains("--tools Bash,Read,Edit,Write,WebSearch --permission-mode auto") && prompt_for(auto, "one") == "add a button"
+    assert std.text.join(claude_args(auto, "one", "{}", true, "/r"), " ").contains("--tools Bash,Read,Edit,Write,WebSearch --permission-mode auto") && prompt_for(auto, "one") == "add a button"
     // The instructions stay the same, or the whole conversation would have to be paid for again.
-    assert claude_args(turn, "one", "{}").contains(HOUSE_RULES)
+    assert rules_text(turn, "").contains(HOUSE_RULES)
 }
 
 test "a model the account does not have is no answer, and the ending says so" {
@@ -189,4 +189,12 @@ test "numbers no turn can reach are capped, and an impossible time is no time" {
     let limit = ClaudeRead { account: "main" }
     let _ = translate(mut limit, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":18446744073709551615}}"#)
     assert limit.ending is .Some(.AccountDown { reason: "limit", until: 0, window: "" })
+}
+
+test "the hook asks for room for its own agent, and does not get the key" {
+    let turn = Turn { agent: "a1", dir: "/", prompt: "go", home: "/", port: 7717 }
+    let hook = room_hook(turn, "the-key")
+    let _ = std.json.Value.parse(hook)?
+    assert hook.contains("\"http://127.0.0.1:7717/room/a1/${vitals.core.room_pass("the-key", "a1")}\"")
+    assert !hook.contains("the-key")
 }

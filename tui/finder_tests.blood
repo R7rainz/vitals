@@ -212,6 +212,35 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     assert app.calls.len() == 2 && app.confirm is .None && app.box.input.text() == "yes"
 }
 
+test "a project is trusted only after the question for it was on the screen" {
+    let app = writing_to("c")
+    press(mut app, "/trust")
+    enter(mut app)
+    let ask = Call.Trust { id: "c", off: false }
+    assert app.calls.contains(ask)
+    app.calls.clear()
+    let answer = std.json.encode(vitals.core.Trust { project: "/work/shop", seen: "abc", open: true })
+    let _ = app.on_msg(.Answer { call: ask.clone(), text: answer.clone() })
+    let text = picture(mut app, 80, false)
+    assert text.contains("Trust this project?") && text.contains("/work/shop") && text.contains(vitals.core.OWN_SETTINGS)
+    // Any other key is a no, and a window too small to show it all takes no yes.
+    app.now += 500
+    press(mut app, "n")
+    assert app.confirm is .None && app.calls.is_empty()
+    let _ = app.on_msg(.Answer { call: ask, text: answer.clone() })
+    app.now += 500
+    app.fit(80, 12, 10_000)
+    press(mut app, "y")
+    assert app.calls.is_empty() && app.confirm is .Some(_)
+    app.fit(80, 24, 10_000)
+    app.calls.clear()
+    press(mut app, "y")
+    assert app.calls == [Call.SetTrust { id: "c", trust: true, seen: "abc" }]
+    app.calls.clear()
+    let _ = app.on_msg(.Answer { call: .Trust { id: "c", off: true }, text: answer })
+    assert app.calls == [Call.SetTrust { id: "c", trust: false, seen: "abc" }]
+}
+
 test "a check is saved only after the whole command and the project were on the screen" {
     let app = ready(80)
     app.go("c")

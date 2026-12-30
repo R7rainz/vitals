@@ -1,0 +1,89 @@
+/// What a project's CLAUDE.md files say, for a Claude Code that gets no settings files and then reads none of them itself. Nobody has
+/// trusted this project, so only plain files that really lie in it are read, never through a link or a name that leads out.
+/// What is left out is named. Claude Code reads the same files itself once the person trusts the project.
+namespace vitals.engines
+
+/// Of all files together. More than anybody writes for an agent.
+const MAX_TOLD: u64 = 100_000
+/// How far a file that names a file that names a file is followed, and how many names are looked at.
+const MAX_HOPS: u64 = 5
+const MAX_LOOKS: u64 = 500
+
+/// Told in their place and before them.
+const DEEPER: str = "A folder below yours can have a CLAUDE.md of its own. Read it before you work there."
+
+pub struct Notes {
+    pub text: str = ""
+    /// Each with the reason.
+    pub left_out: Vec<str> = []
+    /// Real paths, so that nothing comes twice and a circle ends.
+    seen: Vec<str> = []
+    looks: u64 = 0
+}
+
+/// The files of `dir` and of every folder above it, the highest first, as Claude Code takes them.
+pub fn read_notes(dir: str) -> Notes needs { std.sys.Fs } {
+    let n = Notes { text: DEEPER.clone() }
+    let real = std.sys.Fs.resolve(dir) ?? return n
+    let (root, _) = vitals.core.project_at(real)
+    let folders: Vec<str> = [real.clone()]
+    loop { folders.push(std.path.parent(folders[folders.len() - 1]) ?? break) }
+    folders.reverse()
+    for folder in folders {
+        // What lies above the project may not lead out of its own folder either.
+        let within = if folder == root || folder.starts_with("$root/") { root.clone() } else { folder.clone() }
+        let had = n.seen.len()
+        for name in ["CLAUDE.md", ".claude/CLAUDE.md"] { n.add("$folder/$name", within, 0) }
+        if n.seen.len() == had { n.add("$folder/AGENTS.md", within, 0) }
+        let rules = "$folder/.claude/rules"
+        let names = [e.name.clone() for e in std.sys.Fs.list(rules) ?? [] if e.name.ends_with(".md")]
+        names.sort()
+        for name in names { n.add("$rules/$name", within, 0) }
+    }
+    n
+}
+
+priv fn Notes.add(mut n: Notes, path: str, within: str, hops: u64) needs { std.sys.Fs } {
+    n.looks += 1
+    if n.looks > MAX_LOOKS || !(std.sys.Fs.exists(path) ?? false) { return }
+    let real = std.sys.Fs.resolve(path) ?? ""
+    if n.seen.contains(real) { return }
+    if !real.starts_with(if within == "/" { "/" } else { "$within/" }) { return n.leave(path, "lies outside the project") }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(real, MAX_TOLD) ?? return n.leave(path, "is too long or no plain file")
+    let text = bytes.to_str() ?? return n.leave(path, "is no text")
+    if n.text.len() + text.len() > MAX_TOLD { return n.leave(path, "is too long with the others") }
+    n.seen.push(real.clone())
+    if is_for_some_files(text) { return n.leave(path, "is for some files only") }
+    n.text.push("\n\nContents of $path (notes for agents):\n\n${text.trim()}")
+    if hops == MAX_HOPS { return }
+    for name in named_files(text) {
+        if name.starts_with("~") { n.leave(name, "lies outside the project") } else {
+            n.add(if name.starts_with("/") { name.clone() } else { "${std.path.parent(real) ?? "/"}/$name" }, within, hops + 1)
+        }
+    }
+}
+
+priv fn Notes.leave(mut n: Notes, path: str, why: str) {
+    if n.left_out.len() == 5 { return }
+    let line = "${vitals.core.name_in_sight(path)} $why"
+    if !n.left_out.contains(line) { n.left_out.push(line) }
+}
+
+/// A rule can say in its header for which files it counts.
+priv fn is_for_some_files(text: str) -> bool {
+    let text = text.replace("\r\n", "\n")
+    if !text.starts_with("---\n") { return false }
+    let end = text.find_from("\n---", 3) ?? return false
+    text[0..end].contains("\npaths:")
+}
+
+/// The files that a text names with `@`, each a word of its own and not in a block of code. Many such words are no files.
+fn named_files(text: str) -> Vec<str> {
+    let (out, code): (Vec<str>, bool) = ([], false)
+    for line in text.split("\n") {
+        if line.trim().starts_with("```") { code = !code }
+        if code { continue }
+        for word in line.trim().split(" ") { if word.len() > 1 && word.starts_with("@") { out.push(word[1..].clone()) } }
+    }
+    out
+}
