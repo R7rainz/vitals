@@ -105,11 +105,12 @@ fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ma
     if a.team.more > 0 { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", margin)}${ui.tokens.fit(a.team_rest(), room, .Right)}", ink: .Soft }]) }
 }
 
-/// `+4 more, 2 done`.
+/// `+4 more, 2 done`: those that still have something going on, and the others.
 priv fn App.team_rest(a: App) -> str {
     let done: u64 = 0
     for k in a.team_of(a.find(a.team.lead) ?? return "") { if !a.team.rows.contains(a.agents[k].id) && a.agents[k].is_finished() { done += 1 } }
-    "+${a.team.more} more${if done > 0 { ", $done done" } else { "" }}"
+    let open = a.team.more - std.num.min<u64>(done, a.team.more)
+    if open == 0 { "+$done done" } else { "+$open more${if done > 0 { ", $done done" } else { "" }}" }
 }
 
 /// How many tasks of its own list it has done, and how many are on it. Without a list its beat stands there, and never a share that

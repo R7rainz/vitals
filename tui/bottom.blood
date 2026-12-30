@@ -95,7 +95,7 @@ priv fn App.place(a: App, width: u64) -> str {
     if a.find(a.cursor) is .Some(i) {
         // Its own copy lies in a folder that says nothing to people.
         dir = if a.agents[i].project.is_empty() { a.agents[i].dir.clone() } else { a.agents[i].project.clone() }
-        branch = a.agents[i].branch.clone()
+        branch = branch_word(a.agents[i])
     }
     if branch.is_empty() { branch = a.branches.get_cloned(dir) ?? "" }
     let path = short_dir(dir, a.user_home)
@@ -174,7 +174,9 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         if a.has_team() { out.push(hint("Tab", terminal.KEY_TAB, "helpers")) }
         out.push(hint("/", '/', "commands"))
         if a.used.is_empty() { out.push(hint("Esc", terminal.KEY_ESCAPE, "keys")) }
-        out.push(if a.find(a.cursor) is .Some(i) && a.agents[i].is_running() { hint("Ctrl+C", 0, "stop") } else { hint("Ctrl+G", 0, "agents") })
+        if a.find(a.cursor) is .Some(i) && a.agents[i].is_running() { out.push(hint("Ctrl+C", 0, "stop")) }
+        // The open list says it itself.
+        if !a.shows_list() { out.push(hint("Ctrl+L", 0, "agents")) }
         if a.reader.is_open() { out.push(hint("Ctrl+O", 0, "work")) }
         return out
     }

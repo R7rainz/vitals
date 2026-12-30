@@ -83,6 +83,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     learn_zone(mut a)
                     // Before the frame, so a picture is there when its cells are.
                     tell_terminal(a.picture_codes())
+                    a.colour_caret(v.color_depth())
                     a.draw(mut v)
                     // A new size can open a timeline.
                     send_calls(mut a, calls, panes, files)
@@ -130,6 +131,18 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         if status != 0 && app.now == 0 { std.sys.Stdio.eprintln("vitals: the app needs a terminal. In a script, use: vitals run \"what you want done\"") }
         Ended { status: if status == 0 { 0 } else { 1 }, next: app.beside.next, again: if app.reopen { .Some(app.cursor.clone()) } else { .None } }
     }
+}
+
+/// Gives the caret the colour of bold text, for a terminal with a dark ground has a bright one, which a light theme would hide. Every way out,
+/// also a crash, gives the terminal its own again.
+priv fn App.colour_caret(mut a: App, depth: std.sys.ColorDepth) needs { std.os.Libc, std.os.ExitCleanup } {
+    if depth is .Mono || a.caret == .Some(a.look.strong) { return }
+    a.caret = .Some(a.look.strong)
+    let c = a.look.strong.raw()
+    let on = std.bytes.Bytes.with_capacity(16)
+    terminal.write_cursor_color(mut on, (c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8())
+    // 1 is the place of this colour among what the way out puts back.
+    let _ = std.os.term_exit_set_prop_for(1, 1, 1, on.view_of(), b"\x1b]112\x07")
 }
 
 /// The clock on the wall, looked at once a minute, because people travel and clocks change.

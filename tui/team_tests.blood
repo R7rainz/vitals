@@ -303,8 +303,13 @@ test "a big team has a few rows by what matters now, and the rest is counted" {
         app.settings.team = "top"
         app.fit(w, h, 10_000)
         assert app.team.top && app.team.rows == shown
-        assert picture_of(mut app, w.to_u16(), h.to_u16()).contains(if shown.len() == 5 { "+3 more, 3 done" } else { "+5 more, 3 done" })
+        assert picture_of(mut app, w.to_u16(), h.to_u16()).contains(if shown.len() == 5 { "+3 done" } else { "+2 more, 3 done" })
     }
+    // A row that would only count one has room for that one.
+    let six = leading([helper("h$i", "working", 2000 + i) for i in 0u64..6], 100, 40)
+    six.settings.team = "top"
+    six.fit(100, 40, 10_000)
+    assert six.team.rows.len() == 6 && six.team.more == 0 && six.score_height() == 6
 }
 
 priv fn far(state: str) -> vitals.core.Agent { vitals.core.Agent { tasks_done: 2, tasks: 5, ..helper("h1", state, 2000) } }

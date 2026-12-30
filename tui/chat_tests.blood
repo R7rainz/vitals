@@ -239,7 +239,24 @@ test "an agent with its own copy names the project, not the folder of the copy" 
     app.agents[i].held = true
     let _ = app.on_key('l', terminal.MOD_CTRL)
     let row = [l.clone() for l in picture(mut app, 80, false).lines() if l.contains("› Agent a")]
+    // The name Vitals gave the branch says nothing.
+    app.agents[i].branch = "vitals/ad5585efe68ce"
+    let _ = app.on_key('l', terminal.MOD_CTRL)
+    assert picture(mut app, 80, false).contains("shop   own branch")
     assert row.len() == 1 && row[0].contains("waiting 9s") && !row[0].contains("⠤")
+}
+
+test "the head of the list closes it, and is no letter of what is being typed" {
+    let app = ready(120)
+    app.go("a")
+    app.write()
+    press(mut app, "half")
+    assert picture(mut app, 120, false).contains("Ctrl+L")
+    let _ = app.on_key('l', terminal.MOD_CTRL)
+    app.fit(120, 24, 10_000)
+    assert app.shows_list() && app.is_writing()
+    let _ = app.on_msg(.Click { on: .List })
+    assert !app.shows_list() && app.is_writing() && app.box.input.text() == "half"
 }
 
 test "the box grows with the text, and the conversation keeps its room" {

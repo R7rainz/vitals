@@ -50,6 +50,10 @@ pub struct App {
     /// What the daemon can see of `shown`.
     pub shown_told: str = ""
     pub rows: Vec<Row> = []
+    /// The agents in `rows` by their names, because an agent that goes moves the others in `agents`.
+    pub row_ids: Vec<str> = []
+    /// The colour the caret of the terminal has.
+    pub caret: Option<ui.tokens.PackedColor> = .None
     /// The look the person has, while another theme is only tried on.
     pub own_look: Option<Look> = .None
     /// Leads whose helpers the person put out of sight in the list.
@@ -441,10 +445,19 @@ priv fn App.forget(mut a: App, id: str) {
     a.list_changed(before)
 }
 
+/// The rows of the list. While the keys are in it they keep their order. On the screen with all agents who needs the person goes to the top
+/// at once.
+fn App.lay_rows(mut a: App) {
+    let held: Map<str, u64> = Map.new()
+    if a.pane is .List && !a.overview { for i in 0..a.row_ids.len() { held.insert(a.row_ids[i].clone(), i) } }
+    a.rows = fold(a.agents, arrange(a.agents, held), a.folded)
+    a.row_ids = [a.agents[r.at].id.clone() for r in a.rows]
+}
+
 /// The order after agents came, went or changed. The cursor stays on its agent, or near `before`, the row it was
 /// on. That has to be asked for before an agent goes, because `rows` points into `agents`.
 pub fn App.list_changed(mut a: App, before: u64) {
-    a.rows = fold(a.agents, arrange(a.agents), a.folded)
+    a.lay_rows()
     a.check_team()
     if a.rows.is_empty() && !a.fresh { return a.new_chat() }
     if !a.fresh && a.find(a.cursor) is .None {

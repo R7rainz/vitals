@@ -36,7 +36,7 @@ fn App.draw_fresh(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         return a.draw_box(mut v, t, width)
     }
     let rows = a.talk_rows()
-    let tips = [("/", "commands and skills"), ("Esc, then Space", "every key"), ("Ctrl+G", "your agents, and what each one does")]
+    let tips = [("/", "commands and skills"), ("Esc, then Space", "every key"), ("Ctrl+L", "your agents")]
     v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
         if rows < tips.len() + 2 { return }
         for _ in 0..(rows - tips.len()) / 2 { a.line(mut v, t, width, false, []) }
@@ -54,7 +54,7 @@ fn App.draw_panel(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     for _ in 0..a.air_above() { a.line(mut v, t, a.panel(), false, []) }
     // Where people meet it, it says how to open and close it.
     a.line(mut v, t, a.panel(), false, [Piece { text: "${edge}Agents", ink: .Quiet }, Piece { text: pad_left("Ctrl+L", a.panel() - 1 - LIST_AT - "Agents".len()), ink: .Soft }])
-    v.on_click(Msg.Click { on: .Key { code: a.look.keys.list } })
+    v.on_click(Msg.Click { on: .List })
     if a.is_roomy() { a.line(mut v, t, a.panel(), false, []) }
     v.col(width: wide(a.panel()), height: wide(a.list_rows()), clip: true) { mut v => a.draw_list(mut v, t) }
     for w in a.list_foot() { a.line(mut v, t, a.panel(), false, [Piece { text: ui.tokens.fit("$edge${w.row()}", a.panel() - 1, .Right), ink: w.ink }]) }
@@ -100,7 +100,7 @@ priv fn App.draw_agent(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: u64, width
     ]
     let used = deep + name.str_width()
     // The number of those it hides, and its branch where that has room as a whole.
-    for more in [if row.folded > 0 { "+${row.folded}" } else { "" }, clean(x.branch, false)] {
+    for more in [if row.folded > 0 { "+${row.folded}" } else { "" }, branch_word(x)] {
         if more.is_empty() || used + 2 + more.str_width() > deep + left { continue }
         parts.push(Piece { text: "  $more", ink: .Soft })
         used += 2 + more.str_width()
