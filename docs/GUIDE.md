@@ -580,7 +580,6 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/helpers` | The helpers of this chat, and what each one did. Tab too. With a name behind it, that helper |
 | `/pane` | A helper or another chat in a [pane of the terminal](#see-them-work-in-panes-of-the-terminal) |
 | `/chats` | Go to another chat. `/resume` is the same |
-| `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 
 ### By themselves
 
@@ -610,6 +609,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
 | `/usage` | Limits, tokens, money, and this computer. `/cost` and `/stats` are the same |

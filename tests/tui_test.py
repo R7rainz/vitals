@@ -199,9 +199,7 @@ class Tui(unittest.TestCase):
         app.keys("y")
         self.see(app, "step mauve is deleted. /deleted brings it back")
         self.gone(other, "1 agent")
-        app.keys("i")
-        self.see(app, "/ commands")
-        app.keys("/deleted", ENTER)
+        app.keys("/deleted", ENTER)  # letters go into the box of the new chat already
         self.see(app, "Deleted chats,")
         app.keys("\x18")  # Ctrl+X, and then no
         self.see(app, 'Delete "step mauve" for good?')
