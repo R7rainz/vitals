@@ -11,6 +11,7 @@ const WHEEL: i64 = 3
 /// One event from the terminal. `raw` holds pasted text.
 pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
     a.by_key = ev is .Key { .. }
+    if ev is .Key { .. } | .Paste { .. } || ev is .Mouse { kind, .. } && kind != terminal.MOUSE_MOVE { a.beside.touched = true }
     match ev {
         // A key held down is never an answer to a question.
         .Key { code, mods, kind, .. } => if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { .None } else { a.on_key(code, mods) }
@@ -72,7 +73,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         if code == 'y' || code == 'Y' {
             a.calls.push(call_for(sure))
             if a.form is .Some(f) { a.form = .Some(Form { sent: true, problem: "", ..f.clone() }) }
-        }
+        } else if sure is .Tmux { install } { a.say(by_hand(install), false) }
         return .Redraw
     }
     if a.menu && !a.menu_key(code) { return .Redraw }
@@ -183,6 +184,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.copy_code => a.copy_pointed(true)
         c if c == k.split => a.toggle_split()
         c if c == k.list => a.toggle_list()
+        c if c == k.pane => a.open_beside(a.cursor.clone())
         c if c == k.accounts => {
             a.accounts = .Some([])
             a.calls.push(.Accounts)
@@ -199,6 +201,7 @@ priv fn call_for(c: Confirm) -> Call {
         .Delete { id } => .Delete { id: id.clone() }
         .DeleteAccount { id } => .DeleteAccount { id: id.clone() }
         .DeleteAutomation { id, .. } => .DeleteAutomation { id: id.clone() }
+        .Tmux { install } => .GoToTmux { install: install.clone() }
         .Review { id } => .Review { id: id.clone() }
         .Check { id, command, .. } => .SetCheck { id: id.clone(), command: command.clone() }
         // Sure only when the warning was on the screen.

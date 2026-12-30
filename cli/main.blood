@@ -54,7 +54,8 @@ pub fn main() -> u8 {
         let at = vitals.tools.Caller { agent: "", home: vitals.core.home_dir(), port: port.to_u64() }
         let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
         if start_of(words) is .Some(start) {
-            return provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, vitals.tui.Handlers } { vitals.tui.run(port, start.clone()) }
+            let end = provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, vitals.tui.Handlers } { vitals.tui.run(port, start.clone()) }
+            return if end.next is .Some(t) { go_to_tmux(t, port) } else { end.status }
         }
         match first {
             "run" | "-p" | "--print" => provide { http.DnsLookup, http.ClientFetch(local) } { answer(at, rest) }

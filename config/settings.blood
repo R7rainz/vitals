@@ -43,6 +43,9 @@ pub struct Settings {
     pub hints: bool = true
     /// Whether the app shows the steps of a turn `open` or `closed` behind its pulse.
     pub work: str = "closed"
+    /// Whether helpers get a pane of the terminal: `auto`, `ask` or `off`, and how many at once beside their lead.
+    pub panes: str = "auto"
+    pub panes_most: u64 = 2
     /// Ways to work that an agent can be started as.
     pub agents: Vec<Kind> = built_in_kinds()
     pub notify: Notify = Notify {}
@@ -71,6 +74,8 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             // The dots beside the chat are gone. A file that still names them stays good.
             "rail" => { let _ = yes_no(e.value, "vitals.rail")? }
             "work" => out.work = work_name(e.value)?
+            "panes" => out.panes = panes_name(e.value)?
+            "panes_most" => out.panes_most = whole(e.value, 1, 6, "vitals.panes_most")?
             "agents" => out.agents = kinds_of(e.value)?
             "notify" => out.notify = notify_of(e.value)?
             "theme" => out.theme = theme_of(e.value)?
@@ -193,6 +198,16 @@ priv fn work_name(value: lua.Value) -> str fails { Wrong } {
         "open" => "open"
         "closed" | "" => "closed"
         _ => fail Wrong { why: "vitals.work must be \"open\" or \"closed\"" }
+    }
+}
+
+priv fn panes_name(value: lua.Value) -> str fails { Wrong } {
+    match text_of(value) ?? "?" {
+        "" => "auto"
+        "auto" => "auto"
+        "ask" => "ask"
+        "off" => "off"
+        _ => fail Wrong { why: "vitals.panes must be \"auto\", \"ask\" or \"off\"" }
     }
 }
 

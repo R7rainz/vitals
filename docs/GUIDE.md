@@ -85,6 +85,7 @@ model or the effort under the box opens the same list.
 | `/effort high` | How hard it thinks: `low`, `medium`, `high`, `xhigh` or `max`. Shift+Tab goes through them |
 | `/agent` | Name, model and effort of this chat on one screen, also for all new chats |
 | `/helpers` | The helpers of this chat |
+| `/pane` | A helper or another chat in a [pane of the terminal](#see-them-work-in-panes) |
 | `/name Invoice bug` | Another name for this chat |
 | `/timeline` | Your messages, to read again or go back to |
 | `/team`, `/plan`, `/automate`, `/remind` | See below |
@@ -120,6 +121,17 @@ also just ask in your own words: "use two helpers, one for the page and one for 
 - A helper can wait for others, for example a reviewer that starts when the page and the tests are done.
 - The first agent leads. It is woken when its helpers are done, and only it notifies you.
 - Stopping the lead stops its helpers.
+
+### See them work, in panes
+
+In Rex, tmux, WezTerm, Zellij and Kitty (with `allow_remote_control` and `listen_on` set), the helpers of the open chat get a pane of the
+terminal beside it, two at a time. A pane is the whole app on that helper, so you can type to it. It closes a few seconds after the helper is
+done, unless you used it. A helper that failed or asks you something keeps its pane.
+
+- `/pane` opens a helper or another chat in a pane, and so does `P` in the list and in Ctrl+G. A pane you opened stays.
+- `/settings panes ask` only tells you that a helper works, `off` does nothing by itself. `panes_most` is how many open at once.
+- **Your terminal has no panes?** `/pane` offers to set up tmux. It shows the command, such as `brew install tmux`, runs it only after your
+  yes, and then goes on in tmux with the same chat. `v` after Esc shows chats side by side without any of that.
 
 ## Things that run later
 
@@ -183,6 +195,8 @@ vitals.keys.next = "l"
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
 | `hints` | The line of keys at the bottom | true |
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
+| `panes` | Helpers in panes of the terminal: `auto` opens them, `ask` only tells you, `off` does neither | auto |
+| `panes_most` | How many such panes at once, 1 to 6 | 2 |
 | `notify.need`, `notify.failed`, `notify.done` | Notifications when an agent asks, fails or finishes | true |
 | `notify.helpers` | Helpers notify too, not only their lead | false |
 | `theme.*` | Colours, as `#RRGGBB` | see `/settings` |

@@ -1,0 +1,159 @@
+/// Panes of the terminal, as the app uses them: which helper gets one, when an app that runs in one closes, and the offer to set
+/// up tmux where there are none. Pure. How a terminal opens a pane is in panes/, and the task at the end is the only one to call it.
+namespace vitals.tui
+
+/// How long the last words of a finished helper stay in its pane.
+const STAY_MS: u64 = 5000
+/// Between two looks for a free place beside the lead.
+const PLACE_MS: u64 = 2000
+
+pub struct Beside {
+    pub place: vitals.panes.Place = vitals.panes.Place {}
+    pub setup: vitals.panes.Setup = vitals.panes.Setup {}
+    /// Not empty when this app runs in a pane that Vitals opened, see `vitals.panes.MARK`.
+    pub mark: str = ""
+    /// The person did something in this pane, so it is theirs now.
+    pub touched: bool = false
+    /// The settings are known, so what the person wants is too.
+    pub ready: bool = false
+    /// Helpers that had their pane, or their mention, in this turn. One that the person closed does not come back.
+    pub had: Map<str, u64> = Map.new()
+    pub tried: u64 = 0
+    /// A pane is being opened, or this app is about to close.
+    pub busy: bool = false
+    /// What to do in the plain terminal once the app has closed.
+    pub next: Option<Tmux> = .None
+}
+
+/// Go on in tmux with chat `id`, after `install` ran when it is not empty.
+pub struct Tmux { pub install: Vec<str>, pub id: str }
+
+pub fn Beside.here() -> Beside needs { std.sys.Env, std.sys.Fs } {
+    let vars: Map<str, str> = Map.new()
+    for (name, value) in std.sys.Env.vars() { vars.insert(name.clone(), value.clone()) }
+    let place = vitals.panes.place_in(vars)
+    let setup = if place.has_panes() { vitals.panes.Setup {} } else { vitals.panes.setup_here() }
+    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "" }
+}
+
+/// Opens a chat in a pane because the person asked for it.
+fn App.open_beside(mut a: App, id: str) {
+    if !a.beside.mark.is_empty() { return a.say("This is a pane already. Open more of them where the first chat is", false) }
+    if !a.beside.place.has_panes() { return a.offer_tmux() }
+    if a.find(id) is .None { return a.say("There is no chat here yet to open in a pane", false) }
+    a.beside.busy = true
+    a.calls.push(.OpenPane { id: id.clone(), most: 0 })
+}
+
+/// Runs before every frame.
+fn App.tend_panes(mut a: App) {
+    if a.beside.busy || !(a.link is .Online) || !a.beside.ready { return }
+    if !a.beside.mark.is_empty() {
+        if a.is_done_here() {
+            a.beside.busy = true
+            a.calls.push(.Leave)
+        }
+        return
+    }
+    let lead = a.reader.story.id.clone()
+    if a.settings.panes == "off" || lead.is_empty() || since(a.beside.tried, a.now) < PLACE_MS { return }
+    for x in a.agents {
+        if x.parent != lead || !(x.state is "working" | "needs_you") || a.beside.had.get_cloned(x.id) == .Some(x.turns) { continue }
+        let (id, turn) = (x.id.clone(), x.turns)
+        if a.settings.panes == "auto" && a.beside.place.has_panes() {
+            a.beside.busy = true
+            a.beside.tried = a.now
+            a.calls.push(.OpenPane { id, most: a.settings.panes_most })
+            return
+        }
+        a.beside.had.insert(id.clone(), turn)
+        // Where there are no panes, only until the person has seen what /pane does.
+        if a.note.is_empty() && (a.beside.place.has_panes() || !a.used.any({ u => u.name == "pane" })) {
+            a.say("${a.name_of(id)} works for this chat. /pane shows it beside", false)
+            return
+        }
+    }
+}
+
+/// Whether the helper in this pane has finished and nobody uses the pane.
+priv fn App.is_done_here(a: App) -> bool {
+    let .Named { word } = a.start else { return false }
+    if a.beside.touched || !a.beside.mark.starts_with("auto") { return false }
+    // Deleted.
+    let i = a.find(word) ?? return true
+    let x = a.agents[i]
+    let (busy, _) = a.helpers_of(x.id)
+    // One that failed, was cut off or asks something waits for the person.
+    x.state is "idle" | "stopped" && !x.cut_off && x.wakes == 0 && busy == 0 && since(x.updated, a.now) >= STAY_MS
+}
+
+/// What came of `OpenPane`.
+fn App.pane_came(mut a: App, id: str, by_person: bool, what: str) {
+    a.beside.busy = false
+    if by_person { a.say(if what == "here" { "${a.name_of(id)} has a pane already" } else { "${a.name_of(id)} is beside this chat now" }, false) }
+    if what == "full" { return }
+    if a.find(id) is .Some(i) { a.beside.had.insert(id.clone(), a.agents[i].turns) }
+    a.beside.tried = 0
+}
+
+/// Once is enough to know that it does not work here. The person can still ask for one.
+fn App.pane_refused(mut a: App) {
+    a.beside.busy = false
+    a.beside.ready = false
+}
+
+/// Closes this app, whose terminal then closes the pane, unless something happened meanwhile.
+fn App.leave_pane(mut a: App) {
+    a.beside.busy = false
+    if a.is_done_here() { a.leaving = true }
+}
+
+// tmux, where the terminal has no panes. Only a key of the person says yes to it.
+
+priv fn App.offer_tmux(mut a: App) {
+    let (there, install) = (a.beside.setup.there, a.beside.setup.install.clone())
+    if !there && install.is_empty() { return a.say(by_hand(install), false) }
+    a.confirm = .Some(.Tmux { install: if there { [] } else { install } })
+}
+
+/// How to do it without Vitals.
+fn by_hand(install: Vec<str>) -> str {
+    let how = if install.is_empty() { "Install tmux" } else { "Run ${std.text.join(install, " ")}" }
+    "This terminal has no panes. $how, then start tmux, and vitals in it"
+}
+
+fn App.go_to_tmux(mut a: App, install: Vec<str>) {
+    a.beside.next = .Some(Tmux { install: install.clone(), id: a.cursor.clone() })
+    a.leaving = true
+}
+
+/// What the question about tmux says: title, lines and what a yes does.
+fn tmux_question(install: Vec<str>, width: u64) -> (str, Vec<Line>, str) {
+    let lines: Vec<Line> = []
+    if install.is_empty() {
+        wrap([Piece { text: "tmux has them, and it is installed. Vitals can go on in it with this chat open." }], width, 0, 0, mut lines)
+        return ("This terminal has no panes", lines, "go on in tmux")
+    }
+    wrap([Piece { text: "tmux adds them, so you see helpers work beside your chat. Vitals closes, runs this here, and then asks whether to go on in tmux with this chat:" }], width, 0, 0, mut lines)
+    lines.push(Line {})
+    wrap([Piece { text: std.text.join(install, " "), ink: .Mark }], width, 2, 2, mut lines)
+    ("This terminal has no panes", lines, "run it")
+}
+
+/// Does what the app asks for with panes, away from the other calls, because a terminal may take a while.
+fn keep_panes(o: vitals.panes.Opener, calls: std.sync.Channel<Call>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
+    needs { terminal.TermWakeSys, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks }
+{
+    defer std.sync.Sink.release(move inbox)
+    loop {
+        let call = calls.recv() ?? return
+        let msg = try {
+            let text = if call is .OpenPane { id, most } {
+                match vitals.panes.open(o, id, most)? { .New => "new", .Here => "here", .Full => "full" }
+            } else { "" }
+            Msg.Answer { call: call.clone(), text }
+        } catch { vitals.panes.NotOpened { why } => Msg.Refused { call: call.clone(), why: clean(why, false) } }
+        if inbox.send(msg) is .Err(_) { return }
+        let _ = waker.wake()
+    }
+}

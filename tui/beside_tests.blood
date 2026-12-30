@@ -1,0 +1,176 @@
+namespace vitals.tui
+
+priv fn helper(id: str, state: str) -> vitals.core.Agent { vitals.core.Agent { parent: "lead", ..some_agent(id, state) } }
+
+/// An app with the chat `lead` open and these others, whose settings have come.
+priv fn beside_app(place: vitals.panes.Place, others: Vec<vitals.core.Agent>) -> App {
+    let agents = [some_agent("lead", "working")].to_vec()
+    for x in others { agents.push(x.clone()) }
+    let app = App { user_home: "/Users/me", here: "/work", beside: Beside { place: place.clone(), ready: true } }
+    app.now = 10_000
+    let _ = app.on_msg(online(agents))
+    app.go("lead")
+    app.calls.clear()
+    app.fit(80, 24, 10_000)
+    app
+}
+
+priv fn rex() -> vitals.panes.Place { vitals.panes.Place { terminal: .Rex, at: "block:1" } }
+
+/// Which panes were asked for since the last look.
+priv fn asked_for(mut a: App) -> str {
+    let out = ""
+    for c in a.calls { if c is .OpenPane { id, most } { out.push("$id $most ") } }
+    a.calls.clear()
+    out.trim().clone()
+}
+
+test "helpers of the open chat get a pane one after the other, once in a turn" {
+    let app = beside_app(rex(), [helper("one", "working"), helper("two", "queued"), helper("three", "needs_you"), some_agent("other", "working")])
+    assert asked_for(mut app) == "one 2"
+    app.fit(80, 24, 20_000)
+    // Never two at a time.
+    assert asked_for(mut app) == ""
+    let _ = app.on_msg(.Answer { call: .OpenPane { id: "one", most: 2 }, text: "new" })
+    app.fit(80, 24, 20_000)
+    assert asked_for(mut app) == "three 2"
+    // No place now, so it looks again later, not in every frame.
+    let _ = app.on_msg(.Answer { call: .OpenPane { id: "three", most: 2 }, text: "full" })
+    app.fit(80, 24, 20_500)
+    assert asked_for(mut app) == ""
+    app.fit(80, 24, 22_500)
+    assert asked_for(mut app) == "three 2"
+    let _ = app.on_msg(.Answer { call: .OpenPane { id: "three", most: 2 }, text: "here" })
+    app.fit(80, 24, 30_000)
+    assert asked_for(mut app) == ""
+    // New work for a helper is a new turn.
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { turns: 2, last_seq: 9, ..helper("one", "working") })))
+    app.fit(80, 24, 40_000)
+    assert asked_for(mut app) == "one 2"
+}
+
+test "off, ask, a pane itself and settings that are not known yet open nothing" {
+    for (panes, mark, ready) in [("off", "", true), ("ask", "", true), ("auto", "auto Rex 1", true), ("auto", "", false)] {
+        let app = beside_app(rex(), [])
+        app.settings.panes = panes.clone()
+        app.beside.mark = mark.clone()
+        app.beside.ready = ready
+        let _ = app.on_msg(online([some_agent("lead", "working"), helper("one", "working")]))
+        app.calls.clear()
+        app.fit(80, 24, 20_000)
+        assert asked_for(mut app) == "" && app.note.contains("/pane") == (panes == "ask")
+    }
+}
+
+test "a terminal that fails once is not asked again, but the person can" {
+    let app = beside_app(rex(), [helper("one", "working")])
+    app.calls.clear()
+    let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 2 }, why: "rex did not open a pane" })
+    assert app.note.contains("rex did not")
+    app.fit(80, 24, 60_000)
+    assert asked_for(mut app) == ""
+    app.open_beside("one")
+    assert asked_for(mut app) == "one 0"
+}
+
+test "/pane lists helpers first, and the key opens the one under the cursor" {
+    let app = beside_app(rex(), [some_agent("other", "idle"), helper("one", "idle")])
+    app.write()
+    app.skills_of = "/work"
+    app.skills_here = true
+    press(mut app, "/pane ")
+    assert commands_of(app) == "Agent one Agent other"
+    key(mut app, terminal.KEY_ENTER)
+    assert asked_for(mut app) == "one 0"
+    let _ = app.on_msg(.Answer { call: .OpenPane { id: "one", most: 0 }, text: "here" })
+    assert app.note == "Agent one has a pane already"
+    let _ = app.on_key('g', terminal.MOD_CTRL)
+    app.cursor = "other"
+    press(mut app, "P")
+    assert asked_for(mut app) == "other 0"
+}
+
+/// An app in a pane of helper `one`.
+priv fn pane_app(mark: str, x: vitals.core.Agent) -> App {
+    let app = App { here: "/work", opening: true, start: .Named { word: "one" }, beside: Beside { place: rex(), mark: mark.clone(), ready: true } }
+    app.now = 10_000
+    let _ = app.on_msg(online([some_agent("lead", "working"), x.clone()]))
+    app
+}
+
+/// Whether it closes when nothing happens for a minute.
+priv fn closes(mut a: App) -> bool {
+    a.fit(80, 24, 60_000)
+    if !a.calls.contains(.Leave) { return false }
+    a.on_msg(.Answer { call: .Leave, text: "" }) is .Quit
+}
+
+test "a pane closes by itself once its helper is done and nobody uses it" {
+    let done = vitals.core.Agent { updated: 9_000, ..helper("one", "idle") }
+    let app = pane_app("auto Rex 1", done)
+    app.fit(80, 24, 10_000)
+    assert !app.calls.contains(.Leave)
+    assert closes(mut app)
+    for state in ["working", "queued", "needs_you", "failed"] {
+        let busy = pane_app("auto Rex 1", helper("one", state))
+        assert !closes(mut busy)
+    }
+    // The person asked for this one, or typed in it.
+    let kept = pane_app("kept Rex 1", done)
+    assert !closes(mut kept)
+    let used = pane_app("auto Rex 1", done)
+    used.beside.touched = true
+    assert !closes(mut used)
+    // A new prompt came in the last moment.
+    let late = pane_app("auto Rex 1", done)
+    late.fit(80, 24, 60_000)
+    let _ = late.on_msg(frame("agent", std.json.encode(vitals.core.Agent { turns: 2, last_seq: 9, ..helper("one", "working") })))
+    assert late.on_msg(.Answer { call: .Leave, text: "" }) is .Redraw
+}
+
+/// `/pane` in a terminal without panes, on a computer with this setup.
+priv fn without_panes(setup: vitals.panes.Setup) -> App {
+    let app = beside_app(vitals.panes.Place {}, [])
+    app.beside.setup = setup.clone()
+    app.write()
+    app.skills_of = "/work"
+    app.skills_here = true
+    press(mut app, "/pane")
+    key(mut app, terminal.KEY_ENTER)
+    app.calls.clear()
+    app
+}
+
+test "nothing is installed without a yes to the exact command" {
+    let brew = vitals.panes.Setup { install: ["brew", "install", "tmux"] }
+    let app = without_panes(brew)
+    let text = picture(mut app, 80, false)
+    assert text.contains("This terminal has no panes") && text.contains("brew install tmux") && text.contains("run it")
+    app.calls.clear()
+    press(mut app, "n")
+    assert app.calls.is_empty() && app.note == "This terminal has no panes. Run brew install tmux, then start tmux, and vitals in it"
+    let again = without_panes(brew)
+    press(mut again, "y")
+    assert again.calls == [Call.GoToTmux { install: ["brew", "install", "tmux"] }]
+    assert again.on_msg(.Answer { call: again.calls[0].clone(), text: "" }) is .Quit && again.beside.next is .Some(t) && t.id == "lead" && t.install.len() == 3
+}
+
+test "tmux that is there is only started, and without an installer the person reads what to do" {
+    let app = without_panes(vitals.panes.Setup { there: true, install: ["brew", "install", "tmux"] })
+    assert picture(mut app, 80, false).contains("go on in tmux")
+    app.calls.clear()
+    press(mut app, "y")
+    assert app.calls == [Call.GoToTmux { install: [] }]
+    let bare = without_panes(vitals.panes.Setup {})
+    assert bare.confirm is .None && bare.note == "This terminal has no panes. Install tmux, then start tmux, and vitals in it"
+}
+
+test "without panes a working helper brings up /pane, until the person knows it" {
+    let app = beside_app(vitals.panes.Place {}, [helper("one", "working")])
+    assert app.note.contains("/pane")
+    let knows = beside_app(vitals.panes.Place {}, [])
+    knows.used = [Used { name: "pane", n: 1 }]
+    let _ = knows.on_msg(online([some_agent("lead", "working"), helper("one", "working")]))
+    knows.fit(80, 24, 20_000)
+    assert knows.note == ""
+}
