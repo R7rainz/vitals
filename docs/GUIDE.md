@@ -832,6 +832,9 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 ## Safety
 
 - An agent works with your rights in your folders. Vitals is not a sandbox. Use one for code you do not trust.
+- The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
+  So a project's Git hooks do not run when an agent gets a copy of its own, and nothing is downloaded for it. In a project that you
+  cloned without all its files, a copy may therefore fail. File filters, such as those of Git LFS, still run in a copy.
 - Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
   shell can still edit files, those of Vitals too.
 - Such a question shows everything to the letter. A character you could not see is written as its code, such as `\u{200d}`.
