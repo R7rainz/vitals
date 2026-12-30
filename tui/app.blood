@@ -94,6 +94,11 @@ pub struct App {
     pub known_accounts: Vec<vitals.accounts.AccountView> = []
     pub automations: Vec<vitals.automations.Automation> = []
     pub tips: Vec<vitals.insight.Suggestion> = []
+    /// Limits, use and the computer, and when they were asked for.
+    pub numbers: Option<vitals.daemon.Widgets> = .None
+    pub numbers_at: u64 = 0
+    /// The usage page is open, from this line on. See usage.blood.
+    pub usage: Option<u64> = .None
     /// The line of a list that a click opened, while the box keeps what is in it.
     pub asked: str = ""
     /// Commands that ran in this window, and how often each was used at all.
@@ -251,6 +256,10 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
             .Frame { name: "agent", data } => { if a.update(data) { listed = true } }
             .Frame { name: "gone", data } => {
                 a.forget(data)
+                changed = true
+            }
+            .Frame { name: "machine", data } => if a.numbers is .Some(w) && (try std.json.decode<vitals.daemon.Machine>(data)) is .Ok(m) {
+                a.numbers = .Some(vitals.daemon.Widgets { machine: .Some(m.clone()), ..w.clone() })
                 changed = true
             }
             .Frame { name: "config", data } => {
@@ -435,6 +444,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say("${first_words(clean(x.name, false), 40)} is ${if x.enabled { "on" } else { "off" }}", false)
             a.calls.push(.Automations)
         }
+        .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
         .Tips => a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
         .TakeTip { accept, .. } => {
             a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
@@ -484,7 +494,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations | .Tips { return }
+    if call is .Models | .Automations | .Tips | .Widgets { return }
     // What was typed for it comes back.
     if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
     // What was shown at once was not taken.

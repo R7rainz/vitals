@@ -1,0 +1,35 @@
+namespace vitals.tui
+
+priv fn numbers() -> vitals.daemon.Widgets {
+    let sum = vitals.insight.Sum { tokens_in: 38_000, tokens_out: 600, worth: .Some(4_204_999) }
+    let main = vitals.daemon.Limits { id: "main", label: "", kind: "claude", state: "ready", resets: 0, windows: [
+        vitals.accounts.Window { name: "five_hour", used: 0.5, resets: 7200 }, vitals.accounts.Window { name: "seven_day", used: 1.2 }
+    ] }
+    let work = vitals.daemon.Limits { id: "work", label: "", kind: "claude", state: "login", resets: 0, windows: [] }
+    vitals.daemon.Widgets { limits: [main, work], spend: vitals.insight.Spend { since: "2026-12-30", today: sum.clone(), week: sum }, machine: .Some(vitals.daemon.Machine { at: 1, memory: .Some(0.6) }) }
+}
+
+test "usage shows each limit as a bar, and says when money is only what it would have cost" {
+    let text = std.text.join(plain_lines(usage_lines(numbers(), 0)), "\n")
+    assert text.contains("main                    5 hours                 ███████████████░░░░░░░░░░░░░░░   50%  starts over in 2h")
+    assert text.contains("${std.text.repeat("█", 30)}  120%") && text.contains("needs a login: /login work")
+    assert text.contains("38.6k  ~$$4.20") && text.contains("Nobody charges you") && text.contains("THIS COMPUTER\n  memory ")
+    assert sum_text(vitals.insight.Sum { tokens_in: 10, paid: .Some(995_000) }) == "10  $$1.00" && sum_text(vitals.insight.Sum {}) == "-"
+}
+
+test "the usage page asks for its numbers while it is open, and Esc goes back to the chat" {
+    let app = App { here: "/p", link: .Online, writing: true, pane: .Story, fresh: true }
+    app.fit(100, 30, 10_000)
+    assert !app.calls.any({ c => c == Call.Widgets })
+    app.load_box()
+    app.put_in_box("/cost")
+    app.send()
+    app.fit(100, 30, 10_000)
+    app.fit(100, 30, 11_000)
+    assert app.usage == .Some(0u64) && !app.has_box() && app.calls.filter({ c => c == Call.Widgets }).len() == 1
+    app.numbers = .Some(numbers())
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    app.fit(100, 30, 20_000)
+    assert app.usage is .None && app.has_box() && app.is_writing() && app.calls.filter({ c => c == Call.Widgets }).len() == 1
+}

@@ -38,6 +38,7 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
         if a.has_both() { a.show_beside() } else if a.pane is .List { a.leave_reader() }
     }
     a.look.tight = !a.is_roomy()
+    a.renew_numbers()
     a.settle_wish(false)
     a.load_box()
     let rows = std.num.max<u64>(std.u64.saturating_sub(a.body_rows(), a.head_rows()), 1)
@@ -97,7 +98,7 @@ pub fn App.has_both(a: App) -> bool { a.width >= BOTH && !a.overview }
 pub fn App.shows_list(a: App) -> bool { !a.rows.is_empty() && a.accounts is .None && (a.pane is .List || a.list_open && a.has_both()) }
 
 /// One chat, and nothing instead of it.
-pub fn App.shows_chat(a: App) -> bool { a.accounts is .None && !a.is_split() && (a.has_both() || !a.shows_list()) }
+pub fn App.shows_chat(a: App) -> bool { a.accounts is .None && a.usage is .None && !a.is_split() && (a.has_both() || !a.shows_list()) }
 
 pub fn App.list_width(a: App) -> u64 { if !a.shows_list() { 0 } else if a.has_both() { PANEL } else { a.width } }
 
@@ -155,6 +156,7 @@ priv fn App.draw_main(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 }
 
 priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    if a.usage is .Some(top) { return a.draw_usage(mut v, t, top) }
     if a.accounts is .Some(list) { return a.draw_accounts(mut v, t, list) }
     if a.shows_list() && a.overview { return a.draw_overview(mut v, t) }
     if a.shows_list() && !a.has_both() { return a.draw_list(mut v, t) }
