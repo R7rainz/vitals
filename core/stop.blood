@@ -8,16 +8,20 @@ const SIGKILL: i32 = 9
 const GRACE_MS: u64 = 1200
 
 /// Asks `root` and all its descendants to end, then kills what is left. The caller still reaps `root`.
-pub fn stop_tree(root: u64) needs { std.sys.Process, std.sys.Clock } {
-    let all = descendants(process_table(), root)
-    all.push(root)
-    end_all(all)
-}
+pub fn stop_tree(root: u64) needs { std.sys.Process, std.sys.Clock } { stop_family(root, true) }
 
-/// The same for everything below `root`, but not `root` itself. Looks again afterwards, for what was started meanwhile.
-pub fn stop_below(root: u64) needs { std.sys.Process, std.sys.Clock } {
+/// The same for everything below `root`, but not `root` itself.
+pub fn stop_below(root: u64) needs { std.sys.Process, std.sys.Clock } { stop_family(root, false) }
+
+/// Looks again until nothing is left, for what was started meanwhile. A process whose parent has ended is no longer
+/// below `root`, but still in the group it was started in, so groups seen once are remembered.
+priv fn stop_family(root: u64, with_root: bool) needs { std.sys.Process, std.sys.Clock } {
+    let groups: Vec<u64> = []
+    let me = std.sys.Process.pid().to_u64()
     for _ in 0..5 {
-        let left = descendants(process_table(), root).filter { pid => is_running(pid) }
+        let left = family(process_table(), root, mut groups, me)
+        if with_root { left.push(root) }
+        left = left.filter { pid => is_running(pid) }
         if left.is_empty() { return }
         end_all(left)
     }
@@ -45,27 +49,35 @@ priv fn is_running(pid: u64) -> bool needs { std.sys.Process } {
 
 priv fn process_table() -> str needs { std.sys.Process } {
     let cmd = std.sys.command("ps")
-    cmd.args = ["-axo", "pid=,ppid="]
+    cmd.args = ["-axo", "pid=,ppid=,pgid="]
     (std.sys.Process.run(cmd) catch { _ => return "" }).stdout.clone()
 }
 
-/// Every process below `root`, from lines of `pid ppid`.
-pub fn descendants(table: str, root: u64) -> Vec<u64> {
-    let pairs: Vec<(u64, u64)> = []
+/// Every process below `root`, and what else is in their groups, but never `me` or the group I am in when that is not
+/// also the group of `root`. `table` has lines of `pid ppid pgid`. `groups` gains the groups found.
+pub fn family(table: str, root: u64, mut groups: Vec<u64>, me: u64) -> Vec<u64> {
+    let all: Vec<(u64, u64, u64)> = []
     for line in table.lines() {
-        let numbers: Vec<u64> = []
-        for word in line.split(" ") { if !word.is_empty() { numbers.push(std.num.parse_u64(word) ?? 0) } }
-        if numbers.len() == 2 { pairs.push((numbers[0], numbers[1])) }
+        let n: Vec<u64> = []
+        for word in line.split(" ") { if !word.is_empty() { n.push(std.num.parse_u64(word) ?? 0) } }
+        if n.len() == 3 { all.push((n[0], n[1], n[2])) }
     }
+    let mine: u64 = 0
+    for (pid, _, group) in all { if pid == me && me != root { mine = group } }
     let found: Vec<u64> = []
     let next: Vec<u64> = [root]
     while (try next.pop()).ok() is .Some(parent) {
-        for (pid, ppid) in pairs {
+        for (pid, ppid, group) in all {
+            if pid == root && group > 1 && group != mine && !groups.contains(group) { groups.push(group) }
             if ppid == parent && pid != root && !found.contains(pid) {
                 found.push(pid)
                 next.push(pid)
+                if group > 1 && group != mine && !groups.contains(group) { groups.push(group) }
             }
         }
+    }
+    for (pid, _, group) in all {
+        if groups.contains(group) && pid != root && pid != me && !found.contains(pid) { found.push(pid) }
     }
     found
 }

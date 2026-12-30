@@ -27,10 +27,9 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
         }
         let waiting = unread(vitals.core.read_events(home, a.id, 0, 0, 200) ?? [])
         if a.is_busy() && a.doing == UNDOING {
-            // Never `cut_off`: going on would send the old request, and redo what the person wanted taken back.
             let how = if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
-            let more = if waiting.is_empty() { "" } else { " Not read yet, send it again: ${std.text.join(waiting, "\n")}" }
-            tell(a.id, "error", "$how$more")
+            // With a message waiting it can go on, but only with that: see `resume_prompt`.
+            if waiting.is_empty() { tell(a.id, "error", how) } else { cut_off(a.id, "$how Your last message is kept, and it can go on with that.") }
             continue
         }
         if !a.is_busy() && (a.state != "needs_you" || waiting.is_empty()) { continue }
@@ -67,6 +66,11 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
             "say" => steps.push("- You said: ${vitals.engines.clip(e.text, 600)}")
             // Finished before the cut. Only the unread messages are left to do.
             "done" => {
+                request = ""
+                steps = []
+            }
+            // The person wanted it taken back. The old request would redo it.
+            "status" => if e.text == UNDOING {
                 request = ""
                 steps = []
             }
@@ -113,11 +117,22 @@ priv struct Mail {
     left: Vec<str>
     /// What the newest turn has to be told besides its prompt.
     due: Vec<str>
+    /// Given to the newest turn, whose engine has not shown a sign of life yet.
+    given: Vec<str>
 }
 
 priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
-    let m = Mail { waiting: [], left: [], due: [] }
+    let m = Mail { waiting: [], left: [], due: [], given: [] }
     for e in events {
+        match e.kind {
+            "session" | "say" | "tool" => m.given = []
+            // It ended before its engine began, so nobody has read them.
+            "stopped" | "error" => {
+                m.given.append_cloned(m.left)
+                m.left = std.mem.take(mut m.given)
+            }
+            _ => {}
+        }
         match e.kind {
             "message" => { if e.text.starts_with(WAITS) { m.waiting.push((e.text.replace(WAITS, ""), e.why.clone())) } }
             "stopped" => if e.why == CUT_OFF {
@@ -129,7 +144,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
             }
             "user" => {
                 m.due = if e.text == GO_ON { [] } else { m.left.clone() }
-                m.left = []
+                m.given = std.mem.take(mut m.left)
                 for i in 0..m.waiting.len() { if m.waiting[i].0 == e.text { let _ = try m.waiting.remove(i); break } }
             }
             _ => {}

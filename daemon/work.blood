@@ -58,7 +58,8 @@ priv fn close_job(job: Job) needs { Queue, vitals.core.Hub, Notices, http.SseHub
     let waits = Queue.finish(job.agent) is .Some(_)
     let .Some(a) = vitals.core.Hub.find(job.agent) else { return }
     if a.cut_off { return }
-    if waits && job.undo == 0 { return cut_off(a.id, "Vitals closed before it read your last message. It can go on from here.") }
+    let undo = if job.undo > 0 { "${a.doing}. " } else { "" }
+    if waits { return cut_off(a.id, "${undo}Vitals closed before it read your last message. It can go on from here.") }
     report_to_lead(a.id)
 }
 
@@ -70,10 +71,11 @@ pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.s
 priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
+    // Read in this order: closing presses Stop for everyone, after it has closed the queue. So this tells who pressed it.
+    let asked = vitals.core.Hub.take_stop(agent.id)
     if Queue.is_closed() && job.undo > 0 { return tell(agent.id, "error", "The undo did not happen, because Vitals closed. Press it again.") }
     if Queue.is_closed() { return cut_off(agent.id, "Vitals closed before this started. It can go on from here.") }
-    // Asked after closing, which stops everyone: that is not the person's wish to end this work.
-    if vitals.core.Hub.take_stop(agent.id) { return say_stopped(agent.id) }
+    if asked { return say_stopped(agent.id) }
     if agent.own_copy && agent.branch.is_empty() {
         let (dir, branch) = make_copy(vitals.core.Hub.home(), agent) catch {
             CopyError { message } => return tell(agent.id, "error", message)
@@ -98,12 +100,14 @@ priv fn run_job(job: Job, port: u64) needs { Queue, vitals.core.Hub, Notices, ht
     let after = before.clone()
     let verdict: Option<vitals.core.Event> = .None
     let recent = vitals.core.read_events(home, agent.id, 0, 0, 500) ?? []
+    // The messages left behind may be further back, before a long turn.
+    if recent.any({ e => e.why == CUT_OFF }) { recent = vitals.core.read_events(home, agent.id, 0, 0, std.u64.MAX) ?? recent.clone() }
     let prompt = with_undo_note(with_unread(job.prompt, recent), recent)
     // Pressed while the files were being saved.
-    if vitals.core.Hub.take_stop(agent.id) && !Queue.is_closed() {
-        note_turn(home, agent, "")
-        return say_stopped(agent.id)
-    }
+    let late = vitals.core.Hub.take_stop(agent.id)
+    if late || Queue.is_closed() { note_turn(home, agent, "") }
+    if Queue.is_closed() { return cut_off(agent.id, "Vitals closed before this started. It can go on from here.") }
+    if late { return say_stopped(agent.id) }
     let ending = vitals.core.Event.of("done", "Finished")
     let sent_back: u64 = 0
     loop {
@@ -216,13 +220,14 @@ priv fn undo_change(agent: vitals.core.Agent, seq: u64, root: str)
         let problem = ""
         note_turn(home, agent, now)
         let kept = take_back(home, agent, range.before, range.after, now) catch { CopyError { message } => { problem = message; "" } }
-        let then = save_files(home, agent, false) ?? now.clone()
+        let unsure = ""
+        let then = save_files(home, agent, false) catch { CopyError { message } => { unsure = message; now.clone() } }
         // Also after a failure: what was put back must be on record, so the person can return from it.
-        if then != now { publish_change(agent, now, then, "") }
+        if !unsure.is_empty() { publish_unsure(agent.id, unsure) } else if then != now { publish_change(agent, now, then, "") }
         note_turn(home, agent, "")
-        if !kept.is_empty() { tell(agent.id, "note", "The files as they were before this undo are kept in $kept") }
+        if !kept.is_empty() { tell(agent.id, "note", "For 30 days, the files as they were before this undo are kept in $kept") }
         if !problem.is_empty() { return tell(agent.id, "error", problem) }
-        return tell(agent.id, "done", if then == now { "Nothing was left to undo" } else { "$UNDONE${e.text}" })
+        return tell(agent.id, "done", if then == now && unsure.is_empty() { "Nothing was left to undo" } else { "$UNDONE${e.text}" })
     }
     tell(agent.id, "error", "There is no change with that number to undo")
 }

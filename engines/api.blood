@@ -56,12 +56,24 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
     try {
         // Rewritten once per turn, which also drops a line that a crash left half written.
         std.sys.Fs.write_atomic(talk.file, "${std.text.join(talk.messages, "\n")}\n")?
-        converse(mut talk, session)?
+        provide { HideKey(talk.key.clone()) } { converse(mut talk, session)? }
         Ending.Done
     } catch {
         Halt { ending } => ending.clone()
         std.sys.IoError { kind, .. } => Ending.Failed("The conversation could not be saved or curl could not be started ($kind)")
     }
+}
+
+/// Every event leaves through here, so no field of any of them can carry the key, whatever a model or a command says.
+priv layer HideKey(key: str): std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } {
+        let line = std.bytes.to_str(bytes) ?? ""
+        // As the key looks inside JSON.
+        let quoted_key = quoted(key)
+        let hidden = without_key(line, quoted_key[1..quoted_key.len() - 1])
+        std.sys.Stdio.write_out(hidden)?
+    }
+    ..
 }
 
 /// Short on purpose, and the same for every provider. It must not change within a conversation: that would throw away

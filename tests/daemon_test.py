@@ -1,6 +1,6 @@
 """Runs the real ./vitals with the built-in test engine and checks it from outside, over HTTP.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/daemon_test.py"""
-import http.server, json, os, re, signal, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
+import http.server, json, os, re, shutil, signal, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to the garbage collector
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -192,7 +192,7 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.agent(lead)["turns"], 2)
 
     def test_an_early_answer_counts_once_and_stop_works_while_asking(self):
-        id = self.new("slow slow slow")
+        id = self.new("slow slow slow slow slow slow slow slow")
         self.wait(id, "working")
         self.call("POST", f"/api/agents/{id}/need", {"text": "Which one?"})
         self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 409)
@@ -676,6 +676,51 @@ class Daemon(unittest.TestCase):
         self.start()
         self.assertFalse(os.path.exists(f"{repo}/late"))
 
+    def test_stop_finds_what_a_command_starts_as_it_ends(self):
+        repo, _ = self.project()
+        with open(f"{repo}/job.sh", "w") as f:
+            f.write("trap '(sleep 3; echo late > late) & exit' TERM\necho up > up\nwhile :; do sleep 0.1; done\n")
+        id = self.in_project(repo, "sh perl -e 'setpgrp(0,0); exec \"sh\",\"job.sh\"'")
+        end = time.time() + 5
+        while not os.path.exists(f"{repo}/up") and time.time() < end:
+            time.sleep(0.05)
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped")
+        time.sleep(4)
+        self.assertFalse(os.path.exists(f"{repo}/late"))
+
+    def test_an_engine_that_ends_first_does_not_free_its_command(self):
+        """As Claude Code does: it ends when asked, its command does not, and the runner still has something to say."""
+        repo, _ = self.project()
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write(f"""#!/bin/sh
+cat > /dev/null
+cd {repo}
+sh -c "trap '' TERM; echo up > up; sleep 4; echo late > late" &
+wait
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.proc.terminate()
+        self.proc.wait(20)
+        os.environ["VITALS_CLAUDE"] = fake
+        try:
+            self.start()
+        finally:
+            del os.environ["VITALS_CLAUDE"]
+        self.in_project(repo, "anything")
+        end = time.time() + 5
+        while not os.path.exists(f"{repo}/up") and time.time() < end:
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(f"{repo}/up"))
+        self.proc.kill()
+        self.proc.wait()
+        time.sleep(6)
+        self.start()
+        self.assertFalse(os.path.exists(f"{repo}/late"))
+
     def test_messages_that_waited_stay_messages_when_vitals_closes(self):
         id = self.new("slow slow slow slow slow slow")
         self.wait(id, "working")
@@ -700,6 +745,33 @@ class Daemon(unittest.TestCase):
             self.wait(o, "stopped")
         time.sleep(0.5)
         self.assertEqual((self.kinds(id).count("stopped"), self.kinds(id).count("tool")), (1, 0))
+
+    def test_closing_during_a_save_starts_no_engine(self):
+        """A Git that needs three seconds stands for a big project or a slow disk."""
+        folder = tempfile.mkdtemp(prefix="vitals-git-")
+        with open(f"{folder}/git", "w") as f:
+            f.write(f"#!/bin/sh\ncase \" $* \" in *' add '*) touch {folder}/adding; sleep 3;; esac\nexec {shutil.which('git')} \"$@\"\n")
+        os.chmod(f"{folder}/git", 0o755)
+        repo, _ = self.project()
+        path = os.environ["PATH"]
+        self.proc.terminate()
+        self.proc.wait(20)
+        try:
+            os.environ["PATH"] = f"{folder}:{path}"
+            self.start()
+        finally:
+            os.environ["PATH"] = path
+        id = self.in_project(repo, "sh sleep 30")
+        end = time.time() + 5
+        while not os.path.exists(f"{folder}/adding") and time.time() < end:
+            time.sleep(0.05)
+        began = time.time()
+        self.proc.terminate()
+        self.proc.wait(20)
+        self.assertLess(time.time() - began, 10)
+        self.start()
+        self.assertTrue(self.agent(id)["cut_off"])
+        self.assertEqual(len([e for e in self.events(id, "status") if e["text"].startswith("Starting")]), 0)
 
     def test_a_waiting_message_is_never_lost_silently(self):
         for how in (signal.SIGKILL, signal.SIGTERM):
@@ -802,6 +874,10 @@ class Daemon(unittest.TestCase):
         helper = self.call("POST", "/api/agents", {"name": "h", "dir": "/tmp", "parent": lead})[1]["id"]
         ok, text = self.tool(helper, "change_setting", {"name": "theme.accent", "value": "#000"})
         self.assertIn("A helper cannot change settings", text)
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step", "from": helper})
+        self.wait(lead, "idle")
+        ok, text = self.tool(lead, "change_setting", {"name": "theme.accent", "value": "#000"})
+        self.assertIn("Another agent started this turn", text)
         with open(f"{self.home}/vitals.lua") as f:
             self.assertEqual(f.read(), written)
         self.assertEqual(self.call("POST", "/api/config", {"line": "vitals.slots = 0"})[0], 422)

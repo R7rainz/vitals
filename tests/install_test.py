@@ -25,7 +25,7 @@ class Install(unittest.TestCase):
     def publish(self, version):
         with tarfile.open(self.archive, "w:gz") as tar:
             for name in ("vitals", "bgrep"):
-                write(f"{self.dir}/{name}", f"#!/bin/sh\necho {name} {version}\n")
+                write(f"{self.dir}/{name}", f"#!/bin/sh\n# VITALS_HOME\necho {name} {version}\n")
                 tar.add(f"{self.dir}/{name}", name)
         with open(self.archive, "rb") as f:
             write(self.archive + ".sha256", f"{hashlib.sha256(f.read()).hexdigest()}  {os.path.basename(self.archive)}\n")
@@ -76,6 +76,31 @@ class Install(unittest.TestCase):
         self.assertEqual(self.says(".local/bin/bgrep"), "someone else")
         self.assertEqual(self.says(".vitals/bin/vitals"), "vitals one")
         self.assertEqual(self.says(".vitals/bin/bgrep"), "bgrep one")
+
+    def test_another_program_or_folder_called_vitals_is_left_alone(self):
+        bin = f"{self.home}/.local/bin"
+        os.makedirs(bin)
+        write(f"{bin}/vitals", "#!/bin/sh\necho someone else\n")
+        write(f"{bin}/bgrep", "#!/bin/sh\necho someone else\n")
+        r = self.install()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("something else with the same name", r.stderr)
+        self.assertEqual((self.says(".local/bin/vitals"), self.says(".local/bin/bgrep")), ("someone else", "someone else"))
+        os.remove(f"{bin}/vitals")
+        os.mkdir(f"{bin}/vitals")
+        r = self.install()
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("is installed", r.stdout)
+        self.assertEqual(os.listdir(f"{bin}/vitals"), [])
+
+    def test_a_folder_it_cannot_write_to_is_explained(self):
+        os.makedirs(f"{self.home}/.local/bin")
+        os.chmod(f"{self.home}/.local/bin", 0o555)
+        r = self.install()
+        os.chmod(f"{self.home}/.local/bin", 0o755)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("could not be written to. Nothing was installed.", r.stderr)
+        self.assertEqual(self.installed(), set())
 
 
 if __name__ == "__main__":

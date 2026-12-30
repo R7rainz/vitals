@@ -64,9 +64,10 @@ def anthropic(*blocks, stop=None, pause=0):
     return 200, {"content-type": "text/event-stream"}, lines[:1] + [pause] + lines[1:]
 
 
-def openai(text=None, call=None):
+def openai(text=None, call=None, thought=""):
     delta = {"content": text} if text else {"tool_calls": [
         {"index": 0, "id": "c1", "type": "function", "function": {"name": call[0], "arguments": json.dumps(call[1])}}]}
+    delta["reasoning_content"] = thought
     parts = [{"model": "fake-2", "choices": [{"delta": delta}]},
              {"choices": [{"delta": {}, "finish_reason": "tool_calls" if call else "stop"}]},
              {"choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 7}}]
@@ -249,6 +250,14 @@ class Api(unittest.TestCase):
         a = self.wait(self.start(), "idle", "failed")
         self.assertIn("you sent [key hidden]", a["doing"])
         self.assertNotIn("sk-secret", json.dumps(Model.seen))
+        self.assertEqual(self.key_places(), [])
+
+    def test_a_key_in_a_thought_or_a_tool_name_is_hidden(self):
+        self.accounts("first", api="openai")
+        key = KEYS["first"]
+        Model.script = {"first": [openai(call=(f"tool-{key}", {"why": key}), thought=f"I was given {key}"), openai("Done", thought=key)]}
+        a = self.wait(self.start(), "idle", "failed")
+        self.assertIn("I was given [key hidden]", [e["text"] for e in self.events(a["id"]) if e["kind"] == "think"])
         self.assertEqual(self.key_places(), [])
 
     def test_a_server_in_trouble_gets_a_second_chance(self):

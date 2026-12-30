@@ -52,3 +52,20 @@ test "work that was finished before the cut is not asked for again" {
     let told = resume_prompt([past("user", "Paint"), past("done", "Finished"), waits("Milk", "you"), ended(CUT_OFF)])
     assert told.contains("Milk") && !told.contains("Paint")
 }
+
+test "messages given to a turn that never began are given again" {
+    for next in [GO_ON, "How far are you?"] {
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), ended(CUT_OFF), past("user", next), ended(CUT_OFF)]
+        assert resume_prompt(events).contains("Milk")
+        events.push(past("user", "Hello"))
+        assert with_unread("Hello", events).contains("Milk")
+        events.push(past("say", "Hello to you"))
+        events.push(ended(CUT_OFF))
+        assert unread(events).is_empty()
+    }
+}
+
+test "after an undo it goes on with the message that waited, not with the work that was taken back" {
+    let told = resume_prompt([past("user", "Paint"), ended(CUT_OFF), past("status", UNDOING), waits("Milk", "you"), ended(CUT_OFF)])
+    assert told.contains("Milk") && !told.contains("Paint")
+}

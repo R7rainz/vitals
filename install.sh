@@ -12,6 +12,11 @@ main() {
     dir="${VITALS_BIN_DIR:-$HOME/.local/bin}"
     # Another program may be called bgrep. Never write over it.
     if [ -z "${VITALS_BIN_DIR:-}" ] && [ -e "$dir/bgrep" ] && [ ! -e "$dir/vitals" ]; then dir="$HOME/.vitals/bin"; fi
+    # Ours holds the name of its own setting. This asks without running a stranger's program.
+    if [ -e "$dir/vitals" ] && ! grep -q VITALS_HOME "$dir/vitals" 2>/dev/null; then
+        fail "$dir/vitals is something else with the same name. Set VITALS_BIN_DIR to another folder"
+    fi
+    [ ! -d "$dir/bgrep" ] || fail "$dir/bgrep is a folder"
 
     case "$(uname -s)-$(uname -m)" in
         Darwin-arm64) target=macos-arm64 ;;
@@ -21,24 +26,24 @@ main() {
     name="vitals-$target.tar.gz"
 
     tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
+    trap 'rm -rf "$tmp"; rm -f "$dir/.vitals.new" "$dir/.bgrep.new"' EXIT
     for file in "$name" "$name.sha256"; do
         curl -fsSL "$url/$file" -o "$tmp/$file" || fail "$url/$file could not be downloaded"
     done
     if command -v shasum >/dev/null; then sum="shasum -a 256"; else sum=sha256sum; fi
     # The sum is compared here, not with `-c`, so it can only ever be about the file just downloaded.
-    [ "$($sum "$tmp/$name" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$tmp/$name.sha256")" ] ||
-        fail "the download is damaged (its checksum does not match)"
-    tar -xzf "$tmp/$name" -C "$tmp"
+    found=$($sum "$tmp/$name" | cut -d' ' -f1)
+    [ -n "$found" ] || fail "the download could not be checked, because shasum and sha256sum are missing"
+    [ "$found" = "$(cut -d' ' -f1 "$tmp/$name.sha256")" ] || fail "the download is damaged (its checksum does not match)"
+    tar -xzf "$tmp/$name" -C "$tmp" || fail "the download could not be unpacked"
     [ -f "$tmp/vitals" ] && [ -f "$tmp/bgrep" ] || fail "the download is incomplete"
 
-    mkdir -p "$dir"
+    # Copy both beside the old ones, then rename, so a running Vitals is never written into and a full disk changes nothing.
+    mkdir -p "$dir" || fail "$dir could not be made"
     for file in bgrep vitals; do
-        # Copy beside the old one and rename, so a running Vitals is never written into.
-        cp "$tmp/$file" "$dir/.$file.new"
-        chmod 755 "$dir/.$file.new"
-        mv -f "$dir/.$file.new" "$dir/$file"
+        cp "$tmp/$file" "$dir/.$file.new" && chmod 755 "$dir/.$file.new" || fail "$dir could not be written to"
     done
+    mv -f "$dir/.bgrep.new" "$dir/bgrep" && mv -f "$dir/.vitals.new" "$dir/vitals" || fail "$dir could not be written to"
 
     echo "Vitals is installed in $dir. If it is already running, restart it to use this version."
     case ":$PATH:" in

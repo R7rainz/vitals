@@ -290,6 +290,14 @@ pub fn send(id: str, text: str, from: str) -> bool needs { vitals.core.Hub, Queu
 /// person something shows `needs_you` while the turn that asked is still ending.
 priv fn occupied(a: vitals.core.Agent) -> bool needs { Queue } { a.is_busy() || Queue.is_busy(a.id) }
 
+/// Gives the thread of a turn that just ended a moment to let go. Its agent already shows as at rest.
+priv fn settle(a: vitals.core.Agent) needs { Queue, std.sys.Clock } {
+    for _ in 0..50 {
+        if a.is_busy() || !Queue.is_busy(a.id) { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+    }
+}
+
 /// Its helpers, their helpers, and so on.
 priv fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
     let all = vitals.core.Hub.all()
@@ -341,8 +349,9 @@ priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
 
 /// Lines up an undo. A thread does it, since Git may need a moment.
 priv fn undo(req: http.Request, agent: vitals.core.Agent) -> http.Response
-    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process }
 {
+    settle(agent)
     let ask = req.json<Undo>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.seq == 0 || ask.seq > agent.last_seq { return problem(422, "There is no change with that number") }
     let root = project_root(agent.dir) catch { CopyError { message } => return problem(422, message) }
@@ -359,13 +368,15 @@ priv fn undo(req: http.Request, agent: vitals.core.Agent) -> http.Response
 priv fn review(agent: vitals.core.Agent) -> http.Response
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
+    settle(agent)
     if occupied(agent) { return problem(409, "${agent.name} is still working. Review it when it is done") }
     let events = vitals.core.read_events(vitals.core.Hub.home(), agent.id, 0, 0, MAX_EVENTS) ?? []
     let .Some(text) = review_prompt(events, "${vitals.core.agent_dir(vitals.core.Hub.home(), agent.id)}/saves") else { return problem(422, "${agent.name} has changed no files, so there is nothing to review") }
     start_agent(NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), model: agent.model.clone(), effort: agent.effort.clone() })
 }
 
-priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Process } {
+priv fn delete(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    settle(agent)
     if occupied(agent) { return problem(409, "Stop this agent before deleting it") }
     let home = vitals.core.Hub.home()
     let folder = "$home/worktrees/${agent.id}"

@@ -49,10 +49,13 @@ priv fn show_settings(caller: Caller) -> ToolOutput needs { http.Client, std.sys
 
 priv fn change_setting(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Change>(input) ?? return ToolOutput.bad("change_setting needs name and value")
-    // A helper is told what to do by another agent, never by the person.
+    // A helper, or a turn another agent started, is told what to do by that agent and not by the person.
     let team = team_of(caller) catch { DaemonError { message } => return ToolOutput.bad(message) }
     if team.any({ a => a.id == caller.agent && !a.parent.is_empty() }) {
         return ToolOutput.bad("A helper cannot change settings. If the person asked for it, tell your lead.")
+    }
+    if !team.any({ a => a.id == caller.agent && a.asked_by == "you" }) {
+        return ToolOutput.bad("Another agent started this turn. Only the person can ask for a settings change, in a message of their own.")
     }
     let line = vitals.config.line_for(want.name, want.value) catch { vitals.config.Refused { message } => return ToolOutput.bad(message) }
     let before = settings_now(caller) catch { DaemonError { message } => return ToolOutput.bad(message) }
