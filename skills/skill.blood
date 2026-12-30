@@ -32,6 +32,22 @@ pub fn load_skills(home: str, project: str) -> Vec<Skill> needs { std.sys.Fs } {
     all
 }
 
+/// What an agent gets when it loads the skill.
+pub fn Skill.full(s: Skill) -> str {
+    if s.dir.is_empty() { s.text.clone() } else { "Files of this skill are in ${s.dir}\n\n${s.text}" }
+}
+
+/// A prompt that starts with `/name` as the agent gets it: the skill's text, then the rest. Any other prompt stays as it is.
+pub fn with_skill(prompt: str, home: str, project: str) -> str needs { std.sys.Fs } {
+    if !prompt.starts_with("/") { return prompt.clone() }
+    let end = prompt.len()
+    for gap in [" ", "\n", "\t", "\r"] { end = std.num.min(end, prompt.find(gap) ?? end) }
+    let name: view str = prompt[1..end]
+    let .Some(skill) = load_skills(home, project).find({ s => s.name == name }) else { return prompt.clone() }
+    let rest = prompt[end..prompt.len()].trim()
+    "Use the skill $name now.\n\n${skill.full()}${if rest.is_empty() { "" } else { "\n\nThe request:\n$rest" }}"
+}
+
 /// The skill in `file`, or `.None` when it has no description, because then no agent could know when to use it.
 pub fn read_skill(name: str, file: str) -> Option<Skill> {
     let lines = file.replace("\r\n", "\n").split("\n")

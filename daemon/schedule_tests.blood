@@ -1,0 +1,70 @@
+namespace vitals.daemon
+
+const NOON: u64 = 43_200_000
+
+/// Always noon on 1 January 1970, in UTC.
+priv layer Noon: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: NOON.to_i64() * 1_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+priv fn plan(id: str, when: str) -> vitals.automations.Ask {
+    vitals.automations.Ask { id: id.clone(), prompt: .Some("p"), when: .Some(when.clone()) }
+}
+
+priv fn ids(all: Vec<vitals.automations.Automation>) -> str { std.text.join([a.id.clone() for a in all], " ") }
+
+priv fn due_ids(due: Vec<Due>) -> str { ids([d.automation.clone() for d in due]) }
+
+test "each due run comes once, a pressed one also when it is off, and the list is kept" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        provide { Noon } {
+            provide { Schedule.Live(home, []) } {
+                for (id, when) in [("m1", "every 1h"), ("m2", "daily 12:30"), ("m3", "in 10m")] { let _ = Schedule.edit(plan(id, when))? }
+                assert Schedule.take_due(NOON).is_empty()
+                assert due_ids(Schedule.take_due(NOON + 600_000)) == "m3"
+                assert Schedule.take_due(NOON + 600_000).is_empty()
+                let due = Schedule.take_due(NOON + 2 * 3_600_000)
+                assert due_ids(due) == "m1 m2"
+                assert !due[0].by_hand
+                let _ = Schedule.edit(vitals.automations.Ask { id: "m1", enabled: .Some(false) })?
+                Schedule.run_now("m1")
+                Schedule.run_now("gone")
+                let pressed = Schedule.take_due(NOON)
+                assert pressed.len() == 1 && pressed[0].by_hand
+                assert Schedule.take_due(NOON).is_empty()
+                Schedule.remove("m2")?
+                assert Schedule.change("m2", .Off("x")) is .None
+                assert ids(Schedule.all()) == "m1 m3"
+            }
+            assert ids(vitals.automations.load(home, NOON)?) == "m1 m3"
+        }
+    }
+}
+
+test "the planner sleeps until something changes, and ends when Vitals closes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { std.tasks.PoolTasks } {
+            provide { Schedule.Live(tmp.path(), []) } {
+                scope {
+                    let planner = fork {
+                        let n: u64 = 0
+                        while Schedule.sleep() { n += 1 }
+                        n
+                    }
+                    let saved: Option<vitals.automations.Automation> = try Schedule.edit(plan("m1", "every 7d"))
+                    Schedule.close()
+                    assert planner.join_ok() <= 1
+                    assert saved is .Some(_)
+                }
+            }
+        }
+    }
+}

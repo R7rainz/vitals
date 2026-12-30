@@ -4,7 +4,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 
 | Part | State | Checked by |
 |---|---|---|
-| Agents and their history | works, also on a full disk: what fitted is kept and nothing is counted twice | `core/hub_tests.blood`, `tests/daemon_test.py`, once by hand on a full 6 MB disk |
+| Agents and their history | works, also on a full disk: what fitted is kept, nothing is counted twice, and what cannot be saved is not started | `core/hub_tests.blood`, `tests/daemon_test.py`, once by hand on a full 6 MB disk |
 | Going on after a crash or shutdown | works for a killed Vitals and a normal shutdown. The power was never really cut | `tests/daemon_test.py`, `tests/real_claude.py cut`: a real agent finished the rest without repeating the first step |
 | Claude Code login as an account | works, one account tried | `tests/real_claude.py`, 2026-12-29 |
 | Moving to the next account | works with test accounts | `tests/daemon_test.py`. Not yet seen with a real expired login |
@@ -16,6 +16,8 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Settings changed by asking an agent | works, only in a turn the person started | `tests/daemon_test.py`, `tests/real_claude.py settings` |
 | Installer | works with a made-up release. There is no real release yet | `tests/install_test.py` |
 | Agents starting other agents | works | `tests/real_claude.py team`: a real lead, two helpers, one report |
+| Automations and reminders | work with the test engine, only while Vitals is running. Not yet seen over a real night with a sleeping Mac | `automations/*_tests.blood` with a set clock, `tests/daemon_test.py` |
+| Skills run by name with `/name` | works | `skills/skill_tests.blood`, `tests/daemon_test.py` |
 | An agent in its own Git copy | works with the test engine | `tests/daemon_test.py` |
 | Work proved by the project's own check, sent back up to 3 times | works | `tests/daemon_test.py`, and `tests/real_claude.py proof`: a real agent broke a rule, was sent back and fixed it |
 | Undo of any turn, and of an undo | works in Git projects. Not for files Git ignores. Refuses when a file was changed again since. Survives a clean-up of the project's Git, except for a committed file whose commit is thrown away and cleaned up within one turn. The copies it makes are private and go after 30 days | `daemon/save_tests.blood`, `tests/daemon_test.py`, `tests/real_claude.py proof` |
@@ -23,7 +25,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Web reading, browser | works. Small models may still skip a row when they filter by eye | unit tests, `tests/real_claude.py skill`: right in 3 of 4 runs with rows, the 4th skipped one of 8 |
 | Prompt check, suggestions, Lua settings | works | unit tests, `tests/daemon_test.py` |
 | Keeping the Mac awake while an agent works | works with the lid open. A closed lid still puts it to sleep | `tests/daemon_test.py` |
-| Mac notifications | sent. Nobody has yet confirmed seeing the banner | unit tests |
+| Mac notifications | from the agent a person started, and for a helper's question in its lead's name. macOS asks once whether to allow them. A click runs `vitals show`, but nobody has tried it with a real banner yet, and the app does not follow it yet | unit tests, `tests/daemon_test.py` |
 
 ## Next, in this order
 
@@ -33,8 +35,7 @@ Numbers like R5 are from `tests/review/REPORT.md` on the review branch.
    tests become required for `main`.
 2. **A last independent attack** on the merged version, then the whole product by hand on a quiet computer.
 3. **A licence, then the first release.**
-4. **A full disk while a turn ends:** the last event cannot be saved, so the agent shows as working until the next prompt or restart.
-5. **Stop and closing are slow** when Git hangs: up to a minute (R16).
-6. **Memory and CPU** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
+4. **Stop and closing are slow** when Git hangs: up to a minute (R16).
+5. **Memory and CPU** of the app and the daemon with 0, 12 and 50 agents, measured and written down here.
 
 Known limit for now: a command that detaches itself completely survives Stop (finding 17).

@@ -244,15 +244,21 @@ priv fn drop_old_copies(undone: str, newest: str) needs { std.sys.Fs } {
     }
 }
 
-/// Whether `Saves.keep` gives such names: an agent, 12 digits of a save point, and a number when that was taken. The
-/// first ones also had a line break and `... 28 more bytes` at the end.
+/// Whether `Saves.keep` gives exactly such names: an agent's id, 12 digits of a save point, and a number from 2 when that
+/// was taken. The first ones also had a line break and `... 28 more bytes` at the end.
 priv fn is_undo_copy(name: str) -> bool {
     let ours = if name.ends_with(" more bytes") { name.split("\n... ")[0].clone() } else { name.clone() }
     let parts = ours.split("-")
-    if parts.len() < 2 || parts.len() > 3 || parts[0].is_empty() || !vitals.core.is_safe_id(ours) { return false }
-    let save: Option<u64> = try std.num.parse_u64_radix(parts[1], 16)
-    let count: Option<u64> = if parts.len() == 3 { try std.num.parse_u64(parts[2]) } else { .Some(1) }
-    parts[1].len() == 12 && save is .Some(_) && count is .Some(_)
+    if parts.len() < 2 || parts.len() > 3 || !parts[0].starts_with("a") || !is_hex12(parts[0][1..parts[0].len()]) || !is_hex12(parts[1]) { return false }
+    if parts.len() == 2 { return true }
+    let n = std.num.parse_u64(parts[2]) ?? 0
+    n >= 2 && "$n" == parts[2]
+}
+
+/// 12 digits as `random_hex` and Git write them.
+priv fn is_hex12(text: str) -> bool {
+    for c in text.chars() { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    text.len() == 12
 }
 
 /// Makes a folder that only its owner can open, whatever the umask is, and closes one of ours that others can open. A

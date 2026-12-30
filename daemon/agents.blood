@@ -1,0 +1,165 @@
+/// What can be done to an agent: start it, send it something, change it, stop it, delete it. The web API, automations and
+/// waiting helpers all go through here. Answers are plain values. `api.blood` turns them into HTTP.
+namespace vitals.daemon
+
+/// Why something was not done, with the HTTP status that says the same.
+@derive(std.Show)
+pub struct No { status: u16, message: str }
+
+@derive(std.Json)
+pub struct NewAgent {
+    pub name: str = ""
+    pub dir: str
+    pub prompt: str = ""
+    pub parent: str = ""
+    pub model: str = ""
+    pub effort: str = ""
+    pub own_copy: bool = false
+}
+
+/// Starts an agent, with a first turn when there is a prompt.
+pub fn start_agent(ask: NewAgent) -> vitals.core.Agent
+    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { No }
+{
+    let .Some(dir) = real_folder(ask.dir) else { fail No { status: 422, message: "This folder does not exist: ${ask.dir}" } }
+    let id = vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }
+    let agent = vitals.core.Agent {
+        id: "a$id", name: if ask.name.is_empty() { "Agent" } else { ask.name.clone() },
+        dir, parent: ask.parent.clone(), model: ask.model.clone(), effort: ask.effort.clone(), own_copy: ask.own_copy,
+        created: vitals.core.now_ms(),
+    }
+    vitals.core.Hub.add(agent) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The agent could not be saved ($kind)" } }
+    if ask.prompt.trim().is_empty() { publish_agent(agent.id) } else {
+        send(agent.id, ask.prompt, ask.parent) catch {
+            No { status, message } => {
+                // Nobody asked for an agent without its task.
+                vitals.core.Hub.remove(agent.id) ?? ()
+                fail No { status, message }
+            }
+        }
+    }
+    vitals.core.Hub.find(agent.id) ?? agent
+}
+
+/// The folder behind `path`, following shortcuts, because `stat` describes a shortcut and not its target.
+pub fn real_folder(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !path.starts_with("/") { return .None }
+    let real = std.sys.Fs.resolve(path) ?? return .None
+    let info = std.sys.Fs.stat(real) ?? return .None
+    if info.kind is .Dir { .Some(real) } else { .None }
+}
+
+/// The settings of an agent the person can change. What is left out stays.
+@derive(std.Json)
+pub struct NewSetup {
+    pub name: Option<str> = .None
+    pub model: Option<str> = .None
+    pub effort: Option<str> = .None
+}
+
+/// Changes an agent's name, model or effort. A turn that runs now ends as it began.
+pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    let now = vitals.core.Setup {
+        name: (ask.name ?? agent.name).trim(), model: (ask.model ?? agent.model).trim(), effort: (ask.effort ?? agent.effort).trim(),
+    }
+    if now.name.is_empty() { fail No { status: 422, message: "An agent needs a name" } }
+    if !vitals.core.is_short_line(now.name) || !vitals.core.is_short_line(now.model) || !vitals.core.is_short_line(now.effort) {
+        fail No { status: 422, message: "Names, models and efforts are one short line" }
+    }
+    let said: Vec<str> = []
+    if now.name != agent.name { said.push("Its name is now ${now.name}") }
+    if now.model != agent.model { said.push("From its next turn on it uses ${if now.model.is_empty() { "the default model" } else { now.model.clone() }}") }
+    if now.effort != agent.effort { said.push("From its next turn on its effort is ${if now.effort.is_empty() { "the default" } else { now.effort.clone() }}") }
+    if said.is_empty() { return }
+    must_save(vitals.core.Event { kind: "setup", agent: agent.id.clone(), text: std.text.join(said, ". "), detail: std.json.encode(now) })?
+}
+
+/// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
+const MAX_UNATTENDED: u64 = 25
+
+/// Starts the text of a message its agent has not read yet.
+const WAITS: str = "Will read this after the current turn: "
+
+/// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends. Refuses, and asks the
+/// person, when agents have kept this one going for too long. Refuses too when it cannot be saved.
+pub fn send(id: str, text: str, from: str) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    let who = if from.is_empty() { "you" } else { from.clone() }
+    if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
+        if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
+        fail No { status: 409, message: "${a.name} is waiting for the person and takes no more messages from agents" }
+    }
+    let busy = if vitals.core.Hub.find(id) is .Some(a) { occupied(a) } else { false }
+    must_save(vitals.core.Event {
+        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(),
+        text: if busy { "$WAITS$text" } else { text.clone() },
+    })?
+    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), from: who })
+}
+
+/// Whether a turn of this agent is running or lined up. Its state alone cannot tell: an agent that asked the
+/// person something shows `needs_you` while the turn that asked is still ending.
+pub fn occupied(a: vitals.core.Agent) -> bool needs { Queue } { a.is_busy() || Queue.is_busy(a.id) }
+
+/// Gives the thread of a turn that just ended a moment to let go. Its agent already shows as at rest.
+pub fn settle(a: vitals.core.Agent) needs { Queue, std.sys.Clock } {
+    for _ in 0..50 {
+        if a.is_busy() || !Queue.is_busy(a.id) { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+    }
+}
+
+/// Its helpers, their helpers, and so on.
+priv fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
+    let all = vitals.core.Hub.all()
+    let family: Vec<str> = [id.clone()]
+    let out: Vec<vitals.core.Agent> = []
+    let at: u64 = 0
+    while at < family.len() {
+        for a in all {
+            if a.parent == family[at] && !family.contains(a.id) {
+                family.push(a.id.clone())
+                out.push(a.clone())
+            }
+        }
+        at += 1
+    }
+    out
+}
+
+/// Stops an agent and the helpers working for it.
+pub fn stop_agent(agent: vitals.core.Agent) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let helpers = below(agent.id).filter { a => occupied(a) }
+    // The lead goes first, so a helper that ends now does not wake it.
+    if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
+    for h in helpers { vitals.core.Hub.ask_stop(h.id) }
+    // Its thread may be busy for a while: with another agent, or with a slow disk. Nothing has started, so say it now.
+    if agent.state == "queued" { say_stopped(agent.id) }
+    for h in helpers { if h.state == "queued" { say_stopped(h.id) } }
+    drop_reminders(agent.id)
+    for h in below(agent.id) { drop_reminders(h.id) }
+    // It only waited for its reminder, so nothing else ends it.
+    if agent.wakes > 0 && !occupied(agent) {
+        tell(agent.id, "stopped", "Stopped. Its reminder is gone")
+        report_to_lead(agent.id)
+    }
+    end_runs()
+}
+
+/// Deletes an agent. Returns the folder of its own copy when that still holds something that exists nowhere else.
+pub fn delete_agent(agent: vitals.core.Agent) -> str
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { No }
+{
+    settle(agent)
+    if occupied(agent) { fail No { status: 409, message: "Stop this agent before deleting it" } }
+    let home = vitals.core.Hub.home()
+    let folder = "$home/worktrees/${agent.id}"
+    let in_use = vitals.core.Hub.all().any({ a => a.id != agent.id && (a.dir == folder || a.dir.starts_with("$folder/")) })
+    let kept = if agent.branch.is_empty() { "" } else { drop_copy(home, agent, in_use) }
+    vitals.core.Hub.remove(agent.id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The agent's files could not be deleted ($kind)" } }
+    let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
+    // Its lead may have waited for this one alone.
+    report_helpers(agent.parent)
+    forget_chat(agent.id)
+    end_runs()
+    kept
+}

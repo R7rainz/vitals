@@ -10,8 +10,8 @@ priv fn saves_sh(dir: str, script: str) -> str needs { std.sys.Process } fails {
 
 /// An agent in a new project with one commit: `work` holds `one`.
 priv fn saves_agent(tmp: str) -> vitals.core.Agent needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
-    let _ = saves_sh(tmp, "mkdir -p home/agents/a1 p; cd p; git init -q; echo one > work; git add .; git commit -qm one")?
-    vitals.core.Agent { id: "a1", name: "One", dir: "$tmp/p" }
+    let _ = saves_sh(tmp, "mkdir -p home/agents/a0123456789ab p; cd p; git init -q; echo one > work; git add .; git commit -qm one")?
+    vitals.core.Agent { id: "a0123456789ab", name: "One", dir: "$tmp/p" }
 }
 
 /// The result, or a failed test that shows the reason.
@@ -108,17 +108,17 @@ test "a file that was staged and never committed can come back after a clean-up,
         let before = said(try save_files(home, a, true))
         let _ = saves_sh(a.dir, "git rm -qf thesis; $CLEAN_UP; echo x > .gitignore")?
         // The list of files is damaged. What was saved so far must not look deleted, although a new rule ignores it.
-        std.sys.write_text("$home/agents/a1/saves/index", "broken")?
+        std.sys.write_text("$home/agents/a0123456789ab/saves/index", "broken")?
         let after = said(try save_files(home, a, false))
         assert said(try changed_files(home, a, before, after)) == "A\t.gitignore\nD\tthesis"
-        std.sys.write_text("$home/agents/a1/saves/index", "broken")?
+        std.sys.write_text("$home/agents/a0123456789ab/saves/index", "broken")?
         assert said(try save_files(home, a, false)) == after
         let _ = said(try take_back(home, a, before, after, after))
         assert saves_sh(a.dir, "cat thesis x; [ ! -e .gitignore ]")? == "three days\n1"
         // Nothing is copied twice.
-        let count = saves_sh(home, "ls agents/a1/saves/kept/pack | wc -l")?
+        let count = saves_sh(home, "ls agents/a0123456789ab/saves/kept/pack | wc -l")?
         for _ in 0..3 { let _ = said(try save_files(home, a, true)) }
-        assert saves_sh(home, "ls agents/a1/saves/kept/pack | wc -l")? == count
+        assert saves_sh(home, "ls agents/a0123456789ab/saves/kept/pack | wc -l")? == count
     }
 }
 
@@ -141,8 +141,8 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
 
         // The first time there is no folder yet.
         let first = said(try take_back(home, a, before, after, after))
-        assert first == "$home/undone/a1-${after[0..12]}"
-        let private = "stat -f %Lp ../home/undone \"$first\" \"$first/odd dir/-se\\\"cret\" \"$first/work\" ../home/agents/a1/saves"
+        assert first == "$home/undone/a0123456789ab-${after[0..12]}"
+        let private = "stat -f %Lp ../home/undone \"$first\" \"$first/odd dir/-se\\\"cret\" \"$first/work\" ../home/agents/a0123456789ab/saves"
         assert saves_sh(a.dir, private)? == "700\n700\n640\n755\n700"
         assert saves_sh(first, "cat odd*/* work ?line; readlink link")? == "s\ntwo\nx\n/nowhere"
         assert saves_sh(first, "cat x ._x ._alone nnn* \"$(printf 'e\\314\\201')\" \"$(printf '\\303\\274')\" | tr -d '\\n'; ls -Aq | wc -l")?.replace(" ", "") == "abcdef10"
@@ -150,27 +150,27 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
         // Everybody could look inside, and it holds all sorts of things.
         let _ = saves_sh("$home/undone", """
             chmod 777 .; outside=../../outside; mkdir -p $$outside/dir; echo mine > $$outside/dir/f
-            mkdir a1-000000000001 a1-000000000002-7 a1-000000000003 a1-000000000004-x a1-important a1-importantone 'a1-000000000005 kept' ./-000000000006 my-000000000007-1-2 .a1-000000000008
-            mkdir 'a1-00000000000e
+            mkdir a0123456789ab-000000000001 a0123456789ab-000000000002-7 a0123456789ab-000000000003 a0123456789ab-000000000004-x a0123456789ab-important a0123456789ab-importantone backup-202611301200 a0123456789a-000000000001 a0123456789ab-000000000001-1 a0123456789ab-000000000001-02 a0123456789ab-20261130120A 'a0123456789ab-000000000005 kept' ./-000000000006 my-000000000007-1-2 .a0123456789ab-000000000008
+            mkdir 'a0123456789ab-00000000000e
             ... 28 more bytes' 'my notes
             ... 28 more bytes'
-            echo old > a1-000000000001/f; chmod 400 a1-000000000001/f; ln -s ../$$outside/dir a1-000000000001/away; ln $$outside/dir/f a1-000000000001/hard
-            ln -s $$outside/dir a1-000000000009; echo file > a1-00000000000a; ln -s /nowhere a1-00000000000b
+            echo old > a0123456789ab-000000000001/f; chmod 400 a0123456789ab-000000000001/f; ln -s ../$$outside/dir a0123456789ab-000000000001/away; ln $$outside/dir/f a0123456789ab-000000000001/hard
+            ln -s $$outside/dir a0123456789ab-000000000009; echo file > a0123456789ab-00000000000a; ln -s /nowhere a0123456789ab-00000000000b
             """)?
-        let _ = saves_sh("$home/undone", "mkdir a1-00000000000c; $AGE ./* ./.a1*; mkdir a1-00000000000d; perl -e 'utime time - 29 * 86400, time - 29 * 86400, \"a1-00000000000d\"'; perl -e 'utime time + 90 * 86400, time + 90 * 86400, \"a1-00000000000c\"'")?
+        let _ = saves_sh("$home/undone", "mkdir a0123456789ab-00000000000c; $AGE ./* ./.a0123456789ab*; mkdir a0123456789ab-00000000000d; perl -e 'utime time - 29 * 86400, time - 29 * 86400, \"a0123456789ab-00000000000d\"'; perl -e 'utime time + 90 * 86400, time + 90 * 86400, \"a0123456789ab-00000000000c\"'")?
         let _ = said(try take_back(home, a, after, before, before))
-        let _ = saves_sh("$home/undone", "mv a1-${before[0..12]} new")?
+        let _ = saves_sh("$home/undone", "mv a0123456789ab-${before[0..12]} new")?
         assert saves_sh("$home/undone", "LC_ALL=C ls -A")?.lines() == [
-            "-000000000006", ".a1-000000000008", "a1-000000000004-x", "a1-000000000005 kept", "a1-000000000009", "a1-00000000000a"
-            "a1-00000000000b", "a1-00000000000c", "a1-00000000000d", "a1-important", "a1-importantone", "my notes", "... 28 more bytes", "my-000000000007-1-2", "new"
+            "-000000000006", ".a0123456789ab-000000000008", "a0123456789a-000000000001", "a0123456789ab-000000000001-02", "a0123456789ab-000000000001-1", "a0123456789ab-000000000004-x", "a0123456789ab-000000000005 kept", "a0123456789ab-000000000009", "a0123456789ab-00000000000a"
+            "a0123456789ab-00000000000b", "a0123456789ab-00000000000c", "a0123456789ab-00000000000d", "a0123456789ab-20261130120A", "a0123456789ab-important", "a0123456789ab-importantone", "backup-202611301200", "my notes", "... 28 more bytes", "my-000000000007-1-2", "new"
         ]
         assert saves_sh("${tmp.path()}/outside/dir", "ls; cat f; stat -f %Lp ../../home/undone")? == "f\nmine\n700"
 
         // The folder itself is a link to where the person keeps more: used, but never cleaned. Names that are taken stay.
-        let name = "a1-${after[0..12]}"
-        let _ = saves_sh(home, "mv undone ../moved; ln -s ../moved undone; cd ../moved; mkdir a1-000000000001; ln -s /nowhere $name; $AGE a1-000000000001; chmod 755 .")?
+        let name = "a0123456789ab-${after[0..12]}"
+        let _ = saves_sh(home, "mv undone ../moved; ln -s ../moved undone; cd ../moved; mkdir a0123456789ab-000000000001; ln -s /nowhere $name; $AGE a0123456789ab-000000000001; chmod 755 .")?
         assert said(try take_back(home, a, before, after, after)) == "$home/undone/$name-2"
-        assert saves_sh(home, "cat undone/$name-2/work; readlink undone/$name; ls -d undone/a1-000000000001; stat -f %Lp ../moved undone/$name-2")? == "two\n/nowhere\nundone/a1-000000000001\n755\n700"
+        assert saves_sh(home, "cat undone/$name-2/work; readlink undone/$name; ls -d undone/a0123456789ab-000000000001; stat -f %Lp ../moved undone/$name-2")? == "two\n/nowhere\nundone/a0123456789ab-000000000001\n755\n700"
 
         // Nowhere to copy to: the undo does not happen.
         let _ = saves_sh(home, "rm undone; echo > undone")?

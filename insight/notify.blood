@@ -1,5 +1,5 @@
-/// Mac notifications: which events deserve one, and showing it. Agent text is untrusted, so it goes to
-/// `osascript` as arguments and never becomes part of the script.
+/// Mac notifications: which events deserve one, and showing it. Agent text is untrusted, so it only ever travels as
+/// an argument and never becomes part of a script.
 namespace vitals.insight
 
 const MAX_TITLE: u64 = 80
@@ -10,25 +10,40 @@ const SHOW: str = "display notification (item 2 of argv) with title (item 1 of a
 pub struct Notice {
     pub title: str
     pub text: str
+    /// Whose chat a click opens.
+    pub agent: str
 }
 
-/// What to show for `e`, or nothing. `agent` is the record with the event already applied. A helper
-/// reports to the agent that started it, so only its questions reach the person: they block it.
-pub fn notice_for(e: vitals.core.Event, agent: vitals.core.Agent, settings: vitals.config.Settings) -> Option<Notice> {
-    let own = agent.parent.is_empty()
+/// What to show for `e`, or nothing. `agent` is the record with the event already applied, `lead` the one that started
+/// it. A helper reports to its lead, so the person hears only from the lead, unless `vitals.notify.helpers` is on. The
+/// one exception blocks the work: a helper's question comes in the lead's name, and a click opens the helper.
+pub fn notice_for(e: vitals.core.Event, agent: vitals.core.Agent, lead: Option<vitals.core.Agent>, settings: vitals.config.Settings) -> Option<Notice> {
+    let own = agent.parent.is_empty() || settings.notify.helpers
     let what = match e.kind {
         "need" => if settings.notify.need { "needs you" } else { return .None }
         "error" => if settings.notify.failed && own { "failed" } else { return .None }
-        // A turn that ends on a question is not done: it is waiting for the answer.
-        "done" => if settings.notify.done && own && agent.state != "needs_you" { "is done" } else { return .None }
+        // A turn that ends on a question is not done: it is waiting for the answer. One with a reason ended by a word of
+        // the person, who is there and sees it.
+        "done" => if settings.notify.done && own && agent.state != "needs_you" && e.why.is_empty() { "is done" } else { return .None }
         _ => return .None
     }
-    .Some(Notice { title: "${agent.name} $what", text: e.text.clone() })
+    if !own && lead is .Some(l) {
+        return .Some(Notice { title: "${l.name} $what", text: "${agent.name}: ${e.text}", agent: agent.id.clone() })
+    }
+    .Some(Notice { title: "${agent.name} $what", text: e.text.clone(), agent: agent.id.clone() })
 }
 
-/// Shows a notification. Answers `false` when the Mac would not take it, which is never worth an error.
-pub fn notify(title: str, text: str) -> bool needs { std.sys.Process } {
-    let done: Option<std.sys.Output> = try std.sys.Process.run(osascript(SHOW, title, text))
+/// Shows a notification. Answers `false` when the Mac would not take it, which is never worth an error. `port` is where
+/// the Vitals with the data in `home` listens, for the click.
+pub fn notify(home: str, port: u64, n: Notice) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let program = std.sys.Process.self_path() ?? ""
+    if notify_app(home) is .Some(app) && !program.is_empty() {
+        // The space keeps a name such as `-NSOpen` from being read as an option of the app.
+        let line: Vec<str> = ["/usr/bin/open", "-n", "-g", app.clone(), "--args", " ${plain(n.title, MAX_TITLE)}", " ${plain(n.text, MAX_TEXT)}"]
+        for part in [program, n.agent.clone(), "$port", home.clone()] { line.push(part.clone()) }
+        if runs(line) { return true }
+    }
+    let done: Option<std.sys.Output> = try std.sys.Process.run(osascript(SHOW, n.title, n.text))
     done.is_some()
 }
 

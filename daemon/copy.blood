@@ -19,8 +19,28 @@ pub fn make_copy(home: str, a: vitals.core.Agent) -> (str, str) needs { std.sys.
     std.sys.Fs.make_dir_all(root) catch { e => fail CopyError { message: "The folder for copies cannot be made: $e" } }
     let branch = "vitals/${a.id}"
     let path = "$root/${a.id}"
-    let _ = git(a.dir, ["worktree", "add", "-b", branch.clone(), path.clone()])?
+    let made = try git(a.dir, ["worktree", "add", "-b", branch.clone(), path.clone()])
+    if made is .Err(e) { take_over(a, path, branch) catch { CopyError { .. } => fail CopyError { message: e.message.clone() } } }
     (if inside.is_empty() { path } else { "$path/$inside" }, branch)
+}
+
+/// Vitals can die after Git made the copy and before that was written down. Then the copy is there, but its agent does not
+/// know. Uses it as it is, because with a full disk the agent may have worked in it. Only what Git itself did not
+/// finish is made again.
+priv fn take_over(a: vitals.core.Agent, path: str, branch: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let _ = git(a.dir, ["show-ref", "--verify", "refs/heads/$branch"])?
+    let common = git(a.dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    // Git's own mark while it is still filling the folder.
+    let unfinished = (std.sys.Fs.read_text("$common/worktrees/${a.id}/locked") ?? "").trim() == "initializing"
+    if unfinished || !(std.sys.Fs.exists(path) ?? true) {
+        std.sys.Fs.remove_tree(path) ?? ()
+        let _ = git(a.dir, ["worktree", "add", "--force", "--force", path.clone(), branch.clone()])?
+        return
+    }
+    let its_common = git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    if its_common != common || git(path, ["symbolic-ref", "-q", "HEAD"])? != "refs/heads/$branch" {
+        fail CopyError { message: "$path is something else" }
+    }
 }
 
 /// Removes the worktree of a deleted agent. When anything in it exists nowhere else, or someone still works there, the

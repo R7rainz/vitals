@@ -2,7 +2,8 @@ namespace vitals.insight
 
 priv fn asked(kind: str, parent: str, settings: vitals.config.Settings) -> Option<Notice> {
     let agent = vitals.core.Agent { id: "a1", name: "Builder", dir: "/", parent: parent.clone() }
-    notice_for(vitals.core.Event.of(kind, "Some words"), agent, settings)
+    let lead: Option<vitals.core.Agent> = if parent.is_empty() { .None } else { .Some(vitals.core.Agent { id: parent.clone(), name: "Shop", dir: "/" }) }
+    notice_for(vitals.core.Event.of(kind, "Some words"), agent, lead, settings)
 }
 
 priv fn shown(kind: str, parent: str) -> bool { asked(kind, parent, vitals.config.Settings {}).is_some() }
@@ -17,6 +18,11 @@ test "a helper only speaks up when it is blocked on the person" {
     assert shown("need", "lead")
     assert !shown("done", "lead")
     assert !shown("error", "lead")
+    // In the lead's name, and a click opens the helper that asks.
+    let got = asked("need", "lead", vitals.config.Settings {})
+    assert got is .Some(n) && n.title == "Shop needs you" && n.text == "Builder: Some words" && n.agent == "a1"
+    let all = vitals.config.Settings { notify: vitals.config.Notify { helpers: true } }
+    assert asked("done", "lead", all) is .Some(m) && m.title == "Builder is done"
 }
 
 test "each kind can be switched off, and other events are silent" {
@@ -29,7 +35,7 @@ test "each kind can be switched off, and other events are silent" {
 
 test "a turn that ended on a question is not announced as done" {
     let agent = vitals.core.Agent { id: "a1", name: "Builder", dir: "/", state: "needs_you" }
-    assert notice_for(vitals.core.Event.of("done", "Finished"), agent, vitals.config.Settings {}).is_none()
+    assert notice_for(vitals.core.Event.of("done", "Finished"), agent, .None, vitals.config.Settings {}).is_none()
 }
 
 test "agent text reaches the Mac as data and never runs" {

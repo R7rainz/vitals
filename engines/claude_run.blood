@@ -18,7 +18,9 @@ pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs 
     let child = std.sys.spawn_io(cmd, options) catch {
         std.sys.IoError { kind, .. } => return Ending.Failed("Claude Code could not be started ($kind). Install it, or add an API key account.")
     }
-    let sent = try child.write_all(prompt_for(turn, account.id))
+    let prompt = prompt_for(turn, account.id)
+    // Claude Code takes a first word such as `/cost` for a command of its own and asks no model. Not after a space.
+    let sent = try child.write_all(if prompt.starts_with("/") { " $prompt" } else { prompt.clone() })
     child.close_stdin()
     let read = ClaudeRead { account: account.id.clone() }
     if sent is .Ok(_) { pump_lines(mut child, mut read) }

@@ -41,15 +41,20 @@ pub fn cut_off(id: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub
     publish(vitals.core.Event { kind: "stopped", agent: id.clone(), text: text.clone(), why: CUT_OFF })
 }
 
-/// Lets a cut-off agent go on. `false` when it was not cut off.
-pub fn go_on(a: vitals.core.Agent) -> bool needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    if !a.cut_off { return false }
-    let prompt = resume_prompt(vitals.core.read_events(vitals.core.Hub.home(), a.id, 0, 0, std.u64.MAX) ?? [])
+/// Lets a cut-off agent go on.
+pub fn go_on(a: vitals.core.Agent) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    if !a.cut_off { fail No { status: 409, message: "${a.name} was not cut off. Send it a prompt instead" } }
+    let home = vitals.core.Hub.home()
+    let events = vitals.core.read_events(home, a.id, 0, 0, std.u64.MAX) ?? []
+    // The request may name a skill. Another account that takes over has never seen its text.
+    for i in 0..events.len() { if events[i].kind == "user" { events[i].text = vitals.skills.with_skill(events[i].text, home, a.dir) } }
+    let prompt = resume_prompt(events)
     // Whoever asked for the work still gets the result.
     let who = if a.asked_by.is_empty() { "you" } else { a.asked_by.clone() }
-    publish(vitals.core.Event { kind: "user", agent: a.id.clone(), text: GO_ON, why: who.clone() })
+    must_save(vitals.core.Event { kind: "user", agent: a.id.clone(), text: GO_ON, why: who.clone() })?
     let _ = Queue.submit(Job { agent: a.id.clone(), prompt, from: who })
-    true
+    // Helpers that finished while it was cut off had nobody to tell.
+    report_helpers(a.id)
 }
 
 pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {

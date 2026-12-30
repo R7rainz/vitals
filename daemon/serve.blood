@@ -34,23 +34,31 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     let slots = vitals.config.load(home).slots
-    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
+    let planned = vitals.automations.load(home, vitals.core.now_ms()) catch {
+        _ => fail CannotStart { message: "The list of automations ($home/automations.json) cannot be read. Fix or delete it" }
+    }
+    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, Schedule.Live(home, planned), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
         let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port }) catch {
             _ => fail CannotStart { message: "Port $port is taken. Choose another with --port" }
         }
         defer handle.release()
         let at = handle.port().to_u64()
         mark_cut_off()
+        for a in vitals.core.Hub.all() { tell_wakes(a.id) }
+        end_runs()
         std.sys.Stdio.eprintln("Vitals is ready on port $at. Open it with: vitals --port $at")
         scope {
             let workers = fork { let _ = std.tasks.for_n_bounded(slots, slots) { _ => work_loop(at) } }
-            let notices = fork { notice_loop() }
+            let notices = fork { notice_loop(home, at) }
+            let planner = fork { schedule_loop() }
             provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, slots) } {
                 try { server.run_on_signals(signals)? } catch {
                     _ => std.sys.Stdio.eprintln("vitals: the web server stopped")
                 }
             }
-            // First, so a prompt waiting behind a stopped turn does not start a new one.
+            Schedule.close()
+            planner.join_ok()
+            // Before the stops, so a prompt waiting behind a stopped turn does not start a new one.
             Queue.close()
             for a in vitals.core.Hub.all() { if a.is_busy() || Queue.is_busy(a.id) { vitals.core.Hub.ask_stop(a.id) } }
             workers.join_ok()
