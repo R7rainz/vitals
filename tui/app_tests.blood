@@ -267,3 +267,19 @@ test "a folder that was kept is named after deleting" {
     let _ = app.on_msg(.Answer { call: .Delete { id: "c" }, text: "{\"kept\":\"/Users/me/.vitals/worktrees/c\"}" })
     assert app.note.starts_with("Kept ~/.vitals/worktrees/c")
 }
+
+test "a notice shows as a line, a click on a notification opens its chat, and a changed automation is read again" {
+    let app = ready(80)
+    app.go("a")
+    app.write()
+    press(mut app, "half a thought")
+    assert app.on_msg(frame("notice", "{\"title\":\"Logged in\",\"text\":\"work\\nworks\",\"agent\":\"\"}")) is .Redraw
+    assert picture(mut app, 80, false).contains("Logged in: work works")
+    let _ = app.on_msg(frame("show", "c"))
+    let _ = picture(mut app, 80, false)
+    assert app.cursor == "c" && app.is_writing() && app.box.input.is_empty() && app.drafts.get_cloned("a") == .Some("half a thought")
+    let _ = app.on_msg(frame("show", "nobody"))
+    app.calls.clear()
+    for name in ["automation", "automation_gone"] { let _ = app.on_msg(frame(name, "{}")) }
+    assert app.cursor == "c" && app.calls == [Call.Automations]
+}
