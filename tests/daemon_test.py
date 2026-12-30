@@ -438,11 +438,12 @@ class Daemon(unittest.TestCase):
             f.write("module x")
         id = self.in_project(repo, "step")
         self.wait(id, "idle")
-        self.assertEqual(self.call("GET", f"/api/agents/{id}/check")[1], {"command": "", "suggestion": "go test ./..."})
+        self.assertEqual(self.call("GET", f"/api/agents/{id}/check")[1], {"command": "", "suggestion": "go test ./...", "project": repo})
         self.call("POST", f"/api/agents/{id}/check", {"command": "true"})
         copy = self.in_project(repo, "edit", own_copy=True)
         self.assertEqual(self.wait(copy, "idle")["proof"], "proved")
         self.assertEqual(self.read(f"{repo}/work.txt"), "one\n")
+        self.assertEqual(self.call("GET", f"/api/agents/{copy}/check")[1]["project"], repo)
 
     def test_a_prompt_for_a_busy_agent_waits_its_turn(self):
         id = self.new("slow step")
