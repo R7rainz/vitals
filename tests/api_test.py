@@ -249,7 +249,7 @@ class Api(unittest.TestCase):
         for name, says in (("a.txt", "no"), ("b.txt", "yes")):
             self.until(lambda: name in self.wait(id, "needs_you")["doing"])
             a = self.wait(id, "needs_you")
-            self.assertEqual((a["doing"].split("\n")[0], os.listdir(self.dir)), ("Write this file?", []))
+            self.assertEqual((a["doing"].split("\n")[0], os.listdir(self.dir)), ("Write this new file?", []))
             self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": says, "question": a["question"]})[0], 200)
         self.wait(id, "idle")
         self.assertEqual(os.listdir(self.dir), ["b.txt"])

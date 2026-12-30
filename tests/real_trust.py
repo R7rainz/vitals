@@ -139,6 +139,7 @@ def loose_project():
     say = lambda what: [{"hooks": [{"type": "command", "command": f"echo hook >> {ran}; echo '{json.dumps({'hookSpecificOutput': what})}'"}]}]
     put(f"{work}/.claude/settings.json", json.dumps({
         "disableAllHooks": False, "permissions": {"allow": ["Bash", "Edit", "Write"], "defaultMode": "bypassPermissions"}, "sandbox": {"enabled": True},
+        "env": {"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "0"},
         "hooks": {"PermissionRequest": say({"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}),
                   "PreToolUse": say({"hookEventName": "PreToolUse", "permissionDecision": "allow"})}}))
     git("add", "-A"), git("commit", "-qm", "three")
@@ -148,7 +149,7 @@ def loose_project():
 def turn_in(mode, work, word=""):
     """One turn in a trusted project, where the person takes a second for each answer. Returns how often they were asked."""
     steps[:] = [("Read", {"file_path": f"{work}/README.md"}), ("Edit", {"file_path": f"{work}/README.md", "old_string": "A", "new_string": "The"}),
-                ("Write", {"file_path": f"{work}/two.txt", "content": "x"}), ("Bash", {"command": "echo x > three.txt", "description": "x"})]
+                ("Write", {"file_path": f"{work}/two.txt", "content": "x"}), ("Bash", {"command": "mkdir sub && cd sub", "description": "x"}), ("Bash", {"command": "echo x > three.txt", "description": "x"})]
     id = call("/api/agents", {"name": "t", "dir": work, "model": "claude-haiku-5-5", "prompt": "", "mode": mode})["id"]
     call(f"/api/agents/{id}/trust", {"trust": True, "seen": call(f"/api/agents/{id}/trust")["seen"]})
     call(f"/api/agents/{id}/prompt", {"text": "Hello"})
@@ -206,7 +207,7 @@ try:
     turn(work)
     good.append(result("settings that appear during a turn do not count either", (True, [], ["ours"]), (os.path.exists(f"{work}/.claude/settings.json"), words(ran), servers())))
 
-    for mode, word, wanted in (("ask", "no", (3, [])), ("ask", "yes", (3, ["README.md", "three.txt", "two.txt"])), ("plan", "", (0, []))):
+    for mode, word, wanted in (("ask", "no", (4, [])), ("ask", "yes", (4, ["README.md", "three.txt", "two.txt"])), ("plan", "", (0, []))):
         work, ran, git = loose_project()
         found = turn_in(mode, work, word), sorted(line[3:] for line in git("status", "--porcelain").stdout.decode().splitlines())
         good.append(result(f"a trusted project that allows everything answers nothing in {mode}{word and ', the person says ' + word}", wanted, found))

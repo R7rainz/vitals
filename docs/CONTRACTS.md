@@ -142,6 +142,8 @@ A kind is a named way to work: which model, how much effort, which extra instruc
   `allow_step`, and `ASK_ALWAYS` as its `--settings` makes it ask also for what the project allows. It switches the project's hooks off too, because Claude Code takes
   the first answer, and a `PermissionRequest` hook is faster than a person. One question at a time, `Agent.takes`
   decides. No answer, an error or a stop counts as a no.
+- **A yes is for what the question shows, and for nothing else.** `step_question` in `daemon/step.blood` names all that a step does, and every field of
+  its input that it does not know. Each command starts in the project, because the question cannot know where an earlier `cd` went.
 - What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache.
 
 ## Models and efforts

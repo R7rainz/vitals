@@ -266,7 +266,14 @@ In `ask` the question shows the command, or the file and the text that changes. 
 of it. Answer `yes`, or press Esc and then `y`, and the same turn goes on. Anything else is a no: that step does not run, and the agent
 reads what you wrote.
 
+**The question also says what you would not see from that**: that the text changes everywhere in the file, and in how many places. That a file
+is there already and gets replaced as a whole. That a link leads to another file, or that the file is outside the project. That a command goes on
+in the background, or runs without the sandbox of Claude Code. And whatever else the step was given that Vitals does not know.
+
 - **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow.
+- **Every command starts in the project's folder.** A `cd` counts only inside its own command, so an earlier one cannot move a later one elsewhere.
+- **The settings that a company puts on your computer for Claude Code** (managed settings) count in every mode, also here. A hook in them could say yes
+  in your place. Nobody has tried that yet.
 - **The hooks of a project do not run in `ask`**, also when you trust it, because a hook can say yes in your place. So a formatter that the
   project starts after each change does not run there either. In `auto` and `plan` the hooks of a project you trust run by themselves.
 - **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.

@@ -54,6 +54,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   that switches the sandbox on still got commands through, until `sandbox.autoAllowBashIfSandboxed` was false too. Try each way with a control run.
 - **A `PermissionRequest` hook answers beside `--permission-prompt-tool`, and the first answer counts** (2.1.358, 2026-12-30). A person is never the
   first. `disableAllHooks` in `--settings` ends that, also for a project that sets it to false. `tests/real_trust.py` tries it.
+- **In Claude Code a `cd` moves the next command too**, so a question "Command: rm -r build" did not say where. `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`
+  in the `env` of `--settings` starts each one in the project, and Claude Code tells the model so. Before a yes counts, list every field a tool can get.
 - **Claude Code gives up on a tool of ours that says nothing for long**, so a question to the person would have failed by itself. A `timeout` for the
   server in `--mcp-config` replaces that limit. To try it, set `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` low: it looks only every half minute.
 - **Any program can play the model:** `ANTHROPIC_BASE_URL` on a small local server showed all of this without a login or tokens. Only the
