@@ -1,0 +1,95 @@
+/// Opens an agent in a pane of the terminal, and knows which agents have one. Each pane runs the whole app and holds a lock with
+/// the name of its agent for as long as it runs, so what is open is never guessed, also after a crash of either side. Panes are
+/// not closed from here: the app in one ends by itself, and its terminal takes the pane away.
+namespace vitals.panes
+
+/// Tells an app that it runs in a pane that Vitals opened: `auto` or `kept`, then the key of the place that opened it.
+pub const MARK: str = "VITALS_PANE"
+
+/// How long a new pane may take until its app runs.
+const START_MS: u64 = 10_000
+const SPLIT_NS: u64 = 15_000_000_000
+
+/// Who opens panes, and from where.
+pub struct Opener { pub place: Place, pub home: str, pub port: u64, pub dir: str, pub program: str, pub path: str }
+
+/// `panes/<agent>` while the app in it runs.
+@derive(std.Json, std.Eq, std.Show)
+struct Open { agent: str, opener: str, at: str }
+
+/// What came of it. `Full` and `Here` changed nothing.
+@derive(Copy, std.Eq, std.Show)
+pub enum Opened { New, Here, Full }
+
+pub struct NotOpened { pub why: str }
+
+/// Opens agent `id` beside the app. `most` is how many it may have beside it, 0 for no limit: a pane the person asked for always
+/// opens, and it stays when its agent is done.
+pub fn open(o: Opener, id: str, most: u64) -> Opened needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NotOpened } {
+    if !vitals.core.is_safe_id(id) { fail NotOpened { why: "This chat cannot have a pane" } }
+    let now = open_now(o.home)
+    if now.any({ p => p.agent == id }) { return .Here }
+    let beside = [p.at.clone() for p in now if p.opener == o.place.key()]
+    if most > 0 && beside.len() >= most { return .Full }
+    run(words_for(o.place, beside, o.dir, command_for(o, id, most > 0)))?
+    if !words_after(o.place).is_empty() { let _ = try run(words_after(o.place)) }
+    let end = vitals.core.now_ms() + START_MS
+    while vitals.core.now_ms() < end {
+        if is_open(o.home, id) { return .New }
+        let _ = try std.tasks.sleep(std.time.millis(100))
+    }
+    fail NotOpened { why: "The pane was asked for, but Vitals did not start in it" }
+}
+
+/// The words that open agent `id` in a new app with our data. The new pane has the environment of its terminal, which can be
+/// older than ours, so it gets ours for finding programs. Secrets are never among these.
+fn command_for(o: Opener, id: str, by_itself: bool) -> Vec<str> {
+    ["/usr/bin/env", "$MARK=${if by_itself { "auto" } else { "kept" }} ${o.place.key()}", "VITALS_HOME=${o.home}", "PATH=${o.path}", o.program.clone(), "resume", id.clone(), "--port", "${o.port}"]
+}
+
+priv fn run(words: Vec<str>) needs { std.sys.Process } fails { NotOpened } {
+    let name = words.get_cloned(0) ?? fail NotOpened { why: "This terminal has no panes" }
+    let cmd = std.sys.command(name)
+    cmd.args = [words[i].clone() for i in 1..words.len()]
+    cmd.timeout_ns = SPLIT_NS
+    try { let _ = std.sys.Process.run(cmd)? } catch {
+        std.sys.Nonzero { output } => fail NotOpened { why: "$name did not open a pane: ${vitals.core.headline(if output.stderr.trim().is_empty() { output.stdout.clone() } else { output.stderr.clone() })}" }
+        std.sys.IoError { kind, .. } => fail NotOpened { why: "$name could not be run ($kind)" }
+    }
+}
+
+/// The agents that have a pane now.
+fn open_now(home: str) -> Vec<Open> needs { std.sys.Fs } {
+    let out: Vec<Open> = []
+    for e in std.sys.Fs.list("$home/panes") ?? [] {
+        if !vitals.core.is_safe_id(e.name) || !is_open(home, e.name) { continue }
+        out.push(std.json.decode<Open>(std.sys.Fs.read_text("$home/panes/${e.name}") ?? "") ?? continue)
+    }
+    out
+}
+
+/// Whether an app holds the lock of this agent and has said where it is.
+priv fn is_open(home: str, id: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$home/panes/$id") ?? false) { return false }
+    match std.sys.Fs.try_lock_path("$home/panes/$id") ?? .None {
+        .Some(lock) => {
+            std.sys.Fs.Lock.release(move lock)
+            false
+        }
+        .None => true
+    }
+}
+
+/// For the app in a pane: takes the place of agent `id`, until the lock is released. `.None` when it has a pane already.
+/// `mark` is what `MARK` said and `at` the name of this pane.
+pub fn hold(home: str, id: str, mark: str, at: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } {
+    if !vitals.core.is_safe_id(id) { return .None }
+    std.sys.Fs.make_dir_all("$home/panes") ?? return .None
+    // Whoever only looks holds it for a moment too.
+    let lock = std.sys.Fs.lock_path_within("$home/panes/$id", std.time.millis(500)) ?? return .None
+    let told = std.json.encode(Open { agent: id.clone(), opener: after_blank(mark), at: at.clone() })
+    let _ = try std.sys.Fs.write_atomic("$home/panes/$id", std.bytes.of_str(told))
+    .Some(move lock)
+}
+
+priv fn after_blank(text: str) -> str { text[std.num.min<u64>((text.find_from(" ", 0) ?? text.len()) + 1, text.len())..].clone() }

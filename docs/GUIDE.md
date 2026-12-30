@@ -1,26 +1,45 @@
 # Vitals: the guide
 
-For people who use Vitals. How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md), and what works today in
-[STATUS.md](STATUS.md).
+Talk to coding agents in your terminal, see what each one does, and let them work in teams or by themselves.
+
+Vitals is early. What works today is in [STATUS.md](STATUS.md), and how it is built in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+**Use it**
 
 - [Start](#start)
 - [Talk to an agent](#talk-to-an-agent)
-- [Commands](#commands)
 - [Many chats at once](#many-chats-at-once)
 - [Teams of agents](#teams-of-agents)
 - [Things that run later](#things-that-run-later)
 - [Check, review, undo](#check-review-undo)
 - [Accounts](#accounts)
+- [In scripts](#in-scripts)
+
+**Look it up**
+
+- [Commands in a chat](#commands-in-a-chat)
+- [Commands in the terminal](#commands-in-the-terminal)
+- [Keys](#keys)
 - [Settings](#settings)
 - [Safety](#safety)
 - [When something is wrong](#when-something-is-wrong)
 
 ## Start
 
-You need a Mac with Apple silicon, `git`, and one of these (Linux on ARM is built too, but nobody has tested it yet): Claude Code, installed and logged in, or an API key.
+You need a Mac with Apple silicon, `git`, and one of these: Claude Code, installed and logged in, or an API key. It is built for
+Linux too, but nobody has used it there for long.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
+```
+
+It writes two programs into `~/.local/bin`, without root. When your terminal does not look for programs there, the installer prints
+the line to add. When it says that a file could not be downloaded, there is no release for your computer yet, and you can
+[build it yourself](../README.md#start).
+
+### Your first chat
+
+```sh
 cd your-project
 vitals
 ```
@@ -29,160 +48,569 @@ The agent works in the folder you start in. Type what you want done and press En
 
 > The total on the invoice page is wrong when there is a discount. Fix it and show me that it works.
 
-`vitals update` installs the newest version later. It restarts Vitals when no agent works, and otherwise tells you to run
-`vitals restart` when they are done. To build it yourself instead, see the [README](../README.md#start).
+```text scene pulse=bvgbvrgvbgvbbvgvv,bbvgvv
+ Invoice total                  ▂  ▆    █  ▂ ▆     5H LIMIT   WEEK   TODAY, WORTH   TOKENS   COMPUTER
+                       ▁▁▁▁▁▁▁▄██▄▆██▂▄▆█▄▂█▄██    64%        45%    ~$4.20         38.6k    62%
+
+ 12:03   The total on the invoice page is wrong when there is a discount. Fix it and show me that it works.
+
+ 12:03   ▂▁▅▂▇▄   looked at 2 files   changed 1   ran 3 commands                                38s
+
+         The discount was taken off twice, in the list and again in the total. Now it counts once.
+
+          CHANGED   invoice.py
+          PROVED    npm test passed
+
+ ›       What next?
+
+          opus 5.6   high   shop  main                         / commands    Ctrl+G agents    Ctrl+O work
+```
+
+1. **Watch it.** Each bar is one step of the agent. Ctrl+O opens them: every command, every changed line.
+2. **Say more.** Type while it works. Your message waits and starts right after.
+3. **Take it back.** `/undo` puts the changed files back as they were.
+
+### With an API key
+
+Start `vitals`, type `/account` and press Enter twice, then press `n` and choose API key. More in [Add an API key](#add-an-api-key).
+
+### Update
+
+```sh
+vitals update
+```
+
+It installs the newest version and restarts Vitals when no agent works. Otherwise it says so, and you run `vitals restart` when they are
+done. Then close the app and open it again.
 
 ## Talk to an agent
+
+### What is where
+
+| Place | What you see |
+|---|---|
+| The top | The name of the chat, a bar for each step of its work with the newest at the right, and numbers: who asks you, your limits, what today cost, the tokens of this chat, how busy the computer is. `/widgets` chooses which |
+| The middle | What was said. Your messages stand on blue, with their time |
+| The line with `›` | Where you type |
+| The last row | The model, how hard it thinks, the folder and the branch, and the keys that matter now |
+
+### Send, wait, stop
 
 | You want to | Do this |
 |---|---|
 | Send a message | Enter |
-| Start a new line | Alt+Enter |
+| Start a new line | Alt+Enter, or `\` at the end of the line and then Enter |
 | Say more while it works | Type and send. Your message waits and starts right after the turn |
 | Stop it | Ctrl+C. What it did so far stays |
 | See what it did | Ctrl+O, or click the row of bars. The same closes it |
-| Close Vitals | Ctrl+C twice. Agents keep working, and the chat is there when you come back |
+| Go on with work that stopped halfway | `/continue` |
+| Close Vitals | Ctrl+C twice, or `/quit`. Agents keep working, and the chat is there when you come back |
 | Use single keys instead of typing | Esc. Then Space shows every key that works right now |
 | Go back to typing | `i` or Enter |
 
-Your messages have a ground of their own, so you can tell them from the agent's words. The time stands before them, or the day when it
-was not today. Point at it to read when that was, the start of the answer and what it took, and click it to bring that message to
-the top. Without a mouse: `{` and `}` go to the message before and after, and `/timeline` lists all of them and searches them. A window
-under 72 columns has no times.
+### Read what it did
 
-The top of the window is the monitor: the name of the chat, the pulse of all its work with the newest at the right, and numbers: how many
-agents ask you, work or failed, how full your limits are, what today cost, the tokens of this chat, and how busy the computer is.
-`/widgets` chooses which. A window under 30 rows has one row, without the pulse.
+Everything an agent does for one message is one row of bars, its pulse: a bar for each step, higher when it took longer. Beside it
+stands what happens now, and afterwards what it came to. Ctrl+O opens the steps. Each has a tag that says what it was, and the colour is
+that of its bar:
 
-The last row says which model answers, how hard it thinks, and in which folder and branch, with the keys that matter now at the right.
+| Colour | The step | Tags |
+|---|---|---|
+| Blue | looked at something | `READ` `FOUND` `OPENED` |
+| Green | changed a file | `CHANGED` `WROTE` |
+| Violet | ran a command | `RAN` |
+| Cyan | worked with other agents, or used another tool | `USED` |
+| Red | went wrong | `FAILED` |
 
-Everything an agent does for one message is one row of bars, its pulse: a bar for each step, higher when it took longer. Blue looked at
-something, green changed a file, violet ran a command, cyan is work with other agents, and red went wrong. Beside it stands what
-happens now, and afterwards what it came to. Questions and failures always stand open. If you would rather see every step all the time:
-`/settings work open`.
+```text scene pulse=bbgv
+ 12:20   ▂▁▂▇   looked at 1 file   searched once   changed 1   ran 1 command                     9s
 
-To copy, drag over the text with the mouse and let go. You get the text itself, without line breaks that only came from the width
-of the window. Two clicks take a word, three a paragraph. Point at a block of code and click `copy` to get just that. Without a mouse:
-`/copy` takes the last answer, `/copy code` its last block of code, `/copy chat` the whole chat. To select as your terminal does it, hold
-Option while you drag (Shift on Linux).
+          FOUND     discount   in src                                                            1s
+          READ      invoice.py
+          CHANGED   invoice.py                                                                +1 -1
+                    -    return total - discount - discount
+                    +    return total - discount
+          RAN       Run the tests   npm test                                                     4s
+                    12 passed
+```
 
-Drop a picture or any file on the window, or paste its path. It shows as `[picture shop.png]`, and the agent gets the path and opens it.
-`Ctrl+V` takes a picture you copied, such as a screenshot (on a Mac). Vitals keeps those in `pictures` in its data folder.
+Questions and failures always stand open. If you would rather see every step all the time: `/settings work open`.
 
-A long text you paste shows as `[pasted 312 lines]` and is sent whole. Press Backspace to take it out, or move onto it and press Enter to
-see all of it.
+### When it needs you
 
-When the agent needs you, it asks in the chat, and a Mac notification tells you. Where a yes does something at once, such as
-saving an automation, the question shows all of it. When it is longer than the screen, Enter reads on first and answers at the end. Answer `yes`, or press Esc and then `y`. Click the notification to open that chat.
+The agent asks in the chat, and a Mac notification tells you. Click the notification to open that chat. Type your answer, or press Esc and
+then `y` when a yes is enough.
 
-## Commands
+Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, Enter
+reads on first and answers at the end.
 
-Type `/` in an empty box. The list shrinks while you type, and goes on to what a command can take: `/model o` already shows
-`opus`. Enter does what the lit row says, Tab only completes, Backspace goes back a step, Esc puts the list away and keeps your text.
-A slip such as `/modle` offers what you meant. What you use often stands on top, and Up brings the last command back. A click on the
-model or the effort under the box opens the same list.
+### Say it better
 
-| Command | What happens |
-|---|---|
-| `/new fix the login page` | A new chat. With text, it starts right away. `/new` and a blank lists folders to start in |
-| `/chats` | Go to another chat |
-| `/model sonnet` | The model for this chat, from the next message. Alone it shows a list. `/model opus xhigh` sets both |
-| `/effort high` | How hard it thinks: `low`, `medium`, `high`, `xhigh` or `max`. Shift+Tab goes through them |
-| `/agent` | Name, model and effort of this chat on one screen, also for all new chats |
-| `/helpers` | The helpers of this chat |
-| `/name Invoice bug` | Another name for this chat |
-| `/timeline` | Your messages, to read again or go back to |
-| `/team`, `/plan`, `/automate`, `/remind` | See below |
-| `/copy` | Copies the last answer. `/copy code` and `/copy chat` too |
-| `/automations` | What runs by itself: run it now, switch it off or on, delete it |
-| `/review`, `/check`, `/undo` | See [Check, review, undo](#check-review-undo) |
-| `/account` | Your accounts |
-| `/login work` | Logs that account in again, or adds a new one with this name. Alone it shows the logins you have |
-| `/widgets` | The numbers at the top. Enter switches one on or off |
-| `/settings awake false` | Every setting, to read and to change. `default` puts the usual value back |
-| `/help` | Every key |
+**`/improve make the page faster`** checks what you wrote, sets it out with places to fill in, and says what is missing. Nothing is sent until you
+press Enter.
 
-Skills and commands you already made for Claude Code are in the list too. Vitals looks in `.claude/skills`, `.agents/skills`
-and `.claude/commands`, in your home folder and in the project.
+### Plan first
 
 **`/plan add a discount from 20 items on`** reads the code, writes a short plan with its risks, changes nothing and asks you to go
 ahead.
+
+### Model and effort
+
+`/model` and `/effort` show what there is to choose, and Shift+Tab goes through the efforts. `/model opus xhigh` sets both. It counts from
+your next message, for this chat only. For all new chats, use `/agent`.
+
+| Choose | For |
+|---|---|
+| `opus` | The strongest, for hard work |
+| `sonnet` | Strong and quick, for most work |
+| `haiku` | The fastest, for small things |
+| `low` | Quick and cheap |
+| `medium` | Everyday work |
+| `high` | Thinks longer, for hard problems |
+| `xhigh` | Thinks much longer |
+| `max` | As long as it takes. Costs the most |
+
+### Find your way in a long chat
+
+Your messages stand on blue, with the time before them, or the day when it was not today. Point at the time to read when that was, the start of
+the answer and what it took. Click it to bring that message to the top. A window under 72 columns has no times.
+
+Without a mouse, `/timeline` lists all of your messages and searches them. After Esc, `{` and `}` go to the message before and after, `/`
+searches this chat, and `g` searches every chat.
+
+### Copy
+
+Drag over the text with the mouse and let go. You get the text itself, without line breaks that only came from the width of the window. Two
+clicks take a word, three a paragraph. Point at a block of code and click `copy` to get just that.
+
+Without a mouse, `/copy` takes the last answer, `/copy code` its last block of code, `/copy chat` the whole chat. To select as your
+terminal does it, hold Option while you drag (Shift on Linux).
+
+### Pictures and files
+
+Drop a picture or any file on the window, or paste its path. It shows as `[picture shop.png]`, and the agent gets the path and opens it.
+Ctrl+V takes a picture you copied, such as a screenshot (on a Mac). Vitals keeps those in `pictures` in its data folder.
+
+### Paste
+
+A long text you paste shows as `[pasted 312 lines]` and is sent whole. Press Backspace to take it out, or move onto it and press Enter to
+see all of it.
 
 ## Many chats at once
 
 Each chat is an agent of its own. One that waits for you is a file on disk without a process, so having many open costs little.
 
-- `/new` starts another chat. `Ctrl+F` finds one by name, folder or what it is doing.
-- `Ctrl+G` shows all your agents at once. Choose one with the arrows, type, and Enter sends it: you never have to open its chat.
-  `@name` writes to another one. Go up past the first agent to start a new one. Enter without a text opens the chat, and Esc gives you
-  the keys to stop, undo, review or delete.
-- `Ctrl+1` to `Ctrl+9` go to the agent with that number, from everywhere. In a terminal that does not send these, use `Alt`.
-- After Esc, `e` opens and closes the list of chats, and `v` shows several side by side in a wide window.
-- Up to 8 agents work at the same time, more wait for their turn. The setting is `slots`.
-- Two agents in one folder could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It
-  then works on its own Git branch. This needs a Git project.
+| At work at the same time | Processes of a chat that waits |
+|---|---|
+| 8 agents | 0 |
+
+More agents than that wait for their turn. The setting is `slots`.
+
+### See all of them
+
+Ctrl+G or `/agents` shows every agent on one screen: its newest steps as bars, what it does now, and what it needs. Whoever asks you
+something is always on top.
+
+You can work from here without opening a chat. The arrows choose an agent, then type and press Enter: the message or the answer goes to that
+one. Enter without a text opens its chat.
+
+```text scene pulse=bbgbgvg,bbvgvbrvgvgvv,bbbbvb,bvbbgvbvgv
+ ?  Page and styles                                                    ▂     shop          ASKS YOU
+    Which colour for the button, green or blue?   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▆▄█▄█▆▄
+
+ ●  Card payment                                                 ▆▂ ▄ ▆  █   shop            4m 12s
+    Runs the card tests                           ▁▁▁▁▁▁▁▁▁▁▁▄▂▆▄██▄█▆██▆█
+
+ ●  Invoice export                                                           books              38s
+    Reads the date format                         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▄█
+
+ ✓  Free shipping from 5                                              ▄  ▆   shop            1h ago
+    Finished Its check passed                     ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▆▄▂▆▄█▄▆█
+```
+
+- `@name` and a message write to another one. Type only `@` to see the names.
+- Go up past the first agent and type to start a new one.
+- Press Esc for the keys that stop, undo, review or delete the chosen agent, and `i` to write again.
+
+### Go from one to another
+
+- `/new` starts another chat, and `/new fix the login page` one that starts right away. `/new` and a blank lists folders to start in.
+- Ctrl+F finds a chat by name, folder or what it is doing. `/chats` lists them too.
+- Ctrl+1 to Ctrl+9 go to the agent with that number, from almost every screen. In a terminal that does not send these, use Alt.
+- After Esc, `Tab` goes to the next one that asks or failed, and `e` opens and closes the list of chats.
+- After Esc, `v` shows several side by side in a wide window.
+
+### Come back to one
+
+Closing the app ends nothing. `vitals` opens the chat you had open last in this folder. To pick another one:
+
+```sh
+vitals continue
+vitals resume "login page"
+vitals resume
+```
+
+The first goes on with the newest chat of this folder, also with work that was cut off. The second opens the chat with that name, or part of
+it. The third shows all of them.
+
+### Two agents in one folder
+
+They could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It then works on a Git branch of its
+own, `vitals/` and its id. The branch stays when you delete the chat. This needs a Git project.
 
 ## Teams of agents
 
-**`/team build the export page with tests`** lets the agent plan the parts, start helpers for them and check the result. You can
-also just ask in your own words: "use two helpers, one for the page and one for the tests".
+**`/team build the export page with tests`** lets the agent plan the parts, start helpers for them and check the result. You can also just
+ask in your own words:
 
-- Every helper is a chat of its own. While it works it has a row above your message line: its steps as bars, what it does now and how
-  long. Click the row, or use `/helpers`, to open its chat, read along and write to it.
+> Use two helpers, one for the page and one for the tests.
+
+```text scene pulse=bbcc,bgvgbvgg,bbvgbvgvv
+ ○  Export page                                                              shop            6m ago
+    Waiting for 2 of 2 helpers                    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄█▆▆
+
+ ●    Page                                                          ▂  ▆     shop            4m 12s
+      Changes export.html                         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄██▆▄█▆▄
+
+ ●    Tests                                                          ▂ ▆ █   shop            3m 50s
+      Runs the export tests                       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▄▄▆▄█▆███
+```
+
+- Every helper is a chat of its own. While it works it has a row above the line you type in: its steps as bars, what it does now and how long. Click
+  the row, or use `/helpers`, to open its chat, read along and write to it.
 - A helper can wait for others, for example a reviewer that starts when the page and the tests are done.
 - The first agent leads. It is woken when its helpers are done, and only it notifies you.
-- Stopping the lead stops its helpers.
+- Stopping the lead stops its helpers. One lead has 8 of them at work at most, and a helper starts none of its own.
+
+### Kinds of helpers
+
+The lead picks a kind for each part, so that simple work does not cost what hard work costs. Two are there from the start: `quick`, a small
+model for lookups, and `reviewer`, a strong one that checks and changes nothing. Ask an agent for another kind, or write it into
+`~/.vitals/vitals.lua`:
+
+```lua
+vitals.agents.tester = { about = "runs the tests", model = "sonnet", effort = "low" }
+vitals.agents.quick = false
+```
+
+The second line switches one off. A kind can also have a `prompt` with extra instructions, and `own_copy = true` for a Git branch of its
+own.
+
+### See them work, in panes
+
+In Rex, tmux, WezTerm, Zellij and Kitty (with `allow_remote_control` and `listen_on` set), the helpers of the open chat get a pane of the
+terminal beside it, two at a time. A pane is the whole app on that helper, so you can type to it. It closes a few seconds after the helper is
+done, unless you used it. A helper that failed or asks you something keeps its pane.
+
+- `/pane` opens a helper or another chat in a pane, and so does Esc and then `P` in the list and in Ctrl+G. A pane you opened stays.
+- `/settings panes ask` only tells you that a helper works, `off` does nothing by itself. `panes_most` is how many open at once.
+- **Your terminal has no panes?** `/pane` offers to set up tmux. It shows the command, such as `brew install tmux`, runs it only after your
+  yes, and then goes on in tmux with the same chat. `v` after Esc shows chats side by side without any of that.
 
 ## Things that run later
 
-They run only while Vitals is running. It keeps running when you close the app. What was missed while the computer slept is
-made up for with one run.
+They run only while Vitals is running. It keeps running when you close the app. What was missed while the computer slept is made up for with
+one run.
 
-**`/remind 20m check whether the build passed`** wakes this chat again once. An agent may have 5 reminders open.
+| Shortest gap | Longest gap | Open reminders of one chat |
+|---|---|---|
+| 5 min | 7 days | 5 |
 
-**`/automate every weekday at 9 look at new issues and sort them`** makes a job that comes back.
+### Once, in this chat
+
+**`/remind 20m check whether the build passed`** wakes this chat again once.
+
+### Again and again
+
+**`/automate every weekday at 9 look at new issues and sort them`** makes a job that comes back. Before it is saved, you see all of it and say
+yes or no. Say the time in your own words. These are the forms it is kept in:
 
 | When | Example |
 |---|---|
-| Again and again | `every 30m`, `every 2h`. From 5 minutes to 7 days |
+| Again and again | `every 30m`, `every 2h`, `every 1d` |
 | At a time | `daily 09:00`, `weekdays 09:00`, `mon,thu 18:30` |
 | Once | `in 20m`, `at 18:30` |
 
-A job can have a check that runs first and costs nothing, such as "only when there are new commits". The agent starts only when
-the check says so. A job that fails 3 times in a row switches itself off and tells you.
+A job can have a check that runs first and costs nothing, such as "only when there are new commits". The agent starts only when the check says
+so.
+
+### Run, switch off, delete
+
+`/automations` lists what runs by itself, and when it is next. Pick one to run it now, switch it off or on, or delete it. A job that fails 3
+times in a row switches itself off and tells you.
 
 ## Check, review, undo
 
-- **Check.** `/check` sets the command that proves work in this project, such as `npm test`. After each turn with changes Vitals
-  runs it. When it fails, the agent gets the output and tries again, up to 3 times.
-- **Review.** `/review` lets a second agent, which did not do the work, read the changes and look for faults.
-- **Undo.** `/undo` takes back the files the last turn changed. It never touches your branch or what you staged, and it stops
-  when you changed the same file since. It needs a Git project, and it cannot take back what a command did elsewhere.
+"Done" is only the agent's word. These three let you see for yourself.
+
+### Check
+
+`/check` sets the command that proves work in this project, such as `npm test`. Only you can set it. After each turn with changes Vitals
+runs it. When it fails, the agent gets the output and tries again, up to 3 times. It needs a Git project, and an empty command takes it away.
+
+```text scene pulse=bgvrgv
+ 12:41   ▂▅▃▇▃▆   looked at 1 file   changed 2   ran 3 commands   1 failed                   1m 24s
+
+         Export now writes the date the way the invoices do.
+
+          CHANGED   export.py   test_export.py
+          PROVED    npm test passed
+```
+
+### Review
+
+`/review` lets a second agent, which did not do the work, read the changes and look for faults.
+
+### Undo
+
+`/undo` takes back the files that a message changed. It never touches your branch or what you staged, and it stops when somebody changed the
+same file since. It needs a Git project. It cannot take back what a command did elsewhere, or files that Git ignores.
 
 ## Accounts
 
-Vitals works with your Claude Code logins and with API keys, also of services that speak the OpenAI format.
+Vitals works with your Claude Code logins and with API keys, also of services that speak the OpenAI format. When an account reaches its limit
+or its login runs out, work goes on with the next one.
+
+### Add a Claude Code login
+
+The login you have in Claude Code works from the start. To add another one, for example one named work:
 
 ```sh
-vitals login work      # adds a login with the name work, and opens the browser
-vitals accounts        # lists them, and how full each one is
+vitals login work
 ```
 
-In the browser, choose the account you want to add. The same command with a name you already have logs that one in again. A login
-that turns out to be one you have already is not added, because both would share one limit: log out of claude.ai in the browser
-first, then try again.
+In the app, `/login work` does the same. Mostly the page in the browser is all there is to do. When it did not open, `c` copies the link, and when
+the page shows a code, paste it into the app. A chat that waits for a login says so: press Enter.
 
-In the app, `/login` does the same without a terminal. Mostly the page in the browser is all there is to do. When it did not open, `c`
-copies the link, and when the page shows a code, paste it into the card. A chat that waits for a login says so in its box: press Enter.
+In the browser, choose the account you want to add. The same command with a name you already have logs that one in again. A login that turns
+out to be one you have already is not added, because both would share one limit: log out of claude.ai in the browser first, then try again.
 
-`/account` shows the same list in the app, best first. When an account reaches its limit or its login runs out, work goes on with the
-next one.
+### Add an API key
 
-Vitals runs your own Claude Code and never reads its login. An API key you add is kept in a file only your user can read.
+1. Type `/account` and press Enter. Choose `all`.
+2. Press `n`, and choose API key as the kind with Space.
+3. Give it a name, choose Anthropic or OpenAI, and enter the key. Another service that speaks the OpenAI format needs its address too.
+4. Press Enter to save.
+
+The key is kept in a file only your user can read, and is never shown again.
+
+### See how full they are
+
+```sh
+vitals usage
+```
+
+`/usage` shows the same in the app: how full each limit is and when it starts over, the tokens and the money of today and of 7 days, and how busy
+the computer is. A `~` before money means that nobody charges you for it. It is what your subscription would have cost with an API key.
+
+`/account` lists the accounts in the order in which they are used: `-` moves one up, `+` moves it down. When all of them are
+used up, agents wait and go on by themselves as soon as one is free again.
+
+## In scripts
+
+`vitals run` starts a chat in this folder, waits until it is done and prints the answer. Everything else goes to the error output, so the answer
+can go into a file or the next command.
+
+```sh
+vitals run "list the open TODOs in this project" > todos.txt
+```
+
+| It ends with | When |
+|---|---|
+| `0` | It is done |
+| `1` | It failed or was stopped |
+| `3` | It asks something. The question is the answer that was printed |
+
+Ctrl+C leaves the agent working. It is a normal chat, so you can open it in the app and go on from there.
+
+```sh
+vitals list
+vitals stop "list the open TODOs"
+```
+
+## Commands in a chat
+
+Type `/` in an empty box. The list shrinks while you type, and goes on to what a command can take: `/model o` already shows `opus`. Enter does
+what the lit row says, Tab only completes, Backspace goes back a step, Esc puts the list away and keeps your text. A slip such as `/modle`
+offers what you meant. What you use often stands on top, and Up brings the last command back.
+
+### Agents
+
+| Command | What happens |
+|---|---|
+| `/team build the export page` | Helpers build it, then somebody else checks it. See [Teams of agents](#teams-of-agents) |
+| `/plan add a discount` | A plan first. Nothing changes until you say yes |
+| `/review` | A second agent looks for faults in the changes |
+| `/agents` | All agents on one screen, and what each one does. Ctrl+G too |
+| `/helpers` | Go to a helper of this chat |
+| `/pane` | A helper or another chat in a [pane of the terminal](#see-them-work-in-panes) |
+| `/chats` | Go to another chat. `/resume` is the same |
+
+### By themselves
+
+| Command | What happens |
+|---|---|
+| `/automate every weekday 09:00 look at new issues` | Something that runs by itself, again and again |
+| `/remind 20m check the build` | Comes back to something later in this chat |
+| `/automations` | What runs by itself: run it now, switch it off or on, delete it |
+
+### This chat
+
+| Command | What happens |
+|---|---|
+| `/improve make the page faster` | Checks a prompt and sets it out better, before you send it |
+| `/model sonnet` | The model for this chat, from the next message. Alone it shows a list |
+| `/effort high` | How long it thinks: `low`, `medium`, `high`, `xhigh` or `max`. Shift+Tab does it too |
+| `/agent` | Name, model and effort on one screen, also for all new chats |
+| `/timeline` | Your messages, to read again or go back to |
+| `/continue` | Go on with work that stopped halfway |
+| `/undo` | Take back the files a message changed |
+| `/check` | The command that proves the work is right |
+| `/copy` | The last answer. `/copy code` and `/copy chat` too |
+| `/name Invoice bug` | Another name for this chat. `/rename` is the same |
+
+### Vitals
+
+| Command | What happens |
+|---|---|
+| `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/settings awake false` | Every setting, to read and to change. `/config` is the same |
+| `/usage` | Limits, tokens, money, and this computer. `/cost` and `/stats` are the same |
+| `/widgets` | Which numbers stand at the top. Enter switches one on or off |
+| `/suggestions` | What Vitals would change, from how you use it. `/tips` is the same |
+| `/account` | Your logins and keys |
+| `/login work` | Logs that account in again, or adds a new one with this name. Alone it shows the logins you have |
+| `/help` | Every key that works right now |
+| `/quit` | Close the app. Agents go on working. `/exit` is the same |
+
+### Your own
+
+Skills and commands you already made for Claude Code are in the list too. Vitals looks in `.claude/skills`, `.agents/skills` and
+`.claude/commands`, in your home folder and in the project.
+
+## Commands in the terminal
+
+### Open the app
+
+| Command | What happens |
+|---|---|
+| `vitals` | Opens the app where you left it |
+| `vitals "fix the login"` | Opens a new chat that starts with this. One word alone needs `vitals new` |
+| `vitals continue` | Goes on with the newest chat of this folder. Short: `-c` |
+| `vitals resume [name]` | Opens the chat with this name, or lets you pick one. Short: `-r` |
+| `vitals new` | Opens an empty chat |
+
+### Without the app
+
+| Command | What happens |
+|---|---|
+| `vitals run "what failed?"` | Prints the answer here. See [In scripts](#in-scripts). Short: `-p` |
+| `vitals list` | Every chat and what it does right now |
+| `vitals stop <name>` | Stops a chat |
+| `vitals serve` | Runs Vitals without the app |
+| `vitals restart` | Ends it and starts it again, when no agent works |
+
+### Accounts and help
+
+| Command | What happens |
+|---|---|
+| `vitals login [name]` | Adds a Claude Code login, or logs one in again |
+| `vitals accounts` | Every account in its order, and whether it works |
+| `vitals usage` | How full each limit is, and what you used |
+| `vitals update` | Installs the newest version over this one |
+| `vitals version` | Which version this is |
+| `vitals help` | All of these commands |
+
+Add `--port 7900` to any of them for a Vitals on another port than 7717. Your data is in `~/.vitals`, or in the folder that `VITALS_HOME`
+names.
+
+## Keys
+
+### While you type
+
+| Key | What it does |
+|---|---|
+| `Enter` | Sends the message |
+| `Alt+Enter` | A new line. `\` and then Enter does the same in every terminal |
+| `Up` | Brings back your messages and commands, one by one |
+| `Shift+Tab` | The next effort |
+| `Tab` | Completes a command |
+| `Ctrl+C` | Stops the agent. When it does not work, empties the box. Twice closes the app |
+| `Ctrl+O` | Opens and closes what the agent did |
+| `Ctrl+G` | All agents on one screen |
+| `Ctrl+F` | Finds a chat |
+| `Ctrl+1` to `Ctrl+9` | The agent with that number. `Alt` and the number does the same |
+| `Ctrl+V` | Puts in a picture you copied, on a Mac |
+| `Alt+Up`, `Alt+Down` | Your message before this one, and the one after |
+| `PgUp`, `PgDn` | A page up or down |
+| `Esc` | Single keys, as below |
+
+### After Esc
+
+Press Esc first. Then one letter is enough, and Space shows those that work right now. You can move each of them. The last column is its name in
+the settings, so `/settings keys.stop z` puts Stop on `z`.
+
+| Key | What it does | Name |
+|---|---|---|
+| `i` | Write in the message box | `write` |
+| `r` | The same | `reply` |
+| `space` | Every key that works right now | `menu` |
+| `?` | The same | `help` |
+| `n` | Start a new agent | `new` |
+| `a` | Answer the agent that asks | `answer` |
+| `s` | Stop the agent | `stop` |
+| `o` | Let an agent that was cut off go on | `go_on` |
+| `C` | Let all of them go on | `go_on_all` |
+| `u` | Undo changed files | `undo` |
+| `R` | Let a second agent review the changes | `review` |
+| `p` | Set the command that proves the work | `check` |
+| `m` | Name, model and effort | `agent` |
+| `y` | Copy the last answer, or what you picked | `copy` |
+| `Y` | Copy only the code in it | `copy_code` |
+| `x` | Delete the agent | `delete` |
+| `c` | Open the accounts | `accounts` |
+| `S` | Start Vitals again when it is gone | `start_again` |
+| `q` | Close the app | `quit` |
+
+### Go somewhere
+
+| Key | What it does | Name |
+|---|---|---|
+| `f` | Find an agent by name, task, folder or state | `find` |
+| `tab` | The next agent that asks or failed | `waiting` |
+| `]` | The next agent | `next` |
+| `[` | The agent before it | `previous` |
+| `` ` `` | Where you were before | `last` |
+| `e` | Open or close the list of agents | `list` |
+| `v` | Several agents side by side | `split` |
+| `P` | Open the agent in a pane of the terminal | `pane` |
+| `{` | Your message before this one | `previous_ask` |
+| `}` | Your next message | `next_ask` |
+| `t` | All your messages in this chat | `timeline` |
+| `/` | Search this chat | `search` |
+| `g` | Search every chat | `search_all` |
+| `n` | The next hit, while you search | `next_hit` |
+| `N` | The hit before it | `previous_hit` |
+
+The arrows go step by step and Right opens a step. Home and End go to the oldest and the newest. `1` to `9` open an agent by its place in the list.
+These cannot be moved.
+
+### On the accounts screen
+
+| Key | What it does | Name |
+|---|---|---|
+| `n` | Add an account | `new` |
+| `e` | Change it | `change` |
+| `o` | Switch it on or off | `switch` |
+| `f` | It is fixed, try it again | `fixed` |
+| `-` | Use it earlier | `earlier` |
+| `+` | Use it later | `later` |
+| `x` | Remove it | `delete` |
 
 ## Settings
 
-Three ways, all the same: `/settings`, asking an agent ("make the accent pink"), or the file `~/.vitals/vitals.lua`:
+Three ways, all the same. Type `/settings` and pick one, tell an agent ("make the accent pink"), or write into the file `~/.vitals/vitals.lua` and
+open the app again:
 
 ```lua
 vitals.model = "sonnet"
@@ -191,18 +619,87 @@ vitals.theme.accent = "#7aa2f7"
 vitals.keys.next = "l"
 ```
 
+`/settings slots default` puts the usual value back. When something in the file is wrong, the app says what, and uses the usual values until it is
+fixed.
+
+### Work
+
 | Setting | What it does | Default |
 |---|---|---|
 | `slots` | How many agents work at once, 1 to 64. After `vitals restart` | 8 |
-| `model`, `effort` | For new agents | the account's own |
+| `model` | The model for new agents | the account's own |
+| `effort` | The effort for new agents | the account's own |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
-| `hints` | The line of keys at the bottom | true |
+
+### Screen
+
+| Setting | What it does | Default |
+|---|---|---|
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
-| `widgets` | The numbers at the top, in your order, such as `"asks limits tokens"`. `none` is none | see `/widgets` |
-| `notify.need`, `notify.failed`, `notify.done` | Notifications when an agent asks, fails or finishes | true |
-| `notify.helpers` | Helpers notify too, not only their lead | false |
-| `theme.*` | Colours, as `#RRGGBB` | see `/settings` |
-| `keys.*` | Keys, one character, `tab` or `space` | see `/settings` |
+| `hints` | The line of keys at the bottom | true |
+| `widgets` | The numbers at the top, in your order. `none` is none | asks working failed queued limits spend tokens computer |
+
+### Panes
+
+| Setting | What it does | Default |
+|---|---|---|
+| `panes` | Helpers in panes of the terminal: `auto` opens them, `ask` only tells you, `off` does neither | auto |
+| `panes_most` | How many such panes at once, 1 to 6 | 2 |
+
+### Numbers at the top
+
+`/widgets` switches them on and off. In the file, name them in the order you want: `vitals.widgets = "asks limits tokens"`. Where the window is
+narrow, the last ones go first.
+
+| Name | What it shows |
+|---|---|
+| `asks` | How many agents ask you something |
+| `working` | How many agents work |
+| `failed` | How many agents failed |
+| `cut_off` | How many agents were cut off in the middle |
+| `queued` | How many agents wait for their turn |
+| `limits` | How much of each limit of your account is used. Red from 80% on |
+| `spend` | What all agents cost today |
+| `tokens` | What this chat has used |
+| `computer` | How busy the computer is |
+| `vitals` | The memory Vitals itself uses |
+| `load` | The memory your agents use, with all they started |
+| `agents` | How many agents there are |
+
+### Notifications
+
+| Setting | What it does | Default |
+|---|---|---|
+| `notify.need` | When an agent asks you something | true |
+| `notify.failed` | When an agent fails | true |
+| `notify.done` | When an agent finishes | true |
+| `notify.helpers` | From helpers too, not only from their lead | false |
+
+### Colours
+
+Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
+
+| Setting | What it colours | Default |
+|---|---|---|
+| `theme.accent` | Marks and headings | `#4C9DFF` |
+| `theme.live` | Agents at work, and what they changed | `#2EE6A6` |
+| `theme.ran` | Commands that ran | `#B79BFF` |
+| `theme.hit` | Search results, and code inside a text | `#5CE1F2` |
+| `theme.need` | Everything that waits for you | `#FF6FB5` |
+| `theme.bad` | Failures | `#FF5D6C` |
+| `theme.text` | Ordinary text | `#D9DEDC` |
+| `theme.strong` | Names and other bold text | `#FFFFFF` |
+| `theme.soft` | Quiet text such as times and hints | `#7F8A87` |
+| `theme.background` | The ground of the app | `#000000` |
+| `theme.panel` | The ground of code and lists | `#0C1110` |
+| `theme.line` | The ground of the line you are on, and of fields | `#1B2422` |
+| `theme.you` | The ground of your own messages | `#0D1D33` |
+| `theme.selected` | The ground of text you select | `#1F4068` |
+
+### Keys you can move
+
+`keys.` and the name from [Keys](#keys), such as `keys.stop`. A key is one character, `tab` or `space`. Vitals keeps Enter, Esc, the arrows, `j`,
+`k` and `1` to `9` for itself, and says so when two actions would share a key.
 
 ## Safety
 
@@ -213,17 +710,21 @@ vitals.keys.next = "l"
 - Stop ends what an agent started. A program that cuts itself loose on purpose, as some servers do, can go on after a crash of
   Vitals. Look for it before you send the prompt again.
 - Vitals listens on this computer only, and every request needs a key.
-- Your API keys are replaced by a stand-in in everything Vitals saves or shows.
+- It runs your own Claude Code and never reads its login. Your API keys are replaced by a stand-in in everything Vitals saves or shows.
+- Everything Vitals keeps is in `~/.vitals`. Copy that folder to back it up, but share it with nobody: your API keys are in it.
 
 ## When something is wrong
 
 | What you see | What to do |
 |---|---|
+| `command not found: vitals` | Your terminal does not look in `~/.local/bin`. Add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new window |
+| The installer says a file "could not be downloaded" | There is no release for your computer yet. [Build it yourself](../README.md#start) |
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
+| An agent waits "for a free slot" | 8 agents work already. It starts when one is done. `/settings slots 12` and then `vitals restart` allow more |
+| "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
 | "Port ... belongs to a Vitals with another data folder" | Start with `vitals --port 7900` or another free number |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
+| Alt+Enter does not make a new line | Your terminal keeps that key. Type `\` at the end of the line, then Enter |
 | Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |
-
-Everything Vitals keeps is in `~/.vitals`. Copy that folder to back it up, but share it with nobody: your API keys are in it.

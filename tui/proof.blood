@@ -61,9 +61,9 @@ pub fn App.confirm_check(mut a: App, f: Form) {
     a.confirm = .Some(.Check { id: id.clone(), project: project.clone(), command })
 }
 
-/// Whether the window is too small for all of the command that a yes would save. Then a yes does not count.
+/// Whether the window is too small for all of the command that a yes would save or run. Then a yes does not count.
 pub fn App.hides_command(a: App) -> bool {
-    if !(a.confirm is .Some(.Check { .. })) { return false }
+    if !(a.confirm is .Some(.Check { .. } | .Tmux { .. })) { return false }
     if a.long_question(std.num.min<u64>(a.width, 80) - 4) is .Some(q) { q.1.len() + QUESTION > a.height - 1 } else { false }
 }
 
@@ -88,6 +88,7 @@ pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
             wrap([Piece { text: command.clone(), ink: .Mark }], width, 2, 2, mut lines)
             .Some(("Save this command?", lines, "save it"))
         }
+        .Some(.Tmux { install }) => .Some(tmux_question(install, width))
         _ => .None
     }
 }

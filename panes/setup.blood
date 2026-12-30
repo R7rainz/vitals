@@ -1,0 +1,30 @@
+/// The recommended setup for a terminal without panes: tmux. Says what is missing and with which words it comes, and changes
+/// nothing. Those words run only after the person read them and said yes, see tui/beside.blood and cli/tmux.blood.
+namespace vitals.panes
+
+/// `there` is whether tmux is installed. `install` is empty when nothing here can install it.
+pub struct Setup { pub there: bool = false, pub install: Vec<str> = [] }
+
+pub fn setup_here() -> Setup needs { std.sys.Env, std.sys.Fs } {
+    let has = [tool.clone() for tool in ["tmux", "sudo", "brew", "apt-get", "dnf", "pacman", "zypper", "apk"] if std.sys.which(tool, .BinaryOnly) is .Some(_)]
+    Setup { there: has.contains("tmux"), install: installer(has) }
+}
+
+/// The words that install tmux with what this computer has. Homebrew needs no password, so it comes first.
+fn installer(has: Vec<str>) -> Vec<str> {
+    if has.contains("brew") { return ["brew", "install", "tmux"] }
+    for (tool, verb) in [("apt-get", "install"), ("dnf", "install"), ("pacman", "-S"), ("zypper", "install"), ("apk", "add")] {
+        if !has.contains(tool) { continue }
+        return if has.contains("sudo") { ["sudo", tool.clone(), verb.clone(), "tmux"] } else { [tool.clone(), verb.clone(), "tmux"] }
+    }
+    []
+}
+
+/// The words that go on in tmux with `command`. The mouse is on in this one session, so a click changes the pane. No file of the
+/// person changes.
+pub fn words_to_start(dir: str, command: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["tmux", "new-session", "-c", dir.replace("#", "##"), "--"]
+    for c in command { out.push(c.clone()) }
+    out.append_move([";", "set-option", "mouse", "on"])
+    out
+}

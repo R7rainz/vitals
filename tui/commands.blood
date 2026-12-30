@@ -5,7 +5,7 @@ namespace vitals.tui
 
 /// What follows a name. `Words` have to, `Maybe` can.
 @derive(Copy, std.Eq, std.Show)
-pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Message, Change, Folder, Automation, Part, Tip, Login, Widget }
+pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Pane, Message, Change, Folder, Automation, Part, Tip, Login, Widget }
 
 pub struct Command {
     pub name: str
@@ -42,6 +42,7 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: TEAM.clone(), name: "review", about: "a second agent looks for faults in the changes" }
         Command { group: TEAM.clone(), name: "agents", about: "all of them, and what each one does. Ctrl+G too" }
         Command { group: TEAM.clone(), name: "helpers", about: "go to a helper of this chat", takes: .Helper }
+        Command { group: TEAM.clone(), name: "pane", about: "a helper or chat in a pane beside this one", takes: .Pane }
         Command { group: TEAM.clone(), name: "chats", about: "go to another chat", takes: .Chat, also: ["resume"] }
         Command { group: LATER.clone(), name: "automate", about: "something that runs by itself, again and again", takes: .Words, example: "every weekday 09:00 look at new issues", skill: true }
         Command { group: LATER.clone(), name: "remind", about: "comes back to something later in this chat", takes: .Words, example: "20m check the build", skill: true }
@@ -74,6 +75,7 @@ priv fn App.can_use(a: App, c: Command) -> bool {
     let there = a.find(a.cursor) is .Some(_)
     match c.name {
         "review" | "copy" | "check" => there
+        "pane" => a.agents.len() > if there { 1 } else { 0 } || !a.beside.place.has_panes()
         "timeline" | "undo" => there && !a.reader.story.asks.is_empty()
         "agents" => !a.agents.is_empty()
         "helpers" => a.helpers_of(a.cursor).1 > 0
@@ -85,7 +87,7 @@ priv fn App.can_use(a: App, c: Command) -> bool {
 
 /// Everything that works now: the table, then the person's own skills, so they never push ours away.
 fn App.all_commands(a: App) -> Vec<Command> {
-    let out = [c.clone() for c in our_commands() if a.can_use(c)]
+    let out = [if c.takes is .Pane && !a.beside.place.has_panes() { Command { takes: .Nothing, ..c.clone() } } else { c.clone() } for c in our_commands() if a.can_use(c)]
     let own = our_commands()
     for (from, group) in [("you", "Your skills"), ("project", "Skills of this project"), ("vitals", "Skills of Vitals")] {
         for s in a.skills {
@@ -194,6 +196,8 @@ fn App.obey(mut a: App, text: str) -> bool {
         "continue" => a.carry_on()
         "quit" => a.leaving = true
         "agents" => a.open_overview()
+        // Says why there is nothing to choose.
+        "pane" if !a.beside.place.has_panes() || !a.beside.mark.is_empty() => a.open_beside("")
         "check" => a.calls.push(.Check { id: a.cursor.clone() })
         "help" => {
             // The next key is one of those shown, not a letter for the box.

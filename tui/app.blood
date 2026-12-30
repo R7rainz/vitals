@@ -15,6 +15,8 @@ pub enum Confirm {
     Delete { id: str }
     DeleteAccount { id: str }
     DeleteAutomation { id: str, name: str }
+    /// `install` are the words that would run, empty when tmux is there.
+    Tmux { install: Vec<str> }
     Review { id: str }
     Check { id: str, project: str, command: str }
     /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
@@ -139,6 +141,8 @@ pub struct App {
     pub branches: Map<str, str> = Map.new()
     pub branch_of: str = ""
     pub branch_at: u64 = 0
+    /// Panes of the terminal, see beside.blood.
+    pub beside: Beside = Beside {}
     pub form: Option<Form> = .None
     pub confirm: Option<Confirm> = .None
     /// When a warning came up, or the last key that was pressed too soon to be an answer to it.
@@ -225,7 +229,7 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
         .News { items } => if a.hear(items) { .Redraw } else { .None }
         .Answer { call, text } => {
             a.answered(call, text)
-            .Redraw
+            if a.leaving { .Quit } else { .Redraw }
         }
         .Refused { call, why } => {
             a.refused(call, why)
@@ -296,6 +300,7 @@ priv fn App.dress(mut a: App, settings: str) {
     let (look, wrong) = Look.of(s)
     a.look = look
     a.settings = s.clone()
+    a.beside.ready = true
     if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
     else if !wrong.is_empty() { a.say("$wrong must be a colour such as #8cb4e2 or rgb(140, 180, 226)", true) }
 }
@@ -446,6 +451,9 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         }
         // How it went is an event of the agent.
         .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
+        .OpenPane { id, most } => a.pane_came(id, most == 0, text)
+        .Leave => a.leave_pane()
+        .GoToTmux { install } => a.go_to_tmux(install)
         .GoOnAll => a.say("All that were cut off go on", false)
         .Settings => a.dress(text)
         .SetConfig { line } => {
@@ -518,6 +526,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
     }
     if call is .Models | .Automations | .Tips | .Widgets | .EndLogin { .. } { return }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
+    if call is .OpenPane { .. } { a.pane_refused() }
     // What was typed for it comes back.
     if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
     // What was shown at once was not taken.

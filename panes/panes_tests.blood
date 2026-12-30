@@ -1,0 +1,88 @@
+namespace vitals.panes
+
+priv fn found(vars: Vec<(str, str)>) -> Place {
+    let map: Map<str, str> = Map.new()
+    for (name, value) in vars { map.insert(name.clone(), value.clone()) }
+    place_in(map)
+}
+
+test "each terminal is known by its own marks" {
+    assert found([("REX_BLOCK", "block:1"), ("TERM_PROGRAM", "rex")]) == Place { terminal: .Rex, at: "block:1" }
+    assert found([("TMUX", "/tmp/s,1,0"), ("TMUX_PANE", "%3"), ("TERM_PROGRAM", "tmux")]) == Place { terminal: .Tmux, at: "%3" }
+    assert found([("WEZTERM_PANE", "4"), ("TERM_PROGRAM", "WezTerm")]) == Place { terminal: .Wezterm, at: "4" }
+    assert found([("KITTY_WINDOW_ID", "2"), ("KITTY_LISTEN_ON", "unix:/tmp/k"), ("TERM", "xterm-kitty")]) == Place { terminal: .Kitty, at: "2" }
+    assert found([("ZELLIJ", "0"), ("ZELLIJ_PANE_ID", "7")]) == Place { terminal: .Zellij, at: "7" }
+}
+
+test "the innermost of several wins, and a mark that was only handed down does not count" {
+    // tmux before 3.2 leaves the name of the terminal around it.
+    for program in ["tmux", "rex"] {
+        assert found([("REX_BLOCK", "block:1"), ("TMUX", "/tmp/s,1,0"), ("TMUX_PANE", "%3"), ("TERM", "screen-256color"), ("TERM_PROGRAM", program.clone())]) == Place { terminal: .Tmux, at: "%3" }
+    }
+    assert found([("REX_BLOCK", "block:1"), ("ZELLIJ", "0"), ("ZELLIJ_PANE_ID", "7"), ("TERM_PROGRAM", "rex")]).terminal is .Zellij
+    // An editor or another terminal that was started from Rex, tmux or WezTerm.
+    for other in ["vscode", "Apple_Terminal", "iTerm.app", "ghostty"] {
+        assert !found([("REX_BLOCK", "block:1"), ("WEZTERM_PANE", "4"), ("TMUX", "/tmp/s"), ("TMUX_PANE", "%3"), ("TERM", "xterm-256color"), ("TERM_PROGRAM", other.clone())]).has_panes()
+    }
+    assert !found([("REX_BLOCK", "block:1"), ("TERM_PROGRAM", "rex"), ("TERM", "xterm-kitty"), ("KITTY_WINDOW_ID", "2")]).has_panes()
+}
+
+test "anything else has no panes" {
+    assert !found([]).has_panes() && !found([("TERM", "xterm-256color"), ("TERM_PROGRAM", "Apple_Terminal")]).has_panes()
+    // Half a mark is none.
+    assert !found([("TMUX", "/tmp/s"), ("TERM_PROGRAM", "tmux")]).has_panes() && !found([("REX_BLOCK", "")]).has_panes()
+    assert words_for(Place {}, [], "/work", ["vitals"]).is_empty()
+}
+
+/// The words with a `|` between them, so that a word with a blank in it shows.
+priv fn line(terminal: Terminal, beside: Vec<str>) -> str { std.text.join(words_for(Place { terminal, at: "me" }, beside, "/my work", ["env", "a b", "x"]), "|") }
+
+test "the first pane opens beside the app, the second beside the first, the next ones below" {
+    assert line(.Rex, []) == "rex|split|-b|me|--split=right|--ratio=60|--focus=false|--shell=none|-c|/my work|--|env|a b|x"
+    assert line(.Rex, ["one"]) == "rex|split|-b|one|--split=right|--ratio=50|--focus=false|--shell=none|-c|/my work|--|env|a b|x"
+    assert line(.Rex, ["one", "two"]).starts_with("rex|split|-b|one|--split=below|") && line(.Rex, ["one", "two", "three"]).starts_with("rex|split|-b|two|--split=below|")
+}
+
+test "the words of every other terminal, with the focus left where it is" {
+    assert line(.Tmux, []) == "tmux|split-window|-d|-h|-l|60%|-t|me|-c|/my work|--|env|a b|x"
+    assert line(.Tmux, ["%1", "%2"]) == "tmux|split-window|-d|-v|-l|50%|-t|%1|-c|/my work|--|env|a b|x"
+    assert line(.Wezterm, []) == "wezterm|cli|split-pane|--pane-id|me|--right|--percent|60|--cwd|/my work|--|env|a b|x"
+    assert std.text.join(words_after(Place { terminal: .Wezterm, at: "me" }), "|") == "wezterm|cli|activate-pane|--pane-id|me" && words_after(Place { terminal: .Rex, at: "me" }).is_empty()
+    assert line(.Kitty, []) == "kitten|@|launch|--self|--type=window|--next-to=id:me|--location=vsplit|--bias=60|--keep-focus|--cwd=/my work|env|a b|x"
+    assert line(.Zellij, []) == "zellij|action|new-pane|--no-focus|--close-on-exit|--direction|right|--cwd|/my work|--|env|a b|x"
+}
+
+test "a folder whose name is a command for tmux stays a name" {
+    assert words_for(Place { terminal: .Tmux, at: "%1" }, [], "/a #(touch x)", []).contains("/a ##(touch x)")
+}
+
+priv fn opener(home: str) -> Opener { Opener { place: Place { terminal: .Rex, at: "block:1" }, home: home.clone(), port: 7717, dir: "/work", program: "/bin/vitals", path: "/bin" } }
+
+test "a pane runs the app on that agent, with the same data" {
+    assert std.text.join(command_for(opener("/data"), "a-1", true), "|") == "/usr/bin/env|VITALS_PANE=auto Terminal.Rex block:1|VITALS_HOME=/data|PATH=/bin|/bin/vitals|resume|a-1|--port|7717"
+    assert command_for(opener("/data"), "a-1", false)[1] == "VITALS_PANE=kept Terminal.Rex block:1"
+}
+
+test "an agent has one pane at a time, for as long as the app in it runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}"
+        assert open_now(home).is_empty()
+        {
+            let .Some(lock) = hold(home, "a-1", "auto Terminal.Rex block:1", "block:2") else { fail std.Malformed { at: 0 } }
+            defer std.sys.Fs.Lock.release(move lock)
+            assert open_now(home) == [Open { agent: "a-1", opener: "Terminal.Rex block:1", at: "block:2" }]
+            assert open(opener(home), "a-1", 0)? is .Here && open(opener(home), "b-2", 1)? is .Full
+            match hold(home, "a-1", "kept Terminal.Rex block:1", "block:3") {
+                .Some(second) => {
+                    std.sys.Fs.Lock.release(move second)
+                    assert false
+                }
+                .None => {}
+            }
+        }
+        // Its app is gone, whatever it left behind.
+        assert open_now(home).is_empty()
+    }
+}

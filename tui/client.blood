@@ -63,6 +63,12 @@ pub enum Call {
     LoginView { id: str }
     LoginCode { id: str, code: str }
     EndLogin { id: str }
+    /// An agent in a pane of the terminal. `most` is how many may stand beside this app, 0 when the person asked for it.
+    OpenPane { id: str, most: u64 }
+    /// Closes this app, which runs in such a pane.
+    Leave
+    /// Closes this app for tmux. Comes only from the question that shows `install`.
+    GoToTmux { install: Vec<str> }
 }
 
 /// News from the live stream, in order.
@@ -230,6 +236,8 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { 
         .LoginView { id } => vitals.tools.get(at, "/api/accounts/$id/login")?
         .LoginCode { id, code } => vitals.tools.post(at, "/api/accounts/$id/login/code", std.json.encode(TypedCode { code: code.clone() }))?
         .EndLogin { id } => vitals.tools.delete(at, "/api/accounts/$id/login")?
+        // Those go to `keep_panes`.
+        .OpenPane { .. } | .Leave | .GoToTmux { .. } => ""
     }
 }
 
