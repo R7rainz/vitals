@@ -174,7 +174,7 @@ priv fn App.draw_columns(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 }
 
 /// The blank cells before everything that stands in line with the chat.
-priv fn App.edge(a: App) -> str { std.text.repeat(" ", a.before()) }
+fn App.edge(a: App) -> str { std.text.repeat(" ", a.before()) }
 
 /// The agent that asks, unless its timeline with the question is on the screen.
 priv fn App.asks_unseen(a: App) -> Option<str> {
@@ -223,135 +223,6 @@ pub fn App.trouble(a: App) -> str {
         .Foreign => "Port ${a.port} belongs to a Vitals with another data folder. Use --port to choose another"
     }
 }
-
-priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
-    let edge = a.edge()
-    if a.confirm is .Some(c) {
-        let text = match c {
-            .Stop { id } => {
-                let (busy, _) = a.helpers_of(id)
-                "Stop ${a.name_of(id)}${if busy > 0 { " and its helpers" } else { "" }}?"
-            }
-            .Delete { id } => "Delete ${a.name_of(id)} and its history?"
-            .DeleteAccount { id } => "Remove the account $id?"
-            .DeleteAutomation { name, .. } => "Delete \"$name\"?"
-            .Review { id } => "Start a second agent that reviews the changes of ${a.name_of(id)}?"
-            .Check { command, project, .. } => if command.is_empty() { "Work in $project is no longer checked. Save that?" } else { "Save this command?" }
-            .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
-        }
-        let choice = if a.hides_command() { "Make this window bigger to read all of it" } else { "y yes, any other key no" }
-        return a.line(mut v, t, width, false, [Piece { text: pad("$edge$text  $choice", width), ink: .Need }])
-    }
-    if !a.note.is_empty() {
-        return a.line(mut v, t, width, false, [Piece { text: "$edge${ui.tokens.fit(a.note, width - edge.len() - 1, .Right)}", ink: if a.note_is_bad { .Bad } else { .Strong } }])
-    }
-    // The person can put away the line of keys, not the keys of something that opened.
-    if !a.settings.hints && !(a.menu || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_)) { return }
-    v.row(width: .Fill, height: .fixed(1)) { mut v =>
-        v.spacer(wide(edge.len()), .fixed(1))
-        v.row(height: .fixed(1), gap: 3) { mut v =>
-            for h in a.hints_that_fit(width - edge.len()) {
-                v.rich(width: .Hug, height: .fixed(1)) { mut v =>
-                    v.span(h.key, a.look.pen(.Text, t))
-                    v.span(" ${h.label}", a.look.pen(.Soft, t))
-                }
-                if h.code != 0 { v.on_click(Msg.Click { on: .Key { code: h.code } }) }
-            }
-        }
-    }
-}
-
-/// As many of the keys as the bottom line has room for. The one that shows all keys always stays.
-priv fn App.hints_that_fit(a: App, width: u64) -> Vec<Hint> {
-    let out = a.hints()
-    loop {
-        let needs: u64 = 0
-        for h in out { needs += h.key.str_width() + h.label.str_width() + 4 }
-        if needs < width + 3 || out.len() < 2 { return out }
-        let last = out.len() - 1
-        let _ = try out.remove(if out[last].code == a.look.keys.menu { last - 1 } else { last })
-    }
-}
-
-/// Most keys in sight besides the one that shows all.
-const FEW: u64 = 5
-
-/// The few keys that matter most right now. All of them are in the menu.
-pub fn App.hints(a: App) -> Vec<Hint> {
-    let k = a.look.keys
-    let out: Vec<Hint> = []
-    if a.menu {
-        let (seen, rows) = a.menu_size()
-        if a.menu_top + seen < rows { out.push(hint("PgDn", terminal.KEY_PAGE_DOWN, "more")) } else if rows > seen { out.push(hint("PgUp", terminal.KEY_PAGE_UP, "back")) }
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
-        return out
-    }
-    if a.picker is .Some(p) {
-        out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else if p.seek is .Messages { "stay there" } else { "open" }))
-        if p.seek is .Messages { return [out[0].clone(), hint("Ctrl+E", 0, "write it again"), hint("Ctrl+Y", 0, "copy"), hint("Ctrl+Z", 0, "undo its files"), hint("Esc", terminal.KEY_ESCAPE, "back")] }
-        out.push(hint("↑↓", 0, "choose"))
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
-        return out
-    }
-    if a.typing is .Some(_) { return [hint("Enter", terminal.KEY_ENTER, "find"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
-    if a.form is .Some(f) {
-        out.push(hint("Enter", terminal.KEY_ENTER, f.submit))
-        if f.fields.len() > 1 { out.push(hint("Tab", terminal.KEY_TAB, "next field")) }
-        if f.fields.get_view(f.at) is .Some(x) {
-            if x.kind is .Text { rows } && rows > 1 { out.push(hint("Alt+Enter", 0, "new line")) }
-            if x.kind is .Choice { .. } { out.push(hint("Space", ' ', "change")) }
-            if x.key == "dir" { out.push(hint("Ctrl+F", 0, "pick a folder")) }
-        }
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
-        return out
-    }
-    let rows = a.offered()
-    if !rows.is_empty() { return [hint("Enter", terminal.KEY_ENTER, if rows[a.lit_offer(rows)].run is .Write { .. } { "go on" } else { "run" }), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
-    if a.is_writing() {
-        out.push(hint("/", '/', "commands"))
-        out.push(hint("Shift+Tab", 0, "effort"))
-        if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { out.push(hint("Ctrl+C", 0, "stop")) }
-        out.push(hint("Alt+Enter", 0, "new line"))
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "keys"))
-        out.push(hint("Ctrl+F", 0, "find a chat"))
-        return out
-    }
-    if a.accounts is .Some(list) {
-        if list.get_view(a.account_at) is .Some(x) && (x.state is "login" | "limit" | "error") { out.push(letter(k.fixed, "it is fixed")) }
-        out.push(letter(k.new, "add"))
-        if !list.is_empty() {
-            out.push(letter(k.change, "change"))
-            out.push(letter(k.switch, "on or off"))
-        }
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "back"))
-    } else if a.pane is .Story && !a.reader.search.is_empty() {
-        out.push(letter(k.previous_hit, "earlier hit"))
-        out.push(letter(k.next_hit, "later hit"))
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "end the search"))
-    } else {
-        let reading = a.pane is .Story
-        if a.asks_yes() { out.push(hint("y", 'y', "yes")) }
-        if a.asking() is .Some(_) { out.push(letter(k.answer, "answer")) }
-        if a.find(a.cursor) is .Some(i) {
-            if !reading { out.push(hint("Enter", terminal.KEY_ENTER, "open")) } else if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) }
-            if a.agents[i].cut_off { out.push(letter(k.go_on, "go on")) }
-            out.push(letter(k.write, "write"))
-            if a.can_stop(a.cursor) { out.push(letter(k.stop, "stop")) } else if reading && a.reader.change() is .Some(_) { out.push(letter(k.undo, "undo")) }
-        }
-        if !reading || a.cursor.is_empty() { out.push(letter(k.new, "new agent")) }
-        if !a.rows.is_empty() {
-            out.push(letter(k.list, if a.shows_list() { "close list" } else { "list" }))
-            out.push(letter(k.find, "find"))
-        }
-        out.truncate(FEW)
-    }
-    out.push(letter(k.menu, "all keys"))
-    out
-}
-
-fn hint(key: str, code: u32, label: str) -> Hint { Hint { key: key.clone(), code, label: label.clone() } }
-
-fn letter(code: u32, label: str) -> Hint { hint(key_name(code), code, label) }
 
 pub fn wide(n: u64) -> tui.Sizing { .Fixed { cells: std.num.min<u64>(n, 65535).to_u16() } }
 

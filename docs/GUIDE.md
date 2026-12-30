@@ -52,6 +52,8 @@ under 72 columns has no times.
 The top of the window is the monitor: the name of the chat, the pulse of all its work with the newest at the right, and the numbers: how
 many agents ask you, work or failed, and the tokens this chat has used. A window under 30 rows has one row, without the pulse.
 
+The last row says which model answers, how hard it thinks, and in which folder and branch, with the keys that matter now at the right.
+
 Everything an agent does for one message is one row of bars, its pulse: a bar for each step, higher when it took longer. Blue looked at
 something, green changed a file, violet ran a command, cyan is work with other agents, and red went wrong. Beside it stands what
 happens now, and afterwards what it came to. Questions and failures always stand open. If you would rather see every step all the time:
