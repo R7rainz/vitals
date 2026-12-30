@@ -28,6 +28,10 @@ priv fn waits(text: str, from: str) -> vitals.core.Event {
     vitals.core.Event { kind: "message", text: "$WAITS$text", why: from.clone() }
 }
 
+priv fn held(text: str, from: str) -> vitals.core.Event {
+    vitals.core.Event { kind: "message", text: "$WAITS_FOR_ANSWER$text", why: from.clone() }
+}
+
 test "a new prompt after a cut carries what was left unread, once" {
     let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), waits("Bread", "you"), ended(CUT_OFF), past("user", "How far are you?")]
     let told = with_unread("How far are you?", events)
@@ -36,6 +40,53 @@ test "a new prompt after a cut carries what was left unread, once" {
     events.push(past("user", "Next"))
     assert with_unread("Next", events) == "Next"
     assert unread(events).is_empty()
+}
+
+test "what other agents sent while a question was open comes once, after the answer and under their name" {
+    let asked: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Early", "b1"), past("need", "Which colour?"), past("done", ""), held("Late", "helpers"), waits("Also mine", "you")]
+    for answer in ["Blue", "What is this?"] {
+        let events = asked.clone()
+        events.push(past("user", answer))
+        let told = with_unread(answer, events)
+        assert told.starts_with("$answer\n\n") && told.contains("not from the person")
+        assert told.ends_with("## From b1\nEarly\n\n## From helpers\nLate")
+        assert unread(events) == ["Also mine"]
+        // Cut off before its engine began, and after.
+        events.push(ended(CUT_OFF))
+        assert resume_prompt(events).contains("Late")
+        events.push(past("user", GO_ON))
+        events.push(past("say", "Blue it is"))
+        assert unread(events) == Vec.new<str>()
+        events.push(past("done", ""))
+        events.push(past("user", "Next"))
+        assert with_unread("Next", events) == "Next"
+    }
+    asked.push(ended(""))
+    asked.push(past("user", "Next"))
+    assert with_unread("Next", asked) == "Next"
+}
+
+test "a yes that starts no turn leaves them for the next one" {
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("need", "Save it?"), past("done", ""), held("Late", "b1"), past("user", "yes")]
+    events.push(vitals.core.Event { kind: "done", text: "Saved", why: "yes" })
+    assert sort_mail(events).waiting.len() == 1
+    events.push(vitals.core.Event { kind: "user", text: READ_ON, why: "b1" })
+    assert with_unread(READ_ON, events).ends_with("## From b1\nLate")
+    assert sort_mail(events).waiting.is_empty()
+}
+
+test "while an agent asks, only the person and its lead go on in its line" {
+    provide { Queue.Live } {
+        for who in ["a1", "you", "b1", "a1", "you", "helpers"] { let _ = Queue.submit(Job { agent: "h", prompt: "", from: who.clone() }) }
+        // The first one was handed over at once. What others sent is gone from here, because the answer brings it.
+        for who in ["you", "you", ""] {
+            assert Queue.is_busy("h")
+            assert (if Queue.finish_asking("h", "a1") is .Some(j) { j.from.clone() } else { "" }) == who
+        }
+        assert !Queue.is_busy("h")
+        for who in ["you", "b1", "a1"] { let _ = Queue.submit(Job { agent: "h", prompt: "", from: who.clone() }) }
+        assert (if Queue.finish_asking("h", "a1") is .Some(j) { j.from.clone() } else { "" }) == "a1"
+    }
 }
 
 test "messages that wait in the normal way are not told twice" {
