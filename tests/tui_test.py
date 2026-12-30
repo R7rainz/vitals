@@ -698,14 +698,14 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
             f.write('vitals.updates = "off"')
         app = self.open(height=40, env={"VITALS_CLAUDE": fake})
         self.see(app, "one@example.com")
-        # In another terminal, and nobody touches this one.
+        # In another terminal. By itself the app looks after up to a minute, and at once when the list opens.
         log_in("two@example.com")
-        self.see(app, "two@example.com", 30)
-        self.gone(app, "one@example.com")
         app.keys("/account ")
         self.see(app, "two@example.com  Ready")
+        self.gone(app, "one@example.com")
         app.keys(*["\x7f"] * 9, "/widgets account", ENTER)
-        self.until(lambda: "account" not in self.call("GET", "/api/config")["widgets"])
+        self.until(lambda: self.call("GET", "/api/config")["widgets"])  # empty until somebody chooses
+        self.assertNotIn("account", self.call("GET", "/api/config")["widgets"])
         app.keys(*["\x7f"] * 16)
         self.gone(app, "@example.com")
         app.keys("/usage", ENTER)

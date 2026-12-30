@@ -31,6 +31,17 @@ test "usage says whose login has which limit, above its bars" {
     }
 }
 
+test "the accounts to choose from are asked for once, each time they appear" {
+    let app = App { here: "/p", skills_of: "/p", link: .Online, writing: true, pane: .Story, fresh: true }
+    let asked: Vec<u64> = []
+    for line in ["/account", "/account ", "/account wo", "", "/account "] {
+        app.put_in_box(line)
+        for at in [10_000u64, 10_100] { app.fit(100, 30, at) }
+        asked.push(app.calls.filter({ c => c == Call.Accounts }).len())
+    }
+    assert asked == [0, 1, 1, 1, 2]
+}
+
 test "the usage page asks for its numbers while it is open, and Esc goes back to the chat" {
     let app = App { here: "/p", link: .Online, writing: true, pane: .Story, fresh: true }
     app.fit(100, 30, 10_000)

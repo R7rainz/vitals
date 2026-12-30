@@ -38,7 +38,12 @@ fn App.open_page(mut a: App, sheet: Sheet) {
 /// Asks for new numbers when those on the screen are old. All windows ask in the same moment, by the clock: then one look at the
 /// computer serves them all. Runs before every frame.
 fn App.renew_numbers(mut a: App) {
-    if !(a.link is .Online) || !(a.shows_usage() || a.widgets_need_numbers()) { return }
+    if !(a.link is .Online) { return }
+    // Somebody may have logged in elsewhere since the app got them.
+    let accounts = a.command_line().starts_with("/account ")
+    if accounts && !a.accounts_before { a.calls.push(.Accounts) }
+    a.accounts_before = accounts
+    if !(a.shows_usage() || a.widgets_need_numbers()) { return }
     let busy = a.agents.filter({ x => x.is_busy() }).len()
     // The end of a turn changes what it cost and how full a limit is.
     if busy < a.busy_before { a.numbers_at = 0 }

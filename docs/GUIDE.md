@@ -597,7 +597,7 @@ out to be one you have already is not added, because both would share one limit:
 The top of a chat shows the mail address of the login it works with, next to its limits. A new chat shows the login it would use, and an API key
 its name. `/account` and `/usage` show the address of each login. When two logins have the same address, the name of the organisation stands behind it.
 
-When you log in to another account in a terminal, the app shows the new address within a minute or with the next key you press, and always when you open `/account`.
+When you log in to another account in a terminal, the app shows the new address within a minute, and at once when you open `/account`.
 When Claude Code does not tell who is logged in, no address is shown.
 
 Vitals keeps the address in memory only: it is in no chat and no file, and agents are not told. To hide it, for example before you share your
