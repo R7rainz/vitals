@@ -66,6 +66,9 @@ of the window. Two clicks take a word, three a paragraph. Point at a block of co
 `/copy` takes the last answer, `/copy code` its last block of code, `/copy chat` the whole chat. To select as your terminal does it, hold
 Option while you drag (Shift on Linux).
 
+Drop a picture or any file on the window, or paste its path. It shows as `[picture shop.png]`, and the agent gets the path and opens it.
+`Ctrl+V` takes a picture you copied, such as a screenshot (on a Mac). Vitals keeps those in `pictures` in its data folder.
+
 A long text you paste shows as `[pasted 312 lines]` and is sent whole. Press Backspace to take it out, or move onto it and press Enter to
 see all of it.
 

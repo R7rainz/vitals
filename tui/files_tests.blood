@@ -1,0 +1,47 @@
+namespace vitals.tui
+
+test "a dropped file is read as a terminal writes its path, and other text stays text" {
+    assert split_words("/a/My\\ pic\\ \\(1\\).png  '/b/it is' \"/c/d e\"\n/f/ä") == ["/a/My pic (1).png", "/b/it is", "/c/d e", "/f/ä"]
+    assert label_of("/a/Shop.PNG", false) == "[picture Shop.PNG]" && label_of("/a/shop/", true) == "[folder shop]" && label_of("/a/notes", false) == "[file notes]"
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root: str = "${tmp.path()}"
+        // A screenshot of a Mac has this narrow blank in its name.
+        let names = ["$root/One two.png", "$root/At 1.57\u{202f}PM.png"]
+        for n in names { std.sys.Fs.write(n, std.bytes.of_str("x"))? }
+        assert [f.path.clone() for f in files_in(" ${names[0]}\n")] == [names[0].clone()]
+        assert [f.path.clone() for f in files_in("${names[0].replace(" ", "\\ ")} ${names[1].replace(" ", "\\ ")} ")] == names
+        assert files_in("file://${names[0].replace(" ", "%20")}")[0].label == "[picture One two.png]"
+        assert files_in(root)[0].label.starts_with("[folder ")
+        for text in ["", "/new", "/tmp", "look at ${names[1]}", "$root/none.png", "/api/users", "file://"] { assert files_in(text).is_empty() }
+    }
+}
+
+test "files stand in the box as one word each, and the agent gets their paths" {
+    let app = writing_to("a")
+    app.dropped = [Attached { path: "/p/My pic.png", label: "[picture My pic.png]" }, Attached { path: "/p/a.txt", label: "[file a.txt]" }]
+    let raw = "/p/My\\ pic.png /p/a.txt"
+    press(mut app, "see ")
+    let _ = app.on_event(.Paste { span: std.bytes.Span { off: 0, len: raw.len().to_u32() } }, std.bytes.of_str(raw).view_of())
+    assert picture(mut app, 80, false).contains("see [picture My pic.png] [file a.txt]")
+    press(mut app, "please")
+    enter(mut app)
+    assert app.calls.any({ c => c is .Prompt { text, .. } && text == "see \"/p/My pic.png\" /p/a.txt please" })
+}
+
+test "Ctrl+V asks for the picture on the clipboard, which waits with the message it was meant for" {
+    let app = writing_to("a")
+    let _ = app.on_key('v', terminal.MOD_CTRL)
+    assert app.calls[app.calls.len() - 1] == Call.Picture { of: "a" }
+    let _ = app.on_msg(.Answer { call: .Picture { of: "a" }, text: "/h/pictures/1.png" })
+    assert picture(mut app, 80, false).contains("[picture]") && app.box.text() == "/h/pictures/1.png "
+    let _ = app.on_msg(.Answer { call: .Picture { of: "other" }, text: "/h h/2.png" })
+    assert app.box.text() == "/h/pictures/1.png " && app.drafts.get_cloned("other") == .Some("\"/h h/2.png\"")
+    // An empty paste is what a terminal makes of a picture.
+    app.calls.clear()
+    let _ = app.on_event(.Paste { span: std.bytes.Span { off: 0, len: 0 } }, std.bytes.of_str("").view_of())
+    assert app.calls == [Call.Picture { of: "a" }]
+    let _ = app.on_msg(.Refused { call: .Picture { of: "a" }, why: "There is no picture on the clipboard" })
+    assert app.note == "There is no picture on the clipboard" && app.box.text() == "/h/pictures/1.png "
+}

@@ -26,7 +26,8 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
             a.on_wheel(col.to_u64(), by)
         }
         .Paste { span } => {
-            let text = std.bytes.to_str(raw[span.off..span.off + span.len]) ?? return .None
+            let pasted = std.bytes.to_str(raw[span.off..span.off + span.len]) ?? return .None
+            let text = if a.dropped.is_empty() { pasted.clone() } else { std.text.join([f.path.clone() for f in a.dropped], " ") }
             if a.login is .Some(_) { a.login_paste(text) } else if a.picker is .Some(p) {
                 let next = p.clone()
                 if next.input.paste(text) { next.typed() }
@@ -42,9 +43,14 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
                 a.keep_draft(form)
                 a.form = .Some(form)
             } else if a.has_box() && a.confirm is .None && !a.menu {
+                // What a terminal sends for a picture on the clipboard.
+                if text.is_empty() {
+                    a.ask_picture()
+                    return .Redraw
+                }
                 a.writing = true
                 a.load_box()
-                a.box.paste(text)
+                if a.dropped.is_empty() { a.box.paste(text) } else { a.box.attach(a.dropped) }
                 a.offer_at = .None
                 a.keep_box()
             }
@@ -124,6 +130,10 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     }
     if mods & terminal.MOD_CTRL != 0 && code == 'o' && a.accounts is .None && !a.is_overview() {
         a.toggle_work()
+        return .Redraw
+    }
+    if mods & terminal.MOD_CTRL != 0 && code == 'v' && a.has_box() {
+        a.ask_picture()
         return .Redraw
     }
     if !a.asked.is_empty() && a.offer_key(code, mods) { return if a.leaving { .Quit } else { .Redraw } }
