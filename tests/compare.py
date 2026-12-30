@@ -224,8 +224,9 @@ def typing():
             try:
                 if turns:
                     write_history(t, turns, answer)
-                w = t.window()
-                rest([w], 8)  # nothing is typed before: Vitals would stay in a new chat
+                # A new chat is ready when a letter shows. The long talk is, when its text is there.
+                w = t.window() if turns else t.open()[0]
+                rest([w], 8)
                 assert not turns or "anarrowwindow" in w.text(), f"the long talk is not open:\n{w.text()[-600:]}"
                 for i in range(letters):
                     rest([w], 0.03)  # so nothing drawn before can be taken for the answer
