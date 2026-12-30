@@ -19,7 +19,7 @@ git clone https://github.com/R7rainz/vitals && cd vitals
 The last line shows the real app with made-up agents (it needs `tmux`). To use your own build beside an installed Vitals, give it a
 home and a port of its own: `VITALS_HOME=/tmp/vitals-dev ./vitals --port 7900`.
 
-New to Blood? So is everybody. `blood guide` explains the language, and any file in `core/` is a fair example of it.
+New to Blood? So is everybody. `~/.blood/bin/blood guide` explains the language, and any file in `core/` is a fair example of it.
 
 ## Where things are
 
@@ -40,9 +40,10 @@ New to Blood? So is everybody. `blood guide` explains the language, and any file
 2. Read [AGENTS.md](AGENTS.md) for the code rules and [docs/LESSONS.md](docs/LESSONS.md) for known traps. Both are short.
 3. Keep it to one change. Add a test for new logic, and update `docs/STATUS.md` when something starts or stops working.
    A new command, key or setting goes into `docs/GUIDE.md` too: `tests/site_test.py` names what is missing.
-4. Run the checks:
+4. Run the checks. The first line lets your terminal find `blood`:
 
    ```sh
+   export PATH="$HOME/.blood/bin:$PATH"
    blood check && blood test && ./build.sh
    python3 tests/daemon_test.py && python3 tests/tui_test.py && python3 tests/site_test.py
    ```
