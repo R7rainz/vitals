@@ -46,6 +46,8 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
   rows it is one row, without the pulse and the labels.
 - **The pulse** is one bar for each step, the newest at the right, on a flat line. Its colour is the kind of step, its height how
   long it took (`vitals.core.height_of`). A failed step is red. `Agent.beats` has the newest 60 of every agent.
+- **A step that waits for a yes** is counted only once it ran. Until then the row says "asks for 1 command". A no is "you said no", and neither
+  its bar nor its tag is red.
 - **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
 - **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
 - **A question that waited for a yes** and got none ends with a row of its own in bright letters: "Nothing was changed".

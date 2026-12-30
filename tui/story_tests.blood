@@ -248,6 +248,46 @@ test "a step the person was asked about goes on in the same turn, and a no says 
     assert s.question() is .None && s.items.any({ i => i.kind is .Question && i.state is .Failed }) && s.items.any({ i => i.kind is .Note && i.text == "You said: use make" })
 }
 
+/// What stands beside the bars of the newest turn, and the tags of its steps once they are open.
+priv fn steps_told(s: Story) -> str {
+    let out: Vec<str> = []
+    for i in s.items {
+        if i.kind is .Pulse { out = ["${std.text.join([w.text.clone() for w in words_of(i.tally)], ", ")}${if i.beats.any({ b => b.state is .Failed }) { ", red" } else { "" }}"] }
+        if i.kind is .Step { out.push(std.text.join(join_text(lines_of(Item { shut: false, gap: false, took: 0, ..i.clone() }, Name {}, Look {}, 60)[0].pieces).split(" ").filter { w => !w.is_empty() }, " ")) }
+    }
+    std.text.join(out, " | ")
+}
+
+priv fn does(seq: u64, call: str, command: str) -> vitals.core.Event { vitals.core.Event { tool: "Bash", call: call.clone(), detail: "{\"command\":\"$command\"}", ..ev(seq, "tool", "") } }
+
+/// The question before that command.
+priv fn asks_about(seq: u64, command: str) -> vitals.core.Event {
+    vitals.core.Event { why: "step", detail: std.json.encode(Wanted { tool: "Bash", input: "{\"command\":\"$command\"}" }), ..ev(seq, "need", "Run this command?\n\nCommand: $command\n\nAnswer yes to let it.") }
+}
+
+test "a step that waits for a yes did not run yet, and a no is no failure" {
+    let s = Story.new("a", 0)
+    // Two at once, asked about one after the other.
+    let _ = s.fill([ev(1, "user", "Go"), does(2, "c1", "make"), does(3, "c2", "rm x"), asks_about(4, "make")])
+    assert steps_told(s) == "asks for 1 command | ASKS make | RUNS rm x"
+    let _ = s.fill([vitals.core.Event { call: "4", ..ev(5, "answer", "yes") }])
+    assert steps_told(s) == " | RUNS make | RUNS rm x"
+    let _ = s.fill([vitals.core.Event { call: "c1", tool: "Bash", ..ev(6, "result", "") }, asks_about(7, "rm x")])
+    assert steps_told(s) == "ran 1 command, asks for 1 command | RAN make | ASKS rm x"
+    let no = vitals.core.Event { call: "c2", tool: "Bash", ok: false, why: vitals.core.REFUSED, detail: "${vitals.core.SAID_NO}. Do not", ..ev(9, "result", "") }
+    let _ = s.fill([vitals.core.Event { call: "7", ok: false, ..ev(8, "answer", "no") }, no.clone()])
+    assert steps_told(s) == "ran 1 command, you said no | RAN make | REFUSED rm x"
+    // What Claude Code holds back by itself, and what broke, did go wrong.
+    let _ = s.fill([does(10, "c3", "ls"), vitals.core.Event { call: "c3", seq: 11, detail: "Too risky", ..no.clone() }])
+    assert steps_told(s).ends_with("RAN make | REFUSED rm x | REFUSED ls") && steps_told(s).starts_with("ran 1 command, you said no, 1 failed, red | ")
+    // One that nobody answered did not run. One that was cut off did.
+    let _ = s.fill([does(12, "c4", "one"), does(13, "c5", "two"), asks_about(14, "two"), ev(15, "stopped", "Stopped")])
+    assert steps_told(s).starts_with("ran 2 commands, ") && steps_told(s).ends_with("RAN one | ASKED two") && !steps_told(s).contains("asks for")
+}
+
+@derive(std.Json)
+priv struct Wanted { tool: str, input: str }
+
 test "waiting for the computer is no line of the talk, and does not start the clock" {
     let s = Story.new("a1", 0)
     let _ = s.fill([ev(1, "user", "Go"), vitals.core.Event { ok: false, ..ev(2, "busy", "") }])

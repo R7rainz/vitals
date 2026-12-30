@@ -38,7 +38,7 @@ pub struct Item {
     pub took: u64 = 0
     /// Unfolded by the person.
     pub open: bool = false
-    /// A yes does it at once. What it does stands in the question.
+    /// A yes does it at once. What it does stands in the question. In a step: it waits for that yes.
     pub wants_yes: bool = false
     /// A list of changed files that can be taken back.
     pub can_undo: bool = false
@@ -170,6 +170,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     if e.kind == "answer" {
         if s.question() is .Some(i) && e.ok { s.items[i].why = "yes" }
         s.end_question()
+        s.answer_step(e.ok)
         // A bare no says nothing that the question does not show now.
         if !e.ok && std.text.ascii_lower_str(e.text).trim() != "no" { s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, text: "You said: ${clean(e.text, true)}" }) }
         // The step runs now, and that can take long.
@@ -225,6 +226,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.items[p].state = .Ok
         s.items[p].took = if s.asked > 0 { since(s.asked, e.ts) } else { 0 }
     }
+    if acts && e.why == vitals.core.STEP { s.ask_step(e.detail) }
     if kind is .Ended | .Failed {
         let beats = s.pulse is .Some(p) && !s.items[p].beats.is_empty()
         why = s.end_turn(e.ts)
@@ -254,9 +256,12 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
     for i in s.first_waiting()..s.items.len() {
         if s.items[i].kind is .Step && s.items[i].state is .Running {
             s.items[i].state = .Unknown
+            // It ran as long as nobody was asked about it.
+            if s.pulse is .Some(p) && !s.items[i].wants_yes && ink_of_tool(s.items[i].name) is .Run { s.items[p].tally.ran += 1 }
             s.touch(i)
         }
     }
+    if s.pulse is .Some(p) { s.items[p].tally.asks = .None }
     let facts: Vec<str> = []
     // The pulse says how long it took, when there is one.
     if !s.rest(ts) && s.asked > 0 { facts.push(span(since(s.asked, ts))) }
@@ -266,7 +271,7 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
 }
 
 /// Where the current turn starts.
-priv fn Story.first_waiting(s: Story) -> u64 {
+fn Story.first_waiting(s: Story) -> u64 {
     loop (i: u64 = s.items.len()) {
         if i == 0 { break 0 }
         if s.items[i - 1].kind is .Asked { break i }

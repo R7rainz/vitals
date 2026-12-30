@@ -166,10 +166,10 @@ priv fn headline(item: Item, right: str, width: u64) -> Line {
     let tail: Vec<Piece> = []
     for part in std.text.split(item.count, " ") { if !part.is_empty() { tail.push(Piece { text: "${if tail.is_empty() { "  " } else { " " }}$part", ink: if part.starts_with("+") { .Live } else { .Bad } }) } }
     if !right.is_empty() { tail.push(Piece { text: "  $right", ink: if bad { .Bad } else { .Soft } }) }
-    let verb = verb_of(item.name, live)
+    let verb = if !item.wants_yes || bad { verb_of(item.name, live) } else if live { "asks" } else { "asked" }
     // The name of a tool nobody here knows does not fit into a tag.
     let known = verb.len() <= WORD && verb != item.name.replace("_", " ")
-    let pieces = tagged(if bad && item.why == vitals.core.REFUSED { "refused" } else if bad { "failed" } else if known { verb } else { "used" }, .Tag { of: if bad { .Bad } else { hue_of(item.name) } })
+    let pieces = tagged(if bad && item.why == vitals.core.REFUSED { "refused" } else if bad { "failed" } else if known { verb } else { "used" }, .Tag { of: if item.is_no() { .Quiet } else if bad { .Bad } else { hue_of(item.name) } })
     let name = join_text(pieces)
     let text = if known { item.text.clone() } else { "$verb  ${item.text}".trim() }
     let room = std.u64.saturating_sub(width, name.str_width())

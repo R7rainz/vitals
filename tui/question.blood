@@ -19,6 +19,34 @@ fn Story.hear(mut s: Story, text: str, from: str) {
     if from is "" | "you" && is_yes(text) && s.question() is .Some(i) { s.items[i].why = "yes" }
 }
 
+/// The step in `detail` waits for the person's word. Only its call and the pulse can say so, the question comes after both.
+fn Story.ask_step(mut s: Story, detail: str) {
+    let step = std.json.Value.parse(detail) ?? return
+    let w = work_of(vitals.engines.text_at(step, "tool"), vitals.engines.text_at(step, "input"), s.dir)
+    if s.pulse is .Some(p) { s.items[p].tally.asks = .Some(ink_of_tool(w.name)) }
+    for i in s.first_waiting()..s.items.len() {
+        let x = s.items[i]
+        if x.kind is .Step && x.state is .Running && x.name == w.name && x.text == w.on {
+            s.items[i].wants_yes = true
+            return s.touch(i)
+        }
+    }
+}
+
+/// A step got its answer. With a no it stays as it is until its result comes.
+fn Story.answer_step(mut s: Story, yes: bool) {
+    if s.pulse is .Some(p) { s.items[p].tally.asks = .None }
+    for i in s.first_waiting()..s.items.len() {
+        if yes && s.items[i].kind is .Step && s.items[i].wants_yes {
+            s.items[i].wants_yes = false
+            s.touch(i)
+        }
+    }
+}
+
+/// A step that did not run because the person said no.
+fn Item.is_no(i: Item) -> bool { i.state is .Failed && vitals.core.is_no(i.why, i.output) }
+
 /// A question is open until somebody writes to the agent. What waited for a yes and got none has failed: nothing was done.
 fn Story.end_question(mut s: Story) {
     loop (i: u64 = s.items.len()) {
