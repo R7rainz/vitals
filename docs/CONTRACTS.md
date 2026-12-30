@@ -307,6 +307,9 @@ So that many agents do not choke it. `vitals.calm = false` switches all of this 
 - **Many at once.** A look notices a command only after it has begun, and a team begins together. So also while it is calm, only one
   command for every 2 cores may have begun in the last 10 seconds, and always two. Older ones do not count, so a command that runs for
   hours holds up nobody.
+- **Commands that need no processor**, such as downloads or a test that waits for a server, soon make room for others. When a look finds
+  that fewer than half of the cores are wanted, those that began at least 4 seconds before it do not count any more, and as many again may
+  begin. So 12 of them on 4 idle cores begin within about 15 seconds. Builds keep the cores at work, so nothing changes for them.
 - **Quick commands never wait**, such as `ls`, `grep` or `git status`. `QUICK` in `daemon/calm.blood` lists them.
 - **Turns** then wait as well, but 2 always go on. What the person sent starts at once, and only its commands take turns. When memory is
   short it waits too, before what agents sent. A turn that waits gives its slot to what the person sent and goes back to the head of the line

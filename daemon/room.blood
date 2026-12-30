@@ -12,6 +12,8 @@ const CORES_PER_COMMAND: u64 = 4
 /// be younger than this, and always two. Two looks have seen the older ones, so one that runs for hours holds up nobody.
 const YOUNG_MS: u64 = 10_000
 const CORES_PER_YOUNG: u64 = 2
+/// A look sees what began this long before it. Both systems renew the load every 5 seconds, so a little too short now and then.
+const SEEN_MS: u64 = 4_000
 
 /// One turn or one command. `call` is the number of the command's step, and empty for a turn. `conn` is the connection on
 /// which a command waits, and `news` how much had happened when it last asked. `since` is when it began to wait, then to go on.
@@ -21,9 +23,10 @@ priv fn Place.is(p: Place, other: Place) -> bool { p.agent == other.agent && p.c
 
 struct Line { going: Vec<Place> = [], waiting: Vec<Place> = [] }
 
-/// How many may go on at once. With `young` only those count that began a moment ago.
+/// How many may go on at once. With `young` only those count that began a moment ago. What began before `light` has been seen to
+/// leave half of the cores idle. It is not young any more, and as many again may begin: they should fit into the other half.
 @derive(Copy)
-struct Limit { most: u64, young: bool = false }
+struct Limit { most: u64, young: bool = false, light: u64 = 0 }
 
 const NO_LIMIT: Limit = Limit { most: std.u64.MAX }
 
@@ -35,9 +38,10 @@ fn Line.ask(mut l: Line, p: Place, limit: Limit, now: u64) -> bool {
         (if p.first { l.waiting.find_index({ x => !x.first }) ?? l.waiting.len() } else { l.waiting.len() }, now)
     }
     l.waiting = l.waiting.filter { x => !x.is(p) }
-    let count = l.going.filter({ x => !limit.young || x.since + YOUNG_MS > now }).len()
+    let count = l.going.filter({ x => !limit.young || (x.since + YOUNG_MS > now && x.since >= limit.light) }).len()
+    let most = std.num.max<u64>(limit.most, l.going.filter({ x => x.since < limit.light }).len())
     // Room for those before it too, so it does not matter who of them asks first.
-    if count + at < limit.most || since + LONGEST_WAIT_MS <= now {
+    if count + at < most || since + LONGEST_WAIT_MS <= now {
         l.going.push(Place { since: now, ..p.clone() })
         return true
     }
@@ -75,8 +79,8 @@ pub shareable service Room {
     fn seen(s: Option<Strain>, now: u64);
 }
 
-/// `looked` is when the last look began, `known` when one last ended.
-priv struct RoomState { turns: Line, commands: Line, off: bool, busy: bool, short: bool, load: f64, cores: u64, looked: u64, known: u64, news: u64 }
+/// `looked` is when the last look began, `known` when one last ended. For `light` see `Limit`, 0 when the last look found less idle.
+priv struct RoomState { turns: Line, commands: Line, off: bool, busy: bool, short: bool, load: f64, cores: u64, light: u64, looked: u64, known: u64, news: u64 }
 
 priv fn RoomState.is_known(s: RoomState, now: u64) -> bool { s.known + 3 * LOOK_MS > now }
 
@@ -103,7 +107,7 @@ pub layer Room.Live(server: http.ServerHandle): Room {
     fn turn_ended(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.turns.leave(agent, "") }) }
     fn command_may_start(agent: str, call: str, conn: u64, now: u64) -> bool {
         std.sync.Shared.with_mutex(state, { mut s =>
-            s.commands.ask(Place { agent: agent.clone(), call: call.clone(), conn, news: s.news }, command_limit(s.off, s.busy, s.cores), now)
+            s.commands.ask(Place { agent: agent.clone(), call: call.clone(), conn, news: s.news }, Limit { light: s.light, ..command_limit(s.off, s.busy, s.cores) }, now)
         })
     }
     fn has_news(conn: u64) -> bool { std.sync.Shared.with_mutex(state, { s => !s.commands.waiting.any({ x => x.conn == conn && x.news == s.news }) }) }
@@ -131,10 +135,13 @@ pub layer Room.Live(server: http.ServerHandle): Room {
             r.off = s is .None
             let was = r.busy
             r.busy = false
+            r.light = 0
             r.short = s is .Some(x) && is_short(r.short, x)
             if s is .Some(x) {
                 // Only two looks in a row tell what happened between them.
-                r.busy = is_busy(was, x, if r.known + 2 * LOOK_MS > now { load_now(r.load, x.load) } else { x.load })
+                let load = if r.known + 2 * LOOK_MS > now { load_now(r.load, x.load) } else { x.load }
+                r.busy = is_busy(was, x, load)
+                if !r.busy && load <= IDLE && now > SEEN_MS { r.light = now - SEEN_MS }
                 r.cores = x.cores
                 r.load = x.load
             }
@@ -146,5 +153,5 @@ pub layer Room.Live(server: http.ServerHandle): Room {
 }
 
 priv fn empty_room() -> std.sync.Shared<std.sync.Mutex<RoomState>> {
-    std.sync.Shared.new_mutex(RoomState { turns: Line {}, commands: Line {}, off: false, busy: false, short: false, load: 0.0, cores: 0, looked: 0, known: 0, news: 0 })
+    std.sync.Shared.new_mutex(RoomState { turns: Line {}, commands: Line {}, off: false, busy: false, short: false, load: 0.0, cores: 0, light: 0, looked: 0, known: 0, news: 0 })
 }
