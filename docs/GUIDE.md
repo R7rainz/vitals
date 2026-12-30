@@ -237,14 +237,52 @@ reads on first and answers at the end. Whatever else you write goes to the agent
 **`/improve make the page faster`** checks what you wrote, sets it out with places to fill in, and says what is missing. Nothing is sent until you
 press Enter.
 
-### Plan first
+### Auto, plan or ask
 
-**`/plan add a discount from 20 items on`** reads the code, writes a short plan with its risks, changes nothing and asks you to go
-ahead.
+A chat is in one of three modes. The first tag under the box says which, and Shift+Tab changes it. `/mode plan` does the same.
+
+| Mode | What the agent does |
+|---|---|
+| `auto` | Works by itself |
+| `plan` | Reads, searches and thinks, and changes nothing. A question gets an answer, and work gets a plan first |
+| `ask` | Works, and asks you before each file it changes and each command it runs |
+
+Under a plan the agent asks whether to carry it out. Type `yes`, or press Esc and then `y`: the chat goes back to `auto` and works with that
+plan. Whatever else you write is what you want changed in it.
+
+- **It counts from your next message.** A turn that runs now ends as it began, and the app says so.
+- **A message never gets more freedom than the mode you saw when you sent it.** That holds also when it waits for a running turn, for an account or
+  for the connection, and when you pick another mode meanwhile. After a stop or a crash you start the work again yourself, with a message or with
+  `o`. Then the mode of that moment counts, also for what the agent had not read yet.
+- **Each chat has its own mode**, and its helpers work in the same one. New chats start as `/settings mode` says.
+- **What one agent asks of another gets no more freedom than the agent that asks.** While a turn runs in `ask`, whoever it writes to asks you too.
+  A reminder and the results of helpers wake a chat in the mode it has then.
+- **In `plan` the tools that change something are taken away**: writing files, running commands, starting helpers, settings, automations and
+  reminders. So the agent cannot run your tests or look into the history of Git either.
+- **Only you change the mode.** No tool of an agent can. An agent in `auto` works with your rights though, so Vitals cannot stop one that
+  goes around its tools.
+
+In `ask` the question shows the command, or the file and the text that changes. A long text is cut there, and the step above the question has more
+of it. Answer `yes`, or press Esc and then `y`, and the same turn goes on. Anything else is a no: that step does not run, and the agent
+reads what you wrote.
+
+- **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow.
+- **The hooks of a project do not run in `ask`**, also when you trust it, because a hook can say yes in your place. So a formatter that the
+  project starts after each change does not run there either. In `auto` and `plan` the hooks of a project you trust run by themselves.
+- **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.
+- **While it waits for your answer other agents go on.** It does not count as one of the agents at work, unless more questions are open than
+  `slots` allows agents. Its turn is still running, so the Mac stays awake for it, and Ctrl+C stops it.
+- **After your answer it goes on at once**, also when 8 agents work already. The one place more for your own messages is taken then, so your next
+  message may wait until an agent is done.
+- **After your yes a command may still wait a moment** when the computer is busy, like every other command.
+
+In `auto`, Claude Code itself may hold back a step that looks too risky. That step says `REFUSED`, with the reason.
+
+**`/plan add a discount from 20 items on`** asks for one plan without another mode. There the agent is only told to change nothing.
 
 ### Model and effort
 
-`/model` and `/effort` show what there is to choose, and Shift+Tab goes through the efforts. `/model opus xhigh` sets both. It counts from
+`/model` and `/effort` show what there is to choose. `/model opus xhigh` sets both. It counts from
 your next message, for this chat only. For all new chats, use `/agent`.
 
 | Choose | For |
@@ -361,6 +399,7 @@ down.
 - Ctrl+X deletes one for good, after a question. Only you can do that in Vitals. There is no tool for agents, but one with a shell can still
   delete files.
 - What ran by itself in the chat does not start again. Switch an automation on with `/automations`. A reminder is gone.
+- A helper gets no more freedom than its lead has by then. If you put the lead into `ask` meanwhile, the helper asks too.
 - A chat with a copy of its own gets the copy back from its branch. If you deleted the branch, you can still read the chat, but it cannot work
   there.
 
@@ -596,8 +635,9 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 |---|---|
 | `/improve make the page faster` | Checks a prompt and sets it out better, before you send it |
 | `/model sonnet` | The model for this chat, from the next message. Alone it shows a list |
-| `/effort high` | How long it thinks: `low`, `medium`, `high`, `xhigh` or `max`. Shift+Tab does it too |
-| `/agent` | Name, model and effort on one screen, also for all new chats |
+| `/effort high` | How long it thinks: `low`, `medium`, `high`, `xhigh` or `max` |
+| `/mode plan` | What it may do: `auto`, `plan` or `ask`. Shift+Tab does it too. See [Auto, plan or ask](#auto-plan-or-ask) |
+| `/agent` | Name, model, effort and mode on one screen |
 | `/timeline` | Your messages, to read again or go back to |
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
@@ -676,7 +716,7 @@ names.
 | `Enter` | Sends the message |
 | `Alt+Enter` | A new line. `\` and then Enter does the same in every terminal |
 | `Up` | Brings back your messages and commands, one by one |
-| `Shift+Tab` | The next effort |
+| `Shift+Tab` | The next mode: `auto`, `plan`, `ask` |
 | `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
 | `Ctrl+C` | Stops the agent. When it does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
@@ -772,6 +812,7 @@ fixed.
 | `slots` | How many agents work at once, 1 to 64. After `vitals restart` | 8 |
 | `model` | The model for new agents | the account's own |
 | `effort` | The effort for new agents | the account's own |
+| `mode` | The mode of new chats: `auto`, `plan` or `ask`. An agent cannot change this one, not even with your yes | auto |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
 | `calm` | Your own programs go before the agents, and while the computer is busy the agents take turns. No command waits longer than 4 minutes | true |
 | `updates` | New versions of Vitals: `tell` asks GitHub once a day and says so in the app, `off` asks only when you open `/update` | tell |
@@ -854,6 +895,9 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
   say yes with `/trust`. A note in the chat tells you when a project has some. Until then its hooks and permissions do not count, and
   Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
+- Your own Claude Code settings, in `~/.claude/settings.json`, do not count in Vitals, in any mode: neither what they allow nor their hooks.
+  Settings that a company puts on the whole computer for Claude Code do count, in every mode. By its documentation they stand above ours,
+  so a hook in them could answer in your place, also in `ask`. We have not tried that.
 - Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
   not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
 - The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
