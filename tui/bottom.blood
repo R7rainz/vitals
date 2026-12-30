@@ -150,7 +150,10 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         out.push(hint("Enter", terminal.KEY_ENTER, if !a.box.input.is_empty() { "send" } else if a.fresh { "new chat" } else { "open" }))
         return [out[0].clone(), hint("↑↓", 0, "choose"), hint("@", '@', "write to"), hint("Esc", terminal.KEY_ESCAPE, "stop, undo, delete")]
     }
+    if a.is_lit() && a.accounts is .None { return a.team_hints() }
     if a.is_writing() {
+        // The first one always has room, and that row of bars beside the chat is new to people.
+        if a.has_team() { out.push(hint("Tab", terminal.KEY_TAB, "helpers")) }
         out.push(hint("/", '/', "commands"))
         out.push(if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { hint("Ctrl+C", 0, "stop") } else { hint("Ctrl+G", 0, "agents") })
         if a.reader.is_open() { out.push(hint("Ctrl+O", 0, "work")) }

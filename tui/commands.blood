@@ -41,7 +41,7 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: TEAM.clone(), name: "plan", about: "a plan first, nothing changes until you say yes", takes: .Words, example: "add a discount from 20 items on", skill: true }
         Command { group: TEAM.clone(), name: "review", about: "a second agent looks for faults in the changes" }
         Command { group: TEAM.clone(), name: "agents", about: "all of them, and what each one does. Ctrl+G too" }
-        Command { group: TEAM.clone(), name: "helpers", about: "go to a helper of this chat", takes: .Helper }
+        Command { group: TEAM.clone(), name: "helpers", about: "the helpers of this chat, and what each one did. Tab too", takes: .Helper }
         Command { group: TEAM.clone(), name: "pane", about: "a helper or chat in a pane beside this one", takes: .Pane }
         Command { group: TEAM.clone(), name: "chats", about: "go to another chat", takes: .Chat, also: ["resume"] }
         Command { group: LATER.clone(), name: "automate", about: "something that runs by itself, again and again", takes: .Words, example: "every weekday 09:00 look at new issues", skill: true }
@@ -58,6 +58,7 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: CHAT.clone(), name: "check", about: "the command that proves the work is right" }
         Command { group: CHAT.clone(), name: "name", about: "another name for this chat", takes: .Words, example: "Invoice bug", also: ["rename"] }
         Command { group: APP.clone(), name: "new", about: "an empty chat, or one that starts with your words", takes: .Folder, also: ["clear"] }
+        Command { group: APP.clone(), name: "setup", about: "an agent fits Vitals to you and your project", takes: .Maybe, example: "calmer colours and fewer notifications", skill: true }
         Command { group: APP.clone(), name: "settings", about: "how Vitals looks and works", takes: .Setting, also: ["config"] }
         Command { group: APP.clone(), name: "usage", about: "limits, tokens, money, and this computer", also: ["cost", "stats"] }
         Command { group: APP.clone(), name: "widgets", about: "which numbers stand at the top", takes: .Widget }
@@ -76,7 +77,8 @@ priv fn App.can_use(a: App, c: Command) -> bool {
     match c.name {
         "review" | "copy" | "check" => there
         "pane" => a.agents.len() > if there { 1 } else { 0 } || !a.beside.place.has_panes()
-        "timeline" | "undo" => there && !a.reader.story.asks.is_empty()
+        "timeline" => there && !a.reader.story.asks.is_empty()
+        "undo" => there && a.reader.change() is .Some(_)
         "agents" => !a.agents.is_empty()
         "helpers" => a.helpers_of(a.cursor).1 > 0
         "continue" => a.find(a.cursor) is .Some(i) && !a.agents[i].is_busy()
@@ -196,6 +198,8 @@ fn App.obey(mut a: App, text: str) -> bool {
         "continue" => a.carry_on()
         "quit" => a.leaving = true
         "agents" => a.open_overview()
+        // Without a team to show there is still the list of all it ever had.
+        "helpers" if rest.is_empty() => if !a.switch_team() { a.write_line("/helpers ", in_box) }
         // Says why there is nothing to choose.
         "pane" if !a.beside.place.has_panes() || !a.beside.mark.is_empty() => a.open_beside("")
         "check" => a.calls.push(.Check { id: a.cursor.clone() })

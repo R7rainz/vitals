@@ -139,3 +139,35 @@ test "an account's own folder replaces the inherited one, and background traffic
     let shared = claude_env(ours, "")
     assert shared.contains("ANTHROPIC_API_KEY=k") && shared.contains("CLAUDE_CONFIG_DIR=/old") && shared.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 }
+
+test "without a reason of its own, the end of its errors is the reason" {
+    assert last_words("  node: not found\n") == "node: not found"
+    let long = last_words("${std.text.repeat("é", 700)}\nError: no space left\n")
+    assert long == "Error: no space left"
+    assert last_words(std.text.repeat("é", 700)).len() <= 601
+    assert classify("", 0, last_words("Invalid API key")) is .AccountDown { .. }
+}
+
+test "Claude Code is found where its installer puts it, also when the PATH does not say so" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let vars: Vec<(str, str)> = [("HOME", home.clone()), ("PATH", "$home/nothing")]
+        assert claude_program(vars) == "claude"
+        for dir in ["$home/.local", "$home/.local/bin"] { std.sys.Fs.create_dir_mode(dir, 448)? }
+        std.sys.Fs.write("$home/.local/bin/claude", [])?
+        assert claude_program(vars) == "$home/.local/bin/claude"
+        vars.push(("VITALS_CLAUDE", "/own/claude"))
+        assert claude_program(vars) == "/own/claude"
+    }
+}
+
+test "numbers no turn can reach are capped, and an impossible time is no time" {
+    let read = ClaudeRead { account: "main" }
+    let used = translate(mut read, r#"{"type":"result","is_error":false,"result":"x","total_cost_usd":1e300,"usage":{"input_tokens":18446744073709551615,"cache_creation_input_tokens":18446744073709551615,"output_tokens":18446744073709551615}}"#)
+    assert (used[0].tokens_in, used[0].tokens_out, used[0].cost_micros) == (2 * MAX_COUNT, MAX_COUNT, MAX_COUNT)
+    let limit = ClaudeRead { account: "main" }
+    let _ = translate(mut limit, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":18446744073709551615}}"#)
+    assert limit.ending is .Some(.AccountDown { reason: "limit", until: 0, window: "" })
+}

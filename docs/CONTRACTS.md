@@ -133,6 +133,9 @@ One check (`accounts/models.blood`) for every way in: starting or changing an ag
 An automation is a prompt that runs by itself. A reminder is one that an agent sets to wake its own chat once. Both are in
 `<home>/automations.json`, in one list, and run only while Vitals is running.
 
+When that file, `checks.json` or `spend.json` cannot be read at a start, it is moved to `<home>/damaged` and starts empty. The first
+app that opens gets a `notice` about it. A damaged `accounts.json` stays where it is, and each turn asks to repair it.
+
 | Field | Meaning |
 |---|---|
 | `id`, `name`, `prompt` | |
@@ -225,8 +228,8 @@ of the API, so a finished login is always announced to the person, whoever did i
 while something on the screen needs it.
 
 - `limits`: `[{id,label,kind,state,resets,windows:[Window]}]`, every account in its order.
-- `spend`: `{since,today:Sum,week:Sum,accounts:[Part],models:[Part],chats:[Part]}`. `Part` is `{id,name,today:Sum,week:Sum}`, most used first,
-  20 chats at most. `Sum` is `{tokens_in,tokens_out,tokens_cached,worth?,paid?}` with money in millionths of a dollar. `paid` is charged to
+- `spend`: `{since,today:Sum,week:Sum,days:[{day,sum:Sum}],accounts:[Part],models:[Part],chats:[Part]}`. `days` has every day of the week, the
+  oldest first, `day` such as `2026-12-30`. `Part` is `{id,name,today:Sum,week:Sum}`, most used first, 20 chats at most. `Sum` is `{tokens_in,tokens_out,tokens_cached,worth?,paid?}` with money in millionths of a dollar. `paid` is charged to
   an API key. `worth` is what a subscription would have cost as API use, and nobody is charged for it. Without either the engine
   told no price. `week` is today and the 6 days before, `since` the first day that was counted. It is counted as each `usage` event is
   saved, in `<home>/spend.json`. A turn that is stopped tells no use, so it is missing here.

@@ -50,10 +50,13 @@ pub struct Item {
     /// The steps of the turn, only in a `.Pulse`. Its `text` is what happens now.
     pub beats: Vec<Beat> = []
     pub tally: Tally = Tally {}
+    /// When its agent began, after it waited for a free slot or for others. 0 until then. Only in a `.Pulse`.
+    pub began: u64 = 0
     /// A step whose result shows by itself, such as a question. It only shows when it failed.
     pub quiet: bool = false
     /// The file a step reads.
     pub file: str = ""
+    pub pictures: Vec<Picture> = []
     /// A blank line goes before it.
     pub gap: bool = false
     /// The first thing the agent says after a message.
@@ -139,12 +142,14 @@ pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
 }
 
 priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
+    // These can come while it still waits. The first of any other kind says that it runs.
+    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused") { s.items[p].began = e.ts }
     match e.kind {
         "limit" | "session" => {}
         "tool" => s.add_step(e)
         "think" => s.add_thought(e)
         "result" => s.end_step(e)
-        "usage" => s.tokens += e.tokens_in + e.tokens_out
+        "usage" => s.tokens = std.u64.saturating_add(s.tokens, std.u64.saturating_add(e.tokens_in, e.tokens_out))
         _ => s.add_block(e)
     }
     s.heard = e.ts
@@ -221,7 +226,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         text = "Own copy of the project, on branch $text"
         s.dir = e.detail.clone()
     }
-    s.push(Item { kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
+    let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
+    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, output, name: if e.kind == "check" { "check" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
 }
 
@@ -315,6 +321,7 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
             s.items[i].state = if e.ok { .Ok } else { .Failed }
             s.items[i].output = clean(e.detail, true)
             s.items[i].took = since(s.items[i].ts, e.ts)
+            s.items[i].pictures = pictures_of_step(s.items[i], s.dir)
             s.end_beat(i, e.ok)
             s.touch(i)
             if s.items[i].quiet { s.hide(i, e.ok) }

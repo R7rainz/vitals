@@ -1373,6 +1373,65 @@ wait
         self.start()
         self.assertFalse(os.path.exists(f"{repo}/late"))
 
+    def test_a_chat_whose_folder_is_gone_says_so_and_goes_on_when_it_is_back(self):
+        repo, _ = self.project()
+        id = self.in_project(repo, "step")
+        self.wait(id, "idle")
+        os.rename(repo, f"{repo}-moved")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertIn("folder of this chat is gone", self.wait(id, "failed")["doing"])
+        os.rename(f"{repo}-moved", repo)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.wait(id, "idle")
+
+    def test_the_app_without_a_terminal_says_what_to_use(self):
+        code, said = self.vitals()
+        self.assertEqual(1, code)
+        self.assertIn("the app needs a terminal", said)
+
+    def test_what_an_engine_leaves_running_does_not_hold_the_turn(self):
+        """Such as a server that writes to its log all the time: it still has the error output of the engine."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/bin/sh
+case "$(cat)" in *stay*) stay=yes;; esac
+(while :; do echo x >&2; sleep 0.05; done) > /dev/null &
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"It worked"}]}}'
+echo '{"type":"result","is_error":false,"result":"It worked"}'
+[ -z "$stay" ] || wait
+""")
+        os.chmod(fake, 0o755)
+        self.addCleanup(subprocess.run, ["pkill", "-9", "-f", fake])
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.again(fake)
+        self.wait(self.new("anything"), "idle", seconds=10)
+        id = self.new("stay")
+        self.until(lambda: "say" in self.kinds(id))
+        started = running(re.escape(fake), self.proc.pid)
+        self.assertEqual(2, len(started))
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped")
+        self.assertEqual([], alive(started))
+
+    def test_an_engine_that_breaks_says_why(self):
+        """More errors than a pipe holds must not stop it, and the end of them is what the person reads."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/bin/sh
+cat > /dev/null
+i=0; while [ $i -lt 4000 ]; do echo "a warning that nobody needs, one of very many of them" >&2; i=$((i+1)); done
+echo "Error: no space left on device" >&2
+exit 1
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.again(fake)
+        a = self.wait(self.new("anything"), "failed")
+        self.assertTrue(a["doing"].endswith("Error: no space left on device"), a["doing"])
+        self.assertLess(len(a["doing"]), 700)
+
     def test_messages_that_waited_stay_messages_when_vitals_closes(self):
         id = self.new("slow slow slow slow slow slow")
         self.wait(id, "working")
@@ -2077,6 +2136,39 @@ Answer yes to save it\.$""")
         self.make_due(id)
         self.assertTrue(self.until(lambda: "let its chat continue" in self.planned(id)["note"]))
         self.assertTrue(self.agent(cut)["cut_off"])
+
+    def test_damaged_files_are_put_aside_and_told_once(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        self.proc.terminate(), self.proc.wait(20)
+        os.makedirs(f"{self.home}/agents/broken")
+        for name in ("automations.json", "checks.json", "spend.json", "agents/broken/agent.json"):
+            with open(f"{self.home}/{name}", "w") as f:
+                f.write('[{"id":')
+        open(f"{self.home}/key", "w").close()
+        self.start()
+        self.assertEqual((len(self.key), os.stat(f"{self.home}/key").st_mode & 0o777), (64, 0o600))
+        self.assertEqual(self.agent(id)["state"], "idle")
+        self.assertEqual(self.call("GET", "/api/automations"), (200, []))
+        kept = sorted(os.listdir(f"{self.home}/damaged"), key=lambda n: n.split("-")[1])
+        self.assertEqual([n.split("-")[1] for n in kept], ["automations.json", "checks.json", "spend.json"])
+        for name in kept:
+            with open(f"{self.home}/damaged/{name}") as f:
+                self.assertEqual(f.read(), '[{"id":')
+
+        def app():
+            return urllib.request.urlopen(urllib.request.Request(URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=10)
+        first = app()
+        while first.readline().decode().strip() != "event: notice":
+            pass
+        told = json.loads(first.readline().decode()[5:])
+        self.assertEqual(told["title"], "Damaged files")
+        self.assertTrue(told["text"].startswith("1 chat cannot be read and is not shown. automations, project checks, usage of the last days start empty"), told)
+        second, seen = app(), []
+        time.sleep(1)
+        self.call("DELETE", f"/api/agents/{id}")
+        while "event: gone" not in seen:
+            seen.append(second.readline().decode().strip())
+        self.assertNotIn("event: notice", seen)
 
     def test_open_apps_hear_of_automations(self):
         stream = urllib.request.urlopen(urllib.request.Request(

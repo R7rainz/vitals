@@ -40,14 +40,17 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
     a.look.tight = !a.is_roomy()
     a.renew_numbers()
     a.settle_wish(false)
+    a.tend_team()
     a.tend_panes()
     a.load_box()
-    let rows = std.num.max<u64>(std.u64.saturating_sub(a.body_rows(), a.head_rows()), 1)
+    fill_pictures(mut a.reader, a.gallery)
+    for r in mut a.columns { fill_pictures(mut r, a.gallery) }
+    for i in 0..a.columns.len() { if i != a.focus && a.columns[i].is_open() && a.page_in(i) > 0 { a.columns[i].measure(a.look, a.room_in(i), a.page_in(i)) } }
     if a.reader.is_open() {
-        a.reader.measure(a.look, a.text_width(), a.talk_rows())
-        if a.show_question() { a.reader.measure(a.look, a.text_width(), a.talk_rows()) }
+        a.reader.measure(a.look, a.room_in(a.focus), a.page_in(a.focus))
+        if a.show_question() { a.reader.measure(a.look, a.room_in(a.focus), a.page_in(a.focus)) }
     }
-    for i in 0..a.columns.len() { if a.columns[i].is_open() { a.columns[i].measure(a.look, a.column_width(i) - 2 * a.margin(), rows) } }
+    a.look_ahead()
     let page = a.list_rows()
     if !a.free_top {
         let at = a.row_at()
@@ -68,8 +71,15 @@ pub fn App.has_times(a: App) -> bool { a.before() == TEXT_FROM }
 /// The columns before the text of a chat. A narrow one has no room for times, nor have several side by side.
 pub fn App.before(a: App) -> u64 { if a.is_roomy() && a.shows_chat() && a.main_width() >= HAS_TIMES { TEXT_FROM } else { a.margin() } }
 
+/// The same for column `i`.
+fn App.before_in(a: App, i: u64) -> u64 { if i > 0 && a.team.beside { if a.team.large && a.is_roomy() && a.team_width() >= HAS_TIMES { TEXT_FROM } else { a.margin() } } else { a.before() } }
+
+/// Cells for the text of the timeline in column `i`, and the rows it shows.
+fn App.room_in(a: App, i: u64) -> u64 { a.column_width(i) - a.before_in(i) - a.margin() }
+fn App.page_in(a: App, i: u64) -> u64 { if a.has_team() { a.team_page(i) } else if i == a.focus { a.talk_rows() } else { std.num.max<u64>(std.u64.saturating_sub(a.body_rows(), a.head_rows()), 1) } }
+
 /// Lines for what somebody has to know at once.
-priv fn App.bars(a: App) -> u64 { (if a.asks_unseen() is .Some(_) { 1 } else { 0 }) + a.bar(a.trouble()).len() + a.bar(a.cut_line()).len() }
+fn App.bars(a: App) -> u64 { (if a.asks_unseen() is .Some(_) { 1 } else { 0 }) + a.bar(a.trouble()).len() + a.bar(a.cut_line()).len() }
 
 /// `text` in as many lines as it needs. Its end often names the key that helps, so none of it is cut.
 priv fn App.bar(a: App, text: str) -> Vec<Line> {
@@ -105,15 +115,19 @@ pub fn App.list_width(a: App) -> u64 { if !a.shows_list() { 0 } else if a.has_bo
 
 /// Where everything beside the list starts, and its width.
 pub fn App.body_left(a: App) -> u64 { if a.shows_list() && a.has_both() { PANEL } else { 0 } }
-fn App.main_width(a: App) -> u64 { a.width - a.body_left() }
+fn App.main_width(a: App) -> u64 { a.width - a.body_left() - a.team_width() }
 
 /// Width of the timeline in focus, its margins included.
-pub fn App.story_width(a: App) -> u64 { if a.is_split() { a.column_width(a.focus) } else { a.main_width() } }
+pub fn App.story_width(a: App) -> u64 { a.column_width(a.focus) }
 
-pub fn App.text_width(a: App) -> u64 { a.story_width() - a.before() - a.margin() - a.recipient().str_width() }
+/// Where the message box is, and its width: under the timeline in focus, but under the lead for all of its team.
+fn App.box_left(a: App) -> u64 { if a.has_team() { a.body_left() } else { a.story_left() } }
+fn App.box_width(a: App) -> u64 { if a.has_team() { a.main_width() } else { a.story_width() } }
+
+pub fn App.text_width(a: App) -> u64 { a.box_width() - a.before() - a.margin() - a.recipient().str_width() }
 
 /// Where the timeline in focus starts.
-pub fn App.story_left(a: App) -> u64 { a.body_left() + if a.is_split() { a.focus * (a.column_width(0) + BETWEEN) } else { 0 } }
+pub fn App.story_left(a: App) -> u64 { a.body_left() + if a.is_split() { a.focus * (a.column_width(0) + BETWEEN) } else if a.is_lit() && a.team.beside { a.main_width() } else { 0 } }
 
 pub fn App.draw(a: App, mut v: tui.View<Msg>) {
     let t = a.look.theme(v.color_depth())
@@ -129,6 +143,7 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
             }
         }
         v.col(width: wide(a.main_width()), height: .Fill) { mut v => a.draw_main(mut v, t) }
+        if a.team.beside { v.col(width: wide(a.team_width()), height: .Fill, background: t.overlay, clip: true) { mut v => a.draw_team(mut v, t) } }
     }
     if a.form is .Some(f) { a.draw_form(mut v, t, f) }
     a.draw_card(mut v, t)
@@ -164,7 +179,7 @@ priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.shows_list() && !a.has_both() { return a.draw_list(mut v, t) }
     if a.is_split() { return a.draw_columns(mut v, t) }
     v.row(width: .Fill, height: .Fill) { mut v =>
-        v.col(width: wide(a.story_width()), height: .Fill) { mut v => if a.reader.is_open() { a.draw_story(mut v, t, a.reader, a.story_width(), a.focus) } else if a.fresh { a.draw_fresh(mut v, t, a.story_width()) } }
+        v.col(width: wide(a.main_width()), height: .Fill) { mut v => if a.is_lit() { a.draw_story(mut v, t, a.columns[0], a.main_width(), 0) } else if a.reader.is_open() { a.draw_story(mut v, t, a.reader, a.main_width(), a.focus) } else if a.fresh { a.draw_fresh(mut v, t, a.main_width()) } }
     }
 }
 
@@ -189,7 +204,8 @@ priv fn App.asks_unseen(a: App) -> Option<str> {
     let id = a.asking() ?? return .None
     let beside = false
     if a.is_split() { for i in 0..a.columns.len() { if a.id_in(i) == id { beside = true } } }
-    let seen = a.accounts is .None && (beside || a.reader.story.id == id && (a.pane is .Story || a.has_both()))
+    if a.team.rows.contains(id) { beside = true }
+    let seen = a.accounts is .None && (beside || a.chat_id() == id && (a.pane is .Story || a.has_both()))
     if seen { .None } else { .Some(id) }
 }
 
@@ -228,7 +244,7 @@ pub fn App.trouble(a: App) -> str {
         .Connecting => "Connecting..."
         .Starting => if long { "Vitals does not start. $key to try again, or run \"vitals serve\" to see why" } else { "Starting Vitals..." }
         .Lost => if long { "Vitals is not running, so this is old news. $key to start it" } else { "Connection lost. Connecting again..." }
-        .Foreign => "Port ${a.port} belongs to a Vitals with another data folder. Use --port to choose another"
+        .Foreign => "Port ${a.port} belongs to another program, or to a Vitals with other data. Use --port to choose another"
     }
 }
 

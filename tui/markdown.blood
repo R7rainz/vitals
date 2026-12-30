@@ -1,0 +1,154 @@
+/// Markdown as styled lines: headings, lists, bold, code, links and pictures. Its marks become styles instead of being shown.
+/// Pure, and called only for what is on the screen. Tables are in table.blood, what stands in a block of code in code.blood.
+namespace vitals.tui
+
+/// Markdown as lines: headings, lists, tables, code, bold and links. `pictures` go under the line that has their path. For `counting`
+/// code stays without colours.
+pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Line>)> = [], counting: bool = false) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let lines = text.lines()
+    let code = false
+    let inside = Code {}
+    let changes = false
+    let block: u64 = 0
+    let blank = true
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i]
+        let bare = line.trim()
+        i += 1
+        if bare.starts_with("```") {
+            code = !code
+            if code {
+                block += 1
+                let name = std.text.split(bare.replace("`", "").trim(), " ")[0].clone()
+                changes = name is "diff" | "patch"
+                inside = Code { tongue: tongue_of(name) }
+            }
+            continue
+        }
+        if code {
+            let from = out.len()
+            if changes && (line.starts_with("+") || line.starts_with("-")) { changed_line(line, [], NO_TONGUE, width, indent, mut out) } else { wrap(if counting { [Piece { text: line.clone() }] } else { inside.line(line) }, width, indent, indent + 2, mut out) }
+            for j in from..out.len() {
+                if out[j].ground is .None { out[j].ground = .Code }
+                out[j].block = block
+            }
+            blank = false
+            continue
+        }
+        if bare.is_empty() {
+            if !blank { out.push(Line {}) }
+            blank = true
+            continue
+        }
+        blank = false
+        if starts_table(bare, if i < lines.len() { lines[i].trim() } else { "" }, i == lines.len()) {
+            let from = i - 1
+            while i < lines.len() && in_table(lines[i], bare.starts_with("|")) { i += 1 }
+            Table.read(lines[from..i]).draw(width, indent, mut out)
+            continue
+        }
+        if bare.starts_with("#") {
+            let marks: u64 = 1
+            while bare[marks..].starts_with("#") { marks += 1 }
+            wrap([Piece { text: bare[marks..].trim(), ink: .Strong }], width, indent, indent, mut out)
+            continue
+        }
+        let (mark, rest) = bullet(bare)
+        let deep = indent + std.num.min<u64>(line.len() - line.trim_start().len(), 8)
+        let pieces = inline(rest)
+        if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: .Soft }) ?? () }
+        let from = out.len()
+        wrap(pieces, width, deep, deep + mark.str_width(), mut out)
+        out[from].own = deep - indent
+        for (path, shown) in pictures {
+            if !bare.contains("![") || !bare.contains("]($path)") { continue }
+            if !out[out.len() - 1].pieces.is_empty() { out.push(Line {}) }
+            for l in shown { out.push(l.clone()) }
+            out.push(Line {})
+            blank = true
+        }
+    }
+    while out.len() > 0 && out[out.len() - 1].pieces.is_empty() { let _ = out.pop() ?? break }
+    out
+}
+
+/// `(mark, rest)` of a list item, or an empty mark.
+priv fn bullet(line: str) -> (str, str) {
+    for sign in ["- ", "* ", "+ "] { if line.starts_with(sign) { return ("• ", line[2..].trim()) } }
+    let digits: u64 = 0
+    while digits < line.len() && digits < 4 && line.byte(digits) >= '0' && line.byte(digits) <= '9' { digits += 1 }
+    if digits > 0 && line[digits..].starts_with(". ") { return (line[0..digits + 2].clone(), line[digits + 2..].trim()) }
+    ("", line.clone())
+}
+
+/// One line of an agent's text without the marks of Markdown.
+pub fn unmarked(text: str) -> str { join_text(inline(text)) }
+
+/// Where `what` comes next, `at` or later, or the end of the text. `seen` is where it was last found, so a text with many open marks is
+/// not searched to its end for each of them.
+priv fn next(text: str, what: str, at: u64, mut seen: u64) -> u64 {
+    if seen <= at { seen = text.find_from(what, at) ?? text.len() }
+    seen
+}
+
+/// Bold, code and links inside a line. A mark without its partner is ordinary text.
+fn inline(text: str) -> Vec<Piece> {
+    let (picture, picture_end, link, link_end): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let out: Vec<Piece> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let mark = if text.byte(at) == '*' && at + 1 < text.len() && text.byte(at + 1) == '*' { "**" } else if text.byte(at) == '`' { "`" } else { "" }
+        if !mark.is_empty() {
+            let from = at + mark.len()
+            let end = text.find_from(mark, from) ?? text.len()
+            if end > from && end < text.len() {
+                if at > start { out.push(Piece { text: text[start..at].clone() }) }
+                out.push(Piece { text: text[from..end].clone(), ink: if mark == "`" { .Code } else { .Strong } })
+                at = end + mark.len()
+                start = at
+                continue
+            }
+            at = from
+            continue
+        }
+        if text.byte(at) == '!' && at + 1 < text.len() && text.byte(at + 1) == '[' {
+            let middle = next(text, "](", at, mut picture)
+            let end = if middle < text.len() { next(text, ")", middle, mut picture_end) } else { text.len() }
+            if end < text.len() {
+                // Its picture stands under the line. An address in the web shows like that of a link.
+                if at > start { out.push(Piece { text: text[start..at].clone() }) }
+                let (name, path) = (text[at + 2..middle].clone(), text[middle + 2..end].clone())
+                out.push(Piece { text: if name.trim().is_empty() { last_part(path) } else { name }, ink: .Strong })
+                if path.contains("://") { out.push(Piece { text: " ($path)", ink: .Soft }) }
+                at = end + 1
+                start = at
+                continue
+            }
+        }
+        if text.byte(at) == '[' {
+            let middle = next(text, "](http", at, mut link)
+            // `[1]` before a link is no part of it. A picture inside of one is.
+            let inner = if middle < text.len() { text.find_from("[", at + 1) ?? middle } else { middle }
+            if inner < middle && text.byte(inner - 1) != '!' {
+                at += 1
+                continue
+            }
+            let end = if middle < text.len() { next(text, ")", middle, mut link_end) } else { text.len() }
+            if end < text.len() {
+                // The real address always shows, so a link cannot pretend to lead elsewhere.
+                if at > start { out.push(Piece { text: text[start..at].clone() }) }
+                out.push(Piece { text: text[at + 1..middle].clone(), ink: .Link })
+                out.push(Piece { text: " (${text[middle + 2..end]})", ink: .Soft })
+                at = end + 1
+                start = at
+                continue
+            }
+        }
+        at += 1
+    }
+    if start < text.len() { out.push(Piece { text: text[start..].clone() }) }
+    out
+}

@@ -1,0 +1,133 @@
+/// Looks at a picture file for the chat: whether it is one, how large it is, and a PNG of it that a terminal can read. Runs beside
+/// the app, only for pictures in sight. The path may come from an agent, so nothing but a plain file of a sane size is opened.
+namespace vitals.tui
+
+/// The largest file, and the most pixels on a side that are handed to the terminal as they are.
+const MOST_BYTES: u64 = 20_000_000
+const MOST_PIXELS: u64 = 2000
+/// The most pixels of a file that is opened at all. A small file can hold so many that a copy of it takes gigabytes of memory.
+const MOST_IN_ALL: u64 = 50_000_000
+/// The longer side of a smaller copy.
+const COPY_PIXELS: u64 = 1600
+/// Copies that are kept. The oldest go first.
+const COPIES: u64 = 60
+const SIPS: str = "/usr/bin/sips"
+
+priv fn no(message: str) -> vitals.tools.DaemonError { vitals.tools.DaemonError { message: message.clone() } }
+
+priv fn number(b: [u8], at: u64) -> u64 { (b[at].to_u64() << 24) + (b[at + 1].to_u64() << 16) + (b[at + 2].to_u64() << 8) + b[at + 3].to_u64() }
+
+/// Width and height of a PNG, from the first bytes of the file.
+fn png_size(head: [u8]) -> Option<(u64, u64)> {
+    if head.len() < 24 || !std.bytes.starts_with(head, b"\x89PNG\r\n\x1a\n") || !std.bytes.eq(head[12..16], b"IHDR") { return .None }
+    let (w, h) = (number(head, 16), number(head, 20))
+    if w == 0 || h == 0 || w > 100_000 || h > 100_000 { .None } else { .Some((w, h)) }
+}
+
+priv fn size_in(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, 24, mut head)?
+    png_size(head.view_of())
+}
+
+/// What the chat needs to know to draw the picture at `path`, as JSON.
+fn look_at(home: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { vitals.tools.DaemonError } {
+    let info = std.sys.Fs.stat(path) ?? fail no("is not there any more")
+    if !(info.kind is .File) { fail no("is no file") }
+    if info.len > MOST_BYTES { fail no("is larger than 20 MB") }
+    try {
+        let own = size_in(path)?
+        if own is .Some((w, h)) && w <= MOST_PIXELS && h <= MOST_PIXELS { return shot(path, (w, h), info.len) }
+        if own is .Some(size) && too_many(size) { fail no("has more than 50 million pixels") }
+        if !std.sys.Fs.exists(SIPS)? { fail no("cannot be shown on this computer") }
+        // Other kinds than PNG tell their size without being opened, too.
+        let told = own ?? told_size(sips(["-g", "pixelWidth", "-g", "pixelHeight", path.clone()])?) ?? fail no("is no picture")
+        if too_many(told) { fail no("has more than 50 million pixels") }
+        let png = copy_of(home, path, "${info.modified.ns}-${info.len}")?
+        let size = size_in(png)? ?? fail no("is no picture")
+        // As large as the file itself, so a smaller copy is not drawn smaller.
+        shot(png, own ?? size, info.len)
+    } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => fail no("cannot be read")
+        _ => ?
+    }
+}
+
+priv fn too_many(size: (u64, u64)) -> bool { size.0 > MOST_IN_ALL || size.1 > MOST_IN_ALL || size.0 * size.1 > MOST_IN_ALL }
+
+/// Width and height from the last two lines `sips` prints. The path stands above them, and a name can have lines of its own.
+fn told_size(text: str) -> Option<(u64, u64)> {
+    let lines = text.trim().lines()
+    if lines.len() < 3 { return .None }
+    let (w, h) = (lines[lines.len() - 2].trim(), lines[lines.len() - 1].trim())
+    if !w.starts_with("pixelWidth: ") || !h.starts_with("pixelHeight: ") { return .None }
+    let (wide, high) = (std.num.parse_u64(w["pixelWidth: ".len()..].clone()) ?? 0, std.num.parse_u64(h["pixelHeight: ".len()..].clone()) ?? 0)
+    if wide == 0 || high == 0 { .None } else { .Some((wide, high)) }
+}
+
+priv fn shot(png: str, size: (u64, u64), bytes: u64) -> str { std.json.encode(Shot { png: png.clone(), wide: size.0, high: size.1, bytes }) }
+
+/// A PNG of the file, made once. `version` changes with the file.
+priv fn copy_of(home: str, path: str, version: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { vitals.tools.DaemonError, std.sys.IoError, std.sys.Nonzero } {
+    let folder = "$home/pictures/shown"
+    make_folder(home)?
+    if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 448)? } // 0700: only the owner
+    let mark = std.bytes.Bytes.new()
+    let sum = std.crypto.hkdf_sha256_extract(std.bytes.of_str("picture"), std.bytes.of_str("$version $path"))
+    for i in 0..12 { mark.push_hex(sum[i].to_u64(), 2, .Lower) }
+    let mark = std.bytes.Bytes.into_str_lossy(move mark)
+    // By age, because each name begins with the time.
+    let names = [f.name.clone() for f in std.sys.Fs.list(folder)? if f.name.ends_with(".png")]
+    names.sort()
+    for n in names { if n.ends_with("-$mark.png") { return "$folder/$n" } }
+    for i in 0..std.u64.saturating_sub(names.len() + 1, COPIES) { let _ = try std.sys.Fs.remove("$folder/${names[i]}") }
+    let to = "$folder/${vitals.core.now_ms()}-$mark.png"
+    let _ = sips(["-s", "format", "png", path.clone(), "--out", to.clone()])?
+    let (w, h) = size_in(to)? ?? fail no("is no picture")
+    // Never made larger, which it would do as well.
+    if w > MOST_PIXELS || h > MOST_PIXELS { let _ = sips(["-Z", "$COPY_PIXELS", to.clone()])? }
+    to
+}
+
+priv fn sips(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command(SIPS)
+    cmd.args = args.clone()
+    cmd.timeout_ns = 10_000_000_000
+    std.sys.Process.run(cmd)?.stdout
+}
+
+fn make_folder(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("$home/pictures")? { std.sys.Fs.create_dir_mode("$home/pictures", 448)? } // 0700: only the owner
+}
+
+/// A picture of one pixel, for asking the terminal whether it can read files here. Over ssh it cannot, for example.
+fn dot_file(home: str) -> Option<str> needs { std.sys.Fs } {
+    let path = "$home/pictures/.dot.png"
+    if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+    try {
+        make_folder(home)?
+        std.sys.Fs.write_atomic(path, b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00\x3a\x7e\x9b\x55\x00\x00\x00\x0a\x49\x44\x41\x54\x78\x9c\x63\x60\x00\x00\x00\x02\x00\x01\x48\xaf\xa4\x71\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82")?
+        .Some(path)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+}
+
+/// Opens a picture in the program the person has for it.
+fn open_file(path: str, to: Clipboard) -> str needs { std.sys.Fs, std.sys.Process } fails { vitals.tools.DaemonError } {
+    if to.remote { fail no("Over ssh a picture cannot be opened here. It is $path") }
+    let info = std.sys.Fs.stat(path) ?? fail no("${last_part(path)} is not there any more")
+    if !(info.kind is .File) { fail no("${last_part(path)} is no file") }
+    try {
+        // Only a Mac has `sips`. On Linux `/usr/bin/open` can be another program.
+        let cmd = std.sys.command(if std.sys.Fs.exists(SIPS)? { "/usr/bin/open" } else { "xdg-open" })
+        cmd.args = [path.clone()]
+        cmd.timeout_ns = 10_000_000_000
+        let _ = std.sys.Process.run(cmd)?
+        ""
+    } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => fail no("${last_part(path)} could not be opened")
+    }
+}

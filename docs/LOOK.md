@@ -15,7 +15,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    high, blue for the person's words, pink for what waits for them, dark for where they write. Code, changed lines and table rows end
    where they belong to.
 6. **Colour means a kind, never decoration.** Blue: looked at. Green: changed, alive, proved. Violet: ran, and the model. Cyan: other
-   agents, code in a text. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
+   agents, code in a text. Inside code they mean parts of the code. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
 7. **Tags.** One word in capitals on a dim ground of its colour, seven letters wide, says what a step was: `READ`, `CHANGED`, `RAN`,
    `RUNS`, `FOUND`, `THOUGHT`, `FAILED`. A tag on the full colour is a result: `PROVED` green, `FAILED` red, `ASKS YOU` pink.
 8. **Numbers** stand under a tiny label: the label soft and in capitals, the number bright and bold, its unit soft.
@@ -47,8 +47,30 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 - **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
 - **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
 - **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
-- **A helper** has one row in the chat of its lead, right above the message line so it never scrolls away: sign, name, pulse, what it
-  does now, how long. It stays until the lead's turn is over. A click or `/helpers` opens its chat. Five rows at most.
+- **Helpers** stand inside the chat of their lead, as a score. See below.
+
+## The helpers of a chat
+
+```
+ ●  Export page     ·▁▃▁▅▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁   4m      (on the ground of a panel, 40% of the window)
+ ●  Page               ·▁▃▃▁▅▅▁▂▁▆▆▆▁▃▁▅▅▅▅   3m
+ ?  Tests              ·▁▃▁▁▅▅▅▅▁?▁▁▁▁▁▁▁▁   1m      (lit)
+
+ Tests   Asks you
+
+  RAN       npm test export                 12s
+```
+
+- **The score** has one row for each, the lead first, and one time axis for all, with now at the right edge. A cell is a round time (1 s, 2 s,
+  5 s and so on), so bars stand still until a cell has passed.
+- **A bar** is a step in the colour of its kind, as long as it ran and as high as `height_of` makes it. A faint line is a turn that goes on,
+  dots are one that has not begun, pink is waiting for the person, `✕` is where it failed. After its end a row is empty.
+- **Times are those of events.** What nobody knows is not drawn: a step without a result has no length once its turn is over.
+- **The light** is on one of them, whose live work stands under the score. It goes to who asks, then who failed, then who works, stays at
+  least 4 s, and never leaves one the person picked. When it moves, the keys do not.
+- **No boxes and no cards.** One row of space and the ground of the panel keep things apart.
+- Under 120 columns the score stands right above the message line, five rows at most, with what each does now in words.
+- Once all are done it closes after 5 s, unless the person is in it. One row with the results stays.
 
 ## Your agents
 
@@ -78,6 +100,44 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
 - **A bare yes** to something Vitals would do at once opens the chat first, because only the first words of the question are in sight.
 - More than fit: first without the blank rows, then one row each.
 - It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
+
+## Tables
+
+- No lines. The names of the columns are quiet, and every second row has the ground of a panel, so the eye keeps the row.
+- A long cell goes on inside its column. Columns that need little get all of it, the others share the rest. A column stands left, right or in
+  the middle as the table says, and numbers stand right when it says nothing.
+- Where a column would get less than 14 cells, each row becomes a few lines of `name: value`.
+- It is a table from its first letters on, so nothing jumps from marks to columns while an agent writes.
+
+## Graphics
+
+Numbers that people compare are drawn, and the number itself always stands beside it. All of it is text cells, so it costs what text costs.
+
+- **A share is a bar** on a thin flat line, like the pulse: half a row high, so bars below each other stay apart, and fine to half a cell. Green,
+  and red from 90% on. Parts of a week are bars in a darker green, without the line.
+- **Days are columns**, fine to an eighth of a row: today in full green, the days before darker, a day without use a flat line. `/usage` has
+  tokens and money for each of the 7 days, side by side from about 140 columns on, else one under the other.
+- **Changed lines** keep their sign and a faint green or red ground, the code in its colours. The words that differ are white on a stronger
+  ground. Lines are compared word by word, and only when at least a third is the same. While heights are
+  measured, and in lines that start folded, nothing gets a colour.
+- **Code** has the words of its language in violet, what is called in blue, text in green, numbers in cyan and comments soft. It goes by the
+  name after the three backticks or the ending of the file. `tui/code.blood` knows twelve families of languages. It looks at words, it does not
+  parse: what it cannot tell stays plain. Without a language only text, numbers and comments have a colour.
+- With 256 colours the grounds of changed lines are grey, and signs and lit words still tell them apart. Without colour lit words are underlined.
+
+## Pictures
+
+A picture is drawn in the chat where the terminal can do it (kitty graphics, as in Rex, Ghostty and kitty), else its name and size stand there.
+
+- **Which:** files the person sends, a picture a step read or made, and `![caption](path)` in an answer. Only files on this computer, never an
+  address in the web, and never SVG, which can hold more than a picture.
+- **How large:** its own size at most, in proportion, up to 16 rows and 100 columns. No frame, air above and below. A click or Enter opens it.
+- **How:** the terminal gets the path once and reads the file itself. On the screen a picture is text: a letter no font has, whose marks say row and
+  column and whose colour is the number of the picture. So it scrolls and is cut like any text, and no pixels pass through Vitals.
+- **What it costs:** a file is looked at once it is less than a screen away, on a queue of its own. Twelve pictures stay in the terminal's memory,
+  those of a chat that was left go. What is no PNG, or larger than 2000 pixels, becomes a copy in `pictures/shown`, at most 60 of them.
+- **Safe:** the terminal's own answer decides whether it can. The path goes to it encoded, so no name can hold a code of its own. Only plain files up
+  to 20 MB are opened.
 
 ## Widgets
 

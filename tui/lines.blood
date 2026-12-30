@@ -21,6 +21,8 @@ pub struct Line {
     pub whole: str = ""
     /// Which code block of the text it belongs to, from 1.
     pub block: u64 = 0
+    /// The picture a click on it opens.
+    pub opens: str = ""
 }
 
 /// Who wrote something, in the colour of that agent.
@@ -50,10 +52,13 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
         // What stands in it needs the clock, so `App.pulse_lines` puts it there.
         .Pulse => out.push(Line { mute: true })
         .Fold => if !item.text.is_empty() { out.push(headline(item, "", width)) }
-        .Step => step_lines(item, width, mut out)
+        .Step => {
+            step_lines(item, look, width, mut out)
+            item.picture_lines(look, width, item.picture_indent(width), mut out)
+        }
         .Think => if item.open {
             out.push(Line { pieces: tagged("thought", .Tag { of: .Quiet }) })
-            out.append_move(formatted(item.text, width, if width < SLIM { 2 } else { TOOL }))
+            out.append_move(formatted(item.text, width, if width < SLIM { 2 } else { TOOL }, [], look.counting))
         } else {
             let pieces = tagged("thought", .Tag { of: .Quiet })
             pieces.push(Piece { text: first_words(item.text, width - TOOL), ink: .Soft })
@@ -66,16 +71,17 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
             let body: Vec<Line> = []
             if named { body.push(Line { mute: true, pieces: [Piece { text: ui.tokens.fit(if who.text.is_empty() { item.why } else { who.text }, width, .Right), ink: who.ink }] }) }
             let text: Vec<Line> = []
-            plain(item.text, if named { .Text } else { .You }, width, 0, mut text)
+            plain(item.said(), if named { .Text } else { .You }, width, 0, mut text)
             folded(move text, FOLDED, item.open, 0, mut body)
             // A band as high as its text. The air around it is black.
             for l in body { out.push(Line { ground, ..l.clone() }) }
+            item.picture_lines(look, width, 0, mut out)
         }
-        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0))
+        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures], look.counting))
         .Question => {
             let body: Vec<Line> = []
             // What a yes does is shown to the letter, so no text in it can hide or dress up as another part.
-            if item.wants_yes { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2) }
+            if item.wants_yes { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2, [], look.counting) }
             if !body.is_empty() {
                 body[0].indent = std.u64.saturating_sub(body[0].indent, 2)
                 body[0].pieces.insert(0, Piece { text: "${look.needs_you} ", ink: if item.state is .Running { .Ask } else { .Soft } }) ?? ()
@@ -181,7 +187,7 @@ priv fn headline(item: Item, right: str, width: u64) -> Line {
 }
 
 /// The call, then what it changed or printed. Unfolded, all of it and all it was given.
-priv fn step_lines(item: Item, width: u64, mut out: Vec<Line>) {
+priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
     let bad = item.state is .Failed
     let under = if width < SLIM { 2 } else { TOOL }
     let took = if item.took >= 1000 { span(item.took) } else { "" }
@@ -194,12 +200,7 @@ priv fn step_lines(item: Item, width: u64, mut out: Vec<Line>) {
     }
     if !item.diff.is_empty() {
         let lines: Vec<Line> = []
-        for l in item.diff.lines() {
-            let (ink, ground): (Ink, Ground) = if l.starts_with("+") { (.Live, .Plus) } else if l.starts_with("-") { (.Bad, .Minus) } else { (.Soft, .None) }
-            let from = lines.len()
-            wrap([Piece { text: l.clone(), ink }], width, under, under + 1, mut lines)
-            for i in from..lines.len() { lines[i].ground = ground }
-        }
+        changed_lines(item.diff, tongue_of(item.text), width, under, if look.counting { 0 } else if item.open { item.diff.len() } else { DIFF + 1 }, mut lines)
         folded(move lines, DIFF, item.open, under, mut out)
     }
     // What a tool only read is its own business. What a command printed is what happened.
@@ -262,220 +263,10 @@ priv fn to_the_letter(text: str, width: u64, mut out: Vec<Line>) {
     }
 }
 
-/// Markdown as lines: headings, lists, tables, code, bold and links.
-pub fn formatted(text: str, width: u64, indent: u64) -> Vec<Line> {
-    let out: Vec<Line> = []
-    let lines = text.lines()
-    let code = false
-    let block: u64 = 0
-    let blank = true
-    let i: u64 = 0
-    while i < lines.len() {
-        let line = lines[i]
-        let bare = line.trim()
-        i += 1
-        if bare.starts_with("```") {
-            code = !code
-            if code { block += 1 }
-            continue
-        }
-        if code {
-            let from = out.len()
-            wrap(in_code(line), width, indent, indent + 2, mut out)
-            for j in from..out.len() {
-                out[j].ground = .Code
-                out[j].block = block
-            }
-            blank = false
-            continue
-        }
-        if bare.is_empty() {
-            if !blank { out.push(Line {}) }
-            blank = true
-            continue
-        }
-        blank = false
-        if bare.starts_with("|") && bare.ends_with("|") {
-            let rows: Vec<Vec<str>> = [cells(bare)]
-            while i < lines.len() && lines[i].trim().starts_with("|") {
-                if !is_rule(lines[i]) { rows.push(cells(lines[i].trim())) }
-                i += 1
-            }
-            table(rows, width, indent, mut out)
-            continue
-        }
-        if bare.starts_with("#") {
-            let marks: u64 = 1
-            while bare[marks..].starts_with("#") { marks += 1 }
-            wrap([Piece { text: bare[marks..].trim(), ink: .Strong }], width, indent, indent, mut out)
-            continue
-        }
-        let (mark, rest) = bullet(bare)
-        let deep = indent + std.num.min<u64>(line.len() - line.trim_start().len(), 8)
-        let pieces = inline(rest)
-        if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: .Soft }) ?? () }
-        let from = out.len()
-        wrap(pieces, width, deep, deep + mark.str_width(), mut out)
-        out[from].own = deep - indent
-    }
-    while out.len() > 0 && out[out.len() - 1].pieces.is_empty() { let _ = out.pop() ?? break }
-    out
-}
-
-/// A line of code with its strings, numbers and comments in colour. It knows no language, so what it cannot tell stays plain.
-priv fn in_code(line: str) -> Vec<Piece> {
-    let out: Vec<Piece> = []
-    let start: u64 = 0
-    let at: u64 = 0
-    while at < line.len() {
-        let c = line.byte(at)
-        let fresh = at == 0 || !std.text.is_ascii_alnum(line.byte(at - 1)) && line.byte(at - 1) != '_'
-        let (end, ink): (u64, Ink) = if (c == '#' || c == '/' && line[at..].starts_with("//")) && (at == 0 || line.byte(at - 1) == ' ') && (c == '/' || at + 1 == line.len() || line.byte(at + 1) == ' ') { (line.len(), .Soft) }
-            else if c == '"' || c == '\'' && fresh || c == '`' {
-                let close = if c == '"' { "\"" } else if c == '`' { "`" } else { "'" }
-                let e = line.find_from(close, at + 1) ?? line.len()
-                if e < line.len() { (e + 1, .Live) } else { (at, .Text) }
-            } else if c >= '0' && c <= '9' && fresh {
-                let e = at + 1
-                while e < line.len() && (std.text.is_ascii_alnum(line.byte(e)) || line.byte(e) == '.') { e += 1 }
-                (e, .Code)
-            } else { (at, .Text) }
-        if end == at {
-            at += 1
-            continue
-        }
-        if at > start { out.push(Piece { text: line[start..at].clone() }) }
-        out.push(Piece { text: line[at..end].clone(), ink })
-        at = end
-        start = end
-    }
-    if start < line.len() { out.push(Piece { text: line[start..].clone() }) }
-    out
-}
-
-/// `(mark, rest)` of a list item, or an empty mark.
-priv fn bullet(line: str) -> (str, str) {
-    for sign in ["- ", "* ", "+ "] { if line.starts_with(sign) { return ("• ", line[2..].trim()) } }
-    let digits: u64 = 0
-    while digits < line.len() && digits < 4 && line.byte(digits) >= '0' && line.byte(digits) <= '9' { digits += 1 }
-    if digits > 0 && line[digits..].starts_with(". ") { return (line[0..digits + 2].clone(), line[digits + 2..].trim()) }
-    ("", line.clone())
-}
-
-priv fn cells(row: str) -> Vec<str> {
-    let end = if row.len() > 1 && row.ends_with("|") { row.len() - 1 } else { row.len() }
-    let inner = row[1..end].clone()
-    [c.trim() for c in std.text.split(inner, "|")]
-}
-
-priv fn is_rule(row: str) -> bool {
-    for c in row.chars() { if c != '|' && c != '-' && c != ':' && c != ' ' { return false } }
-    true
-}
-
-/// Columns side by side, or one row under the other when they do not fit. Numbers stand at the right of their column, and
-/// every second row has a ground, so the eye keeps the row in a wide table.
-priv fn table(rows: Vec<Vec<str>>, width: u64, indent: u64, mut out: Vec<Line>) {
-    let widths: Vec<u64> = []
-    let numbers: Vec<bool> = []
-    let shown = [[join_text(inline(c)) for c in row] for row in rows]
-    for r in 0..shown.len() {
-        for i in 0..shown[r].len() {
-            if i == widths.len() {
-                widths.push(0)
-                numbers.push(shown.len() > 1)
-            }
-            widths[i] = std.num.max<u64>(widths[i], shown[r][i].str_width())
-            if r > 0 && !is_number(shown[r][i]) { numbers[i] = false }
-        }
-    }
-    let total: u64 = indent
-    for w in widths { total += w + CELL_GAP }
-    for r in 0..shown.len() {
-        if total > width + CELL_GAP {
-            wrap([Piece { text: std.text.join(shown[r], ", "), ink: if r == 0 { .Strong } else { .Text } }], width, indent, indent + 2, mut out)
-            continue
-        }
-        let pieces: Vec<Piece> = []
-        let striped = r > 0 && r % 2 == 0 && shown.len() > 3
-        for i in 0..shown[r].len() {
-            let last = i + 1 == shown[r].len()
-            let blank = std.text.repeat(" ", widths[i] - shown[r][i].str_width())
-            let gap = if last { "" } else { std.text.repeat(" ", CELL_GAP) }
-            if numbers[i] {
-                pieces.push(Piece { text: blank })
-                pieces.append_move(cell(rows[r][i], r == 0))
-                pieces.push(Piece { text: gap })
-            } else {
-                pieces.append_move(cell(rows[r][i], r == 0))
-                pieces.push(Piece { text: if last && !striped { "" } else { "$blank$gap" } })
-            }
-        }
-        out.push(Line { indent, pieces: pieces.filter { p => !p.text.is_empty() }, ground: if striped { .Code } else { .None } })
-    }
-}
-
-/// The blanks between two columns of a table.
-const CELL_GAP: u64 = 4
-
-priv fn cell(text: str, head: bool) -> Vec<Piece> { if head { [Piece { text: join_text(inline(text)), ink: .Soft }] } else { inline(text) } }
-
-/// `49`, `-1.5`, `1,200`, `12%`, `$4.20`, `3 ms`, and an empty cell among them.
-priv fn is_number(text: str) -> bool {
-    let digits: u64 = 0
-    let letters: u64 = 0
-    for c in text.chars() {
-        if c >= '0' && c <= '9' { digits += 1 } else if !"+-.,%$€₹ −".contains(std.text.from_scalar(c)) { letters += 1 }
-    }
-    text.is_empty() || digits > 0 && letters <= 2 && !std.text.is_ascii_alpha(text.byte(0))
-}
-
 fn join_text(pieces: Vec<Piece>) -> str {
     let text = ""
     for p in pieces { text.push(p.text) }
     text
-}
-
-/// One line of an agent's text without the marks of Markdown.
-pub fn unmarked(text: str) -> str { join_text(inline(text)) }
-
-/// Bold, code and links inside a line. A mark without its partner is ordinary text.
-priv fn inline(text: str) -> Vec<Piece> {
-    let out: Vec<Piece> = []
-    let start: u64 = 0
-    let at: u64 = 0
-    while at < text.len() {
-        let mark = if text.byte(at) == '*' && at + 1 < text.len() && text.byte(at + 1) == '*' { "**" } else if text.byte(at) == '`' { "`" } else { "" }
-        if !mark.is_empty() {
-            let from = at + mark.len()
-            let end = text.find_from(mark, from) ?? text.len()
-            if end > from && end < text.len() {
-                if at > start { out.push(Piece { text: text[start..at].clone() }) }
-                out.push(Piece { text: text[from..end].clone(), ink: if mark == "`" { .Code } else { .Strong } })
-                at = end + mark.len()
-                start = at
-                continue
-            }
-            at = from
-            continue
-        }
-        if text.byte(at) == '[' {
-            let middle = text.find_from("](http", at) ?? text.len()
-            let end = if middle < text.len() { text.find_from(")", middle) ?? text.len() } else { text.len() }
-            if end < text.len() {
-                // The real address always shows, so a link cannot pretend to lead elsewhere.
-                if at > start { out.push(Piece { text: text[start..at].clone() }) }
-                out.push(Piece { text: text[at + 1..middle].clone(), ink: .Link })
-                out.push(Piece { text: " (${text[middle + 2..end]})", ink: .Soft })
-                at = end + 1
-                start = at
-                continue
-            }
-        }
-        at += 1
-    }
-    if start < text.len() { out.push(Piece { text: text[start..].clone() }) }
-    out
 }
 
 /// Breaks `pieces` into lines of `width` cells. The first starts at `indent`, the others at `hang`.
@@ -484,26 +275,24 @@ pub fn wrap(pieces: Vec<Piece>, width: u64, indent: u64, hang: u64, mut out: Vec
     let at: u64 = 0
     let left = indent
     let glue: Option<str> = .None
+    // The piece the row before ended in, and where that piece begins in `text`. So a long line is walked through once.
+    let (piece, begins): (u64, u64) = (0, 0)
     while true {
         let room = std.num.max<u64>(std.u64.saturating_sub(width, left), 8)
         let b = ui.tokens.wrap_break(text, at, text.len(), room)
-        out.push(Line { indent: left, pieces: between(pieces, at, b.end), glue })
+        let row: Vec<Piece> = []
+        while piece < pieces.len() {
+            let p = pieces[piece]
+            let (from, to) = (std.num.max<u64>(at, begins), std.num.min<u64>(b.end, begins + p.text.len()))
+            if from < to { row.push(Piece { text: p.text[from - begins..to - begins].clone(), ink: p.ink }) }
+            if begins + p.text.len() > b.end { break }
+            begins += p.text.len()
+            piece += 1
+        }
+        out.push(Line { indent: left, pieces: row, glue })
         if b.next >= text.len() || b.next <= at { break }
         glue = .Some(text[b.end..b.next].clone())
         at = b.next
         left = hang
     }
-}
-
-/// The parts of `pieces` from byte `from` to byte `to` of their joined text.
-priv fn between(pieces: Vec<Piece>, from: u64, to: u64) -> Vec<Piece> {
-    let out: Vec<Piece> = []
-    let at: u64 = 0
-    for p in pieces {
-        let a = std.num.max<u64>(from, at)
-        let b = std.num.min<u64>(to, at + p.text.len())
-        if a < b { out.push(Piece { text: p.text[a - at..b - at].clone(), ink: p.ink }) }
-        at += p.text.len()
-    }
-    out
 }

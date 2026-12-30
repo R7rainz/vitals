@@ -15,6 +15,7 @@ const RIGHT: u64 = 12
 fn App.open_overview(mut a: App) {
     if a.rows.is_empty() { return a.say("There are no agents yet", false) }
     if a.split { a.end_split() }
+    a.end_team()
     a.accounts = .None
     a.overview = true
     if a.fresh || a.find(a.cursor) is .None {
@@ -28,10 +29,19 @@ fn App.open_overview(mut a: App) {
 
 fn App.is_overview(a: App) -> bool { a.overview && a.pane is .List }
 
-/// Who gets what is typed, to stand before it. Empty in a chat, where that is no question.
+/// Who gets what is typed: the agent after `@` among all of them, else the lit one.
+fn App.addressed(a: App) -> Option<u64> {
+    let text = a.box.input.text()
+    if !a.is_overview() || !text.starts_with("@") { return a.find(a.cursor) }
+    let (who, _) = a.named_in(text[1..])
+    if who.len() == 1 { .Some(who[0]) } else { .None }
+}
+
+/// Its name, to stand before the text. Empty in a chat, where that is no question.
 fn App.recipient(a: App) -> str {
-    if !a.is_overview() { return "" }
-    "${ui.tokens.fit(if a.find(a.cursor) is .Some(i) { clean(a.agents[i].name, false) } else { "New chat" }, std.num.min<u64>(a.width / 3, 24), .Right)}  "
+    if !a.is_overview() && !a.is_lit() { return "" }
+    let none = if a.box.input.text().starts_with("@") { "To" } else { "New chat" }
+    "${ui.tokens.fit(if a.addressed() is .Some(i) { clean(a.agents[i].name, false) } else { none }, std.num.min<u64>(a.width / 3, 24), .Right)}  "
 }
 
 /// A key while a message is typed here: the arrows light another agent, Enter without a text opens the chat. Returns whether it
@@ -79,14 +89,18 @@ fn App.offer_people(a: App, typed: str) -> Vec<Offer> {
     ranked(rows, typed, 0)
 }
 
-/// The agents with the longest name that `typed` begins with, and what follows it.
+/// The agents with the longest name that `typed` begins with, and what follows it. The person's own chats come first: helpers are
+/// named by agents, and must not catch what is meant for somebody else.
 priv fn App.named_in(a: App, typed: str) -> (Vec<u64>, str) {
     let low = std.text.ascii_lower_str(typed)
-    let (out, longest): (Vec<u64>, u64) = ([], 0)
+    let (out, longest, own): (Vec<u64>, u64, bool) = ([], 0, false)
     for i in 0..a.agents.len() {
         let name = std.text.ascii_lower_str(clean(a.agents[i].name, false))
-        if name.is_empty() || name.len() < longest || !(low == name || low.starts_with("$name ")) { continue }
-        if name.len() > longest { out = [] }
+        if name.is_empty() || !(low == name || low.starts_with("$name ")) { continue }
+        let mine = a.agents[i].parent.is_empty()
+        if own && !mine || own == mine && name.len() < longest { continue }
+        if own != mine || name.len() > longest { out = [] }
+        own = mine
         longest = name.len()
         out.push(i)
     }
@@ -136,8 +150,7 @@ fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             let x = a.agents[a.rows[r].at]
             let (here, asks) = (x.id == a.cursor, x.state == "needs_you")
             let ground: Ground = if here { .Lit } else if asks { .Ask } else { .None }
-            let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-            let said = if doing.is_empty() || x.state == "idle" { "$word $doing".trim().clone() } else { doing }
+            let said = row_words(x, a.helpers_of(x.id), a.now)
             let deep = std.text.repeat("  ", a.rows[r].depth)
             let name = "$deep${clean(x.name, false)}"
             let (high, low) = trace(x.beats, bars, true, x.state == "working", since(x.beat_from, a.now))

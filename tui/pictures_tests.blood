@@ -1,0 +1,148 @@
+namespace vitals.tui
+
+fn drawing() -> Look { Look { pictures: true, cell_wide: 10, cell_high: 20 } }
+
+fn a_picture(id: u32, wide: u64, high: u64) -> Picture { Picture { path: "/p/shop.png", png: "/p/shop.png", id, wide, high, bytes: 120_400, looked: true } }
+
+test "each mark is the one the terminal reads as its row or column" {
+    for i in 0..MARKS.len { assert ui.tokens.kitty_diacritic_index(MARKS[i]) == .Some(i.to_u16()) }
+    assert MARKS.len >= MOST_COLS && PICTURE_CELL == ui.tokens.KITTY_PLACEHOLDER
+}
+
+test "a picture keeps its proportions, fits the room and is never made larger" {
+    let look = drawing()
+    // 800 by 400 is 80 by 20 cells: 16 rows leave 64 columns.
+    assert a_picture(1, 800, 400).cells(200, look) == (64, 16)
+    assert a_picture(1, 800, 400).cells(40, look) == (40, 10)
+    assert a_picture(1, 40, 40).cells(200, look) == (4, 2)
+    assert a_picture(1, 1, 1).cells(200, look) == (1, 1)
+    assert a_picture(1, 100_000, 10).cells(50, look) == (50, 1)
+    assert a_picture(1, 10, 100_000).cells(50, look) == (1, 16)
+    assert a_picture(1, 4000, 100).cells(500, look) == (MOST_COLS, 1)
+}
+
+test "the cells of a picture say row, column and number, and without support its name and size stand there" {
+    let lines = a_picture(0x010203, 40, 40).lines(drawing(), 80, 3)
+    assert lines.len() == 2 && lines[1].indent == 3 && lines[1].mute && lines[1].opens == "/p/shop.png"
+    assert lines[1].pieces[0].text == "\u{10EEEE}\u{030D}\u{0305}\u{10EEEE}\u{030D}\u{030D}\u{10EEEE}\u{030D}\u{030E}\u{10EEEE}\u{030D}\u{0310}"
+    assert lines[1].pieces[0].text.str_width() == 4 && lines[1].pieces[0].ink == Ink.Shown { id: 0x010203 }
+    let plain = a_picture(1, 640, 480).lines(Look {}, 80, 0)
+    assert join_text(plain[0].pieces) == "shop.png   640 × 480   120 KB" && plain.len() == 1
+    assert join_text(Picture { path: "/p/x.png", looked: true, why: "is no file" }.lines(drawing(), 80, 0)[0].pieces) == "x.png   is no file"
+}
+
+test "only whole paths of pictures count" {
+    assert names_of(paths_in("see \"/p/My pic.png\" and /p/a.JPG, thanks")) == "/p/My pic.png|/p/a.JPG"
+    assert names_of(paths_in("saved to `/p/x.png`.\n/p/x.png again")) == "/p/x.png"
+    assert names_of(paths_in("https://a.b/c.png and a/b.png, //host/x.png /p/notes.txt /p/x.svg x/p.png")).is_empty()
+    assert names_of(paths_in("don't look at /p/a.png")) == "/p/a.png"
+    assert names_of(marked_in("![Sales](out/a.png) and [a link](b.png) ![x](https://a.b/c.png) ![y](/p/My b.png)", "/work")) == "/work/out/a.png|/p/My b.png"
+    assert names_of(marked_in("![x](\u{1b}]0;hi.png)", "/work")).is_empty()
+}
+
+fn names_of(all: Vec<Picture>) -> str { std.text.join([p.path.clone() for p in all], "|") }
+
+fn pictures_in(s: Story) -> str { std.text.join([names_of(i.pictures) for i in s.items if !i.pictures.is_empty()], "|") }
+
+fn step_of(tool: str, given: str, result: str) -> Story {
+    let s = Story.new("a", 0)
+    s.dir = "/work"
+    assert s.fill([ev(1, "user", "Do it"), call_of(2, tool, "", given), vitals.core.Event { detail: result.clone(), ..result_of(3, tool, true) }])
+    s
+}
+
+test "a step shows the picture it read, or the one it made" {
+    assert pictures_in(step_of("Read", "{\"file_path\":\"/work/a.png\"}", "")) == "/work/a.png"
+    assert pictures_in(step_of("Bash", "{\"command\":\"plot\"}", "Saved /tmp/chart.png")) == "/tmp/chart.png"
+    // A list of files is no result.
+    assert pictures_in(step_of("Bash", "{\"command\":\"ls\"}", "/tmp/a.png\n/tmp/b.png")).is_empty()
+}
+
+/// A chat in which the person sent a picture, looked at and drawn.
+fn with_picture() -> App {
+    let app = writing_to("a")
+    app.look = drawing()
+    app.reader.story = Story.new("a", 0)
+    assert app.reader.story.fill([ev(1, "user", "Look at \"/p/my shop.png\" please"), ev(2, "say", "Here:\n\n![Chart](/p/chart.png)\n\nDone."), ev(3, "done", "Finished")])
+    app.fit(80, 40, 10_000)
+    app
+}
+
+test "files are looked at once they are in sight, then drawn, and forgotten when the chat is left" {
+    let app = with_picture()
+    assert app.calls.filter({ c => c is .Look { .. } }) == [Call.Look { key: "1 /p/my shop.png", path: "/p/my shop.png" }, Call.Look { key: "2 /p/chart.png", path: "/p/chart.png" }]
+    assert picture(mut app, 80, false).contains("Look at [picture my shop.png] please") && app.picture_codes().is_empty()
+    let looks = app.calls.clone()
+    app.calls.clear()
+    app.fit(80, 40, 10_000)
+    assert app.calls.is_empty()
+    let _ = app.on_msg(.Answer { call: looks[0].clone(), text: "{\"png\":\"/p/my shop.png\",\"wide\":80,\"high\":80,\"bytes\":9000}" })
+    let _ = app.on_msg(.Refused { call: looks[1].clone(), why: "is not there any more" })
+    let text = picture(mut app, 80, false)
+    assert text.contains("chart.png   is not there any more") && text.contains("\u{10EEEE}")
+    assert app.picture_codes() == "\u{1b}_Ga=T,U=1,q=2,t=f,f=100,i=1,c=8,r=4;L3AvbXkgc2hvcC5wbmc=\u{1b}\\"
+    // Once is enough, until its size changes.
+    assert app.picture_codes().is_empty()
+    app.look.cell_high = 40
+    app.fit(80, 40, 10_000)
+    assert app.picture_codes().contains("a=d,d=I,q=2,i=1\u{1b}\\") && app.gallery.sent.len() == 1
+    app.new_chat()
+    app.fit(80, 40, 10_000)
+    assert app.picture_codes() == "\u{1b}_Ga=d,d=I,q=2,i=1\u{1b}\\" && app.gallery.sent.is_empty()
+}
+
+fn hear(mut a: App, raw: str) { let _ = a.on_event(.Unknown { span: std.bytes.Span { off: 0, len: raw.len().to_u32() } }, std.bytes.of_str(raw).view_of()) }
+
+test "the terminal's own answer decides, and nothing an agent writes" {
+    let app = writing_to("a")
+    hear(mut app, "\u{1b}_Gi=5;OK\u{1b}\\")
+    assert !app.look.pictures
+    hear(mut app, "\u{1b}_Gi=$ASKED;OK\u{1b}\\")
+    assert app.look.pictures
+    hear(mut app, "\u{1b}_Gi=$ASKED;EINVAL:no\u{1b}\\")
+    assert !app.look.pictures
+}
+
+fn refused(home: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        let _ = look_at(home, path)?
+        ""
+    } catch { vitals.tools.DaemonError { message, .. } => message.clone() }
+}
+
+test "the size of other kinds is in the last two lines, whatever the name says" {
+    assert told_size("/p/a.jpg\n  pixelWidth: 640\n  pixelHeight: 480\n") == .Some((640u64, 480u64))
+    assert told_size("/p/a\n  pixelWidth: 5\n  pixelHeight: 5\n  pixelWidth: 30000\n  pixelHeight: 20000\n") == .Some((30_000u64, 20_000u64))
+    assert told_size("/p/a.jpg\n  pixelWidth: <nil>\n  pixelHeight: <nil>\n") is .None && told_size("") is .None
+}
+
+test "new settings keep what the terminal told about pictures" {
+    let app = with_picture()
+    let _ = app.on_msg(.Answer { call: .Settings, text: std.json.encode(vitals.config.Settings { work: "open" }) })
+    assert app.look.pictures && app.look.cell_wide == 10 && app.look.cell_high == 20 && app.look.work_open
+}
+
+test "a file is looked at with care, and made into a PNG where it is none" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home: str = "${tmp.path()}"
+        let dot = dot_file(home) ?? return assert false
+        assert std.json.decode<Shot>(look_at(home, dot)?)? == Shot { png: dot.clone(), wide: 1, high: 1, bytes: (std.sys.Fs.stat(dot)?).len }
+        std.sys.Fs.write("$home/fake.png", std.bytes.of_str("no picture at all"))?
+        for path in ["$home/none.png", home.clone(), "$home/fake.png"] { assert (try look_at(home, path)) is .Err(_) }
+        assert png_size(b"\x89PNG\r\n\x1a\n") is .None
+        // Only the first bytes of a picture of 30,000 by 30,000, so whoever opens it further finds nothing.
+        std.sys.Fs.write("$home/giant.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x75\x30\x00\x00\x75\x30\x01\x00\x00\x00\x00")?
+        assert refused(home, "$home/giant.png") == "has more than 50 million pixels"
+        if std.sys.Fs.exists(SIPS)? {
+            std.sys.Fs.write("$home/giant.bmp", b"\x42\x4d\x46\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00\x28\x00\x00\x00\x30\x75\x00\x00\x30\x75\x00\x00\x01\x00\x18\x00\x00\x00\x00\x00\x10\x00\x00\x00\x13\x0b\x00\x00\x13\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")?
+            assert refused(home, "$home/giant.bmp") == "has more than 50 million pixels" && refused(home, "$home/fake.png") == "is no picture"
+            let cmd = std.sys.command(SIPS)
+            cmd.args = ["-s", "format", "jpeg", dot.clone(), "--out", "$home/one.jpg"]
+            let _ = std.sys.Process.run(cmd)?
+            let first = std.json.decode<Shot>(look_at(home, "$home/one.jpg")?)?
+            assert first.wide == 1 && first.png.starts_with("$home/pictures/shown/") && std.json.decode<Shot>(look_at(home, "$home/one.jpg")?)? == first
+        }
+    }
+}

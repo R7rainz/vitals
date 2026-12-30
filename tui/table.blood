@@ -1,0 +1,219 @@
+/// Tables of Markdown. A cell that is too long goes on inside its column, and where the window is too narrow for columns each row
+/// becomes a few lines of `name: value`. No lines are drawn: space and a ground on every second row keep the eye on the row.
+namespace vitals.tui
+
+/// The blanks between two columns, and where they are short of room.
+const CELL_GAP: u64 = 4
+const SMALL_GAP: u64 = 2
+/// A column that has to be broken is never narrower than this.
+const NARROW: u64 = 14
+
+@derive(Copy, std.Eq, std.Show)
+enum Side { Left, Middle, Right }
+
+/// The first row names the columns. Every row has as many cells as there are columns, and a cell a line for each `<br>`.
+struct Table { rows: Vec<Vec<Vec<Vec<Piece>>>>, sides: Vec<Side> }
+
+/// Whether a table begins with `line`. While it is still being written its second line may be missing or half there.
+fn starts_table(line: str, next: str, is_last: bool) -> bool {
+    if line.starts_with("|") { return if is_last { line.len() == 1 || line.starts_with("| ") || line.ends_with("|") } else { next.starts_with("|") } }
+    line.contains("|") && next.contains("|") && is_rule(next)
+}
+
+/// Whether a line below still belongs to it. `edged` tables have a mark at the start of each row.
+fn in_table(line: str, edged: bool) -> bool { let l = line.trim(); if edged { l.starts_with("|") } else { l.contains("|") } }
+
+/// The row under the names, such as `|:---|---:|`.
+priv fn is_rule(row: str) -> bool {
+    let any = false
+    for c in row.chars() {
+        if c == '-' { any = true } else if c != '|' && c != ':' && c != ' ' { return false }
+    }
+    any
+}
+
+/// The cells of a row. `\\|` and a mark inside of code are part of the text.
+fn cells(row: str) -> Vec<str> {
+    let line = row.trim()
+    let (out, cell): (Vec<str>, str) = ([], "")
+    let at: u64 = if line.starts_with("|") { 1 } else { 0 }
+    let start = at
+    while at < line.len() {
+        let c = line.byte(at)
+        if c == '\\' && at + 1 < line.len() && line.byte(at + 1) == '|' {
+            cell.push(line[start..at])
+            start = at + 1
+            at += 2
+            continue
+        }
+        if c == '`' {
+            // To the end of the code, when it has one in this row.
+            let end = line.find_from("`", at + 1) ?? at
+            let code = line[start..end + 1].clone()
+            cell.push(code.replace("\\|", "|"))
+            at = end + 1
+            start = at
+            continue
+        }
+        if c == '|' {
+            cell.push(line[start..at])
+            out.push(cell.trim().clone())
+            cell = ""
+            start = at + 1
+        }
+        at += 1
+    }
+    cell.push(line[start..])
+    if !cell.trim().is_empty() || out.is_empty() { out.push(cell.trim().clone()) }
+    out
+}
+
+fn Table.read(lines: [str]) -> Table {
+    let all: Vec<Vec<str>> = []
+    let told: Vec<Option<Side>> = []
+    // Only the second row says how columns stand. Further down it is a line somebody drew.
+    for i in 0..lines.len() {
+        // One that is still being written may be only `|:` so far.
+        if i == 0 || !is_rule(lines[i]) && !(i == 1 && lines[i].replace("|", "").replace(":", "").trim().is_empty()) && lines[i].trim() != "|" { all.push(cells(lines[i])) }
+        if i == 1 && is_rule(lines[i]) { told = [side_of(c) for c in cells(lines[i])] }
+    }
+    let columns: u64 = 0
+    for r in all { columns = std.num.max<u64>(columns, r.len()) }
+    let sides: Vec<Side> = [if c < told.len() { told[c] ?? .Left } else { .Left } for c in 0..columns]
+    for c in 0..columns {
+        // Numbers stand at the right, unless it is said how the column stands.
+        if c < told.len() && told[c] is .Some(_) { continue }
+        let (any, only) = (false, true)
+        for r in 1..all.len() {
+            let text = if all[r].get_view(c) is .Some(t) { unmarked(t) } else { "" }
+            if !text.is_empty() { any = true }
+            if !is_number(text) { only = false }
+        }
+        if any && only { sides[c] = .Right }
+    }
+    let rows: Vec<Vec<Vec<Vec<Piece>>>> = []
+    for r in 0..all.len() {
+        let row: Vec<Vec<Vec<Piece>>> = []
+        for c in 0..columns {
+            let text = all[r].get_cloned(c) ?? ""
+            let parts = [part.trim().clone() for part in std.text.split(text.replace("<br/>", "<br>").replace("<br />", "<br>"), "<br>")]
+            row.push([if r == 0 { [Piece { text: unmarked(p), ink: .Soft }] } else { inline(p) } for p in parts])
+        }
+        rows.push(row)
+    }
+    Table { rows, sides }
+}
+
+/// What a cell of the second row says, if anything.
+priv fn side_of(rule: str) -> Option<Side> {
+    let (left, right) = (rule.starts_with(":"), rule.len() > 1 && rule.ends_with(":"))
+    if left && right { .Some(.Middle) } else if right { .Some(.Right) } else if left { .Some(.Left) } else { .None }
+}
+
+/// `49`, `-1.5`, `1,200`, `12%`, `$4.20`, `3 ms`, and an empty cell among them.
+priv fn is_number(text: str) -> bool {
+    let digits: u64 = 0
+    let letters: u64 = 0
+    for c in text.chars() {
+        if c >= '0' && c <= '9' { digits += 1 } else if !"+-.,%$€₹ −".contains(std.text.from_scalar(c)) { letters += 1 }
+    }
+    text.is_empty() || digits > 0 && letters <= 2 && !std.text.is_ascii_alpha(text.byte(0))
+}
+
+/// The widths of columns that would like to have `wants`, in `room` cells with `gap` between them. Those that need little get all of
+/// it, and the others share the rest. `.None` when that is too little to read.
+fn shared(wants: Vec<u64>, room: u64, gap: u64) -> Option<Vec<u64>> {
+    let gaps = gap * std.u64.saturating_sub(wants.len(), 1)
+    if gaps >= room { return .None }
+    let left = room - gaps
+    let out: Vec<u64> = [0 for _ in wants]
+    let open = wants.len()
+    loop () {
+        if open == 0 { break () }
+        let share = left / open
+        let before = open
+        for i in 0..wants.len() {
+            if out[i] > 0 || wants[i] > share { continue }
+            out[i] = std.num.max<u64>(wants[i], 1)
+            left = std.u64.saturating_sub(left, out[i])
+            open -= 1
+        }
+        if open < before { continue() }
+        if share < NARROW { return .None }
+        for i in 0..wants.len() {
+            if out[i] > 0 { continue }
+            out[i] = left / open
+            left -= out[i]
+            open -= 1
+        }
+        break ()
+    }
+    .Some(out)
+}
+
+fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
+    let wants: Vec<u64> = []
+    for c in 0..t.sides.len() {
+        let most: u64 = 1
+        for r in t.rows { for l in r[c] { most = std.num.max<u64>(most, join_text(l).str_width()) } }
+        wants.push(most)
+    }
+    let room = std.u64.saturating_sub(width, indent)
+    let sum: u64 = 0
+    for w in wants { sum += w }
+    let gap = if sum + CELL_GAP * std.u64.saturating_sub(wants.len(), 1) <= room { CELL_GAP } else { SMALL_GAP }
+    let .Some(widths) = shared(wants, room, gap) else { return t.draw_listed(width, indent, mut out) }
+    let broken = false
+    for c in 0..wants.len() { if widths[c] < wants[c] { broken = true } }
+    let striped = t.rows.len() > if broken { 2 } else { 3 }
+    for r in 0..t.rows.len() {
+        let cells: Vec<Vec<Line>> = []
+        let tall: u64 = 1
+        for c in 0..widths.len() {
+            let lines: Vec<Line> = []
+            for l in t.rows[r][c] { if widths[c] < wants[c] { wrap(l, widths[c], 0, 0, mut lines) } else { lines.push(Line { pieces: [p.clone() for p in l] }) } }
+            tall = std.num.max<u64>(tall, lines.len())
+            cells.push(lines)
+        }
+        let lit = striped && r > 0 && r % 2 == 0
+        for n in 0..tall {
+            let pieces: Vec<Piece> = []
+            // Blanks wait until something follows them, so a row without a ground ends with its text.
+            let blank: u64 = 0
+            for c in 0..widths.len() {
+                let here: Vec<Piece> = if n < cells[c].len() { [p.clone() for p in cells[c][n].pieces if !p.text.is_empty()] } else { [] }
+                let spare = std.u64.saturating_sub(widths[c], join_text(here).str_width())
+                let before = match t.sides[c] { .Left => 0u64, .Middle => spare / 2, .Right => spare }
+                blank += before
+                if !here.is_empty() {
+                    if blank > 0 { pieces.push(Piece { text: std.text.repeat(" ", blank) }) }
+                    blank = 0
+                    pieces.append_move(here)
+                }
+                blank += spare - before + if c + 1 < widths.len() { gap } else { 0 }
+            }
+            if lit && blank > 0 { pieces.push(Piece { text: std.text.repeat(" ", blank) }) }
+            out.push(Line { indent, pieces, ground: if lit { .Code } else { .None } })
+        }
+    }
+}
+
+/// Each row as lines of `name: value`, a blank line between two rows. An empty cell says nothing.
+priv fn Table.draw_listed(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
+    if t.rows.len() == 1 { return wrap([Piece { text: std.text.join([std.text.join([join_text(l) for l in c], " ") for c in t.rows[0]], ", "), ink: .Soft }], width, indent, indent + 2, mut out) }
+    for r in 1..t.rows.len() {
+        if r > 1 { out.push(Line {}) }
+        for c in 0..t.sides.len() {
+            let name = std.text.join([join_text(l) for l in t.rows[0][c]], " ")
+            let pieces: Vec<Piece> = if name.is_empty() { [] } else { [Piece { text: "$name: ", ink: .Soft }] }
+            let empty = true
+            for l in t.rows[r][c] {
+                if join_text(l).is_empty() { continue }
+                if !empty { pieces.push(Piece { text: " " }) }
+                empty = false
+                for p in l { pieces.push(p.clone()) }
+            }
+            if !empty { wrap(pieces, width, indent, indent + 2, mut out) }
+        }
+    }
+}
