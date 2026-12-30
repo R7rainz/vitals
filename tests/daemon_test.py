@@ -834,6 +834,20 @@ wait
         self.assertEqual(len(seen), 1)
         self.assertNotIn(self.key, "".join(seen))
 
+    def test_an_open_app_is_told_to_go_to_an_agent(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/show"), (200, {"apps": 0}))
+        stream = urllib.request.urlopen(urllib.request.Request(
+            URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+        shown = subprocess.run([f"{ROOT}/vitals", "show", id, "--port", str(PORT)], env={**os.environ, "VITALS_HOME": self.home}, timeout=20)
+        self.assertEqual(shown.returncode, 0)
+        line = ""
+        while line.strip() != "event: show":
+            line = stream.readline().decode()
+        self.assertEqual(stream.readline().decode().strip(), f"data: {id}")
+        self.assertFalse(os.path.exists(f"{self.home}/open.command"))
+        self.assertEqual(self.call("POST", "/api/agents/nobody/show")[0], 404)
+
     @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
     def test_the_mac_stays_awake_only_while_an_agent_works(self):
         def held():

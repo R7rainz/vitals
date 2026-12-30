@@ -81,7 +81,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: config` the settings after a change made through the API |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?}` | Agent |
@@ -94,6 +94,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
+| `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
 | `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |
@@ -102,7 +103,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | `{slots,model,effort,awake,notify:{need,failed,done},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `GET /api/config` | | `{slots,model,effort,awake,notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua` | the settings. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
@@ -119,7 +120,7 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.notify.{need,failed,done}`.
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.theme.<name>` for `accent background text strong soft line live bad need hit`: `#rgb`, `#rrggbb` or
   `rgb(r, g, b)`. Empty is the app's own colour.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the

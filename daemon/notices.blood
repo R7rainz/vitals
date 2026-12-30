@@ -14,7 +14,7 @@ pub layer Notices.Live: Notices {
     defer release_notice_line(move line)
 
     fn push(n: vitals.insight.Notice) {
-        let _ = line.try_send(vitals.insight.Notice { title: n.title.clone(), text: n.text.clone() })
+        let _ = line.try_send(vitals.insight.Notice { title: n.title.clone(), text: n.text.clone(), agent: n.agent.clone() })
     }
     fn next() -> Option<vitals.insight.Notice> { (try line.recv()).ok() }
     fn end() { std.sync.Channel.close(line) }
@@ -28,9 +28,14 @@ priv fn release_notice_line(move line: std.sync.Channel<vitals.insight.Notice>) 
 fn notice_of(e: vitals.core.Event) needs { Notices, vitals.core.Hub, std.sys.Fs } {
     if e.kind != "need" && e.kind != "error" && e.kind != "done" { return }
     let .Some(agent) = vitals.core.Hub.find(e.agent) else { return }
-    if vitals.insight.notice_for(e, agent, vitals.config.load(vitals.core.Hub.home())) is .Some(n) { Notices.push(n) }
+    // One helper that asks is enough to bring the person here. The others of the same lead show in the app.
+    if e.kind == "need" && !agent.parent.is_empty() {
+        for other in vitals.core.Hub.all() { if other.id != agent.id && other.parent == agent.parent && other.state == "needs_you" { return } }
+    }
+    let lead = vitals.core.Hub.find(agent.parent)
+    if vitals.insight.notice_for(e, agent, lead, vitals.config.load(vitals.core.Hub.home())) is .Some(n) { Notices.push(n) }
 }
 
-pub fn notice_loop() needs { Notices, std.sys.Process } {
-    while Notices.next() is .Some(n) { let _ = vitals.insight.notify(n.title, n.text) }
+pub fn notice_loop(home: str, port: u64) needs { Notices, std.sys.Process, std.sys.Fs } {
+    while Notices.next() is .Some(n) { let _ = vitals.insight.notify(home, port, n) }
 }

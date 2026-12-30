@@ -23,7 +23,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Web reading, browser | works. Small models may still skip a row when they filter by eye | unit tests, `tests/real_claude.py skill`: right in 3 of 4 runs with rows, the 4th skipped one of 8 |
 | Prompt check, suggestions, Lua settings | works | unit tests, `tests/daemon_test.py` |
 | Keeping the Mac awake while an agent works | works with the lid open. A closed lid still puts it to sleep | `tests/daemon_test.py` |
-| Mac notifications | sent. Nobody has yet confirmed seeing the banner | unit tests |
+| Mac notifications | from the agent a person started, and for a helper's question in its lead's name. macOS asks once whether to allow them. A click runs `vitals show`, but nobody has tried it with a real banner yet, and the app does not follow it yet | unit tests, `tests/daemon_test.py` |
 
 ## Next, in this order
 
