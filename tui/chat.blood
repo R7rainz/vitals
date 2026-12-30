@@ -140,7 +140,7 @@ fn App.send(mut a: App) {
     }
     // The first message makes the agent. A second one before that would make another.
     if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
-    if a.asks_yes() && std.text.ascii_lower_str(text) is "yes" | "yes." | "y" | "ok" && !a.has_read_question() { return }
+    if a.asks_yes() && is_yes(text) && !a.has_read_question() { return }
     a.send_wish()
     let question = if a.is_overview() { a.question_of(a.cursor, text) } else { a.question_here() }
     a.outbox.push(Outgoing { id: a.cursor.clone(), text, question })
@@ -149,6 +149,9 @@ fn App.send(mut a: App) {
     a.send_waiting()
     if a.reader.is_open() { a.to_newest() }
 }
+
+/// What the daemon takes for a yes, see `answered` in `daemon/consent.blood`.
+fn is_yes(text: str) -> bool { std.text.ascii_lower_str(text).trim() is "yes" | "yes." | "y" | "ok" }
 
 /// The number of the open question in this chat, 0 when there is none.
 priv fn App.question_here(a: App) -> u64 { if a.reader.story.id == a.cursor && a.find(a.cursor) is .Some(k) && a.agents[k].state == "needs_you" && a.reader.story.question() is .Some(i) { a.reader.story.items[i].seq } else { 0 } }

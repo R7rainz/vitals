@@ -314,6 +314,18 @@ class Tui(unittest.TestCase):
         app.keys("R", "y")
         self.see(app, "Review of")
 
+    def test_a_question_without_a_yes_says_that_nothing_was_changed(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Baker", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Baker")
+        self.see(app, "Test answer")
+        self.call("POST", "/api/config", {"by": id, "name": "notify.helpers", "value": "true"})
+        self.see(app, "Change this setting?")
+        app.keys("step", ENTER)
+        self.see(app, "Nothing was changed")
+
     def test_undo_takes_back_changed_files(self):
         repo = self.project()
         app = self.open()
