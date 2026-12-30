@@ -25,7 +25,7 @@ test "agents without an account wait, go on when the first is free, and the pers
                 for id in ["a1", "a2", "a3"] {
                     vitals.core.Hub.add(chat(id))?
                     send(id, "Paint $id", "you")?
-                    let _ = Queue.take()
+                    let _ = Queue.take(8)
                     pause(id)
                     assert state_of(id) == ("queued", true, free)
                     // Written while its thread still ends, and after that.
@@ -49,7 +49,7 @@ test "agents without an account wait, go on when the first is free, and the pers
                 provide { At(free + 90 * minute) } { look_at_paused("", mut s) }
                 for id in ["a1", "a2"] {
                     assert state_of(id) == ("queued", false, 0)
-                    assert Queue.take() is .Some(j) && j.agent == id && j.prompt.contains("Paint $id") && j.prompt.contains("Use blue") && j.prompt.contains("And white") && j.prompt.contains("no account was free")
+                    assert Queue.take(8) is .Some(j) && j.agent == id && j.prompt.contains("Paint $id") && j.prompt.contains("Use blue") && j.prompt.contains("And white") && j.prompt.contains("no account was free")
                     let events = vitals.core.read_events(home, id, 0, 0, 100)?
                     assert events[events.len() - 1].text == "Goes on with main" && sort_mail(events).waiting.is_empty()
                     // Refused at once, although its account looks fine. It does not ask again in the same moment.
@@ -78,7 +78,7 @@ test "when only a login helps the person is asked, and a fixed login is enough" 
             provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
                 vitals.core.Hub.add(chat("a1"))?
                 send("a1", "Paint", "you")?
-                let _ = Queue.take()
+                let _ = Queue.take(8)
                 pause("a1")
                 Queue.finish_paused("a1")
                 assert state_of("a1") == ("needs_you", true, 0)
@@ -90,7 +90,7 @@ test "when only a login helps the person is asked, and a fixed login is enough" 
                 assert state_of("a1") == ("needs_you", true, 0) && !Queue.is_busy("a1")
                 vitals.accounts.try_logins_again(home)?
                 look_at_paused("", mut s)
-                assert Queue.take() is .Some(j) && j.prompt.contains("Paint") && j.prompt.contains("I did it")
+                assert Queue.take(8) is .Some(j) && j.prompt.contains("Paint") && j.prompt.contains("I did it")
                 assert state_of("a1") == ("queued", false, 0)
             }
         }
@@ -124,7 +124,7 @@ test "whoever is stopped neither waits again nor goes on, also when that was dec
             provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
                 vitals.core.Hub.add(chat("a1"))?
                 send("a1", "Paint", "you")?
-                let _ = Queue.take()
+                let _ = Queue.take(8)
                 pause("a1")
                 Queue.finish_paused("a1")
                 // What the planner has in hand when the person presses Stop.
@@ -140,7 +140,7 @@ test "whoever is stopped neither waits again nor goes on, also when that was dec
                 assert events[events.len() - 1].kind == "stopped"
                 // The other way round: it had just gone on. Then its new turn ends before it begins.
                 send("a1", "Paint again", "you")?
-                let _ = Queue.take()
+                let _ = Queue.take(8)
                 pause("a1")
                 Queue.finish_paused("a1")
                 let again = vitals.core.Hub.find("a1") ?? chat("")
@@ -163,7 +163,7 @@ test "what the person wrote to an agent that waits is not lost when they stop it
                 for (id, words) in [("a1", "Use blue"), ("a2", "")] {
                     vitals.core.Hub.add(chat(id))?
                     send(id, "Paint", "you")?
-                    let _ = Queue.take()
+                    let _ = Queue.take(8)
                     pause(id)
                     Queue.finish_paused(id)
                     if !words.is_empty() { send(id, words, "you")? }
@@ -173,7 +173,7 @@ test "what the person wrote to an agent that waits is not lost when they stop it
                     assert a.state == "stopped" && a.doing.contains("next message") == !words.is_empty() && !Queue.is_busy(id)
                     send(id, "How far are you?", "you")?
                     let events = vitals.core.read_events(home, id, 0, 0, 100)?
-                    assert Queue.take() is .Some(j) && with_unread(j.prompt, events).contains("Use blue") == !words.is_empty()
+                    assert Queue.take(8) is .Some(j) && with_unread(j.prompt, events).contains("Use blue") == !words.is_empty()
                 }
             }
         }
@@ -191,7 +191,7 @@ test "Stop holds for forty waiting agents while the planner lets them go on" {
                 for n in 0..40 {
                     vitals.core.Hub.add(chat("a$n"))?
                     send("a$n", "Paint", "you")?
-                    let _ = Queue.take()
+                    let _ = Queue.take(8)
                     pause("a$n")
                     Queue.finish_paused("a$n")
                 }
@@ -226,7 +226,7 @@ test "Stop holds when it is pressed just as the last turn begins to wait" {
             provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
                 vitals.core.Hub.add(chat("a1"))?
                 send("a1", "Paint", "you")?
-                let _ = Queue.take()
+                let _ = Queue.take(8)
                 // As the person saw it: still working.
                 tell("a1", "status", "Thinking")
                 let seen = vitals.core.Hub.find("a1") ?? chat("")

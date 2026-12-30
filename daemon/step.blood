@@ -1,6 +1,8 @@
 /// The question before a step of a chat in ask mode, and its answer. Unlike every other question it belongs to a turn that still
 /// runs and goes on with the answer. A turn that ends takes its question along: nobody could do the step any more.
-/// shortcut: a turn that waits keeps its worker and holds the Mac awake. Let go of both when open questions keep other chats waiting.
+/// While it waits it takes no slot and no place in `room.blood`, so others go on.
+/// shortcut: it still holds a thread and keeps the Mac awake. With more open questions than slots, each further one takes a slot after
+/// all. Park such a turn without a thread when that happens to somebody.
 namespace vitals.daemon
 
 @derive(std.Json)
@@ -12,12 +14,17 @@ pub struct StepAnswer { waits: bool, yes: bool = false, said: str = "" }
 /// Longest text of a file in the question. The step above it has the rest.
 const MAX_FILE_TEXT: u64 = 1500
 
-pub fn ask_step(chat: vitals.core.Agent, step: NextStep) -> Asked needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+pub fn ask_step(chat: vitals.core.Agent, step: NextStep) -> Asked needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     if chat.asks_step { fail No { status: 409, message: "Another step waits for the person" } }
     if chat.state == "needs_you" { fail No { status: 403, message: "You have asked the person something. End your turn now, their answer comes as your next prompt" } }
     if !chat.is_busy() { fail No { status: 403, message: "This turn is over, so the step did not run" } }
     must_save(vitals.core.Event { kind: "need", agent: chat.id.clone(), why: vitals.core.STEP, text: step_question(step)?, detail: std.json.encode(step) })?
-    Asked { question: if vitals.core.Hub.find(chat.id) is .Some(a) { a.question } else { 0 } }
+    Queue.asks_person(chat.id)
+    Room.turn_ended(chat.id)
+    let now = vitals.core.Hub.find(chat.id) ?? return Asked { question: 0 }
+    // The answer, or the end of the turn, may have come in between, and then nobody else takes this back.
+    if !now.asks_step { Queue.goes_on(chat.id) }
+    Asked { question: now.question }
 }
 
 /// What the person said to question number `question`. One that is no longer open and has no answer counts as a no.

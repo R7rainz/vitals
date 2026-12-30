@@ -55,8 +55,8 @@ pub fn publish_agent(id: str) needs { vitals.core.Hub, Notices, http.SseHub } {
 }
 
 /// `user` is the person's own folder. One thread's life: take a job, run it and any prompt that waited behind it, repeat.
-pub fn work_loop(port: u64, user: str) needs { Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    while Queue.take() is .Some(first) {
+pub fn work_loop(port: u64, user: str, slots: u64) needs { Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    while Queue.take(slots) is .Some(first) {
         let id = first.agent.clone()
         // The turn it was to wait for may have ended with a question in the same moment.
         let holds = if vitals.core.Hub.find(id) is .Some(a) { first.late && (must_wait(a, first.from) || a.paused) } else { false }
@@ -121,6 +121,7 @@ pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.s
 
 priv fn run_job(job: Job, gave_up: bool, port: u64, user: str) needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     defer Room.turn_ended(job.agent)
+    defer Queue.goes_on(job.agent)
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
     // Read in this order: closing presses Stop for everyone, after it has closed the queue. So this tells who pressed it.

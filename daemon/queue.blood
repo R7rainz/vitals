@@ -18,8 +18,12 @@ pub struct Job {
 pub shareable service Queue {
     /// Hands `job` to a free thread, or keeps it for later when its agent is busy. `true` if handed over.
     fn submit(job: Job) -> bool;
-    /// Waits for the next job, what the person waits for before the rest. `.None` once the daemon is closing.
-    fn take() -> Option<Job>;
+    /// Waits for the next job, what the person waits for before the rest, and until fewer than `most` turns are at work.
+    /// `.None` once the daemon is closing.
+    fn take(most: u64) -> Option<Job>;
+    /// The turn of `agent` waits for the person's word on its next step. Until `goes_on` it is not at work.
+    fn asks_person(agent: str);
+    fn goes_on(agent: str);
     /// Whether the person waits for `job`: they sent it, or something of theirs waits behind it.
     fn is_yours(job: Job) -> bool;
     /// Puts `job`, which waits for the computer, back to the head of the line when the person waits for another one there. `true`
@@ -53,7 +57,9 @@ pub shareable service Queue {
 /// `ready` holds what no thread has taken yet, one for each word in the channel `line`.
 priv struct QueueState {
     ready: Vec<Job>
+    /// Those in `ready` too.
     busy: Set<str>
+    asking: Set<str>
     waiting: Vec<Job>
     held: Vec<str>
     closed: bool
@@ -61,6 +67,20 @@ priv struct QueueState {
 
 priv fn QueueState.is_yours(s: QueueState, job: Job) -> bool {
     job.from == "you" || s.waiting.any({ w => w.agent == job.agent && w.from == "you" })
+}
+
+/// How many turns are at work. Commands of automations have threads of their own.
+priv fn QueueState.at_work(s: QueueState) -> u64 {
+    let n: u64 = 0
+    for a in s.busy.items() { if !a.starts_with(AUTOMATION) && !s.asking.contains(a) { n += 1 } }
+    std.u64.saturating_sub(n, s.ready.len())
+}
+
+/// `agent` has nothing to do any more. Its thread can take what found no room so far, so that needs a new word.
+priv fn QueueState.rests(mut s: QueueState, agent: str, line: std.sync.Channel<bool>) {
+    let _ = s.busy.remove(agent)
+    let _ = s.asking.remove(agent)
+    if !s.ready.is_empty() { let _ = line.try_send(true) }
 }
 
 pub layer Queue.Live: Queue {
@@ -84,13 +104,26 @@ pub layer Queue.Live: Queue {
         now
     }
 
-    fn take() -> Option<Job> {
-        if (try line.recv()) is .Err(_) { return .None }
+    fn take(most: u64) -> Option<Job> {
+        loop {
+            if (try line.recv()) is .Err(_) { return .None }
+            let next = std.sync.Shared.with_mutex(state, { mut s =>
+                // Who makes room later says so with a word of its own.
+                if !s.closed && s.at_work() >= most { return Option<Job>.None }
+                let i = s.ready.find_index({ j => s.is_yours(j) }) ?? 0
+                (try s.ready.remove(i)).ok()
+            })
+            if next is .Some(_) { return next }
+        }
+    }
+    fn asks_person(agent: str) {
         std.sync.Shared.with_mutex(state, { mut s =>
-            let i = s.ready.find_index({ j => s.is_yours(j) }) ?? 0
-            (try s.ready.remove(i)).ok()
+            if !s.busy.contains(agent) { return }
+            let _ = s.asking.insert(agent.clone())
+            if !s.ready.is_empty() { let _ = line.try_send(true) }
         })
     }
+    fn goes_on(agent: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.asking.remove(agent) }) }
     fn is_yours(job: Job) -> bool { std.sync.Shared.with_mutex(state, { s => s.is_yours(job) }) }
     fn give_way(job: Job) -> bool {
         std.sync.Shared.with_mutex(state, { mut s =>
@@ -109,7 +142,7 @@ pub layer Queue.Live: Queue {
             for i in 0..s.waiting.len() {
                 if s.waiting[i].agent == agent { return (try s.waiting.remove(i)).ok() }
             }
-            let _ = s.busy.remove(agent)
+            s.rests(agent, line)
             Option<Job>.None
         })
     }
@@ -124,7 +157,7 @@ pub layer Queue.Live: Queue {
                 }
             }
             s.waiting = s.waiting.filter { j => j.agent != agent || j.from == "you" }
-            if next is .None { let _ = s.busy.remove(agent) }
+            if next is .None { s.rests(agent, line) }
             next
         })
     }
@@ -132,7 +165,7 @@ pub layer Queue.Live: Queue {
     fn finish_paused(agent: str) {
         std.sync.Shared.with_mutex(state, { mut s =>
             s.waiting = s.waiting.filter { j => j.agent != agent }
-            let _ = s.busy.remove(agent)
+            s.rests(agent, line)
         })
     }
 
@@ -160,7 +193,11 @@ pub layer Queue.Live: Queue {
     fn is_held(folder: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.held.contains(folder) }) }
 
     fn close() {
-        std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.closed = true
+            // What found no room is taken too, so that it is on record why it did not start.
+            for _ in 0..s.ready.len() { let _ = line.try_send(true) }
+        })
         std.sync.Channel.close(line)
         std.sync.Channel.close(commands)
     }
@@ -175,5 +212,5 @@ priv fn release_line(move line: std.sync.Channel<Job>) { std.sync.Channel.releas
 priv fn release_words(move line: std.sync.Channel<bool>) { std.sync.Channel.release(move line) }
 
 priv fn new_state() -> std.sync.Shared<std.sync.Mutex<QueueState>> {
-    std.sync.Shared.new_mutex(QueueState { ready: [], busy: [], waiting: [], held: [], closed: false })
+    std.sync.Shared.new_mutex(QueueState { ready: [], busy: [], asking: [], waiting: [], held: [], closed: false })
 }

@@ -3,19 +3,19 @@ namespace vitals.daemon
 test "what the person waits for is taken first, and a turn that waits for the computer makes room for it" {
     provide { Queue.Live } {
         for a in ["a", "b", "c"] { assert Queue.submit(Job { agent: a.clone(), prompt: a.clone(), from: "lead" }) }
-        let .Some(held) = Queue.take() else { assert false; return }
+        let .Some(held) = Queue.take(8) else { assert false; return }
         assert held.agent == "a" && !Queue.is_yours(held) && !Queue.give_way(held)
         // The person writes to one that is in the line already, so its turn counts as theirs.
         assert !Queue.submit(Job { agent: "c", prompt: "mine", from: "you" })
         assert Queue.give_way(Job { late: true, ..held.clone() }) && Queue.is_busy("a")
-        assert Queue.take() is .Some(j) && j.agent == "c" && Queue.is_yours(j) && !Queue.give_way(j)
-        assert Queue.take() is .Some(j) && j.agent == "a" && !j.late
-        assert Queue.take() is .Some(j) && j.agent == "b"
+        assert Queue.take(8) is .Some(j) && j.agent == "c" && Queue.is_yours(j) && !Queue.give_way(j)
+        assert Queue.take(8) is .Some(j) && j.agent == "a" && !j.late
+        assert Queue.take(8) is .Some(j) && j.agent == "b"
         // While Vitals closes nothing goes back into the line.
         assert Queue.submit(Job { agent: "d", prompt: "", from: "you" })
         Queue.close()
-        assert !Queue.give_way(held) && Queue.take() is .Some(j) && j.agent == "d"
-        assert Queue.take() is .None
+        assert !Queue.give_way(held) && Queue.take(8) is .Some(j) && j.agent == "d"
+        assert Queue.take(8) is .None
     }
 }
 
@@ -24,9 +24,45 @@ test "a job for a busy agent waits, and the commands of automations have a line 
         assert Queue.submit(Job { agent: "h", prompt: "one", from: "you" })
         assert !Queue.submit(Job { agent: "h", prompt: "two", from: "you" })
         assert Queue.submit(Job { agent: "${AUTOMATION}m1", prompt: "", from: "" })
-        assert Queue.take() is .Some(j) && j.prompt == "one"
+        assert Queue.take(8) is .Some(j) && j.prompt == "one"
         assert Queue.take_command() is .Some(j) && j.agent == "${AUTOMATION}m1"
         assert Queue.finish("h") is .Some(j) && j.prompt == "two"
         assert Queue.finish("h") is .None && !Queue.is_busy("h")
+    }
+}
+
+test "a turn that waits for the person makes room for another one, and no more turns work than may" {
+    provide { Queue.Live, std.tasks.PoolTasks } {
+        for a in ["a", "b", "c"] { assert Queue.submit(Job { agent: a.clone(), prompt: "", from: "you" }) }
+        assert Queue.take(1) is .Some(j) && j.agent == "a"
+        scope {
+            let next = fork { Queue.take(1) }
+            let _ = try std.tasks.sleep(std.time.millis(60))
+            assert !next.is_finished()
+            Queue.asks_person("a")
+            assert next.join_ok() is .Some(j) && j.agent == "b"
+            // The answer came. Both work now, so the third one waits until both are done.
+            Queue.goes_on("a")
+            let last = fork { Queue.take(1) }
+            assert Queue.finish("a") is .None
+            let _ = try std.tasks.sleep(std.time.millis(60))
+            assert !last.is_finished()
+            // It ends while it asks. Nothing of that may be left for its next turn.
+            Queue.asks_person("b")
+            assert last.join_ok() is .Some(j) && j.agent == "c"
+            assert Queue.finish("b") is .None && Queue.finish("c") is .None
+        }
+        assert Queue.submit(Job { agent: "b", prompt: "", from: "you" }) && Queue.take(1) is .Some(_)
+        assert Queue.submit(Job { agent: "d", prompt: "", from: "you" })
+        // One that has no turn makes no room.
+        Queue.asks_person("e")
+        scope {
+            let next = fork { Queue.take(1) }
+            let _ = try std.tasks.sleep(std.time.millis(60))
+            assert !next.is_finished()
+            // While Vitals closes it is taken all the same, so that somebody says why it did not start.
+            Queue.close()
+            assert next.join_ok() is .Some(j) && j.agent == "d"
+        }
     }
 }
