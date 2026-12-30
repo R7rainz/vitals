@@ -138,7 +138,9 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         return .Redraw
     }
     if !a.asked.is_empty() && a.offer_key(code, mods) { return if a.leaving { .Quit } else { .Redraw } }
-    if a.form is .None && a.accounts is .None && (code == terminal.KEY_TAB && mods == 0 && a.switch_team() || !a.is_writing() && a.team_key(code, mods)) { return .Redraw }
+    // After Esc, Tab is the key for whoever needs the person, unless a team shows.
+    let to_team = code == terminal.KEY_TAB && mods == 0 && (a.is_writing() || a.has_team())
+    if a.form is .None && a.accounts is .None && (to_team && a.switch_team() || !a.is_writing() && a.team_key(code, mods)) { return .Redraw }
     if a.is_writing() {
         a.load_box()
         a.box_key(code, mods)
