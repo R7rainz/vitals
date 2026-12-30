@@ -2,15 +2,6 @@
 import collections, os, re, subprocess, unittest
 
 from budget_test import Measure, history, memory
-from tui_test import ROOT
-
-WAYS = {
-    "as it is": {},
-    "one arena": {"MALLOC_ARENA_MAX": "1"},
-    "two arenas": {"MALLOC_ARENA_MAX": "2"},
-    "fixed thresholds of 128 KB": {"MALLOC_TRIM_THRESHOLD_": "131072", "MALLOC_MMAP_THRESHOLD_": "131072"},
-    "one arena and fixed thresholds": {"MALLOC_ARENA_MAX": "1", "MALLOC_TRIM_THRESHOLD_": "131072", "MALLOC_MMAP_THRESHOLD_": "131072"},
-}
 
 
 def parts(pid):
@@ -28,24 +19,24 @@ def parts(pid):
 
 class Linux(Measure):
     def test_what_stays(self):
-        print(subprocess.run(f"nm -D {ROOT}/vitals | grep -iE 'alloc|free|mmap|munmap|madvise|trim'; ldd {ROOT}/vitals", shell=True, capture_output=True, text=True).stdout, flush=True)
-        code, table = "```python\n" + "total = sum(price(n) for n in cart)  # with the discount\n" * 9000 + "```\n\n", "| Item | Price |\n|---|---|\n" + "| A part of the shop | 49 |\n" * 18000
-        history(self.home, "long", 6e6, f"{code}{table}\nHere ends the long answer.")
-        history(self.home, "plain", 6e6)
-        for name, env in WAYS.items():
-            for chat, end in (("The long talk", "Here ends the long answer."), ("The plain talk", "It is right now.")):
-                app = self.open(width=120, height=40, env=env)
-                self.see(app, "What")
-                app.read(3)
-                before = memory(app.pid)
-                self.chat(app, chat)
-                self.see(app, end, 30)
-                app.read(6)
-                with open(f"/proc/{app.pid}/status") as f:
-                    most, threads = (re.search(rf"^{key}:\s+(\d+)", (f.seek(0), f.read())[1], re.M)[1] for key in ("VmHWM", "Threads"))
-                print(f"{name}, {chat}: {before:.1f} -> {memory(app.pid):.1f} MB, at most {int(most) / 1024:.1f}, {threads} threads. {parts(app.pid)}", flush=True)
-                self.apps.remove(app)
-                app.close()
+        """Answers of several sizes, before and after the C library is asked to give back what is free."""
+        sizes = (10, 30, 100, 300, 1000)
+        for kb in sizes:
+            code, table = "```python\n" + "total = sum(price(n) for n in cart)  # with the discount\n" * (9 * kb) + "```\n\n", "| Item | Price |\n|---|---|\n" + "| A part of the shop | 49 |\n" * (18 * kb)
+            history(self.home, f"kb{kb}", 1e5, f"{code}{table}\nHere ends the long answer.")
+        for kb in sizes:
+            app = self.open(width=120, height=40)
+            self.see(app, "What")
+            app.read(3)
+            before = memory(app.pid)
+            self.chat(app, f"The kb{kb} talk")
+            self.see(app, "Here ends the long answer.", 30)
+            app.read(6)
+            shown = memory(app.pid)
+            done = subprocess.run(["sudo", "gdb", "-p", str(app.pid), "-batch", "-ex", "call (int)malloc_trim(0)"], capture_output=True, text=True)
+            print(f"an answer of {kb} KB: {before:.1f} -> {shown:.1f} MB, after giving back {memory(app.pid):.1f} MB, at most asked: {done.stdout.strip().splitlines()[-1:]} {done.stderr[-200:]!r}. {parts(app.pid)}", flush=True)
+            self.apps.remove(app)
+            app.close()
 
 
 if __name__ == "__main__":
