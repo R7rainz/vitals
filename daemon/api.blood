@@ -158,7 +158,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchang
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str) -> http.Response
-    needs { Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Logins, Monitor, Room, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
         // No web page: a browser would send its key to other programs on this machine.
@@ -198,7 +198,12 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         }
         R_AUTOMATIONS | R_AUTOMATION_PUT | R_AUTOMATION_RUN | R_AUTOMATION_DELETE => automations(meta.route_id, req)
         R_CONFIG => http.Response.json(200, vitals.config.load(vitals.core.Hub.home()))
-        R_CONFIG_SET => change_config(req)
+        R_CONFIG_SET => {
+            let done = change_config(req)
+            // Off means now, also for those who wait. On comes with the next look.
+            if !vitals.config.load(vitals.core.Hub.home()).calm { Room.seen(.None, vitals.core.now_ms()) }
+            done
+        }
         R_CHECK_PROMPT => {
             let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
             http.Response.json(200, vitals.insight.check_prompt(ask.text))
