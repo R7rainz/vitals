@@ -1,0 +1,82 @@
+/// The score: what several agents did, one row each, on one time axis with now at the right edge. So it shows who works at the same
+/// time, who waits, where it got stuck and who asks. Pure. Every moment is that of an event: a step begins with its own and ends
+/// with its result. `Agent.beats` has no moments, so it is not used here.
+namespace vitals.tui
+
+/// Seconds for one cell. Only whole steps of these, so the bars stand still until a cell has passed.
+const CELLS: [u64; 14] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 10_800, 43_200]
+
+/// What is stronger covers what is weaker in the same cell.
+const WAITS_IN: u64 = 1
+const LINE_IN: u64 = 2
+const STEP_IN: u64 = 3
+const BAD_IN: u64 = 20
+const SIGN_IN: u64 = 40
+
+/// The part of time that a score shows: `cells` cells of `each` milliseconds up to `now`.
+@derive(Copy, std.Eq, std.Show)
+pub struct Axis { pub cells: u64, pub each: u64, pub now: u64 }
+
+/// The finest one that reaches back to `start`.
+pub fn axis_from(start: u64, now: u64, cells: u64) -> Axis {
+    for s in CELLS { if s * 1000 * std.u64.saturating_sub(cells, 1) >= since(start, now) { return Axis { cells, each: s * 1000, now } } }
+    Axis { cells, each: since(start, now) / std.num.max<u64>(std.u64.saturating_sub(cells, 1), 1) + 1, now }
+}
+
+priv struct Moment { bar: str = " ", ink: Ink = .Text, force: u64 = 0 }
+
+/// Paints from moment `from` up to moment `to`, as far as it is on the axis.
+priv fn paint(mut row: Vec<Moment>, x: Axis, from: u64, to: u64, bar: str, ink: Ink, force: u64) {
+    // Cells are counted from the beginning of time, so nothing moves within one.
+    let first = x.now / x.each + 1
+    // What ends where a cell begins has no part in that one.
+    let end = std.num.max<u64>(from, if to > x.now { x.now } else { std.u64.saturating_sub(to, 1) })
+    let (a, b) = (from / x.each + x.cells, std.num.min<u64>(end, x.now) / x.each + x.cells)
+    if from == 0 || b < first { return }
+    for c in std.num.max<u64>(a, first)..b + 1 {
+        let i = c - first
+        if i < row.len() && force >= row[i].force { row[i] = Moment { bar: bar.clone(), ink, force } }
+    }
+}
+
+/// The row of agent `x`, whose timeline is `s`: a bar for each step in the colour of its kind, as long as it ran and as high as it
+/// is long, on a faint line while a turn goes on. Dots are for a turn that has not begun yet, and pink is for waiting for the person.
+pub fn score_of(s: Story, x: vitals.core.Agent, axis: Axis) -> Vec<Piece> {
+    let row: Vec<Moment> = [Moment {} for _ in 0..axis.cells]
+    let asked: Option<u64> = .None
+    for i in s.items {
+        match i.kind {
+            .Asked => {
+                if asked is .Some(q) { paint(mut row, axis, q, i.ts, BARS[0], .Ask, LINE_IN) }
+                asked = .None
+            }
+            .Question => {
+                asked = .Some(i.ts)
+                paint(mut row, axis, i.ts, i.ts, "?", .Ask, SIGN_IN)
+            }
+            .Failed => paint(mut row, axis, i.ts, i.ts, "✕", .Bad, SIGN_IN)
+            .Pulse => {
+                let runs = i.state is .Running && x.is_busy()
+                let end = if runs { axis.now + 1 } else { i.ts + i.took }
+                if i.ts > 0 {
+                    let began = if i.began > 0 { i.began } else if runs { end } else { i.ts }
+                    paint(mut row, axis, i.ts, began, "·", .Soft, WAITS_IN)
+                    if i.began > 0 || !runs { paint(mut row, axis, began, end, BARS[0], .Faint, LINE_IN) }
+                }
+                for b in i.beats {
+                    // One without a result has no end that anybody knows.
+                    let took = if b.state is .Running && runs { since(b.from, axis.now) + 1 } else { b.took }
+                    let level = vitals.core.height_of(took)
+                    let bad = b.state is .Failed
+                    paint(mut row, axis, b.from, b.from + took, BARS[level], if bad { .Bad } else { b.ink }, level + if bad { BAD_IN } else { STEP_IN })
+                }
+                if runs && i.began > 0 { paint(mut row, axis, axis.now, axis.now, BARS[0], .Live, LINE_IN) }
+            }
+            _ => {}
+        }
+    }
+    if asked is .Some(q) && x.state == "needs_you" { paint(mut row, axis, q, axis.now + 1, BARS[0], .Ask, LINE_IN) }
+    let out: Vec<Piece> = []
+    for c in row { add_bar(mut out, c.bar, c.ink) }
+    out
+}

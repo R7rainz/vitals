@@ -18,7 +18,7 @@ SIGNS = {"?": "ask", "●": "change", "✓": "soft", "○": "soft", "✕": "bad"
 COMMAND = re.compile(r'name: "([^"]+)".*?(?:also: \[([^\]]*)\])? \}\n')
 PULSE = {"b": "look", "g": "change", "v": "run", "c": "team", "r": "bad"}
 # What stands in the margin beside a block, and the colour of its bar.
-SIDE = {"sh": ("RUN", "run"), "lua": ("WRITE", "change"), "quote": ("SAY", "look"), "scene": ("EXAMPLE", "team")}
+SIDE = {"sh": ("RUN", "run"), "lua": ("WRITE", "change"), "quote": ("SAY", "look"), "scene": ("EXAMPLE", "team"), "text": ("EXAMPLE", "team")}
 
 
 def read(path):

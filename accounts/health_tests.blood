@@ -99,3 +99,16 @@ test "a model that was refused stays refused in the words of whoever asked" {
     h.apply(told("account", "{\"reason\":\"limit\",\"until\":${NOW + 90},\"window\":\"x1\",\"model\":\"opusplan\"}"), NOW)
     assert h.is_down(NOW, "opusplan") && h.is_down(NOW, "opus") && !h.is_down(NOW, "sonnet")
 }
+
+test "times that cannot be are forgotten, also when they were saved" {
+    assert real_moment(NOW) == NOW && real_moment(std.u64.MAX) == 0
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        std.sys.write_text("$home/health.json", r#"[{"id":"claude","down":"limit","until":18446744073709551615,"windows":[{"name":"week","used":0.5,"resets":18446744073709551615}]}]"#)?
+        let saved = load_health(home)
+        assert (saved[0].until, saved[0].windows[0].resets) == (1, 0)
+        assert !saved[0].is_down(NOW, "")
+    }
+}

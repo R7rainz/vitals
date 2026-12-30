@@ -1,0 +1,406 @@
+/// The team view: the helpers of the open chat at its right, as a score of all of them and under it the live work of one, the one in
+/// the light. Which helpers it has, where the light goes, what the keys do there, and how it looks. Their timelines are the `columns`
+/// of columns.blood, the first of which is the lead's own. Without room at the side the score stands above the message line, see
+/// helpers.blood.
+namespace vitals.tui
+
+/// The least width for a chat and its team, and the part of the team in percent.
+const TEAM_FROM: u64 = 120
+const TEAM_PART: u64 = 40
+/// Least time the light stays, and how long a helper may do nothing before it goes on.
+const LIGHT_MS: u64 = 4000
+/// How long all of it stays once every helper is done.
+const DONE_MS: u64 = 5000
+/// Rows over the live work: its name, and a blank one.
+const VIEW_HEAD: u64 = 2
+/// Cells in the score for a sign and for a time.
+const SCORE_SIGN: u64 = 3
+const SCORE_TIME: u64 = 5
+
+pub struct TeamView {
+    /// The chat whose helpers these are. Empty while no team shows.
+    pub lead: str = ""
+    /// The helpers in the score, the oldest first, and how many had no room.
+    pub rows: Vec<str> = []
+    pub more: u64 = 0
+    /// Beside the chat, not above the message line.
+    pub beside: bool = false
+    /// Who is in the light, since when, and whether the person put it there.
+    pub shown: str = ""
+    pub since: u64 = 0
+    pub chosen: bool = false
+    /// That one has the whole column.
+    pub large: bool = false
+}
+
+fn App.has_team(a: App) -> bool { !a.team.lead.is_empty() }
+
+/// Whether the keys and what is typed are for a helper of the open chat.
+fn App.is_lit(a: App) -> bool { a.has_team() && a.focus > 0 }
+
+/// The chat at the left, also while one of its helpers has the keys.
+fn App.chat_id(a: App) -> str { if a.has_team() { a.team.lead.clone() } else { a.reader.story.id.clone() } }
+
+fn App.team_width(a: App) -> u64 { if a.has_team() && a.team.beside { (a.width - a.body_left()) * TEAM_PART / 100 } else { 0 } }
+
+// Who is in it
+
+/// Helpers for what the person last wanted from agent `lead`, the oldest first, and those of before that still work.
+fn App.team_of(a: App, lead: u64) -> Vec<u64> {
+    let l = a.agents[lead]
+    let from = l.turn_started
+    let s = if a.has_team() && a.focus > 0 { a.columns[0].story } else { a.reader.story }
+    if s.id == l.id { for i in s.items { if i.kind is .Asked && i.why != "helpers" { from = i.ts } } }
+    let out = [i for i in 0..a.agents.len() if a.agents[i].parent == l.id && (is_open(a.agents[i]) || a.agents[i].created >= from)]
+    out.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[x].created.cmp(a.agents[y].created) })
+    out
+}
+
+/// Whether it still has something going on.
+fn is_open(x: vitals.core.Agent) -> bool { x.is_busy() || x.state == "needs_you" }
+
+/// How much it matters to see it: who asks, who failed, who works, who waits for its turn, who is done.
+priv fn rank(x: vitals.core.Agent) -> u64 { match x.state { "needs_you" => 0, "failed" => 1, "working" => 2, "queued" => 3, _ => 4 } }
+
+/// Opens, renews or closes it. Runs before every frame.
+fn App.tend_team(mut a: App) {
+    let i = a.find(a.chat_id()) ?? return a.end_team()
+    let team = if !a.split && a.shows_chat() { a.team_of(i) } else { [] }
+    let last: u64 = 0
+    for k in team { last = std.num.max<u64>(last, a.agents[k].updated) }
+    let stays = a.is_lit() || team.any({ k => is_open(a.agents[k]) }) || since(last, a.now) < DONE_MS
+    if team.is_empty() || !stays { return a.end_team() }
+    a.renew_team(i, team)
+}
+
+priv fn App.renew_team(mut a: App, lead: u64, team: Vec<u64>) {
+    if !a.has_team() {
+        a.team.lead = a.agents[lead].id.clone()
+        a.columns = [Reader.none()]
+        a.focus = 0
+    }
+    a.team.beside = a.settings.team == "beside" && a.width - a.body_left() >= TEAM_FROM
+    if !a.team.beside { a.team.large = false }
+    a.move_light(team)
+    let most = if a.team.beside { std.num.max<u64>(a.height / 2, 4) - 1 } else { std.num.clamp<u64>(a.height / 8, 1, 5) }
+    let by_need = team.clone()
+    // Without room for all, those stay that matter now, and of the rest the newest.
+    by_need.sort_by({ (x: u64, y: u64) -> std.Ordering => if a.need_of(x) != a.need_of(y) { a.need_of(x).cmp(a.need_of(y)) } else { a.agents[y].created.cmp(a.agents[x].created) } })
+    by_need.truncate(most)
+    a.team.rows = [a.agents[k].id.clone() for k in team if by_need.contains(k)]
+    a.team.more = team.len() - a.team.rows.len()
+    a.load_team()
+}
+
+priv fn App.need_of(a: App, k: u64) -> u64 { if a.agents[k].id == a.team.shown { 0 } else { rank(a.agents[k]) + 1 } }
+
+/// The light goes to who asks, then to who failed, then to who works, and stays as long as that one does something. It never moves
+/// away from the one the person chose.
+priv fn App.move_light(mut a: App, team: Vec<u64>) {
+    if a.is_lit() {
+        a.team.shown = a.cursor.clone()
+        return
+    }
+    let now: Option<u64> = .None
+    for k in team { if a.agents[k].id == a.team.shown { now = .Some(k) } }
+    if now is .Some(_) && (a.team.chosen || since(a.team.since, a.now) < LIGHT_MS) { return }
+    let next = now ?? team[0]
+    for k in team { if a.is_brighter(k, next, now == .Some(next)) { next = k } }
+    if a.agents[next].id == a.team.shown { return }
+    a.team.shown = a.agents[next].id.clone()
+    a.team.since = a.now
+    a.team.chosen = false
+}
+
+/// Whether agent `k` should be in the light rather than agent `other`, which may be in it now.
+priv fn App.is_brighter(a: App, k: u64, other: u64, shown: bool) -> bool {
+    let x = a.agents[k]
+    let y = a.agents[other]
+    if rank(x) != rank(y) { return rank(x) < rank(y) }
+    // Who has waited longest for the person, and among those that work the last one to do something.
+    if rank(x) == 0 { x.updated < y.updated } else { rank(x) > 1 && x.updated > y.updated && (!shown || since(y.updated, a.now) >= LIGHT_MS) }
+}
+
+/// A timeline for each helper in the score and for no other. It is loaded once and then follows the live events.
+priv fn App.load_team(mut a: App) {
+    let wanted = a.team.rows.clone()
+    let i = a.columns.len()
+    while i > 1 {
+        i -= 1
+        if i == a.focus || wanted.contains(a.columns[i].story.id) { continue }
+        let _ = try a.columns.remove(i)
+        if a.focus > i { a.focus -= 1 }
+    }
+    for id in wanted { a.add_helper(id) }
+    // Its steps show, also where the person keeps them folded, because they are what it is doing.
+    for k in 1..a.columns.len() { a.columns[k].brief = true }
+    if a.is_lit() { a.reader.brief = true }
+}
+
+priv fn App.add_helper(mut a: App, id: str) {
+    if a.column_of(id) is .Some(_) { return }
+    let i = a.find(id) ?? return
+    let r = Reader.open(id, a.agents[i].last_seq)
+    r.ask(mut a.calls)
+    a.columns.push(move r)
+}
+
+/// Only the chat again. What each helper that is done said last is kept for the row that stays. Does nothing without a team.
+fn App.end_team(mut a: App) {
+    if !a.has_team() { return }
+    if a.is_lit() && a.cursor == a.reader.story.id { a.cursor = a.team.lead.clone() }
+    a.turn_to(0)
+    for k in 1..a.columns.len() { a.results.insert(a.columns[k].story.id.clone(), a.columns[k].story.result()) }
+    a.columns.clear()
+    a.focus = 0
+    a.team = TeamView {}
+}
+
+/// An agent went away. When it had the keys, they go back to the lead.
+fn App.check_team(mut a: App) {
+    if !a.has_team() { return }
+    if a.find(a.team.lead) is .None { a.end_team() } else if a.is_lit() && a.find(a.reader.story.id) is .None { a.light_lead() }
+}
+
+// Rows
+
+/// Rows of the score, with the one for those that have none.
+fn App.score_height(a: App) -> u64 { a.team.rows.len() + (if a.score_has_lead() { 1 } else { 0 }) + if a.team.more > 0 { 1 } else { 0 } }
+
+/// In a low window its place above the message line is worth more than the row of the lead.
+priv fn App.score_has_lead(a: App) -> bool { a.team.beside || a.is_tall() }
+
+/// Rows above everything in the column.
+priv fn App.team_air(a: App) -> u64 { if a.is_roomy() { 1 } else { 0 } }
+
+/// Rows of the timeline in column `i`, 0 when it does not show.
+fn App.team_page(a: App, i: u64) -> u64 {
+    if i == 0 { return a.talk_rows() }
+    if !a.team.beside || a.id_in(i) != a.team.shown { return 0 }
+    std.u64.saturating_sub(a.height, a.view_top())
+}
+
+/// The first row of the live work.
+fn App.view_top(a: App) -> u64 { a.team_air() + VIEW_HEAD + if a.team.large { 0 } else { a.score_height() + 1 } }
+
+// Going there and back
+
+/// Gives the keys to helper `id`. What is typed goes to it.
+fn App.light(mut a: App, id: str) {
+    a.add_helper(id)
+    let i = a.column_of(id) ?? return
+    a.make_large(false)
+    a.turn_to(i)
+    a.cursor = id.clone()
+    a.team.shown = id.clone()
+    a.team.since = a.now
+    a.pane = .Story
+    a.writing = true
+}
+
+/// Gives the keys back to the chat.
+fn App.light_lead(mut a: App) {
+    if !a.has_team() { return }
+    a.make_large(false)
+    a.turn_to(0)
+    a.cursor = a.team.lead.clone()
+    a.pane = .Story
+}
+
+/// Gives the live work the whole column, or its place under the score again.
+priv fn App.make_large(mut a: App, yes: bool) {
+    if a.team.large == yes { return }
+    a.team.large = yes
+    if a.is_lit() { a.to_newest() }
+}
+
+/// Opens the one that has the keys: large, or as the chat where there is no room beside it.
+priv fn App.open_lit(mut a: App) {
+    if a.team.beside { return a.make_large(true) }
+    let id = a.cursor.clone()
+    a.end_team()
+    a.go(id)
+    a.write()
+}
+
+/// Tab: from the chat to the helper in the light and back, also once the team has closed. `false` when there is no team to go to.
+fn App.switch_team(mut a: App) -> bool {
+    if !a.asked.is_empty() || !a.offered().is_empty() || a.split || !a.shows_chat() { return false }
+    if a.is_lit() { a.light_lead() } else {
+        let i = a.find(a.chat_id()) ?? return false
+        let team = a.team_of(i)
+        if team.is_empty() { return false }
+        if !a.has_team() { a.renew_team(i, team) }
+        a.light(a.team.shown.clone())
+    }
+    a.writing = true
+    true
+}
+
+/// Lights helper `id`, picked by name, when it has a row. `false` when its own chat has to do.
+fn App.pick_helper(mut a: App, id: str) -> bool {
+    if !a.team.rows.contains(id) { return false }
+    a.light(id)
+    a.team.chosen = true
+    true
+}
+
+/// The next helper above or below. At the ends it stays.
+priv fn App.step_team(mut a: App, down: bool) {
+    let team = [a.agents[k].id.clone() for k in a.team_of(a.find(a.team.lead) ?? return)]
+    let was = a.writing
+    for i in 0..team.len() {
+        if team[i] != a.cursor || !down && i == 0 || down && i + 1 == team.len() { continue }
+        a.light(team[if down { i + 1 } else { i - 1 }].clone())
+        a.team.chosen = true
+        a.writing = was
+        return
+    }
+}
+
+/// A key while a helper has them, in its box or as a letter. Returns whether it was for the team.
+fn App.team_key(mut a: App, code: u32, mods: u8) -> bool {
+    if !a.is_lit() || mods & (terminal.MOD_SHIFT | terminal.MOD_ALT | terminal.MOD_CTRL) != 0 { return false }
+    let typing = a.is_writing()
+    // Letters are text in the box, and the other keys move in it.
+    if typing && !(code == terminal.KEY_UP || code == terminal.KEY_DOWN || code == terminal.KEY_ENTER || code == terminal.KEY_ESCAPE) { return false }
+    let way = way_of(code)
+    if way is .Back {
+        if a.team.large { a.make_large(false) } else if typing { a.writing = false } else {
+            a.light_lead()
+            a.writing = true
+        }
+        return true
+    }
+    if a.team.large { return false }
+    let (row, last) = a.caret_row()
+    match way {
+        .Up => if !typing || row == 0 { a.step_team(false) } else { return false }
+        .Down => if !typing || last { a.step_team(true) } else { return false }
+        .Enter => if !typing || a.box.input.is_empty() { a.open_lit() } else { return false }
+        _ => return false
+    }
+    true
+}
+
+/// A click on row `at` of the score, 0 for the lead. The next click opens it.
+fn App.click_score(mut a: App, at: u64) {
+    if at == 0 { a.light_lead() } else {
+        let id = a.team.rows.get_cloned(at - 1) ?? return
+        if a.is_lit() && a.cursor == id && a.team.large { a.make_large(false) } else if a.is_lit() && a.cursor == id || !a.team.beside {
+            a.light(id)
+            a.open_lit()
+        } else {
+            a.light(id)
+            a.team.chosen = true
+        }
+    }
+    a.writing = true
+}
+
+/// A press at `col` and `row` while a team shows: on the chat it gives the keys back to it. `false` where rows of the team take the
+/// click themselves.
+fn App.mouse_in_team(mut a: App, col: u64, row: u64) -> bool {
+    if !a.has_team() { return true }
+    if a.team.beside && col >= a.body_left() + a.main_width() { return a.team.large && a.is_lit() }
+    if a.is_lit() && col >= a.body_left() && row >= a.body_top() && row < a.body_top() + a.talk_rows() { a.light_lead() }
+    !a.is_lit()
+}
+
+/// The question of the one with the keys is longer than its place. All of it comes first.
+fn App.enlarge_question(mut a: App, item: u64) -> bool {
+    if !a.is_lit() || a.team.large || a.team.beside && a.reader.heights.height(item) <= a.reader.page { return false }
+    a.open_lit()
+    a.say("Read all of it first, then answer here", false)
+    true
+}
+
+fn App.team_hints(a: App) -> Vec<Hint> {
+    let k = a.look.keys
+    let back = if a.team.large { "smaller" } else { "back" }
+    if a.is_writing() {
+        let out: Vec<Hint> = [hint("Tab", terminal.KEY_TAB, "back")]
+        if !a.box.input.is_empty() { out.push(hint("Enter", terminal.KEY_ENTER, "send")) } else if !a.team.large { out.push(hint("Enter", terminal.KEY_ENTER, "open")) }
+        if !a.team.large { out.push(hint("↑↓", 0, "choose")) }
+        out.push(hint("Esc", terminal.KEY_ESCAPE, if a.team.large { back } else { "stop, answer" }))
+        return out
+    }
+    let out: Vec<Hint> = [hint("Esc", terminal.KEY_ESCAPE, back)]
+    if a.asks_yes() { out.push(hint("y", 'y', "yes")) }
+    if a.asking() is .Some(_) { out.push(letter(k.answer, "answer")) }
+    if a.can_stop(a.cursor) { out.push(letter(k.stop, "stop")) }
+    if !a.team.large { out.push(hint("Enter", terminal.KEY_ENTER, "open")) }
+    out.push(letter(k.menu, "all keys"))
+    out
+}
+
+// How it looks
+
+/// The column at the right: the score, and the live work of the one in the light.
+fn App.draw_team(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let width = a.team_width()
+    for _ in 0..a.team_air() { a.line(mut v, t, width, false, []) }
+    if !a.team.large {
+        a.draw_score(mut v, t, width)
+        a.line(mut v, t, width, false, [])
+    }
+    let column = a.column_of(a.team.shown) ?? return
+    let x = a.agents[a.find(a.team.shown) ?? return]
+    let at: u64 = 0
+    for i in 0..a.team.rows.len() { if a.team.rows[i] == x.id { at = i + 1 } }
+    let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+    let edge = std.text.repeat(" ", a.margin())
+    let name = ui.tokens.fit(clean(x.name, false), width / 2, .Right)
+    // The question itself stands below.
+    let said = ui.tokens.fit(if x.state == "needs_you" { word } else if doing.is_empty() || x.state != "working" { "$word $doing" } else { doing }, std.u64.saturating_sub(width, name.str_width() + 2 * a.margin() + 3), .Right)
+    a.line(mut v, t, width, false, [Piece { text: "$edge$name   ", ink: a.voice_of(x) }, Piece { text: said, ink: if x.state == "needs_you" { .Ask } else if x.state == "failed" { .Bad } else { .Soft } }])
+    v.on_click(Msg.Click { on: .Score { at } })
+    a.line(mut v, t, width, false, [])
+    let rows = wide(a.team_page(column))
+    v.col(width: wide(width), height: rows, clip: true) { mut v => a.draw_items(mut v, t, if column == a.focus { a.reader } else { a.columns[column] }, width, column, a.team.large && a.pane is .Story) }
+    if !a.team.large { v.on_click(Msg.Click { on: .Score { at } }) }
+}
+
+/// One row for each: how it is, its name, what it did when, and how long. Where it has the width of the window, what it does now too.
+fn App.draw_score(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    let ids = a.team.rows.clone()
+    if a.score_has_lead() { ids.insert(0, a.team.lead.clone()) ?? () }
+    let (start, names): (u64, u64) = (a.now, 0)
+    for id in ids {
+        let i = a.find(id) ?? continue
+        if id != a.team.lead { start = std.num.min<u64>(start, a.agents[i].created) }
+        names = std.num.max<u64>(names, clean(a.agents[i].name, false).str_width())
+    }
+    let margin = a.margin()
+    // A name gets what it needs, up to half the row. Above the message line the words need room too.
+    names = std.num.min<u64>(names, if a.team.beside { width / 2 - margin - SCORE_SIGN } else { width / 4 })
+    let room = std.u64.saturating_sub(width, 2 * margin + SCORE_SIGN + names + 2 + SCORE_TIME)
+    let bars = if a.team.beside || room < 44 { room } else { room / 2 }
+    let axis = axis_from(start, a.now, bars)
+    for n in 0..ids.len() {
+        let x = a.agents[a.find(ids[n]) ?? continue]
+        let i = a.column_of(x.id) ?? continue
+        let asks = x.state == "needs_you"
+        let (keys, light) = (a.is_lit() && x.id == a.cursor, a.team.beside && x.id == a.team.shown)
+        let parts: Vec<Piece> = [
+            Piece { text: pad(if keys { a.look.cursor.clone() } else { "" }, margin), ink: .Mark }
+            Piece { text: fill(a.sign_of(x), SCORE_SIGN), ink: if asks { .Ask } else { ink_of(state_of(x)) } }
+            Piece { text: "${pad(clean(x.name, false), names)}  ", ink: a.voice_of(x) }
+        ]
+        parts.append_move(score_of(if i == a.focus { a.reader.story } else { a.columns[i].story }, x, axis))
+        if bars < room { parts.push(Piece { text: "   ${pad(row_words(x, a.helpers_of(x.id), a.now), room - bars - 3)}", ink: if asks { .Ask } else if x.is_busy() { .Text } else { .Soft } }) }
+        parts.push(Piece { text: pad_left(brief(x, a.now), SCORE_TIME), ink: if asks { .Ask } else if x.state == "working" { .Live } else { .Soft } })
+        a.line_on(mut v, t, width, if keys || light { .Lit } else if asks { .Ask } else { .None }, parts)
+        v.on_click(Msg.Click { on: .Score { at: if a.score_has_lead() { n } else { n + 1 } } })
+    }
+    if a.team.more > 0 { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", margin + SCORE_SIGN)}+${a.team.more} more, Ctrl+G shows all", ink: .Soft }]) }
+}
+
+/// The start of its newest answer.
+fn Story.result(s: Story) -> str {
+    loop (i: u64 = s.items.len()) {
+        if i == 0 { break "" }
+        if s.items[i - 1].kind is .Say && !s.items[i - 1].aside { break unmarked(first_words(s.items[i - 1].text, 200)) }
+        continue(i - 1)
+    }
+}

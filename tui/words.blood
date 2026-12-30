@@ -111,7 +111,8 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
         "needs_you" => ("Asks you", unmarked(doing))
         "failed" => ("Failed", doing)
         "stopped" => if a.cut_off { ("Cut off", "It can go on from here") } else { ("Stopped", if doing == "Stopped" { "" } else { doing }) }
-        "queued" => ("Waiting", "for a free slot")
+        // Its own words say for whom or what, where it is not just its turn.
+        "queued" => ("Waiting", if doing.starts_with("Waits ") { doing["Waits ".len()..].clone() } else { "for a free slot" })
         "working" => {
             let quiet = silence(a, now)
             ("Working", if quiet.is_empty() { doing } else { "$doing ($quiet)" })
@@ -121,6 +122,12 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
             if busy > 0 { ("Waiting", "for $busy of ${plural(all, "helper")}") } else if a.turns > 0 { ("Finished", proof_of(a.proof)) } else { ("Ready", "for a task") }
         }
     }
+}
+
+/// The same for a row whose sign shows the state already: the details alone, where they say enough without the word before them.
+pub fn row_words(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> str {
+    let (word, doing) = sentence(a, helpers, now)
+    if doing.is_empty() || a.state == "idle" || a.state == "queued" { "$word $doing".trim().clone() } else { doing }
 }
 
 /// How long a working agent gave no sign of life, once that is worth saying.
@@ -171,14 +178,20 @@ pub fn with_file_words(text: str) -> str {
     std.text.join(out, "\n")
 }
 
+/// Since when it is as it is: the start of its turn, or its last sign of life. One that waits for other helpers or for an account
+/// has no turn yet, so it counts from when it began to wait.
+priv fn as_since(a: vitals.core.Agent) -> u64 {
+    if a.is_busy() && a.turn_started > 0 && a.after.is_empty() { a.turn_started } else if a.updated > 0 { a.updated } else { a.created }
+}
+
 /// How long the turn has taken, or how long ago the last one ended.
 pub fn time_of(a: vitals.core.Agent, now: u64) -> str {
-    if a.is_busy() { span(since(a.turn_started, now)) } else { ago(if a.updated > 0 { a.updated } else { a.created }, now) }
+    if a.is_busy() { span(since(as_since(a), now)) } else { ago(as_since(a), now) }
 }
 
 /// The same in at most 4 cells: `8s`, `12m`, `3h`, `2d`, or `now`.
 pub fn brief(a: vitals.core.Agent, now: u64) -> str {
-    let s = since(if a.is_busy() { a.turn_started } else if a.updated > 0 { a.updated } else { a.created }, now) / 1000
+    let s = since(as_since(a), now) / 1000
     if s < 60 { return if a.is_busy() { "${s}s" } else { "now" } }
     if s < 3600 { return "${s / 60}m" }
     if s < 86400 { "${s / 3600}h" } else { "${s / 86400}d" }

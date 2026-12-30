@@ -51,16 +51,22 @@ comes on top. <a href="docs/STATUS.md">What else was measured, and what was not<
 You need a Mac with Apple silicon, or Linux with Clang 16 or newer, and a login to Claude Code or an API key.
 
 ```sh
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26   # the language it is written in
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
 git clone https://github.com/R7rainz/vitals && cd vitals
 ./build.sh
+mkdir -p ~/.local/bin && ln -s "$PWD/vitals" ~/.local/bin/vitals
 ```
 
-Then go to a project and start the `vitals` you just built. It says whether you are logged in, and helps when you are not.
+That installs [Blood](https://blood-lang.org), the language Vitals is written in, and builds Vitals, which takes a few minutes and is
+quiet until it is done. The last line lets it start from any folder. Now go to a project and run `vitals`. It says whether you are
+logged in, and helps when you are not.
+
+`command not found: vitals`? Run `export PATH="$HOME/.local/bin:$PATH"`, and add that line to `~/.zshrc` (Bash: `~/.bashrc`), so that
+new windows know it too.
 
 > [!NOTE]
 > Vitals is early, and so is Blood. There is no finished download yet. Once the first release is out, this one line replaces the
-> three above: `curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh`
+> four above: `curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh`
 
 ### Say something
 
@@ -69,12 +75,11 @@ Read this project and tell me in ten lines what it does. Change nothing.
 /team Add a dark mode. One of you builds it, one tests it, one reads it for mistakes.
 /plan Move the login to its own page
 /remind 20m check whether the build passed
-@Checkout page use the blue from the header
 ```
 
-`/` lists every command, `Ctrl+G` shows all your agents, and `Ctrl+O` every step one of them took. Colours, keys, the numbers at the
-top: change them with `/settings`, in a Lua file, or just tell an agent what you want. The
-**[guide](https://r7rainz.github.io/vitals/)** has the rest.
+`/` lists every command, and `Ctrl+O` shows every step an agent took. `Ctrl+G` shows all your agents, and there
+`@Checkout page use the blue from the header` writes to the one of that name. Colours, keys, the numbers at the top: change them with
+`/settings`, in a Lua file, or just tell an agent what you want. The **[guide](https://r7rainz.github.io/vitals/)** has the rest.
 
 ## How it works
 
