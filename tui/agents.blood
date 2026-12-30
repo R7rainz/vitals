@@ -111,6 +111,12 @@ fn App.agent_rows(a: App) -> u64 {
     if n * 3 <= a.talk_rows() { 3 } else if n * 2 <= a.talk_rows() { 2 } else { 1 }
 }
 
+/// What stands before a row: the cursor, or the number that jumps there.
+fn App.mark_of(a: App, row: u64, here: bool) -> Piece {
+    let margin = a.margin()
+    if here { Piece { text: pad(a.look.cursor, margin), ink: .Mark } } else { Piece { text: pad(if row < 9 && margin > 1 { "${row + 1}" } else { "" }, margin), ink: .Soft } }
+}
+
 /// The last part of a folder's path, by which people know their projects.
 priv fn last_part(dir: str) -> str {
     let at = dir.len()
@@ -136,7 +142,7 @@ fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             let name = "$deep${clean(x.name, false)}"
             let (high, low) = trace(x.beats, bars, true, x.state == "working", since(x.beat_from, a.now))
             let sign = Piece { text: "${a.sign_of(x)}  ", ink: if asks { .Ask } else { ink_of(state_of(x)) } }
-            let mark = Piece { text: pad(if here { a.look.cursor.clone() } else { "" }, margin), ink: .Mark }
+            let mark = a.mark_of(r, here)
             let gap = Piece { text: if bars > 0 { "  " } else { "" }, ink: .Soft }
             let side = if asks { Piece { text: pad_left("ASKS YOU", RIGHT), ink: .Ask } } else if x.state == "failed" { Piece { text: pad_left("FAILED", RIGHT), ink: .Bad } } else { Piece { text: pad_left(time_of(x, a.now), RIGHT), ink: if x.state == "working" { .Live } else { .Soft } } }
             let folder = if bars > 0 { "   ${pad(last_part(x.dir), place)}" } else { pad(last_part(x.dir), place) }

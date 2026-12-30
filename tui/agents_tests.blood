@@ -132,3 +132,23 @@ test "Esc gives the keys back, which work on the lit agent, and Ctrl+C never sto
         assert text.contains("Agent b") && text.contains("Your answer")
     }
 }
+
+test "Ctrl or Alt with a number goes to the agent in that row, from everywhere" {
+    let app = over()
+    assert picture_of(mut app, 120, 40).contains("2 ")
+    let _ = app.on_key('2', terminal.MOD_CTRL)
+    assert app.is_overview() && app.cursor == app.agents[app.rows[1].at].id
+    enter(mut app)
+    // While something is typed, which stays with its agent.
+    press(mut app, "half")
+    let from = app.cursor.clone()
+    let _ = app.on_key('3', terminal.MOD_ALT)
+    app.fit(120, 40, 10_000)
+    assert app.cursor == app.agents[app.rows[2].at].id && app.reader.story.id == app.cursor && app.is_writing() && app.box.input.is_empty() && app.unsent(from) == "half"
+    app.accounts = .Some([])
+    let _ = app.on_key('1', terminal.MOD_CTRL)
+    app.fit(120, 40, 10_000)
+    assert app.accounts is .None && app.cursor == app.agents[app.rows[0].at].id && app.is_writing()
+    let _ = app.on_key('9', terminal.MOD_CTRL)
+    assert app.note == "There is no agent 9" && app.cursor == app.agents[app.rows[0].at].id
+}

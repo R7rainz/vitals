@@ -113,6 +113,11 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.open_picker(.Agents)
         return .Redraw
     }
+    // Ctrl where the terminal can tell it from the digit alone, Alt in the others.
+    if mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0 && code >= '1' && code <= '9' {
+        a.jump_to_number((code - '1').to_u64())
+        return .Redraw
+    }
     if mods & terminal.MOD_CTRL != 0 && code == 'g' {
         if a.overview { a.start_reading() } else { a.open_overview() }
         return .Redraw
@@ -260,26 +265,6 @@ pub fn App.move_cursor(mut a: App, by: i64) {
     a.show_beside()
 }
 
-// Jumping between agents, from the list and from a timeline
-
-/// The next or previous agent of the list, going round at the ends.
-priv fn App.jump_by(mut a: App, by: i64) {
-    let n = a.rows.len().to_i64()
-    if n > 0 { a.jump_to(((a.row_at().to_i64() + by + n) % n).to_u64()) }
-}
-
-priv fn App.jump_to(mut a: App, row: u64) { if row < a.rows.len() { a.go(a.agents[a.rows[row].at].id.clone()) } }
-
-/// The next agent below that asks something or failed, going round at the end.
-priv fn App.jump_to_waiting(mut a: App) {
-    let n = a.rows.len()
-    for i in 1..n + 1 {
-        let row = (a.row_at() + i) % n
-        if a.agents[a.rows[row].at].state is "needs_you" | "failed" { return a.jump_to(row) }
-    }
-    a.say("No agent asks something or has failed", false)
-}
-
 // The open agent
 
 fn App.story_key(mut a: App, code: u32) {
@@ -375,55 +360,4 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Key { code } => return a.on_key(code, 0)
     }
     .Redraw
-}
-
-// Things to do with an agent
-
-/// Goes to the box of the agent that asks: the one under the cursor, else the one that has waited longest.
-fn App.answer(mut a: App) {
-    let id = a.asking() ?? return a.say("No agent has a question right now", false)
-    a.accounts = .None
-    if a.is_overview() {
-        a.go(id)
-        return a.write_here()
-    }
-    a.pane = .Story
-    a.go(id)
-    a.write()
-}
-
-/// Puts the letters into the box that is on the screen. On the overview that opens no chat.
-priv fn App.write_here(mut a: App) { if a.is_overview() { a.writing = true } else { a.write() } }
-
-/// The agent whose question is next.
-pub fn App.asking(a: App) -> Option<str> {
-    let first: Option<u64> = .None
-    for i in 0..a.agents.len() {
-        if a.agents[i].state != "needs_you" { continue }
-        if a.agents[i].id == a.cursor { return .Some(a.cursor.clone()) }
-        if first is .Some(f) && a.agents[f].updated <= a.agents[i].updated { continue }
-        first = .Some(i)
-    }
-    if first is .Some(i) { .Some(a.agents[i].id.clone()) } else { .None }
-}
-
-priv fn App.stop(mut a: App) {
-    if a.can_stop(a.cursor) { a.confirm = .Some(.Stop { id: a.cursor.clone() }) } else if !a.cursor.is_empty() { a.say("${a.name_of(a.cursor)} is not working", false) }
-}
-
-/// Whether a stop can end something: its turn, which may go on after a question, or that of a helper.
-pub fn App.can_stop(a: App, id: str) -> bool {
-    let i = a.find(id) ?? return false
-    let (busy, _) = a.helpers_of(id)
-    a.agents[i].is_busy() || a.agents[i].state == "needs_you" || busy > 0
-}
-
-priv fn App.delete(mut a: App) {
-    let i = a.find(a.cursor) ?? return
-    if a.agents[i].is_busy() { a.say("Stop ${a.name_of(a.cursor)} first, then delete it", false) } else { a.confirm = .Some(.Delete { id: a.cursor.clone() }) }
-}
-
-priv fn App.go_on(mut a: App) {
-    let i = a.find(a.cursor) ?? return
-    if a.agents[i].cut_off { a.calls.push(.GoOn { id: a.cursor.clone() }) } else { a.say("${a.name_of(a.cursor)} was not cut off", false) }
 }

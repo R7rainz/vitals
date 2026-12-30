@@ -73,6 +73,7 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
 - **Order:** who asks, who failed, who works, who waits, then the rest by time. Whoever needs the person is always on top.
 - **The message line** writes to the lit agent, and its name stands before the text. The arrows light another one. `@name` picks one, or
   sends the whole line to it. Above the first agent nothing is lit, and a message starts a new chat. Every agent keeps its own draft.
+- **Numbers** stand before the first nine rows, here and in the list. Ctrl or Alt with one goes there from every screen.
 - **Esc** gives the letters back to the keys: stop, undo, review, delete, for the lit agent.
 - **A bare yes** to something Vitals would do at once opens the chat first, because only the first words of the question are in sight.
 - More than fit: first without the blank rows, then one row each.
