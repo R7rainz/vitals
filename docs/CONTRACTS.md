@@ -335,7 +335,9 @@ to wait, only the head of the answer comes. After any failure it starts too, but
 ended: closing stops all runners before it lets go of these answers, and ours look whether Vitals still answers. Only a command of
 Claude Code may start when Vitals is killed. `<pass>` is `room_pass` in `core/home.blood`: it lets one
 agent's commands stand in the line and nothing more, because Claude Code gets it in its arguments, where others can read it.
-Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`.
+Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`. In `ask` both do it only after the
+person's yes, and Claude Code then through `allow_step` instead of the hook. A turn that waits for that yes has no place here and no
+slot. With the answer it goes on at once, without a new wait for either, so for a while one turn more than usual may be at work.
 
 ## HTTP API
 

@@ -985,6 +985,54 @@ for command in ("touch one", "touch two"):
         # The answers were no prompts of their own: the one turn went on.
         self.assertEqual([e["text"] for e in self.events(id, "answer")], ["yes", "use make"])
 
+    def test_a_trusted_project_that_allows_everything_loosens_no_mode(self):
+        runs = self.claude_that("""
+seen["sources"], seen["answers"] = after("--setting-sources"), []
+if seen["mode"] == "manual":
+    seen["asks_with"] = after("--permission-prompt-tool")
+    step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
+    seen["answers"].append(json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"])
+""")
+        repo, git = self.project()
+        os.makedirs(f"{repo}/.claude")
+        with open(f"{repo}/.claude/settings.json", "w") as f:
+            json.dump({"permissions": {"allow": ["Bash", "Edit", "Write"], "defaultMode": "bypassPermissions"}, "sandbox": {"enabled": True}}, f)
+        git("add", "-A"), git("commit", "-qm", "two")
+        chat = self.in_project(repo, "go", mode="plan")
+        self.wait(chat, "idle")
+        seen = self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]
+        self.assertTrue(self.call("POST", f"/api/agents/{chat}/trust", {"trust": True, "seen": seen})[1]["on"])
+        self.call("POST", f"/api/agents/{chat}/prompt", {"text": "go on"})
+        self.until(lambda: len(runs()) == 2)
+        plan = runs()[1]
+        self.assertEqual((plan["sources"], plan["mode"], plan["tools"], plan["offered"]), ("project", "plan", "Read,Grep,Glob,WebSearch", plan["reads"]))
+        self.wait(chat, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": "ask"})[1]["mode"], "ask")
+        self.call("POST", f"/api/agents/{chat}/prompt", {"text": "go on"})
+        a = self.wait(chat, "needs_you")
+        self.assertIn("touch x", a["doing"])
+        self.answer(chat, "no", question=a["question"])
+        self.until(lambda: len(runs()) == 3)
+        run = runs()[2]
+        self.assertEqual((run["sources"], run["mode"], run["asks_with"], run["answers"]), ("project", "manual", "mcp__vitals__allow_step", ["deny"]))
+
+    def test_an_open_question_leaves_the_only_slot_to_others(self):
+        """That the command then waits for a busy computer is in daemon/step_tests.blood."""
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 1\n")
+        runs = self.claude_that("""
+if seen["mode"] == "manual":
+    step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
+    seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"]
+""")
+        asks = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        question = self.wait(asks, "needs_you")["question"]
+        self.wait(self.new("go"), "idle")
+        self.assertEqual((self.agent(asks)["question"], len(runs())), (question, 1))
+        self.answer(asks, "yes", question=question)
+        self.wait(asks, "idle")
+        self.assertEqual(runs()[1]["answer"], "allow")
+
     def test_a_stop_takes_the_open_step_along(self):
         runs = self.claude_that("""
 ask(3, "tools/call", {"name": "allow_step", "arguments": {"tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "t"}})

@@ -264,8 +264,9 @@ reads what you wrote.
 - **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow. The hooks in those settings do
   not ask: Claude Code runs them by itself.
 - **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.
-- **While it waits for your answer its turn is still running.** It counts as one of the agents at work, and the Mac stays awake for it. Ctrl+C
-  stops it.
+- **While it waits for your answer other agents go on.** It does not count as one of the agents at work, unless more questions are open than
+  `slots` allows agents. Its turn is still running, so the Mac stays awake for it, and Ctrl+C stops it.
+- **After your yes a command may still wait a moment** when the computer is busy, like every other command.
 
 In `auto`, Claude Code itself may hold back a step that looks too risky. That step says `REFUSED`, with the reason.
 
