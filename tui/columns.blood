@@ -7,10 +7,10 @@ namespace vitals.tui
 const COLUMN: u64 = 58
 
 /// Whether timelines are side by side right now. A window that became too small shows only the one in focus.
-pub fn App.is_split(a: App) -> bool { a.columns.len() > 1 }
+pub fn App.is_split(a: App) -> bool { a.split && a.columns.len() > 1 }
 
 /// Where the timeline of agent `id` is, when it is open.
-priv fn App.column_of(a: App, id: str) -> Option<u64> {
+fn App.column_of(a: App, id: str) -> Option<u64> {
     if a.reader.story.id == id { return .Some(a.focus) }
     for i in 0..a.columns.len() { if a.columns[i].story.id == id { return .Some(i) } }
     .None
@@ -39,6 +39,7 @@ pub fn App.toggle_split(mut a: App) {
     if a.split { return a.end_split() }
     if !a.is_wide() { return a.say("Side by side needs a window $WIDE wide. This one is ${a.width}", false) }
     if a.agents.len() < 2 { return a.say("Side by side needs a second agent", false) }
+    a.end_team()
     a.start_reading()
     a.split = true
     a.columns = [Reader.none()]
@@ -63,6 +64,7 @@ pub fn App.id_in(a: App, i: u64) -> str { if i == a.focus { a.reader.story.id.cl
 
 /// Cells for column `i`, without the line beside it. The last one also gets what is left over.
 pub fn App.column_width(a: App, i: u64) -> u64 {
+    if !a.is_split() { return if i > 0 && a.team.beside { a.team_width() } else { a.main_width() } }
     let n = a.columns.len()
     let room = a.width - a.body_left()
     let each = (room + BETWEEN) / n - BETWEEN
@@ -126,6 +128,7 @@ pub fn App.go_to_list(mut a: App) {
 
 /// Opens the agent under the cursor: in the column that has it, else in place of the timeline in focus.
 pub fn App.open_agent(mut a: App) {
+    if a.has_team() && a.cursor != a.reader.story.id { if a.cursor == a.team.lead { return a.light_lead() } else { a.end_team() } }
     if a.column_of(a.cursor) is .Some(i) { return a.turn_to(i) }
     if a.find(a.cursor) is .None { return }
     a.leave_reader()
@@ -166,6 +169,11 @@ pub fn App.go(mut a: App, id: str) {
 pub fn App.start_reading(mut a: App) {
     if a.fresh { a.pane = .Story }
     if a.cursor.is_empty() { return }
+    // A helper beside its lead is no chat that was opened.
+    if a.is_lit() && a.cursor == a.reader.story.id {
+        a.pane = .Story
+        return
+    }
     if !a.read.is_empty() && a.read != a.cursor { a.before = a.read.clone() }
     a.read = a.cursor.clone()
     a.open_agent()

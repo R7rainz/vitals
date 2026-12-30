@@ -61,7 +61,7 @@ pub fn App.offered(a: App) -> Vec<Offer> {
 }
 
 /// Whether it does something without a word behind it.
-fn Command.runs_alone(c: Command) -> bool { c.takes is .Nothing | .Maybe | .Folder | .Part }
+fn Command.runs_alone(c: Command) -> bool { c.takes is .Nothing | .Maybe | .Folder | .Part || c.name == "helpers" }
 
 priv fn row_of(c: Command) -> Offer {
     let line = "/${c.name}"
@@ -372,7 +372,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
     a.asked = ""
     a.offer_at = .None
     match o.run {
-        .Open { id } => {
+        .Open { id } => if !a.pick_helper(id) {
             a.go(id)
             a.write()
         }

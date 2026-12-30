@@ -67,6 +67,7 @@ pub fn App.write(mut a: App) {
 /// An empty chat for the folder the app was started in. The first message starts the agent.
 pub fn App.new_chat(mut a: App) {
     if a.split { a.end_split() }
+    a.end_team()
     a.leave_reader()
     if !a.cursor.is_empty() { a.before = a.cursor.clone() }
     a.cursor = ""
@@ -79,7 +80,7 @@ pub fn App.new_chat(mut a: App) {
 }
 
 fn App.box_key(mut a: App, code: u32, mods: u8) {
-    if a.offer_key(code, mods) || a.overview_key(code, mods) { return }
+    if a.offer_key(code, mods) || a.team_key(code, mods) || a.overview_key(code, mods) { return }
     let plain = mods & (terminal.MOD_SHIFT | terminal.MOD_ALT | terminal.MOD_CTRL) == 0
     match way_of(code) {
         .PageUp | .PageDown => return a.story_key(code)
@@ -175,6 +176,7 @@ priv fn App.question_top(mut a: App, seq: u64) {
 /// Whether all of the open question has been on the screen. Otherwise it goes on to the next part.
 fn App.has_read_question(mut a: App) -> bool {
     let i = a.reader.story.question() ?? return false
+    if a.enlarge_question(i) { return false }
     let (seq, top, tall) = (a.reader.story.items[i].seq, a.reader.heights.top(i), a.reader.heights.height(i))
     let from = a.reader.heights.visible_range(a.reader.page, 0).offset_y
     let began = from <= top || a.read_from_start == seq

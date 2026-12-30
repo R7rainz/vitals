@@ -56,7 +56,7 @@ fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64) {
     let i = a.find(r.story.id) ?? return
     let here = a.pane is .Story && column == a.focus
-    let box = a.has_box() && column == a.focus
+    let box = a.has_box() && column == if a.has_team() { 0 } else { a.focus }
     if a.is_split() {
         let x = a.agents[i]
         let (word, _) = sentence(x, a.helpers_of(x.id), a.now)
@@ -77,19 +77,19 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
 }
 
 /// The rows of the conversation that are in sight, with their times before them.
-priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64, here: bool) {
+fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: u64, column: u64, here: bool) {
     let range = r.heights.visible_range(r.page, 0)
     let skip = range.offset_y - range.first_y
     let left = r.page
-    let (before_text, margin) = (a.before(), a.margin())
+    let (before_text, margin) = (a.before_in(column), a.margin())
     let selection: Option<Selection> = if column == a.focus { a.selection() } else { .None }
     for i in range.first..range.end {
         let item = r.story.items[i]
         let picked = here && r.picked is .Some(p) && p == i
         let glows = a.glow is .Some((seq, until)) && seq == item.seq && a.now < until && item.kind is .Asked
-        let lines = a.lines_in(r, i, width)
+        let lines = a.lines_in(r, i, width - before_text - margin)
         // It stands before the first line that says something.
-        let time = if lines.is_empty() { "" } else { a.time_before(r, i) }
+        let time = if lines.is_empty() || before_text < TEXT_FROM { "" } else { a.time_before(r, i) }
         for n in 0..lines.len() {
             let l = lines[n]
             let blank = l.pieces.is_empty()

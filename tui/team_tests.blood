@@ -1,0 +1,270 @@
+namespace vitals.tui
+
+fn helper(id: str, state: str, created: u64) -> vitals.core.Agent { vitals.core.Agent { parent: "a", created, updated: created, turn_started: 5000, last_seq: 6, ..some_agent(id, state) } }
+
+/// The chat `a`, open and working since second 1, with these helpers, in a window of this size.
+fn leading(helpers: Vec<vitals.core.Agent>, width: u64, height: u64) -> App {
+    let app = App { user_home: "/Users/me", here: "/work", pane: .Story }
+    app.fit(width, height, 10_000)
+    let all: Vec<vitals.core.Agent> = [vitals.core.Agent { turn_started: 1000, ..some_agent("a", "working") }]
+    for h in helpers { all.push(h.clone()) }
+    let _ = app.on_msg(online(all))
+    app.go("a")
+    app.write()
+    app.fit(width, height, 10_000)
+    tell_team(mut app)
+    app.fit(width, height, 10_000)
+    app
+}
+
+/// Answers what was asked for: `a` was asked in second 1, the others in second 5. Each read a file and says something.
+fn tell_team(mut a: App) {
+    let calls = a.calls.clone()
+    a.calls.clear()
+    for c in calls {
+        let .Load { id, .. } = c else { continue }
+        let events = [
+            vitals.core.Event { seq: 1, ts: if id == "a" { 1000 } else { 5000 }, agent: id.clone(), kind: "user", text: "Work on $id", why: if id == "a" { "you" } else { "a" } }
+            vitals.core.Event { seq: 2, ts: 5000, agent: id.clone(), kind: "status", text: "starts" }
+            vitals.core.Event { seq: 3, ts: 6000, agent: id.clone(), kind: "tool", tool: "Read", text: "Reading $id.txt", detail: "{\"file_path\":\"$id.txt\"}" }
+            vitals.core.Event { seq: 4, ts: 7000, agent: id.clone(), kind: "result", tool: "Read", detail: "words" }
+            vitals.core.Event { seq: 5, ts: 8000, agent: id.clone(), kind: "say", text: "Words of $id" }
+        ]
+        let _ = a.on_msg(.Answer { call: c.clone(), text: std.json.encode(events.to_vec()) })
+    }
+}
+
+/// A later second in the life of `a`, with this new state for one agent.
+fn turn(mut a: App, id: str, state: str, second: u64) {
+    let i = a.find(id) ?? return
+    a.agents[i].state = state.clone()
+    a.agents[i].updated = second * 1000
+    a.fit(a.width, a.height, second * 1000)
+}
+
+test "beside the chat stands the score of all, and under it the work of one" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000), helper("h3", "queued", 4000)], 142, 43)
+    let rows = picture_of(mut app, 142, 43).lines()
+    assert app.team.beside && app.main_width() == 142 - 56
+    let right = [ui.tokens.fit(r, 86, .Right) for r in rows]
+    // The lead first, then the oldest helper.
+    assert rows[1].contains("Agent a") && rows[2].contains("Agent h1") && rows[3].contains("Agent h2") && rows[4].contains("Agent h3")
+    assert rows[2].contains(BARS[0]) && !std.text.join(right, "").contains("Words of h")
+    // The chat is there as always, and its message line too.
+    assert std.text.join(right, "\n").contains("Words of a") && std.text.join(right, "\n").contains("What next?")
+    let all = std.text.join(rows, "\n")
+    assert all.contains("Words of h2") && !all.contains("Words of h1") && all.contains("Tab helpers")
+    for l in rows { assert l.str_width() <= 142 }
+}
+
+test "the light goes to who asks, stays a moment, and never leaves the one the person chose" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000), helper("h3", "working", 4000)], 142, 43)
+    assert app.team.shown == "h3"
+    // Too soon, then it goes. The one that failed waits for its turn behind the one that asks.
+    turn(mut app, "h1", "needs_you", 11)
+    assert app.team.shown == "h3"
+    turn(mut app, "h2", "failed", 15)
+    assert app.team.shown == "h1"
+    turn(mut app, "h1", "working", 20)
+    assert app.team.shown == "h2"
+    // It does not hop between two that work.
+    let calm = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
+    for s in 11u64..30 { turn(mut calm, if s % 2 == 0 { "h1" } else { "h2" }, "working", s) }
+    assert calm.team.shown == "h2"
+    turn(mut calm, "h1", "working", 40)
+    assert calm.team.shown == "h1"
+    // Chosen with the arrows, it stays there when the keys are back in the chat.
+    let _ = calm.on_key(terminal.KEY_TAB, 0)
+    let _ = calm.on_key(terminal.KEY_DOWN, 0)
+    let _ = calm.on_key(terminal.KEY_TAB, 0)
+    turn(mut calm, "h1", "needs_you", 60)
+    assert calm.cursor == "a" && calm.team.shown == "h2"
+}
+
+test "Tab gives the keys to a helper, what is typed goes there, and Esc goes back step by step" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
+    press(mut app, "for the lead")
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    app.fit(142, 43, 10_000)
+    assert app.cursor == "h2" && app.is_writing() && app.box.input.text() == ""
+    let shown = picture_of(mut app, 142, 43)
+    assert shown.contains("› ●") || shown.contains("›")
+    assert shown.contains("Agent h2  What next?") && shown.contains("Words of a")
+    let _ = app.on_key(terminal.KEY_UP, 0)
+    app.fit(142, 43, 10_000)
+    assert app.cursor == "h1" && app.team.shown == "h1"
+    press(mut app, "hello")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    assert app.calls.any({ c => c is .Prompt { id: "h1", text: "hello", .. } }) && app.cursor == "h1"
+    // Large, then small, then single keys, then back in the chat with what was typed there.
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    app.fit(142, 43, 10_000)
+    let large = picture_of(mut app, 142, 43)
+    assert app.team.large && large.contains("Words of h1") && large.contains("Words of a") && !large.lines()[3].contains("Agent h2")
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert !app.team.large && app.is_writing()
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert app.cursor == "h1" && !app.is_writing()
+    let _ = app.on_key('s', 0)
+    assert app.confirm is .Some(.Stop { id: "h1" })
+    let _ = app.on_key('n', 0)
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    app.fit(142, 43, 10_000)
+    assert app.cursor == "a" && app.is_writing() && app.box.input.text() == "for the lead"
+    // The chat that was open is still the one to begin with next time.
+    assert app.read == "a"
+}
+
+test "a click lights a helper, the next one opens it, and one on the chat goes back" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
+    let _ = app.on_msg(.Click { on: .Score { at: 1 } })
+    app.fit(142, 43, 10_000)
+    assert app.cursor == "h1" && !app.team.large
+    let _ = app.on_msg(.Click { on: .Score { at: 1 } })
+    app.fit(142, 43, 10_000)
+    assert app.team.large
+    let _ = app.mouse_down(20, 8)
+    assert app.cursor == "a" && !app.team.large && app.has_team()
+    // Going to it from elsewhere opens its own chat instead.
+    app.go("h1")
+    app.fit(142, 43, 10_000)
+    assert app.cursor == "h1" && !app.has_team() && app.columns.is_empty() && app.reader.story.id == "h1"
+}
+
+test "it closes by itself once all are done, and one row keeps what each came to" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
+    turn(mut app, "h1", "idle", 20)
+    assert app.has_team()
+    turn(mut app, "h2", "failed", 21)
+    app.fit(142, 43, 24_000)
+    assert app.has_team()
+    app.fit(142, 43, 27_000)
+    assert !app.has_team() && app.main_width() == 142
+    let t = tui.TestApp.new<Msg>(142, 43)
+    t.draw { mut v => app.draw(mut v) }
+    let line = [l.clone() for l in t.text().lines() if l.contains("Agent h1")]
+    assert line.len() == 1 && line[0].contains("Words of h1") && line[0].contains("Agent h2") && line[0].contains("Failed")
+    // Tab brings it back, for as long as the person is in it.
+    app.calls.clear()
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    app.fit(142, 43, 60_000)
+    assert app.has_team() && app.is_lit()
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    app.fit(142, 43, 60_000)
+    assert !app.has_team() && app.cursor == "a"
+    // The next message of the person is about something else.
+    let _ = app.on_msg(frame("event", vitals.core.Event { seq: 6, ts: 61_000, agent: "a", kind: "user", text: "Next", why: "you" }.to_line()))
+    app.fit(142, 43, 62_000)
+    assert app.helper_rows() == 0
+}
+
+test "without room beside it, or when the person wants rows, the score stands above the message line" {
+    for (w, h, team) in [(100u64, 40u64, "beside"), (160, 40, "rows")] {
+        let app = leading([helper("h1", "working", 2000), helper("h2", "needs_you", 3000)], w, h)
+        app.settings.team = team.clone()
+        app.fit(w, h, 10_000)
+        let rows = picture_of(mut app, w.to_u16(), h.to_u16()).lines()
+        assert !app.team.beside && app.main_width() == w
+        // The lead, both helpers and a blank one above the box.
+        assert rows[h - 3].contains("What next?") && rows[h - 7].contains("Agent a") && rows[h - 6].contains("Agent h1") && rows[h - 6].contains("Doing h1") && rows[h - 5].contains("Agent h2")
+        // Enter opens the chat of the one with the keys, and so does a click.
+        let _ = app.on_key(terminal.KEY_TAB, 0)
+        app.fit(w, h, 10_000)
+        assert app.is_lit() && app.cursor == "h2"
+        let _ = app.on_key(terminal.KEY_ENTER, 0)
+        app.fit(w, h, 10_000)
+        assert app.cursor == "h2" && !app.has_team() && app.reader.story.id == "h2"
+    }
+}
+
+test "/helpers goes to the team as Tab does, and a name with it picks one" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
+    press(mut app, "/helpers")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    app.fit(142, 43, 10_000)
+    assert app.cursor == "h2" && app.is_lit() && app.box.input.is_empty()
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    app.fit(142, 43, 10_000)
+    press(mut app, "/helpers Agent h1")
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    app.fit(142, 43, 10_000)
+    assert app.cursor == "h1" && app.is_lit() && app.team.chosen
+}
+
+/// The time for 60 letters, each with its own drawing, in milliseconds.
+fn typing_ms(mut a: App, w: u16, h: u16) -> u64 needs { std.sys.Clock } {
+    let t = tui.TestApp.new<Msg>(w, h)
+    let from = vitals.core.now_ms()
+    for i in 0u64..60 {
+        press(mut a, "x")
+        a.fit(w.to_u64(), h.to_u64(), 100_000 + i * 20)
+        t.draw { mut v => a.draw(mut v) }
+    }
+    vitals.core.now_ms() - from
+}
+
+/// The chat `a` with 8 helpers that ran 150 commands each.
+fn busy_team() -> App {
+    let app = leading([helper("h$i", "working", 2000 + i) for i in 0u64..8], 200, 55)
+    for r in 0u64..8 {
+        for k in 0u64..150 {
+            let (seq, ts) = (6 + 2 * k, 9000 + k * 600)
+            let _ = app.on_msg(frame("event", vitals.core.Event { seq, ts, agent: "h$r", kind: "tool", tool: "Bash", call: "c$k", text: "Runs", detail: "{\"command\":\"npm test $k\"}" }.to_line()))
+            let _ = app.on_msg(frame("event", vitals.core.Event { seq: seq + 1, ts: ts + 400, agent: "h$r", kind: "result", tool: "Bash", call: "c$k", detail: std.text.repeat("a line that it printed\n", 40) }.to_line()))
+        }
+    }
+    // The first drawing measures what came.
+    let _ = picture_of(mut app, 200, 55)
+    app
+}
+
+test "eight busy helpers with long histories do not make typing slow" {
+    provide { std.sys.Host } {
+        let (alone, app) = (leading([], 200, 55), busy_team())
+        assert app.columns.len() == 9 && app.columns[1].story.items.len() > 150
+        let (before, with) = (typing_ms(mut alone, 200, 55), typing_ms(mut app, 200, 55))
+        // A frame at 60 a second has 16 ms. Tests run on a computer that is busy with others.
+        assert with < before + 60 * 16
+    }
+}
+
+test "many helpers leave room for the conversation, in every window" {
+    let many = [helper("h$i", if i == 11 { "needs_you" } else { "working" }, 2000 + i) for i in 0u64..12]
+    for (w, h) in [(40u16, 10u16), (60u16, 15u16), (80u16, 24u16), (120u16, 12u16), (142u16, 43u16), (200u16, 60u16)] {
+        let app = leading(many, w.to_u64(), h.to_u64())
+        let text = picture_of(mut app, w, h)
+        // Who asks always has a row.
+        assert text.contains("Agent h11") && text.contains("What next?") && app.talk_rows() >= h.to_u64() / 4
+        assert app.team.more == 0 || text.contains("more, Ctrl+G")
+        for l in text.lines() { assert l.str_width() <= w.to_u64() }
+    }
+}
+
+test "a helper that goes away while it has the keys gives them back" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    let _ = app.on_msg(frame("gone", "h2"))
+    app.fit(142, 43, 10_000)
+    assert app.cursor == "a" && app.team.rows == ["h1"] && app.columns.len() == 2 && app.reader.story.id == "a"
+    // The lead goes too: nothing of it stays.
+    let _ = app.on_msg(frame("gone", "a"))
+    app.fit(142, 43, 10_000)
+    assert !app.has_team() && app.columns.is_empty() && app.find(app.cursor) is .Some(_)
+}
+
+test "each helper that shows is loaded once, and then only listens" {
+    let app = App { user_home: "/Users/me", here: "/work", pane: .Story }
+    app.fit(142, 43, 10_000)
+    let _ = app.on_msg(online([vitals.core.Agent { turn_started: 1000, ..some_agent("a", "working") }, helper("h1", "working", 2000), helper("h2", "working", 3000)]))
+    app.go("a")
+    app.calls.clear()
+    for s in 10u64..20 { app.fit(142, 43, s * 1000) }
+    let loads = [c.clone() for c in app.calls if c is .Load { .. }]
+    assert loads.len() == 2
+    tell_team(mut app)
+    // A live event of one that is not in the light still moves its bars.
+    let _ = app.on_msg(frame("event", vitals.core.Event { seq: 6, ts: 19_000, agent: "h1", kind: "tool", tool: "Bash", text: "Runs" }.to_line()))
+    for s in 20u64..30 { app.fit(142, 43, s * 1000) }
+    assert ![c.clone() for c in app.calls if c is .Load { .. }].any({ _ => true })
+    assert picture_of(mut app, 142, 43).lines()[2].contains("Agent h1")
+}
