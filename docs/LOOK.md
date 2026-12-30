@@ -51,7 +51,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
 ## Your agents
 
-The first screen when there are chats, and Ctrl+A or `/agents` from everywhere. It is where the person runs the work from.
+Ctrl+G or `/agents` from everywhere. It is where the person runs the work from. The keys of the list work here too.
 
 ```
   Your agents                                                5H LIMIT   WEEK   TODAY    TOKENS   MAC
@@ -66,9 +66,8 @@ The first screen when there are chats, and Ctrl+A or `/agents` from everywhere. 
 
 - Two rows for each: sign, name, pulse, folder, how long, and what it does now. Helpers stand under their lead, two columns in.
 - **Order:** who asks, who failed, who works, who waits, then the rest by time. Whoever needs the person is always on top.
-- **Work without opening a chat:** type to answer the lit one, Enter sends. With nothing lit, Enter starts a new chat. `@name` writes
-  to another one, Esc and then the usual keys stop, undo, review and delete.
-- More than fit: one row each, first for those that are done.
+- **Later, work without opening a chat:** type to answer the lit one, `@name` writes to another one.
+- More than fit: first without the blank rows, then one row each.
 - It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
 
 ## Widgets

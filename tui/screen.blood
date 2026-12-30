@@ -27,6 +27,7 @@ pub struct Hint { pub key: str, pub code: u32, pub label: str }
 
 /// Takes the size of the screen and brings everything that depends on it up to date. Runs before every frame.
 pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
+    if !(a.pane is .List) { a.overview = false }
     let had_both = a.has_both()
     a.too_small = width < LEAST_WIDTH || height < LEAST_HEIGHT
     // Nothing is drawn below that, but sizes are still worked out, so they never go below it.
@@ -89,10 +90,10 @@ pub fn App.head_rows(a: App) -> u64 { if !a.is_split() { 0 } else if a.is_roomy(
 pub fn App.talk_rows(a: App) -> u64 { std.num.max<u64>(std.u64.saturating_sub(a.body_rows(), a.head_rows() + a.box_height()), 1) }
 
 /// Rows for agents in the list.
-pub fn App.list_rows(a: App) -> u64 { if a.has_both() { std.num.max<u64>(a.height - if a.is_roomy() { 2 } else { 0 }, 1) } else { a.body_rows() } }
+pub fn App.list_rows(a: App) -> u64 { if a.has_both() { std.num.max<u64>(a.height - if a.is_roomy() { 2 } else { 0 }, 1) } else if a.overview { std.num.max<u64>(a.body_rows() / a.agent_rows(), 1) } else { a.body_rows() } }
 
 /// Whether the list and a timeline fit beside each other.
-pub fn App.has_both(a: App) -> bool { a.width >= BOTH }
+pub fn App.has_both(a: App) -> bool { a.width >= BOTH && !a.overview }
 
 /// The list shows while the keys work on it, and beside the timeline when the person opened it to stay.
 pub fn App.shows_list(a: App) -> bool { !a.rows.is_empty() && a.accounts is .None && (a.pane is .List || a.list_open && a.has_both()) }
@@ -158,6 +159,7 @@ priv fn App.draw_main(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 
 priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.accounts is .Some(list) { return a.draw_accounts(mut v, t, list) }
+    if a.shows_list() && a.overview { return a.draw_overview(mut v, t) }
     if a.shows_list() && !a.has_both() { return a.draw_list(mut v, t) }
     if a.is_split() { return a.draw_columns(mut v, t) }
     v.row(width: .Fill, height: .Fill) { mut v =>
@@ -182,6 +184,7 @@ priv fn App.edge(a: App) -> str { std.text.repeat(" ", a.before()) }
 /// What the top line is about, and what there is to say about it.
 priv fn App.title(a: App) -> (str, str) {
     if a.accounts is .Some(_) { return ("Accounts", "Agents use the first one that is ready") }
+    if a.overview { return ("Your agents", "") }
     if !a.shows_chat() { return ("Vitals", "") }
     let i = a.find(a.reader.story.id) ?? return (if a.fresh { "New chat" } else { "Vitals" }, "")
     (a.name_of(a.agents[i].id), std.text.join([x.clone() for x in [a.news_of(a.agents[i]), a.reader.place_words()] if !x.is_empty()], "   "))
@@ -367,6 +370,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { out.push(hint("Ctrl+C", 0, "stop")) }
         out.push(hint("Alt+Enter", 0, "new line"))
         out.push(hint("Esc", terminal.KEY_ESCAPE, "keys"))
+        out.push(hint("Ctrl+G", 0, "your agents"))
         out.push(hint("Ctrl+F", 0, "find a chat"))
         return out
     }

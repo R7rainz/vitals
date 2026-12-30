@@ -40,6 +40,7 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: TEAM.clone(), name: "team", about: "helpers build it, then somebody else checks it", takes: .Words, example: "build the export page with tests", skill: true }
         Command { group: TEAM.clone(), name: "plan", about: "a plan first, nothing changes until you say yes", takes: .Words, example: "add a discount from 20 items on", skill: true }
         Command { group: TEAM.clone(), name: "review", about: "a second agent looks for faults in the changes" }
+        Command { group: TEAM.clone(), name: "agents", about: "all of them, and what each one does. Ctrl+G too" }
         Command { group: TEAM.clone(), name: "helpers", about: "go to a helper of this chat", takes: .Helper }
         Command { group: TEAM.clone(), name: "chats", about: "go to another chat", takes: .Chat, also: ["resume"] }
         Command { group: LATER.clone(), name: "automate", about: "something that runs by itself, again and again", takes: .Words, example: "every weekday 09:00 look at new issues", skill: true }
@@ -69,6 +70,7 @@ priv fn App.can_use(a: App, c: Command) -> bool {
     match c.name {
         "review" | "copy" | "check" => there
         "timeline" | "undo" => there && !a.reader.story.asks.is_empty()
+        "agents" => !a.agents.is_empty()
         "helpers" => a.helpers_of(a.cursor).1 > 0
         "continue" => a.find(a.cursor) is .Some(i) && !a.agents[i].is_busy()
         "chats" => a.agents.len() > if there { 1 } else { 0 }
@@ -183,6 +185,7 @@ fn App.obey(mut a: App, text: str) -> bool {
         "review" => a.review()
         "continue" => a.carry_on()
         "quit" => a.leaving = true
+        "agents" => a.open_overview()
         "check" => a.calls.push(.Check { id: a.cursor.clone() })
         "help" => {
             // The next key is one of those shown, not a letter for the box.

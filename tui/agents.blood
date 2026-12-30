@@ -1,0 +1,102 @@
+/// Your agents: every agent on one screen, with its newest steps as bars, what it does now and what it needs. It is the agent
+/// list on the whole window, so cursor, order and keys are the same. Draws from the agents' records alone and reads no history.
+namespace vitals.tui
+
+/// The narrowest and the widest picture of an agent's steps.
+const LEAST_BARS: u64 = 12
+const MOST_WIDE: u64 = 56
+/// Below this width there is no room for bars and folders.
+const HAS_BARS: u64 = 72
+/// For the state or the time at the right edge.
+const RIGHT: u64 = 12
+
+/// Shows them, with the keys on the one that needs the person first.
+fn App.open_overview(mut a: App) {
+    if a.rows.is_empty() { return a.say("There are no agents yet", false) }
+    if a.split { a.end_split() }
+    a.accounts = .None
+    a.overview = true
+    if a.fresh || a.find(a.cursor) is .None {
+        a.fresh = false
+        a.cursor = a.agents[a.rows[0].at].id.clone()
+    }
+    a.free_top = false
+    a.go_to_list()
+}
+
+/// Rows for each agent: with a blank one between, close together, or one alone when there are many.
+fn App.agent_rows(a: App) -> u64 {
+    let n = a.rows.len()
+    if n * 3 <= a.body_rows() { 3 } else if n * 2 <= a.body_rows() { 2 } else { 1 }
+}
+
+/// Two rows of bars for the newest steps in `beats`, as an agent's record keeps them, on a flat line of `width` cells. The
+/// newest is at the right. `lasted` is how long the step takes so far that still runs, in milliseconds.
+fn two_rows(beats: str, width: u64, lasted: u64) -> (Vec<Piece>, Vec<Piece>) {
+    let (high, low): (Vec<Piece>, Vec<Piece>) = ([], [])
+    let n = beats.len() / 2
+    let shown = std.num.min<u64>(n, width)
+    let flat = width - shown
+    add(mut high, std.text.repeat(" ", flat), .Soft)
+    add(mut low, std.text.repeat("▁", flat), .Soft)
+    for i in n - shown..n {
+        let (kind, took) = (beats.byte(2 * i), beats.byte(2 * i + 1))
+        let runs = took == '.'
+        let ink: Ink = if runs { .Live } else {
+            match kind { 'r' | 's' => .Read, 'e' => .Change, 'x' => .Run, 'f' => .Bad, _ => .Team }
+        }
+        // Eighths of a cell, over two cells.
+        let tall = 2 * (if runs { vitals.core.height_of(lasted) } else { std.num.min<u64>(std.u64.saturating_sub(took.to_u64(), 48), 7) } + 1)
+        add(mut low, BARS[std.num.min<u64>(tall, 8) - 1], ink)
+        add(mut high, if tall > 8 { BARS[tall - 9] } else { " " }, ink)
+    }
+    (high, low)
+}
+
+/// Adds `text` to the last piece when it has the same colour.
+priv fn add(mut out: Vec<Piece>, text: str, ink: Ink) {
+    let last = out.len()
+    if last > 0 && out[last - 1].ink == ink { out[last - 1].text.push(text) } else { out.push(Piece { text: text.clone(), ink }) }
+}
+
+fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
+    let (width, margin, tall) = (a.width, a.margin(), a.agent_rows())
+    let room = width - 2 * margin
+    let bars = if width < HAS_BARS || tall == 1 { 0 } else { std.num.clamp<u64>(room * 2 / 5, LEAST_BARS, MOST_WIDE) }
+    let place = if width < HAS_BARS { 0 } else { std.num.min<u64>(room / 8, 18) }
+    // Name and what it does share what is left.
+    let words = std.u64.saturating_sub(room, 3 + bars + place + RIGHT + if bars > 0 { 5 } else { 0 })
+    for r in a.top..std.num.min<u64>(a.rows.len(), a.top + a.list_rows()) {
+        let x = a.agents[a.rows[r].at]
+        let (here, asks) = (x.id == a.cursor, x.state == "needs_you")
+        let ground: Ground = if here { .Lit } else if asks { .Need } else { .None }
+        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+        let said = if doing.is_empty() || x.state == "idle" { "$word $doing".trim().clone() } else { doing }
+        let deep = std.text.repeat("  ", a.rows[r].depth)
+        let name = "$deep${clean(x.name, false)}"
+        let (high, low) = two_rows(x.beats, bars, since(x.beat_from, a.now))
+        let sign = Piece { text: "${a.sign_of(x)}  ", ink: if asks { .Ask } else { ink_of(state_of(x)) } }
+        let mark = Piece { text: pad(if here { a.look.cursor.clone() } else { "" }, margin), ink: .Mark }
+        let gap = Piece { text: if bars > 0 { "  " } else { "" }, ink: .Soft }
+        let side = if asks { Piece { text: pad_left("ASKS YOU", RIGHT), ink: .Ask } } else if x.state == "failed" { Piece { text: pad_left("FAILED", RIGHT), ink: .Bad } } else { Piece { text: pad_left(time_of(x, a.now), RIGHT), ink: if x.state == "working" { .Live } else { .Soft } } }
+        let folder = if bars > 0 { "   ${pad(short_dir(x.dir, a.user_home), place)}" } else { pad(short_dir(x.dir, a.user_home), place) }
+        let ink: Ink = if x.is_busy() || asks || here { .Strong } else { .Text }
+        if tall == 1 {
+            let names = std.num.min<u64>(words / 2, 30)
+            a.line_on(mut v, t, width, ground, [mark, sign, Piece { text: pad(name, names), ink }, Piece { text: "  ${pad(said, std.u64.saturating_sub(words, names + 2))}", ink: .Soft }, Piece { text: folder, ink: .Soft }, side])
+            v.on_click(Msg.Click { on: .Agent { row: r } })
+            continue
+        }
+        let first: Vec<Piece> = [mark, sign, Piece { text: pad(name, words), ink }, gap.clone()]
+        first.append_move(move high)
+        first.append_move([Piece { text: folder, ink: .Soft }, side])
+        a.line_on(mut v, t, width, ground, first)
+        v.on_click(Msg.Click { on: .Agent { row: r } })
+        let second: Vec<Piece> = [Piece { text: std.text.repeat(" ", margin + 3) }, Piece { text: pad("$deep$said", words), ink: if asks { .Ask } else if x.state == "failed" { .Bad } else { .Soft } }, gap]
+        second.append_move(move low)
+        if here { second.push(Piece { text: pad_left(if asks { "Enter answers" } else { "Enter opens" }, (if bars > 0 { 3 } else { 0 }) + place + RIGHT), ink: .Soft }) }
+        a.line_on(mut v, t, width, ground, second)
+        v.on_click(Msg.Click { on: .Agent { row: r } })
+        if tall == 3 { a.line(mut v, t, width, false, []) }
+    }
+}

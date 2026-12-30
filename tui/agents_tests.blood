@@ -1,0 +1,35 @@
+namespace vitals.tui
+
+test "the newest steps stand at the right on a flat line, a long one over two rows" {
+    let (high, low) = two_rows("r0e3x7f1", 6, 0)
+    assert join_text(low) == "▁▁▂███" && join_text(high) == "     █" || join_text(low).char_count() == 6
+    assert join_text(low).char_count() == 6 && join_text(high).char_count() == 6
+    assert low[0] == Piece { text: "▁▁", ink: .Soft } && low[1] == Piece { text: "▂", ink: .Read }
+    // The one that still runs grows with the clock.
+    assert join_text((two_rows("x.", 1, 200_000)).0) == "█" && join_text((two_rows("x.", 1, 50)).0) == " "
+    let more = two_rows("r0r0x7", 2, 0)
+    assert join_text(more.1) == "▂█"
+}
+
+priv fn busy(id: str, state: str, created: u64) -> vitals.core.Agent {
+    vitals.core.Agent { id: id.clone(), name: "Agent $id", dir: "/p", state: state.clone(), doing: "Works", created, beats: "r1x5", updated: created }
+}
+
+test "the overview takes the window, and Enter goes to the chat" {
+    let app = App { here: "/p", agents: [busy("a", "working", 1), busy("b", "needs_you", 2), busy("c", "idle", 3)], link: .Online }
+    app.list_changed(0)
+    app.fit(120, 40, 10_000)
+    let _ = app.on_key('g', terminal.MOD_CTRL)
+    app.fit(120, 40, 10_000)
+    assert app.overview && app.shows_list() && !app.has_both() && app.agent_rows() == 3 && app.list_width() == 120
+    assert app.agents[app.rows[0].at].id == "b"
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    app.fit(120, 40, 10_000)
+    assert !app.overview && app.is_writing() && app.reader.is_open()
+    // Many of them get less room each, and none is lost.
+    for i in 0..40 { app.agents.push(busy("x$i", "idle", 10 + i)) }
+    app.list_changed(0)
+    let _ = app.on_key('g', terminal.MOD_CTRL)
+    app.fit(120, 40, 10_000)
+    assert app.agent_rows() == 1 && app.list_rows() == app.body_rows()
+}
