@@ -103,7 +103,8 @@ fn open_file(path: str, to: Clipboard) -> str needs { std.sys.Fs, std.sys.Proces
     let info = std.sys.Fs.stat(path) ?? fail no("${last_part(path)} is not there any more")
     if !(info.kind is .File) { fail no("${last_part(path)} is no file") }
     try {
-        let cmd = std.sys.command(if std.sys.Fs.exists("/usr/bin/open")? { "/usr/bin/open" } else { "xdg-open" })
+        // Only a Mac has `sips`. On Linux `/usr/bin/open` can be another program.
+        let cmd = std.sys.command(if std.sys.Fs.exists(SIPS)? { "/usr/bin/open" } else { "xdg-open" })
         cmd.args = [path.clone()]
         cmd.timeout_ns = 10_000_000_000
         let _ = std.sys.Process.run(cmd)?
