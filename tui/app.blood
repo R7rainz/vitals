@@ -139,6 +139,8 @@ pub struct App {
     pub overview: bool = false
     /// What it opens with.
     pub start: Start = .Last
+    /// What waited unsent in a new chat when the app began.
+    pub old_draft: str = ""
     /// The person typed `/quit`.
     pub leaving: bool = false
     /// When Ctrl+C was pressed without anything to stop.
@@ -331,8 +333,8 @@ priv fn App.start_from(mut a: App, state: str) {
     a.slots = now.slots
     a.cut_seen = false
     a.list_changed(before)
-    // Not when the person already typed something for a new agent.
-    if a.opening && a.accounts is .None && a.outbox.is_empty() && a.box.input.is_empty() {
+    // Without a wish it stays with what the person has typed for a new agent.
+    if a.opening && a.accounts is .None && a.outbox.is_empty() && (a.box.input.is_empty() || !(a.start is .Last)) {
         // Esc counts, also when it was pressed before the first answer.
         let was = a.writing
         a.open_first()

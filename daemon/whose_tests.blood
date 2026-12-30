@@ -6,11 +6,11 @@ priv fn two_in(tmp: str) -> (vitals.core.Agent, vitals.core.Agent) needs { std.s
     (a.clone(), vitals.core.Agent { id: "b1", name: "Two", parent: a.id.clone(), ..a.clone() })
 }
 
-/// A step of `id` that ended well.
-priv fn did(id: str, tool: str, input: str, ok: bool) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+/// A step of `id` that ended well, with this answer.
+priv fn did(id: str, tool: str, input: str, said: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let call = "$id-$tool-$input"
     publish(vitals.core.Event { kind: "tool", agent: id.clone(), tool: tool.clone(), detail: input.clone(), call: call.clone() })
-    publish(vitals.core.Event { kind: "result", agent: id.clone(), tool: tool.clone(), ok, call })
+    publish(vitals.core.Event { kind: "result", agent: id.clone(), tool: tool.clone(), detail: said.clone(), call })
 }
 
 /// The files and the `why` of the newest change of `id`.
@@ -33,19 +33,19 @@ test "what a helper writes in the folder of its lead is not the lead's change, a
                 let before = said(try save_files(home, a, true))
                 let _ = saves_sh(a.dir, "echo two > work; echo t > secret; echo 1 > one.txt; rm swap; mkdir swap; echo 1 > swap/in")?
                 // The lead only started its helper. The helper names one file and runs a command for the rest.
-                did(b.id, "Write", "{\"file_path\":\"${a.dir}/one.txt\",\"content\":\"1\"}", true)
-                did(b.id, "Bash", "{\"command\":\"make\"}", true)
+                did(b.id, "Write", "{\"file_path\":\"${a.dir}/one.txt\",\"content\":\"1\"}", "")
+                did(b.id, "Bash", "{\"command\":\"make\"}", "")
                 let after = said(try save_files(home, a, false))
                 publish_own_change(a, before, after, NOON, "")
                 assert change_of(a.id) == ("", "")
 
                 // It wrote two of them itself.
-                did(a.id, "Edit", "{\"file_path\":\"work\"}", true)
-                did(a.id, "write_file", "{\"file_path\": \"${a.dir}/secret\", \"content\": \"cut in the mid", true)
+                did(a.id, "Edit", "{\"file_path\":\"work\"}", "")
+                did(a.id, "write_file", "{\"file_path\": \"${a.dir}/secret\", \"content\": \"cut in the mid", "")
                 publish_own_change(a, before, after, NOON, "")
-                assert change_of(a.id) == ("M\tsecret\nM\twork", "")
+                // The command may have been at them as well.
+                assert change_of(a.id) == ("M\tsecret\nM\twork", SHARED)
                 let e = (vitals.core.read_events(home, a.id, 0, 0, 1)?)[0].clone()
-                assert mixed_change(a.id, e.seq).is_empty()
                 let range = e.call.split_once("..") ?? { assert false; return }
                 let _ = said(try take_back(home, a, range.before, range.after, after))
                 assert saves_sh(a.dir, "cat work secret one.txt swap/in; mode secret")? == "one\ns\n1\n1\n600"
@@ -73,8 +73,8 @@ test "a change that two agents may have made asks before it is undone" {
                 publish_own_change(a, before, after, NOON, "")
                 assert change_of(a.id) == ("A\tmade\nM\twork", "")
                 // Both wrote the same file.
-                did(a.id, "Write", "{\"file_path\":\"work\"}", true)
-                did(b.id, "Write", "{\"file_path\":\"work\"}", true)
+                did(a.id, "Write", "{\"file_path\":\"work\"}", "")
+                did(b.id, "Write", "{\"file_path\":\"work\"}", "")
                 publish_own_change(a, before, after, NOON, "")
                 assert change_of(a.id) == ("A\tmade\nM\twork", SHARED)
                 assert mixed_change(a.id, (vitals.core.read_events(home, a.id, 0, 0, 1)?)[0].seq).contains("at the same time")
@@ -86,24 +86,109 @@ test "a change that two agents may have made asks before it is undone" {
     }
 }
 
+/// What `touched` says about an agent in `/p` with this history, for a turn that began at 10.
+priv fn after_steps(home: str, events: Vec<vitals.core.Event>) -> Touched needs { std.sys.Fs } fails { std.sys.IoError } {
+    vitals.core.save_agent(home, vitals.core.Agent { id: "a1", name: "One", dir: "/p" })?
+    if std.sys.Fs.exists("$home/agents/a1/events.jsonl")? { std.sys.Fs.remove("$home/agents/a1/events.jsonl")? }
+    for e in events { vitals.core.append_event(home, vitals.core.Event { agent: "a1", ..e.clone() })? }
+    touched(home, "a1", 10, "/p")?
+}
+
 priv fn step(ts: u64, tool: str, call: str) -> vitals.core.Event { vitals.core.Event { kind: "tool", ts, tool: tool.clone(), call: call.clone(), detail: "{\"file_path\":\"/p/$call\"}" } }
 
 priv fn step_end(ts: u64, tool: str, call: str, ok: bool) -> vitals.core.Event { vitals.core.Event { kind: "result", ts, tool: tool.clone(), call: call.clone(), ok } }
 
 test "only steps from the time of the turn count, and only those that can have changed something" {
     provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
         // `old` ended before, `on` went on into it, `no` failed, and reading changes nothing.
-        let t = touched([
+        let t = after_steps(home, [
             step(1, "Write", "old"), step_end(2, "Write", "old", true), step(3, "Write", "on"), step(11, "Write", "no"), step_end(12, "Write", "no", false),
             step_end(12, "Write", "on", true), step(13, "Read", "seen"), step(14, "Write", "new"),
-        ], 10, "/p")
+        ])?
         assert !t.runs && t.files.len() == 2 && t.files.contains("/p/on") && t.files.contains("/p/new")
+        // One that went on in the background can change files until the turn ends, so its own end does not matter.
+        assert after_steps(home, [step(1, "Bash", "a"), step_end(2, "Bash", "a", true)])?.runs
         // A command that failed may have changed files. One from a turn that was cut off long ago is over.
-        assert touched([step(11, "Bash", "a"), step_end(12, "Bash", "a", false)], 10, "/p").runs
-        assert !touched([step(1, "Bash", "a"), vitals.core.Event { kind: "stopped", ts: 2 }], 10, "/p").runs
+        assert after_steps(home, [step(11, "Bash", "a"), step_end(12, "Bash", "a", false)])?.runs
+        assert !after_steps(home, [step(1, "Bash", "a"), vitals.core.Event { kind: "stopped", ts: 2 }])?.runs
         // Without a name it can be any file.
-        assert touched([vitals.core.Event { kind: "tool", ts: 11, tool: "Write", detail: "{}" }], 10, "/p").runs
+        assert after_steps(home, [vitals.core.Event { kind: "tool", ts: 11, tool: "Write", detail: "{}" }])?.runs
     }
     assert named_file(r#"{"content":"\"file_path\":\"/wrong\"","file_path":"/a \"b\"/c"}"#) == "/a \"b\"/c"
     assert named_file(r#"{"notebook_path": "/n.ipynb"}"#) == "/n.ipynb" && named_file(r#"{"file_path":"/cut"#).is_empty()
+}
+
+test "of a history of many megabytes only the end is read" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        vitals.core.save_agent(home, vitals.core.Agent { id: "a1", name: "One", dir: "/p" })?
+        let old = vitals.core.Event { kind: "result", agent: "a1", ts: 1, tool: "Read", detail: "x".repeat(100_000) }
+        for _ in 0..200 { vitals.core.append_event(home, old)? }
+        for e in [step(2, "Write", "old"), vitals.core.Event { kind: "done", ts: 3 }, step(11, "Write", "new")] { vitals.core.append_event(home, vitals.core.Event { agent: "a1", ..e.clone() })? }
+        let t = touched(home, "a1", 10, "/p")?
+        assert t.files.len() == 1 && t.files.contains("/p/new")
+        // Of 20 MB.
+        assert t.read > 0 && t.read < 1_000_000
+    }
+}
+
+/// `a1` ran a command and made `made`, `b1` edited `work` and made `new`. Who has what, and is it in doubt?
+test "a command and an edit in one folder leave both with the file and a question, but a new file has one maker" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let (a, b) = two_in(tmp.path())?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live } {
+                vitals.core.Hub.add(a)?
+                vitals.core.Hub.add(b)?
+                let (before, other) = (said(try save_files(home, a, true)), said(try save_files(home, b, true)))
+                let _ = saves_sh(a.dir, "echo ada >> work; echo bob >> work; echo x > other; printf 'by b' > new; printf 'by a' > made")?
+                let (after, then) = (said(try save_files(home, a, false)), said(try save_files(home, b, false)))
+                did(a.id, "Bash", "{\"command\":\"echo ada >> work; echo x > other\"}", "")
+                did(a.id, "Write", "{\"file_path\":\"made\",\"content\":\"by a\"}", "File created successfully at: made")
+                did(b.id, "Edit", "{\"file_path\":\"work\"}", "")
+                did(b.id, "write_file", "{\"file_path\":\"new\",\"content\":\"by b\"}", "Created new")
+                publish_own_change(a, before, after, NOON, "")
+                assert change_of(a.id) == ("A\tmade\nA\tother\nM\twork", SHARED)
+                publish_own_change(b, other, then, NOON, "")
+                assert change_of(b.id) == ("A\tnew\nM\twork", SHARED)
+            }
+        }
+    }
+}
+
+test "what an agent did that was deleted meanwhile is in doubt" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let (a, b) = two_in(tmp.path())?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live } {
+                vitals.core.Hub.add(a)?
+                vitals.core.Hub.add(b)?
+                let before = said(try save_files(home, a, true))
+                let _ = saves_sh(a.dir, "echo 1 > one.txt")?
+                let after = said(try save_files(home, a, false))
+                did(b.id, "Write", "{\"file_path\":\"one.txt\"}", "")
+                vitals.core.Hub.remove(b.id)?
+                // It ran nothing itself, so the file is not from it.
+                publish_own_change(a, before, after, NOON, "")
+                assert change_of(a.id) == ("", "")
+                did(a.id, "Bash", "{\"command\":\"ls\"}", "")
+                publish_own_change(a, before, after, NOON, "")
+                assert change_of(a.id) == ("A\tone.txt", SHARED)
+                // One that did nothing since then is no reason to ask.
+                publish_own_change(a, before, after, NOON * 1000 + 1, "")
+                assert change_of(a.id) == ("A\tone.txt", "")
+            }
+        }
+    }
 }
