@@ -2077,6 +2077,39 @@ Answer yes to save it\.$""")
         self.assertTrue(self.until(lambda: "let its chat continue" in self.planned(id)["note"]))
         self.assertTrue(self.agent(cut)["cut_off"])
 
+    def test_damaged_files_are_put_aside_and_told_once(self):
+        id = self.wait(self.new("step"), "idle")["id"]
+        self.proc.terminate(), self.proc.wait(20)
+        os.makedirs(f"{self.home}/agents/broken")
+        for name in ("automations.json", "checks.json", "spend.json", "agents/broken/agent.json"):
+            with open(f"{self.home}/{name}", "w") as f:
+                f.write('[{"id":')
+        open(f"{self.home}/key", "w").close()
+        self.start()
+        self.assertEqual((len(self.key), os.stat(f"{self.home}/key").st_mode & 0o777), (64, 0o600))
+        self.assertEqual(self.agent(id)["state"], "idle")
+        self.assertEqual(self.call("GET", "/api/automations"), (200, []))
+        kept = sorted(os.listdir(f"{self.home}/damaged"), key=lambda n: n.split("-")[1])
+        self.assertEqual([n.split("-")[1] for n in kept], ["automations.json", "checks.json", "spend.json"])
+        for name in kept:
+            with open(f"{self.home}/damaged/{name}") as f:
+                self.assertEqual(f.read(), '[{"id":')
+
+        def app():
+            return urllib.request.urlopen(urllib.request.Request(URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=10)
+        first = app()
+        while first.readline().decode().strip() != "event: notice":
+            pass
+        told = json.loads(first.readline().decode()[5:])
+        self.assertEqual(told["title"], "Damaged files")
+        self.assertTrue(told["text"].startswith("1 chat cannot be read and is not shown. automations, project checks, usage of the last days start empty"), told)
+        second, seen = app(), []
+        time.sleep(1)
+        self.call("DELETE", f"/api/agents/{id}")
+        while "event: gone" not in seen:
+            seen.append(second.readline().decode().strip())
+        self.assertNotIn("event: notice", seen)
+
     def test_open_apps_hear_of_automations(self):
         stream = urllib.request.urlopen(urllib.request.Request(
             URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=60)
