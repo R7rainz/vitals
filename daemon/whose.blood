@@ -16,8 +16,12 @@ fn commands(tool: str) -> bool { tool is "Bash" | "run_command" }
 priv struct Touched {
     /// Full paths, without links on the way.
     files: Set<str>
+    /// The files that it made itself, each with the fingerprint of all that it wrote into it.
+    made: Map<str, str>
     /// It ran commands, or a step whose file is not known. Those can have changed anything.
     runs: bool
+    /// Bytes of its history that were read for this.
+    read: u64 = 0
 }
 
 /// `publish_change` for the turn that began at `since`, without what others did. Nothing when all of it was theirs.
@@ -37,46 +41,78 @@ priv fn own_part(a: vitals.core.Agent, before: str, after: str, since: u64) -> (
     let others: Vec<Touched> = []
     for b in vitals.core.Hub.all() {
         if b.id == a.id || (b.updated < since && !b.is_busy()) { continue }
-        let t = touched(vitals.core.read_events(home, b.id, 0, 0, std.u64.MAX)?, since, b.dir)
+        let t = touched(home, b.id, since, b.dir)?
         // A command elsewhere is not about this folder.
         if t.runs && (project_root(b.dir) ?? "") != root { t.runs = false }
         if t.runs || !t.files.is_empty() { others.push(move t) }
     }
+    for dir in vitals.core.Hub.gone_since(since) {
+        if (project_root(dir) ?? "") == root { others.push(Touched { files: Set.new(), made: Map.new(), runs: true }) }
+    }
     if others.is_empty() { return (before.clone(), false) }
-    let mine = touched(vitals.core.read_events(home, a.id, 0, 0, std.u64.MAX)?, since, a.dir)
+    let mine = touched(home, a.id, since, a.dir)?
     let ran = others.any({ t => t.runs })
     let theirs: Vec<str> = []
     let doubt = false
     for file in changed_names(home, a, before, after)? {
         let path = "$root/$file"
         let named = others.any({ t => t.files.contains(path) })
-        if mine.files.contains(path) { doubt = doubt || named } else if named || (ran && !mine.runs) { theirs.push(file.clone()) } else if ran { doubt = true }
+        if !named && !ran { continue }
+        // Word for word as its maker wrote it, so nobody else has a part in it. A file that was there before can hold what
+        // somebody did to it, although the newest text comes from one agent alone.
+        let now = if (try std.sys.Fs.read_regular_bounded_nofollow(path, vitals.engines.MAX_INPUT)) is .Ok(text) { print_of(text.view_of()) } else { "" }
+        if (mine.made.get_cloned(path) ?? "-") == now { continue }
+        let made = others.any({ t => (t.made.get_cloned(path) ?? "-") == now })
+        // Without a command it changed only what it named.
+        if made || !(mine.files.contains(path) || mine.runs) { theirs.push(file.clone()) } else { doubt = true }
     }
     (if theirs.is_empty() { before.clone() } else { leave_out(home, a, before, after, theirs)? }, doubt)
 }
 
-/// What these events of one agent, working in `dir`, may have changed since then. A step that began before counts when it had
-/// not ended.
-priv fn touched(events: Vec<vitals.core.Event>, since: u64, dir: str) -> Touched needs { std.sys.Fs } {
-    let steps: Vec<vitals.core.Event> = []
-    for e in events {
-        match e.kind {
-            "tool" => if writes(e.tool) || commands(e.tool) { steps.push(e.clone()) }
-            // A write that failed changed nothing. A command that failed may have.
-            "result" => if e.ts < since || (!e.ok && writes(e.tool)) { steps = steps.filter { s => s.call != e.call } }
-            "user" | "done" | "stopped" | "error" | "paused" => if e.ts < since { steps = [] }
-            _ => {}
+/// What agent `id`, working in `dir`, may have changed since then. A step that began before counts when it had not ended, and
+/// a command until its turn ends, because it can leave something running. Goes back only to the start of that turn.
+priv fn touched(home: str, id: str, since: u64, dir: str) -> Touched needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Touched { files: Set.new(), made: Map.new(), runs: false }
+    // The newest step first, so a result comes before its step.
+    let (over, new): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    let named: std.OrderedMap<str, str> = std.OrderedMap.new()
+    out.read = vitals.core.walk_back(home, id, { e =>
+        if e.ts < since && e.kind is "user" | "done" | "stopped" | "error" | "paused" { return false }
+        if commands(e.tool) { out.runs = true }
+        if !writes(e.tool) { return true }
+        if e.kind == "result" {
+            // A write that failed changed nothing.
+            if e.ts < since || !e.ok { let _ = over.insert(e.call.clone()) }
+            // So says Claude Code, and so do our own tools. Other words leave it in doubt.
+            if e.detail.starts_with("File created") || e.detail.starts_with("Created ") { let _ = new.insert(e.call.clone()) }
+        } else if e.kind == "tool" && !over.contains(e.call) {
+            let name = named_file(e.detail)
+            if name.is_empty() { out.runs = true }
+            if !name.is_empty() && !named.contains(name) { named.insert(name, if new.contains(e.call) { written(e.detail) } else { "" }) }
         }
-    }
-    let out = Touched { files: Set.new(), runs: false }
-    for s in steps {
-        let name = if commands(s.tool) { "" } else { named_file(s.detail) }
-        if name.is_empty() { out.runs = true } else {
-            let path = std.path.join(dir, name)
-            let _ = out.files.insert(std.sys.Fs.resolve(path) ?? path)
-        }
+        true
+    })?
+    for name in named.keys() {
+        let path = std.path.join(dir, name)
+        let real = std.sys.Fs.resolve(path) ?? path
+        let text = named.get_cloned(name) ?? ""
+        if !text.is_empty() && !out.files.contains(real) { out.made.insert(real.clone(), text) } else { let _ = out.made.remove(real) }
+        let _ = out.files.insert(real)
     }
     out
+}
+
+/// A fingerprint of what a step wrote into a file. Empty when its input was too long to be kept whole.
+fn written(input: str) -> str {
+    let v = std.json.Value.parse(input) ?? return ""
+    if v.get_view("content") is .Some(text) { print_of(std.bytes.of_str(text.as_str() ?? "")) } else { "" }
+}
+
+/// Short enough to keep one for every file, unlike the text itself.
+fn print_of(text: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.hkdf_sha256_extract(std.bytes.of_str("file"), text) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
 }
 
 /// The file in the input of a step. A long input is cut, so it may not be whole JSON any more.

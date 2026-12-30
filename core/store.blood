@@ -79,11 +79,24 @@ pub fn repair_events(home: str, id: str) needs { std.sys.Fs } fails { std.sys.Io
 /// upper end. A half-written last line, left by a crash, is skipped.
 pub fn read_events(home: str, id: str, after: u64, before: u64, limit: u64) -> Vec<Event> needs { std.sys.Fs } fails { std.sys.IoError } {
     let newest: Vec<Event> = []
+    let _ = walk_back(home, id, { e =>
+        if before > 0 && e.seq >= before { return true }
+        if e.seq <= after || newest.len() == limit { return false }
+        newest.push(e.clone())
+        true
+    })?
+    oldest_first(newest)
+}
+
+/// Shows `more` the saved events, newest first, until it says `false`. A history can be far larger than the memory anybody
+/// should use, so whoever needs only the end of it, or one fact, takes this. Returns how many bytes were read for it.
+pub fn walk_back(home: str, id: str, more: Event -> bool) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = "${agent_dir(home, id)}/events.jsonl"
-    if !std.sys.Fs.exists(path)? { return newest }
+    if !std.sys.Fs.exists(path)? { return 0 }
     let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
     defer std.sys.Fs.close_quiet(move fd)
     let end = std.sys.Fs.size(fd)?
+    let size = end
     // The start of a line whose beginning is in the piece before it.
     let cut = std.bytes.Bytes.new()
     while end > 0 {
@@ -99,13 +112,11 @@ pub fn read_events(home: str, id: str, after: u64, before: u64, limit: u64) -> V
         let lines = take_lines(mut whole, 0)
         for i in 0..lines.len() {
             let e = Event.from_line(lines[lines.len() - 1 - i]) ?? continue
-            if before > 0 && e.seq >= before { continue }
-            if e.seq <= after || newest.len() == limit { return oldest_first(newest) }
-            newest.push(move e)
+            if !more(e) { return size - start }
         }
         end = start
     }
-    oldest_first(newest)
+    size
 }
 
 /// `(first line, rest)`, or everything in the rest when the piece starts the file.

@@ -228,7 +228,8 @@ The agent asks in the chat, and a Mac notification tells you. Click the notifica
 then `y` when a yes is enough.
 
 Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, Enter
-reads on first and answers at the end.
+reads on first and answers at the end. Whatever else you write goes to the agent, and under the question stands
+"Nothing was changed".
 
 ### Say it better
 

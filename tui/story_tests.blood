@@ -203,3 +203,35 @@ test "of the lines about model and effort only the newest stays" {
     ])
     assert [i.text.clone() for i in s.items if i.kind is .Note && !i.hidden] == ["Now called Shop", "Now: opus, max"]
 }
+
+fn wish(seq: u64) -> vitals.core.Event { vitals.core.Event { detail: "{}", ..ev(seq, "need", "Change this setting?\n\nnotify.need: false → true\n\nAnswer yes to change it.") } }
+
+fn sent(seq: u64, kind: str, who: str, text: str) -> vitals.core.Event { vitals.core.Event { why: who.clone(), ..ev(seq, kind, text) } }
+
+test "a question that waited for a yes says so when nothing was done" {
+    let waits = vitals.core.WAITS
+    // What came, and the questions that say it, by their event.
+    let cases: Vec<(Vec<vitals.core.Event>, Vec<u64>)> = [
+        ([wish(1)], [])
+        ([wish(1), sent(2, "user", "you", "/team build it")], [1])
+        ([wish(1), sent(2, "user", "you", "yes please")], [1])
+        ([wish(1), ev(2, "stopped", "Stopped"), sent(3, "user", "you", "yes")], [1])
+        ([wish(1), sent(2, "user", "you", "Yes"), sent(3, "done", "yes", "notify.need is changed")], [])
+        // The word of a lead is no yes to a change.
+        ([wish(1), sent(2, "user", "b1", "yes")], [1])
+        // While the turn still runs a yes waits for the agent, but Vitals did it at once.
+        ([wish(1), sent(2, "message", "you", "${waits}yes"), sent(3, "user", "you", "yes")], [])
+        ([sent(1, "message", "you", "${waits}Go on"), wish(2), sent(3, "message", "you", "${waits}ok"), sent(4, "user", "you", "Go on")], [])
+        // Written before the question was there, so it is a yes to something else.
+        ([sent(1, "message", "you", "${waits}yes"), wish(2), sent(3, "user", "you", "yes")], [2])
+        // Only the newest can be answered.
+        ([wish(1), wish(2), sent(3, "user", "you", "yes")], [1])
+        ([wish(1), ev(2, "need", "Which colour?"), sent(3, "user", "you", "ok")], [1])
+        ([ev(1, "need", "Which colour?"), sent(2, "user", "you", "Red")], [])
+    ]
+    for (events, those) in cases {
+        let s = Story.new("a", 0)
+        assert s.fill(events)
+        assert [i.seq for i in s.items if text_of(lines_of(i, Name {}, Look {}, 40)).contains("Nothing was changed")] == those
+    }
+}

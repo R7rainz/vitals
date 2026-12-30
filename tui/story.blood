@@ -1,5 +1,6 @@
 /// One agent's conversation: turns its events into items in order, without losing or doubling any. Messages it has not read
-/// yet wait apart. What a tool call shows is in work.blood, what is folded away in fold.blood, how an item looks in lines.blood.
+/// yet wait apart. Its open question is in question.blood, what a tool call shows in work.blood, what is folded away in
+/// fold.blood, how an item looks in lines.blood.
 namespace vitals.tui
 
 /// What the daemon puts before a message that its agent reads after the turn.
@@ -19,7 +20,7 @@ pub struct Item {
     pub seq: u64 = 0
     pub ts: u64 = 0
     pub text: str = ""
-    /// Who asked, or what a turn took.
+    /// Who asked, what a turn took, or `yes` in a question that got one.
     pub why: str = ""
     /// Which call a result belongs to.
     pub call: str = ""
@@ -160,6 +161,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     for start in [WAITS.clone(), WAITS_FOR_ANSWER.clone()] {
         if e.kind == "message" && e.text.starts_with(start) {
             s.waiting.push(Waiting { text: clean(e.text[start.len()..].clone(), true), from: e.why.clone() })
+            // Vitals did it at once, though the agent reads the yes only after its turn.
+            s.hear(s.waiting[s.waiting.len() - 1].text, e.why)
             return
         }
     }
@@ -169,6 +172,8 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     if e.kind == "user" {
         // With an answer the agent also reads what others sent meanwhile, though the answer does not repeat it.
         let answers = s.question() is .Some(_)
+        // One that waited was written before this question, or was heard when it came.
+        if !s.waiting.any({ w => w.from == "you" && w.text == text }) { s.hear(text, e.why) }
         s.waiting = [w.clone() for w in s.waiting if !s.waits_long && !text.contains(w.text) && (w.from == "you" || !answers)]
         s.waits_long = false
     }
@@ -245,27 +250,6 @@ priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
     s.asked = 0
     std.text.join(facts, "   ")
-}
-
-/// The question the person has not answered yet.
-pub fn Story.question(s: Story) -> Option<u64> {
-    loop (i: u64 = s.items.len()) {
-        if i == 0 || s.items[i - 1].kind is .Asked { break .None }
-        if s.items[i - 1].kind is .Question { break if s.items[i - 1].state is .Running { .Some(i - 1) } else { .None } }
-        continue(i - 1)
-    }
-}
-
-/// A question is open until somebody writes to the agent.
-priv fn Story.end_question(mut s: Story) {
-    loop (i: u64 = s.items.len()) {
-        if i == 0 || s.items[i - 1].kind is .Asked { return }
-        if s.items[i - 1].kind is .Question {
-            s.items[i - 1].state = .Ok
-            s.touch(i - 1)
-        }
-        continue(i - 1)
-    }
 }
 
 /// Where the current turn starts.
