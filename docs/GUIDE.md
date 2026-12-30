@@ -417,7 +417,7 @@ vitals resume
 ```
 
 The first goes on with the newest chat of this folder, also with work that was cut off. The second opens the chat with that name, or part of
-it. The third shows all of them, and so does `/resume` in the app.
+it. The third shows all of them, and so does `/resume` in the app. `vitals --resume` is the same as `vitals resume`.
 
 The list has this folder first, then the other folders, then what you closed. It says where each chat comes from, its Git branch when that is
 known, how many messages it has, how large it is and when it was used last. Under the one you are on you read what you wrote last and the last

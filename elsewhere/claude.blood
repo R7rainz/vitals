@@ -90,6 +90,7 @@ fn Glimpse.take_claude(mut g: Glimpse, v: std.json.Value, mut named: bool) {
         "user" | "assistant" | "attachment" => if said_in(v) is .Some(m) {
             let model = vitals.engines.text_at(m, "model")
             if !model.is_empty() { g.about.model = model }
+            g.by = by_whom(v)
             g.hear(m)
         }
         _ => {}
@@ -117,6 +118,9 @@ priv fn queued_in(v: std.json.Value) -> Option<std.json.Value> {
 priv fn is_by_another(v: std.json.Value) -> bool { v.get_view("origin") is .Some(o) && !(vitals.engines.text_at(o, "kind") is "" | "human") }
 
 priv fn is_set(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(b) && b.as_bool() == .Some(true) }
+
+/// Programs that people write in hand their words on like this, and also their own.
+priv fn by_whom(v: std.json.Value) -> str { if vitals.engines.text_at(v, "promptSource") == "sdk" { vitals.core.THROUGH.clone() } else { "you" } }
 
 /// Who speaks in this line. A message that Claude Code or another program put there is not the person's.
 priv fn voice_in(v: std.json.Value) -> u8 {
@@ -148,8 +152,7 @@ fn read_claude(f: Found, take: Vec<vitals.core.Event> -> bool, gone: Set<u64>) -
             // It goes on in the same file after it made room, so nothing is missing before this.
             if is_set(v, "isCompactSummary") && v.get_view("message") is .Some(m) { told.summary = std.text.join(texts_in(m), "\n\n") }
             let when = moment(vitals.engines.text_at(v, "timestamp"))
-            // Programs that people write in hand their words on like this, and also their own.
-            r.by = if vitals.engines.text_at(v, "promptSource") == "sdk" { vitals.core.THROUGH.clone() } else { "you" }
+            r.by = by_whom(v)
             if said_in(v) is .Some(m) { r.take(m, when, mut out) }
             let no = said_with_no(v)
             if !no.is_empty() { r.turns.prompt(no, "you", when, mut out) }

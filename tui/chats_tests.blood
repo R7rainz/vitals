@@ -48,10 +48,11 @@ test "chats that come later do not move the one under the cursor away" {
 test "where it is narrow the least useful columns go first" {
     let all = columns_in(113, true)
     assert all == Columns {} && all.title(113) >= 24
-    let narrow = columns_in(73, true)
-    assert narrow.size == 0 && narrow.branch > 0 && narrow.title(73) >= 24
+    // What a window of 80 columns leaves.
+    let narrow = columns_in(71, true)
+    assert narrow.size == 0 && narrow.branch > 0 && narrow.title(71) >= 24
     // Nobody misses an empty one.
-    assert columns_in(73, false).size > 0 && columns_in(73, false).branch == 0
+    assert columns_in(71, false).size > 0 && columns_in(71, false).branch == 0
     assert columns_in(45, true).from == 0
 }
 
@@ -164,7 +165,7 @@ test "helpers of other programs only show to somebody who searches, and are foun
     let owl = vitals.elsewhere.Chat { name: "owl", helper: true, ..other("s1", "Round the till", "/Users/me/work", 6000) }
     app.open_picker(.Agents)
     comes(mut app, [owl.clone()], 0)
-    assert !rows_now(app).contains("s1") && picture(mut app, 100, false).contains("3 of 3")
+    assert !rows_now(app).contains("s1") && picture(mut app, 100, false).contains("3 chats")
     press(mut app, "owl")
     assert rows_now(app) == "jcode:s1" && picture(mut app, 100, false).contains("a helper in jcode owl")
     assert started(.Newest, [vitals.elsewhere.Chat { dir: "/work", ..owl.clone() }]).note.contains("no chat in this folder")
@@ -183,4 +184,25 @@ test "a chat that jcode shortened says so in its row, also beside one of the sam
     let row = a.row_of_other(c)
     assert row.title.ends_with(" (newest part): Which day is best?") && row.asked == "Which day is best?" && row.messages == 18
     assert a.row_of_other(vitals.elsewhere.Chat { original: false, ..c.clone() }).words.ends_with("older messages are missing")
+}
+
+test "the last words have the person's colour only when they are certainly theirs" {
+    let a = App { user_home: "/Users/me" }
+    let c = other("s1", "Till", "/work", 5)
+    assert glimpse_of(a.row_of_other(c), 60)[0].ink is .Quiet
+    assert glimpse_of(a.row_of_other(vitals.elsewhere.Chat { theirs: true, ..c.clone() }), 60)[0].ink is .You
+    // What was counted knows better than the first look.
+    a.abroad.facts.insert("jcode:s1", vitals.daemon.Facts { of: "jcode:s1", asked: "Go on", theirs: false })
+    assert glimpse_of(a.row_of_other(vitals.elsewhere.Chat { theirs: true, ..c.clone() }), 60)[0].ink is .Quiet
+}
+
+test "the list leaves the last row with its keys in sight, however many chats there are" {
+    for (width, height) in [(120u16, 36u16), (80, 24), (60, 16), (40, 10)] {
+        let app = at_home(width.to_u64())
+        app.open_picker(.Agents)
+        comes(mut app, [other("s$i", "Chat number $i", "/Users/me/work", 8000 + i) for i in 0..60], 0)
+        for _ in 0..30 { let _ = app.on_key(terminal.KEY_UP, 0) }
+        let text = picture_of(mut app, width, height)
+        assert text.contains("Enter open") && text.contains("Chat number") && app.picker is .Some(p) && p.held() is .Some(c) && app.row_called(c.key) is .Some(r) && r.title.starts_with("Chat number") && text.contains(r.title)
+    }
 }

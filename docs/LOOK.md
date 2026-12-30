@@ -117,6 +117,16 @@ the dots for it the heartbeat is drawn with lines.
 - **Order:** `tui/tree.blood`. While the keys are in the list everybody keeps the place, so no row moves away under them.
 - The login of the open chat and its limits stand at its foot, in line with the last row of the app.
 
+## The list of all chats
+
+`vitals resume` and `/resume`. A page of its own, at the edge of a chat, and the last row says what the keys do.
+
+- One row for each: title, where it is from, branch, messages, size, how long ago. Only the title is not soft. The cursor and the state stand in the margin.
+- Under the one the cursor is on stand the last words of the person, the last answer, and what no column says, then a blank row. The words have the
+  accent only when they are certainly the person's.
+- In an old chat a text that may be of somebody else is soft, with "Another agent", "Through another program" or "Not certain who" over it. What Vitals
+  says about the copy is soft too, so nobody takes it for the agent's words.
+
 ## Your agents
 
 Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, without opening a chat.

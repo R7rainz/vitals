@@ -31,8 +31,8 @@ fn About.name_it(mut a: About, title: str) {
 }
 
 /// A chat as the list needs it: from the beginning of its file, then from the end. What comes later counts. `began` is what the person wrote
-/// first, and `task` what another agent asked for, when this is a helper's.
-struct Glimpse { about: About = About {}, began: str = "", asked: str = "", answer: str = "", task: str = "", name: str = "", omitted: u64 = 0 }
+/// first, and `task` what another agent asked for, when this is a helper's. `by` is as in `Reading`, and `theirs` about `asked`.
+struct Glimpse { about: About = About {}, began: str = "", asked: str = "", answer: str = "", task: str = "", name: str = "", omitted: u64 = 0, by: str = "you", theirs: bool = false }
 
 fn Glimpse.hear(mut g: Glimpse, m: std.json.Value) {
     if vitals.engines.text_at(m, "role") != "user" {
@@ -48,6 +48,7 @@ fn Glimpse.hear(mut g: Glimpse, m: std.json.Value) {
 
 fn Glimpse.hear_words(mut g: Glimpse, said: str) {
     g.asked = glance(said, MAX_GLANCE)
+    g.theirs = g.by == "you"
     if g.began.is_empty() { g.began = g.asked.clone() }
 }
 
@@ -62,6 +63,7 @@ fn Glimpse.chat(g: Glimpse, f: Found) -> Option<Chat> {
         // When a person wrote to it after its task, it is theirs all the same.
         helper: asked.is_empty(), asked: if asked.is_empty() { g.task.clone() } else { asked },
         dir: g.about.dir.clone(), branch: g.about.branch.clone(), model: g.about.model.clone(), answer: g.answer.clone(), omitted: g.omitted,
+        theirs: !g.asked.is_empty() && g.theirs,
     })
 }
 

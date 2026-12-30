@@ -21,9 +21,10 @@ pub struct Wanted { pub source: str, pub id: str }
 @derive(std.Json)
 pub struct Taken { pub of: str, pub id: str = "", pub problem: str = "", pub changed: bool = false }
 
-/// What only reading all of a chat tells. `of` is the id of one of ours, or a `key_of`. `when` and `bytes` are those it had then.
+/// What only reading all of a chat tells. `of` is the id of one of ours, or a `key_of`. `when` and `bytes` are those it had then. `theirs` is
+/// whether the person certainly wrote `asked`.
 @derive(std.Json, std.Eq, std.Show)
-pub struct Facts { pub of: str, pub messages: u64 = 0, pub bytes: u64 = 0, pub when: u64 = 0, pub asked: str = "", pub answer: str = "" }
+pub struct Facts { pub of: str, pub messages: u64 = 0, pub bytes: u64 = 0, pub when: u64 = 0, pub asked: str = "", pub answer: str = "", pub theirs: bool = false }
 
 /// How `Agent.origin` names a chat of another program.
 pub fn key_of(source: str, id: str) -> str { "$source:$id" }
@@ -175,7 +176,7 @@ priv fn count_messages(places: vitals.elsewhere.Places, key: str) -> Option<Fact
         vitals.core.each_begun(vitals.core.Hub.home(), a.id, ["user", "say"], { e =>
             if vitals.elsewhere.is_message(e) {
                 f.messages += 1
-                if e.kind == "user" { f.asked = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) } else { f.answer = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
+                if e.kind == "user" { f.asked = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE); f.theirs = e.why == "you" } else { f.answer = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
                 if f.messages % 500 == 0 { whole = Others.wants(key) }
             }
             whole
@@ -190,7 +191,7 @@ priv fn count_messages(places: vitals.elsewhere.Places, key: str) -> Option<Fact
         for e in all {
             if !vitals.elsewhere.is_message(e) { continue }
             f.messages += 1
-            if e.kind == "user" { f.asked = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) } else { f.answer = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
+            if e.kind == "user" { f.asked = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE); f.theirs = e.why == "you" } else { f.answer = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
         }
         whole = Others.wants(key)
         whole

@@ -214,6 +214,11 @@ test "what the person wrote with a no is theirs, and the same words in what a st
 test "what came to Claude Code through another program is told as that" {
     provide { std.sys.Host } {
         let (said, _, record, _) = brought([linked(1, 0, "user", "\"One\"", ",\"promptSource\":\"typed\""), linked(2, 1, "user", "\"Two\"", ",\"promptSource\":\"sdk\"")])
+        for (source, theirs) in [("typed", true), ("sdk", false)] {
+            let home = kept_as(linked(1, 0, "user", "\"One\"", ",\"promptSource\":\"$source\""), ID)
+            assert file_of(Places { claude: [home.clone()] }, CLAUDE, ID) is .Some(f) && look_at(f) is .Some(c) && c.asked == "One" && c.theirs == theirs
+            std.sys.Fs.remove_tree(home) ?? ()
+        }
         assert said == "One, throughTwo" && record.contains("\nThe person or a program wrote:\n| Two\n") && record.contains("\nThe person wrote:\n| One\n")
     }
 }
