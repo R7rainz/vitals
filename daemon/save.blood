@@ -322,19 +322,23 @@ pub fn turn_start(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs } {
 }
 
 pub fn project_root(dir: str) -> str needs { std.sys.Process } fails { CopyError } {
-    git(dir, ["rev-parse", "--show-toplevel"]) catch { CopyError { .. } => fail CopyError { message: "$dir is not in a Git project" } }
+    git(dir, TOP) catch { CopyError { .. } => fail CopyError { message: "$dir is not in a Git project" } }
 }
+
+const TOP: Vec<str> = ["rev-parse", "--show-toplevel"]
 
 /// Finds the agent's store, making it the first time. It is deleted with the agent. It belongs to one project for good:
 /// after a `git init` in a subfolder, the same names would mean other files.
 priv fn open_saves(home: str, a: vitals.core.Agent) -> Saves needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let root = project_root(a.dir)?
     let store = "${vitals.core.agent_dir(home, a.id)}/saves"
-    let s = Saves { program: std.sys.Fs.read_text("$store/program") ?? "", store, root }
+    let known = std.sys.Fs.read_text("$store/program") ?? ""
+    // An update can take away the Git we remember, or leave one that does not start. Then it does not answer this either.
+    let answer = if known.is_empty() { "" } else { git_from(known, a.dir, TOP) ?? "" }
+    let s = Saves { program: known, store, root: if answer.is_empty() { project_root(a.dir)? } else { answer.clone() } }
     let ready = std.sys.Fs.exists("${s.store}/ready") ?? false
-    if s.program.is_empty() || !(std.sys.Fs.exists(s.program) ?? false) {
+    if answer.is_empty() {
         s.program = "${git(s.root, ["--exec-path"])?}/git"
-        if !(std.sys.Fs.exists(s.program) ?? false) { s.program = "git" }
+        if (git_from(s.program, s.root, ["--version"]) ?? "").is_empty() { s.program = "git" }
         if ready { write_saved("${s.store}/program", s.program)? }
     }
     if ready {

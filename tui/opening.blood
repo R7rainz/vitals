@@ -24,8 +24,11 @@ fn App.open_first(mut a: App) {
             a.new_chat()
             if !text.trim().is_empty() {
                 a.load_box()
+                let typed = a.unsent("")
                 a.put_in_box(text)
                 a.send()
+                // It goes along to the new agent, like what is typed while that one starts.
+                if !typed.is_empty() { a.put_in_box(typed) }
             }
         }
         .Newest => if a.newest_here("") is .Some(i) {
@@ -57,8 +60,14 @@ fn App.open_first(mut a: App) {
 }
 
 priv fn App.enter(mut a: App, i: u64) {
+    let typed = a.unsent("")
     a.go(a.agents[i].id.clone())
     a.write()
+    // What was typed since the start was meant for this chat. An older draft stays with the new one.
+    if !typed.starts_with(a.old_draft) || typed.len() == a.old_draft.len() { return }
+    a.set_draft("", a.old_draft)
+    a.load_box()
+    a.put_in_box("${a.unsent(a.cursor)}${typed[a.old_draft.len()..]}")
 }
 
 /// The chat `wanted` if it belongs to this folder, else the one here that did something last.

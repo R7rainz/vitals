@@ -179,3 +179,22 @@ test "copies made by an undo are private, and only old ones of ours are deleted"
         assert refused is .Err(e) && e.message.starts_with("Nothing was undone, because the files could not be copied to a safe place first: ")
     }
 }
+
+test "a remembered Git that is gone, broken or a folder is looked up again" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let first = said(try save_files(home, a, true))
+        let file = "$home/agents/${a.id}/saves/program"
+        let right = std.sys.Fs.read_text(file)?
+        assert right.ends_with("/git")
+        let _ = saves_sh(tmp.path(), "mkdir folder; echo 'exit 1' > broken; chmod +x broken; echo text > no-program")?
+        for name in ["gone", "folder", "broken", "no-program"] {
+            std.sys.Fs.write(file, std.bytes.of_str("${tmp.path()}/$name"))?
+            assert said(try save_files(home, a, true)) == first
+            assert std.sys.Fs.read_text(file)? == right
+        }
+    }
+}
