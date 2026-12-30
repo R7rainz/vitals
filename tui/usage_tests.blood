@@ -33,3 +33,15 @@ test "the usage page asks for its numbers while it is open, and Esc goes back to
     app.fit(100, 30, 20_000)
     assert app.usage is .None && app.has_box() && app.is_writing() && app.calls.filter({ c => c == Call.Widgets }).len() == 1
 }
+
+test "sums of numbers that were saved without a cap do not overflow" {
+    let most = std.u64.MAX
+    assert sum_text(vitals.insight.Sum { tokens_in: most, tokens_out: most, paid: .Some(most) }).starts_with("18446744073709M")
+    let used = vitals.core.Event { seq: 1, kind: "usage", tokens_in: most, tokens_out: most }
+    let story = Story.new("a", 0)
+    let _ = story.fill([used.clone(), vitals.core.Event { seq: 2, ..used }])
+    assert story.tokens == most
+    let one = vitals.core.Agent { id: "a1", name: "One", dir: "/", account: "main", tokens_in: most, tokens_out: most }
+    let app = App { agents: [one.clone(), vitals.core.Agent { id: "a2", ..one }] }
+    assert app.tokens_on("main") == most
+}

@@ -127,14 +127,14 @@ priv fn used_line(name: str, today: vitals.insight.Sum, week: vitals.insight.Sum
 
 /// `38.6k   $4.20`, with `~` before money that nobody is charged.
 fn sum_text(s: vitals.insight.Sum) -> str {
-    let tokens = s.tokens_in + s.tokens_out
+    let tokens = std.u64.saturating_add(s.tokens_in, s.tokens_out)
     if tokens == 0 { return "-" }
     let money = if s.paid is .Some(p) { "  ${dollars(p)}" } else if s.worth is .Some(p) { "  ~${dollars(p)}" } else { "" }
     "${short(tokens)}$money"
 }
 
 fn dollars(micros: u64) -> str {
-    let cents = (micros + 5_000) / 10_000
+    let cents = std.u64.saturating_add(micros, 5_000) / 10_000
     "$$${cents / 100}.${cents % 100 / 10}${cents % 10}"
 }
 

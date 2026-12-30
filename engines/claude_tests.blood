@@ -154,3 +154,12 @@ test "Claude Code is found where its installer puts it, also when the PATH does 
         assert claude_program(vars) == "/own/claude"
     }
 }
+
+test "numbers no turn can reach are capped, and an impossible time is no time" {
+    let read = ClaudeRead { account: "main" }
+    let used = translate(mut read, r#"{"type":"result","is_error":false,"result":"x","total_cost_usd":1e300,"usage":{"input_tokens":18446744073709551615,"cache_creation_input_tokens":18446744073709551615,"output_tokens":18446744073709551615}}"#)
+    assert (used[0].tokens_in, used[0].tokens_out, used[0].cost_micros) == (2 * MAX_COUNT, MAX_COUNT, MAX_COUNT)
+    let limit = ClaudeRead { account: "main" }
+    let _ = translate(mut limit, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":18446744073709551615}}"#)
+    assert limit.ending is .Some(.AccountDown { reason: "limit", until: 0, window: "" })
+}
