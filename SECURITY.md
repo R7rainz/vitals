@@ -13,8 +13,8 @@ read the key in `~/.vitals` and then do what you can do. See [Safety](README.md#
 
 ## What was checked before 0.1.0
 
-We attacked Vitals ourselves in December 2026, on a Mac, with Claude Code 2.1.358. Nobody from outside has checked it yet. What we found is
-fixed in 0.1.0.
+We attacked Vitals ourselves in December 2026, on a Mac, with Claude Code 2.1.358. Nobody from outside has checked it yet. Every hole
+we found is fixed in 0.1.0.
 
 **Attacked with the running program, and it held or holds now:**
 

@@ -43,30 +43,27 @@ comes on top. <a href="docs/STATUS.md">What else was measured, and what was not<
 | **"Oh no. Not that file."** | `/undo` takes back any turn in a Git project, and leaves your branch and staged files alone |
 | **"Limit reached."** | Put your accounts in an order, and the work moves on to the next one |
 | **"My laptop died."** | Every step is on the disk when it happens. One key lets a cut-off agent go on from where it was |
-| **"It fell asleep at 90%."** | A Mac stays awake while an agent works, and only then |
-| **"Why is my fan so loud?"** | An agent that waits is a file, not a process |
+| **"It fell asleep at 90%."** | A Mac with its lid open stays awake while an agent works |
+| **"Why is my fan so loud?"** | An agent that is done is a file, not a process |
 
 ## Start
 
-You need a Mac with Apple silicon, or Linux with Clang 16 or newer, and a login to Claude Code or an API key.
+You need a Mac with Apple silicon, or Linux with glibc 2.34 or newer (such as Ubuntu 22.04 or Debian 12), and a login to Claude Code or
+an API key.
 
 ```sh
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
-git clone https://github.com/R7rainz/vitals && cd vitals
-./build.sh
-mkdir -p ~/.local/bin && ln -s "$PWD/vitals" ~/.local/bin/vitals
+curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
 ```
 
-That installs [Blood](https://blood-lang.org), the language Vitals is written in, and builds Vitals, which takes a few minutes and is
-quiet until it is done. The last line lets it start from any folder. Now go to a project and run `vitals`. It says whether you are
-logged in, and helps when you are not.
+Now go to a project and run `vitals`. It says whether you are logged in, and helps when you are not. The same line updates Vitals, and so
+does `/update` in the app.
 
 `command not found: vitals`? Run `export PATH="$HOME/.local/bin:$PATH"`, and add that line to `~/.zshrc` (Bash: `~/.bashrc`), so that
 new windows know it too.
 
 > [!NOTE]
-> Vitals is early, and so is Blood. There is no finished download yet. Once the first release is out, this one line replaces the
-> four above: `curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh`
+> Vitals is early, and so is [Blood](https://blood-lang.org), the language it is written in. Would you rather build it yourself?
+> [CONTRIBUTING.md](CONTRIBUTING.md) shows how.
 
 ### Say something
 
