@@ -386,14 +386,18 @@ class Api(unittest.TestCase):
         for how in (signal.SIGTERM, signal.SIGKILL):
             began = f"{self.dir}/began{how}"
             long = ("run_command", {"command": f"echo x >> {began}; while true; do sleep 0.1; done", "description": "Long"})
-            Model.script = {"first": [anthropic(long), anthropic(long)]}
-            for id in (self.start(), self.start()):
+            Model.script = {"first": [anthropic(long) for _ in range(3)]}
+            # Until Vitals has looked at the computer for the first time it lets two go, so only the third has to wait in any case.
+            for id in [self.start() for _ in range(3)]:
                 self.wait(id, "working")
-            self.until(lambda: os.path.exists(began) and sum(a["held"] for a in self.call("GET", "/api/state")[1]["agents"]) == 1)
+            went = lambda: open(began).read() if os.path.exists(began) else ""
+            held = lambda: sum(a["held"] for a in self.call("GET", "/api/state")[1]["agents"])
+            self.until(lambda: went().count("x") in (1, 2) and went().count("x") + held() == 3)
+            ran = went()
             self.proc.send_signal(how)
             self.proc.wait(20)
             time.sleep(2)
-            self.assertEqual(open(began).read(), "x\n")
+            self.assertEqual(went(), ran)
             self.serve()
             computer.pretend(self.home, computer.BUSY)
 

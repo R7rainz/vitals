@@ -124,6 +124,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   it thinks are unchanged, so what the clean-up had removed was missed only later. Check with `git rev-list --objects`.
 - **The daemon tests failed in 2 of 5 runs on a busy Mac.** They gave up after 10 seconds, and the computer had paused them
   for longer. Tests now count how often they looked, not the time. Real bugs hid among those failures, so read each one.
+- **A test wanted one of two commands to wait on a busy computer, and failed once on a Mac.** Until the first look at the computer has
+  ended, two may start. With a look 16 ms slower it failed every time. Start three, or wait for the look before you start the second.
 - **`clip` is for people: it adds a line break and `... 28 more bytes`.** It named folders that way. Cut names with `[0..n]`.
 - **Leaving a program early spared what it was still stopping.** The runner ended with its engine, so a command that ignored
   the polite request lived on. Whoever stops things must be the last to leave.
