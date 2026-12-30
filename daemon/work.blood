@@ -92,7 +92,7 @@ priv fn next_job(id: str) -> Option<Job> needs { Queue, vitals.core.Hub } {
         Queue.finish_paused(id)
         return .None
     }
-    if vitals.core.Hub.find(id) is .Some(a) && a.state == "needs_you" { Queue.finish_asking(id, a.parent) } else { Queue.finish(id) }
+    if vitals.core.Hub.find(id) is .Some(a) && a.is_asking() { Queue.finish_asking(id, a.parent) } else { Queue.finish(id) }
 }
 
 /// The end of a job while Vitals closes. What waits behind it stays a message, which `go_on` passes on. As a turn of
@@ -183,7 +183,7 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
             after = save_files(home, agent, false) catch { CopyError { message } => { unsure = message; last.clone() } }
         }
         if ending.kind == "done" && vitals.core.Hub.take_stop(agent.id) { ending = vitals.core.Event.of("stopped", "Stopped") }
-        let asks = if vitals.core.Hub.find(agent.id) is .Some(now) { now.state == "needs_you" } else { true }
+        let asks = if vitals.core.Hub.find(agent.id) is .Some(now) { now.is_asking() } else { true }
         if ending.kind != "done" || asks || command.is_empty() { break }
         // Nothing new since the last check would only end the same way again.
         if unsure.is_empty() && after == last { break }
@@ -209,7 +209,7 @@ priv fn run_job(job: Job, port: u64, user: str) needs { Queue, vitals.core.Hub, 
     // Closing Vitals stops the turn, but nobody asked for this work to end.
     if ending.kind == "stopped" && Queue.is_closed() {
         // It had asked already, and that question stays open.
-        if vitals.core.Hub.find(agent.id) is .Some(a) && a.state == "needs_you" { return tell(agent.id, "done", "Finished") }
+        if vitals.core.Hub.find(agent.id) is .Some(a) && a.is_asking() { return tell(agent.id, "done", "Finished") }
         return cut_off(agent.id, "Cut off because Vitals closed. It can go on from here.")
     }
     if ending.kind == "paused" { return pause(agent.id) }

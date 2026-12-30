@@ -46,6 +46,8 @@ const R_CLOSE: u32 = 43
 const R_UPDATES: u32 = 44
 const R_UPDATES_LOOK: u32 = 45
 const R_PLAN: u32 = 47
+const R_STEP: u32 = 48
+const R_STEP_ANSWER: u32 = 49
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -123,6 +125,8 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/agents/{id}/prompt", R_PROMPT)?
     b.add(.Post, "/api/agents/{id}/need", R_NEED)?
     b.add(.Post, "/api/agents/{id}/plan", R_PLAN)?
+    b.add(.Post, "/api/agents/{id}/step", R_STEP)?
+    b.add(.Get, "/api/agents/{id}/step", R_STEP_ANSWER)?
     b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
     b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
     b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
@@ -200,12 +204,17 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         }
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
-        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
+        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
                 R_PROMPT => prompt(req, agent)
                 R_NEED => need(req, agent)
+                R_STEP => {
+                    let ask = req.json<NextStep>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+                    http.Response.json(202, ask_step(agent, ask) catch { No { status, message } => return problem(status, message) })
+                }
+                R_STEP_ANSWER => http.Response.json(200, step_answer(agent, std.num.parse_u64(std.url.query_param(std.bytes.to_str(req.query()) ?? "", "question") ?? "") ?? 0))
                 R_PLAN => {
                     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
                     offer_plan(agent.id, ask.text) catch { No { status, message } => return problem(status, message) }

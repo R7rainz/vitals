@@ -40,20 +40,22 @@ pub struct ClaudeRead {
 
 /// The command for one turn. Lean on purpose: see "Claude Code as an engine" in docs/LESSONS.md.
 pub fn claude_args(turn: Turn, account: str, mcp_config: str) -> Vec<str> {
-    let reads = vitals.core.only_reads(turn.mode)
+    let (reads, asks) = (vitals.core.only_reads(turn.mode), turn.mode == vitals.core.ASK)
     let args: Vec<str> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
         "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
-        "--permission-mode", if reads { "plan" } else { "auto" },
+        "--permission-mode", if reads { "plan" } else if asks { "manual" } else { "auto" },
     ]
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
     if !mcp_config.is_empty() {
-        // Nobody can be asked, and where auto mode has no safety check a search would be refused.
-        let allowed = if reads { "mcp__vitals,WebSearch" } else { "mcp__vitals" }
+        // A search changes nothing. Nobody could be asked in `plan`, and where auto mode has no safety check it would be refused.
+        let allowed = if reads || asks { "mcp__vitals,WebSearch" } else { "mcp__vitals" }
         for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", allowed, "--append-system-prompt", if turn.role.is_empty() { HOUSE_RULES.clone() } else { "$HOUSE_RULES\n${turn.role}" }] {
             args.push(part.clone())
         }
+        // Without it nobody is asked, and then Claude Code refuses.
+        if asks { args.push("--permission-prompt-tool"); args.push("mcp__vitals__allow_step") }
     }
     if !turn.session.is_empty() && turn.session_account == account {
         args.push("--resume")
@@ -120,10 +122,11 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
             }
             "tool_result" => {
                 let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
-                let id = text_at(block, "tool_use_id")
+                let (id, said) = (text_at(block, "tool_use_id"), result_text(block))
+                let refused = bad && (read.refused.contains(id) || said.starts_with(vitals.core.SAID_NO))
                 out.push(vitals.core.Event {
-                    kind: "result", tool: read.tools.get_cloned(id) ?? "", ok: !bad, detail: clip(result_text(block), MAX_DETAIL),
-                    call: id, why: if bad && read.refused.contains(id) { vitals.core.REFUSED } else { "" },
+                    kind: "result", tool: read.tools.get_cloned(id) ?? "", ok: !bad, detail: clip(said, MAX_DETAIL),
+                    call: id, why: if refused { vitals.core.REFUSED } else { "" },
                 })
             }
             _ => {}

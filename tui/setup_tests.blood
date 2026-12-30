@@ -7,7 +7,7 @@ test "Shift+Tab goes through the modes at once, and sends only where it stops" {
     app.agents[0].state = "idle"
     press(mut app, "half a message")
     assert picture(mut app, 80, false).contains(" auto ")
-    for _ in 0..3 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
+    for _ in 0..4 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
     assert app.mode_now() == "plan" && app.calls.is_empty() && picture(mut app, 80, false).contains(" plan ")
     app.fit(80, 24, 12_000)
     assert app.calls == [Call.SetUp { id: "a", body: "{\"mode\":\"plan\"}" }] && app.box.input.text() == "half a message"
@@ -17,14 +17,14 @@ test "Shift+Tab goes through the modes at once, and sends only where it stops" {
     app.calls.clear()
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
     enter(mut app)
-    assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"mode\":\"auto\"}" } && app.calls[1] is .Prompt { .. }
+    assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"mode\":\"ask\"}" } && app.calls[1] is .Prompt { .. }
 }
 
 test "while a turn runs the app says from when a mode counts" {
     let app = writing_to("a")
     app.agents[0].state = "working"
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
-    assert app.note == "Plan: it reads and shows you a plan, and changes nothing, from your next message. What runs now ends as it began"
+    assert app.note == "Mode plan: it reads and shows you a plan, and changes nothing, from your next message. What runs now ends as it began"
 }
 
 test "a new chat starts in the usual mode or the one picked for it, and an unknown word changes nothing" {
@@ -35,10 +35,10 @@ test "a new chat starts in the usual mode or the one picked for it, and an unkno
     assert app.mode_now() == "plan"
     press(mut app, "/mode yolo")
     enter(mut app)
-    assert app.mode_now() == "plan" && app.note == "yolo is not a mode. There are auto and plan"
+    assert app.mode_now() == "plan" && app.note == "yolo is not a mode. There are auto, plan, ask"
     app.put_in_box("/mode auto")
     enter(mut app)
-    assert app.mode_now() == "auto" && app.note == "Auto: it works by itself, from your first message"
+    assert app.mode_now() == "auto" && app.note == "Mode auto: it works by itself, from your first message"
     app.calls.clear()
     press(mut app, "go")
     enter(mut app)

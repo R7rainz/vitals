@@ -67,6 +67,13 @@ pub fn answered(chat: vitals.core.Agent, text: str, question: u64) -> bool
     needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No }
 {
     if question > 0 && question != chat.question { fail No { status: 409, message: "That question is no longer open. Look at what ${chat.name} asks now, then answer again" } }
+    if chat.asks_step {
+        // Whatever is no yes is a no, with a reason. The turn that waits hears it, so this is no prompt.
+        let yes = YES.contains(std.text.ascii_lower_str(text).trim())
+        if yes && question == 0 { fail No { status: 409, message: "A yes has to name its question, which is number ${chat.question}" } }
+        must_save(vitals.core.Event { kind: "answer", agent: chat.id.clone(), why: "you", text: text.clone(), call: "${chat.question}", ok: yes })?
+        return true
+    }
     if chat.question == 0 || !YES.contains(std.text.ascii_lower_str(text).trim()) { return false }
     let .Some(wish) = open_wish(chat) else { return false }
     if question == 0 { fail No { status: 409, message: "A yes has to name its question, which is number ${chat.question}" } }

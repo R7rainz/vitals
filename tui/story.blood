@@ -167,6 +167,13 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         }
     }
     if e.kind == "setup" { return s.add_setup(e) }
+    if e.kind == "answer" {
+        if s.question() is .Some(i) && e.ok { s.items[i].why = "yes" }
+        s.end_question()
+        // A bare no says nothing that the question does not show now.
+        if !e.ok && std.text.ascii_lower_str(e.text).trim() != "no" { s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, text: "You said: ${clean(e.text, true)}" }) }
+        return
+    }
     let acts = e.kind == "need" && !e.detail.is_empty()
     let is_plan = acts && e.why == vitals.core.PLAN
     let text = if acts && !is_plan { bare(e.text) } else { clean(e.text, true) }

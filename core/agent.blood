@@ -39,6 +39,8 @@ pub struct Agent {
     pub wakes: u64 = 0
     /// Number of the question the person has not answered yet, which is the `seq` of its `need` event. 0 for none.
     pub question: u64 = 0
+    /// Whether that question is about a step of the turn that runs, which goes on with the answer.
+    pub asks_step: bool = false
     /// Whether its turn ended because Vitals or the computer did, so it can go on.
     pub cut_off: bool = false
     /// Whether it waits for an account. `resumes` is when one is free again, in Unix milliseconds, 0 when only the person can help.
@@ -69,6 +71,9 @@ pub struct Agent {
     pub cost_micros: u64 = 0
 }
 
+/// Whether it waits for an answer that starts its next turn. A step it asks about belongs to the turn that runs.
+pub fn Agent.is_asking(a: Agent) -> bool { a.state == "needs_you" && !a.asks_step }
+
 /// What a person can change about an agent later, as a `setup` event carries it.
 @derive(std.Json)
 pub struct Setup {
@@ -97,7 +102,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     if !e.account.is_empty() { a.account = e.account.clone() }
     if !e.model.is_empty() { a.ran_on = e.model.clone() }
     let was_paused = a.paused
-    if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && a.state != "needs_you") {
+    if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && !a.is_asking()) {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT
         a.resumes = 0
     }
@@ -114,6 +119,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.state = "queued"
             a.after = []
             a.question = 0
+            a.asks_step = false
             a.cut_off = false
             // Work that failed its check stays so until something is changed and checked again.
             if a.proof != "not_proved" { a.proof = "" }
@@ -166,8 +172,22 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "changed" => a.proof = if e.ok { "no_check" } else { "unknown" }
         "check" => a.proof = if e.ok { "proved" } else { "not_proved" }
         "need" => {
-            a.finish("needs_you", e)
+            if e.why == STEP {
+                // Waiting is not work, and the step has not ended.
+                a.count_work(e.ts)
+                a.state = "needs_you"
+                a.doing = e.text.clone()
+            } else { a.finish("needs_you", e) }
             a.question = e.seq
+            a.asks_step = e.why == STEP
+        }
+        "answer" => {
+            if !a.asks_step { return }
+            a.state = "working"
+            a.doing = if e.ok { "Goes on" } else { "Goes on without that step" }
+            a.question = 0
+            a.asks_step = false
+            a.turn_started = e.ts
         }
         "paused" => {
             a.finish("queued", e)
@@ -177,7 +197,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.resumes = std.num.parse_u64(e.detail) ?? 0
         }
         // The person can still answer what it asked before that.
-        "error" => { if a.state != "needs_you" { a.finish("failed", e) } }
+        "error" => { if !a.is_asking() { a.finish("failed", e) } }
         "stopped" => {
             a.finish("stopped", e)
             a.cut_off = e.why == "cut_off"
@@ -185,7 +205,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "done" => {
             // Also after an undo: the work that was cut off is taken back, so there is nothing to go on with.
             a.cut_off = false
-            if a.state != "needs_you" { a.finish("idle", e) }
+            if !a.is_asking() { a.finish("idle", e) }
         }
         _ => {}
     }
@@ -210,9 +230,12 @@ pub fn headline(text: str) -> str {
 priv fn Agent.finish(mut a: Agent, state: str, e: Event) {
     a.after = []
     a.question = 0
+    a.asks_step = false
     // A step without a result ended with its turn.
     while a.beats.contains(".") { a.beat_ends(true, e.ts) }
-    if a.is_busy() && a.turn_started > 0 && e.ts > a.turn_started { a.worked_ms += e.ts - a.turn_started }
+    a.count_work(e.ts)
     a.state = state.clone()
     a.doing = e.text.clone()
 }
+
+priv fn Agent.count_work(mut a: Agent, ts: u64) { if a.is_busy() && a.turn_started > 0 && ts > a.turn_started { a.worked_ms += ts - a.turn_started } }

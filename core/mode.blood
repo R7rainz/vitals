@@ -7,11 +7,27 @@ pub const AUTO: str = "auto"
 /// Reads and thinks, changes nothing, and offers a plan. The person's yes to it puts the chat back to `AUTO`.
 pub const PLAN: str = "plan"
 
+/// Asks the person before it changes a file or runs a command.
+pub const ASK: str = "ask"
+
 /// In the order in which one key goes through them.
-pub const MODES: Vec<str> = ["auto", "plan"]
+pub const MODES: Vec<str> = ["auto", "plan", "ask"]
+
+/// What an agent in this mode does, as the end of a sentence about it.
+pub fn mode_about(mode: str) -> str {
+    match mode {
+        "auto" => "works by itself"
+        "plan" => "reads and shows you a plan, and changes nothing"
+        "ask" => "asks you before it changes a file or runs a command"
+        _ => "changes nothing"
+    }
+}
+
+/// How the answer to a step begins that the person did not allow.
+pub const SAID_NO: str = "The person said no"
 
 /// Whether a chat in this mode must not change anything. So is one whose mode only a newer Vitals knows.
-pub fn only_reads(mode: str) -> bool { !mode.is_empty() && mode != AUTO }
+pub fn only_reads(mode: str) -> bool { !mode.is_empty() && mode != AUTO && mode != ASK }
 
 pub fn next_mode(now: str) -> str {
     for i in 0..MODES.len() { if MODES[i] == now { return MODES[(i + 1) % MODES.len()].clone() } }
@@ -20,5 +36,5 @@ pub fn next_mode(now: str) -> str {
 
 /// Why a word is no mode. Empty when it is one.
 pub fn mode_problem(word: str) -> str {
-    if MODES.contains(word) { "" } else { "${headline(word)} is not a mode. There are ${std.text.join(MODES, " and ")}" }
+    if MODES.contains(word) { "" } else { "${headline(word)} is not a mode. There are ${std.text.join(MODES, ", ")}" }
 }

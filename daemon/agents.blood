@@ -122,7 +122,7 @@ pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, 
     if now.name != agent.name { said.push("Its name is now ${now.name}") }
     if now.model != agent.model { said.push("From its next turn on it uses ${if now.model.is_empty() { "the default model" } else { now.model.clone() }}") }
     if now.effort != agent.effort { said.push("From its next turn on its effort is ${if now.effort.is_empty() { "the default" } else { now.effort.clone() }}") }
-    let turns = "From its next turn on it ${if vitals.core.only_reads(now.mode) { "only reads and plans" } else { "works by itself" }}"
+    let turns = "From its next turn on it ${vitals.core.mode_about(now.mode)}"
     if now.mode != agent.mode { said.push(turns.clone()) }
     if said.is_empty() { return }
     must_save(vitals.core.Event { kind: "setup", agent: agent.id.clone(), text: std.text.join(said, ". "), detail: std.json.encode(now) })?
@@ -143,7 +143,7 @@ const READ_ON: str = "Read what came in while the question was open"
 
 /// Whether a word from `who` has to wait. Only the person answers what an agent asks, or the lead it works for. A turn for
 /// anyone else would close the question.
-pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.state == "needs_you" && who != "you" && who != a.parent }
+pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.is_asking() && who != "you" && who != a.parent }
 
 /// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends, and for one that asks the
 /// person something, together with the answer. Refuses, and asks the person, when agents have kept this one going for too

@@ -48,8 +48,7 @@ fn App.next_mode(mut a: App) {
 
 /// What a mode means for this chat, and from when on.
 priv fn about_mode(mode: str, turn: str, busy: bool) -> str {
-    let what = if mode == vitals.core.PLAN { "Plan: it reads and shows you a plan, and changes nothing" } else { "Auto: it works by itself" }
-    "$what, from your $turn message${if busy { ". What runs now ends as it began" } else { "" }}"
+    "Mode $mode: it ${vitals.core.mode_about(mode)}, from your $turn message${if busy { ". What runs now ends as it began" } else { "" }}"
 }
 
 /// Sends the picked mode once the person has stopped, or right away before something that needs it.
@@ -176,6 +175,8 @@ fn App.setup_form(a: App) -> Form {
     for e in EFFORTS { efforts.push(e.clone()) }
     let at: u64 = 0
     for i in 0..efforts.len() { if efforts[i] == a.effort_now() { at = i } }
+    let mode_at: u64 = 0
+    for i in 0..vitals.core.MODES.len() { if vitals.core.MODES[i] == a.mode_now() { mode_at = i } }
     let (name, model, facts) = if a.find(a.cursor) is .Some(i) {
         let x = a.agents[i]
         let account = if x.account.is_empty() { "No account yet" } else { "Account now: ${clean(x.account, false)}" }
@@ -185,7 +186,7 @@ fn App.setup_form(a: App) -> Form {
         text_field("name", "Name", facts, 1, name)
         text_field("model", "Model", "Such as opus, sonnet or haiku. Empty: the account decides", 1, model)
         choice_field("effort", "Effort", "How long it thinks", efforts, at)
-        choice_field("mode", "Mode", "auto works by itself. plan reads and shows you a plan first", vitals.core.MODES.clone(), if a.mode_now() == vitals.core.PLAN { 1 } else { 0 })
+        choice_field("mode", "Mode", "auto works by itself, plan shows you a plan first, ask asks before each change", vitals.core.MODES.clone(), mode_at)
     ].to_vec()
     if a.find(a.cursor) is .None { fields.push(choice_field("own_copy", "Works in", "A copy cannot collide with other agents. Needs a Git project.", ["the folder itself", "a copy of its own"], if a.setup.own_copy { 1 } else { 0 })) }
     fields.push(choice_field("also", "Model and effort are for", "", ["this chat", "this and all new chats"], 0))

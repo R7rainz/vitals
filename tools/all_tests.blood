@@ -27,7 +27,7 @@ test "a chat that only plans gets no tool that changes anything, and calling one
     // The other way round it is only in the way.
     assert names.contains("offer_plan") && !all_tools([], kinds, "auto").any({ t => t.name == "offer_plan" })
     // A mode that only a newer Vitals knows is no reason to let everything through.
-    assert barred("run_command", Caller { agent: "a", home: "/", port: 0, mode: "ask" }) is .Some(_)
+    assert barred("run_command", Caller { agent: "a", home: "/", port: 0, mode: "later" }) is .Some(_)
 }
 
 test "a tool that is barred does not run" {
@@ -40,4 +40,23 @@ test "a tool that is barred does not run" {
             assert !out.ok && !(std.sys.Fs.exists("${tmp.path()}/made") ?? true)
         }
     }
+}
+
+test "in ask mode a step that nobody can be asked about does not run" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        // No Vitals answers there.
+        let asking = Caller { agent: "a", home: tmp.path(), port: 1, mode: "ask" }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
+            let out = run_tool("run_command", "{\"command\":\"touch made\"}", tmp.path(), [], asking)
+            assert out.refused && !out.ok && !(std.sys.Fs.exists("${tmp.path()}/made") ?? true)
+            assert run_shared("allow_step", "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"ls\"}}", tmp.path(), [], asking).text.starts_with("{\"behavior\":\"deny\"")
+            assert run_shared("allow_step", "nonsense", tmp.path(), [], asking).text.starts_with("{\"behavior\":\"deny\"")
+        }
+    }
+    // Claude Code has to find it, and a model with our own tools must not.
+    let kinds = vitals.config.built_in_kinds()
+    assert shared_tools([], kinds, "ask").any({ t => t.name == "allow_step" }) && !all_tools([], kinds, "ask").any({ t => t.name == "allow_step" })
+    assert !shared_tools([], kinds, "auto").any({ t => t.name == "allow_step" })
 }

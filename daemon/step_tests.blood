@@ -1,0 +1,18 @@
+namespace vitals.daemon
+
+priv fn asks(tool: str, input: str) -> str { step_question(NextStep { tool: tool.clone(), input: input.clone() }) catch { No { message, .. } => "refused: $message" } }
+
+test "the question shows what a yes lets happen" {
+    assert asks("Bash", r#"{"command":"npm test","description":"Runs the tests"}"#) == "Run this command?\n\nCommand: npm test\nFor: Runs the tests\n\nAnswer yes to let it, or say what to do instead."
+    assert asks("run_command", r#"{"command":"a\nb"}"#).contains("Command:\n> a\n> b\n")
+    assert asks("Edit", r#"{"file_path":"/a.txt","old_string":"one","new_string":"two"}"#).starts_with("Change this file?\n\nFile: /a.txt\nText: one → two\n")
+    assert asks("Write", r#"{"file_path":"/a.txt","content":"one"}"#).starts_with("Write this file?\n\nFile: /a.txt\nText: one\n")
+    assert asks("Read", r#"{"file_path":"/etc/hosts"}"#).starts_with("Let it use Read?\n\nWith: ")
+}
+
+test "a long file is cut and says so, and a command that is too long or hides something is not asked about at all" {
+    let long = asks("Write", "{\"file_path\":\"/a\",\"content\":\"${"x".repeat(9000)}\"}")
+    assert long.contains("more bytes") && long.len() < 2000
+    assert asks("Bash", "{\"command\":\"${"x".repeat(9000)}\"}").starts_with("refused: Command is too long")
+    assert asks("Bash", r#"{"command":"ls \u202e txt"}"#).starts_with("refused: Command must be plain text")
+}

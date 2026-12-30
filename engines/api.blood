@@ -146,7 +146,7 @@ priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     let out = provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) }
     let shown = clip(without_key(out.text, t.key), MAX_TOOL_TEXT)
-    emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL), call: call.id.clone() })
+    emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL), call: call.id.clone(), why: if out.refused { vitals.core.REFUSED } else { "" } })
     Outcome { id: call.id.clone(), ok: out.ok, text: shown }
 }
 
