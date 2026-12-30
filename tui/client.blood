@@ -40,6 +40,9 @@ pub enum Call {
     /// The command that proves work in the project of agent `id`.
     Check { id: str }
     SetCheck { id: str, command: str }
+    /// Whether the own Claude settings of the project count. `off` when the person wants to take that back.
+    Trust { id: str, off: bool }
+    SetTrust { id: str, trust: bool, seen: str }
     Settings
     /// One line of `vitals.lua`.
     SetConfig { line: str }
@@ -235,6 +238,8 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .Review { id } => vitals.tools.post(at, "/api/agents/$id/review", "{}")?
         .Check { id } => vitals.tools.get(at, "/api/agents/$id/check")?
         .SetCheck { id, command } => vitals.tools.post(at, "/api/agents/$id/check", std.json.encode(NewCheck { command: command.clone() }))?
+        .Trust { id, .. } => vitals.tools.get(at, "/api/agents/$id/trust")?
+        .SetTrust { id, trust, seen } => vitals.tools.post(at, "/api/agents/$id/trust", "{\"trust\":$trust,\"seen\":${std.json.encode(seen)}}")?
         .Settings => vitals.tools.get(at, "/api/config")?
         .Models => vitals.tools.get(at, "/api/models")?
         .Automations => vitals.tools.get(at, "/api/automations")?
