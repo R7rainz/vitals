@@ -50,6 +50,8 @@ pub struct Item {
     /// The steps of the turn, only in a `.Pulse`. Its `text` is what happens now.
     pub beats: Vec<Beat> = []
     pub tally: Tally = Tally {}
+    /// When its agent began, after it waited for a free slot or for others. 0 until then. Only in a `.Pulse`.
+    pub began: u64 = 0
     /// A step whose result shows by itself, such as a question. It only shows when it failed.
     pub quiet: bool = false
     /// The file a step reads.
@@ -140,12 +142,14 @@ pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
 }
 
 priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
+    // These can come while it still waits. The first of any other kind says that it runs.
+    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused") { s.items[p].began = e.ts }
     match e.kind {
         "limit" | "session" => {}
         "tool" => s.add_step(e)
         "think" => s.add_thought(e)
         "result" => s.end_step(e)
-        "usage" => s.tokens += e.tokens_in + e.tokens_out
+        "usage" => s.tokens = std.u64.saturating_add(s.tokens, std.u64.saturating_add(e.tokens_in, e.tokens_out))
         _ => s.add_block(e)
     }
     s.heard = e.ts

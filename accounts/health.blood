@@ -6,6 +6,8 @@ namespace vitals.accounts
 const UNKNOWN_RESET_S: u64 = 15 * 60
 /// How long after a server or network failure, which is often over quickly.
 const AFTER_ERROR_S: u64 = 60
+/// The year 2100. No limit starts over after it, and a sum with a number near the largest one overflows.
+const LAST_MOMENT: u64 = 4_102_444_800
 /// Fuller than this, an account goes behind the others.
 const NEARLY_FULL: f64 = 0.97
 
@@ -115,6 +117,9 @@ pub fn Health.apply(mut h: Health, e: vitals.core.Event, now: u64) {
     }
 }
 
+/// Unix seconds as somebody else gave them, or 0 when that cannot be a time.
+pub fn real_moment(at: u64) -> u64 { if at > LAST_MOMENT { 0 } else { at } }
+
 /// `at` when it is a real moment ahead, otherwise `wait` seconds from now.
 priv fn later(at: u64, now: u64, wait: u64) -> u64 { if at > now { at } else { now + wait } }
 
@@ -140,7 +145,14 @@ pub fn ready_order(accounts: Vec<Account>, health: Vec<Health>, now: u64, model:
 
 /// A damaged or missing file only means nothing is known yet, so it never blocks a turn.
 priv fn load_health(home: str) -> Vec<Health> needs { std.sys.Fs } {
-    std.json.decode<Vec<Health>>(std.sys.Fs.read_text("$home/health.json") ?? "[]") ?? []
+    let all = std.json.decode<Vec<Health>>(std.sys.Fs.read_text("$home/health.json") ?? "[]") ?? []
+    // An older Vitals saved every time as it came.
+    for i in 0..all.len() {
+        // Long over, because 0 would wait for the person.
+        if all[i].until > 0 && real_moment(all[i].until) == 0 { all[i].until = 1 }
+        for j in 0..all[i].windows.len() { all[i].windows[j].resets = real_moment(all[i].windows[j].resets) }
+    }
+    all
 }
 
 priv fn save_health(home: str, all: Vec<Health>) needs { std.sys.Fs } fails { std.sys.IoError } {

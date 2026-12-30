@@ -139,6 +139,9 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         return .Redraw
     }
     if !a.asked.is_empty() && a.offer_key(code, mods) { return if a.leaving { .Quit } else { .Redraw } }
+    // After Esc, Tab is the key for whoever needs the person, unless a team shows.
+    let to_team = code == terminal.KEY_TAB && mods == 0 && (a.is_writing() || a.has_team())
+    if a.form is .None && a.accounts is .None && (to_team && a.switch_team() || !a.is_writing() && a.team_key(code, mods)) { return .Redraw }
     if a.is_writing() {
         a.load_box()
         a.box_key(code, mods)
@@ -327,10 +330,14 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
         return .Redraw
     }
     if a.form is .Some(_) || a.accounts is .Some(_) || a.has_layer() { return .None }
+    // Beside the lead only a large one has more to show than its newest lines.
+    let on_team = a.team.beside && col >= a.body_left() + a.main_width()
+    if on_team && !(a.team.large && a.is_lit()) { return .None }
     if a.reader.is_open() && col >= a.list_width() {
         // The column under the mouse moves, whichever is in focus.
         let back = a.focus
         if a.is_split() { a.turn_to(std.num.min<u64>(std.u64.saturating_sub(col, a.body_left()) / (a.column_width(0) + BETWEEN), a.columns.len() - 1)) }
+        if a.has_team() && !on_team { a.turn_to(0) }
         if by < 0 && a.reader.at_start() { a.earlier() } else if by > 0 && a.reader.at_end() { a.later() } else { a.reader.scroll(by) }
         a.turn_to(back)
     } else {
@@ -347,6 +354,7 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
             a.jump_to(row)
             a.write()
         }
+        .Score { at } => a.click_score(at)
         .Item { column, at } => {
             a.pane = .Story
             if column < a.columns.len() { a.go(a.id_in(column)) }

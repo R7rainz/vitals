@@ -96,6 +96,12 @@ turn had already run tools, the next account is told what was done, so work is n
 Dependencies point one way: `cli` and `daemon` may use everything, `engines` and `tools` may use
 `core` and `accounts`, and `core` uses nothing of ours.
 
+## The helpers of the open chat
+
+`tui/team.blood` decides who is in it, who is in the light and what the keys do. `tui/score.blood` turns timelines into bars and knows nothing
+of the screen. The timelines are the `columns` that `/split` uses too, with the lead's as the first. Each one is loaded once, only for a
+helper that has a row, and then follows the live stream. `Agent.beats` is not used here, because it has no moments.
+
 ## Panes
 
 A pane of the terminal runs the whole app, `vitals resume <id>`, with the same data folder. While it runs it holds the lock of

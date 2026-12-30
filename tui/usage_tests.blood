@@ -38,6 +38,23 @@ test "the usage page asks for its numbers while it is open, and Esc goes back to
     assert app.page is .None && app.has_box() && app.is_writing() && app.calls.filter({ c => c == Call.Widgets }).len() == 1
 }
 
+test "sums of numbers that were saved without a cap do not overflow" {
+    let most = std.u64.MAX
+    assert sum_text(vitals.insight.Sum { tokens_in: most, tokens_out: most, paid: .Some(most) }).starts_with("18446744073709M")
+    let used = vitals.core.Event { seq: 1, kind: "usage", tokens_in: most, tokens_out: most }
+    let story = Story.new("a", 0)
+    let _ = story.fill([used.clone(), vitals.core.Event { seq: 2, ..used }])
+    assert story.tokens == most
+    let one = vitals.core.Agent { id: "a1", name: "One", dir: "/", account: "main", tokens_in: most, tokens_out: most }
+    let app = App { agents: [one.clone(), vitals.core.Agent { id: "a2", ..one }] }
+    assert app.tokens_on("main") == most
+    let full = vitals.insight.Sum { tokens_in: most, tokens_out: most, worth: .Some(most), paid: .Some(most) }
+    let page = numbers()
+    page.spend.week = full.clone()
+    for i in 0..page.spend.days.len() { page.spend.days[i].sum = full.clone() }
+    for width in [40u64, 90, 200] { assert plain_lines(usage_lines(page, 0, width)).any({ l => l.contains("PER DAY") }) }
+}
+
 test "each day has a column of tokens and one of money, side by side where there is room" {
     let wide = plain_lines(usage_lines(numbers(), 0, 90))
     let at = wide.find_index({ l => l.starts_with("TOKENS PER DAY") }) ?? 99
