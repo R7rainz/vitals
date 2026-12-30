@@ -41,6 +41,8 @@ pub struct Settings {
     pub hints: bool = true
     /// Whether the app shows the dots beside the chat, one for each message of the person.
     pub rail: bool = true
+    /// Ways to work that an agent can be started as.
+    pub agents: Vec<Kind> = built_in_kinds()
     pub notify: Notify = Notify {}
     pub theme: Theme = Theme {}
     /// Only the keys the person moved, by action: one character, `tab` or `space`.
@@ -65,6 +67,7 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "awake" => out.awake = yes_no(e.value, "vitals.awake")?
             "hints" => out.hints = yes_no(e.value, "vitals.hints")?
             "rail" => out.rail = yes_no(e.value, "vitals.rail")?
+            "agents" => out.agents = kinds_of(e.value)?
             "notify" => out.notify = notify_of(e.value)?
             "theme" => out.theme = theme_of(e.value)?
             "keys" => out.keys = keys_of(e.value)?
@@ -162,12 +165,6 @@ priv fn whole(value: lua.Value, low: u64, high: u64, name: str) -> u64 fails { W
 
 priv fn text_of(value: lua.Value) -> Option<str> {
     if value is .Str(_) { value.to_str() } else { .None }
-}
-
-priv fn one_of(value: lua.Value, allowed: Vec<str>, name: str) -> str fails { Wrong } {
-    if text_of(value) is .Some(s) && allowed.contains(s) { return s.clone() }
-    let shown = std.text.join([a.clone() for a in allowed if !a.is_empty()], ", ")
-    fail Wrong { why: "$name must be one of $shown, in quotes" }
 }
 
 /// Whether an account can use it is not known here, and an account that is removed must not break the file.

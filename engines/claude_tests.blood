@@ -53,6 +53,20 @@ test "only the account that owns a conversation resumes it" {
     assert prompt_for(turn, "two").contains("did X")
 }
 
+test "the instructions of a kind come after the house rules" {
+    let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", role: "Change nothing." }
+    assert claude_args(turn, "one", "{}").contains("$HOUSE_RULES\nChange nothing.")
+    assert claude_args(Turn { role: "", ..turn.clone() }, "one", "{}").contains(HOUSE_RULES)
+}
+
+test "a model the account does not have is no answer, and the ending says so" {
+    let read = ClaudeRead { account: "main" }
+    let text = "$NO_MODEL (claude-x). It may not exist or you may not have access to it."
+    assert translate(mut read, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}]}}").is_empty()
+    let _ = translate(mut read, "{\"type\":\"result\",\"is_error\":true,\"result\":${std.json.encode(text)}}")
+    assert read.ending is .Some(.Failed(why)) && why.starts_with(NO_MODEL)
+}
+
 test "an account's own folder replaces the inherited one, and background traffic is off" {
     let ours: Vec<(str, str)> = [("PATH", "/bin"), ("CLAUDE_CONFIG_DIR", "/old")]
     let own = claude_env(ours, "/new")

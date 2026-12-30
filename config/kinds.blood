@@ -1,0 +1,152 @@
+/// Kinds of agents: named ways to work, each with a model, an effort and extra instructions. This file knows the built-in
+/// ones, reads `vitals.agents`, and writes the line that changes one. What a kind means is in docs/CONTRACTS.md.
+namespace vitals.config
+
+@derive(std.Json, std.Eq)
+pub struct Kind {
+    pub name: str
+    /// What it is for. A lead chooses by this, and it goes along with every request.
+    pub about: str = ""
+    /// Empty: the model of the lead, or else the usual one. The same for `effort`.
+    pub model: str = ""
+    pub effort: str = ""
+    /// Added to the agent's instructions.
+    pub prompt: str = ""
+    pub own_copy: bool = false
+    pub built_in: bool = false
+}
+
+const MAX_KINDS: u64 = 20
+const MAX_ABOUT: u64 = 80
+const MAX_PROMPT: u64 = 4000
+const PARTS: Vec<str> = ["about", "model", "effort", "prompt", "own_copy"]
+
+pub fn built_in_kinds() -> Vec<Kind> {
+    [
+        Kind { name: "quick", about: "lookups and mechanical work", model: "claude-haiku-5-5", effort: "low", built_in: true }
+        Kind {
+            name: "reviewer", about: "checks finished work", model: "claude-opus-5-6", effort: "xhigh", built_in: true
+            prompt: "You check the work of others. Look for what breaks it, prove each problem, and change nothing. Say plainly when you found none."
+        }
+    ]
+}
+
+/// The kinds there are after `value`, the table `vitals.agents`: the built-in ones, then the others by name.
+fn kinds_of(value: lua.Value) -> Vec<Kind> fails { Wrong } {
+    let out = built_in_kinds()
+    let more: Vec<Kind> = []
+    for e in table_of(value, "vitals.agents must stay a table, such as vitals.agents.tester = { about = \"runs the tests\" }")? {
+        let name = key_of(e, "vitals.agents")?
+        if !is_kind_name(name) { fail Wrong { why: "${clip(name, 60)} cannot be the name of a kind of agent. Use small letters, digits and _, 24 at most" } }
+        if e.value.as_bool() == .Some(false) {
+            out = out.filter { k => k.name != name }
+            continue
+        }
+        let known = out.any({ k => k.name == name })
+        let kind = kind_of(out.find({ k => k.name == name }) ?? Kind { name: name.clone() }, e.value)?
+        if known { out = [if k.name == name { kind.clone() } else { k.clone() } for k in out] } else { more.push(kind) }
+    }
+    more.sort_by_key({ k => k.name.clone() })
+    out.append_move(move more)
+    if out.len() > MAX_KINDS { fail Wrong { why: "there can be $MAX_KINDS kinds of agents at most" } }
+    out
+}
+
+priv fn kind_of(base: Kind, value: lua.Value) -> Kind fails { Wrong } {
+    let out = base.clone()
+    let at = "vitals.agents.${base.name}"
+    for e in table_of(value, "$at must be a table, such as { about = \"runs the tests\" }, or false to switch it off")? {
+        match key_of(e, at)? {
+            "about" => out.about = words(e.value, "$at.about", MAX_ABOUT, false)?
+            "model" => out.model = model_name(e.value, "$at.model")?
+            "effort" => out.effort = effort_name(e.value, "$at.effort")?
+            "prompt" => out.prompt = words(e.value, "$at.prompt", MAX_PROMPT, true)?
+            "own_copy" => out.own_copy = yes_no(e.value, "$at.own_copy")?
+            _ => fail unknown("$at.${key_of(e, at)?}")
+        }
+    }
+    if out.about.is_empty() { fail Wrong { why: "$at needs about: a few words on what it is for" } }
+    out
+}
+
+/// Plain text, on one line unless `lines`.
+priv fn words(value: lua.Value, name: str, max: u64, lines: bool) -> str fails { Wrong } {
+    let text = text_of(value) ?? fail Wrong { why: "$name must be text in quotes" }
+    for c in text.chars() { if (c < 32 && !(lines && (c == '\n' || c == '\t'))) || c == 127 { fail Wrong { why: "$name must be ${if lines { "plain text" } else { "one line of plain text" }}" } } }
+    if text.len() > max { fail Wrong { why: "$name can have $max characters at most" } }
+    text.trim()
+}
+
+/// Such a name can also be written in Lua without quotes.
+priv fn is_kind_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 24 || name.byte(0) < 'a' || name.byte(0) > 'z' { return false }
+    for c in name.chars() { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') { return false } }
+    true
+}
+
+/// Several parts at once, as the value of `agents.NAME`. What is left out stays.
+@derive(std.Json)
+struct Parts {
+    about: Option<str> = .None
+    model: Option<str> = .None
+    effort: Option<str> = .None
+    prompt: Option<str> = .None
+    own_copy: Option<bool> = .None
+}
+
+/// The settings that make up the kind that `name` belongs to: `agents.NAME.about` and so on.
+pub fn kind_settings(name: str) -> Vec<str> {
+    let parts = name.split(".")
+    if parts.len() < 2 { return [] }
+    ["agents.${parts[1]}.$p" for p in PARTS]
+}
+
+/// The value of `agents.NAME.PART` as a word, and of `agents.NAME` as `line_for` takes it. Empty when there is none.
+fn kind_value(kinds: Vec<Kind>, name: str) -> str {
+    let parts = name.split(".")
+    if parts.len() < 2 { return "" }
+    let .Some(k) = kinds.find({ k => k.name == parts[1] }) else { return "" }
+    if parts.len() == 2 {
+        return std.json.encode(Parts { about: .Some(k.about.clone()), model: .Some(k.model.clone()), effort: .Some(k.effort.clone()), prompt: .Some(k.prompt.clone()), own_copy: .Some(k.own_copy) })
+    }
+    match parts[2] {
+        "about" => k.about.clone()
+        "model" => k.model.clone()
+        "effort" => k.effort.clone()
+        "prompt" => k.prompt.clone()
+        "own_copy" => "${k.own_copy}"
+        _ => ""
+    }
+}
+
+/// `line_for` for `agents.NAME` and `agents.NAME.PART`. An empty value puts back what is built in, or removes the rest.
+fn kind_line(name: str, value: str) -> str fails { Refused } {
+    let parts = name.split(".")
+    if parts.len() < 2 || parts.len() > 3 || !is_kind_name(parts[1]) || (parts.len() == 3 && !PARTS.contains(parts[2])) {
+        fail Refused { message: "There is no setting called ${clip(name, 60)}. For a kind of agent it is agents.NAME.PART, with about, model, effort, prompt or own_copy" }
+    }
+    let kind = "vitals.agents.${parts[1]}"
+    if parts.len() == 2 {
+        if value == "false" { return "$kind = false" }
+        if value.is_empty() { return "$kind = ${if built_in_kinds().any({ k => k.name == parts[1] }) { "{}" } else { "nil" }}" }
+        let want = std.json.decode<Parts>(value) ?? fail Refused { message: "$name takes the parts to change, such as {\"about\":\"runs the tests\"}, false to switch it off, or nothing to put it back" }
+        let line = "$kind = $kind or {}"
+        for (part, v) in [("about", want.about), ("model", want.model), ("effort", want.effort), ("prompt", want.prompt)] {
+            if v is .Some(text) { line.push("; $kind.$part = ${quoted(text)?}") }
+        }
+        if want.own_copy is .Some(v) { line.push("; $kind.own_copy = $v") }
+        return line
+    }
+    let word = if value.is_empty() { "nil" } else if parts[2] == "own_copy" {
+        if value != "true" && value != "false" { fail Refused { message: "$name takes true or false" } }
+        value.clone()
+    } else { quoted(value)? }
+    "$kind = $kind or {}; $kind.${parts[2]} = $word"
+}
+
+/// `value` as a piece of Lua that can be nothing but this text.
+priv fn quoted(value: str) -> str fails { Refused } {
+    let text = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t")
+    for c in text.chars() { if c < 32 { fail Refused { message: "A value must be plain text" } } }
+    "\"$text\""
+}
