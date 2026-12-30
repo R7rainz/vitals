@@ -97,3 +97,55 @@ test "changes can be undone after a clean-up of the project's Git, older ones to
         assert saves_sh(a.dir, "cat work sub/x staged")? == "one\n2\n2"
     }
 }
+
+/// Makes everything named after it 31 days old.
+const AGE: str = "perl -e 'utime time - 31 * 86400, time - 31 * 86400, $$_ for @ARGV'"
+
+test "copies made by an undo are private, and only old ones of ours are deleted" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, """
+            mkdir -p 'odd dir'; echo s > 'odd dir/-se"cret'; chmod 640 'odd dir/-se"cret'; echo x > '
+            line'; ln -s /nowhere link; echo two > work; chmod 755 work
+            """)?
+        let after = said(try save_files(home, a, false))
+
+        // The first time there is no folder yet.
+        let first = said(try take_back(home, a, before, after, after))
+        assert first == "$home/undone/a1-${after[0..12]}"
+        let private = "stat -f %Lp ../home/undone \"$first\" \"$first/odd dir/-se\\\"cret\" \"$first/work\" ../home/agents/a1/saves"
+        assert saves_sh(a.dir, private)? == "700\n700\n640\n755\n700"
+        assert saves_sh(first, "cat odd*/* work ?line; readlink link")? == "s\ntwo\nx\n/nowhere"
+
+        // Everybody could look inside, and it holds all sorts of things.
+        let _ = saves_sh("$home/undone", """
+            chmod 777 .; outside=../../outside; mkdir -p $$outside/dir; echo mine > $$outside/dir/f
+            mkdir a1-000000000001 a1-000000000002-7 a1-000000000003 a1-000000000004-x a1-important a1-importantone 'a1-000000000005 kept' ./-000000000006 my-000000000007-1-2 .a1-000000000008
+            echo old > a1-000000000001/f; chmod 400 a1-000000000001/f; ln -s ../$$outside/dir a1-000000000001/away; ln $$outside/dir/f a1-000000000001/hard
+            ln -s $$outside/dir a1-000000000009; echo file > a1-00000000000a; ln -s /nowhere a1-00000000000b
+            """)?
+        let _ = saves_sh("$home/undone", "mkdir a1-00000000000c; $AGE ./* ./.a1*; mkdir a1-00000000000d; perl -e 'utime time - 29 * 86400, time - 29 * 86400, \"a1-00000000000d\"'; perl -e 'utime time + 90 * 86400, time + 90 * 86400, \"a1-00000000000c\"'")?
+        let _ = said(try take_back(home, a, after, before, before))
+        let _ = saves_sh("$home/undone", "mv a1-${before[0..12]} new")?
+        assert saves_sh("$home/undone", "LC_ALL=C ls -A")?.lines() == [
+            "-000000000006", ".a1-000000000008", "a1-000000000004-x", "a1-000000000005 kept", "a1-000000000009", "a1-00000000000a"
+            "a1-00000000000b", "a1-00000000000c", "a1-00000000000d", "a1-important", "a1-importantone", "my-000000000007-1-2", "new"
+        ]
+        assert saves_sh("${tmp.path()}/outside/dir", "ls; cat f; stat -f %Lp ../../home/undone")? == "f\nmine\n700"
+
+        // The folder itself is a link to where the person keeps more: used, but never cleaned. Names that are taken stay.
+        let name = "a1-${after[0..12]}"
+        let _ = saves_sh(home, "mv undone ../moved; ln -s ../moved undone; cd ../moved; mkdir a1-000000000001; ln -s /nowhere $name; $AGE a1-000000000001; chmod 755 .")?
+        assert said(try take_back(home, a, before, after, after)) == "$home/undone/$name-2"
+        assert saves_sh(home, "cat undone/$name-2/work; readlink undone/$name; ls -d undone/a1-000000000001; stat -f %Lp ../moved undone/$name-2")? == "two\n/nowhere\nundone/a1-000000000001\n755\n700"
+
+        // Nowhere to copy to: the undo does not happen.
+        let _ = saves_sh(home, "rm undone; echo > undone")?
+        let refused = try take_back(home, a, after, before, before)
+        assert refused is .Err(e) && e.message.starts_with("Nothing was undone, because the files could not be copied to a safe place first: ")
+    }
+}
