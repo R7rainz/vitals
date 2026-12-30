@@ -32,3 +32,21 @@ test "a narrow window has nothing before a row of code" {
     let rows = picture_of(mut app, 60, 30)
     assert rows.contains("  return 1") && !rows.contains("…  return 1") && !rows.contains("… return 1")
 }
+
+test "lifetimes are no text, and one letter in quotes is" {
+    assert inks("rs", "fn a<'a, 'b>(x: &'a str)") == "Word:fn"
+    assert inks("rs", "['a', '\\n', '\\'', '€', '\\u{1f600}']") == "Live:'a' | Live:'\\n' | Live:'\\'' | Live:'€' | Live:'\\u{1f600}'"
+}
+
+test "a long line with quotes that never close does not hold up the app" {
+    provide { std.sys.Host } {
+        let from = std.sys.Clock.now().to_i64()
+        for (tongue, part) in [("json", "{\\\"name\\\":\\\"a b\\\"},"), ("", "{\\\"name\\\":\\\"a b\\\"},"), ("rs", "\\'a "), ("json", "{\"name\":\"a b\",\"n\":12},")] {
+            let line = std.text.repeat(part, 100_000 / part.len())
+            let shown = formatted("```$tongue\n$line\n```", 100, 0)
+            assert std.text.join([join_text(l.pieces) for l in shown], "").replace(" ", "") == line.replace(" ", "")
+        }
+        // The first one alone took 12 seconds, and all of them take some hundredths.
+        assert std.sys.Clock.now().to_i64() - from < 2_000_000_000
+    }
+}

@@ -31,7 +31,12 @@ fn tongue_of(name: str) -> u64 {
 }
 
 /// A place in code. `until` ends the comment or text that began on a line before.
-struct Code { pub tongue: u64 = 99, pub until: str = "" }
+struct Code {
+    pub tongue: u64 = 99
+    pub until: str = ""
+    /// Kinds of quotes that have no end in the rest of this line, so nobody searches for it at each of them.
+    pub endless: str = ""
+}
 
 /// The next line in colour.
 fn Code.line(mut c: Code, line: str) -> Vec<Piece> {
@@ -40,6 +45,7 @@ fn Code.line(mut c: Code, line: str) -> Vec<Piece> {
     let comment = if known { TONGUES[c.tongue].comment.clone() } else { "" }
     // A single quote is one letter in some languages, and a lifetime in one.
     let one_letter = known && c.tongue >= 2 && c.tongue <= 5
+    c.endless = ""
     let start: u64 = 0
     let at: u64 = 0
     while at < line.len() {
@@ -84,11 +90,21 @@ priv fn Code.token(mut c: Code, line: str, at: u64, comment: str, one_letter: bo
                 return c.rest(line, at + 3, .Live)
             }
             if b == '\'' && at > 0 && in_name(line.byte(at - 1)) { return (at + 1, .Text) }
+            if c.endless.contains(mark) { return (at + 1, .Text) }
+            let short = b == '\'' && one_letter
+            // One letter of up to four bytes, or one such as `\u{1f600}`. Else it is a lifetime, as in `<'a, 'b>`.
+            let first = if at + 1 < line.len() { line.byte(at + 1) } else { 0 }
+            let last = std.num.min<u64>(line.len(), if !short { line.len() } else if first == '\\' { at + 12 } else if first < 128 { at + 3 } else { at + 6 })
             let end = at + 1
-            while end < line.len() && line.byte(end) != b { end += if line.byte(end) == '\\' { 2 } else { 1 } }
-            if end >= line.len() || b == '\'' && one_letter && end > at + 5 { return (at + 1, .Text) }
+            while end < last && line.byte(end) != b { end += if line.byte(end) == '\\' { 2 } else { 1 } }
+            if end >= last {
+                if !short { c.endless.push(mark) }
+                return (at + 1, .Text)
+            }
             // The name of a value, as in JSON.
-            return (end + 1, if line[end + 1..].trim_start().starts_with(":") && c.tongue == TONGUES.len() - 1 { .Called } else { .Live })
+            let after = end + 1
+            while after < line.len() && line.byte(after) == ' ' { after += 1 }
+            return (end + 1, if c.tongue == TONGUES.len() - 1 && after < line.len() && line.byte(after) == ':' { .Called } else { .Live })
         }
         return (at + 1, .Text)
     }
