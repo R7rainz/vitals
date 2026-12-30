@@ -41,9 +41,38 @@ pub fn bars_of(beats: Vec<Beat>, most: u64, now: u64) -> Vec<Piece> {
         }
         if bad { ink = .Bad }
         let bar = BARS[vitals.core.height_of(longest)]
-        add(mut out, bar, ink)
+        add_bar(mut out, bar, ink)
     }
     out
+}
+
+/// The newest steps of a chat as two rows of bars, or one, the newest at the right on a flat line. `beats` is `Agent.beats`: a
+/// letter and a height for each step, and a dot instead while it runs, for `took` milliseconds by now. While the agent works
+/// its last bar is green.
+pub fn trace(beats: str, wide: u64, tall: bool, live: bool, took: u64) -> (Vec<Piece>, Vec<Piece>) {
+    let n = beats.len() / 2
+    let shown = std.num.min<u64>(n, wide)
+    let (upper, lower): (Vec<Piece>, Vec<Piece>) = ([], [])
+    let flat = wide - shown
+    if flat > 0 {
+        upper.push(Piece { text: std.text.repeat(" ", flat) })
+        lower.push(Piece { text: std.text.repeat(BARS[0], flat), ink: .Faint })
+    }
+    for i in n - shown..n {
+        let (kind, height) = (beats.byte(2 * i), beats.byte(2 * i + 1))
+        let level = if height >= '0' && height <= '7' { (height - '0').to_u64() } else { vitals.core.height_of(took) }
+        let ink: Ink = if live && i + 1 == n { .Live } else { match kind { 'r' => .Read, 'e' => .Change, 'x' => .Run, 's' => .Search, 'f' => .Bad, _ => .Team } }
+        // Sixteen steps of height in two rows.
+        let high = if tall { 2 * level + 2 } else { level + 1 }
+        add_bar(mut upper, if high > 8 { BARS[high - 9].clone() } else { " " }, ink)
+        add_bar(mut lower, BARS[std.num.min<u64>(high, 8) - 1], ink)
+    }
+    (upper, lower)
+}
+
+priv fn add_bar(mut row: Vec<Piece>, bar: str, ink: Ink) {
+    let last = row.len()
+    if last > 0 && row[last - 1].ink == ink { row[last - 1].text.push(bar) } else { row.push(Piece { text: bar.clone(), ink }) }
 }
 
 priv fn many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }

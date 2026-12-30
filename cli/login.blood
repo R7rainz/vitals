@@ -16,12 +16,11 @@ priv fn login(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
         std.sys.Fs.make_dir_all(home)?
         let dir = if old is .Some(a) { a.config_dir.clone() } else { vitals.accounts.login_dir(home, name)? }
         say("Logging in \"$name\" with Claude Code. In the browser, choose the account that \"$name\" is to be.")
-        with_terminal(claude_command(["auth", "login"], dir)) catch { std.sys.IoError { .. } => return no("Claude Code could not be started. Install it first: https://claude.com/claude-code") }
-        let now = login_of(dir)
+        with_terminal(vitals.accounts.claude_command(["auth", "login"], dir, std.sys.Env.vars())) catch { std.sys.IoError { .. } => return no("Claude Code could not be started. Install it first: https://claude.com/claude-code") }
+        let now = vitals.accounts.login_of(dir, std.sys.Env.vars())
         if !now.works { return no("$name is not logged in, so nothing was changed. Run this again when you are ready") }
         if old is .None {
-            for a in all {
-                if a.kind != "claude" || !login_of(a.config_dir).is_same(now) { continue }
+            if vitals.accounts.same_login(all, now, std.sys.Env.vars()) is .Some(a) {
                 return no("this is the same login as ${a.id} (${now.email}), and both would share one limit. $name was not added. Log out of claude.ai in the browser, then run vitals login $name again and choose another account")
             }
         }
@@ -88,21 +87,6 @@ priv fn with_terminal(cmd: std.sys.Command) needs { std.sys.Process } fails { st
     options.own_group = false
     let child = std.sys.spawn_io(cmd, options)?
     let _ = child.wait()?
-}
-
-priv fn login_of(dir: str) -> vitals.accounts.Login needs { std.sys.Env, std.sys.Process } {
-    let cmd = claude_command(["auth", "status"], dir)
-    cmd.timeout_ns = 20_000_000_000
-    // It ends with 1 when nobody is logged in, and says so all the same.
-    let out = std.sys.Process.run_status(cmd) ?? return vitals.accounts.Login { works: false }
-    vitals.accounts.read_login(out.stdout)
-}
-
-priv fn claude_command(words: Vec<str>, dir: str) -> std.sys.Command needs { std.sys.Env } {
-    let cmd = std.sys.command(std.sys.Env.var("VITALS_CLAUDE") ?? "claude")
-    cmd.args = words.clone()
-    cmd.env = .Some(vitals.engines.claude_env(std.sys.Env.vars(), dir))
-    cmd
 }
 
 /// A closed pipe means nobody reads this any more.

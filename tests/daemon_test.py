@@ -6,6 +6,7 @@ warnings.simplefilter("ignore", ResourceWarning)  # error replies are left to th
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = int(os.environ.get("VITALS_TEST_PORT", 7801))  # set it when several people test at once
 URL = f"http://127.0.0.1:{PORT}"
+LOGIN = "https://claude.ai/oauth/authorize?code=true&state=s1"
 
 
 def running(pattern, below=None):
@@ -115,7 +116,10 @@ class Daemon(unittest.TestCase):
 d="${{CLAUDE_CONFIG_DIR:-{self.home}/usual}}"
 mkdir -p "$d"
 case "$1 $2" in
-"auth login") echo "Open this address"; read answer; echo "typed $answer"; if [ -s {self.home}/next ]; then head -1 {self.home}/next > "$d/who"; sed -i.old 1d {self.home}/next; fi;;
+"auth login") echo "Open this address"; printf '\\033]8;;{LOGIN}\\007{LOGIN}\\033]8;;\\007\\nPaste code here if prompted > '
+if [ -e {self.home}/browser ]; then while [ ! -s {self.home}/browser ]; do sleep 0.1; done; else read answer; fi
+if [ "$answer" = wrong ]; then echo "Couldn't log in: That code wasn't accepted."; exit 1; fi
+echo "typed $answer"; if [ -s {self.home}/next ]; then head -1 {self.home}/next > "$d/who"; sed -i.old 1d {self.home}/next; fi;;
 "auth status") if [ -s "$d/who" ]; then echo "{{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$d/who")\\",\\"orgId\\":\\"o\\"}}"; else echo '{{"loggedIn":false}}'; exit 1; fi;;
 esac
 """)
@@ -190,6 +194,75 @@ esac
         self.assertTrue(self.vitals("accounts")[1].endswith("\n3. work: works\n"))
         self.start()
         self.assertEqual(ids(), ["main", "key1", "work"])
+
+    def test_a_login_can_be_done_from_the_app(self):
+        fake = self.logins()
+        ids = lambda: [a["id"] for a in self.call("GET", "/api/accounts")[1]]
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "main", "kind": "claude", "config_dir": f"{self.home}/usual"}, {"id": "key1", "kind": "api", "model": "m"}], f)
+        os.mkdir(f"{self.home}/usual")
+        for name, text in (("usual/who", "one@example.com"), ("next", "two@example.com\none@example.com\none@example.com\n")):
+            with open(f"{self.home}/{name}", "w") as f:
+                f.write(text)
+        self.again(fake)
+        heard, state = [], lambda id: self.call("GET", f"/api/accounts/{id}/login")[1].get("state")
+        stream = urllib.request.urlopen(urllib.request.Request(URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}))
+        threading.Thread(target=lambda: heard.extend(iter(stream.readline, b"")), daemon=True).start()
+
+        # A new one, with a code.
+        status, view = self.call("POST", "/api/accounts/login", {})
+        self.assertEqual((status, view["id"], view["is_new"], view["link"]), (200, "claude-2", True, ""))
+        self.assertTrue(self.until(lambda: state("claude-2") == "waiting"))
+        self.assertEqual(self.call("GET", "/api/accounts/claude-2/login")[1]["link"], LOGIN)
+        self.assertEqual(self.call("GET", "/api/accounts/main/login")[0], 404)
+        for bad in ("", "two words", "a\nb", "x" * 2000):
+            self.assertEqual(self.call("POST", "/api/accounts/claude-2/login/code", {"code": bad})[0], 422, bad)
+        self.assertEqual(self.call("POST", "/api/accounts/claude-2/login/code", {"code": "good-secret"})[0], 200)
+        self.assertTrue(self.until(lambda: state("claude-2") == "works"), self.call("GET", "/api/accounts/claude-2/login"))
+        self.assertEqual(ids(), ["main", "key1", "claude-2"])
+        self.assertEqual(self.call("POST", "/api/accounts/claude-2/login/code", {"code": "late"})[0], 409)
+
+        # The same login as another account, then a wrong code. Neither changes anything.
+        for code, why in (("fine", "the same login as main"), ("wrong", "wasn't accepted")):
+            self.call("POST", "/api/accounts/third/login", {})
+            self.assertTrue(self.until(lambda: state("third") == "waiting"))
+            self.call("POST", "/api/accounts/third/login/code", {"code": code})
+            self.assertTrue(self.until(lambda: state("third") == "failed"))
+            self.assertIn(why, self.call("GET", "/api/accounts/third/login")[1]["text"])
+            self.assertEqual(ids(), ["main", "key1", "claude-2"])
+
+        # One that lost its login, finished in the browser alone.
+        self.put("health.json", json.dumps([{"id": "main", "down": "login"}]))
+        self.put("browser", "")
+        open(f"{self.home}/browser", "w").close()
+        self.call("POST", "/api/accounts/main/login", {})
+        self.assertTrue(self.until(lambda: state("main") == "waiting"))
+        self.assertEqual(self.call("GET", "/api/accounts")[1][0]["state"], "login")
+        self.put("browser", "done")
+        self.assertTrue(self.until(lambda: state("main") == "works"))
+        self.assertEqual(self.call("GET", "/api/accounts")[1][0]["state"], "ready")
+
+        # Given up. Nothing of it runs on.
+        os.remove(f"{self.home}/browser")
+        self.call("POST", "/api/accounts/main/login", {})
+        self.assertTrue(self.until(lambda: state("main") == "waiting"))
+        self.assertTrue(running("fake-claude auth login", self.proc.pid))
+        self.call("DELETE", "/api/accounts/main/login")
+        self.assertTrue(self.until(lambda: state("main") == "ended", 10))
+        self.assertEqual(running("fake-claude auth login", self.proc.pid), [])
+        self.assertEqual(self.call("POST", "/api/accounts/key1/login", {})[0], 422)
+        self.assertEqual(self.call("POST", "/api/accounts/A.b/login", {})[0], 422)
+
+        # The link and the code are nowhere but in the answers.
+        said = b"".join(heard).decode()
+        self.assertIn("event: login", said)
+        for folder, _, files in os.walk(self.home):
+            for name in files:
+                if name != "fake-claude":
+                    with open(f"{folder}/{name}", errors="replace") as f:
+                        said += f.read()
+        for secret in ("oauth/authorize", "good-secret"):
+            self.assertNotIn(secret, said)
 
     def test_a_used_up_account_is_skipped_by_the_next_turn(self):
         self.wait(self.new("limit"), "idle")

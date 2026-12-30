@@ -180,6 +180,8 @@ fn App.edge(a: App) -> str { std.text.repeat(" ", a.before()) }
 
 /// The agent that asks, unless its timeline with the question is on the screen.
 priv fn App.asks_unseen(a: App) -> Option<str> {
+    // There it stands on top anyway.
+    if a.overview { return .None }
     let id = a.asking() ?? return .None
     let beside = false
     if a.is_split() { for i in 0..a.columns.len() { if a.id_in(i) == id { beside = true } } }
@@ -198,7 +200,7 @@ priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str, wid
     let sign = "${std.text.repeat(" ", a.margin())}${fill(a.look.needs_you, std.num.max<u64>(a.before() - a.margin(), 2))}"
     let room = std.u64.saturating_sub(width, sign.str_width() + a.margin() + key.str_width())
     let text = "${a.name_of(id)} asks: ${unmarked(first_words(clean(a.agents[i].doing, false), a.width))}"
-    a.line_on(mut v, t, width, .Need, [Piece { text: "$sign${pad(text, room)}", ink: .Ask }, Piece { text: key, ink: .Soft }])
+    a.line_on(mut v, t, width, .Ask, [Piece { text: "$sign${pad(text, room)}", ink: .Ask }, Piece { text: key, ink: .Soft }])
     v.on_click(Msg.Click { on: .Asking })
 }
 
