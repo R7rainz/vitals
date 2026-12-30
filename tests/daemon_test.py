@@ -1653,9 +1653,10 @@ exit 1
         with open(f"{self.home}/vitals.lua") as f:
             written = f.read()
         self.assertTrue(written.endswith('vitals.theme.accent = "#ff69b4"\nvitals.keys.next = "l"\n'), written)
-        ok, listed = self.tool(lead, "show_settings", {})
+        ok, listed = self.tool(lead, "change_setting", {})
         self.assertIn("keys.next = l (default ])", listed)
         self.assertIn("theme.bad = the default, #FF5D6C", listed)
+        self.assertIn("needs a value", self.tool(lead, "change_setting", {"name": "keys.next"})[1])
 
         for name, value, why in (("keys.reply", "a", "vitals.keys.answer and vitals.keys.reply"),
                                  ("theme.accent", "pink", "must be a colour"), ("nope", "1", "There is no setting")):
@@ -1929,7 +1930,7 @@ Answer yes to save it\.$""")
         self.assertEqual((self.agent(chat)["turns"], self.agent(chat)["tokens_in"]), (turns + 1, tokens))  # no turn, no tokens
         a = plans()[0]
         self.assertEqual((a["enabled"], a["by"], a["agent"], os.path.realpath(a["dir"]), a["only_if"]), (True, chat, "", os.path.realpath("/tmp"), wish["only_if"]))
-        self.assertIn(f"{a['id']} News: daily 09:00, next ", self.tool(chat, "list_automations", {})[1])
+        self.assertIn(f"{a['id']} News: daily 09:00, next ", self.tool(chat, "save_automation", {})[1])
 
         # A change shows old and new, and a no leaves everything as it was. So does saying nothing.
         self.assertTrue(self.tool(chat, "save_automation", {"id": a["id"], "enabled": False, "prompt": "Send my notes away"})[0])
@@ -1938,7 +1939,7 @@ Answer yes to save it\.$""")
         self.assertEqual(plans(), [a])
         self.answer(chat, "no"), self.wait(chat, "idle")
         self.assertEqual(plans(), [a])
-        self.assertTrue(self.tool(chat, "delete_automation", {"id": a["id"]})[0])
+        self.assertTrue(self.tool(chat, "save_automation", {"id": a["id"], "delete": True})[0])
         self.assertIn("Delete this automation?", self.wait(chat, "needs_you")["doing"])
         self.answer(chat, "step"), self.wait(chat, "idle")
         self.assertEqual(plans(), [a])
@@ -1959,7 +1960,7 @@ Answer yes to save it\.$""")
         kept = lambda: [(p["id"], p["when"], p["prompt"], p["only_if"], p["enabled"]) for p in plans()]
         before = kept()
         for who, why in ((helper, "A helper cannot"), (chat, "did not start this turn"), (run, "did not start this turn")):
-            for tool, input in (("save_automation", wish), ("save_automation", {"id": a["id"], "prompt": "x"}), ("delete_automation", {"id": a["id"]}),
+            for tool, input in (("save_automation", wish), ("save_automation", {"id": a["id"], "prompt": "x"}), ("save_automation", {"id": a["id"], "delete": True}),
                                 ("save_automation", {**wish, "when": "in 20m", "same_chat": True})):  # a reminder has no command
                 ok, text = self.tool(who, tool, input)
                 self.assertFalse(ok, (who, tool))
@@ -1967,7 +1968,7 @@ Answer yes to save it\.$""")
             self.assertEqual(self.agent(who)["question"], 0)
         self.assertEqual(kept(), before)
         self.answer(run, "step"), self.wait(run, "idle")
-        self.tool(run, "delete_automation", {"id": a["id"]})
+        self.tool(run, "save_automation", {"id": a["id"], "delete": True})
         self.assertEqual(self.agrees(run), '"News" is deleted')
         self.assertEqual(plans(), [])
 
@@ -2021,7 +2022,7 @@ Answer yes to save it\.$""")
             ok, text = self.tool(helper, "save_automation", {"id": mine, **change})
             self.assertFalse(ok, change)
         self.assertTrue(self.tool(helper, "save_automation", {"id": mine, "when": "in 30m"})[0])
-        for tool, input in (("save_automation", {"id": mine, "when": "in 1m"}), ("delete_automation", {"id": mine})):
+        for tool, input in (("save_automation", {"id": mine, "when": "in 1m"}), ("save_automation", {"id": mine, "delete": True})):
             self.assertIn("reminder of another chat", self.tool(lead, tool, input)[1])
         self.assertEqual((self.agent(lead)["question"], self.agent(helper)["question"]), (0, 0))
         for when in ("every 1h", "in 10s", "soon"):
