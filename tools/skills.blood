@@ -3,7 +3,8 @@ namespace vitals.tools
 
 /// Claude Code cuts tool descriptions at 2,048 characters.
 const MAX_LIST: u64 = 1900
-const MAX_ABOUT: u64 = 240
+/// Every request pays for this. Enough to see when a skill is of use, its own text has the rest.
+const MAX_ABOUT: u64 = 80
 
 @derive(std.Json)
 struct UseSkill { name: str }
@@ -13,15 +14,24 @@ pub fn skill_tools(skills: Vec<vitals.skills.Skill>) -> Vec<Tool> {
     let left_out: Vec<str> = []
     for s in skills {
         if s.typed { continue }
-        let line = "\n- ${s.name}: ${vitals.engines.clip(s.about, MAX_ABOUT)}"
+        let line = "\n- ${s.name}: ${brief(s.about)}"
         if list.len() + line.len() > MAX_LIST { left_out.push(s.name.clone()) } else { list.push(line) }
     }
     if !left_out.is_empty() { list.push(vitals.engines.clip("\nAlso: ${std.text.join(left_out, ", ")}", 120)) }
     [Tool {
         name: "use_skill"
         about: list
-        schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"Name from the list"}},"required":["name"]}"#
+        schema: r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#
     }]
+}
+
+/// The first sentence, or as many whole words of it as fit.
+fn brief(about: str) -> str {
+    let end = if (try about.find(". ")) is .Ok(at) { at + 1 } else { about.len() }
+    let line = std.text.join(about[0..end].split_whitespace(), " ")
+    if line.len() <= MAX_ABOUT { return line }
+    let kept = line[0..line.floor_char_boundary(MAX_ABOUT)].clone()
+    "${kept[0..kept.rfind(" ") ?? kept.len()]}…"
 }
 
 pub fn run_skill(name: str, input: str, skills: Vec<vitals.skills.Skill>) -> Option<ToolOutput> {
