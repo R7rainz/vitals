@@ -29,10 +29,13 @@ fn App.open_usage(mut a: App) {
     a.writing = false
 }
 
-/// Asks for new numbers when those on the screen are old. Runs before every frame.
+/// Asks for new numbers when those on the screen are old. All windows ask in the same moment, by the clock: then one look at the
+/// computer serves them all. Runs before every frame.
 fn App.renew_numbers(mut a: App) {
     if !(a.link is .Online) || !(a.usage is .Some(_) || a.widgets_need_numbers()) { return }
-    if since(a.numbers_at, a.now) < (if a.usage is .Some(_) { NUMBERS_MS } else { CALM_NUMBERS_MS }) { return }
+    let quiet = since(a.typed_at, a.now) >= QUIET_NUMBERS_MS && !a.agents.any({ x => x.is_busy() })
+    let every = if a.usage is .Some(_) { NUMBERS_MS } else if quiet { QUIET_NUMBERS_MS } else { CALM_NUMBERS_MS }
+    if a.now / every == a.numbers_at / every { return }
     a.numbers_at = a.now
     a.calls.push(.Widgets)
 }
