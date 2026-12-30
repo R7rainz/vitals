@@ -1,65 +1,46 @@
-/// The helpers of the open chat, one row each right above the message line: how it is, its name, its newest steps, what it does
-/// now and how long. Draws from the agents' records alone.
+/// The helpers of the open chat right above the message line: the score where it has no room beside the chat, and once all are done
+/// one row with what each came to. Only draws.
 namespace vitals.tui
 
-const MOST_HELPERS: u64 = 5
-/// Cells for a name and for the bars, and the narrowest row that has bars.
-const HELPER_NAME: u64 = 20
-const HELPER_BARS: u64 = 16
-const HELPER_WIDE: u64 = 60
+/// Least cells for the result of one helper.
+const RESULT: u64 = 24
 
-/// Places in `agents`, the oldest first. One that is done stays while its lead works on, so its end does not go unseen.
-fn App.helpers_here(a: App) -> Vec<u64> {
-    let out: Vec<u64> = []
-    if a.is_overview() { return out }
-    let l = a.find(a.cursor) ?? return out
-    let lead = a.agents[l]
-    for i in 0..a.agents.len() {
-        let x = a.agents[i]
-        if x.parent != lead.id { continue }
-        if x.is_busy() || x.state == "needs_you" || lead.is_busy() && lead.turn_started > 0 && x.created >= lead.turn_started { out.push(i) }
-    }
-    out.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[x].created.cmp(a.agents[y].created) })
-    out
+/// Those of the row that stays. Empty while a team shows, and once the person wants something else.
+priv fn App.helpers_done(a: App) -> Vec<u64> {
+    if a.is_overview() || a.has_team() || a.fresh { return [] }
+    a.team_of(a.find(a.cursor) ?? return [])
 }
 
-/// How many have a row of their own. A low window keeps its room for the conversation.
-priv fn App.helpers_shown(a: App, all: u64) -> u64 { std.num.min<u64>(all, std.num.clamp<u64>(a.height / 8, 1, MOST_HELPERS)) }
-
-/// Rows above the message line, with the one for those that have no row.
+/// Rows above the message line.
 fn App.helper_rows(a: App) -> u64 {
-    let all = a.helpers_here().len()
-    let shown = a.helpers_shown(all)
-    if all == 0 { 0 } else { shown + (if all > shown { 1 } else { 0 }) + if a.is_roomy() { 1 } else { 0 } }
+    let rows = if a.is_overview() || a.team.beside { 0 } else if a.has_team() { a.score_height() } else if a.helpers_done().is_empty() { 0 } else { 1 }
+    if rows > 0 && a.is_roomy() { rows + 1 } else { rows }
 }
 
 fn App.draw_helpers(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
-    let all = a.helpers_here()
-    if all.is_empty() { return }
-    let shown = a.helpers_shown(all.len())
-    let lead = std.u64.saturating_sub(a.before(), a.margin())
-    let names: u64 = 0
-    for i in all { names = std.num.max<u64>(names, clean(a.agents[i].name, false).str_width()) }
-    names = std.num.min<u64>(names, HELPER_NAME)
-    let bars = if width < HELPER_WIDE { 0 } else { HELPER_BARS }
-    for i in all[0..shown] {
-        let x = a.agents[i]
-        let asks = x.state == "needs_you"
-        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-        let side = if asks { "ASKS YOU" } else { time_of(x, a.now) }
-        let sign = "${std.text.repeat(" ", a.margin())}${fill(a.sign_of(x), std.num.max<u64>(lead, 2))}"
-        let used = sign.str_width() + names + side.str_width() + a.margin() + 3 + if bars > 0 { bars + 3 } else { 0 }
-        let parts: Vec<Piece> = [Piece { text: sign, ink: if asks { .Ask } else { ink_of(state_of(x)) } }, Piece { text: pad(clean(x.name, false), names), ink: a.voice_of(x) }]
-        if bars > 0 {
-            parts.push(Piece { text: "   " })
-            let (_, steps) = trace(x.beats, bars, false, x.state == "working", since(x.beat_from, a.now))
-            parts.append_move(move steps)
-        }
-        parts.push(Piece { text: "   ${pad(if doing.is_empty() || x.state == "idle" { "$word $doing" } else { doing }, std.u64.saturating_sub(width, used))}", ink: if asks { .Ask } else if x.is_busy() { .Text } else { .Soft } })
-        parts.push(Piece { text: side, ink: if asks { .Ask } else if x.state == "working" { .Live } else { .Soft } })
-        a.line_on(mut v, t, width, if asks { .Ask } else { .None }, parts)
-        for r in 0..a.rows.len() { if a.rows[r].at == i { v.on_click(Msg.Click { on: .Agent { row: r } }) } }
-    }
-    if all.len() > shown { a.line(mut v, t, width, false, [Piece { text: "${a.edge()}+${all.len() - shown} more, /helpers shows all", ink: .Soft }]) }
+    if a.helper_rows() == 0 { return }
+    if a.has_team() { a.draw_score(mut v, t, width) } else { a.draw_results(mut v, t, width) }
     if a.is_roomy() { a.line(mut v, t, width, false, []) }
+}
+
+/// `✓ Page  It is ready   ✕ Tests  Failed`, each in the same share of the row.
+priv fn App.draw_results(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    let all = a.helpers_done()
+    let room = width - a.before() - a.margin()
+    let shown = std.num.clamp<u64>(room / RESULT, 1, all.len())
+    let each = room / shown
+    let parts: Vec<Piece> = [Piece { text: a.edge() }]
+    for n in 0..shown {
+        let x = a.agents[all[n]]
+        let more = if n + 1 == shown && all.len() > shown { "  +${all.len() - shown}" } else { "" }
+        let name = ui.tokens.fit(clean(x.name, false), each / 2, .Right)
+        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+        let result = a.results.get_cloned(x.id) ?? ""
+        let said = if result.is_empty() || x.state != "idle" { "$word $doing" } else { result }
+        parts.push(Piece { text: "${a.sign_of(x)} ", ink: if x.state == "idle" { .Live } else { ink_of(state_of(x)) } })
+        parts.push(Piece { text: "$name  ", ink: a.voice_of(x) })
+        parts.push(Piece { text: "${pad(said, std.u64.saturating_sub(each, name.str_width() + more.str_width() + 7))}$more   ", ink: .Soft })
+    }
+    a.line(mut v, t, width, false, parts)
+    v.on_click(Msg.Click { on: .Key { code: terminal.KEY_TAB } })
 }

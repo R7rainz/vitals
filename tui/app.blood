@@ -52,6 +52,9 @@ pub struct App {
     pub split: bool = false
     pub columns: Vec<Reader> = []
     pub focus: u64 = 0
+    /// The helpers of the open chat, see team.blood, and what those that are done said last.
+    pub team: TeamView = TeamView {}
+    pub results: Map<str, str> = Map.new()
     /// Where the person was in the histories they left, by agent. One that follows the newest events has none.
     pub places: Map<str, Place> = Map.new()
     /// The agent that was open before the last jump, and the one read last.
@@ -389,6 +392,7 @@ priv fn App.forget(mut a: App, id: str) {
 /// on. That has to be asked for before an agent goes, because `rows` points into `agents`.
 pub fn App.list_changed(mut a: App, before: u64) {
     a.rows = arrange(a.agents)
+    a.check_team()
     if a.rows.is_empty() && !a.fresh { return a.new_chat() }
     if !a.fresh && a.find(a.cursor) is .None {
         let near = std.num.min<u64>(before, std.u64.saturating_sub(a.rows.len(), 1))
