@@ -1,0 +1,61 @@
+namespace vitals.tui
+
+fn drawn(text: str, width: u64) -> str { text_of(formatted(text, width, 0)) }
+
+test "columns line up, numbers at the right, every second row on a ground" {
+    assert drawn("| a | bb |\n|---|---|\n| ccc | d |", 40) == "a      bb\nccc    d"
+    let sums = formatted("| Item | Price | Change |\n|---|---|---|\n| `tea` | 4.20 | +12% |\n| cake | 1,200 |  |\n| b2 | 9 | -3% |", 60, 0)
+    assert text_of(sums) == "Item    Price    Change\ntea      4.20      +12%\ncake    1,200          \nb2          9       -3%"
+    assert sums[1].pieces[0] == Piece { text: "tea", ink: .Code } && sums[1].ground is .None && sums[2].ground is .Code && sums[0].pieces[0].ink is .Soft
+}
+
+test "a column stands as its second row says" {
+    assert drawn("| l | m | r | n |\n|:---|:---:|---:|:---|\n| aaaa | bbbbb | ccccc | 7 |\n| a | b | c | 12 |", 60) == "l         m          r    n\naaaa    bbbbb    ccccc    7\na         b          c    12"
+}
+
+test "a long cell goes on inside its column" {
+    let text = "| Name | What |\n|---|---|\n| one | this text is too long for its column |\n| two | short |"
+    assert drawn(text, 26) == "Name  What\none   this text is too\n      long for its column\ntwo   short               "
+    let lines = formatted(text, 26, 0)
+    assert lines[1].ground is .None && lines[2].ground is .None && lines[3].ground is .Code
+    // The one that needs little gets all of it.
+    assert shared([3, 90, 12], 60, 2) == .Some([3u64, 41, 12]) && shared([90, 90, 90], 64, 2) == .Some([20u64, 20, 20]) && shared([90, 90, 90], 30, 2) is .None
+}
+
+test "too narrow for columns, each row is a few lines of name and value" {
+    let text = "| Name | What it does | Where |\n|---|---|---|\n| `one` | **all** of the work here | far away in the hills |\n| two |  | here |"
+    assert drawn(text, 20) == "Name: one\nWhat it does: all of\n  the work here\nWhere: far away in\n  the hills\n\nName: two\nWhere: here"
+    let lines = formatted(text, 20, 0)
+    assert lines[0].pieces[1] == Piece { text: "one", ink: .Code } && lines[1].pieces[1].ink is .Strong
+}
+
+test "marks inside of cells, missing and extra cells, and tables without edges" {
+    assert cells("| a \\| b | `x|y` | c") == ["a | b", "`x|y`", "c"] && cells("| `one | two |") == ["`one", "two"] && cells("|") == [""]
+    assert drawn("| a | b |\n|---|---|\n| [x](https://e.x/y) | **k** and `v` |\n| only |\n| p | q | extra |", 60) == "a                    b\nx (https://e.x/y)    k and v\nonly${std.text.repeat(" ", 33)}\np                    q          extra"
+    assert drawn("a | b\n--- | ---\nc | d\n\nafter", 40) == "a    b\nc    d\n\nafter"
+    assert drawn("| a | b |\n|---|---|\n| one<br>two | x |", 40) == "a      b\none    x\ntwo"
+    assert drawn("|x| is never less than 0\nand a | b is a choice", 60) == "|x| is never less than 0\nand a | b is a choice"
+}
+
+test "wide letters and signs keep the columns in line" {
+    for l in formatted("| 名前 | ok |\n|---|---|\n| 漢字漢字 | 👍 |\n| é | ✓ |\n| x | y |", 40, 0) { assert join_text(l.pieces).str_width() <= 14 }
+    assert drawn("| 名前 | b |\n|---|---|\n| 漢字漢字 | y |\n| é | z |", 40) == "名前        b\n漢字漢字    y\né           z"
+}
+
+test "a table that is still being written is a table from its first letters on, and nothing is ever wider than asked" {
+    let whole = "Look:\n\n| Name | Price | What it is for and why |\n|:---|---:|:---:|\n| tea | 4.20 | a **warm** drink with `leaves` in it |\n| 漢字漢字漢字漢字漢字漢字 | 12 | verylongwordthatdoesnotfitanywhere |"
+    for n in 8..whole.len() + 1 {
+        if whole.floor_char_boundary(n) != n { continue }
+        for w in [12u64, 24, 40, 80] {
+            for l in formatted(whole[0..n].clone(), w, 2) {
+                assert l.indent + join_text(l.pieces).str_width() <= w
+                assert !join_text(l.pieces).contains("---")
+            }
+        }
+    }
+    for columns in 1..13 {
+        let row = std.text.repeat("| cell text ", columns)
+        let text = "$row|\n${std.text.repeat("|---", columns)}|\n$row|\n$row|"
+        for w in [20u64, 60, 120] { for l in formatted(text, w, 0) { assert join_text(l.pieces).str_width() <= w } }
+    }
+}

@@ -1,0 +1,33 @@
+/// Code in colour.
+namespace vitals.tui
+
+/// A line of code with its strings, numbers and comments in colour. It knows no language, so what it cannot tell stays plain.
+fn in_code(line: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        let c = line.byte(at)
+        let fresh = at == 0 || !std.text.is_ascii_alnum(line.byte(at - 1)) && line.byte(at - 1) != '_'
+        let (end, ink): (u64, Ink) = if (c == '#' || c == '/' && line[at..].starts_with("//")) && (at == 0 || line.byte(at - 1) == ' ') && (c == '/' || at + 1 == line.len() || line.byte(at + 1) == ' ') { (line.len(), .Soft) }
+            else if c == '"' || c == '\'' && fresh || c == '`' {
+                let close = if c == '"' { "\"" } else if c == '`' { "`" } else { "'" }
+                let e = line.find_from(close, at + 1) ?? line.len()
+                if e < line.len() { (e + 1, .Live) } else { (at, .Text) }
+            } else if c >= '0' && c <= '9' && fresh {
+                let e = at + 1
+                while e < line.len() && (std.text.is_ascii_alnum(line.byte(e)) || line.byte(e) == '.') { e += 1 }
+                (e, .Code)
+            } else { (at, .Text) }
+        if end == at {
+            at += 1
+            continue
+        }
+        if at > start { out.push(Piece { text: line[start..at].clone() }) }
+        out.push(Piece { text: line[at..end].clone(), ink })
+        at = end
+        start = end
+    }
+    if start < line.len() { out.push(Piece { text: line[start..].clone() }) }
+    out
+}
