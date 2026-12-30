@@ -68,7 +68,7 @@ fn App.tend_team(mut a: App) {
     let team = if !a.split && a.shows_chat() { a.team_of(i) } else { [] }
     let last: u64 = 0
     for k in team { last = std.num.max<u64>(last, a.agents[k].updated) }
-    let stays = a.is_lit() || team.any({ k => is_open(a.agents[k]) }) || since(last, a.now) < DONE_MS
+    let stays = a.is_lit() || team.any({ k => is_open(a.agents[k]) }) || !vitals.core.has_passed(last, a.now, DONE_MS)
     if team.is_empty() || !stays { return a.end_team() }
     a.renew_team(i, team)
 }
@@ -103,7 +103,7 @@ priv fn App.move_light(mut a: App, team: Vec<u64>) {
     }
     let now: Option<u64> = .None
     for k in team { if a.agents[k].id == a.team.shown { now = .Some(k) } }
-    if now is .Some(_) && (a.team.chosen || since(a.team.since, a.now) < LIGHT_MS) { return }
+    if now is .Some(_) && (a.team.chosen || !vitals.core.has_passed(a.team.since, a.now, LIGHT_MS)) { return }
     let next = now ?? team[0]
     for k in team { if a.is_brighter(k, next, now == .Some(next)) { next = k } }
     if a.agents[next].id == a.team.shown { return }
@@ -118,7 +118,7 @@ priv fn App.is_brighter(a: App, k: u64, other: u64, shown: bool) -> bool {
     let y = a.agents[other]
     if rank(x) != rank(y) { return rank(x) < rank(y) }
     // Who has waited longest for the person, and among those that work the last one to do something.
-    if rank(x) == 0 { x.updated < y.updated } else { rank(x) > 1 && x.updated > y.updated && (!shown || since(y.updated, a.now) >= LIGHT_MS) }
+    if rank(x) == 0 { x.updated < y.updated } else { rank(x) > 1 && x.updated > y.updated && (!shown || vitals.core.has_passed(y.updated, a.now, LIGHT_MS)) }
 }
 
 /// A timeline for each helper in the score and for no other. It is loaded once and then follows the live events.
