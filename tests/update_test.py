@@ -207,7 +207,7 @@ class Install(unittest.TestCase):
         self.archive = f"{release}/vitals-{install_test.TARGET}.tar.gz"
         with tarfile.open(self.archive, "w:gz") as tar:
             tar.add(self.new_one, "vitals")
-            tar.add("/bin/sh", "bgrep")
+            tar.add(os.path.realpath("/bin/sh"), "bgrep")  # a link on Linux
         with open(self.archive, "rb") as f, open(f"{self.archive}.sha256", "w") as sums:
             sums.write(f"{hashlib.sha256(f.read()).hexdigest()}  {os.path.basename(self.archive)}\n")
         self.env = {"VITALS_RELEASE_URL": f"file://{release}"}
@@ -258,9 +258,9 @@ class Install(unittest.TestCase):
         self.app.keys("slow slow slow slow slow slow slow slow slow slow say", tui_test.ENTER)
         self.until(lambda: any(a["state"] == "working" for a in self.call("GET", "/api/state")["agents"]))
         self.ask_for_it()
-        self.see(self.app, "when that is done?")
+        self.see(self.app, "when the agent is done?")
         self.app.keys("y")
-        self.see(self.app, "if this app stays open")
+        self.see(self.app, "Keep this app open")
         self.app.keys(tui_test.ESC, "half a sen")
         self.assertEqual(self.version(), self.old.encode())
         self.see(self.app, f"Now on {NEW.decode()}", 40)

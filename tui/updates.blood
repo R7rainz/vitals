@@ -2,8 +2,8 @@
 /// known comes from the background part, see daemon/updates.blood. Nothing but the person's own `y` in this app installs.
 namespace vitals.tui
 
-/// How far an update is. `waits` and `installs` are the version the person said yes to.
-pub struct Updating { pub looks: bool = false, pub waits: str = "", pub installs: str = "" }
+/// How far an update is. `waits` and `installs` are the version the person said yes to. `failed` is why the last one did not come.
+pub struct Updating { pub looks: bool = false, pub waits: str = "", pub installs: str = "", pub failed: str = "" }
 
 fn App.updates_came(mut a: App, text: str, looked: bool) {
     if looked { a.updating.looks = false }
@@ -20,7 +20,7 @@ fn App.tell_update(mut a: App) {
     if a.confirm is .Some(_) || a.form is .Some(_) || a.picker is .Some(_) || a.typing is .Some(_) { return }
     // An update that another app or a terminal began.
     if vitals.updates.is_newer(a.news.now, a.version) { return a.tell_once("open ${a.news.now}", "Vitals ${a.news.now} runs now. Close this app with /quit and open it again") }
-    if vitals.updates.is_newer(a.version, a.news.now) { return a.tell_once("restart ${a.version}", "The agents still run in Vitals ${a.news.now}. When none works: vitals restart") }
+    if vitals.updates.is_newer(a.version, a.news.now) { return a.tell_once("restart ${a.version}", "Agents still run in Vitals ${a.news.now}. When done: vitals restart") }
     let version = a.newest()
     if a.settings.updates == "tell" && !version.is_empty() && a.page is .None { a.tell_once("version $version", "Vitals $version is out  /update") }
 }
@@ -49,17 +49,20 @@ priv fn App.at_work(a: App) -> (str, u64) {
     (if busy.len() == 1 { a.name_of(busy[0].id) } else { "${busy.len()} agents" }, busy.len())
 }
 
+/// Without names, because the keys for the answer must fit beside it. The page says who works.
+priv fn when_done(n: u64) -> str { if n == 1 { "when the agent is done" } else { "when all $n agents are done" } }
+
 fn App.update_question(a: App, version: str) -> str {
-    let (who, n) = a.at_work()
-    if n == 0 { "Install Vitals $version?" } else { "$who ${if n == 1 { "works" } else { "work" }}. Install Vitals $version when that is done?" }
+    let n = a.at_work().1
+    if n == 0 { "Install Vitals $version?" } else { "Install Vitals $version ${when_done(n)}?" }
 }
 
 /// The person said yes. Nothing an agent does is cut off for it.
 fn App.install_when_free(mut a: App, version: str) {
-    let (who, n) = a.at_work()
+    let n = a.at_work().1
     if n > 0 {
-        a.updating.waits = version.clone()
-        return a.say("Vitals $version comes when $who ${if n == 1 { "is" } else { "are" }} done, if this app stays open", false)
+        a.updating = Updating { waits: version.clone() }
+        return a.say("Vitals $version comes ${when_done(n)}. Keep this app open", false)
     }
     a.updating = Updating { installs: version.clone() }
     a.say("Installing Vitals $version...", false)
@@ -75,8 +78,11 @@ fn App.installed(mut a: App) {
 }
 
 fn App.not_installed(mut a: App, why: str) {
-    a.say("Vitals ${a.updating.installs} was not installed: ${clean(why, false)}. ${a.version} goes on", true)
-    a.updating = Updating {}
+    let text = "Vitals ${a.updating.installs} was not installed"
+    a.say("$text  /update", true)
+    a.updating = Updating { failed: "$text: ${clean(why, false)}. ${a.version} goes on." }
+    // The reason is in the first line.
+    if a.page is .Some(_) && a.sheet is .Update { a.page = .Some(0) }
 }
 
 fn App.news_page(a: App) -> Vec<Line> {
@@ -86,9 +92,15 @@ fn App.news_page(a: App) -> Vec<Line> {
         release_lines(vitals.updates.releases(vitals.updates.HISTORY), width, mut out)
         return out
     }
+    if !a.updating.failed.is_empty() {
+        wrap([Piece { text: a.updating.failed.clone(), ink: .Bad }], width, 0, 0, mut out)
+        out.push(Line {})
+    }
     let newest = a.newest()
+    let (who, n) = a.at_work()
     let state = if !a.updating.installs.is_empty() { "Installing Vitals ${a.updating.installs}... You can go on meanwhile." }
-        else if !a.updating.waits.is_empty() { "Vitals ${a.updating.waits} comes when ${a.at_work().0} ${if a.at_work().1 == 1 { "is" } else { "are" }} done." }
+        else if !a.updating.waits.is_empty() { "Vitals ${a.updating.waits} comes when $who ${if n == 1 { "is" } else { "are" }} done. Keep this app open." }
+        else if !newest.is_empty() && n > 0 && a.can_install() { "Vitals $newest is out. You have ${a.version}. $who ${if n == 1 { "works" } else { "work" }}, so it is installed after that." }
         else if !newest.is_empty() { "Vitals $newest is out. You have ${a.version}." }
         else if a.updating.looks { "Looking for a newer version..." }
         else if a.news.reached { "Vitals ${a.version} is the newest version." }

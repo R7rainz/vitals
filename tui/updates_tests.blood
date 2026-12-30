@@ -63,7 +63,12 @@ test "only a yes installs, and it opens again afterwards" {
     assert app.calls.contains(Call.Install)
     // A failure keeps everything as it is, and says why.
     let _ = app.on_msg(Msg.Refused { call: .Install, why: "the download is damaged" })
-    assert app.note == "Vitals 0.3.0 was not installed: the download is damaged. 0.1.0 goes on" && !app.leaving
+    assert app.note == "Vitals 0.3.0 was not installed  /update" && !app.leaving
+    assert picture_of(mut app, 100, 40).contains("was not installed: the download is damaged. 0.1.0 goes on.")
+    // Trying again is possible, and puts the reason away.
+    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let _ = app.on_key('y', 0)
+    assert !picture_of(mut app, 100, 40).contains("was not installed")
     let _ = app.on_msg(Msg.Answer { call: .Install, text: "" })
     assert app.leaving && app.reopen
 }
@@ -74,9 +79,11 @@ test "while an agent works it waits, and nothing is cut off" {
     app.put_in_box("/update")
     app.send()
     let _ = app.on_key(terminal.KEY_ENTER, 0)
-    assert picture_of(mut app, 100, 40).contains("works. Install Vitals 0.2.0 when that is done?")
+    // In a small window too: who works, and the keys for the answer.
+    let small = picture_of(mut app, 80, 24)
+    assert std.text.join(plain_lines(app.news_page()), " ").contains("works, so it is installed after that") && small.contains("Install Vitals 0.2.0 when the agent is done?") && small.contains("any other key no")
     let _ = app.on_key('y', 0)
-    assert !app.calls.contains(Call.Install) && app.note.contains("if this app stays open")
+    assert !app.calls.contains(Call.Install) && app.note.contains("Keep this app open")
     now_it(mut app, "working")
     assert !app.calls.contains(Call.Install)
     now_it(mut app, "idle")
