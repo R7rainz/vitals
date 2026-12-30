@@ -16,6 +16,7 @@ main() {
     if [ -e "$dir/vitals" ] && ! grep -q VITALS_HOME "$dir/vitals" 2>/dev/null; then
         fail "$dir/vitals is something else with the same name. Set VITALS_BIN_DIR to another folder"
     fi
+    old=; [ ! -e "$dir/vitals" ] || old=yes
     [ ! -d "$dir/bgrep" ] || fail "$dir/bgrep is a folder"
 
     case "$(uname -s)-$(uname -m)" in
@@ -48,7 +49,12 @@ main() {
     done
     mv -f "$dir/.bgrep.new" "$dir/bgrep" && mv -f "$dir/.vitals.new" "$dir/vitals" || fail "$dir could not be written to"
 
-    echo "Vitals is installed in $dir. If it is already running, restart it to use this version."
+    echo "Vitals is installed in $dir."
+    if [ -n "$old" ]; then
+        # The agents run in the background, also without the app. While one works, this says so and changes nothing.
+        "$dir/vitals" restart || true
+        echo "Close the app and open it again, so that it is the new version too."
+    fi
     case ":$PATH:" in
         *":$dir:"*) echo "Start it with: vitals" ;;
         *) printf '%s is not on your PATH. Add this line to your shell settings (such as ~/.zshrc):\n  export PATH="%s:$PATH"\n' "$dir" "$dir"
