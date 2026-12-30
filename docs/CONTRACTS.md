@@ -20,7 +20,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `account` | an account failed and the next one takes over | `account` = the failed one, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>}` |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | one agent wrote to another | `text`, `why` = the other agent |
-| `need` | a question for the person | `text` |
+| `need` | a question for the person. Its `seq` is the number of the question | `text`. `detail`: what a yes would do, for Vitals itself |
 | `note` | something the person should know. Changes nothing | `text` |
 | `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between. A `user` event follows when it starts |
@@ -78,8 +78,10 @@ short as it can be and still be used right.
 A folder with a `SKILL.md`: a header with `description` (what it does and when to use it), then instructions. This is
 Claude's own format, so skills work in both. The folder's name is the skill's name. Skills are read from `.claude/skills` and
 `.agents/skills` of the project and of the person's own folder, and from `<home>/skills`. Old commands count too:
-`.claude/commands/NAME.md` in both. Each name comes once. The person's own wins over the project's, because a cloned project must
-not replace what they wrote, and a built-in one (`skills/built_in.blood`) never replaces any. Agents load them with the tool
+`.claude/commands/NAME.md` in both. Each name comes once. The person's own counts first, then the built-in one
+(`skills/built_in.blood`), then the project's, because what a cloned project brings must not pass for either. When a prompt uses
+one of the project's, a `note` in the chat says so. In a project every file of a skill must really lie in it: one that links to
+somewhere else is left out. The person's own folders may hold links. Agents load them with the tool
 `use_skill`. Its text goes along with every request, so it leaves out old commands and `team`, `plan`, `automate` and `remind`,
 which are for people to type.
 
@@ -133,18 +135,35 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 
 - One run at a time. While the last one is `going`, the next is skipped, and `note` says so. When the chat it goes on in is busy
   with something else, the run waits for that instead.
+- `next` moves on only when a run has started or was skipped. When Vitals is killed in between, the run comes once after the next
+  start. It never comes twice.
 - What was missed while Vitals was off or the computer slept gives one run afterwards.
 - A daily time that a change of summer time leaves out runs as much later as the clock jumped. One that comes twice runs once.
 - Runs wait for a free slot like any other turn. A run that was cut off does not go on by itself.
 - When its chat is deleted, an automation switches itself off and a reminder is removed. Stopping an agent removes its reminders.
-- An agent may save or delete automations only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper.
-  If that chat has ever read a web page or a message from another agent, the page could have asked for it. Then it is saved
-  switched off, and a `need` in that chat shows the time, the command and the prompt in full. The prompt `yes` (or `y`, `ok`)
-  switches it on, without starting a turn. Any other answer goes to the agent and leaves it off. Files an agent reads do not
-  count as somebody else's words, so a file in the project could still talk it into an automation. It shows in the list.
-- A reminder may be set in any turn, also by a helper: 5 open ones per agent at most. Its turn counts as one without the
+- An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper. Each time it
+  saves, changes or deletes one, the person has to say yes first, because a web page could have talked it into that. The answer to
+  the agent is then 202 with `{question}`. Only switching one off, with nothing else, needs no yes, and `note` says which chat did.
+- The question shows the name, the time, the place, the command and the prompt in full, with the old text where it changes. The
+  wish is only in that question: nothing is saved before the yes, and a no leaves no trace. See "Answering a question".
+- This protects the tools of Vitals. It is not a sandbox: an agent with a shell runs as the person, so it can read `<home>/key`,
+  say yes to its own question and write every file here. That cannot be closed, so it is made visible: each automation that is
+  created, changed, switched on or off, or deleted is announced with a Mac notification and with `event: notice`, whoever did it.
+  No setting turns that off.
+- A chat may change or delete only its own reminders, and a reminder stays one: once, without a command, in its own chat.
+- A reminder, which has no command and wakes only its own chat, may be set in any turn, also by a helper: 5 open ones per agent. Its turn counts as one without the
   person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet. It also
   comes when the chat waits for an answer, but not while the chat is cut off: then it waits for Continue.
+
+## Answering a question
+
+`Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
+`question` that was on the person's screen. When another one has taken its place, the answer is refused with 409, so nobody says
+yes to what they have not seen. `yes`, `y` or `ok` to a question about an automation does it at once, without a turn and without
+tokens. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
+goes to the agent as a prompt, and the question is closed.
+
+The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear.
 
 ## Helpers that wait for others
 
@@ -152,7 +171,8 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 holds their ids, and `doing` says for whom it waits. It takes no slot. Then it starts, with their final answers before its task.
 If one of them fails, is stopped or is deleted, it does not start: it is `stopped` with the reason, and the lead hears of it
 with the other results. One that was cut off, asks the person or has a reminder is not finished yet. An id that is not such a
-helper is refused, and because only existing helpers can be named, there are no circles.
+helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
+those that still wait.
 
 ## HTTP API
 
@@ -165,17 +185,17 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`. 422 for a `kind` that does not exist, with the names of those that do |
 | `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
-| `GET /api/skills?dir=FOLDER` | | `[{"name","about"}]`, one line each: the project's, then the person's own, then the built-in ones |
+| `GET /api/skills?dir=FOLDER` | | `[{"name","about","from"}]`, one line each: the project's, then the person's own, then the built-in ones. `from` is `project`, `you` or `vitals` |
 | `GET /api/automations` | | `[Automation]`, reminders too |
-| `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. 422 with a sentence when something is wrong with it, 403 when that agent may not |
+| `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. For an agent 202 with `{question}` instead, when the person has to say yes first. 422 with a sentence when something is wrong with it, 403 when that agent may not |
 | `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |
-| `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay |
-| `POST /api/agents/{id}/prompt` | `{text,from?}` | Agent. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
+| `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay. For an agent 202 with `{question}`, and nothing is deleted before the yes |
+| `POST /api/agents/{id}/prompt` | `{text,from?,question?}` | Agent. 409 when `question` is no longer the open one. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it | Agent. Its helpers stop too, and its reminders are gone |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
@@ -194,7 +214,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
 | `GET /api/config` | | `{slots,model,effort,awake,hints,rail,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
-| `POST /api/config` | `{line}`, one line of `vitals.lua` | the settings. The line is appended only if the file still loads, else 422 with the reason |
+| `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
 

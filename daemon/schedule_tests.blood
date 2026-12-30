@@ -2,10 +2,10 @@ namespace vitals.daemon
 
 const NOON: u64 = 43_200_000
 
-/// Always noon on 1 January 1970, in UTC.
-priv layer Noon: std.sys.Clock {
+/// Always this time, in UTC. `NOON` is on 1 January 1970.
+priv layer At(ms: u64): std.sys.Clock {
     fn now() -> u64 { 0 }
-    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: NOON.to_i64() * 1_000_000 } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: ms.to_i64() * 1_000_000 } }
     fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
     fn sleep(_d: std.time.Duration) { () }
 }
@@ -23,7 +23,7 @@ test "each due run comes once, a pressed one also when it is off, and the list i
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
         let home = tmp.path()
-        provide { Noon } {
+        provide { At(NOON) } {
             provide { Schedule.Live(home, []) } {
                 for (id, when) in [("m1", "every 1h"), ("m2", "daily 12:30"), ("m3", "in 10m")] { let _ = Schedule.edit(plan(id, when))? }
                 assert Schedule.take_due(NOON).is_empty()
@@ -43,6 +43,38 @@ test "each due run comes once, a pressed one also when it is off, and the list i
                 assert ids(Schedule.all()) == "m1 m3"
             }
             assert ids(vitals.automations.load(home, NOON)?) == "m1 m3"
+        }
+    }
+}
+
+test "a run is only over once it has started or was skipped, so a kill before that starts it again" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let hour: u64 = 3_600_000
+        provide { At(NOON) } {
+            provide { Schedule.Live(home, []) } { for (id, when) in [("m1", "every 1h"), ("m2", "in 60m"), ("m3", "every 1h"), ("m4", "every 1h")] { let _ = Schedule.edit(plan(id, when))? } }
+        }
+        let later = NOON + hour + 5
+        provide { At(later) } {
+            // Killed after they came due and before anything started.
+            provide { Schedule.Live(home, vitals.automations.load(home, later)?) } { assert due_ids(Schedule.take_due(later)) == "m1 m2 m3 m4" }
+            provide { Schedule.Live(home, vitals.automations.load(home, later)?) } {
+                assert due_ids(Schedule.take_due(later)) == "m1 m2 m3 m4" && Schedule.take_due(later).is_empty()
+                // The end of the run before says nothing about this one.
+                let _ = Schedule.change("m1", .Ended { state: "idle", doing: "" })
+                assert Schedule.take_due(later).is_empty()
+                for id in ["m1", "m2"] { let _ = Schedule.change(id, .Started { chat: "c", at: later }) }
+                let _ = Schedule.change("m3", .Later { until: later, note: "Waits" })
+                let _ = Schedule.change("m4", .Skipped("Nothing to do"))
+                assert due_ids(Schedule.take_due(later)) == "m3"
+                // Switched off while it was about to start, and on again: its next time counts.
+                for on in [false, true] { let _ = Schedule.edit(vitals.automations.Ask { id: "m3", enabled: .Some(on) })? }
+                assert Schedule.take_due(later).is_empty() && due_ids(Schedule.take_due(later + hour)).contains("m3")
+            }
+            let kept = vitals.automations.load(home, later)?
+            assert kept[0].next == NOON + 2 * hour && kept[1].next == 0 && kept[3].next == NOON + 2 * hour
         }
     }
 }

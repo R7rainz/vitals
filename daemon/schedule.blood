@@ -19,7 +19,7 @@ pub shareable service Schedule {
     fn remove(id: str) fails { std.sys.IoError };
     /// Lines it up for now, whatever its time says.
     fn run_now(id: str);
-    /// Those that are due. Each has its next time already, so none comes twice.
+    /// Those that are due. None comes again before `change` has said what became of it.
     fn take_due(now: u64) -> Vec<Due>;
     /// Sleeps until one may be due or something changed. `false` once Vitals is closing.
     fn sleep() -> bool;
@@ -29,6 +29,8 @@ pub shareable service Schedule {
 priv struct ScheduleState {
     list: Vec<vitals.automations.Automation>
     by_hand: Set<str>
+    /// Taken by `take_due` and not started yet.
+    starting: Set<str>
 }
 
 /// Longest sleep while something is planned. The clock that measures sleep stands still while the computer sleeps, so
@@ -54,6 +56,7 @@ pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Sc
             if !next.any({ a => a.id == now.id }) { next.push(now.clone()) }
             vitals.automations.save(home, next)?
             s.list = next
+            if !now.enabled { let _ = s.starting.remove(now.id) }
             now
         })
         let _ = line.try_send(1)
@@ -65,6 +68,12 @@ pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Sc
             for i in 0..s.list.len() {
                 if s.list[i].id != id { continue }
                 s.list[i].apply(c)
+                // Only now is this time over. `Ended` is about the run before it.
+                if !(c is .Ended { .. }) {
+                    let _ = s.starting.remove(id)
+                    let now = vitals.core.now_ms()
+                    if !(c is .Later { .. }) && s.list[i].enabled && s.list[i].next > 0 && s.list[i].next <= now { s.list[i].advance(now) }
+                }
                 keep_schedule(home, s.list)
                 return Option<vitals.automations.Automation>.Some(s.list[i].clone())
             }
@@ -77,6 +86,7 @@ pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Sc
     fn remove(id: str) fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
             s.list = s.list.filter { a => a.id != id }
+            let _ = s.starting.remove(id)
             vitals.automations.save(home, s.list)?
         })
     }
@@ -90,17 +100,12 @@ pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Sc
         std.sync.Shared.with_mutex(state, { mut s =>
             let out: Vec<Due> = []
             let pressed = std.mem.take(mut s.by_hand)
-            let moved = false
             for i in 0..s.list.len() {
                 let by_hand = pressed.contains(s.list[i].id)
-                let due = s.list[i].enabled && s.list[i].next > 0 && s.list[i].next <= now
-                if due {
-                    s.list[i].advance(now)
-                    moved = true
-                }
+                let due = s.list[i].enabled && s.list[i].next > 0 && s.list[i].next <= now && !s.starting.contains(s.list[i].id)
+                if due { let _ = s.starting.insert(s.list[i].id.clone()) }
                 if due || by_hand { out.push(Due { automation: s.list[i].clone(), by_hand }) }
             }
-            if moved { keep_schedule(home, s.list) }
             out
         })
     }
@@ -108,7 +113,7 @@ pub layer Schedule.Live(home: str, list: Vec<vitals.automations.Automation>): Sc
     fn sleep() -> bool {
         let next = std.sync.Shared.with_mutex(state, { s =>
             let first: u64 = 0
-            for a in s.list { if a.enabled && a.next > 0 && (first == 0 || a.next < first) { first = a.next } }
+            for a in s.list { if a.enabled && a.next > 0 && !s.starting.contains(a.id) && (first == 0 || a.next < first) { first = a.next } }
             if !s.by_hand.is_empty() { first = 1 }
             first
         })
@@ -127,7 +132,7 @@ priv fn keep_schedule(home: str, list: Vec<vitals.automations.Automation>) needs
 }
 
 priv fn new_schedule(list: Vec<vitals.automations.Automation>) -> std.sync.Shared<std.sync.Mutex<ScheduleState>> {
-    std.sync.Shared.new_mutex(ScheduleState { list: list.clone(), by_hand: [] })
+    std.sync.Shared.new_mutex(ScheduleState { list: list.clone(), by_hand: [], starting: [] })
 }
 
 priv fn new_bell() -> std.sync.Channel<u8> { std.sync.Channel.new(0) }

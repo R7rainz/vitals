@@ -9,7 +9,7 @@ const ALLOWED: str = "Colours: #rgb, #rrggbb or rgb(r, g, b). Keys: one characte
 struct Change { name: str, value: str }
 
 @derive(std.Json)
-struct LineRequest { line: str }
+struct SettingRequest { name: str, value: str, by: str }
 
 pub fn settings_tools() -> Vec<Tool> {
     [
@@ -49,22 +49,14 @@ priv fn show_settings(caller: Caller) -> ToolOutput needs { http.Client, std.sys
 
 priv fn change_setting(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Change>(input) ?? return ToolOutput.bad("change_setting needs name and value")
-    // A helper, or a turn another agent started, is told what to do by that agent and not by the person.
-    let team = team_of(caller) catch { DaemonError { message } => return ToolOutput.bad(message) }
-    if team.any({ a => a.id == caller.agent && !a.parent.is_empty() }) {
-        return ToolOutput.bad("A helper cannot change settings. If the person asked for it, tell your lead.")
-    }
-    if !team.any({ a => a.id == caller.agent && a.asked_by == "you" }) {
-        return ToolOutput.bad("Another agent started this turn. Only the person can ask for a settings change, in a message of their own.")
-    }
-    let line = vitals.config.line_for(want.name, want.value) catch { vitals.config.Refused { message } => return ToolOutput.bad(message) }
     let before = settings_now(caller) catch { DaemonError { message } => return ToolOutput.bad(message) }
-    let _ = post(caller, "/api/config", std.json.encode(LineRequest { line: line.clone() })) catch {
+    let answer = post(caller, "/api/config", std.json.encode(SettingRequest { name: want.name.clone(), value: want.value.clone(), by: caller.agent.clone() })) catch {
         DaemonError { message } => return ToolOutput.bad(message)
     }
+    if was_asked(answer) { return ToolOutput.good(ASKED) }
     let old = vitals.config.value_of(before, want.name)
     let shown = if want.value.is_empty() { "the default" } else { want.value.clone() }
-    ToolOutput.good("${want.name} is now $shown. Added to vitals.lua: $line. To undo, call change_setting with name ${want.name} and value \"$old\".")
+    ToolOutput.good("${want.name} is now $shown. To undo, call change_setting with name ${want.name} and value \"$old\".")
 }
 
 priv fn settings_now(caller: Caller) -> vitals.config.Settings needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {

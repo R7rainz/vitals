@@ -23,9 +23,24 @@ test "a question outlives the end of the turn that asked it" {
     let a = Agent { id: "a", name: "A", dir: "/" }
     a.apply(at(1, 1, "user", "hi"))
     a.apply(at(2, 2, "need", "Which colour?"))
-    a.apply(at(3, 3, "done", ""))
+    a.apply(at(3, 3, "tool", "Reading a file"))
+    a.apply(at(4, 4, "done", ""))
     assert a.state == "needs_you"
     assert a.doing == "Which colour?"
+}
+
+test "each question has its own number until it is answered or the work ends" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(at(1, 1, "user", "hi"))
+    a.apply(at(2, 2, "need", "Red?"))
+    assert a.question == 2
+    a.apply(at(3, 3, "need", "Blue?"))
+    assert a.question == 3
+    for end in ["user", "stopped", "error"] {
+        let b = a.clone()
+        b.apply(at(4, 4, end, "x"))
+        assert b.question == 0
+    }
 }
 
 test "usage adds up across turns" {

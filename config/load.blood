@@ -25,22 +25,34 @@ pub fn load(home: str) -> Settings needs { std.sys.Fs } {
 /// Adds one line, such as a suggestion's `change`, at the end of the file. Nothing changes unless the
 /// file loads cleanly with the line in it.
 pub fn add_line(home: str, line: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
-    if line.contains("\n") || line.contains("\r") || line.len() > MAX_LINE {
-        fail Refused { message: "Only one short line can be added to vitals.lua at a time" }
-    }
     std.sys.Fs.make_dir_all(home)?
     std.sys.Fs.with_lock("$home/vitals.lua.lock", .Exclusive) {
         let path = "$home/vitals.lua"
         // Writing replaces the file, so follow a shortcut to the file it points at and keep the shortcut.
         if std.sys.Fs.exists(path)? { path = std.sys.Fs.resolve(path)? }
-        let next = read_file(path)?
-        if !next.is_empty() && next.view_of()[next.len() - 1] != '\n' { next.push_byte('\n') }
-        next.push_str(line)
-        next.push_byte('\n')
-        let loaded = from_source(next)
-        if !loaded.error.is_empty() { fail Refused { message: "That line was not added. ${loaded.error}" } }
+        let (next, _) = joined(path, line)?
         std.sys.Fs.write_atomic(path, next.to_str() ?? fail Refused { message: "vitals.lua is not plain text, so nothing was added" })?
     }?
+}
+
+/// The settings as they would be with `line`. Changes nothing.
+pub fn with_line(home: str, line: str) -> Settings needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let (_, loaded) = joined("$home/vitals.lua", line)?
+    loaded
+}
+
+/// The file with `line` at its end, and what it then says.
+priv fn joined(path: str, line: str) -> (std.bytes.Bytes, Settings) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    if line.contains("\n") || line.contains("\r") || line.len() > MAX_LINE {
+        fail Refused { message: "Only one short line can be added to vitals.lua at a time" }
+    }
+    let next = read_file(path)?
+    if !next.is_empty() && next.view_of()[next.len() - 1] != '\n' { next.push_byte('\n') }
+    next.push_str(line)
+    next.push_byte('\n')
+    let loaded = from_source(next)
+    if !loaded.error.is_empty() { fail Refused { message: "That line was not added. ${loaded.error}" } }
+    (next, loaded)
 }
 
 /// The file's bytes, or nothing when there is none.
