@@ -29,7 +29,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
 | `closed` | the chat left every list, with all it has | `why` = `you` or the lead that did it, `text` |
-| `opened` | the person opened it again. A `user` or a `message` event opens it too | `why` = `you` |
+| `opened` | it is back in the lists, because somebody opened it or has something for it, which then follows. A `user` or a `message` event alone opens it too | `why` = `you`, or who has something for it |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What surely is another agent's work in the same folder is left out: a new file that still is as that one wrote it, and everything this one did not name when it ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
@@ -325,7 +325,8 @@ those that still wait.
 
 A closed chat is one with `Agent.closed` set, to `you` or to the id of its lead. Nothing else about it changes: no file moves, and it
 stays in `GET /api/state`, so whoever shows a list leaves it out. It opens by itself when anybody gives it work, a reminder or an
-automation too.
+automation too. All of them go through `opened` in `daemon/close.blood`, which first gives a helper the stricter one of its own mode and its
+lead's, as for one that comes back from the deleted chats.
 
 A lead closes a helper with `stop_helper` once that has finished. Refused, with the reason, for a helper that works, waits, asks
 something, failed or was cut off, that has a reminder or an automation, that the person wrote to, or that the person has open. An app

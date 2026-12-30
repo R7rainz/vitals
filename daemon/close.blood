@@ -40,11 +40,17 @@ fn close_chat(req: http.Request, agent: vitals.core.Agent) -> http.Response
     } catch { No { status, message } => problem(status, message) }
 }
 
-fn open_chat(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    if !agent.closed.is_empty() {
-        must_save(vitals.core.Event { kind: "opened", agent: agent.id.clone(), why: "you" }) catch { No { status, message } => return problem(status, message) }
-    }
-    current(agent.id)
+fn open_chat(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    http.Response.json(200, opened(agent, "you") catch { No { status, message } => return problem(status, message) })
+}
+
+/// Opens a closed chat for `by`, before anything goes into it. A helper may do no more than its lead does by now. One that is open stays as
+/// it is.
+fn opened(a: vitals.core.Agent, by: str) -> vitals.core.Agent needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    if a.closed.is_empty() { return a.clone() }
+    follow_lead(a)?
+    must_save(vitals.core.Event { kind: "opened", agent: a.id.clone(), why: by.clone() })?
+    vitals.core.Hub.find(a.id) ?? a.clone()
 }
 
 priv fn close(id: str, by: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
