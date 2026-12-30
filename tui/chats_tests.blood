@@ -172,3 +172,15 @@ test "helpers of other programs only show to somebody who searches, and are foun
     // One of a person wins.
     for (word, id) in [("Round the", "s2"), ("OWL", "s1"), ("fox", "s2")] { assert started(.Named { word: word.clone() }, both).calls.contains(Call.TakeOver { source: "jcode", id: id.clone() }) }
 }
+
+test "a chat that jcode shortened says so in its row, also beside one of the same name" {
+    let a = App { user_home: "/Users/me", here: "/work" }
+    let c = vitals.elsewhere.Chat { omitted: 1832, original: true, ..other("s1", "Plan the launch of the shop in spring", "/work", 5) }
+    let row = a.row_of_other(c)
+    assert row.title.starts_with("Plan the launch") && row.title.ends_with(" (newest part)") && row.words == "1,832 older messages are only in the one from Claude"
+    a.abroad.titles.insert(c.title.clone(), 2)
+    a.abroad.facts.insert("jcode:s1", vitals.daemon.Facts { of: "jcode:s1", messages: 18, asked: "Which day is best?" })
+    let row = a.row_of_other(c)
+    assert row.title.ends_with(" (newest part): Which day is best?") && row.asked == "Which day is best?" && row.messages == 18
+    assert a.row_of_other(vitals.elsewhere.Chat { original: false, ..c.clone() }).words.ends_with("older messages are missing")
+}
