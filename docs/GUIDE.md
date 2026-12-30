@@ -295,7 +295,8 @@ Each chat is an agent of its own. One that waits for you is a file on disk witho
 |---|---|
 | 8 agents | 0 |
 
-More agents than that wait for their turn. The setting is `slots`.
+More agents than that wait for their turn. The setting is `slots`. One place more is only for what you send yourself, so a message of yours
+starts at once although 8 agents work.
 
 ### See all of them
 
@@ -883,7 +884,7 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | The installer says a file "could not be downloaded" | There is no release for your computer yet. [Build it yourself](../README.md#start) |
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
-| An agent waits "for a free slot" | 8 agents work already. It starts when one is done. `/settings slots 12` and then `vitals restart` allow more |
+| An agent waits "for a free slot" | 8 agents work already, and the one place more for your own messages is taken too. It starts when one is done, yours first. `/settings slots 12` and then `vitals restart` allow more |
 | An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. `/settings calm false` switches it off |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |

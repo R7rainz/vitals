@@ -291,6 +291,13 @@ with the other results. One that was cut off, asks the person or has a reminder 
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.
 
+## Slots
+
+At most `vitals.slots` turns run at once, the others wait in one line. What the person sent goes first in it, and when no slot is free, one
+turn more may run for that. So one message of theirs starts at once also when all slots are taken by turns of agents. What agents,
+helpers, reminders and automations send never gets that place. When an agent had a turn from others in the line and the person writes to it, both run there, in
+their order. The thread for it always waits, which costs about 0.05 MB.
+
 ## While the computer is busy
 
 So that many agents do not choke it. `vitals.calm = false` switches all of this off.

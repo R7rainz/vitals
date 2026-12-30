@@ -147,8 +147,10 @@ fn still_waits(conn: u64) -> bool needs { Room, Queue, vitals.core.Hub, Notices,
     !may_go(id, call, conn)
 }
 
-priv fn may_go(id: str, call: str, conn: u64) -> bool needs { Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+priv fn may_go(id: str, call: str, conn: u64) -> bool needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let go = Room.command_may_start(id, call, conn, vitals.core.now_ms())
+    // The last turn ended in this moment, so nothing would give the place back.
+    if go && !Queue.is_busy(id) { Room.command_ended(id, "") }
     // While another of its commands goes on, the agent works.
     say_held(id, !go && !Room.has_command(id))
     go
