@@ -21,7 +21,7 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             let now = save_files(home, a, false) catch { CopyError { message } => { problem = message; before.clone() } }
             if !problem.is_empty() { publish_unsure(a.id, problem) }
             // Nobody saw when the work stopped, so this may hold the person's own edits from after it.
-            if now != before { publish_change(a, before, now, CUT_OFF) }
+            if now != before { publish_own_change(a, before, now, last_start(home, a.id), CUT_OFF) }
             note_turn(home, a, "")
         }
         let events = vitals.core.read_events(home, a.id, 0, 0, 200) ?? []
@@ -36,6 +36,13 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
         if !a.is_busy() && !(a.state == "needs_you" && sort_mail(events).waiting.any({ w => !must_wait(a, w.1) })) { continue }
         cut_off(a.id, "Cut off when Vitals or the computer stopped. It can go on from here.")
     }
+}
+
+/// When the newest turn of this agent began.
+priv fn last_start(home: str, id: str) -> u64 needs { std.sys.Fs } {
+    let at: u64 = 0
+    for e in vitals.core.read_events(home, id, 0, 0, std.u64.MAX) ?? [] { if e.kind == "user" { at = e.ts } }
+    at
 }
 
 pub fn cut_off(id: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {

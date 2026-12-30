@@ -1,0 +1,93 @@
+/// Whose change is it? A turn's change is what differs in the folder between its start and its end, so with several agents in
+/// one folder everybody's work is in everybody's change. This takes out what another agent did, as far as their steps tell, and
+/// marks what stays in doubt, so that an undo asks first. It only reads: files and save points are changed in save.blood.
+namespace vitals.daemon
+
+/// The `why` of a `changed` event that may hold what other agents did at the same time.
+pub const SHARED: str = "shared"
+
+/// A step that changes the one file it names, by the names of each engine.
+fn writes(tool: str) -> bool { tool is "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "write_file" | "edit_file" }
+
+/// A step that can change any file.
+fn commands(tool: str) -> bool { tool is "Bash" | "run_command" }
+
+/// What an agent may have changed in a stretch of time.
+priv struct Touched {
+    /// Full paths, without links on the way.
+    files: Set<str>
+    /// It ran commands, or a step whose file is not known. Those can have changed anything.
+    runs: bool
+}
+
+/// `publish_change` for the turn that began at `since`, without what others did. Nothing when all of it was theirs.
+pub fn publish_own_change(a: vitals.core.Agent, before: str, after: str, since: u64, why: str)
+    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+{
+    // Whatever cannot be found out is in doubt.
+    let (from, doubt) = own_part(a, before, after, since) catch { _ => (before.clone(), true) }
+    if from == after { return }
+    publish_change(a, from, after, if why.is_empty() && doubt { SHARED } else { why.clone() })
+}
+
+/// The save point from which on `after` differs only by what `a` did itself, and whether some of that is in doubt.
+priv fn own_part(a: vitals.core.Agent, before: str, after: str, since: u64) -> (str, bool) needs { vitals.core.Hub, std.sys.Fs, std.sys.Process } fails { CopyError, std.sys.IoError } {
+    let home = vitals.core.Hub.home()
+    let root = project_root(a.dir)?
+    let others: Vec<Touched> = []
+    for b in vitals.core.Hub.all() {
+        if b.id == a.id || (b.updated < since && !b.is_busy()) { continue }
+        let t = touched(vitals.core.read_events(home, b.id, 0, 0, std.u64.MAX)?, since, b.dir)
+        // A command elsewhere is not about this folder.
+        if t.runs && (project_root(b.dir) ?? "") != root { t.runs = false }
+        if t.runs || !t.files.is_empty() { others.push(move t) }
+    }
+    if others.is_empty() { return (before.clone(), false) }
+    let mine = touched(vitals.core.read_events(home, a.id, 0, 0, std.u64.MAX)?, since, a.dir)
+    let ran = others.any({ t => t.runs })
+    let theirs: Vec<str> = []
+    let doubt = false
+    for file in changed_names(home, a, before, after)? {
+        let path = "$root/$file"
+        let named = others.any({ t => t.files.contains(path) })
+        if mine.files.contains(path) { doubt = doubt || named } else if named || (ran && !mine.runs) { theirs.push(file.clone()) } else if ran { doubt = true }
+    }
+    (if theirs.is_empty() { before.clone() } else { leave_out(home, a, before, after, theirs)? }, doubt)
+}
+
+/// What these events of one agent, working in `dir`, may have changed since then. A step that began before counts when it had
+/// not ended.
+priv fn touched(events: Vec<vitals.core.Event>, since: u64, dir: str) -> Touched needs { std.sys.Fs } {
+    let steps: Vec<vitals.core.Event> = []
+    for e in events {
+        match e.kind {
+            "tool" => if writes(e.tool) || commands(e.tool) { steps.push(e.clone()) }
+            // A write that failed changed nothing. A command that failed may have.
+            "result" => if e.ts < since || (!e.ok && writes(e.tool)) { steps = steps.filter { s => s.call != e.call } }
+            "user" | "done" | "stopped" | "error" | "paused" => if e.ts < since { steps = [] }
+            _ => {}
+        }
+    }
+    let out = Touched { files: Set.new(), runs: false }
+    for s in steps {
+        let name = if commands(s.tool) { "" } else { named_file(s.detail) }
+        if name.is_empty() { out.runs = true } else {
+            let path = std.path.join(dir, name)
+            let _ = out.files.insert(std.sys.Fs.resolve(path) ?? path)
+        }
+    }
+    out
+}
+
+/// The file in the input of a step. A long input is cut, so it may not be whole JSON any more.
+fn named_file(input: str) -> str {
+    for key in ["\"file_path\":", "\"notebook_path\":"] {
+        // Inside a text the quotes have a backslash before them, so this is never part of one.
+        let at = input.find(key) ?? continue
+        let rest = input[at + key.len()..].trim_start()
+        let end: u64 = 1
+        while end < rest.len() && rest.byte(end) != '"' { end += if rest.byte(end) == '\\' { 2 } else { 1 } }
+        if end < rest.len() { return std.json.decode<str>(rest[0..end + 1]) ?? "" }
+    }
+    ""
+}
