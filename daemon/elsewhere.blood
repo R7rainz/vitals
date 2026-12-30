@@ -1,0 +1,236 @@
+/// Chats of other programs beside our own: pages of them for the list, how many messages a chat has, and taking one over. Reading a whole chat
+/// can take seconds, so a thread of its own does that, and the open apps hear of it. What is read, and how, is in elsewhere/.
+namespace vitals.daemon
+
+/// Files looked at for one page. Few enough that nobody waits behind it.
+const PAGE: u64 = 40
+/// One that changed this lately may still be at work in its own program.
+const LATELY_MS: u64 = 120_000
+/// Most rows of a list whose messages are counted at once.
+const MAX_ROWS: u64 = 100
+
+/// `next` is where the next page begins, 0 after the last one.
+@derive(std.Json)
+pub struct Page { pub chats: Vec<vitals.elsewhere.Chat> = [], pub next: u64 = 0 }
+
+@derive(std.Json)
+pub struct Wanted { pub source: str, pub id: str }
+
+/// `of` is the chat as `key_of` names it. `id` is the one here, empty while it is on its way, and `problem` says why there is none.
+@derive(std.Json)
+pub struct Taken { pub of: str, pub id: str = "", pub problem: str = "" }
+
+/// What only reading all of a chat tells. `of` is the id of one of ours, or a `key_of`. `when` and `bytes` are those it had then.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Facts { pub of: str, pub messages: u64 = 0, pub bytes: u64 = 0, pub when: u64 = 0, pub asked: str = "", pub answer: str = "" }
+
+/// How `Agent.origin` names a chat of another program.
+pub fn key_of(source: str, id: str) -> str { "$source:$id" }
+
+pub enum Errand { Bring(str), Count(str) }
+
+pub shareable service Others {
+    /// Takes this chat over next. Nothing to do for one that is on its way.
+    fn bring(key: str);
+    /// Counts the messages of these chats, which are on somebody's screen. Those that were wanted before are forgotten.
+    fn count(keys: Vec<str>);
+    /// Waits for the next errand. `.None` once Vitals is closing.
+    fn next() -> Option<Errand>;
+    fn brought(key: str);
+    /// Whether counting this one still has a point, and nobody waits for something else.
+    fn wants(key: str) -> bool;
+    fn learn(f: Facts);
+    fn known(of: str) -> Option<Facts>;
+    fn close();
+}
+
+struct Errands { bring: Vec<str> = [], going: str = "", count: Vec<str> = [], known: Map<str, Facts> = Map.new(), closed: bool = false }
+
+fn Errands.next(mut s: Errands) -> Option<Errand> {
+    if s.closed { return .None }
+    if (try s.bring.remove(0)) is .Ok(key) {
+        s.going = key.clone()
+        return .Some(.Bring(key))
+    }
+    let key = (try s.count.remove(0)).ok() ?? return .None
+    s.going = key.clone()
+    .Some(.Count(key))
+}
+
+pub layer Others.Live: Others {
+    let state: std.sync.Shared<std.sync.Mutex<Errands>> = std.sync.Shared.new_mutex(Errands {})
+    let line: std.sync.Channel<u8> = new_bell()
+    defer release_bell(move line)
+
+    fn bring(key: str) {
+        std.sync.Shared.with_mutex(state, { mut s => if s.going != key && !s.bring.contains(key) { s.bring.push(key.clone()) } })
+        let _ = line.try_send(1)
+    }
+    fn count(keys: Vec<str>) {
+        std.sync.Shared.with_mutex(state, { mut s => s.count = keys.clone() })
+        let _ = line.try_send(1)
+    }
+    fn next() -> Option<Errand> {
+        loop {
+            let (errand, closed) = std.sync.Shared.with_mutex(state, { mut s => (s.next(), s.closed) })
+            if closed { return .None }
+            if errand is .Some(_) { return errand }
+            if (try line.recv()).is_err() { return .None }
+        }
+    }
+    fn brought(key: str) { std.sync.Shared.with_mutex(state, { mut s => if s.going == key { s.going = "" } }) }
+    fn wants(key: str) -> bool { std.sync.Shared.with_mutex(state, { s => !s.closed && s.bring.is_empty() }) }
+    fn learn(f: Facts) { std.sync.Shared.with_mutex(state, { mut s => s.known.insert(f.of.clone(), f.clone()) }) }
+    fn known(of: str) -> Option<Facts> { std.sync.Shared.with_mutex(state, { s => s.known.get_cloned(of) }) }
+    fn close() {
+        std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
+        std.sync.Channel.close(line)
+    }
+}
+
+pub fn others_loop(places: vitals.elsewhere.Places) needs { Others, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    while Others.next() is .Some(errand) {
+        match errand {
+            .Bring(key) => {
+                let taken = try { Taken { of: key.clone(), id: bring_over(places, key)? } } catch { No { message, .. } => Taken { of: key.clone(), problem: message } }
+                Others.brought(key)
+                if !taken.id.is_empty() { publish_agent(taken.id) }
+                let _ = http.SseHub.publish("all", http.SseFrame { event: "taken", data: std.json.encode(taken) })
+            }
+            .Count(key) => {
+                let found = count_messages(places, key)
+                Others.brought(key)
+                if found is .Some(f) {
+                    Others.learn(f)
+                    let _ = http.SseHub.publish("all", http.SseFrame { event: "facts", data: std.json.encode(f) })
+                }
+            }
+        }
+    }
+}
+
+/// The chat here that goes on with that one, also when it is closed.
+priv fn taken_already(key: str) -> Option<vitals.core.Agent> needs { vitals.core.Hub } { vitals.core.Hub.all().find({ a => a.origin == key }) }
+
+priv fn file_at(places: vitals.elsewhere.Places, key: str) -> Option<vitals.elsewhere.Found> needs { std.sys.Fs } {
+    let at = key.split_once(":") ?? return .None
+    vitals.elsewhere.file_of(places, at.before, at.after)
+}
+
+/// Makes a chat here that goes on with the one of `key`, and returns its id.
+priv fn bring_over(places: vitals.elsewhere.Places, key: str) -> str needs { vitals.core.Hub, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+    if taken_already(key) is .Some(a) { return a.id }
+    let home = vitals.core.Hub.home()
+    let .Some(f) = file_at(places, key) else { fail No { status: 404, message: "This chat is not there any more" } }
+    let from = vitals.elsewhere.source_name(f.source)
+    let .Some(chat) = vitals.elsewhere.look_at(f) else { fail No { status: 422, message: "This chat of $from cannot be read" } }
+    if !chat.dir.starts_with("/") { fail No { status: 422, message: "This chat does not say which folder it worked in, so it cannot go on here" } }
+    let more: Vec<str> = []
+    let dir = real_folder(chat.dir) ?? {
+        more.push("Its folder ${chat.dir} is gone, so its agent can only work once that is back")
+        chat.dir.clone()
+    }
+    if vitals.core.now_ms() < f.when + LATELY_MS { more.push("It was at work in $from a moment ago, and what happens there from now on does not come here") }
+    let id = vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }
+    let made = vitals.core.Agent {
+        id: "a$id", name: if chat.title.is_empty() { "Chat from $from" } else { chat.title.clone() }, dir, origin: key.clone(),
+        mode: vitals.config.load(home).mode, created: vitals.core.now_ms(),
+    }
+    try {
+        let a = vitals.elsewhere.copy_chat(home, made, f, std.text.join(more, ". "))?
+        vitals.core.Hub.add(a)?
+        a.id
+    } catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The chat could not be brought over ($kind). The original is as it was" } }
+}
+
+/// `.None` when it cannot be read, or when somebody waits for something else.
+priv fn count_messages(places: vitals.elsewhere.Places, key: str) -> Option<Facts> needs { Others, vitals.core.Hub, std.sys.Fs } {
+    let f = Facts { of: key.clone() }
+    let whole = true
+    if vitals.core.Hub.find(key) is .Some(a) {
+        f.when = a.updated
+        f.bytes = size_of_history(a.id)
+        let _ = vitals.core.walk_back(vitals.core.Hub.home(), a.id, { e =>
+            if vitals.elsewhere.is_message(e) {
+                f.messages += 1
+                if e.kind == "user" && f.asked.is_empty() { f.asked = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
+                if e.kind == "say" && f.answer.is_empty() { f.answer = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
+                if f.messages % 500 == 0 { whole = Others.wants(key) }
+            }
+            whole
+        }) ?? return .None
+        return if whole { .Some(f) } else { .None }
+    }
+    let file = file_at(places, key) ?? return .None
+    f.when = file.when
+    f.bytes = file.bytes
+    let _ = vitals.elsewhere.read_chat(file, { all =>
+        for e in all {
+            if !vitals.elsewhere.is_message(e) { continue }
+            f.messages += 1
+            if e.kind == "user" { f.asked = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) } else { f.answer = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
+        }
+        whole = Others.wants(key)
+        whole
+    }) ?? return .None
+    if whole { .Some(f) } else { .None }
+}
+
+priv fn size_of_history(id: str) -> u64 needs { vitals.core.Hub, std.sys.Fs } {
+    let info = std.sys.Fs.stat("${vitals.core.agent_dir(vitals.core.Hub.home(), id)}/events.jsonl") ?? return 0
+    info.len
+}
+
+/// What is known about these chats and still true. The rest is counted, and comes to the apps later.
+priv fn facts_for(places: vitals.elsewhere.Places, keys: Vec<str>) -> Vec<Facts> needs { Others, vitals.core.Hub, std.sys.Fs } {
+    let (out, open): (Vec<Facts>, Vec<str>) = ([], [])
+    for key in keys {
+        let when = if vitals.core.Hub.find(key) is .Some(a) { a.updated } else if file_at(places, key) is .Some(f) { f.when } else { continue }
+        if Others.known(key) is .Some(f) && f.when == when { out.push(f) } else { open.push(key.clone()) }
+    }
+    Others.count(open)
+    out
+}
+
+fn elsewhere(route: u32, req: http.Request, places: vitals.elsewhere.Places) -> http.Response
+    needs { Others, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio }
+{
+    let query = std.bytes.to_str(req.query()) ?? ""
+    try {
+        match route {
+            R_FACTS => {
+                let keys = (std.url.query_param(query, "of") ?? "").split(",")
+                http.Response.json(200, facts_for(places, keys.slice(0, std.num.min<u64>(keys.len(), MAX_ROWS))))
+            }
+            R_TAKE_OVER => {
+                let ask = req.json<Wanted>()?
+                let key = key_of(ask.source, ask.id)
+                if taken_already(key) is .Some(a) {
+                    let _ = opened(a, "you")?
+                    return http.Response.json(200, Taken { of: key, id: a.id.clone() })
+                }
+                if file_at(places, key) is .None { fail No { status: 404, message: "This chat is not there any more" } }
+                Others.bring(key)
+                http.Response.json(202, Taken { of: key })
+            }
+            _ => http.Response.json(200, page_of(places, std.num.parse_u64(std.url.query_param(query, "from") ?? "") ?? 0))
+        }
+    } catch {
+        No { status, message } => problem(status, message)
+        http.Answered { .. } => problem(422, "The request is not in the expected form")
+    }
+}
+
+/// One that goes on here already comes only as the chat it is here.
+priv fn page_of(places: vitals.elsewhere.Places, from: u64) -> Page needs { vitals.core.Hub, std.sys.Fs } {
+    let here: Set<str> = []
+    for a in vitals.core.Hub.all() { if !a.origin.is_empty() { let _ = here.insert(a.origin.clone()) } }
+    let files = vitals.elsewhere.files_in(places)
+    let end = std.num.min<u64>(from + PAGE, files.len())
+    let out = Page { next: if end < files.len() { end } else { 0 } }
+    for i in std.num.min<u64>(from, end)..end {
+        if here.contains(key_of(files[i].source, files[i].id)) { continue }
+        if vitals.elsewhere.look_at(files[i]) is .Some(c) { out.chats.push(c) }
+    }
+    out
+}
