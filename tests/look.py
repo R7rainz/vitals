@@ -1,7 +1,7 @@
 """Shows the real terminal app with test agents, using tmux. For looking at it, not a pass or fail test.
 Usage: python3 tests/look.py [WIDTHxHEIGHT] [--agents N] [--cut] [--check COMMAND] [keys, one argument each, as tmux names them]
   --agents N   4 by default: a lead with a helper that works, one that asks, one that failed. More are pages of a shop
-  --helpers N  instead of these: one chat with N helpers that have worked for 3 minutes. The 2nd asks, the 5th failed, the 6th is done
+  --helpers N  instead of these: one chat with N helpers that have worked for 3 minutes. The 2nd asks, the 4th waits for the first, the 5th failed, the 6th is done
   --colour     print the colours too, for a program that makes a picture of it
   --cut        Vitals is killed while agents work, and started again
   --chat       begin with a made-up conversation that has an edit and commands, as Claude Code reports them
@@ -70,7 +70,7 @@ def write_chat():
 if want.chat:
     write_chat()
 
-HELPERS = ["Price rules", "Checkout page", "Tests", "Basket", "Invoices", "Search", "Emails", "Stock"]
+HELPERS = ["Price rules", "Checkout page", "Tests", "Whole shop review", "Invoices", "Search", "Emails", "Stock"]
 
 
 def write_helpers():
@@ -79,6 +79,8 @@ def write_helpers():
     steps = [("Read", {"file_path": f"{repo}/price.py"}, 2), ("Grep", {"pattern": "discount", "path": repo}, 3),
              ("Edit", {"file_path": f"{repo}/price.py", "old_string": "a", "new_string": "b"}, 4), ("Bash", {"command": "npm test", "description": "Runs the tests"}, 25)]
     for n in range(want.helpers + 1):
+        if n == 4:  # it has no history, the daemon starts it
+            continue
         id, name = (f"h{n}", HELPERS[(n - 1) % 8]) if n else ("lead", "Shop checkout")
         at = began = now - 180_000 + (15_000 + n * 1000 if n else 0)
         events = [{"kind": "user", "ts": at, "text": f"Build this part: {name}" if n else "Build the checkout with a team", "why": "lead" if n else "you"}]
@@ -136,7 +138,9 @@ try:
     time.sleep(2.5)
     if want.helpers:
         for n in range(1, want.helpers + 1):
-            if n != 6:
+            if n == 4:
+                agent(HELPERS[3], "step", parent="lead", after=["h1"])
+            elif n != 6:
                 post(f"/api/agents/h{n}/prompt", {"text": {2: "step ask", 5: "step fail"}.get(n, "step " + "slow step " * 60)})
         tmux("send-keys", "-t", "v", "C-f")
         time.sleep(0.5)

@@ -184,6 +184,49 @@ test "without room beside it, or when the person wants rows, the score stands ab
     }
 }
 
+test "a helper that has never run shows how long it waits, on every screen" {
+    let now: u64 = 1_798_600_000_000
+    let app = leading([helper("h1", "working", 2000), helper("h2", "queued", 3000)], 142, 43)
+    for x in mut app.agents {
+        x.created = now - 5000
+        x.updated = now - 5000
+        x.turn_started = if x.id == "h2" { 0 } else { now - 5000 }
+        if x.id == "h2" {
+            x.after = ["h1"]
+            x.doing = "Waits for Agent h1"
+        }
+    }
+    // Beside the chat, above the message line, all agents, and the list.
+    for (screen, w, h) in [(0u64, 142u16, 43u16), (1u64, 100u16, 40u16), (2u64, 142u16, 43u16), (3u64, 80u16, 40u16)] {
+        if screen == 2 { app.open_overview() }
+        if screen == 3 {
+            app.overview = false
+            app.go_to_list()
+        }
+        let t = tui.TestApp.new<Msg>(w, h)
+        app.fit(w.to_u64(), h.to_u64(), now)
+        t.draw { mut v => app.draw(mut v) }
+        let rows = [l.clone() for l in t.text().lines() if l.contains("Agent h2")]
+        assert !rows.is_empty() && rows[0].contains("5s") && !t.text().contains("for a free slot")
+        // Beside the chat and in a narrow list there is only room for its name and time.
+        if screen == 1 || screen == 2 { assert t.text().contains("Waiting for Agent h1") }
+        for r in rows { assert !r.contains("2081") }
+    }
+}
+
+test "a name has the room it needs, up to half of its row" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
+    app.agents[app.find("h1") ?? 0].name = "Whole shop review"
+    let row = [l.clone() for l in picture_of(mut app, 142, 43).lines() if l.contains("Whole shop review")]
+    assert row.len() > 0 && row[0].contains(BARS[0])
+    let long = std.text.repeat("very ", 20)
+    app.agents[app.find("h1") ?? 0].name = "A ${long}long name"
+    for (w, h) in [(142u16, 43u16), (120u16, 40u16), (80u16, 24u16)] {
+        let rows = [l.clone() for l in picture_of(mut app, w, h).lines() if l.contains("A very") && l.contains("…") && l.contains(BARS[0])]
+        assert !rows.is_empty() && !rows[0].contains("long name")
+    }
+}
+
 test "/helpers goes to the team as Tab does, and a name with it picks one" {
     let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
     press(mut app, "/helpers")
