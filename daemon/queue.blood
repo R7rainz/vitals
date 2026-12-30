@@ -16,6 +16,9 @@ pub shareable service Queue {
     fn submit(job: Job) -> bool;
     /// Waits for the next job. `.None` once the daemon is closing.
     fn take() -> Option<Job>;
+    /// The same for the commands that decide about automations. They have a line of their own, so that they never hold up
+    /// what the person asked for.
+    fn take_command() -> Option<Job>;
     /// Says the agent's turn ended, and returns the prompt that was waiting for it, if any.
     fn finish(agent: str) -> Option<Job>;
     /// Whether the agent has a turn running or handed over.
@@ -42,8 +45,10 @@ priv struct QueueState {
 
 pub layer Queue.Live: Queue {
     let line: std.sync.Channel<Job> = new_line()
+    let commands: std.sync.Channel<Job> = new_line()
     let state: std.sync.Shared<std.sync.Mutex<QueueState>> = new_state()
     defer release_line(move line)
+    defer release_line(move commands)
 
     fn submit(job: Job) -> bool {
         let now = std.sync.Shared.with_mutex(state, { mut s =>
@@ -51,11 +56,12 @@ pub layer Queue.Live: Queue {
             s.waiting.push(job.clone())
             false
         })
-        if now { let _ = line.try_send(job.clone()) }
+        if now { let _ = (if job.agent.starts_with(AUTOMATION) { commands } else { line }).try_send(job.clone()) }
         now
     }
 
     fn take() -> Option<Job> { (try line.recv()).ok() }
+    fn take_command() -> Option<Job> { (try commands.recv()).ok() }
 
     fn finish(agent: str) -> Option<Job> {
         std.sync.Shared.with_mutex(state, { mut s =>
@@ -93,6 +99,7 @@ pub layer Queue.Live: Queue {
     fn close() {
         std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
         std.sync.Channel.close(line)
+        std.sync.Channel.close(commands)
     }
 
     fn is_closed() -> bool { std.sync.Shared.with_mutex(state, { s => s.closed }) }

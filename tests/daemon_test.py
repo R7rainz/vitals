@@ -1275,6 +1275,30 @@ wait
         self.start()  # and it is asked again
         self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/pid")))
 
+    def test_a_command_that_decides_takes_no_slot_and_ends_with_its_automation(self):
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("vitals.slots = 1\n")
+        ids = [self.plan(only_if=f"echo $$ > {self.home}/pid{n}; sleep 30; touch {self.home}/asked") for n in range(3)]
+        self.make_due(*ids)
+        started = lambda: [n for n in range(3) if os.path.exists(f"{self.home}/pid{n}") and self.read(f"{self.home}/pid{n}")]
+        self.assertTrue(self.until(lambda: len(started()) == 2))
+        self.wait(self.new("step"), "idle", seconds=10)  # with the only slot, while two commands run
+        self.assertEqual(len(started()), 2)
+        first, second = started()
+        third = ({0, 1, 2} - {first, second}).pop()
+        self.call("DELETE", f"/api/automations/{ids[first]}")
+        self.assertTrue(self.until(lambda: len(started()) == 3, seconds=10))  # its place is free
+        self.call("POST", "/api/automations", {"id": ids[second], "enabled": False})
+        self.call("POST", "/api/automations", {"id": ids[third], "enabled": False})
+        pids = [self.read(f"{self.home}/pid{n}").strip() for n in range(3)]
+        self.assertTrue(self.until(lambda: not alive(pids), seconds=5), alive(pids))
+        self.assertFalse(os.path.exists(f"{self.home}/asked"))
+        self.assertEqual(len(self.call("GET", "/api/state")[1]["agents"]), 1)
+        # A stop meant for the last command does not end the next one.
+        self.call("POST", "/api/automations", {"id": ids[third], "enabled": True, "only_if": "true"})
+        self.make_due(ids[third])
+        self.assertTrue(self.until(lambda: self.planned(ids[third])["last_agent"]), self.planned(ids[third]))
+
     def test_a_run_that_a_kill_came_before_comes_once_afterwards(self):
         """Exactly one run, whether Vitals dies before the start, between noting it and sending the prompt, or right after."""
         asks = self.plan(only_if=f"echo x >> {self.home}/asked; sleep 2")
