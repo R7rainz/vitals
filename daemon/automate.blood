@@ -211,9 +211,9 @@ pub fn repair_runs() needs { Schedule, Queue, vitals.core.Hub, Notices, http.Sse
 priv fn on_record(chat: str, why: str, since: u64) -> bool needs { vitals.core.Hub, std.sys.Fs } {
     if vitals.core.Hub.find(chat) is .None { return true }
     let found = false
+    // Not only back to `since`: the clock may have been set back meanwhile.
     let _ = vitals.core.walk_back(vitals.core.Hub.home(), chat, { e =>
-        if e.ts < since { return false }
-        found = (e.kind == "user" || e.kind == "message") && e.why == why
+        found = (e.kind == "user" || e.kind == "message") && e.why == why && e.ts >= since
         !found
     }) ?? return true
     found
