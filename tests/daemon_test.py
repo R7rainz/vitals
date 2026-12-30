@@ -1384,6 +1384,11 @@ wait
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
         self.wait(id, "idle")
 
+    def test_the_app_without_a_terminal_says_what_to_use(self):
+        code, said = self.vitals()
+        self.assertEqual(1, code)
+        self.assertIn("the app needs a terminal", said)
+
     def test_an_engine_that_breaks_says_why(self):
         """More errors than a pipe holds must not stop it, and the end of them is what the person reads."""
         fake = f"{self.home}/fake-claude"
