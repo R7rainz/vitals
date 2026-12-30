@@ -52,6 +52,7 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
             still = .Some(a.clone())
             continue
         }
+        if stopped_meanwhile(a.id) { continue }
         let home = vitals.core.Hub.home()
         if vitals.accounts.free_for(home, now / 1000, model_of(a), a.session_account) is .Some(to) {
             let soonest = (s.went.get_cloned(a.id) ?? 0) + MIN_GAP_MS
@@ -62,6 +63,7 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
                     went = vitals.core.Hub.find(a.id)
                     continue
                 }
+                if stopped_meanwhile(a.id) { continue }
                 // It was stopped a moment ago. Otherwise it could not be saved, such as on a full disk.
                 if !(vitals.core.Hub.find(a.id) is .Some(b) && b.paused) { continue }
                 soonest = now + TRY_AGAIN_MS
@@ -87,6 +89,15 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
         if s.told && wants && went is .Some(a) { Notices.push(vitals.insight.Notice { title: "Work goes on", text: "An account is free again", agent: a.id.clone() }) }
         s.told = false
     }
+}
+
+/// Stop, pressed in the moment in which the last turn began to wait. No turn is left that could see it.
+priv fn stopped_meanwhile(id: str) -> bool needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    if !vitals.core.Hub.take_stop(id) { return false }
+    say_stopped(id)
+    report_to_lead(id)
+    end_runs()
+    true
 }
 
 /// The earlier of two times, where 0 is none.
