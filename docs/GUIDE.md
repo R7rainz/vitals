@@ -587,6 +587,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
+| `/trust` | Lets the project's own Claude settings count. `/trust off` takes it back |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
 
@@ -833,6 +834,12 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 ## Safety
 
 - An agent works with your rights in your folders. Vitals is not a sandbox. Use one for code you do not trust.
+- A project can bring its own Claude settings, in `.claude/settings.json`. They can run commands on your computer, so they are off until you
+  say yes with `/trust`. A note in the chat tells you when a project has some. Until then its hooks and permissions do not count, and
+  Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
+  such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
+- Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
+  not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
 - Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
   shell can still edit files, those of Vitals too.
 - Such a question shows everything to the letter. A character you could not see is written as its code, such as `\u{200d}`.
@@ -859,6 +866,7 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
 | "Port ... belongs to another program, or to a Vitals with other data" | Start with `vitals --port 7900` or another free number |
+| The hooks or permissions of a project do nothing | They wait for your yes: `/trust`, see [Safety](#safety) |
 | Undo says it cannot | Usually you or another agent changed the same files later. It says why, and changes nothing |
 | Alt+Enter does not make a new line | Your terminal keeps that key. Type `\` at the end of the line, then Enter |
 | Anything else | [Open an issue](https://github.com/R7rainz/vitals/issues). Say what you did, and leave out keys and private code |

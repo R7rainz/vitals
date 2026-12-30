@@ -874,6 +874,66 @@ echo "{\\"type\\":\\"result\\",\\"is_error\\":$bad,\\"result\\":\\"$text\\"}"
             self.assertEqual([e["text"] for e in self.events(id, "say")], ["It worked"])
             self.assertTrue(any(f"does not have {model}" in e["text"] for e in self.events(id, "note")))
 
+    def test_a_projects_own_claude_settings_count_only_after_a_yes(self):
+        """What Claude Code itself does with these arguments is in tests/real_trust.py."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write("""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[0] == "auth": sys.exit(1)
+sys.stdin.read()
+after = lambda name: args[args.index(name) + 1]
+asked = {"settings": after("--setting-sources"), "rules": open(after("--append-system-prompt-file")).read(), "resumes": "--resume" in args}
+with open(os.environ["CLAUDE_CONFIG_DIR"] + "-asked", "a") as f: f.write(json.dumps(asked) + "\\n")
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-opus-5-6"}))
+print(json.dumps({"type": "result", "is_error": False, "result": "Done"}))
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        self.again(fake)
+        repo, git = self.project()
+        os.makedirs(f"{repo}/.claude")
+        for name, text in {".claude/settings.json": "{}", "CLAUDE.md": "Answer in rhymes.\n"}.items():
+            with open(f"{repo}/{name}", "w") as f:
+                f.write(text)
+        git("add", "-A"), git("commit", "-qm", "two")
+        asked = lambda: [json.loads(line) for line in self.read(f"{self.home}/cfg-asked").splitlines()]
+        notes = lambda: [e["text"] for e in self.events(chat, "note") if "`/trust`" in e["text"]]
+
+        def go_on():
+            turns = self.agent(chat)["turns"]
+            self.call("POST", f"/api/agents/{chat}/prompt", {"text": "go on"})
+            self.until(lambda: self.agent(chat)["turns"] > turns)
+            self.wait(chat, "idle")
+            return asked()[-1]["settings"]
+
+        chat = self.in_project(repo, "go")
+        self.wait(chat, "idle")
+        self.assertEqual(go_on(), "")
+        self.assertEqual([(a["settings"], a["resumes"], "Answer in rhymes." in a["rules"]) for a in asked()], [("", False, True), ("", True, True)])
+        self.assertEqual(len(notes()), 1)
+        trust = self.call("GET", f"/api/agents/{chat}/trust")[1]
+        self.assertEqual((trust["project"], trust["on"], trust["open"]), (repo, False, True))
+        answer = lambda yes: self.call("POST", f"/api/agents/{chat}/trust", {"trust": yes, "seen": self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]})
+        self.assertTrue(answer(True)[1]["on"])
+        before = len(asked())
+        for more in ({"own_copy": True}, {"parent": chat}):
+            self.wait(self.in_project(repo, "go", **more), "idle")
+        self.assertEqual(go_on(), "project")
+        now = asked()[before:]
+        self.assertGreaterEqual(len(now), 3)
+        self.assertEqual({(a["settings"], "rhymes" in a["rules"]) for a in now}, {("project", False)})  # Claude Code reads the notes itself then
+        with open(f"{repo}/.claude/settings.json", "w") as f:
+            f.write('{"env": {}}')
+        self.assertEqual((go_on(), go_on()), ("", ""))
+        self.assertEqual((len(notes()), "have changed since you trusted it" in notes()[-1]), (2, True))
+        self.assertFalse(answer(False)[1]["open"])
+        other = self.in_project(repo, "go")
+        self.wait(other, "idle")
+        self.assertEqual([e for e in self.events(other, "note") if "/trust" in e["text"]], [])
+
     def two_logins(self):
         """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`
         (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin."""

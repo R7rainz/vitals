@@ -37,7 +37,10 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,
-  `--setting-sources project` and `--disable-slash-commands`.
+  `--disable-slash-commands` and `--setting-sources`, which is `project` only for a project the person trusts.
+- **With `-p` Claude Code never asks whether a folder is trusted, and it takes settings that appear while it works.** We passed
+  `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
+  `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 - **A failed turn has a code: `error` on its `assistant` line, `api_error_status` on `result`.** We looked for words such as
