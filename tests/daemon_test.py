@@ -119,6 +119,84 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.call("POST", f"/api/agents/{bad}/prompt", {"text": "step"})[0], 200)
         self.wait(bad, "idle")
 
+    def writer(self, repo):
+        """Scripts for an engine that writes without end. The second one's writer has a group of its own and soon no parent,
+        as when Claude Code is gone and its command is not: only what was noted while it had one can find it."""
+        with open(f"{repo}/write.sh", "w") as f:
+            f.write("echo $$ >> pids\nwhile :; do echo $$ >> beat; sleep 0.1; done\n")
+        return "sh exec sh write.sh", "sh (perl -e 'setpgrp(0,0); exec \"sh\",\"write.sh\"' & sleep 2); touch alone; sleep 60"
+
+    def writers(self, repo):
+        with open(f"{repo}/pids") as f:
+            return f.read().split()
+
+    def kill_runner(self, repo, script, count):
+        """Once the writer runs, and without a parent if it is to be that way."""
+        self.until(lambda: os.path.exists(f"{repo}/pids") and len(self.writers(repo)) == count)
+        self.until(lambda: os.path.exists(f"{repo}/alone")) if "alone" in script else time.sleep(1)
+        self.assertEqual(alive(self.writers(repo)), self.writers(repo)[-1:])
+        for pid in running("vitals runner", self.proc.pid):
+            os.kill(int(pid), signal.SIGKILL)
+
+    def test_an_engine_does_not_outlive_its_killed_runner(self):
+        for which in (0, 1):
+            repo, _ = self.project()
+            script = self.writer(repo)[which]
+            with self.subTest(script):
+                id = self.in_project(repo, script)
+                self.kill_runner(repo, script, 1)
+                self.assertIn("unexpectedly", self.wait(id, "failed")["doing"])
+                self.assertEqual(alive(self.writers(repo)), [])
+                self.assertLessEqual(os.stat(f"{repo}/beat").st_mtime * 1000, self.events(id, "error")[-1]["ts"], "it still wrote after the failure was shown")
+                self.assertEqual(os.listdir(f"{self.home}/running"), [])
+                self.call("POST", f"/api/agents/{id}/prompt", {"text": script})
+                self.until(lambda: len(self.writers(repo)) == 2)
+                self.assertEqual(alive(self.writers(repo)), self.writers(repo)[1:])
+                self.call("POST", f"/api/agents/{id}/stop")
+                self.wait(id, "stopped")
+                self.assertEqual(alive(self.writers(repo)), [])
+
+    def test_an_engine_does_not_outlive_its_runner_and_vitals(self):
+        for which in (0, 1):
+            repo, _ = self.project()
+            script = self.writer(repo)[which]
+            with self.subTest(script):
+                id = self.in_project(repo, script)
+                self.until(lambda: os.path.exists(f"{repo}/beat"))
+                self.until(lambda: self.noted(id, self.writers(repo)[0]))
+                self.until(lambda: os.path.exists(f"{repo}/alone")) if which else None
+                self.proc.send_signal(signal.SIGSTOP)  # so that it cannot end anything itself
+                self.kill_runner(repo, script, 1)
+                self.proc.kill(), self.proc.wait()
+                self.assertEqual(alive(self.writers(repo)), self.writers(repo))
+                self.start()
+                self.assertTrue(self.agent(id)["cut_off"])
+                self.assertEqual(alive(self.writers(repo)), [])
+                self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": script})[0], 200)
+                self.until(lambda: len(self.writers(repo)) == 2)
+                self.assertEqual(alive(self.writers(repo)), self.writers(repo)[1:])
+                self.call("POST", f"/api/agents/{id}/stop")
+                self.wait(id, "stopped")
+
+    def noted(self, id, pid):
+        try:
+            with open(f"{self.home}/running/{id}.json") as f:
+                return int(pid) in [s["pid"] for s in json.load(f)["seen"]]
+        except OSError:
+            return False
+
+    def test_a_process_with_a_number_of_an_old_turn_is_left_alone(self):
+        self.wait(self.new("step"), "idle")
+        self.proc.kill(), self.proc.wait()
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        os.makedirs(f"{self.home}/running", exist_ok=True)
+        with open(f"{self.home}/running/a0.json", "w") as f:
+            json.dump({"agent": "a0", "dir": "/tmp", "seen": [{"pid": stranger.pid, "start": "Fri Dec 25 13:20:45 2020"}, {"pid": 1, "start": ""}]}, f)
+        self.start()
+        self.assertIsNone(stranger.poll())
+        self.assertEqual(os.listdir(f"{self.home}/running"), [])
+        stranger.kill(), stranger.wait()
+
     def test_stop_ends_everything_the_turn_started(self):
         id = self.new("spawn")
         self.until(lambda: len(running("sleep 6[12]", self.proc.pid)) == 3)
@@ -1079,14 +1157,14 @@ wait
         repo = tempfile.mkdtemp(prefix="vitals-skills-")
         os.makedirs(f"{repo}/.claude/skills/twice")
         with open(f"{repo}/.claude/skills/twice/SKILL.md", "w") as f:
-            f.write("---\ndescription: Does it twice.\n---\n step step \n")
+            f.write("---\ndescription: Does it twice.\n---\nplease step now\n")
         listed = self.call("GET", "/api/skills?dir=" + urllib.parse.quote(repo))[1]
         self.assertIn({"name": "twice", "about": "Does it twice."}, listed)
         self.assertNotIn("twice", [s["name"] for s in self.call("GET", "/api/skills")[1]])
         self.assertEqual(self.call("GET", "/api/skills?dir=/nowhere")[0], 422)
-        id = self.in_project(repo, "/twice step")
-        self.assertEqual(self.wait(id, "idle")["steps"], 1)
-        self.assertEqual(self.events(id, "user")[0]["text"], "/twice step")  # as typed
+        id = self.in_project(repo, "/twice and step")
+        self.assertEqual(self.wait(id, "idle")["steps"], 2)  # one from the skill, one from what was typed after it
+        self.assertEqual(self.events(id, "user")[0]["text"], "/twice and step")  # as typed
         self.assertEqual(self.wait(self.in_project(repo, "/unknown step"), "idle")["steps"], 1)
 
     def plan(self, **wish):

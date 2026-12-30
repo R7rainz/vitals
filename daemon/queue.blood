@@ -24,6 +24,8 @@ pub shareable service Queue {
     fn forget(agent: str);
     /// Keeps turns from starting in `folder` while files are being put back there. `false` if it is held already.
     fn hold(folder: str) -> bool;
+    /// The same for whoever cannot wait. Then the folder is free when all have let go.
+    fn hold_too(folder: str);
     fn let_go(folder: str);
     fn is_held(folder: str) -> bool;
     /// No turn may start from now on.
@@ -34,7 +36,7 @@ pub shareable service Queue {
 priv struct QueueState {
     busy: Set<str>
     waiting: Vec<Job>
-    held: Set<str>
+    held: Vec<str>
     closed: bool
 }
 
@@ -73,8 +75,19 @@ pub layer Queue.Live: Queue {
         })
     }
 
-    fn hold(folder: str) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.held.insert(folder.clone()) }) }
-    fn let_go(folder: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.held.remove(folder) }) }
+    fn hold(folder: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if s.held.contains(folder) { return false }
+            s.held.push(folder.clone())
+            true
+        })
+    }
+    fn hold_too(folder: str) { std.sync.Shared.with_mutex(state, { mut s => s.held.push(folder.clone()) }) }
+    fn let_go(folder: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            for i in 0..s.held.len() { if s.held[i] == folder { let _ = try s.held.remove(i); break } }
+        })
+    }
     fn is_held(folder: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.held.contains(folder) }) }
 
     fn close() {

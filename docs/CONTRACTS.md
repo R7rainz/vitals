@@ -36,6 +36,8 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 `vitals runner` reads one line with a JSON object on stdin, then prints one event per line on stdout and exits.
 Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
+While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,
+a failure or a killed Vitals, `daemon/leftovers.blood` ends those before anything else starts in that folder.
 Status 0 means it printed `done` or `error` itself. Anything else, and the daemon records an `error`.
 
 | Field | Meaning |
