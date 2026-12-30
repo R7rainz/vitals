@@ -1,6 +1,6 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings
+import base64, ctypes, fcntl, itertools, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
 
 warnings.simplefilter("ignore", DeprecationWarning)  # the child of the fork becomes another program at once
 
@@ -107,6 +107,8 @@ class Tui(unittest.TestCase):
             json.dump([{"id": "one", "kind": "test"}], f)
         with open(f"{self.home}/data/vitals.lua", "w") as f:
             f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
+        with open(f"{self.home}/data/view.json", "w") as f:
+            json.dump({"told": ["welcome", "steps", "agents"]}, f)  # a tip would hide the keys in the last row until the next key
         self.apps = []
 
     def tearDown(self):
@@ -158,10 +160,7 @@ class Tui(unittest.TestCase):
         """Goes to the chat of an agent, with letters going into its message box."""
         app.keys("\x06", name, ENTER)  # Ctrl+F
         self.see(app, f"{name}")
-        # Only while letters go into the box. The tip after the first answer can stand in its place.
-        end = time.time() + 8
-        while not any(squeeze(t) in app.screen() for t in ("/ commands", "Ctrl+O shows every step")):
-            self.assertLess(time.time(), end, f"the message box of {name} did not open")
+        self.see(app, "/ commands")  # only while letters go into the box
 
     def until(self, what, seconds=8):
         end = time.time() + seconds
@@ -554,6 +553,30 @@ esac
         app.keys("step", ENTER)
         self.see(app, "Test answer")
         self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:3[0-8]|4[0-8]|9[0-7])[;m]", app.out), "colour was used")
+
+    def test_a_picture_is_drawn_and_a_click_opens_it(self):
+        self.fake("xdg-open")
+        picture = f"{self.home}/shop.png"
+        with open(picture, "wb") as f:  # 64 x 64, all black
+            part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+            f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 0, 0, 0, 0)) + part(b"IDAT", zlib.compress(b"\0" * 65 * 64)) + part(b"IEND", b""))
+        app = self.open(env={"COLORTERM": "truecolor", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
+        self.see(app, "No agents yet", 15)
+        question = re.search(r"\x1b_G[^;\x1b]*a=q[^;\x1b]*i=(\d+)", app.out)
+        self.assertIsNotNone(question, "the app did not ask whether the terminal draws pictures")
+        os.write(app.fd, f"\x1b_Gi={question[1]};OK\x1b\\".encode())
+        app.keys("\x1b[200~" + picture + " \x1b[201~", "step say", ENTER)
+        self.see(app, "Test answer from one")
+        drawn = r"\x1b_G[^;\x1b]*a=T[^;\x1b]*;" + re.escape(base64.b64encode(picture.encode()).decode())
+        self.until(lambda: app.read(0.1) is not None and re.search(drawn, app.out))
+        self.assertIn("\U0010eeee", app.out)
+        if sys.platform == "darwin":
+            return  # there it opens with a program of the system that no test can stand in for
+        for row in range(4, 20):
+            app.keys(f"\x1b[<0;15;{row}M", f"\x1b[<0;15;{row}m")
+        self.until(lambda: os.path.exists(f"{self.home}/ran"))
+        with open(f"{self.home}/ran") as f:
+            self.assertEqual(json.loads(f.readline()), ["xdg-open", os.path.realpath(picture)])
 
     def fake(self, name, then=""):
         """A program of that name that only writes down its words, and then does `then`. Nothing real is opened or installed."""

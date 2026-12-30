@@ -3,7 +3,8 @@ namespace vitals.tui
 
 /// How far below the last pair a new line may stand and still be what an old line became.
 const NEAR: u64 = 8
-/// Longer lines, by the words of both, are not compared. It would take too long.
+/// Longer lines, in bytes or by the words of both, are not compared. It would take too long.
+const MOST_LETTERS: u64 = 4000
 const MOST_PAIRS: u64 = 40_000
 
 /// `diff` has a sign before each line. Only the first `most` lines get colours, the others are only counted.
@@ -67,6 +68,7 @@ priv fn is_lit(lit: Vec<bool>, i: u64) -> bool { i < lit.len() && lit[i] }
 /// What of `a` is gone in `b`, and what of `b` is new, for each byte, in whole words. `.None` when they have too little in common to be
 /// the same line.
 priv fn differs(a: str, b: str) -> Option<(Vec<bool>, Vec<bool>)> {
+    if a.len() > MOST_LETTERS || b.len() > MOST_LETTERS { return .None }
     let (x, y) = (words_in(a), words_in(b))
     // Mostly one place differs. Only what is between the same start and the same end needs a closer look.
     let least = std.num.min<u64>(x.len(), y.len())
