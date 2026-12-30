@@ -49,8 +49,30 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 - **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
 - **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
 - **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
-- **A helper** has one row in the chat of its lead, right above the message line so it never scrolls away: sign, name, pulse, what it
-  does now, how long. It stays until the lead's turn is over. A click or `/helpers` opens its chat. Five rows at most.
+- **Helpers** stand inside the chat of their lead, as a score. See below.
+
+## The helpers of a chat
+
+```
+ ●  Export page     ·▁▃▁▅▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁   4m      (on the ground of a panel, 40% of the window)
+ ●  Page               ·▁▃▃▁▅▅▁▂▁▆▆▆▁▃▁▅▅▅▅   3m
+ ?  Tests              ·▁▃▁▁▅▅▅▅▁?▁▁▁▁▁▁▁▁   1m      (lit)
+
+ Tests   Asks you
+
+  RAN       npm test export                 12s
+```
+
+- **The score** has one row for each, the lead first, and one time axis for all, with now at the right edge. A cell is a round time (1 s, 2 s,
+  5 s and so on), so bars stand still until a cell has passed.
+- **A bar** is a step in the colour of its kind, as long as it ran and as high as `height_of` makes it. A faint line is a turn that goes on,
+  dots are one that has not begun, pink is waiting for the person, `✕` is where it failed. After its end a row is empty.
+- **Times are those of events.** What nobody knows is not drawn: a step without a result has no length once its turn is over.
+- **The light** is on one of them, whose live work stands under the score. It goes to who asks, then who failed, then who works, stays at
+  least 4 s, and never leaves one the person picked. When it moves, the keys do not.
+- **No boxes and no cards.** One row of space and the ground of the panel keep things apart.
+- Under 120 columns the score stands right above the message line, five rows at most, with what each does now in words.
+- Once all are done it closes after 5 s, unless the person is in it. One row with the results stays.
 
 ## Your agents
 

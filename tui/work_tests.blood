@@ -7,6 +7,9 @@ test "a call shows its real name and what it worked on" {
     let run = work_of("Bash", "{\"description\":\"Runs the tests\",\"command\":\"cd x\\nnpm test\"}", "/p")
     assert run.on == "cd x …" && run.about == "Runs the tests"
     assert work_of("Grep", "{\"pattern\":\"TODO\",\"path\":\"/p/src\"}", "/p").on == "TODO  in src"
+    for all in ["/p", "/p/", ".", "./"] { assert work_of("Grep", "{\"pattern\":\"TODO\",\"path\":\"$all\"}", "/p").on == "TODO" }
+    // Elsewhere the whole path counts, also where nobody knows the project.
+    assert work_of("Grep", "{\"pattern\":\"TODO\",\"path\":\"/pp\"}", "/p").on == "TODO  in /pp" && work_of("Grep", "{\"pattern\":\"TODO\",\"path\":\"/\"}", "").on == "TODO  in /"
     assert work_of("mcp__vitals__start_helper", "{\"task\":\"Fix it\"}", "/").name == "start_helper"
     assert work_of("mcp__docs__find", "", "/").name == "docs find"
 }

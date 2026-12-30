@@ -73,17 +73,17 @@ priv fn part_of(l: Line, from: u64, to: u64) -> str {
     "${std.text.repeat(" ", l.own)}${if text.starts_with("• ") && l.pieces[0].text == "• " { "- ${text["• ".len()..]}" } else { text }}"
 }
 
-/// The lines of item `i` as they are on the screen.
+/// The lines of item `i` as they are on the screen, in `width` cells of text.
 fn App.lines_in(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     let item = r.story.items[i]
-    if item.kind is .Pulse { return a.pulse_lines(r, i, width - a.before() - a.margin()) }
-    lines_of(item, if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width - a.before() - a.margin())
+    if item.kind is .Pulse { return a.pulse_lines(r, i, width) }
+    lines_of(item, if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width)
 }
 
 /// Row `n` of item `i` in the timeline in focus.
 fn App.row_in(a: App, i: u64, n: u64) -> Option<Line> {
     if a.reader.kept_for(i, n, n + 1) is .Some(k) { return a.reader.kept[k].lines.get_cloned(n - a.reader.kept[k].from) }
-    a.lines_in(a.reader, i, a.story_width()).get_cloned(n)
+    a.lines_in(a.reader, i, a.room_in(a.focus)).get_cloned(n)
 }
 
 priv fn App.first_seq(a: App) -> u64 { if a.reader.story.items.is_empty() { 0 } else { a.reader.story.items[0].seq } }
@@ -101,7 +101,7 @@ fn App.selected_text(a: App) -> str {
     let out = ""
     let any = false
     for i in from.item..to.item + 1 {
-        let lines = a.lines_in(a.reader, i, s.width)
+        let lines = a.lines_in(a.reader, i, a.room_in(a.focus))
         for n in 0..lines.len() {
             if lines[n].mute || !any && lines[n].pieces.is_empty() { continue }
             let (x, y) = s.cells(i, n) ?? continue
@@ -117,8 +117,9 @@ fn App.selected_text(a: App) -> str {
 
 // The mouse
 
-/// Where the timeline in focus starts on the screen.
-priv fn App.talk_top(a: App) -> u64 { a.body_top() + a.head_rows() }
+/// Where the timeline in focus starts on the screen, and its rows.
+priv fn App.talk_top(a: App) -> u64 { if a.is_lit() && a.team.beside { a.view_top() } else { a.body_top() + a.head_rows() } }
+priv fn App.talk_page(a: App) -> u64 { a.page_in(a.focus) }
 
 /// Whether nothing lies over the conversation.
 fn App.is_bare(a: App) -> bool { a.picker is .None && a.form is .None && a.confirm is .None && a.typing is .None && a.accounts is .None && !a.has_layer() && a.offered().is_empty() && a.reader.is_open() && (a.pane is .Story || a.has_both()) }
@@ -129,7 +130,7 @@ fn App.spot_at(a: App, col: u64, row: u64) -> Option<Spot> {
     if r.story.items.is_empty() { return .None }
     let range = r.heights.visible_range(r.page, 0)
     let y = range.offset_y + std.num.min<i64>(std.u64.saturating_sub(row, a.talk_top()).to_i64(), r.page - 1)
-    let col = std.u64.saturating_sub(col, a.story_left() + a.before())
+    let col = std.u64.saturating_sub(col, a.story_left() + a.before_in(a.focus))
     let last: Option<Spot> = .None
     for i in range.first..range.end {
         let (top, tall) = (r.heights.top(i), r.heights.height(i))
@@ -146,7 +147,8 @@ fn App.mouse_down(mut a: App, col: u64, row: u64) -> bool {
     a.selected = .None
     let was = a.press.clone()
     a.press = .None
-    if !a.is_bare() || row < a.talk_top() || row >= a.talk_top() + a.talk_rows() || col < a.body_left() { return had }
+    if a.is_bare() && !a.mouse_in_team(col, row) { return had }
+    if !a.is_bare() || row < a.talk_top() || row >= a.talk_top() + a.talk_page() || col < a.body_left() { return had }
     if a.is_split() {
         let i = std.num.min<u64>((col - a.body_left()) / (a.column_width(0) + BETWEEN), a.columns.len() - 1)
         if i != a.focus { a.go(a.id_in(i)) }
@@ -156,7 +158,7 @@ fn App.mouse_down(mut a: App, col: u64, row: u64) -> bool {
     let count: u64 = if was is .Some(p) && p.col == col && p.row == row && since(p.at, a.now) <= TWICE_MS { p.count % 3 + 1 } else { 1 }
     a.press = .Some(Press { col, row, at: a.now, spot, count })
     if count == 1 { return true }
-    let lines = a.lines_in(a.reader, spot.item, a.story_width())
+    let lines = a.lines_in(a.reader, spot.item, a.room_in(a.focus))
     if spot.line >= lines.len() { return true }
     let (from, to) = if count == 2 {
         let l = lines[spot.line]
@@ -195,7 +197,7 @@ fn App.mouse_drag(mut a: App, col: u64, row: u64) -> bool {
     let p = (a.press ?? return false).clone()
     if !p.held { return false }
     if a.selected is .None && col == p.col && row == p.row { return false }
-    let (top, end) = (a.talk_top(), a.talk_top() + a.talk_rows())
+    let (top, end) = (a.talk_top(), a.talk_top() + a.talk_page())
     a.pull = if row < top { -(top - row).to_i64() } else if row >= end { (row - end + 1).to_i64() } else { 0 }
     a.drag_col = col
     a.drag_row = row
@@ -240,7 +242,7 @@ fn App.mouse_up(mut a: App) -> bool {
         a.to_message(k)
         return true
     }
-    if a.over is .Some((item, block)) && item == at && p.spot.col + COPY.len() >= a.text_width() && a.is_copy_row(p.spot, block) {
+    if a.over is .Some((item, block)) && item == at && p.spot.col + COPY.len() >= a.room_in(a.focus) && a.is_copy_row(p.spot, block) {
         if code_in(a.reader.story.items[at].text).get_cloned(block - 1) is .Some(text) { a.to_clipboard(text) }
         return true
     }
@@ -256,7 +258,7 @@ fn App.mouse_up(mut a: App) -> bool {
 /// The code block under the mouse, by its item and its place in it. Returns whether that is another one than before.
 fn App.over_code(mut a: App, col: u64, row: u64) -> bool {
     let next: Option<(u64, u64)> = .None
-    let inside = row >= a.talk_top() && row < a.talk_top() + a.talk_rows() && col >= a.story_left() && col < a.story_left() + a.story_width()
+    let inside = row >= a.talk_top() && row < a.talk_top() + a.talk_page() && col >= a.story_left() && col < a.story_left() + a.story_width()
     if inside && a.is_bare() && a.spot_at(col, row) is .Some(s) && a.reader.story.items[s.item].text.contains("```") {
         if a.row_in(s.item, s.line) is .Some(l) && l.block > 0 { next = .Some((s.item, l.block)) }
     }

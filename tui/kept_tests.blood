@@ -21,9 +21,12 @@ fn is_right(mut app: App, width: u64, height: u64) -> bool {
     let (kept, anew) = (tui.TestApp.new<Msg>(width.to_u16(), height.to_u16()), tui.TestApp.new<Msg>(width.to_u16(), height.to_u16()))
     kept.draw { mut v => app.draw(mut v) }
     let rows = app.reader.kept.clone()
+    let others = [c.kept.clone() for c in app.columns]
     app.reader.kept.clear()
+    for c in mut app.columns { c.kept.clear() }
     anew.draw { mut v => app.draw(mut v) }
     app.reader.kept = rows
+    for i in 0..others.len() { app.columns[i].kept = others[i].clone() }
     kept.ansi_str() == anew.ansi_str()
 }
 
@@ -92,4 +95,29 @@ test "a long answer grows on the screen while it is being written" {
     }
     assert app.reader.story.take(ev(2, "say", std.text.repeat("Another text, all of it.\n", 600))) is .Added
     assert is_right(mut app, 90, 30) && picture_of(mut app, 90, 30).contains("Another text, all of it.")
+}
+
+test "side by side every column keeps the rows of its own width" {
+    let app = side_by_side(120)
+    app.look = drawing()
+    let calls = app.calls.clone()
+    app.calls.clear()
+    for c in calls {
+        if !(c is .Load { .. }) { continue }
+        let id = if c is .Load { id, .. } { id.clone() } else { "" }
+        let long = std.text.join(["Point $k of $id is **here**, in a sentence that is too long for one row of a column.\n\n| a | b |\n|---|---|\n| $k | two |" for k in 0..400], "\n\n")
+        let _ = app.on_msg(.Answer { call: c.clone(), text: "[${said_by(id, 1, long)}]" })
+    }
+    assert is_right(mut app, 120, 24) && app.reader.kept.len() == 1 && app.columns[1].kept.len() == 1
+    for width in [121u64, 180, 131, 120] {
+        assert is_right(mut app, width, 24)
+        app.reader.scroll(-700)
+        assert is_right(mut app, width, 24)
+        // The other column gets the keys, and its rows go with it.
+        let _ = app.on_key(terminal.KEY_RIGHT, 0)
+        assert is_right(mut app, width, 24)
+        app.reader.scroll(-1500)
+        assert is_right(mut app, width, 24)
+    }
+    assert app.columns.any({ c => !c.kept.is_empty() })
 }

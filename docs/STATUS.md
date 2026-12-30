@@ -23,6 +23,8 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Installer, `vitals update` and `vitals restart` | work with a made-up release. There is no real release yet | `tests/install_test.py`, `tests/daemon_test.py` |
 | Linux, on ARM and on Intel or AMD | the daemon, accounts, tools and installer pass the same tests as on a Mac. Nobody has used it by hand. It needs a system with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12. Nothing keeps the computer awake there, and battery and heat stay unknown. Notifications go through `notify-send` and were never seen on a real desktop | GitHub, for every change |
 | Agents starting other agents | works | `tests/real_claude.py team`: a real lead, two helpers, one report |
+| Helpers inside the chat of their lead | works with the test engine, on a Mac and on Linux. Not yet tried with a real lead | `tui/team_tests.blood`, `tests/tui_test.py` |
+| Helpers in panes of the terminal | tried in Rex with a real lead and two helpers. tmux has only had its commands tried, WezTerm, Kitty and Zellij nothing yet | `panes/panes_tests.blood`, `tests/tui_test.py` with a pretend `rex` and `tmux` |
 | Helpers that wait for other helpers | works with the test engine. Not yet tried with a real lead | `core/hub_tests.blood`, `tests/daemon_test.py` |
 | Automations and reminders | work with the test engine, only while Vitals is running. Not yet seen over a real night with a sleeping Mac | `automations/*_tests.blood` with a set clock, `tests/daemon_test.py` |
 | Skills run by name with `/name` | works | `skills/skill_tests.blood`, `tests/daemon_test.py` |
@@ -43,7 +45,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
    provider, a night of automations.
 4. **Memory and processor use** while agents work, with 0, 12 and 50 agents, on a quiet computer.
 5. **A last independent attack** on the merged version, then the whole product by hand.
-6. **A licence, then the first release.** `release.yml` builds and tests the downloads and only drafts it.
+6. **The first release.** `release.yml` builds and tests the downloads and only drafts it.
 
 `main` takes only pull requests whose tests passed on a Mac and on both kinds of Linux.
 

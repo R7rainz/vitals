@@ -1,0 +1,66 @@
+namespace vitals.tui
+
+/// Events with these `(second, kind, tool or text)`, read into the timeline of agent `x`.
+fn timeline_of(events: Vec<(u64, str, str)>) -> Story {
+    let s = Story.new("x", 0)
+    let list: Vec<vitals.core.Event> = []
+    for i in 0..events.len() {
+        let (at, kind, what) = events[i].clone()
+        let is_step = kind is "tool" | "result"
+        list.push(vitals.core.Event { seq: i + 1, ts: at * 1000, agent: "x", kind: kind.clone(), text: if is_step { "" } else { what.clone() }, tool: if is_step { what.clone() } else { "" }, ok: kind != "result" || what != "Grep", why: if kind == "user" { "you" } else { "" } })
+    }
+    let _ = s.fill(list)
+    s
+}
+
+fn bars_text(p: Vec<Piece>) -> str { join_text(p) }
+
+fn one_each(text: str) -> Vec<str> { [std.text.from_scalar(c) for c in text.chars()] }
+
+fn how_many(text: str, what: str) -> u64 { std.text.split(text, what).len() - 1 }
+
+test "a step stands where it happened, as long as it ran, and a line shows that its turn goes on" {
+    // Asked at 100, starts at 102, reads for a second, then runs a command from 105 to 109. Now it is 110.
+    let s = timeline_of([(100, "user", "go"), (102, "status", "starts"), (103, "tool", "Read"), (104, "result", "Read"), (105, "tool", "Bash"), (109, "result", "Bash")])
+    let x = vitals.core.Agent { turn_started: 100_000, ..some_agent("x", "working") }
+    let row = score_of(s, x, Axis { cells: 12, each: 1000, now: 110_000 })
+    let cells = one_each(bars_text(row))
+    assert cells.len() == 12
+    // 99 is before it all, 100 and 101 it waits.
+    assert cells[0] == " " && cells[1] == "·" && cells[2] == "·"
+    let run = cells[6].clone()
+    // It ends where its result came, and there the line of the turn goes on.
+    assert run != BARS[0] && cells[7] == run && cells[9] == run && cells[10] == BARS[0] && cells[11] == BARS[0]
+    assert row.any({ p => p.ink is .Run }) && row.any({ p => p.ink is .Read }) && row[row.len() - 1].ink is .Live
+    // A minute later the same second is still in the same cell, as many cells further left.
+    let later = one_each(bars_text(score_of(s, x, Axis { cells: 72, each: 1000, now: 170_000 })))
+    assert later[6] == run && later[1] == "·" && later[71] == BARS[0]
+}
+
+test "a step without a result grows until now, and a failed one is red over everything beside it" {
+    let s = timeline_of([(10, "user", "go"), (10, "status", ""), (12, "tool", "Bash")])
+    let x = vitals.core.Agent { turn_started: 10_000, ..some_agent("x", "working") }
+    let (early, late) = (bars_text(score_of(s, x, Axis { cells: 60, each: 1000, now: 13_000 })), bars_text(score_of(s, x, Axis { cells: 60, each: 1000, now: 60_000 })))
+    assert how_many(late, BARS[0]) < 5 && how_many(early, " ") > how_many(late, " ")
+    let failed = score_of(timeline_of([(10, "user", "go"), (11, "tool", "Read"), (12, "result", "Read"), (12, "tool", "Grep"), (13, "result", "Grep"), (13, "done", "Finished")]), some_agent("x", "idle"), Axis { cells: 4, each: 5000, now: 20_000 })
+    assert failed.any({ p => p.ink is .Bad }) && !failed.any({ p => p.ink is .Read | .Live })
+}
+
+test "waiting for the person is pink from the question until the answer, or until now" {
+    let events = [(10u64, "user", "go"), (11, "tool", "Read"), (12, "result", "Read"), (15, "need", "Which one?")].to_vec()
+    let asks = score_of(timeline_of(events), some_agent("x", "needs_you"), Axis { cells: 21, each: 1000, now: 30_000 })
+    assert bars_text(asks).contains("?") && asks[asks.len() - 1].ink is .Ask && asks[asks.len() - 1].text.ends_with(std.text.repeat(BARS[0], 10))
+    events.push((20, "user", "The first"))
+    events.push((21, "done", "Finished"))
+    let answered = score_of(timeline_of(events), some_agent("x", "idle"), Axis { cells: 21, each: 1000, now: 30_000 })
+    // After its end nothing is drawn.
+    assert answered.any({ p => p.ink is .Ask }) && bars_text(answered).ends_with(std.text.repeat(" ", 9))
+}
+
+test "one cell is a round time that reaches back to the first helper" {
+    assert axis_from(100_000, 110_000, 30).each == 1000 && axis_from(100_000, 160_000, 30).each == 5000 && axis_from(1, 7_200_000, 30).each == 300_000
+    let long = axis_from(1, 90 * 86_400_000, 30)
+    assert 1 / long.each + 30 >= long.now / long.each + 1
+    // Neither no room nor a clock that went back is a problem.
+    assert score_of(timeline_of([(10, "user", "go")]), some_agent("x", "working"), axis_from(20_000, 10_000, 0)).is_empty()
+}
