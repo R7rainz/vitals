@@ -176,6 +176,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
 
+- **A test looked for "No agents yet" in a list that never opened.** The header behind it says the same. Check first that the thing is on
+  the screen, or let the test fail once on purpose.
+- **What an agent is told to look up in a file it may not be able to read.** Outside of its folder `ask` wants a yes for every look, and our own
+  engine reads nothing there. Give it a tool of ours, which every mode and engine lets through, such as `look_back`.
+
 ## A new computer does not have `~/.local/bin` in its PATH
 
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look

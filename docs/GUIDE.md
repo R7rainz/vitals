@@ -407,7 +407,25 @@ vitals resume
 ```
 
 The first goes on with the newest chat of this folder, also with work that was cut off. The second opens the chat with that name, or part of
-it. The third shows all of them.
+it. The third shows all of them, and so does `/resume` in the app.
+
+The list has this folder first, then the other folders, then what you closed. It says where each chat comes from, its Git branch when that is
+known, how many messages it has, how large it is and when it was used last. Under the one you are on you read what you wrote last and the last
+answer. Type to search in names, folders, branches and models.
+
+### Go on with a chat from jcode
+
+Do you have chats in [jcode](https://github.com/1jehuang/jcode)? They stand in the same list, with `jcode` behind their name. Press Enter on
+one: Vitals makes a copy with all of its history and opens it, and you write the next message. The chat then says "This chat goes on here. The
+original in jcode stays as it is", and how much the agent knows.
+
+- A long chat does not fit into a model. The agent gets the newest part word for word, the summary that jcode wrote about the older part when
+  there is one, and a tool to search the rest. You see all of it.
+- Vitals only reads the files of jcode: to show this list, to find a chat you ask for, and on the first screen, to offer you one. It never
+  changes them. What you do in one of the two from then on does not come to the other.
+- The list leaves out helpers of jcode, runs that a program started, and empty ones. A chat you took over is there once, as the one in Vitals.
+- The copy starts with your usual mode and model. Pictures do not come along, and `/undo` does not reach what was done in jcode.
+- jcode keeps its files in `~/.jcode`. For another place start Vitals with `JCODE_HOME` set.
 
 ### Two agents in one folder
 
@@ -655,7 +673,8 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/agents` | All agents on one screen, and what each one does. Ctrl+G too |
 | `/helpers` | The helpers of this chat, and what each one did. Tab too. With a name behind it, that helper |
 | `/pane` | A helper or another chat in a [pane of the terminal](#see-them-work-in-panes-of-the-terminal) |
-| `/chats` | Go to another chat. `/resume` is the same |
+| `/chats` | Go to another chat |
+| `/resume` | Find any chat and go on, [also one from jcode](#go-on-with-a-chat-from-jcode). With a name behind it, that one |
 
 ### By themselves
 
@@ -715,8 +734,8 @@ Skills and commands you already made for Claude Code are in the list too. Vitals
 |---|---|
 | `vitals` | Opens the app where you left it |
 | `vitals "fix the login"` | Opens a new chat that starts with this. One word alone needs `vitals new` |
-| `vitals continue` | Goes on with the newest chat of this folder. Short: `-c` |
-| `vitals resume [name]` | Opens the chat with this name, or lets you pick one. Short: `-r` |
+| `vitals continue` | Goes on with the newest chat of this folder. Without one it takes the newest from jcode. Short: `-c` |
+| `vitals resume [name]` | Opens the chat with this name, or lets you pick one, also from jcode. Yours in Vitals come first. Short: `-r` |
 | `vitals new` | Opens an empty chat |
 
 ### Without the app
@@ -798,7 +817,7 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 
 | Key | What it does | Name |
 |---|---|---|
-| `f` | Find an agent by name, task, folder or state | `find` |
+| `f` | Find a chat by name, folder, branch, model or state | `find` |
 | `tab` | The next agent that asks or failed. While helpers show in the chat, it goes to them | `waiting` |
 | `]` | The next agent | `next` |
 | `[` | The agent before it | `previous` |

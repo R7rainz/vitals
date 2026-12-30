@@ -12,6 +12,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Several Claude Code logins | adding, switching with the whole conversation, waiting until one is free, going on by itself. Not yet seen with two real logins | `accounts/*_tests.blood`, `tests/daemon_test.py` with stand-in logins |
 | Login from inside the app | the link and the code line show in the chat, and waiting work goes on. No real login was made with it yet | unit tests, `tests/daemon_test.py` |
 | Usage page and numbers at the top | limits, tokens, money and the computer, `/usage`, `vitals usage`, `/widgets`. API keys show tokens without a price | unit tests, `tests/daemon_test.py` |
+| Going on with a chat from jcode | works: a real Haiku went on in a made-up long chat, knew the last answer and found what was said long before. Copies of real chats, the largest with 117 MB, came over whole, with the originals unchanged. Chats of Claude Code do not show yet | `elsewhere/*_tests.blood`, `tui/chats_tests.blood`, `tests/daemon_test.py` |
 | Commands without the app | `continue`, `resume`, `run`, `list`, `stop`, `usage`, `update`, `restart` | unit tests, `tests/daemon_test.py`, tried by hand |
 | All agents on one screen | works | `tui/agents_tests.blood`, `tests/tui_test.py` |
 | Lean start | an agent's first request is 8,831 tokens on Opus 5.6, tools included. A plain Claude Code with many connectors: 42,472 on Haiku 5.5 | measured by hand, one run each, 2026-12-30 |

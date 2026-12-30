@@ -4,7 +4,9 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-Nothing yet.
+### New
+
+- Go on with a chat from jcode. `vitals resume` and `/resume` show those chats beside your own, with branch, messages and size. Enter brings a copy here, with all of its history, and the original stays as it is.
 
 ## 0.1.0 (2026-12-30)
 

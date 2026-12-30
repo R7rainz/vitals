@@ -40,7 +40,7 @@ class Daemon(unittest.TestCase):
         self.proc.wait()
 
     def start(self, umask=-1):
-        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}
+        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home), "JCODE_HOME": f"{self.home}/jcode"}  # never the real chats of whoever runs this
         with open(f"{self.home}/log", "a") as log:
             self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
         for _ in range(600):
@@ -1428,6 +1428,38 @@ out(type="result", is_error=False, result="Done")
         ids = [self.new("slow step") for _ in range(20)]
         for id in ids:
             self.wait(id, "idle")
+
+    def test_a_chat_of_another_program_goes_on_here(self):
+        os.makedirs(f"{self.home}/jcode/sessions"), os.makedirs(f"{self.home}/shop")
+        text = lambda role, words: {"role": role, "content": [{"type": "text", "text": words}], "timestamp": "2026-12-01T10:00:00Z"}
+        for id, dir in (("s1", f"{self.home}/shop"), ("s2", f"{self.home}/gone")):
+            with open(f"{self.home}/jcode/sessions/{id}.json", "w") as f:
+                json.dump({"id": id, "title": f"The till {id}", "messages": [text("user", "Fix the till"), text("assistant", "It is fixed.")], "working_dir": dir}, f)
+        with open(f"{self.home}/jcode/sessions/broken.json", "w") as f:
+            f.write('{"id":"broken","messages":[{"role":"us')
+        read = lambda: {name: (os.stat(f"{self.home}/jcode/sessions/{name}").st_mtime_ns, open(f"{self.home}/jcode/sessions/{name}").read()) for name in sorted(os.listdir(f"{self.home}/jcode/sessions"))}
+        before = read()
+        status, page = self.call("GET", "/api/elsewhere")
+        self.assertEqual((status, page["next"], sorted(c["title"] for c in page["chats"])), (200, 0, ["The till s1", "The till s2"]))
+        self.until(lambda: [f["messages"] for f in self.call("GET", "/api/facts?of=jcode:s1,jcode:s2")[1]] == [2, 2])
+        here = lambda id: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"jcode:{id}"), None)
+        for id in ("s1", "s2"):
+            self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "jcode", "id": id})[0], 202)
+            self.until(lambda: here(id))
+        self.assertEqual(self.call("GET", "/api/elsewhere")[1]["chats"], [])
+        a = here("s1")
+        self.assertEqual((a["name"], a["state"], a["turns"]), ("The till s1", "idle", 1))
+        self.assertEqual([e["kind"] for e in self.call("GET", f"/api/agents/{a['id']}/events?after=0")[1]], ["user", "say", "done", "note"])
+        self.assertIn("is gone", self.events(here("s2")["id"], "note")[0]["text"])
+        # Once more opens the one that is here.
+        self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "jcode", "id": "s1"}), (200, {"of": "jcode:s1", "id": a["id"], "problem": ""}))
+        self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "jcode", "id": "../../accounts"})[0], 404)
+        ok, found = self.tool(a["id"], "look_back", {"words": "till"})
+        self.assertEqual((ok, found), (True, "1. The person: Fix the till"))
+        self.proc.kill(), self.proc.wait(), self.start()
+        self.call("POST", f"/api/agents/{a['id']}/prompt", {"text": "step"})
+        self.until(lambda: here("s1")["turns"] == 2 and here("s1")["state"] == "idle")
+        self.assertEqual(read(), before)
 
     def test_a_restart_keeps_history_and_marks_cut_off_turns(self):
         done, cut = self.new("step"), self.new("slow slow slow slow slow slow")

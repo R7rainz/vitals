@@ -89,6 +89,7 @@ turn had already run tools, the next account is told what was done, so work is n
 | `insight/` | statistics, prompt check, habit suggestions |
 | `tui/` | the terminal app, the main interface |
 | `panes/` | which terminal the app runs in, and the words that open a pane there. Draws nothing |
+| `elsewhere/` | reads the chats of other programs, one file per program, and makes a chat of ours out of one. Never writes to theirs |
 | `skills/` | instructions an agent loads when a task needs them |
 | `cli/` | command line entry points |
 | `config/` | reads `vitals.lua` |
