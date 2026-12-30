@@ -13,6 +13,7 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             .Delete { id } => "Delete ${a.name_of(id)} and its history?"
             .DeleteAccount { id } => "Remove the account $id?"
             .DeleteAutomation { name, .. } => "Delete \"$name\"?"
+            .Tmux { install } => if install.is_empty() { "Go on in tmux?" } else { "Run ${std.text.join(install, " ")}?" }
             .Review { id } => "Start a second agent that reviews the changes of ${a.name_of(id)}?"
             .Check { command, project, .. } => if command.is_empty() { "Work in $project is no longer checked. Save that?" } else { "Save this command?" }
             .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
@@ -171,6 +172,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
             if !reading { out.push(hint("Enter", terminal.KEY_ENTER, "open")) } else if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) }
             if a.agents[i].cut_off { out.push(letter(k.go_on, "go on")) }
             out.push(letter(k.write, "write"))
+            if a.overview && a.beside.place.has_panes() && a.beside.mark.is_empty() { out.push(letter(k.pane, "pane")) }
             if a.can_stop(a.cursor) { out.push(letter(k.stop, "stop")) } else if reading && a.reader.change() is .Some(_) { out.push(letter(k.undo, "undo")) }
         }
         if !reading || a.cursor.is_empty() { out.push(letter(k.new, "new agent")) }
