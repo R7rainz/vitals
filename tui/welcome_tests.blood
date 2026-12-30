@@ -23,6 +23,7 @@ test "the first start says what is missing and lets the person fix it there" {
     assert app.calls == [Call.ClaudeState { dir: "/logins/one" }]
     let _ = app.on_msg(.Answer { call: .ClaudeState { dir: "/logins/one" }, text: "login" })
     let shown = picture(mut app, 100, false)
+    assert shown.contains("⠉⠉⠉") && !shown.contains("⠋")
     assert shown.contains("You are not logged in") && shown.contains("Use an API key") && !shown.contains("Explain this project")
     app.calls.clear()
     press_key(mut app, terminal.KEY_ENTER)
@@ -31,7 +32,8 @@ test "the first start says what is missing and lets the person fix it there" {
     app.login = .None
     accounts_say(mut app, "claude")
     let _ = app.on_msg(.Answer { call: .ClaudeState { dir: "/logins/one" }, text: "ready" })
-    assert picture(mut app, 100, false).contains("Explain this project")
+    let ready = picture(mut app, 100, false)
+    assert ready.contains("Explain this project") && ready.contains("⠙⠋")
 
     let bare = first_time("/Users/me/work")
     let _ = bare.on_msg(.Answer { call: .ClaudeState { dir: "" }, text: "missing" })
