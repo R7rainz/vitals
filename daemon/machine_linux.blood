@@ -1,0 +1,64 @@
+/// The look at the computer on Linux, from the files in /proc. Battery and heat stay unknown there.
+namespace vitals.daemon
+
+/// Everything twice, a second apart: /proc only counts up, and `ps` there knows no more than the average since the start.
+const LINUX_LOOK: str = "getconf PAGESIZE; cat /proc/meminfo; for n in 1 2; do [ $$n = 1 ] || sleep 1; echo; cat /proc/stat /proc/[0-9]*/stat 2>/dev/null; done; true"
+
+/// What the processors did since the start, in ticks, and every process with its own ticks as `cpu` and its pages as `memory`.
+priv struct Count { all: u64, idle: u64, cores: u64, tasks: Vec<Task> }
+
+/// `text` is what `LINUX_LOOK` prints, `me` the daemon.
+fn linux_machine(text: str, me: u64, at: u64) -> Machine {
+    let parts = text.split("\n\n")
+    if parts.len() != 3 { return Machine { at } }
+    let (total, free) = (kilobytes(parts[0], "MemTotal:"), kilobytes(parts[0], "MemAvailable:"))
+    let page = std.num.parse_u64(parts[0].split("\n").get_cloned(0) ?? "") ?? 0
+    let (old, new) = (count_of(parts[1]), count_of(parts[2]))
+    if page == 0 || total == 0 || free > total || new.cores == 0 || new.all <= old.all || new.idle < old.idle { return Machine { at } }
+    let ticks = (new.all - old.all).to_f64()
+    let before: Map<u64, f64> = Map.new()
+    for t in old.tasks { let _ = before.insert(t.row.pid, t.cpu) }
+    let now = [{
+        // One that is new started within this second. A number that went down belongs to another process now.
+        let used = t.cpu - (before.get_cloned(t.row.pid) ?? 0.0)
+        Task { cpu: if used > 0.0 { used / ticks * new.cores.to_f64() * 100.0 } else { 0.0 }, memory: t.memory * page, ..t.clone() }
+    } for t in new.tasks]
+    let loads = loads_of(now, me, new.cores)
+    Machine {
+        at, cores: .Some(new.cores), cpu: .Some(1.0 - std.num.min((new.idle - old.idle).to_f64() / ticks, 1.0)),
+        memory_total: .Some(total * 1024), memory: .Some(1.0 - free.to_f64() / total.to_f64()),
+        vitals: if loads is .Some(l) { .Some(l.0) } else { .None }, agents: if loads is .Some(l) { .Some(l.1) } else { .None },
+    }
+}
+
+priv fn kilobytes(text: str, name: str) -> u64 {
+    for l in text.lines() { if l.starts_with(name) { return std.num.parse_u64(std.text.split_whitespace(l).get_cloned(1) ?? "") ?? 0 } }
+    0
+}
+
+priv fn count_of(text: str) -> Count {
+    let out = Count { all: 0, idle: 0, cores: 0, tasks: [] }
+    for l in text.lines() {
+        if l.starts_with("cpu ") {
+            // user nice system idle iowait irq softirq steal. What follows is in `user` already.
+            let n = [std.num.parse_u64(w) ?? 0 for w in std.text.split_whitespace(l)]
+            if n.len() < 9 { continue }
+            for i in 1..9 { out.all += n[i] }
+            out.idle = n[4] + n[5]
+        } else if l.starts_with("cpu") {
+            out.cores += 1
+        } else if proc_task(l) is .Some(t) { out.tasks.push(t.clone()) }
+    }
+    out
+}
+
+/// `pid (name) state parent group ...`. The name may hold blanks and brackets, so the last bracket ends it.
+priv fn proc_task(line: str) -> Option<Task> {
+    let (open, end) = (std.text.find(line, " (") ?? return .None, std.text.rfind(line, ") ") ?? return .None)
+    if end < open + 2 { return .None }
+    let w = std.text.split_whitespace(line[end + 1..line.len()].clone())
+    if w.len() < 22 { return .None }
+    let n = [std.num.parse_u64(x) ?? 0 for x in w]
+    let pid = std.num.parse_u64(line[0..open].clone()) ?? return .None
+    .Some(Task { row: vitals.core.Row { pid, parent: n[1], group: n[2], start: "" }, cpu: (n[11] + n[12]).to_f64(), memory: n[21], program: line[open + 2..end].clone() })
+}

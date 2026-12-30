@@ -1,4 +1,4 @@
-/// Mac notifications: which events deserve one, and showing it. Agent text is untrusted, so it only ever travels as
+/// Notifications: which events deserve one, and showing it. Agent text is untrusted, so it only ever travels as
 /// an argument and never becomes part of a script.
 namespace vitals.insight
 
@@ -34,10 +34,12 @@ pub fn notice_for(e: vitals.core.Event, agent: vitals.core.Agent, lead: Option<v
     .Some(Notice { title: "${agent.name} $what", text: e.text.clone(), agent: agent.id.clone() })
 }
 
-/// Shows a notification. Answers `false` when the Mac would not take it, which is never worth an error. `port` is where
+/// Shows a notification. Answers `false` when the system would not take it, which is never worth an error. `port` is where
 /// the Vitals with the data in `home` listens, for the click.
 pub fn notify(home: str, port: u64, n: Notice) -> bool needs { std.sys.Process, std.sys.Fs } {
-    let program = std.sys.Process.self_path() ?? ""
+    // Most Linux desktops bring this program. Without it there is no banner, and a click on one does nothing.
+    if std.os.linux() { return runs(["notify-send", "--app-name=Vitals", "--", plain(n.title, MAX_TITLE), plain(n.text, MAX_TEXT)]) }
+    let program = vitals.core.own_program() ?? ""
     if notify_app(home) is .Some(app) && !program.is_empty() {
         // The space keeps a name such as `-NSOpen` from being read as an option of the app.
         let line: Vec<str> = ["/usr/bin/open", "-n", "-g", app.clone(), "--args", " ${plain(n.title, MAX_TITLE)}", " ${plain(n.text, MAX_TEXT)}"]
