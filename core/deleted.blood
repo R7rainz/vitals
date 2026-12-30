@@ -1,0 +1,84 @@
+/// The chats a person deleted: `deleted/<when>-<id>` in the Vitals home, each the folder it had among the chats. They stay until
+/// the person deletes them for good, and nothing but `/deleted` ever reads them, so they cost only their room on the disk.
+/// Moving one is a single rename: a crash leaves it whole, here or there, and a full disk does not stop it.
+namespace vitals.core
+
+/// `when` it was deleted, in Unix milliseconds. `bytes` is what it takes on the disk. One that cannot be read has no `name`.
+@derive(std.Json)
+pub struct DeletedChat { pub id: str, pub name: str = "", pub dir: str = "", pub when: u64 = 0, pub bytes: u64 = 0 }
+
+/// Made at every start, because on a full disk there would be no room for it, and then nothing could be deleted.
+pub fn deleted_dir(home: str) -> str { "$home/deleted" }
+
+fn put_aside_chat(home: str, id: str, now: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Somebody removed it by hand. Then it only has to leave the list.
+    if !std.sys.Fs.exists(agent_dir(home, id))? { return }
+    std.sys.Fs.make_dir_all(deleted_dir(home))?
+    std.sys.Fs.rename(agent_dir(home, id), "${deleted_dir(home)}/$now-$id")?
+}
+
+/// Moves it back among the chats and returns its record. `.None` when it is not here, cannot be read, or is there already.
+fn take_back_chat(home: str, id: str) -> Option<Agent> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = folder_of(home, id)? ?? return .None
+    let kept = record_in(folder, id) ?? return .None
+    if std.sys.Fs.exists(agent_dir(home, id))? { return .None }
+    std.sys.Fs.rename(folder, agent_dir(home, id))?
+    let a = caught_up(home, kept) catch {
+        err => {
+            std.sys.Fs.rename(agent_dir(home, id), folder) ?? ()
+            fail err
+        }
+    }
+    .Some(a)
+}
+
+/// Newest first. One that cannot be read is listed too, so that it can be deleted for good.
+pub fn deleted_chats(home: str) -> Vec<DeletedChat> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<DeletedChat> = []
+    if !std.sys.Fs.exists(deleted_dir(home))? { return out }
+    for entry in std.sys.Fs.list(deleted_dir(home))? {
+        let (when, id) = when_and_id(entry.name) ?? continue
+        let folder = "${deleted_dir(home)}/${entry.name}"
+        let bytes: u64 = 0
+        // With its save points, which lie deeper and take the most.
+        for file in std.fs_ops.walk_dir(folder) ?? [] { if !file.is_dir && (try std.sys.Fs.lstat(file.path)) is .Ok(info) { bytes += info.len } }
+        let a = record_in(folder, id) ?? Agent { id: id.clone(), name: "", dir: "" }
+        out.push(DeletedChat { id, name: a.name.clone(), dir: a.dir.clone(), when, bytes })
+    }
+    out.sort_by({ (x: DeletedChat, y: DeletedChat) -> std.Ordering => y.when.cmp(x.when) })
+    out
+}
+
+/// The record of a deleted chat, when it can be read.
+pub fn deleted_chat(home: str, id: str) -> Option<Agent> needs { std.sys.Fs } { record_in((folder_of(home, id) ?? .None) ?? return .None, id) }
+
+/// Deletes it for good. Only for what the person asked for.
+pub fn erase_chat(home: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if folder_of(home, id)? is .Some(folder) { std.sys.Fs.remove_tree(folder)? }
+}
+
+priv fn folder_of(home: str, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(deleted_dir(home))? { return .None }
+    let newest: u64 = 0
+    let found: Option<str> = .None
+    for entry in std.sys.Fs.list(deleted_dir(home))? {
+        let (when, whose) = when_and_id(entry.name) ?? continue
+        if whose != id || (found is .Some(_) && when <= newest) { continue }
+        newest = when
+        found = .Some("${deleted_dir(home)}/${entry.name}")
+    }
+    found
+}
+
+priv fn record_in(folder: str, id: str) -> Option<Agent> needs { std.sys.Fs } {
+    let a = read_agent("$folder/agent.json") ?? return .None
+    if a.id == id { .Some(a) } else { .None }
+}
+
+/// Of a folder's name. Anything else in there is not ours.
+fn when_and_id(name: str) -> Option<(u64, str)> {
+    let cut = name.find_from("-", 0) ?? return .None
+    let when = std.num.parse_u64(name[0..cut].clone()) ?? return .None
+    let id = name[cut + 1..].clone()
+    if is_safe_id(id) { .Some((when, id)) } else { .None }
+}

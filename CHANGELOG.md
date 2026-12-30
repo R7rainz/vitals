@@ -6,6 +6,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### New
 
+- `/deleted` brings back a chat you deleted, with all of its history. Deleted chats stay on your disk until you delete them for good there.
 - `plan`: a chat that reads and searches, changes nothing and shows you a plan. Say yes and it carries the plan out. Shift+Tab changes between `auto` and `plan`, and `/mode` does too.
 
 ### Changed

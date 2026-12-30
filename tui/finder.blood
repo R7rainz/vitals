@@ -11,6 +11,7 @@ pub fn App.open_picker(mut a: App, seek: Seek) {
         .Folders => Picker.open(seek, "Pick a folder", a.folder_choices())
         .Histories => Picker.open(seek, "Search every history", [])
         .Messages => Picker.open(seek, "Your messages", a.message_choices())
+        .Deleted => Picker.open(seek, "Deleted chats", [])
     })
 }
 
@@ -46,7 +47,7 @@ fn App.newest_first(a: App) -> Vec<u64> {
 }
 
 pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
-    if p.seek is .Messages && a.message_key(p, code, mods) { return }
+    if p.seek is .Messages && a.message_key(p, code, mods) || p.seek is .Deleted && a.erase_key(p, code, mods) { return }
     let held = p.held()
     let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
     a.picker = .Some(p.clone())
@@ -78,6 +79,7 @@ pub fn App.take_choice(mut a: App, p: Picker) {
         }
         .Histories => a.go_to_hit(c, p.input.text())
         .Messages => if a.message_at(c.seq) is .Some(k) { a.to_message(k) }
+        .Deleted => a.calls.push(.BringBack { id: c.key.clone() })
     }
 }
 

@@ -1,0 +1,89 @@
+namespace vitals.core
+
+test "a deleted chat comes back with its whole history, and goes for good only when asked" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        provide { Hub.Live(home, []) } {
+            Hub.add(Agent { id: "a1", name: "Login page", dir: "/shop" })?
+            for (kind, text) in [("user", "Fix it"), ("say", "It is fixed"), ("done", "Finished")] { let _ = Hub.record(Event { kind: kind.clone(), agent: "a1", text: text.clone() })? }
+            let was = std.sys.Fs.read_text("$home/agents/a1/events.jsonl")?
+            std.sys.Fs.make_dir_all("$home/agents/a1/saves/objects")?
+            std.sys.write_text("$home/agents/a1/saves/objects/one", std.text.repeat("x", 5_000))?
+            Hub.put_aside("a1")?
+            assert Hub.find("a1") is .None && !std.sys.Fs.exists("$home/agents/a1")?
+            assert Hub.record(Event { kind: "say", agent: "a1", text: "late" })? is .None
+            let bad: Vec<str> = []
+            assert load_agents(home, mut bad)?.is_empty() && bad.is_empty()
+            let list = deleted_chats(home)?
+            assert list.len() == 1 && list[0].id == "a1" && list[0].name == "Login page" && list[0].dir == "/shop"
+            assert list[0].when > 0 && list[0].bytes > was.len() + 5_000 && list[0].bytes < was.len() + 7_000
+
+            let back = Hub.take_back("a1")? ?? { assert false; return }
+            assert back.name == "Login page" && back.state == "idle" && back.last_seq == 3
+            assert std.sys.Fs.read_text("$home/agents/a1/events.jsonl")? == was && deleted_chats(home)?.is_empty()
+            // Another window was faster.
+            assert Hub.take_back("a1")? is .None
+            assert (Hub.record(Event { kind: "user", agent: "a1", text: "More" })? ?? { assert false; return }).seq == 4
+
+            Hub.put_aside("a1")?
+            erase_chat(home, "a1")?
+            assert deleted_chats(home)?.is_empty() && std.sys.Fs.list(deleted_dir(home))?.is_empty()
+            assert Hub.take_back("a1")? is .None
+        }
+    }
+}
+
+test "a broken deleted chat is listed, stays where it is, and can be deleted for good" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        // One without a record, one with the record of another chat, and things that are not ours.
+        for name in ["5-a5", "7-a7", "notes", "x-a1", "9-../../agents"] { std.sys.Fs.make_dir_all("$home/deleted/$name")? }
+        std.sys.write_text("$home/deleted/7-a7/agent.json", std.json.encode(Agent { id: "other", name: "Other", dir: "/" }))?
+        provide { Hub.Live(home, []) } {
+            assert [c.when for c in deleted_chats(home)?] == [7, 5] && deleted_chats(home)?.all({ c => c.name.is_empty() })
+            assert Hub.take_back("a5")? is .None && Hub.take_back("a7")? is .None
+            erase_chat(home, "a5")?
+            assert [c.when for c in deleted_chats(home)?] == [7] && std.sys.Fs.exists("$home/deleted/notes")?
+        }
+    }
+}
+
+test "a chat never comes back over one that is there" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        provide { Hub.Live(home, []) } {
+            Hub.add(Agent { id: "a1", name: "Old", dir: "/" })?
+            Hub.put_aside("a1")?
+            Hub.add(Agent { id: "a1", name: "New", dir: "/" })?
+            assert Hub.take_back("a1")? is .None
+            assert (Hub.find("a1") ?? { assert false; return }).name == "New" && deleted_chats(home)?[0].name == "Old"
+        }
+    }
+}
+
+test "a helper that comes back neither wakes its lead nor holds it up" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { Hub.Live(tmp.path(), []) } {
+            for (id, end) in [("h1", "done"), ("h2", "need"), ("h3", "done")] {
+                Hub.add(Agent { id: id.clone(), name: id.clone(), dir: "/", parent: "lead" })?
+                let _ = Hub.record(Event { kind: "user", agent: id.clone(), why: "lead" })?
+                let _ = Hub.record(Event { kind: end.clone(), agent: id.clone() })?
+            }
+            for id in ["h1", "h2"] {
+                Hub.put_aside(id)?
+                let _ = Hub.take_back(id)?
+            }
+            assert (Hub.find("h2") ?? { assert false; return }).state == "needs_you"
+            let heard = Hub.collect("lead")?
+            assert heard.len() == 1 && heard[0].id == "h3"
+        }
+    }
+}
