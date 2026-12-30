@@ -137,6 +137,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
 
+- **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
+  command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
+
 ## A new computer does not have `~/.local/bin` in its PATH
 
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look
