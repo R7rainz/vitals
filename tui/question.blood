@@ -5,6 +5,42 @@ namespace vitals.tui
 /// What the daemon takes for a yes, see `answered` in `daemon/consent.blood`.
 fn is_yes(text: str) -> bool { std.text.ascii_lower_str(text).trim() is "yes" | "yes." | "y" | "ok" }
 
+/// Which rows of an open question are on the screen, from the first to before the last, and since when.
+pub struct Sight { pub id: str = "", pub seq: u64 = 0, pub first: i64 = 0, pub last: i64 = 0, pub since: u64 = 0 }
+
+/// The question a yes would answer now as far as it is on the screen: its number and those rows. A number of 0 when none is there.
+priv fn App.question_in_sight(a: App) -> (u64, i64, i64) {
+    let none: (u64, i64, i64) = (0, 0, 0)
+    if !a.asks_yes() { return none }
+    let i = a.reader.story.question() ?? return none
+    if i >= a.reader.heights.len() { return none }
+    let above = a.reader.heights.visible_range(a.reader.page, 0).offset_y - a.reader.heights.top(i)
+    let (first, last) = (std.num.max<i64>(above, 0), std.num.min<i64>(above + a.reader.page, a.reader.heights.height(i)))
+    if first < last { (a.reader.story.items[i].seq, first, last) } else { none }
+}
+
+priv fn App.is_in_sight(a: App, seq: u64, first: i64, last: i64) -> bool { a.sight.id == a.cursor && a.sight.seq == seq && a.sight.first == first && a.sight.last == last }
+
+/// Before each drawing: notes since when those rows are there.
+fn App.watch_question(mut a: App) {
+    let (seq, first, last) = a.question_in_sight()
+    if a.is_in_sight(seq, first, last) { return }
+    // Something that lies over it hides it. When that came later, the person has seen the question before.
+    let hidden = a.too_small || a.has_layer() || a.picker is .Some(_) || a.confirm is .Some(_) || a.form is .Some(_)
+    a.sight = Sight { id: a.cursor.clone(), seq: if hidden { 0 } else { seq }, first, last, since: a.now }
+}
+
+/// Whether a yes counts now. Not from a key that is held down, and not for rows that only just came up: that yes was meant for something
+/// else. What is not on the screen comes there first.
+fn App.takes_yes(mut a: App) -> bool {
+    let (seq, first, last) = a.question_in_sight()
+    if a.held || seq != 0 && (!a.is_in_sight(seq, first, last) || since(a.sight.since, a.now) < PAUSE_MS) {
+        a.say("This came up just now. Read it, then say yes again", false)
+        return false
+    }
+    a.has_read_question()
+}
+
 /// The question the person has not answered yet.
 pub fn Story.question(s: Story) -> Option<u64> {
     loop (i: u64 = s.items.len()) {

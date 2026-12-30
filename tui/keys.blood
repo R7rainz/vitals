@@ -1,9 +1,9 @@
 /// What keys, clicks and the wheel do. Pure: it changes the app and leaves the calls it wants made in `calls`.
 namespace vitals.tui
 
-/// A warning that comes up by itself takes no answer before this long without a key: time to see it, and to let go of a
-/// key that answered something else.
-const PAUSE_MS: u64 = 500
+/// What comes up by itself takes no answer before this long: time to see it, and to let go of a key that answered something else. Longer than
+/// a held key usually waits before it repeats, which is up to 660 ms on Linux. Many terminals do not tell a repeated key from a new one.
+const PAUSE_MS: u64 = 700
 
 /// Lines the wheel moves.
 const WHEEL: i64 = 3
@@ -11,11 +11,19 @@ const WHEEL: i64 = 3
 /// One event from the terminal. `raw` holds pasted text.
 pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
     a.by_key = ev is .Key { .. }
+    if ev is .Key { code, kind, .. } && kind != terminal.KEY_RELEASE {
+        a.held = kind == terminal.KEY_REPEAT || code == a.last_key && since(a.typed_at, a.now) < PAUSE_MS
+        a.last_key = code
+    }
     if a.by_key { a.typed_at = a.now }
     if ev is .Key { .. } | .Paste { .. } || ev is .Mouse { kind, .. } && kind != terminal.MOUSE_MOVE { a.beside.touched = true }
     match ev {
         // A key held down is never an answer to a question.
-        .Key { code, mods, kind, .. } => if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { .None } else { a.on_key(code, mods) }
+        .Key { code, mods, kind, .. } => {
+            let act = if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { tui.Action.None } else { a.on_key(code, mods) }
+            a.held = false
+            act
+        }
         .Mouse { kind: terminal.MOUSE_MOVE, col, row, .. } => {
             let card = a.hover(col.to_u64(), row.to_u64())
             if a.over_code(col.to_u64(), row.to_u64()) || card { .Redraw } else { .None }
@@ -72,7 +80,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     a.free_top = false
     if a.confirm is .Some(c) {
         if a.hides_command() && (code == 'y' || code == 'Y') { return .None }
-        if c is .Undo { why, .. } && !why.is_empty() && since(a.quiet_since, a.now) < PAUSE_MS {
+        if a.quiet_since > 0 && since(a.quiet_since, a.now) < PAUSE_MS {
             a.quiet_since = a.now
             return .None
         }
@@ -198,7 +206,9 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.write || c == k.reply => a.write_here()
         c if c == k.stop => a.stop()
         c if c == k.delete => a.delete()
-        c if c == k.close => a.close_chat("")
+        // Held down, these two would go on with whatever comes next.
+        c if c == k.close => if a.held { a.say("Let go of ${key_name(c)} before you close another one", false) } else { a.close_chat("") }
+        c if c == k.copy && a.held => {}
         c if c == k.go_on => a.go_on()
         c if c == k.undo => a.undo()
         c if c == k.review => a.review()

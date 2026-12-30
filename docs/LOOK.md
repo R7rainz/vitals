@@ -54,6 +54,8 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
   neither a yes nor a plain no has a row of its own under that, in bright letters: "Nothing was changed".
 - **Such a question that is longer than the screen** starts at its top. The free row over the box says in pink how much is left and which key
   reads on, and the box says how to answer. A small window says the first of these in the box.
+- **A yes counts only for what was on the screen for `PAUSE_MS`**, and never from a key that is held down (`App.takes_yes`). A key that decides
+  something at once, without a question, looks at `App.held` too.
 - **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
 - **Helpers** stand inside the chat of their lead, as a score. See below.
 

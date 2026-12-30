@@ -199,11 +199,11 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     }
     let _ = app.on_event(.Key { code: 'y', mods: 0, kind: terminal.KEY_REPEAT }, [])
     assert app.calls.len() == 1 && app.confirm is .Some(_)
-    app.now += 500
+    app.now += PAUSE_MS
     press(mut app, "n")
     assert app.calls.len() == 1 && app.confirm is .None
     let _ = app.on_msg(.Unsure { call: first.clone(), why: warning.clone() })
-    app.now += 500
+    app.now += PAUSE_MS
     press(mut app, "y")
     assert app.calls[1] == Call.Undo { id: "a", seq: 2, sure: true }
     press(mut app, "r")
@@ -223,16 +223,19 @@ test "a project is trusted only after the question for it was on the screen" {
     let _ = app.on_msg(.Answer { call: ask.clone(), text: answer.clone() })
     let text = picture(mut app, 80, false)
     assert text.contains("Trust this project?") && text.contains("/work/shop") && text.contains(vitals.core.OWN_SETTINGS)
-    // Any other key is a no, and a window too small to show it all takes no yes.
-    app.now += 500
+    // It comes up by itself, so what was typed meanwhile is no answer. Any other key is a no, and a window too small to show it all takes
+    // no yes.
+    press(mut app, "y")
+    assert app.confirm is .Some(_) && app.calls.is_empty()
+    app.now += PAUSE_MS
     press(mut app, "n")
     assert app.confirm is .None && app.calls.is_empty()
     let _ = app.on_msg(.Answer { call: ask, text: answer.clone() })
-    app.now += 500
-    app.fit(80, 12, 10_000)
+    app.fit(80, 12, app.now)
+    app.now += PAUSE_MS
     press(mut app, "y")
     assert app.calls.is_empty() && app.confirm is .Some(_)
-    app.fit(80, 24, 10_000)
+    app.fit(80, 24, app.now)
     app.calls.clear()
     press(mut app, "y")
     assert app.calls == [Call.SetTrust { id: "c", trust: true, seen: "abc" }]

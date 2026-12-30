@@ -97,6 +97,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **A killed runner left its engine writing, beside the next one.** What lost its parent cannot be found afterwards, and Apple's own
   programs (`sh`, `sleep`) hide their environment, so a mark there does not help. Note number and start time while it runs.
+- **A held `y` said yes to five commands, and nobody had seen four of them.** Each question came up under the key, and many terminals send a held
+  key as new presses. A yes needs a question that was on the screen for a moment and a key that was up before. Hold down every key that decides
+  something, with a script, 30 times a second.
 - **Asked for what process 0 has started, the answer is every process on the computer.** `roots_of` in `core/stop.blood` never
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet

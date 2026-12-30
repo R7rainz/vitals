@@ -52,6 +52,7 @@ test "a plan is shown as text with its marks turned into looks, and one key says
     let seen = picture(mut app, 80, false)
     assert seen.contains("Goal one button") && !seen.contains("**")
     app.calls.clear()
+    app.now += PAUSE_MS
     press(mut app, "y")
     assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
 }
@@ -147,6 +148,7 @@ test "an answer names the question it is for, and one key says yes to what was r
     // As it is, so nothing in it can pass for something else.
     assert text.contains("> look at **new** issues")
     app.calls.clear()
+    app.now += PAUSE_MS
     press(mut app, "y")
     assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
     // A plain question has no such key.
@@ -192,15 +194,135 @@ test "a question longer than the screen starts at its top, Enter reads on, and o
     app.reader.to_start()
     app.read_from_start = 0
     press(mut app, "yes")
+    let _ = picture(mut app, 80, false)
+    app.now += PAUSE_MS
     enter(mut app)
     assert app.calls.is_empty() && app.note.starts_with("Enter reads on (2 of ") && app.box.input.text() == "yes"
     let tries: u64 = 0
     while app.calls.is_empty() && tries < 9 {
         let _ = picture(mut app, 80, false)
+        // Each part takes a look of its own.
+        enter(mut app)
+        assert app.calls.is_empty() && app.note.starts_with("This came up just now")
+        app.now += PAUSE_MS
         enter(mut app)
         tries += 1
     }
     assert tries < 5 && app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
+}
+
+/// One press of a key at `ms`, in a terminal that does not tell a repeated one unless `repeats`. A drawing follows, as in the app.
+fn at(mut a: App, ms: u64, code: u32, repeats: bool) {
+    a.now = ms
+    let _ = a.on_event(.Key { code, mods: 0, kind: if repeats { terminal.KEY_REPEAT } else { terminal.KEY_PRESS } }, [])
+    a.fit(80, 24, ms)
+}
+
+/// A question about a command comes and is drawn at `ms`.
+fn asks_at(mut a: App, ms: u64, seq: u64, lines: u64) {
+    a.now = ms
+    let _ = a.on_msg(frame("event", asked(seq, "Run this command?\n${std.text.repeat("> a line\n", lines)}Command: rm $seq", "{\"delete\":\"x\"}").to_line()))
+    a.fit(80, 24, ms)
+}
+
+/// The questions that got a yes.
+fn yes_to(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in a.calls { if c is .Prompt { question, text, .. } && text == "yes" { out.push(question) } }
+    out
+}
+
+fn with_question(seq: u64) -> App {
+    let app = ready(80)
+    app.go("b")
+    has_said(mut app, [vitals.core.Event { seq: seq - 1, agent: "b", kind: "user", text: "Go", why: "you" }])
+    asks_at(mut app, 20_000, seq, 1)
+    app.calls.clear()
+    app
+}
+
+test "a held key says yes once, and never to what came up meanwhile" {
+    for repeats in [false, true] {
+        for lines in [1u64, 45] {
+            let app = with_question(4)
+            at(mut app, 21_000, 'y', false)
+            assert yes_to(app) == [4]
+            // The first repeat comes after a while, then 30 in a second. Three more questions come up under it.
+            asks_at(mut app, 21_020, 5, lines)
+            for i in 0..60u64 {
+                if i == 20 || i == 40 { asks_at(mut app, 21_650 + i * 33, 5 + i / 20, lines) }
+                at(mut app, 21_660 + i * 33, 'y', repeats)
+            }
+            assert yes_to(app) == [4] && app.note.starts_with("This came up just now")
+            // After a pause the question that is there by now can be answered.
+            for i in 1..9u64 {
+                if yes_to(app).len() == 1 { at(mut app, 23_607 + i * 1000, 'y', false) }
+                // It lies below a long one that was on the screen, so it comes there from its top first.
+                if i == 1 && lines == 45 { assert app.note.starts_with("y reads on (1 of ") && app.sight.seq == 7 && app.sight.first == 0 }
+            }
+            assert yes_to(app) == [4, 7]
+        }
+    }
+}
+
+test "a held yes does not copy the answer that comes after it" {
+    let app = with_question(4)
+    at(mut app, 21_000, 'y', false)
+    let k = app.find("b") ?? 0
+    app.agents[k].state = "idle"
+    let _ = app.on_msg(frame("event", vitals.core.Event { seq: 5, agent: "b", kind: "say", text: "Done" }.to_line()))
+    app.calls.clear()
+    for i in 0..30u64 { at(mut app, 21_225 + i * 33, 'y', false) }
+    assert app.calls.is_empty()
+    at(mut app, 24_000, 'y', false)
+    assert app.calls.any({ c => c is .Copy { .. } })
+}
+
+test "a yes right after a question came up is for something else, and a calm one counts" {
+    let app = with_question(4)
+    at(mut app, 21_000, 'y', false)
+    asks_at(mut app, 21_020, 5, 1)
+    at(mut app, 21_033, 'y', false)
+    assert yes_to(app) == [4]
+    // Half a second later is too soon as well, and another key in between changes nothing about that.
+    at(mut app, 21_500, 'y', false)
+    at(mut app, 21_600, 'z', false)
+    at(mut app, 21_700, 'y', false)
+    assert yes_to(app) == [4]
+    at(mut app, 21_700 + PAUSE_MS, 'y', false)
+    assert yes_to(app) == [4, 5]
+    // The same with the word in the box, which stays there.
+    asks_at(mut app, 30_000, 6, 1)
+    at(mut app, 30_010, 'i', false)
+    for c in "yes".chars() { at(mut app, 30_100, c, false) }
+    at(mut app, 30_200, terminal.KEY_ENTER, false)
+    assert yes_to(app) == [4, 5] && app.box.input.text() == "yes"
+    at(mut app, 31_000, terminal.KEY_ENTER, true)
+    assert yes_to(app) == [4, 5]
+    at(mut app, 32_000, terminal.KEY_ENTER, false)
+    assert yes_to(app) == [4, 5, 6] && app.box.input.is_empty()
+    // And with a click, which is no held key.
+    at(mut app, 33_000, terminal.KEY_ESCAPE, false)
+    asks_at(mut app, 33_100, 7, 1)
+    let _ = app.on_click(.Key { code: 'y' })
+    assert yes_to(app) == [4, 5, 6]
+    app.now = 33_100 + PAUSE_MS
+    let _ = app.on_click(.Key { code: 'y' })
+    assert yes_to(app) == [4, 5, 6, 7]
+}
+
+test "a question that came up under the menu was not seen, one that was there before it was" {
+    let app = with_question(4)
+    at(mut app, 21_000, '?', false)
+    at(mut app, 21_100, 'y', false)
+    assert yes_to(app) == [4]
+    at(mut app, 25_000, '?', false)
+    asks_at(mut app, 25_100, 5, 1)
+    assert app.menu
+    at(mut app, 29_000, 'y', false)
+    assert yes_to(app) == [4] && !app.menu
+    at(mut app, 30_000, 'y', false)
+    assert yes_to(app) == [4, 5]
 }
 
 test "a chat is named after what is asked, not after the command" {
@@ -313,6 +435,7 @@ test "a yes with one key, a word to another chat and going on come after a mode 
     let _ = picture(mut app, 80, false)
     app.calls.clear()
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    app.now += PAUSE_MS
     press(mut app, "y")
     assert sent_by(app) == "b {\"mode\":\"plan\"} | b yes in plan"
     app.calls.clear()

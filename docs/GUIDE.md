@@ -232,6 +232,9 @@ Where a yes does something at once, such as saving an automation, the question s
 the box says so, as in "↓ 24 more lines of this plan. Enter reads on". A yes counts only once you have seen the end. Whatever else you write
 goes to the agent, and under the question stands "Nothing was changed".
 
+In the first 0.7 seconds after such a question came up a yes does not count, because it was meant for something else. A key that you hold down
+says yes once, and not to the next question too.
+
 Afterwards such a question is one row, as in `▸ You said yes: npm test`. Click it to see all of it again, or press Esc, go there with the arrow
 keys and press Enter.
 
@@ -289,6 +292,8 @@ in the background, or runs without the sandbox of Claude Code. And whatever else
   `CLAUDE.md` of deeper folders do not arrive by themselves.
 - **What the project forbids does not count either.** When its settings say that no agent may read `.env`, an agent in `ask` still can, and
   reading does not ask you.
+- **After `/trust` the project's Git filters can run without a question**, when a helper gets a copy of its own. They belong to Git and not to
+  the Claude Code settings. See [Safety](#safety).
 - **The project's files still decide what a command means**, such as what `npm test` does. The question shows the command, not what is behind it.
 - **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.
 - **While it waits for your answer other agents go on.** It does not count as one of the agents at work, unless more questions are open than
