@@ -5,7 +5,7 @@ Usage: ./build.sh && python3 tests/compare.py [rest|typing|work|first]...
   work    a small real task by one and by five agents: memory, time, tokens, price. Needs a Claude Code login, and costs a little
   first   how much an agent reads before it does anything. Needs the login too
 Without words: `rest` and `typing`, which need no account and send nothing to a model. A program that is not installed is left out.
-Settings: VITALS_RUNS (10 for rest, 3 for the others), VITALS_TEST_MODEL, VITALS_BIN (./vitals). How it is fair: docs/NUMBERS.md"""
+Settings: VITALS_RUNS (10 for rest, 3 for the others), VITALS_TEST_MODEL, VITALS_BIN (./vitals). How it is fair: docs/PROOF.md"""
 import datetime, json, os, select, shutil, socket, statistics, subprocess, sys, time, urllib.request, warnings
 
 from meter import CODES, Profile, Watch, Window, computer, rest

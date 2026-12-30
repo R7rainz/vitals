@@ -2249,6 +2249,9 @@ Answer yes to save it\.$""")
         kb = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(self.proc.pid)]))
         print(f"\n12 idle agents: {kb / 1024:.1f} MB in total")
         self.assertLess(kb, 30_000)
+        # An agent that waits is a file: nothing runs for it.
+        left = lambda: [r for r in subprocess.check_output(["ps", "-axo", "ppid=,command="], text=True).splitlines() if r.split()[0] == str(self.proc.pid)]
+        self.assertTrue(self.until(lambda: not left()), left())
 
 
 if __name__ == "__main__":

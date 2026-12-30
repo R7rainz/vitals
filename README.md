@@ -39,11 +39,11 @@ comes on top. <a href="docs/STATUS.md">What else was measured, and what was not<
 | | |
 |---|---|
 | **"What is it doing in there?"** | Every helper is a chat of its own. Open it, read its real commands and diffs, and talk to it |
-| **"It says it is done."** | Vitals runs your project's own check and sends failed work back, up to 3 times |
-| **"Oh no. Not that file."** | `/undo` takes back any turn in a Git project, and leaves your branch and staged files alone |
+| **"It says it is done."** | Give Vitals your project's check once. It runs after every change, and failed work goes back, up to 3 times |
+| **"Oh no. Not that file."** | `/undo` takes back a turn in a Git project. Your branch and staged files stay as they are, and so does a file that changed since |
 | **"Limit reached."** | Put your accounts in an order, and the work moves on to the next one |
 | **"My laptop died."** | Every step is on the disk when it happens. One key lets a cut-off agent go on from where it was |
-| **"It fell asleep at 90%."** | A Mac stays awake while an agent works, and only then |
+| **"It fell asleep at 90%."** | A Mac with its lid open stays awake while an agent works, and only then |
 | **"Why is my fan so loud?"** | An agent that waits is a file, not a process |
 
 ## Start
