@@ -47,7 +47,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   project's own settings allow still ran, and other commands went to the check of auto mode. So a chat that plans gets no shell and no
   editor (`READS_ONLY`). Its own `Grep` and `Glob` come when `--tools` names them.
 - **`--permission-mode manual` does not ask about everything.** In a folder the person trusts, what the project's own settings allow runs without
-  a question. `--settings` with `permissions.ask` for `Bash`, `Edit` and `Write` wins over that.
+  a question. `--settings` with `permissions.ask` for `Bash`, `Edit` and `Write` wins over that, and over a hook that says "allow". Only a project
+  that switches the sandbox on still got commands through, until `sandbox.autoAllowBashIfSandboxed` was false too. Try each way with a control run.
 - **Claude Code gives up on a tool of ours that says nothing for long**, so a question to the person would have failed by itself. A `timeout` for the
   server in `--mcp-config` replaces that limit. To try it, set `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` low: it looks only every half minute.
 - **Any program can play the model:** `ANTHROPIC_BASE_URL` on a small local server showed all of this without a login or tokens. Only the

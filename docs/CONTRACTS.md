@@ -130,7 +130,7 @@ A kind is a named way to work: which model, how much effort, which extra instruc
   Claude Code runs with `--permission-mode plan` and without its shell and editors. Our tools say `readOnlyHint` there, or it would refuse them.
 - In `ask` a step waits inside its own turn. `needs_you` with `asks_step` true means that, and `Agent.is_running` covers it. `is_asking` is a
   question whose answer starts the next turn. Our own tools ask in `tools/ask.blood`. Claude Code runs with `--permission-mode manual` and calls our
-  `allow_step`, and `permissions.ask` in its `--settings` makes it ask also for what the project allows. One question at a time, `Agent.takes`
+  `allow_step`, and `ASK_ALWAYS` as its `--settings` makes it ask also for what the project allows. One question at a time, `Agent.takes`
   decides. No answer, an error or a stop counts as a no.
 - What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache.
 

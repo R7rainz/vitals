@@ -261,7 +261,8 @@ In `ask` the question shows the command, or the file and the text that changes. 
 of it. Answer `yes`, or press Esc and then `y`, and the same turn goes on. Anything else is a no: that step does not run, and the agent
 reads what you wrote.
 
-- **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow.
+- **Every command asks**, also one that only looks, and also one that the project's own Claude Code settings allow. The hooks in those settings do
+  not ask: Claude Code runs them by itself.
 - **Reading, searching and web pages do not ask**, and neither does starting a helper. The helper asks you itself.
 - **While it waits for your answer its turn is still running.** It counts as one of the agents at work, and the Mac stays awake for it. Ctrl+C
   stops it.

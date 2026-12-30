@@ -942,6 +942,7 @@ if seen["mode"] == "plan":
     def test_a_chat_asks_before_each_step_and_goes_on_with_the_answer(self):
         runs = self.claude_that("""
 seen["asks_with"], seen["limit"], seen["answers"] = after("--permission-prompt-tool"), server["timeout"], []
+seen["settings"] = [json.loads(args[i + 1]) for i, word in enumerate(args) if word == "--settings"]
 for command in ("touch one", "touch two"):
     step = {"tool_name": "Bash", "input": {"command": command}, "tool_use_id": "t"}
     seen["answers"].append(json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"]))
@@ -963,6 +964,8 @@ for command in ("touch one", "touch two"):
         run = runs()[0]
         self.assertEqual((run["mode"], run["asks_with"]), ("manual", "mcp__vitals__allow_step"))
         self.assertGreater(run["limit"], 24 * 3600 * 1000)  # the person may answer tomorrow
+        # What a project allows by itself, or lets run in a sandbox, asks all the same.
+        self.assertEqual(run["settings"], [{"permissions": {"ask": ["Bash", "Edit", "Write"]}, "sandbox": {"autoAllowBashIfSandboxed": False}}])
         self.assertEqual(run["answers"], [{"behavior": "allow", "updatedInput": {"command": "touch one"}},
                                           {"behavior": "deny", "message": "The person said no, and wrote: use make"}])
         # The answers were no prompts of their own: the one turn went on.
