@@ -119,7 +119,9 @@ priv fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, wi
                 v.row(width: wide(width - rail), height: .fixed(1)) { mut v =>
                     v.spacer(wide(from - 1), .fixed(1))
                     pieces.insert(0, Piece { text: " " }) ?? ()
-                    a.line_on(mut v, t, std.u64.saturating_sub(width, from - 1 + margin), l.ground, pieces)
+                    let room = std.u64.saturating_sub(width, from - 1 + margin)
+                    // A row of a table ends with the table, code and changes at the edge.
+                    a.line_on(mut v, t, if l.ground is .Code && l.block == 0 { std.num.min<u64>(join_text(pieces).str_width() + 1, room) } else { room }, l.ground, pieces)
                 }
             } else {
                 pieces.insert(0, Piece { text: "$sign${std.text.repeat(" ", before_text - 1 + l.indent)}", ink: .Mark }) ?? ()
