@@ -129,10 +129,15 @@ class Tui(unittest.TestCase):
         return [int(p) for p in out.split()]
 
     def kill_daemon(self):
-        for p in self.daemon():
-            os.kill(p, signal.SIGKILL)
+        """Also one that does not listen yet. It would meet the next test with the key of this one."""
         end = time.time() + 5
-        while self.daemon() and time.time() < end:
+        while pids := subprocess.run(["pgrep", "-f", f"serve --port {PORT}$"], capture_output=True, text=True).stdout.split():
+            self.assertLess(time.time(), end, "a Vitals of this test does not end")
+            for p in pids:
+                try:
+                    os.kill(int(p), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             time.sleep(0.05)
 
     def see(self, app, text, seconds=8):
