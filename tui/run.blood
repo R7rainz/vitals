@@ -48,6 +48,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
         defer std.sync.Channel.release(move calls)
         let panes = std.sync.Channel.new<Call>(0)
         defer std.sync.Channel.release(move panes)
+        let files = std.sync.Channel.new<Call>(0)
+        defer std.sync.Channel.release(move files)
         let beats = std.sync.Channel.new<i64>(1)
         defer std.sync.Channel.release(move beats)
         let mux = terminal.caps_from_env().mux
@@ -59,17 +61,22 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
             let caller = fork { make_calls(at, clipboard, calls, inbox.sink(), waker) }
+            // Pictures have a queue of their own, so none of them holds up a message.
+            let filer = fork { make_calls(at, clipboard, files, inbox.sink(), waker) }
             let pane_opener = fork { keep_panes(opener, panes, inbox.sink(), waker) }
             let clock = fork { keep_time(beats, inbox.sink(), waker) }
             let status = tui.run(
                 mut screen, mut app, config, wake, inbox,
                 { mut a, mut v =>
                     a.learn_branch()
+                    a.learn_cells(at.home, (v.width().to_u64(), v.height().to_u64()), v.color_depth(), mux, clipboard.remote)
                     a.fit(v.width().to_u64(), v.height().to_u64(), vitals.core.now_ms())
                     learn_zone(mut a)
+                    // Before the frame, so a picture is there when its cells are.
+                    tell_terminal(a.picture_codes())
                     a.draw(mut v)
                     // A new size can open a timeline.
-                    send_calls(mut a, calls, panes)
+                    send_calls(mut a, calls, panes, files)
                     a.save_drafts(at.home, false)
                     // A pane is not where the person left the app.
                     if a.beside.mark.is_empty() { a.save_view(at.home) }
@@ -77,7 +84,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
                 { mut a, move msg =>
                     a.now = vitals.core.now_ms()
                     let act = a.on_msg(msg)
-                    send_calls(mut a, calls, panes)
+                    send_calls(mut a, calls, panes, files)
                     // Between two drawings, so it never lands inside one.
                     if a.to_terminal is .Some(text) {
                         let _ = try std.sys.Stdio.write_out(std.bytes.of_str(terminal.clip_seq_for(text, mux)).view_of())
@@ -90,7 +97,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
                     a.now = vitals.core.now_ms()
                     a.dropped = if ev is .Paste { span } { files_in(std.bytes.to_str(raw[span.off..span.off + span.len]) ?? "") } else { [] }
                     let act = a.on_event(ev, raw)
-                    send_calls(mut a, calls, panes)
+                    if act is .Quit { tell_terminal(a.drop_pictures()) }
+                    send_calls(mut a, calls, panes, files)
                     ask_beat(mut a, beats)
                     act
                 },
@@ -100,6 +108,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside) -> Ended
             app.save_drafts(at.home, true)
             caller.cancel()
             pane_opener.cancel()
+            filer.cancel()
             clock.cancel()
             status
         }
@@ -134,9 +143,30 @@ priv fn keep_time(beats: std.sync.Channel<i64>, move inbox: std.sync.Sink<Msg>, 
     }
 }
 
-priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>, panes: std.sync.Channel<Call>) {
+/// Codes that are no text and no drawing, between two frames.
+priv fn tell_terminal(codes: str) needs { std.sys.Stdio } { if !codes.is_empty() { let _ = try std.sys.Stdio.write_out(std.bytes.of_str(codes).view_of()) } }
+
+/// Asks once whether the terminal draws pictures, and keeps the size of a cell up to date. Colours carry the number of a picture,
+/// so it needs all of them. tmux keeps such codes to itself.
+priv fn App.learn_cells(mut a: App, home: str, size: (u64, u64), depth: std.sys.ColorDepth, mux: terminal.Mux, remote: bool) needs { std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    if (a.gallery.asked_wide, a.gallery.asked_high) == size { return }
+    let first = a.gallery.asked_wide == 0
+    a.gallery.asked_wide = size.0
+    a.gallery.asked_high = size.1
+    // Many terminals say it in pixels, the others have cells about twice as high as wide.
+    let w = std.os.term_winsize(1) ?? return
+    if w.cols > 0 && w.rows > 0 && w.x_pixels >= w.cols && w.y_pixels >= w.rows {
+        a.look.cell_wide = (w.x_pixels / w.cols).to_u64()
+        a.look.cell_high = (w.y_pixels / w.rows).to_u64()
+    }
+    if !first { return }
+    if !(depth is .Truecolor) || !(mux is .None) || remote { return }
+    if dot_file(home) is .Some(dot) { tell_terminal(ask_code(dot)) }
+}
+
+priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>, panes: std.sync.Channel<Call>, files: std.sync.Channel<Call>) {
     for c in a.calls {
-        if c is .OpenPane { .. } | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
+        if c is .OpenPane { .. } | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else if c is .Look { .. } | .OpenFile { .. } | .Picture { .. } { let _ = files.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
     }
     a.calls.clear()
 }
