@@ -27,7 +27,7 @@ pub fn App.is_writing(a: App) -> bool {
 }
 
 /// Whether the box is on the screen.
-pub fn App.has_box(a: App) -> bool { a.accounts is .None && a.usage is .None && (a.fresh || a.reader.is_open()) && (a.pane is .Story || a.has_both()) }
+pub fn App.has_box(a: App) -> bool { a.accounts is .None && a.usage is .None && (a.is_overview() || (a.fresh || a.reader.is_open()) && (a.pane is .Story || a.has_both())) }
 
 /// Puts the message for the open agent into the box, when another one was open before.
 pub fn App.load_box(mut a: App) {
@@ -37,7 +37,7 @@ pub fn App.load_box(mut a: App) {
 }
 
 /// What was typed for agent `id` and is not on its way.
-priv fn App.unsent(a: App, id: str) -> str {
+fn App.unsent(a: App, id: str) -> str {
     let text = a.drafts.get_cloned(id) ?? ""
     for o in a.outbox { if o.id == id && text.starts_with(o.text) { text = text[o.text.len()..].trim_start() } }
     text
@@ -79,7 +79,7 @@ pub fn App.new_chat(mut a: App) {
 }
 
 fn App.box_key(mut a: App, code: u32, mods: u8) {
-    if a.offer_key(code, mods) { return }
+    if a.offer_key(code, mods) || a.overview_key(code, mods) { return }
     let plain = mods & (terminal.MOD_SHIFT | terminal.MOD_ALT | terminal.MOD_CTRL) == 0
     match way_of(code) {
         .PageUp | .PageDown => return a.story_key(code)
@@ -109,7 +109,7 @@ fn App.box_key(mut a: App, code: u32, mods: u8) {
 }
 
 /// `(row of the caret, whether that is the last one)`
-priv fn App.caret_row(a: App) -> (u64, bool) {
+fn App.caret_row(a: App) -> (u64, bool) {
     let (text, caret) = a.box.shown()
     let (lines, row, _) = laid_out(text, caret, a.text_width())
     (row, row + 1 >= lines.len())
@@ -131,6 +131,7 @@ priv fn App.recall(mut a: App, up: bool) {
 
 fn App.send(mut a: App) {
     let text = a.box.text()
+    if a.is_overview() && text.starts_with("@") { return a.write_to(text[1..].clone()) }
     if a.obey(text) { return }
     text = text.trim()
     if text.is_empty() {
@@ -141,7 +142,8 @@ fn App.send(mut a: App) {
     if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
     if a.asks_yes() && std.text.ascii_lower_str(text) is "yes" | "yes." | "y" | "ok" && !a.has_read_question() { return }
     a.send_wish()
-    a.outbox.push(Outgoing { id: a.cursor.clone(), text, question: a.question_here() })
+    let question = if a.is_overview() { a.question_of(a.cursor, text) } else { a.question_here() }
+    a.outbox.push(Outgoing { id: a.cursor.clone(), text, question })
     a.box.back = 0
     a.put_in_box("")
     a.send_waiting()
@@ -241,7 +243,8 @@ fn App.message_done(mut a: App, call: Call, taken: bool) -> bool {
 fn App.interrupt(mut a: App) -> tui.Action {
     if a.confirm is .Some(_) || a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_) { return a.on_key(terminal.KEY_ESCAPE, 0) }
     if a.pressed_at > 0 && since(a.pressed_at, a.now) < AGAIN_MS { return .Quit }
-    let works = a.has_box() && (if a.find(a.cursor) is .Some(i) { a.agents[i].is_busy() || a.helpers_of(a.cursor).0 > 0 } else { false })
+    // On the overview it is about the app: `s` stops the lit agent, and asks first.
+    let works = a.has_box() && !a.is_overview() && (if a.find(a.cursor) is .Some(i) { a.agents[i].is_busy() || a.helpers_of(a.cursor).0 > 0 } else { false })
     if works {
         // The person's own message that waits for the turn starts right after it.
         a.calls.push(.Stop { id: a.cursor.clone() })
@@ -252,7 +255,7 @@ fn App.interrupt(mut a: App) -> tui.Action {
         return .Redraw
     }
     // One that asked may still work.
-    if a.has_box() && a.can_stop(a.cursor) { a.calls.push(.Stop { id: a.cursor.clone() }) }
+    if a.has_box() && !a.is_overview() && a.can_stop(a.cursor) { a.calls.push(.Stop { id: a.cursor.clone() }) }
     a.pressed_at = a.now
     a.say("Press Ctrl+C again to close. Agents keep working", false)
     .Redraw

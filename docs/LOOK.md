@@ -52,22 +52,29 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
 ## Your agents
 
-Ctrl+G or `/agents` from everywhere. It is where the person runs the work from. The keys of the list work here too.
+Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, without opening a chat.
 
 ```
   Your agents                                                5H LIMIT   WEEK   TODAY    TOKENS   MAC
   4 work   1 asks you   2 done                               64%        45%    4.20 $   38.6k    62%
 
  ?  Page and styles                                ▇▂▅▂▃▂▂▅▂▃▂▂▇▇    shop                    ASKS YOU     (on a pink band)
-    Which colour for the button, green or blue?                                         Enter answers
+    Which colour for the button, green or blue?
 
  ●  Card payment                       ▂▃▅▂▇▅▇▂▅▅▂▂▇▅▇▃█▇▅▂▂▅▃▇▅▂    shop                      4m 12s
     Runs the card tests
+
+ ›  Page and styles  Your answer. Enter alone opens the chat                                  (on a dark band)
+
+    Enter open   ↑↓ choose   @ write to   Esc stop, undo, delete
 ```
 
 - Two rows for each: sign, name, pulse, folder, how long, and what it does now. Helpers stand under their lead, two columns in.
 - **Order:** who asks, who failed, who works, who waits, then the rest by time. Whoever needs the person is always on top.
-- **Later, work without opening a chat:** type to answer the lit one, `@name` writes to another one.
+- **The message line** writes to the lit agent, and its name stands before the text. The arrows light another one. `@name` picks one, or
+  sends the whole line to it. Above the first agent nothing is lit, and a message starts a new chat. Every agent keeps its own draft.
+- **Esc** gives the letters back to the keys: stop, undo, review, delete, for the lit agent.
+- **A bare yes** to something Vitals would do at once opens the chat first, because only the first words of the question are in sight.
 - More than fit: first without the blank rows, then one row each.
 - It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
 

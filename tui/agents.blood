@@ -1,5 +1,6 @@
 /// Your agents: every agent on one screen, with its newest steps as bars, what it does now and what it needs. It is the agent
-/// list on the whole window, so cursor, order and keys are the same. Draws from the agents' records alone and reads no history.
+/// list on the whole window, so cursor, order and keys are the same, with a message line for the lit one. Draws from the agents'
+/// records alone and reads no history.
 namespace vitals.tui
 
 /// The narrowest and the widest picture of an agent's steps.
@@ -22,12 +23,92 @@ fn App.open_overview(mut a: App) {
     }
     a.free_top = false
     a.go_to_list()
+    a.writing = true
+}
+
+fn App.is_overview(a: App) -> bool { a.overview && a.pane is .List }
+
+/// Who gets what is typed, to stand before it. Empty in a chat, where that is no question.
+fn App.recipient(a: App) -> str {
+    if !a.is_overview() { return "" }
+    "${ui.tokens.fit(if a.find(a.cursor) is .Some(i) { clean(a.agents[i].name, false) } else { "New chat" }, std.num.min<u64>(a.width / 3, 24), .Right)}  "
+}
+
+/// A key while a message is typed here: the arrows light another agent, Enter without a text opens the chat. Returns whether it
+/// was one of these.
+fn App.overview_key(mut a: App, code: u32, mods: u8) -> bool {
+    if !a.is_overview() || mods & (terminal.MOD_SHIFT | terminal.MOD_ALT | terminal.MOD_CTRL) != 0 { return false }
+    let page = std.num.max<u64>(a.list_rows(), 2).to_i64() - 1
+    let (row, last) = a.caret_row()
+    if code == terminal.KEY_UP && row == 0 { a.move_cursor(-1) }
+    else if code == terminal.KEY_DOWN && last { a.move_cursor(1) }
+    else if code == terminal.KEY_PAGE_UP { a.move_cursor(-page) }
+    else if code == terminal.KEY_PAGE_DOWN { a.move_cursor(page) }
+    else if code == terminal.KEY_ENTER && a.box.input.is_empty() { a.write() }
+    else { return false }
+    true
+}
+
+/// The question that `text` answers when it is sent from here, where only its first words are in sight. A bare yes names none, so
+/// Vitals refuses it when it would do something at once. See `App.read_first`.
+fn App.question_of(a: App, id: str, text: str) -> u64 {
+    let i = a.find(id) ?? return 0
+    if a.agents[i].state != "needs_you" || std.text.ascii_lower_str(text).trim() is "yes" | "yes." | "y" | "ok" { 0 } else { a.agents[i].question }
+}
+
+/// A yes from here was refused. The whole question comes first, with the yes ready in the box.
+fn App.read_first(mut a: App, call: Call) -> bool {
+    let .Prompt { id, question: 0, .. } = call else { return false }
+    if !a.is_overview() || !(a.find(id) is .Some(i) && a.agents[i].state == "needs_you") { return false }
+    a.go(id)
+    a.write()
+    a.say("Read all of it first, then answer here", false)
+    true
+}
+
+/// The agents whose name fits what stands after `@`. None once a name is written out.
+fn App.offer_people(a: App, typed: str) -> Vec<Offer> {
+    if !a.named_in(typed).0.is_empty() && typed.contains(" ") { return [] }
+    let rows: Vec<Offer> = []
+    for r in a.rows {
+        let x = a.agents[r.at]
+        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+        let name = clean(x.name, false)
+        rows.push(Offer { group: "Write to", text: name.clone(), about: "$word $doing".trim().clone(), run: .Light { id: x.id.clone() }, fill: "@$name ", now: x.id == a.cursor })
+    }
+    ranked(rows, typed, 0)
+}
+
+/// The agents with the longest name that `typed` begins with, and what follows it.
+priv fn App.named_in(a: App, typed: str) -> (Vec<u64>, str) {
+    let low = std.text.ascii_lower_str(typed)
+    let (out, longest): (Vec<u64>, u64) = ([], 0)
+    for i in 0..a.agents.len() {
+        let name = std.text.ascii_lower_str(clean(a.agents[i].name, false))
+        if name.is_empty() || name.len() < longest || !(low == name || low.starts_with("$name ")) { continue }
+        if name.len() > longest { out = [] }
+        longest = name.len()
+        out.push(i)
+    }
+    (out, typed[longest..].trim().clone())
+}
+
+/// `@name do this`, sent as a whole. What cannot be sent stays in the box.
+fn App.write_to(mut a: App, typed: str) {
+    let (who, text) = a.named_in(typed)
+    if who.len() > 1 { return a.say("${who.len()} agents are called ${clean(a.agents[who[0]].name, false)}. Choose one with the arrows", true) }
+    if who.is_empty() { return a.say("No agent is called that. Type @ to see them", true) }
+    let id = a.agents[who[0]].id.clone()
+    a.put_in_box("")
+    if text.is_empty() { return a.go(id) }
+    a.outbox.push(Outgoing { id: id.clone(), text: text.clone(), question: a.question_of(id, text) })
+    a.send_waiting()
 }
 
 /// Rows for each agent: with a blank one between, close together, or one alone when there are many.
 fn App.agent_rows(a: App) -> u64 {
     let n = a.rows.len()
-    if n * 3 <= a.body_rows() { 3 } else if n * 2 <= a.body_rows() { 2 } else { 1 }
+    if n * 3 <= a.talk_rows() { 3 } else if n * 2 <= a.talk_rows() { 2 } else { 1 }
 }
 
 /// The last part of a folder's path, by which people know their projects.
@@ -44,37 +125,39 @@ fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let place = if width < HAS_BARS { 0 } else { std.num.min<u64>(room / 8, 18) }
     // Name and what it does share what is left.
     let words = std.u64.saturating_sub(room, 3 + bars + place + RIGHT + if bars > 0 { 5 } else { 0 })
-    for r in a.top..std.num.min<u64>(a.rows.len(), a.top + a.list_rows()) {
-        let x = a.agents[a.rows[r].at]
-        let (here, asks) = (x.id == a.cursor, x.state == "needs_you")
-        let ground: Ground = if here { .Lit } else if asks { .Ask } else { .None }
-        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-        let said = if doing.is_empty() || x.state == "idle" { "$word $doing".trim().clone() } else { doing }
-        let deep = std.text.repeat("  ", a.rows[r].depth)
-        let name = "$deep${clean(x.name, false)}"
-        let (high, low) = trace(x.beats, bars, true, x.state == "working", since(x.beat_from, a.now))
-        let sign = Piece { text: "${a.sign_of(x)}  ", ink: if asks { .Ask } else { ink_of(state_of(x)) } }
-        let mark = Piece { text: pad(if here { a.look.cursor.clone() } else { "" }, margin), ink: .Mark }
-        let gap = Piece { text: if bars > 0 { "  " } else { "" }, ink: .Soft }
-        let side = if asks { Piece { text: pad_left("ASKS YOU", RIGHT), ink: .Ask } } else if x.state == "failed" { Piece { text: pad_left("FAILED", RIGHT), ink: .Bad } } else { Piece { text: pad_left(time_of(x, a.now), RIGHT), ink: if x.state == "working" { .Live } else { .Soft } } }
-        let folder = if bars > 0 { "   ${pad(last_part(x.dir), place)}" } else { pad(last_part(x.dir), place) }
-        let ink: Ink = if x.is_busy() || asks || here { .Strong } else { .Text }
-        if tall == 1 {
-            let names = std.num.min<u64>(words / 2, 30)
-            a.line_on(mut v, t, width, ground, [mark, sign, Piece { text: pad(name, names), ink }, Piece { text: "  ${pad(said, std.u64.saturating_sub(words, names + 2))}", ink: .Soft }, Piece { text: folder, ink: .Soft }, side])
+    v.col(width: wide(width), height: wide(a.talk_rows()), clip: true) { mut v =>
+        for r in a.top..std.num.min<u64>(a.rows.len(), a.top + a.list_rows()) {
+            let x = a.agents[a.rows[r].at]
+            let (here, asks) = (x.id == a.cursor, x.state == "needs_you")
+            let ground: Ground = if here { .Lit } else if asks { .Ask } else { .None }
+            let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+            let said = if doing.is_empty() || x.state == "idle" { "$word $doing".trim().clone() } else { doing }
+            let deep = std.text.repeat("  ", a.rows[r].depth)
+            let name = "$deep${clean(x.name, false)}"
+            let (high, low) = trace(x.beats, bars, true, x.state == "working", since(x.beat_from, a.now))
+            let sign = Piece { text: "${a.sign_of(x)}  ", ink: if asks { .Ask } else { ink_of(state_of(x)) } }
+            let mark = Piece { text: pad(if here { a.look.cursor.clone() } else { "" }, margin), ink: .Mark }
+            let gap = Piece { text: if bars > 0 { "  " } else { "" }, ink: .Soft }
+            let side = if asks { Piece { text: pad_left("ASKS YOU", RIGHT), ink: .Ask } } else if x.state == "failed" { Piece { text: pad_left("FAILED", RIGHT), ink: .Bad } } else { Piece { text: pad_left(time_of(x, a.now), RIGHT), ink: if x.state == "working" { .Live } else { .Soft } } }
+            let folder = if bars > 0 { "   ${pad(last_part(x.dir), place)}" } else { pad(last_part(x.dir), place) }
+            let ink: Ink = if x.is_busy() || asks || here { .Strong } else { .Text }
+            if tall == 1 {
+                let names = std.num.min<u64>(words / 2, 30)
+                a.line_on(mut v, t, width, ground, [mark, sign, Piece { text: pad(name, names), ink }, Piece { text: "  ${pad(said, std.u64.saturating_sub(words, names + 2))}", ink: .Soft }, Piece { text: folder, ink: .Soft }, side])
+                v.on_click(Msg.Click { on: .Agent { row: r } })
+                continue
+            }
+            let first: Vec<Piece> = [mark, sign, Piece { text: pad(name, words), ink }, gap.clone()]
+            first.append_move(move high)
+            first.append_move([Piece { text: folder, ink: .Soft }, side])
+            a.line_on(mut v, t, width, ground, first)
             v.on_click(Msg.Click { on: .Agent { row: r } })
-            continue
+            let second: Vec<Piece> = [Piece { text: std.text.repeat(" ", margin + 3) }, Piece { text: pad("$deep$said", words), ink: if asks { .Ask } else if x.state == "failed" { .Bad } else { .Soft } }, gap]
+            second.append_move(move low)
+            a.line_on(mut v, t, width, ground, second)
+            v.on_click(Msg.Click { on: .Agent { row: r } })
+            if tall == 3 { a.line(mut v, t, width, false, []) }
         }
-        let first: Vec<Piece> = [mark, sign, Piece { text: pad(name, words), ink }, gap.clone()]
-        first.append_move(move high)
-        first.append_move([Piece { text: folder, ink: .Soft }, side])
-        a.line_on(mut v, t, width, ground, first)
-        v.on_click(Msg.Click { on: .Agent { row: r } })
-        let second: Vec<Piece> = [Piece { text: std.text.repeat(" ", margin + 3) }, Piece { text: pad("$deep$said", words), ink: if asks { .Ask } else if x.state == "failed" { .Bad } else { .Soft } }, gap]
-        second.append_move(move low)
-        if here { second.push(Piece { text: pad_left(if asks { "Enter answers" } else { "Enter opens" }, (if bars > 0 { 3 } else { 0 }) + place + RIGHT), ink: .Soft }) }
-        a.line_on(mut v, t, width, ground, second)
-        v.on_click(Msg.Click { on: .Agent { row: r } })
-        if tall == 3 { a.line(mut v, t, width, false, []) }
     }
+    a.draw_box(mut v, t, width)
 }

@@ -110,6 +110,9 @@ ahead.
 Each chat is an agent of its own. One that waits for you is a file on disk without a process, so having many open costs little.
 
 - `/new` starts another chat. `Ctrl+F` finds one by name, folder or what it is doing.
+- `Ctrl+G` shows all your agents at once. Choose one with the arrows, type, and Enter sends it: you never have to open its chat.
+  `@name` writes to another one. Go up past the first agent to start a new one. Enter without a text opens the chat, and Esc gives you
+  the keys to stop, undo, review or delete.
 - After Esc, `e` opens and closes the list of chats, and `v` shows several side by side in a wide window.
 - Up to 8 agents work at the same time, more wait for their turn. The setting is `slots`.
 - Two agents in one folder could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It

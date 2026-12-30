@@ -117,7 +117,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         if a.overview { a.start_reading() } else { a.open_overview() }
         return .Redraw
     }
-    if mods & terminal.MOD_CTRL != 0 && code == 'o' && a.accounts is .None {
+    if mods & terminal.MOD_CTRL != 0 && code == 'o' && a.accounts is .None && !a.is_overview() {
         a.toggle_work()
         return .Redraw
     }
@@ -171,7 +171,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c >= '1' && c <= '9' => a.jump_to((c - '1').to_u64())
         c if c == k.new => a.form = .Some(a.new_agent())
         c if c == k.answer => a.answer()
-        c if c == k.write || c == k.reply => a.write()
+        c if c == k.write || c == k.reply => a.write_here()
         c if c == k.stop => a.stop()
         c if c == k.delete => a.delete()
         c if c == k.go_on => a.go_on()
@@ -247,6 +247,12 @@ priv fn App.list_key(mut a: App, code: u32) {
 
 pub fn App.move_cursor(mut a: App, by: i64) {
     if a.rows.is_empty() { return }
+    // Above the first one nothing is lit, and a message starts a new chat.
+    if a.is_overview() && by < 0 && (a.fresh || a.row_at() == 0) {
+        a.cursor = ""
+        a.fresh = true
+        return
+    }
     // From an empty chat the first step lands on the first agent.
     let at = std.num.clamp<i64>(a.row_at().to_i64() + if a.fresh { 0 } else { by }, 0, a.rows.len().to_i64() - 1)
     a.fresh = false
@@ -359,7 +365,7 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
             a.take_choice(next)
         }
         .Asking => a.answer()
-        .Box => a.write()
+        .Box => a.write_here()
         .Model => a.ask_list("/model ")
         .Effort => a.ask_list("/effort ")
         .Offer { at } => {
@@ -377,10 +383,17 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
 fn App.answer(mut a: App) {
     let id = a.asking() ?? return a.say("No agent has a question right now", false)
     a.accounts = .None
+    if a.is_overview() {
+        a.go(id)
+        return a.write_here()
+    }
     a.pane = .Story
     a.go(id)
     a.write()
 }
+
+/// Puts the letters into the box that is on the screen. On the overview that opens no chat.
+priv fn App.write_here(mut a: App) { if a.is_overview() { a.writing = true } else { a.write() } }
 
 /// The agent whose question is next.
 pub fn App.asking(a: App) -> Option<str> {
