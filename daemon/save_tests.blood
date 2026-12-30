@@ -69,3 +69,31 @@ test "ignored folders that hold tracked files, or become links, do not end the s
         assert said(try save_files(home, a, true)) != after
     }
 }
+
+/// Everything the project's Git no longer uses is really gone after this.
+const CLEAN_UP: str = "git reflog expire --expire=now --all; git gc -q --prune=now"
+
+test "changes can be undone after a clean-up of the project's Git, older ones too" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        // Old enough that Git trusts the times it noted and does not read the files again.
+        let _ = saves_sh(a.dir, "mkdir sub; echo 1 > sub/x; echo 1 > staged; git add .; git commit -qm two; echo 2 > staged; git add staged; touch -t 202001010000 work staged sub/x")?
+        let first = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "echo two > work")?
+        let second = said(try save_files(home, a, false))
+        // The person keeps the work under another commit, so the old versions are in no commit any more.
+        let _ = saves_sh(a.dir, "echo 2 > sub/x; git reset -q; git add work sub; git commit -q --amend -m all; git update-ref HEAD $(git commit-tree HEAD^{tree} -m alone); $CLEAN_UP")?
+        let third = said(try save_files(home, a, true))
+        // The agent cleans up itself, in the middle of its turn.
+        let _ = saves_sh(a.dir, "echo three > work; git add work; echo 3 > more; $CLEAN_UP")?
+        let fourth = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, third, fourth)) == "A\tmore\nM\twork"
+        let _ = said(try take_back(home, a, third, fourth, fourth))
+        assert saves_sh(a.dir, "cat work staged; [ ! -e more ]")? == "two\n2"
+        let _ = said(try take_back(home, a, first, second, said(try save_files(home, a, true))))
+        assert saves_sh(a.dir, "cat work sub/x staged")? == "one\n2\n2"
+    }
+}

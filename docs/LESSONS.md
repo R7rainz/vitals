@@ -72,6 +72,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **One tracked file in an ignored folder ended every save point.** Git lists such a folder as one name until its index
   holds a file from it, then file by file, and refuses to exclude what it ignores anyway. Fill the index first, then list.
+- **Whether a turn could be undone after `git gc` depended on timing.** `git write-tree` does not look for versions of files
+  it thinks are unchanged, so what the clean-up had removed was missed only later. Check with `git rev-list --objects`.
 
 ## Working in lanes
 

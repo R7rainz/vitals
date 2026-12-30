@@ -52,7 +52,10 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     }
     write_saved("${s.store}/what", specs)?
     let _ = s.git(["add", "-A", "--pathspec-from-file=${s.store}/what", "--pathspec-file-nul"])?
-    let tree = s.git(["write-tree"])?
+    let tree = s.git(["write-tree", "--missing-ok"])?
+    // Git trusts what it noted about files that did not change. A clean-up of the project's Git may have removed the
+    // versions we borrowed. While the turn runs that only matters for files it changes, so then it is no failure.
+    if starts { let _ = s.git(["rev-list", "--objects", "--quiet", tree.clone()])? }
     let last = s.git(["rev-parse", "-q", "--verify", "refs/heads/saves"]) ?? ""
     if !last.is_empty() && s.git(["rev-parse", "$last^{tree}"])? == tree {
         if starts { s.note_modes(last)? }
@@ -62,25 +65,40 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     if !last.is_empty() { args.push("-p"); args.push(last.clone()) }
     let commit = s.git(args)?
     let _ = s.git(["update-ref", "refs/heads/saves", commit.clone()])?
+    // Only an undo after such a clean-up depends on it.
+    s.own(commit, last) ?? ()
     if starts { s.note_modes(commit)? }
     commit
 }
 
 /// Puts files that a rule ignores into the save point, or takes them out when they are gone.
 priv fn Saves.add_ignored(s: Saves, names: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let what = "${s.store}/what"
     let text = ""
     for path in names {
         // A folder here is another repository, or took the place of a file. `git add` deals with both.
         if (try std.sys.Fs.lstat("${s.root}/$path")) is .Ok(info) && info.kind is .Dir { continue }
         text.push("$path\0")
     }
-    if text.is_empty() { return }
-    write_saved(what, text)?
-    // Read from a file, because thousands of names do not fit on a command line.
-    let git = s.command(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"])
+    if !text.is_empty() { s.feed(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], text)? }
+}
+
+/// Copies from the project's Git what an undo of this change needs: both versions of every changed file, and all
+/// folders, because a later save point is compared with this one. Files that never change stay borrowed.
+priv fn Saves.own(s: Saves, commit: str, last: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let list = "rev-list --objects --no-object-names --missing=allow-any"
+    let ids = if last.is_empty() { s.files("$list --filter=blob:none $commit")? } else {
+        "${s.files("$list $commit^{tree} ^$last^{tree}")?}${s.files("$list $last^{tree} ^$commit^{tree}")?}"
+    }
+    s.feed(["pack-objects", "-q", "--non-empty", "${s.store}/objects/pack/pack"], ids)?
+}
+
+/// Runs Git with `text` as its input, from a file: thousands of names do not fit on a command line.
+priv fn Saves.feed(s: Saves, args: Vec<str>, text: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let input = "${s.store}/input"
+    write_saved(input, text)?
+    let git = s.command(args)
     let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", "exec \"$$@\" < \"$$0\"", what, git.program.clone()]
+    cmd.args = ["-c", "exec \"$$@\" < \"$$0\"", input, git.program.clone()]
     for x in git.args { cmd.args.push(x.clone()) }
     let _ = run_git(cmd)?
 }
@@ -130,7 +148,9 @@ pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: 
         CopyError { message } => fail CopyError { message: "Nothing was undone, because the files could not be copied to a safe place first: $message" }
     }
     let patch = "${s.store}/undo.patch"
-    let _ = s.git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()])?
+    let _ = s.git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()]) catch {
+        CopyError { message } => fail CopyError { message: "Nothing was undone, because an earlier version could not be read: $message" }
+    }
     let applied = try s.git(["apply", "--whitespace=nowarn", patch.clone()])
     let _ = try std.sys.Fs.remove(patch)
     if applied is .Err(e) {
