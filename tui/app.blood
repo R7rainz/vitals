@@ -76,6 +76,7 @@ pub struct App {
     pub before: str = ""
     pub read: str = ""
     pub picker: Option<Picker> = .None
+    pub abroad: Abroad = Abroad {}
     /// Words of the last search in all histories that was sent, until its answer is there.
     pub searching: str = ""
     /// The words being typed for a search in the open timeline.
@@ -324,6 +325,12 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 changed = true
             }
             .Frame { name: "login", data } => a.login_news(data)
+            .Frame { name: "facts", data } => if (try std.json.decode<vitals.daemon.Facts>(data)) is .Ok(f) && a.facts_came([f.clone()]) { changed = true }
+            .Frame { name: "taken", data } => {
+                // It opens the chat, so that has to be in the list by then.
+                if listed { a.list_changed(a.row_at()) }
+                if a.taken(data) { changed = true }
+            }
             .Frame { name: "notice", data } => if (try std.json.decode<vitals.insight.Notice>(data)) is .Ok(n) {
                 a.say(clean("${n.title}: ${n.text}", false), false)
                 changed = true
@@ -387,6 +394,7 @@ priv fn App.start_from(mut a: App, state: str) {
     a.calls.push(.Updates)
     a.tell_own_version()
     a.look_at_start()
+    a.ask_for_taken()
     a.searching = ""
     a.in_each { mut a =>
         a.reader.waiting = .None
@@ -464,6 +472,9 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Start => {}
         .Load { id, .. } | .Part { id, .. } => a.loaded(call, id, text)
         .Search { words } => a.found(words, std.json.decode<Vec<vitals.core.Event>>(text) ?? [])
+        .Elsewhere { .. } => a.others_came(text)
+        .Facts { .. } => { let _ = a.facts_came(std.json.decode<Vec<vitals.daemon.Facts>>(text) ?? []) }
+        .TakeOver { .. } => { let _ = a.taken(text) }
         .Create => {
             let from_box = a.message_done(call, true)
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
@@ -601,7 +612,10 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    if call is .Elsewhere { .. } { return a.no_others() }
+    if call is .Facts { .. } | .Models | .Automations | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    // While the line is cut it is asked for again.
+    if call is .TakeOver { .. } && a.link is .Online { a.abroad.taking = "" }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
     if call is .OpenPane { .. } { a.pane_refused() }
     if call is .Install { return a.not_installed(why) }

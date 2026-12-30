@@ -626,7 +626,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
         self.see(app, "2 of 3")
         app.keys(ESC)
         app = self.open(words=["resume"])
-        self.see(app, "Find an agent")
+        self.see(app, "Continue a chat")
         app.keys(ENTER, "/resume painter", ENTER)  # the name it has in other apps
         self.see(app, "step mauve")
         app.keys("/exit", ENTER)

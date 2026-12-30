@@ -1,5 +1,5 @@
-/// What the finder offers and what taking a choice does: an agent, a folder, or a place in any history.
-/// The list itself is in picker.blood.
+/// What the finder offers and what taking a choice does: a chat, a folder, or a place in any history.
+/// The list itself is in picker.blood, and that of the chats in chats.blood.
 namespace vitals.tui
 
 /// Shorter words would find nearly everything.
@@ -7,29 +7,15 @@ const LEAST: u64 = 2
 
 pub fn App.open_picker(mut a: App, seek: Seek) {
     a.picker = .Some(match seek {
-        .Agents => Picker.open(seek, "Find an agent", a.agent_choices())
+        .Agents => Picker.open(seek, "Continue a chat", a.agent_choices())
         .Folders => Picker.open(seek, "Pick a folder", a.folder_choices())
         .Histories => Picker.open(seek, "Search every history", [])
         .Messages => Picker.open(seek, "Your messages", a.message_choices())
         .Deleted => Picker.open(seek, "Deleted chats", [])
         .Closed => Picker.open(seek, "Closed chats", a.closed_choices())
     })
-}
-
-/// Every agent, the one that did something last on top, and then the closed ones. Name, state, folder and what it does can be searched.
-pub fn App.agent_choices(a: App) -> Vec<Choice> {
-    let out = [a.choice_of(a.agents[i]) for i in a.newest_first()]
-    out.append_move(a.closed_choices())
-    out
-}
-
-fn App.choice_of(a: App, x: vitals.core.Agent) -> Choice {
-    let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-    if !x.closed.is_empty() { word = "closed" }
-    Choice {
-        key: x.id.clone(), sign: a.sign_of(x), ink: if x.closed.is_empty() { ink_of(state_of(x)) } else { .Soft }, side: time_of(x, a.now),
-        text: "${fill(clean(x.name, false), 20)}  ${fill(word, 8)}  ${fill(short_dir(x.dir, a.user_home), 16)}  $doing".trim().clone(),
-    }
+    if seek is .Agents { a.look_abroad() }
+    a.want_facts()
 }
 
 /// Each folder an agent worked in, the last used on top.
@@ -55,7 +41,9 @@ pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
     if p.seek is .Messages && a.message_key(p, code, mods) || p.seek is .Deleted && a.erase_key(p, code, mods) { return }
     let held = p.held()
     let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
+    p.top = p.first(a.picker_rows())
     a.picker = .Some(p.clone())
+    a.want_facts()
     match act {
         .Stay => {}
         .Typed => a.search_all()
@@ -73,6 +61,7 @@ pub fn App.take_choice(mut a: App, p: Picker) {
     a.picker = .None
     match p.seek {
         .Agents | .Closed => {
+            if c.key.contains(":") { return a.take_over(c.key) }
             a.accounts = .None
             a.open_again(c.key)
             a.go(c.key)

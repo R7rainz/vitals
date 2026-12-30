@@ -18,7 +18,7 @@ const FIND: str = "Look through this project and tell me the three problems most
 /// One heartbeat, drawn in dots. The line goes on flat to the edge of the window.
 const BEAT: [str; 3] = ["⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⢣", "⠀⠀⣀⣀⠀⠀⠀⠀⢠⠇⠈⣇⠀⠀⠀⠀⠀⣀⡠⠤⣀⡀", "⠉⠉⠁⠀⠉⠉⠉⠙⠋⠀⠀⠸⡤⠏⠉⠉⠉⠁⠀⠀⠀⠉"]
 
-enum Does { Say(str), LogIn, Key, Install, Again }
+enum Does { Say(str), LogIn, Key, Install, Again, Resume }
 
 struct First { text: str, about: str, does: Does }
 
@@ -30,20 +30,22 @@ fn App.is_too_wide(a: App) -> bool { a.here == a.user_home || a.here == "/" }
 
 fn App.firsts(a: App) -> Vec<First> {
     let key = First { text: "Use an API key", about: "of Anthropic, or of a service that speaks the OpenAI format", does: .Key }
-    match a.welcome.state {
+    let out: Vec<First> = match a.welcome.state {
         "login" => [First { text: "Log in to Claude Code", about: "opens your browser", does: .LogIn }, key]
         "missing" => [First { text: "Get Claude Code", about: "copies the line that installs it, for another terminal", does: .Install }, First { text: "Look again", about: "once it is installed", does: .Again }, key]
         _ => {
             let yours = First { text: "Make Vitals yours", about: "an agent sees how you work, offers three changes", does: .Say("/setup") }
             // There the first two would read everything the person has.
-            if a.is_too_wide() { return [yours] }
-            [
+            if a.is_too_wide() { [yours] } else { [
                 First { text: "Explain this project", about: "what it does, how to start it, how to test it", does: .Say(EXPLAIN) }
                 First { text: "Find something to fix", about: "the three worst problems, with proof. Changes nothing", does: .Say(FIND) }
                 yours
-            ]
+            ] }
         }
     }
+    // Last, so that nothing moves when it comes.
+    if a.other_here() is .Some(c) { out.push(First { text: "Go on with a chat", about: "from ${vitals.elsewhere.source_name(c.source)}, such as ${clean(c.title, false)}", does: .Resume }) }
+    out
 }
 
 /// Asks for the accounts when it matters whether one works.
@@ -51,6 +53,7 @@ fn App.look_at_start(mut a: App) {
     if !a.is_welcome() { return }
     if !a.told.contains("welcome") { a.told.push("welcome") }
     if a.welcome.state != "ready" && !a.calls.contains(Call.Accounts) { a.calls.push(.Accounts) }
+    if !a.abroad.whole && a.other_here() is .None { a.look_abroad() }
 }
 
 /// A key or a server needs no login. Otherwise Claude Code is asked, which takes a second or two.
@@ -90,6 +93,7 @@ fn App.do_first(mut a: App, at: u64) {
         .LogIn => if a.known_accounts.find({ x => x.kind == "claude" }) is .Some(x) { a.start_login(x.id.clone()) } else { a.start_login("") }
         .Key => a.write_line("/account ", true)
         .Install => a.to_clipboard(GET_CLAUDE)
+        .Resume => a.open_picker(.Agents)
         .Again => {
             a.welcome = Welcome { lit: false }
             a.look_at_start()
