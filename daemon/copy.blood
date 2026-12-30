@@ -61,11 +61,21 @@ pub fn drop_copy(home: str, a: vitals.core.Agent, in_use: bool) -> str needs { s
 
 priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { git_from("git", dir, args)? }
 
-priv fn git_from(program: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } {
-    let cmd = std.sys.command(program)
-    cmd.args = ["-C", dir.clone()]
-    for a in args { cmd.args.push(a.clone()) }
-    run_git(cmd)?
+priv fn git_from(program: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { run_git(in_project(program, dir, args))? }
+
+/// Git in a project. Its own settings there name programs that Git starts by itself, and the `.git` of a project can come from a stranger.
+priv fn in_project(program: str, dir: str, args: Vec<str>) -> std.sys.Command { quiet_git([], program, ["-C", dir.clone()], args) }
+
+/// The only place that starts Git. The watcher of files and the hooks stay off, nothing is fetched, and a folder that only looks like a
+/// repository is none. `env` are more variables for it, and `first` comes before `args`.
+/// shortcut: file filters still run where Git fills or compares an own copy, until the person is asked about those too.
+priv fn quiet_git(env: Vec<str>, program: str, first: Vec<str>, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args = env.clone()
+    for a in ["GIT_ALLOW_PROTOCOL=none", program.clone(), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit"] { cmd.args.push(a.clone()) }
+    cmd.args.append_cloned(first)
+    cmd.args.append_cloned(args)
+    cmd
 }
 
 priv fn run_git(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { CopyError } {

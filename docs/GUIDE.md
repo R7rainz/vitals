@@ -839,6 +839,9 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
 - Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
   not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
+- The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
+  So a project's Git hooks do not run when an agent gets a copy of its own, and nothing is downloaded for it. In a project that you
+  cloned without all its files, a copy may therefore fail. File filters, such as those of Git LFS, still run in a copy.
 - Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
   shell can still edit files, those of Vitals too.
 - Such a question shows everything to the letter. A character you could not see is written as its code, such as `\u{200d}`.
