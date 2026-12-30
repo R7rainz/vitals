@@ -16,6 +16,26 @@ pub fn now_ms() -> u64 needs { std.sys.Clock } {
     if ns < 0 { 0 } else { (ns / 1_000_000).to_u64() }
 }
 
+/// `ms` as people here read it: `2026-12-30 09:00`.
+pub fn clock_text(ms: u64) -> str needs { std.sys.Clock } {
+    let t = std.time.local(std.time.Timestamp { ns: (ms * 1_000_000).to_i64() }) ?? return "an unknown time"
+    let out = "$t".replace("T", " ")
+    out[0..std.num.min(out.len(), 16)].clone()
+}
+
+/// The same in a sentence: `15:40` for today, else `3 Jan 15:40`.
+pub fn time_text(ms: u64, now: u64) -> str needs { std.sys.Clock } { short_time(clock_text(ms), clock_text(now)) }
+
+/// By its number in a date.
+const MONTHS: Vec<str> = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+fn short_time(at: str, now: str) -> str {
+    if at.len() != 16 || now.len() != 16 { return at.clone() }
+    if at[0..10] == now[0..10] { return at[11..16].clone() }
+    let month = MONTHS.get_cloned(std.num.parse_u64(at[5..7].clone()) ?? 0) ?? return at.clone()
+    "${std.num.parse_u64(at[8..10].clone()) ?? 0} $month ${at[11..16]}"
+}
+
 /// `n` random bytes as lowercase hex.
 pub fn random_hex(n: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
     let out = std.bytes.Bytes.new()

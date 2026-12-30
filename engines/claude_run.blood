@@ -60,12 +60,16 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) needs { std
     }
 }
 
+/// These would win over any login, so every account with a folder of its own would really be the same one.
+const ONE_FOR_ALL: Vec<str> = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+
 /// The environment for Claude Code: ours, the account's own folder if it has one, and no usage reports or update
 /// checks. Those kept every turn open for almost a second after its answer (measured, see docs/LESSONS.md).
 pub fn claude_env(ours: Vec<(str, str)>, config_dir: str) -> Vec<str> {
     let out: Vec<str> = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"]
     for (key, value) in ours {
         if key == "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" || (key == "CLAUDE_CONFIG_DIR" && !config_dir.is_empty()) { continue }
+        if !config_dir.is_empty() && ONE_FOR_ALL.contains(key) { continue }
         out.push("$key=$value")
     }
     if !config_dir.is_empty() { out.push("CLAUDE_CONFIG_DIR=$config_dir") }

@@ -97,7 +97,7 @@ priv fn start_run(due: vitals.automations.Automation, by_hand: bool)
     needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     let now = vitals.core.now_ms()
-    let skipped = "Skipped at ${vitals.automations.clock_text(now)}"
+    let skipped = "Skipped at ${vitals.core.clock_text(now)}"
     if Queue.is_busy("$AUTOMATION${due.id}") { return update(due.id, .Skipped("$skipped: its command was still running")) }
     end_runs()
     let a = Schedule.find(due.id) ?? return
@@ -154,7 +154,7 @@ priv fn run_condition(id: str, port: u64)
     }
     if ended.kind == "check" && ended.ok { return begin(a, if ended.detail == "(no output)" { "" } else { ended.detail.clone() }) }
     let said = if ended.kind == "check" { ended.detail.replace("\n", ". ") } else { ended.text.clone() }
-    update(id, .Skipped("Nothing started at ${vitals.automations.clock_text(now)}, because its command said no. ${vitals.core.headline(said)}"))
+    update(id, .Skipped("Nothing started at ${vitals.core.clock_text(now)}, because its command said no. ${vitals.core.headline(said)}"))
 }
 
 priv fn begin(a: vitals.automations.Automation, output: str)

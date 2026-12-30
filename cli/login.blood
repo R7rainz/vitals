@@ -1,0 +1,107 @@
+/// `vitals login [name]` and `vitals accounts`: Claude Code logins from the command line. The login itself is Claude Code's own,
+/// with the whole terminal. Works with and without a running Vitals.
+namespace vitals
+
+/// Adds the login `name`, or logs that one in again. 0 when it works afterwards.
+priv fn login(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let given = args.get_cloned(1) ?? ""
+    let named = !given.is_empty() && !given.starts_with("--")
+    let port = port_from(args, if named { 2 } else { 1 }) ?? return bad_port()
+    let home = vitals.core.home_dir()
+    try {
+        let all = vitals.accounts.load(home)?
+        let name = if named { given.clone() } else { vitals.accounts.free_name(all) }
+        if !vitals.core.is_safe_id(name) { return no("a name may only use a to z, 0 to 9 and -, up to 64 characters") }
+        let old = all.find({ a => a.id == name })
+        if old is .Some(a) && a.kind != "claude" { return no("$name is an API key account. Change its key in the app") }
+        std.sys.Fs.make_dir_all(home)?
+        let dir = if old is .Some(a) { a.config_dir.clone() } else { vitals.accounts.login_dir(home, name)? }
+        say("Logging in \"$name\" with Claude Code. In the browser, choose the account that \"$name\" is to be.")
+        with_terminal(claude_command(["auth", "login"], dir)) catch { std.sys.IoError { .. } => return no("Claude Code could not be started. Install it first: https://claude.com/claude-code") }
+        let now = login_of(dir)
+        if !now.works { return no("$name is not logged in, so nothing was changed. Run this again when you are ready") }
+        if old is .None {
+            for a in all {
+                if a.kind != "claude" || !login_of(a.config_dir).is_same(now) { continue }
+                return no("this is the same login as ${a.id} (${now.email}), and both would share one limit. $name was not added. Log out of claude.ai in the browser, then run vitals login $name again and choose another account")
+            }
+        }
+        let account = if old is .Some(a) { a.again() } else { vitals.accounts.NewAccount { id: name.clone(), kind: "claude", config_dir: dir } }
+        save_account(home, port.to_u64(), account)?
+        say(if old is .None { "$name is added, after the others. The app can change the order." } else { "$name works again." })
+        0
+    } catch {
+        vitals.accounts.Refused { message } => no(message)
+        vitals.tools.DaemonError { message, .. } => no(message)
+        std.sys.IoError { kind, .. } => no("the data folder $home cannot be used ($kind)")
+        _ => no("the account list (accounts.json) is damaged. Fix or delete it")
+    }
+}
+
+/// Lists the accounts in their order.
+priv fn accounts(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let now = vitals.core.now_ms()
+    let all = vitals.accounts.list(vitals.core.home_dir(), now / 1000) ?? return no("the account list (accounts.json) cannot be read. Fix or delete it")
+    for i in 0..all.len() { say("${i + 1}. ${account_line(all[i], now)}") }
+    0
+}
+
+fn account_line(a: vitals.accounts.AccountView, now: u64) -> str needs { std.sys.Clock } {
+    let until = if a.resets > 0 { " until ${vitals.core.time_text(a.resets * 1000, now)}" } else { "" }
+    let state = match a.state {
+        "ready" => if a.used > 0.0 { "works, ${(a.used * 100.0).to_u64()}% used$until" } else { "works" }
+        "off" => "switched off"
+        "login" => if a.kind == "claude" { "needs a login: vitals login ${a.id}" } else { "needs a new key" }
+        "limit" => "used up$until"
+        _ => "did not answer, next try$until"
+    }
+    "${a.id}: $state"
+}
+
+/// Through the running Vitals, so that waiting agents go on at once. Without one, straight into the file.
+priv fn save_account(home: str, port: u64, account: vitals.accounts.NewAccount) needs { std.sys.Host }
+    fails { vitals.accounts.Refused, vitals.tools.DaemonError, std.sys.IoError, std.Malformed, std.json.Bad }
+{
+    let at = vitals.tools.Caller { agent: "", home: home.clone(), port }
+    let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
+    let told = provide { http.DnsLookup, http.ClientFetch(local) } { try vitals.tools.post(at, "/api/accounts", std.json.encode(account)) }
+    match told {
+        .Ok(_) => {}
+        .Err(e) => if e.status == 0 { vitals.accounts.put(home, account)? } else { fail vitals.tools.DaemonError { message: e.message.clone(), status: e.status } }
+    }
+}
+
+/// Runs `cmd` as if it had been typed instead of us.
+priv fn with_terminal(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = std.sys.StdinMode.Inherit
+    options.stdout = std.sys.Stream.Inherit
+    options.stderr = std.sys.Stream.Inherit
+    // In our group, or the terminal would stop it when it reads.
+    options.own_group = false
+    let child = std.sys.spawn_io(cmd, options)?
+    let _ = child.wait()?
+}
+
+priv fn login_of(dir: str) -> vitals.accounts.Login needs { std.sys.Env, std.sys.Process } {
+    let cmd = claude_command(["auth", "status"], dir)
+    cmd.timeout_ns = 20_000_000_000
+    // It ends with 1 when nobody is logged in, and says so all the same.
+    let out = std.sys.Process.run_status(cmd) ?? return vitals.accounts.Login { works: false }
+    vitals.accounts.read_login(out.stdout)
+}
+
+priv fn claude_command(words: Vec<str>, dir: str) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(std.sys.Env.var("VITALS_CLAUDE") ?? "claude")
+    cmd.args = words.clone()
+    cmd.env = .Some(vitals.engines.claude_env(std.sys.Env.vars(), dir))
+    cmd
+}
+
+/// A closed pipe means nobody reads this any more.
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
+
+priv fn no(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("vitals: $why")
+    1
+}
