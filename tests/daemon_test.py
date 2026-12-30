@@ -1133,12 +1133,25 @@ wait
         self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step", "from": helper})
         self.wait(lead, "idle")
         ok, text = self.tool(lead, "change_setting", {"name": "theme.accent", "value": "#000"})
-        self.assertIn("Another agent started this turn", text)
+        self.assertIn("did not start this turn", text)
         with open(f"{self.home}/vitals.lua") as f:
             self.assertEqual(f.read(), written)
         self.assertEqual(self.call("POST", "/api/config", {"line": "vitals.slots = 0"})[0], 422)
         self.assertEqual(self.call("POST", "/api/config", {"line": "while true do end"})[0], 422)
         self.assertEqual(self.call("POST", "/api/config", {"wrong": 1})[0], 422)
+
+    def test_an_agent_cannot_silence_vitals_without_a_yes(self):
+        chat = self.wait(self.new("step"), "idle")["id"]
+        now = lambda: self.call("GET", "/api/config")[1]["notify"]["helpers"]
+        self.assertFalse(self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "maybe"})[0])
+        self.assertIn("asked to say yes", self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})[1])
+        self.assertIn("notify.helpers until now:\n> false\nnotify.helpers from now on:\n> true", self.wait(chat, "needs_you")["doing"])
+        self.assertFalse(now())
+        self.answer(chat, "no"), self.wait(chat, "idle")
+        self.assertFalse(now())
+        self.tool(chat, "change_setting", {"name": "notify.helpers", "value": "true"})
+        self.assertEqual(self.agrees(chat), "notify.helpers is changed")
+        self.assertTrue(now())
 
     def test_an_agent_can_be_renamed_and_given_another_model(self):
         id = self.wait(self.new("step"), "idle")["id"]
@@ -1310,6 +1323,7 @@ wait
         # Only switching off, with nothing else, is free.
         self.assertIn("is switched off", self.tool(chat, "save_automation", {"id": a["id"], "enabled": False})[1])
         self.assertEqual((self.planned(a["id"])["enabled"], self.agent(chat)["state"]), (False, "idle"))
+        self.assertEqual(self.planned(a["id"])["note"], "Switched off by the chat t")
         self.tool(chat, "save_automation", {"id": a["id"], "enabled": True})
         self.assertFalse(self.planned(a["id"])["enabled"])
         self.agrees(chat)
@@ -1380,6 +1394,14 @@ wait
         for n in range(4):
             self.assertTrue(self.tool(helper, "remind_me", {"when": "at 18:30", "text": f"n{n}"})[0])
         self.assertIn("already have 5", self.tool(helper, "remind_me", {"when": "in 20m", "text": "x"})[1])
+        mine = self.call("GET", "/api/automations")[1][0]["id"]
+        for change in ({"when": "every 1h"}, {"only_if": "true"}, {"same_chat": False}):
+            ok, text = self.tool(helper, "save_automation", {"id": mine, **change})
+            self.assertFalse(ok, change)
+        self.assertTrue(self.tool(helper, "save_automation", {"id": mine, "when": "in 30m"})[0])
+        for tool, input in (("save_automation", {"id": mine, "when": "in 1m"}), ("delete_automation", {"id": mine})):
+            self.assertIn("reminder of another chat", self.tool(lead, tool, input)[1])
+        self.assertEqual((self.agent(lead)["question"], self.agent(helper)["question"]), (0, 0))
         for when in ("every 1h", "in 10s", "soon"):
             self.assertFalse(self.tool(lead, "remind_me", {"when": when, "text": "x"})[0], when)
         all = self.call("GET", "/api/automations")[1]
@@ -1409,15 +1431,24 @@ wait
     def test_open_apps_hear_of_automations(self):
         stream = urllib.request.urlopen(urllib.request.Request(
             URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=60)
-        id = self.plan()
+        id = self.plan(only_if="curl x")
+        self.call("POST", "/api/automations", {"id": id, "prompt": "Other", "enabled": False})
+        self.call("POST", "/api/automations", {"id": id, "enabled": False})  # nothing new, so nothing to tell
         self.call("DELETE", f"/api/automations/{id}")
-        seen = []
-        while "automation_gone" not in seen:
+        seen, told, gone = [], [], ""
+        while len(told) < 3:
             line = stream.readline().decode().strip()
             if line.startswith("event: "):
                 seen.append(line[7:])
                 data = stream.readline().decode()[5:].strip()
-        self.assertEqual((seen, data), (["automation", "automation_gone"], id))
+                if seen[-1] == "notice":
+                    told.append(json.loads(data)["title"] + ": " + json.loads(data)["text"])
+                gone = data if seen[-1] == "automation_gone" else gone
+        self.assertEqual((seen, gone), (["automation", "notice", "automation", "notice", "automation", "automation_gone", "notice"], id))
+        # Although every notification is switched off in these tests.
+        self.assertIn("New automation: auto: command: curl x, prompt: ", told[0])
+        self.assertEqual(told[1], "Automation changed: auto: switched off, prompt: Other")
+        self.assertIn("Automation deleted: auto", told[2])
 
     def test_a_prompt_is_checked_and_suggestions_are_listed(self):
         good, bad = (self.call("POST", "/api/check-prompt", {"text": t})[1]

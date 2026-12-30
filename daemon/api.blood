@@ -68,7 +68,13 @@ struct NewPrompt {
 }
 
 @derive(std.Json)
-struct NewLine { line: str }
+struct NewLine {
+    line: str = ""
+    /// Or, from an agent: a setting, its new value, and who asks.
+    name: str = ""
+    value: str = ""
+    by: str = ""
+}
 
 /// `user` is the person's own folder.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchange
@@ -261,19 +267,26 @@ priv fn accounts(route: u32, req: http.Request) -> http.Response needs { vitals.
     }
 }
 
-/// Adds one line to `vitals.lua`, as `change_setting` asks, and answers with the settings as they are then.
-priv fn change_config(req: http.Request) -> http.Response needs { vitals.core.Hub, http.SseHub, std.sys.Fs } {
+/// Changes one setting and answers with all of them as they are then, or asks the person first.
+priv fn change_config(req: http.Request) -> http.Response needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let ask = req.json<NewLine>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     let home = vitals.core.Hub.home()
-    vitals.config.add_line(home, ask.line) catch {
-        vitals.config.Refused { message } => return problem(422, message)
-        std.sys.IoError { kind, .. } => return problem(500, "vitals.lua cannot be saved ($kind)")
+    try {
+        if ask.by.is_empty() {
+            if ask.line.is_empty() { return problem(422, "The request is not in the expected form") }
+            return http.Response.json(200, change_setting(home, ask.line)?)
+        }
+        only_for_the_person(vitals.core.Hub.find(ask.by) ?? return problem(403, "There is no such agent"), "settings")?
+        if setting_needs_yes(ask.name) { return http.Response.json(202, ask_first(ask.by, Wish { setting: ask.name.clone(), value: ask.value.clone() })?) }
+        http.Response.json(200, change_setting(home, vitals.config.line_for(ask.name, ask.value)?)?)
+    } catch {
+        No { status, message } => problem(status, message)
+        vitals.config.Refused { message } => problem(422, message)
     }
-    http.Response.json(200, tell_config(home))
 }
 
 /// Tells every open app the settings, so a change shows at once.
-priv fn tell_config(home: str) -> vitals.config.Settings needs { http.SseHub, std.sys.Fs } {
+pub fn tell_config(home: str) -> vitals.config.Settings needs { http.SseHub, std.sys.Fs } {
     let now = vitals.config.load(home)
     let _ = http.SseHub.publish("all", http.SseFrame { event: "config", data: std.json.encode(now) })
     now

@@ -10,6 +10,9 @@ pub struct Wish {
     pub save: Option<vitals.automations.Ask> = .None
     /// The id of an automation to delete.
     pub delete: str = ""
+    /// The name of a setting, and what it is to be.
+    pub setting: str = ""
+    pub value: str = ""
 }
 
 /// The answer to a wish that waits for the person.
@@ -19,6 +22,17 @@ pub struct Asked { pub question: u64 }
 pub fn only_for_the_person(me: vitals.core.Agent, what: str) fails { No } {
     if !me.parent.is_empty() { fail No { status: 403, message: "A helper cannot change $what. If the person asked for it, tell your lead" } }
     if me.asked_by != "you" { fail No { status: 403, message: "The person did not start this turn. Only they can ask for this, in a message of their own" } }
+}
+
+/// Settings that decide what the person gets to hear. The others only change how Vitals looks and how it works.
+pub fn setting_needs_yes(name: str) -> bool { name.starts_with("notify.") }
+
+/// Tells the person that something lasting was changed, in the app and as a notification. No setting turns this off, and it
+/// says so whoever did it: an agent with a shell can read the key and get past our tools.
+pub fn announce(title: str, text: str, agent: str) needs { Notices, http.SseHub } {
+    let n = vitals.insight.Notice { title: title.clone(), text: text.clone(), agent: agent.clone() }
+    let _ = http.SseHub.publish("all", http.SseFrame { event: "notice", data: std.json.encode(n) })
+    Notices.push(n)
 }
 
 /// Asks the person in the chat of agent `id`. A newer question takes the place of an open one and has another number.
@@ -69,13 +83,40 @@ priv fn grant(wish: Wish) -> str needs { Schedule, Queue, vitals.core.Hub, Notic
         let made = store_automation(ask)?
         return if made.enabled { "\"${made.name}\" is saved. Next run: ${vitals.automations.clock_text(made.next)}, if Vitals is running then" } else { "\"${made.name}\" is saved, switched off" }
     }
+    if !wish.setting.is_empty() {
+        change_setting(vitals.core.Hub.home(), setting_line(wish)?)?
+        return "${wish.setting} is changed"
+    }
     let name = if Schedule.find(wish.delete) is .Some(a) { a.name.clone() } else { "" }
     delete_automation(wish.delete)?
     "\"$name\" is deleted"
 }
 
+priv fn setting_line(wish: Wish) -> str fails { No } {
+    vitals.config.line_for(wish.setting, wish.value) catch { vitals.config.Refused { message } => fail No { status: 422, message } }
+}
+
+/// Adds a line to `vitals.lua` and tells every open app, so the change shows at once. Returns the settings as they are then.
+pub fn change_setting(home: str, line: str) -> vitals.config.Settings needs { http.SseHub, std.sys.Fs } fails { No } {
+    vitals.config.add_line(home, line) catch {
+        vitals.config.Refused { message } => fail No { status: 422, message }
+        std.sys.IoError { kind, .. } => fail No { status: 500, message: "vitals.lua cannot be saved ($kind)" }
+    }
+    tell_config(home)
+}
+
 /// What the person has to see before they say yes, in full.
-priv fn question_for(wish: Wish) -> str needs { Schedule, vitals.core.Hub, std.sys.Clock } fails { No } {
+priv fn question_for(wish: Wish) -> str needs { Schedule, vitals.core.Hub, std.sys.Fs, std.sys.Clock } fails { No } {
+    if !wish.setting.is_empty() {
+        let home = vitals.core.Hub.home()
+        let line = setting_line(wish)?
+        let after = vitals.config.with_line(home, line) catch {
+            vitals.config.Refused { message } => fail No { status: 422, message }
+            std.sys.IoError { kind, .. } => fail No { status: 500, message: "vitals.lua cannot be read ($kind)" }
+        }
+        let text = part(wish.setting, vitals.config.value_of(vitals.config.load(home), wish.setting), vitals.config.value_of(after, wish.setting))?
+        return "Change this setting?\n\n$text\n\nAnswer yes to change it."
+    }
     let (old, now, verb) = if wish.save is .Some(ask) {
         let old = Schedule.find(ask.id)
         let verb = if old is .Some(_) { "Change" } else { "Save" }

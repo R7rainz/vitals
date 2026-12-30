@@ -182,24 +182,48 @@ pub fn edited_by(ask: vitals.automations.Ask) -> vitals.automations.Automation n
 pub fn store_automation(ask: vitals.automations.Ask) -> vitals.automations.Automation
     needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No }
 {
+    let old = Schedule.find(ask.id)
     let made = Schedule.edit(ask) catch {
         vitals.automations.Refused { message } => fail No { status: 422, message }
         std.sys.IoError { kind, .. } => fail No { status: 507, message: "The automation could not be saved ($kind)" }
     }
+    let who = if vitals.core.Hub.find(ask.by) is .Some(chat) { " by the chat ${chat.name}" } else { "" }
+    if old is .Some(o) && o.enabled && !made.enabled && !who.is_empty() { made = Schedule.change(made.id, .Off("Switched off$who")) ?? made }
     show_automation(made)
-    if made.is_reminder() { settle_reminders(made.agent) }
+    if made.is_reminder() { settle_reminders(made.agent) } else {
+        let what = changes_of(old ?? vitals.automations.Automation { id: "" }, made)
+        if !what.is_empty() { announce(if old is .None { "New automation: ${made.name}" } else { "Automation changed: ${made.name}" }, "$what$who", ask.by) }
+    }
     made
+}
+
+/// What is different, in a few words. The most dangerous comes first, because a notification may cut the rest.
+fn changes_of(old: vitals.automations.Automation, now: vitals.automations.Automation) -> str {
+    let out: Vec<str> = []
+    if !old.id.is_empty() && now.enabled != old.enabled { out.push(if now.enabled { "switched on" } else { "switched off" }) }
+    if now.only_if != old.only_if { out.push("command: ${if now.only_if.is_empty() { "none" } else { vitals.core.headline(now.only_if) }}") }
+    if now.prompt != old.prompt { out.push("prompt: ${vitals.core.headline(now.prompt)}") }
+    if now.when != old.when { out.push("when: ${now.when}") }
+    if now.name != old.name && !old.id.is_empty() { out.push("name, before: ${old.name}") }
+    if now.agent != old.agent || now.dir != old.dir { out.push("place: ${if now.agent.is_empty() { now.dir.clone() } else { "another chat" }}") }
+    if now.model != old.model || now.effort != old.effort { out.push("model") }
+    std.text.join(out, ", ")
 }
 
 /// Whether an agent may save this without asking the person. Refuses what it may not even ask for.
 pub fn is_free(ask: vitals.automations.Ask) -> bool needs { Schedule, vitals.core.Hub, std.sys.Clock } fails { No } {
     let .Some(me) = vitals.core.Hub.find(ask.by) else { fail No { status: 403, message: "There is no such agent" } }
     let old = Schedule.find(ask.id)
-    let own = if old is .Some(a) { a.is_reminder() && a.by == me.id } else { true }
-    if own && edited_by(ask)?.is_reminder() {
+    let now = edited_by(ask)?
+    if old is .Some(a) && a.is_reminder() {
+        if a.by != me.id { fail No { status: 403, message: "That is the reminder of another chat" } }
+        if !now.is_reminder() { fail No { status: 422, message: "A reminder comes once, in its own chat and without a command. Make an automation instead" } }
+        return true
+    }
+    if old is .None && now.is_reminder() {
         let open: u64 = 0
         for a in Schedule.all() { if a.agent == me.id && a.is_reminder() { open += 1 } }
-        if old is .None && open >= MAX_REMINDERS { fail No { status: 409, message: "You already have $MAX_REMINDERS open reminders" } }
+        if open >= MAX_REMINDERS { fail No { status: 409, message: "You already have $MAX_REMINDERS open reminders" } }
         return true
     }
     only_for_the_person(me, "automations")?
@@ -212,6 +236,7 @@ pub fn is_free(ask: vitals.automations.Ask) -> bool needs { Schedule, vitals.cor
 pub fn may_delete(id: str, by: str) -> bool needs { Schedule, vitals.core.Hub } fails { No } {
     let .Some(a) = Schedule.find(id) else { fail No { status: 404, message: "There is no such automation" } }
     if by.is_empty() || (a.is_reminder() && a.by == by) { return true }
+    if a.is_reminder() { fail No { status: 403, message: "That is the reminder of another chat" } }
     only_for_the_person(vitals.core.Hub.find(by) ?? fail No { status: 403, message: "There is no such agent" }, "automations")?
     false
 }
@@ -220,7 +245,7 @@ pub fn may_delete(id: str, by: str) -> bool needs { Schedule, vitals.core.Hub } 
 pub fn delete_automation(id: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let .Some(a) = Schedule.find(id) else { fail No { status: 404, message: "There is no such automation" } }
     drop_automation(id)
-    if a.is_reminder() { settle_reminders(a.agent) }
+    if a.is_reminder() { settle_reminders(a.agent) } else { announce("Automation deleted: ${a.name}", "${a.when}. ${vitals.core.headline(a.prompt)}", "") }
 }
 
 /// After a change by hand. Without its last reminder a helper is finished, and its lead has to hear that.

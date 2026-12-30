@@ -141,11 +141,14 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 - When its chat is deleted, an automation switches itself off and a reminder is removed. Stopping an agent removes its reminders.
 - An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper. Each time it
   saves, changes or deletes one, the person has to say yes first, because a web page could have talked it into that. The answer to
-  the agent is then 202 with `{question}`. Only switching one off, with nothing else, needs no yes.
+  the agent is then 202 with `{question}`. Only switching one off, with nothing else, needs no yes, and `note` says which chat did.
 - The question shows the name, the time, the place, the command and the prompt in full, with the old text where it changes. The
   wish is only in that question: nothing is saved before the yes, and a no leaves no trace. See "Answering a question".
-- This protects against an agent that was talked into something through the tools of Vitals. It is not a sandbox: an agent with a
-  shell can write the file itself.
+- This protects the tools of Vitals. It is not a sandbox: an agent with a shell runs as the person, so it can read `<home>/key`,
+  say yes to its own question and write every file here. That cannot be closed, so it is made visible: each automation that is
+  created, changed, switched on or off, or deleted is announced with a Mac notification and with `event: notice`, whoever did it.
+  No setting turns that off.
+- A chat may change or delete only its own reminders, and a reminder stays one: once, without a command, in its own chat.
 - A reminder, which has no command and wakes only its own chat, may be set in any turn, also by a helper: 5 open ones per agent. Its turn counts as one without the
   person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet. It also
   comes when the chat waits for an answer, but not while the chat is cut off: then it waits for Continue.
@@ -157,6 +160,8 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
 yes to what they have not seen. `yes`, `y` or `ok` to a question about an automation does it at once, without a turn and without
 tokens. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
 goes to the agent as a prompt, and the question is closed.
+
+The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear.
 
 ## Helpers that wait for others
 
@@ -177,7 +182,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`. 422 for a `kind` that does not exist, with the names of those that do |
@@ -206,7 +211,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
 | `GET /api/config` | | `{slots,model,effort,awake,hints,rail,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
-| `POST /api/config` | `{line}`, one line of `vitals.lua` | the settings. The line is appended only if the file still loads, else 422 with the reason |
+| `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
 
