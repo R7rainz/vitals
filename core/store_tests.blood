@@ -19,6 +19,9 @@ test "events come back in order, after a cursor, and a torn last line is skipped
         assert got.len() == 3
         assert got[0].text == "n3"
         assert read_events(home, "a1", 0, 0, 2)?[0].text == "n4"
+        // Of the newest four, without one.
+        let kept = kept_events(home, "a1", 4, { e => if e.text == "n4" { .None } else { .Some(e.clone()) } })?
+        assert [e.seq for e in kept] == [2, 3, 5]
         repair_events(home, "a1")?
         append_event(home, Event { kind: "say", agent: "a1", seq: 6, text: "after the crash" })?
         assert read_events(home, "a1", 5, 0, 9)?[0].text == "after the crash"
