@@ -90,7 +90,7 @@ class App:
             if pid:
                 self.pid = 0
                 return os.waitstatus_to_exitcode(status)
-        raise AssertionError("the app did not end")
+        raise AssertionError(f"the app did not end\n{self.screen()}")
 
     def close(self):
         if self.pid:
