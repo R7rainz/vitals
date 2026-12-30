@@ -97,3 +97,5 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **A kill left the terminal broken, but only when some programs had started the app.** A parent that catches a signal leaves
   a flag on it in its children, and the terminal package then adds no handler. `tui/run.blood` clears it. A test that
   passes in one shell and fails in another is telling you what the shell hands down.
+- **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
+  Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.

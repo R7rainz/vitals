@@ -41,7 +41,7 @@ pub struct App {
     pub pane: Pane = .List
     /// The person wants the list beside the timeline. Without that it only shows while the keys work on it.
     pub list_open: bool = false
-    /// The agent that was open when the app was last closed, until the first list of agents is there.
+    /// The agent that was open when the app was last closed.
     pub last_open: str = ""
     /// The open timeline that keys work on.
     pub reader: Reader = Reader.none()
@@ -65,6 +65,21 @@ pub struct App {
     /// The account list while its screen is open.
     pub accounts: Option<Vec<vitals.accounts.AccountView>> = .None
     pub account_at: u64 = 0
+    /// The message box, and whether letters go into it. Otherwise they are keys.
+    pub box: Box = Box {}
+    pub writing: bool = false
+    /// Messages the daemon has not taken yet.
+    pub outbox: Vec<Outgoing> = []
+    /// An empty chat is open. Its first message starts an agent.
+    pub fresh: bool = false
+    /// Choose the chat to begin with when the first list of agents comes.
+    pub opening: bool = false
+    /// When Ctrl+C was pressed without anything to stop.
+    pub pressed_at: u64 = 0
+    /// The Git branch of folders, and which one was read last.
+    pub branches: Map<str, str> = Map.new()
+    pub branch_of: str = ""
+    pub branch_at: u64 = 0
     pub form: Option<Form> = .None
     pub confirm: Option<Confirm> = .None
     /// When a warning came up, or the last key that was pressed too soon to be an answer to it.
@@ -202,15 +217,15 @@ priv fn App.set_link(mut a: App, link: Link) {
 priv fn App.start_from(mut a: App, state: str) {
     let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
     let before = a.row_at()
-    let opens = !a.last_open.is_empty()
-    if opens { a.cursor = std.mem.take(mut a.last_open) }
     a.set_link(.Online)
     a.agents = now.agents.clone()
     a.slots = now.slots
     a.cut_seen = false
-    opens = opens && a.find(a.cursor) is .Some(_)
     a.list_changed(before)
-    if opens { a.start_reading() }
+    // Not when the person already typed something for a new agent.
+    if a.opening && a.outbox.is_empty() && a.box.input.is_empty() { a.open_first() }
+    a.opening = false
+    a.send_waiting()
     a.calls.push(.Settings)
     a.searching = ""
     a.in_each { mut a =>
@@ -263,7 +278,8 @@ priv fn App.forget(mut a: App, id: str) {
 /// on. That has to be asked for before an agent goes, because `rows` points into `agents`.
 pub fn App.list_changed(mut a: App, before: u64) {
     a.rows = arrange(a.agents)
-    if a.find(a.cursor) is .None {
+    if a.rows.is_empty() && !a.fresh { return a.new_chat() }
+    if !a.fresh && a.find(a.cursor) is .None {
         let near = std.num.min<u64>(before, std.u64.saturating_sub(a.rows.len(), 1))
         a.cursor = if a.rows.is_empty() { "" } else { a.agents[a.rows[near].at].id.clone() }
     }
@@ -285,19 +301,24 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Load { id, .. } | .Part { id, .. } => a.loaded(call, id, text)
         .Search { words } => a.found(words, std.json.decode<Vec<vitals.core.Event>>(text) ?? [])
         .Create => {
+            let from_box = a.message_done(call, true)
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
-            a.was_sent(call)
+            if !from_box { a.was_sent(call) }
             let _ = a.put(new)
             a.list_changed(a.row_at())
-            // Not while the person types something else.
-            if a.form is .None {
-                a.go(new.id)
-                a.start_reading()
-            }
+            // Not when the person went on to something else.
+            let away = if from_box { !a.fresh } else { a.is_writing() && !a.box.input.is_empty() }
+            if a.form is .Some(_) || away { return }
+            // What was typed while the agent started is for that agent.
+            let more = if from_box { a.box.input.text() } else { "" }
+            if !more.is_empty() { a.put_in_box("") }
+            a.go(new.id)
+            a.write()
+            a.load_box()
+            if !more.is_empty() { a.put_in_box(more) }
         }
-        .Prompt { id, .. } => {
-            a.was_sent(call)
-            a.say("Sent to ${a.name_of(id)}", false)
+        .Prompt { .. } => {
+            let _ = a.message_done(call, true)
             if a.update(text) { a.list_changed(a.row_at()) }
         }
         .Stop { id } => {
@@ -354,6 +375,7 @@ priv fn App.unsure(mut a: App, call: Call, why: str) {
 priv fn App.refused(mut a: App, call: Call, why: str) {
     if call is .Load { id, .. } | .Part { id, .. } && a.not_loaded(call, id) && !(a.link is .Online) { return }
     if call is .Search { .. } { a.searching = "" }
+    if a.message_done(call, false) { return a.say(why, true) }
     if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
         return

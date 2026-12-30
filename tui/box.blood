@@ -1,0 +1,85 @@
+/// How the message box looks: what waits above it, the text with its caret, and one quiet line about the agent. Only draws.
+namespace vitals.tui
+
+/// Most lines of the text in sight, and of messages that wait.
+const BOX_ROWS: u64 = 8
+const WAITING_ROWS: u64 = 3
+
+/// Messages the agent has not read yet: those on their way, then those that wait for the turn to end.
+priv fn App.unread(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for w in a.reader.story.waiting { out.push((if w.from == "you" { "next" } else { "next, from ${a.who(w.from)}" }, w.text.clone())) }
+    for o in a.outbox { if o.id == a.cursor { out.push((if a.link is .Online { "sending" } else { "waits for Vitals" }, o.text.clone())) } }
+    out
+}
+
+/// Rows of the whole box: a line, what waits, the text, and the line about the agent.
+pub fn App.box_height(a: App) -> u64 {
+    if !a.has_box() { return 0 }
+    let (lines, _, _) = laid_out(a.box.input.text(), 0, a.story_width() - 3)
+    2 + std.num.min<u64>(a.unread().len(), WAITING_ROWS) + std.num.min<u64>(lines.len(), a.most_rows())
+}
+
+/// A small window keeps some of the conversation in sight.
+priv fn App.most_rows(a: App) -> u64 { std.num.clamp<u64>(a.height / 4, 1, BOX_ROWS) }
+
+fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    let on = a.is_writing()
+    // Which of the two modes this is, by word and by light.
+    let mode = if on { "─ write " } else { "─ keys " }
+    a.line(mut v, t, width, false, [Piece { text: "$mode${std.text.repeat("─", width - mode.str_width())}", ink: if on { .Mark } else { .Soft } }])
+    let unread = a.unread()
+    for i in 0..std.num.min<u64>(unread.len(), WAITING_ROWS) {
+        let (state, text) = unread[i].clone()
+        let more = if i + 1 == WAITING_ROWS && unread.len() > WAITING_ROWS { "  and ${unread.len() - WAITING_ROWS} more" } else { "" }
+        a.line(mut v, t, width, false, [Piece { text: "   $state: ${first_words(text, std.u64.saturating_sub(width, state.str_width() + more.str_width() + 6))}$more", ink: .Soft }])
+    }
+    let text = a.box.input.text()
+    let (lines, row, col) = laid_out(text, a.box.input.caret(), width - 3)
+    let rows = std.num.min<u64>(lines.len(), a.most_rows())
+    let from = std.num.min<u64>(std.u64.saturating_sub(row + 1, rows), lines.len() - rows)
+    let ink = if text.is_empty() || !on { a.look.pen(.Soft, t) } else { a.look.pen(.Text, t) }
+    let shown = if text.is_empty() { a.invitation(on) } else { std.text.join(lines[from..from + rows].to_vec(), "\n") }
+    v.row(width: wide(width), height: wide(rows)) { mut v =>
+        v.col(width: .fixed(3), height: wide(rows)) { mut v => a.line(mut v, t, 3, false, [Piece { text: " > ", ink: if on { .Mark } else { .Soft } }]) }
+        if on {
+            v.input_box("box", shown, foreground: ink.foreground, background: t.base, width: wide(width - 3), height: wide(rows),
+                cursor_col: col.to_u32(), cursor_row: (row - from).to_u32(), scroll_y: 0, multiline: rows > 1)
+        } else { v.text(shown, foreground: ink.foreground, width: wide(width - 3), height: wide(rows)) }
+        v.on_click(Msg.Click { on: .Box })
+    }
+    a.draw_facts(mut v, t, width)
+}
+
+/// What stands in an empty box.
+priv fn App.invitation(a: App, on: bool) -> str {
+    let width = a.story_width() - 4
+    let asks = if a.find(a.cursor) is .Some(i) { a.agents[i].state == "needs_you" } else { false }
+    let text = if !on { "Press ${key_name(a.look.keys.write)} or Enter to write" } else if asks { "Your answer" } else if a.fresh { "What should be done in ${short_dir(a.here, a.user_home)}?" } else { "Message" }
+    ui.tokens.fit(text, width, .Right)
+}
+
+/// Model, effort, account, tokens and folder. While it works, how long.
+priv fn App.draw_facts(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
+    let parts: Vec<str> = []
+    let dir = a.here.clone()
+    let right = ""
+    let branch = ""
+    if a.find(a.cursor) is .Some(i) {
+        let x = a.agents[i]
+        dir = x.dir.clone()
+        branch = x.branch.clone()
+        for p in [if x.ran_on.is_empty() { x.model.clone() } else { x.ran_on.clone() }, x.effort.clone(), x.account.clone()] { if !p.is_empty() { parts.push(clean(p, false)) } }
+        let used = x.tokens_in + x.tokens_out
+        if used > 0 { parts.push("${short(used)} tokens") }
+        if x.state is "working" { right = "${a.look.working} ${span(since(x.turn_started, a.now))}" }
+    }
+    if branch.is_empty() { branch = a.branches.get_cloned(dir) ?? "" }
+    let on = if branch.is_empty() { "" } else { " (${clean(branch, false)})" }
+    let start = std.text.join(parts, "  ")
+    let room = std.u64.saturating_sub(width, start.str_width() + right.str_width() + 6)
+    // The end of a path says more than its start.
+    let end = if room < on.str_width() + 8 { ui.tokens.fit(on.trim(), room, .Right) } else { "${ui.tokens.fit(short_dir(dir, a.user_home), room - on.str_width(), .Left)}$on" }
+    let left = ui.tokens.fit(if start.is_empty() { end } else { "$start  $end" }, std.u64.saturating_sub(width, right.str_width() + 5), .Right)
+    a.line(mut v, t, width, false, [Piece { text: "   ${fill(left, std.u64.saturating_sub(width, right.str_width() + 4))}", ink: .Soft }, Piece { text: right, ink: .Live }])
+}

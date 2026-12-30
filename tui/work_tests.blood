@@ -1,0 +1,36 @@
+namespace vitals.tui
+
+test "a call shows its real name and what it worked on" {
+    let read = work_of("Read", "{\"file_path\":\"/p/shop/src/a.ts\",\"limit\":20}", "/p/shop")
+    assert read.name == "Read" && read.on == "src/a.ts" && read.diff.is_empty()
+    assert work_of("Read", "{\"file_path\":\"/p/shopping/a.ts\"}", "/p/shop").on == "/p/shopping/a.ts"
+    let run = work_of("Bash", "{\"description\":\"Runs the tests\",\"command\":\"cd x\\nnpm test\"}", "/p")
+    assert run.on == "cd x …"
+    assert work_of("Grep", "{\"pattern\":\"TODO\",\"path\":\"/p/src\"}", "/p").on == "TODO  in src"
+    assert work_of("mcp__vitals__start_helper", "{\"task\":\"Fix it\"}", "/").name == "start_helper"
+    assert work_of("mcp__docs__find", "", "/").name == "docs find"
+}
+
+test "an edit shows only the lines that changed, with one around them" {
+    let w = work_of("Edit", "{\"file_path\":\"a\",\"old_string\":\"one\\ntwo\\nthree\\nfour\\nfive\",\"new_string\":\"one\\ntwo\\n3\\nfour\\nmore\\nfive\"}", "/")
+    assert w.count == "+2 -1"
+    assert w.diff == " two\n-three\n+3\n four\n+more\n five"
+    let several = work_of("MultiEdit", "{\"edits\":[{\"old_string\":\"a\",\"new_string\":\"b\"},{\"old_string\":\"c\",\"new_string\":\"\"}]}", "/")
+    assert several.count == "+1 -2" && several.diff == "-a\n+b\n ...\n-c"
+    assert work_of("Write", "{\"file_path\":\"a\",\"content\":\"x\\ny\\n\"}", "/").count == "+2"
+}
+
+test "a call that was cut off names its file, and claims no change it cannot show whole" {
+    let cut = "\n... 900 more bytes"
+    let edit = work_of("Edit", "{\"file_path\":\"/p/a.ts\",\"old_string\":\"one\\ntw$cut", "/p")
+    assert edit.on == "a.ts" && edit.diff.is_empty() && edit.count.is_empty()
+    let write = work_of("Write", "{\"file_path\":\"/p/a.ts\",\"content\":\"one\\ntwo\\u00$cut", "/p")
+    assert write.on == "a.ts" && write.diff == "+one\n+two" && write.count.is_empty()
+    let bad = work_of("Bash", "not json", "/p")
+    assert bad.name == "Bash" && bad.on.is_empty()
+}
+
+test "a call cannot steer the terminal" {
+    let w = work_of("Bash\u{1b}[2J", "{\"command\":\"echo \\u001b]0;x\\u0007\"}", "/")
+    assert !terminal.has_term_hazard(w.name) && !terminal.has_term_hazard(w.on)
+}

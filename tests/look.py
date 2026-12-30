@@ -2,6 +2,7 @@
 Usage: python3 tests/look.py [WIDTHxHEIGHT] [--agents N] [--cut] [--check COMMAND] [keys, one argument each, as tmux names them]
   --agents N   4 by default: a lead with a helper that works, one that asks, one that failed. More are pages of a shop
   --cut        Vitals is killed while agents work, and started again
+  --chat       begin with a made-up conversation that has an edit and commands, as Claude Code reports them
   --check X    the project's check, for example `false` for one that fails"""
 import argparse, json, os, signal, socket, subprocess, tempfile, time, urllib.request
 
@@ -11,6 +12,7 @@ ask.add_argument("size", nargs="?", default="120x34")
 ask.add_argument("--agents", type=int, default=4)
 ask.add_argument("--cut", action="store_true")
 ask.add_argument("--check", default="")
+ask.add_argument("--chat", action="store_true")
 ask.add_argument("keys", nargs="*")
 want = ask.parse_intermixed_args()
 size = want.size.split("x")
@@ -26,6 +28,43 @@ with open(f"{repo}/work.txt", "w") as f:
     f.write("mine\n")
 for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "one"]):
     subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+
+
+def write_chat():
+    """A finished turn on the disk, with what tools were really given and gave back."""
+    now, seq, events = int(time.time() * 1000) - 60_000, 0, []
+
+    def add(kind, **more):
+        nonlocal seq
+        seq += 1
+        events.append({"seq": seq, "ts": now + seq * 1500, "agent": "chat", "kind": kind, **more})
+
+    def call(tool, given, result, ok=True):
+        add("tool", tool=tool, call=f"c{seq}", text=tool, detail=json.dumps(given))
+        add("result", tool=tool, call=f"c{seq - 1}", detail=result, ok=ok)
+
+    add("user", text="The total is wrong when a discount is above 100. Fix it and add a test.", why="you")
+    add("say", text="I'll look at how the total is made first.")
+    call("Read", {"file_path": f"{repo}/price.py"}, "def total(...)")
+    call("Read", {"file_path": f"{repo}/test_price.py"}, "import unittest")
+    add("say", text="`total` never caps the discount, so it goes **below zero**. I'll cap it and test the edge.")
+    call("Edit", {"file_path": f"{repo}/price.py", "old_string": "def total(price, discount):\n    return price - price * discount / 100", "new_string": "def total(price, discount):\n    discount = min(max(discount, 0), 100)\n    return price - price * discount / 100"}, "ok")
+    call("Bash", {"command": "python3 -m unittest -q", "description": "Runs the tests"}, "Exit code 1\nFAIL: test_above (test_price.Total)\nAssertionError: 0.0 != 0\nFAILED (failures=1)", ok=False)
+    call("Bash", {"command": "python3 -m unittest -q test_price"}, "----------------------------------------------------------------------\nRan 4 tests in 0.001s\n\nOK")
+    add("say", text="Fixed. A discount now stays between **0 and 100**:\n\n- `price.py` caps it\n- `test_price.py` covers 0, 100 and 150\n\nAll 4 tests pass.")
+    add("changed", text="2 files changed", detail="M\tprice.py\nM\ttest_price.py", call="a..b")
+    add("usage", tokens_in=41_200, tokens_out=1_900)
+    add("done", text="Finished")
+    os.makedirs(f"{home}/agents/chat", mode=0o700)
+    with open(f"{home}/agents/chat/events.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in events)
+    with open(f"{home}/agents/chat/agent.json", "w") as f:
+        json.dump({"id": "chat", "name": "Discount above 100", "dir": os.path.realpath(repo), "state": "idle", "doing": "Finished", "ran_on": "claude-opus-5-6",
+                   "effort": "high", "account": "one", "created": now, "updated": events[-1]["ts"], "last_seq": seq, "turns": 1, "steps": 5, "tokens_in": 41_200, "tokens_out": 1_900}, f)
+
+
+if want.chat:
+    write_chat()
 
 
 def tmux(*args):
@@ -53,7 +92,7 @@ def show(title):
     print(f"\n----- {title}\n" + tmux("capture-pane", "-p", "-t", "v"), flush=True)
 
 
-tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], f"VITALS_HOME={home} {ROOT}/vitals --port {PORT}")
+tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], "-c", repo, f"VITALS_HOME={home} {ROOT}/vitals --port {PORT}")
 try:
     time.sleep(2.5)
     if want.agents:

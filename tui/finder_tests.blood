@@ -11,7 +11,7 @@ fn reading(texts: Vec<str>) -> App {
     let app = ready(80)
     app.agents[app.find("a") ?? 0].last_seq = texts.len()
     app.cursor = "a"
-    key(mut app, terminal.KEY_ENTER)
+    key(mut app, terminal.KEY_RIGHT)
     let events = [said(i + 1, texts[i]) for i in 0..texts.len()]
     let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(events) })
     app.calls.clear()
@@ -82,7 +82,7 @@ test "jumping works in the list and while reading" {
     let ids = [app.agents[r.at].id.clone() for r in app.rows]
     press(mut app, "1]")
     assert app.cursor == ids[1] && app.pane is .List
-    key(mut app, terminal.KEY_ENTER)
+    key(mut app, terminal.KEY_RIGHT)
     press(mut app, "3")
     assert app.reader.story.id == ids[2] && app.pane is .Story
     press(mut app, "]")
@@ -100,9 +100,9 @@ test "jumping works in the list and while reading" {
 test "each agent keeps its place and its unfinished message" {
     let app = reading(["line $i" for i in 0..60])
     for _ in 0..20 { key(mut app, terminal.KEY_UP) }
-    let before = picture(mut app, 80, false)
     press(mut app, "rhalf")
     key(mut app, terminal.KEY_ESCAPE)
+    let before = picture(mut app, 80, false)
     press(mut app, "``")
     app.go("c")
     app.go("a")
@@ -111,8 +111,7 @@ test "each agent keeps its place and its unfinished message" {
     app.fit(80, 24, 10_000)
     let after = picture(mut app, 80, false)
     assert after == before
-    press(mut app, "r")
-    assert app.form is .Some(f) && f.value("text") == "half"
+    assert app.box.input.text() == "half"
 }
 
 test "a search in the timeline finds up and down, and says when there is no more" {
@@ -135,7 +134,7 @@ test "a search goes on in older events, and comes back when it finds nothing" {
     let app = ready(80)
     app.agents[app.find("a") ?? 0].last_seq = 700
     app.cursor = "a"
-    key(mut app, terminal.KEY_ENTER)
+    key(mut app, terminal.KEY_RIGHT)
     let answers: u64 = 0
     press(mut app, "/zebra")
     key(mut app, terminal.KEY_ENTER)
@@ -174,7 +173,7 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     let app = ready(80)
     app.cursor = "a"
     app.agents[app.find("a") ?? 0].last_seq = 3
-    let _ = app.on_key(terminal.KEY_ENTER, 0)
+    let _ = app.on_key(terminal.KEY_RIGHT, 0)
     let changed = vitals.core.Event { ..said(2, "2 files changed") }
     changed.kind = "changed"
     let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode([said(1, "x"), changed, said(3, "Done")].to_vec()) })
@@ -210,7 +209,7 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     press(mut app, "r")
     let _ = app.on_msg(.Unsure { call: first, why: warning.clone() })
     press(mut app, "yes")
-    assert app.calls.len() == 2 && app.form is .Some(f) && f.value("text") == "yes"
+    assert app.calls.len() == 2 && app.confirm is .None && app.box.input.text() == "yes"
 }
 
 test "a check is saved only after the whole command and the project were on the screen" {

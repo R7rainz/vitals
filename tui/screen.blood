@@ -30,10 +30,9 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
     if a.split { if !same { a.fill_columns() } } else if a.has_both() != had_both {
         if a.has_both() { a.show_beside() } else if a.pane is .List { a.leave_reader() }
     }
-    // While a message is typed the timeline ends above it, so the question stays in sight.
-    let covered = if a.form is .Some(f) && f.goal is .Reply { .. } { form_height(f, height) } else { 0 }
+    a.load_box()
     let rows = std.u64.saturating_sub(a.body_rows(), STORY_HEAD)
-    if a.reader.is_open() { a.reader.measure(a.look, a.story_width() - 2, std.u64.saturating_sub(rows, covered)) }
+    if a.reader.is_open() { a.reader.measure(a.look, a.story_width() - 2, a.talk_rows()) }
     for i in 0..a.columns.len() { if a.columns[i].is_open() { a.columns[i].measure(a.look, a.column_width(i) - 2, rows) } }
     let page = a.body_rows()
     if !a.free_top {
@@ -48,6 +47,9 @@ pub fn App.body_rows(a: App) -> u64 {
     let used = 2 + (if a.asks_unseen() is .Some(_) { 1 } else { 0 }) + (if a.trouble().is_empty() { 0 } else { 1 }) + (if a.cut_line().is_empty() { 0 } else { 1 })
     std.num.max<u64>(std.u64.saturating_sub(a.height, used), 1)
 }
+
+/// Rows for the conversation above the box.
+pub fn App.talk_rows(a: App) -> u64 { std.num.max<u64>(std.u64.saturating_sub(a.body_rows(), STORY_HEAD + a.box_height()), 1) }
 
 /// Whether the list and a timeline fit beside each other.
 pub fn App.has_both(a: App) -> bool { a.width >= BOTH }
@@ -94,7 +96,6 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
 
 priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.accounts is .Some(list) { return a.draw_accounts(mut v, t, list) }
-    if a.rows.is_empty() { return a.draw_empty(mut v, t) }
     v.row(width: .Fill, height: .Fill) { mut v =>
         if a.shows_list() {
             v.col(width: wide(a.list_width()), height: .Fill) { mut v => a.draw_list(mut v, t) }
@@ -102,7 +103,7 @@ priv fn App.draw_body(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             v.divider(axis: .Vertical, foreground: t.border)
         }
         if a.is_split() { a.draw_columns(mut v, t) } else {
-            v.col(width: wide(a.story_width()), height: .Fill) { mut v => if a.reader.is_open() { a.draw_story(mut v, t, a.reader, a.story_width(), a.focus) } }
+            v.col(width: wide(a.story_width()), height: .Fill) { mut v => if a.reader.is_open() { a.draw_story(mut v, t, a.reader, a.story_width(), a.focus) } else if a.fresh { a.draw_fresh(mut v, t, a.story_width()) } }
         }
     }
 }
@@ -138,7 +139,7 @@ priv fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if failed > 0 { parts.push(Piece { text: "${a.look.failed} $failed failed  ", ink: .Bad }) }
     let cut = a.cut_count()
     if cut > 0 { parts.push(Piece { text: "${a.look.cut_off} $cut cut off  ", ink: .Mark }) }
-    parts.push(Piece { text: plural(a.agents.len(), "agent"), ink: .Soft })
+    if !(a.link is .Connecting | .Starting) { parts.push(Piece { text: if a.agents.is_empty() { "No agents yet" } else { plural(a.agents.len(), "agent") }, ink: .Soft }) }
     a.line(mut v, t, a.width, false, parts)
 }
 
@@ -157,7 +158,7 @@ priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str) {
     let others: u64 = 0
     for x in a.agents { if x.state == "needs_you" && x.id != id { others += 1 } }
     let more = if others > 0 { "  (and $others more)" } else { "" }
-    let key = "$more  press ${key_name(a.look.keys.answer)} to answer "
+    let key = "$more  ${if a.is_writing() { "Esc, then" } else { "press" }} ${key_name(a.look.keys.answer)} to answer "
     let text = " ${a.look.needs_you} ${a.name_of(id)} asks: ${unmarked(first_words(clean(a.agents[i].doing, false), a.width))}"
     a.line(mut v, t, a.width, false, [Piece { text: "${pad(text, std.u64.saturating_sub(a.width, key.str_width()))}$key", ink: .Need }])
     v.on_click(Msg.Click { on: .Asking })
@@ -168,18 +169,21 @@ pub fn App.cut_line(a: App) -> str {
     let n = a.cut_count()
     if n == 0 || a.cut_seen || !(a.link is .Online) { return "" }
     let (were, them) = if n == 1 { ("was", "it") } else { ("were", "them") }
-    "${plural(n, "agent")} $were cut off. Press ${key_name(a.look.keys.go_on_all)} to continue $them, Esc to hide this"
+    "${plural(n, "agent")} $were cut off. ${a.press(a.look.keys.go_on_all)} to continue $them${if a.is_writing() { "" } else { ", Esc to hide this" }}"
 }
+
+/// How to reach a key: while letters go into the box, Esc comes first.
+priv fn App.press(a: App, code: u32) -> str { if a.is_writing() { "Press Esc, then ${key_name(code)}" } else { "Press ${key_name(code)}" } }
 
 /// What is wrong with the connection, or nothing.
 pub fn App.trouble(a: App) -> str {
-    let key = key_name(a.look.keys.start_again)
+    let key = a.press(a.look.keys.start_again)
     let long = since(a.link_since, a.now) > START_MS
     match a.link {
         .Online => ""
         .Connecting => "Connecting..."
-        .Starting => if long { "Vitals does not start. Press $key to try again, or run \"vitals serve\" to see why" } else { "Starting Vitals..." }
-        .Lost => if long { "Vitals is not running, so this is old news. Press $key to start it" } else { "Connection lost. Connecting again..." }
+        .Starting => if long { "Vitals does not start. $key to try again, or run \"vitals serve\" to see why" } else { "Starting Vitals..." }
+        .Lost => if long { "Vitals is not running, so this is old news. $key to start it" } else { "Connection lost. Connecting again..." }
         .Foreign => "Port ${a.port} belongs to a Vitals with another data folder. Use --port to choose another"
     }
 }
@@ -257,6 +261,14 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
         return out
     }
+    if a.is_writing() {
+        out.push(hint("Enter", terminal.KEY_ENTER, "send"))
+        if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { out.push(hint("Ctrl+C", 0, "stop")) }
+        out.push(hint("Alt+Enter", 0, "new line"))
+        out.push(hint("Esc", terminal.KEY_ESCAPE, "keys"))
+        out.push(hint("Ctrl+F", 0, "find an agent"))
+        return out
+    }
     if a.accounts is .Some(list) {
         if list.get_view(a.account_at) is .Some(x) && (x.state is "login" | "limit" | "error") { out.push(letter(k.fixed, "it is fixed")) }
         out.push(letter(k.new, "add"))
@@ -275,7 +287,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         if a.find(a.cursor) is .Some(i) {
             if !reading { out.push(hint("Enter", terminal.KEY_ENTER, "open")) } else if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) }
             if a.agents[i].cut_off { out.push(letter(k.go_on, "go on")) }
-            out.push(letter(k.reply, "message"))
+            out.push(letter(k.write, "write"))
             if a.can_stop(a.cursor) { out.push(letter(k.stop, "stop")) } else if reading && a.reader.change() is .Some(_) { out.push(letter(k.undo, "undo")) }
         }
         if !reading || a.cursor.is_empty() { out.push(letter(k.new, "new agent")) }

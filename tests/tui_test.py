@@ -136,23 +136,37 @@ class Tui(unittest.TestCase):
     def new(self, name, prompt):
         return self.call("POST", "/api/agents", {"name": name, "dir": "/tmp", "prompt": prompt})["id"]
 
+    def chat(self, app, name):
+        """Goes to the chat of an agent, with letters going into its message box."""
+        app.keys("\x06", name, ENTER)  # Ctrl+F
+        self.see(app, f"{name}")
+        self.see(app, "─ write")
+
+    def until(self, what, seconds=8):
+        end = time.time() + seconds
+        while not what():
+            self.assertLess(time.time(), end, "it did not happen in time")
+            time.sleep(0.05)
+
+    def said(self, id):
+        """What the person said, in turns that started."""
+        return [e["text"] for e in self.call("GET", f"/api/agents/{id}/events") if e["kind"] == "user"]
+
     def agent(self, id):
         return next(a for a in self.call("GET", "/api/state")["agents"] if a["id"] == id)
 
-    def test_start_give_a_task_follow_up_and_delete(self):
+    def test_talk_to_a_new_agent_and_delete_it(self):
         app = self.open()
+        app.keys("step say", ENTER)  # at once, maybe before Vitals runs
+        self.see(app, "Test answer from one", 15)
+        a = self.call("GET", "/api/state")["agents"][0]
+        self.assertEqual((a["name"], a["dir"]), ("step say", os.path.realpath("/tmp")))
+        app.keys("step again", ENTER)
+        self.until(lambda: self.said(a["id"]) == ["step say", "step again"])
+        self.see(app, "> step again")
+        app.keys(ESC, "x", "y")
         self.see(app, "No agents yet")
-        app.keys("n", "step say", ENTER)
-        self.see(app, "Finished")
-        app.keys(ENTER)
-        self.see(app, "You asked")
-        app.keys("r", "step again", ENTER)
-        self.see(app, "Sent to")
-        id = self.call("GET", "/api/state")["agents"][0]["id"]
-        self.assertEqual(self.agent(id)["turns"], 2)
-        self.see(app, "step again")
-        app.keys("x", "y")
-        self.see(app, "No agents yet")
+        self.see(app, "New chat")
 
     def test_find_an_agent_and_search_every_history(self):
         app = self.open()
@@ -164,7 +178,7 @@ class Tui(unittest.TestCase):
         self.see(app, "1 of 2")
         app.keys(ENTER)
         self.see(app, "step bread")
-        app.keys("g", "mauve")
+        app.keys(ESC, "g", "mauve")
         self.see(app, "1 hit")
         app.keys(ENTER)
         self.see(app, "searching: mauve")
@@ -174,31 +188,31 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         id = self.new("Asker", "step")
-        self.see(app, "Finished")
-        self.call("POST", f"/api/agents/{id}/need", {"text": "Which colour?"})
+        self.until(lambda: self.agent(id)["state"] == "idle")
+        self.call("POST", f"/api/agents/{id}/need", {"text": "Which **colour**?"})
         self.see(app, "Asker asks: Which colour?")
-        app.keys("a", "Blue", ENTER)
-        self.see(app, "Sent to Asker")
-        self.assertNotIn(squeeze("press a to answer"), app.screen())
-        self.assertIn("Blue", [e.get("text") for e in self.call("GET", f"/api/agents/{id}/events")])
+        self.see(app, "Esc, then a to answer")
+        app.keys(ESC, "a")
+        self.assertNotIn(squeeze("Asker asks"), self.see(app, "Your answer"))  # its chat shows the question
+        app.keys("Blue", ENTER)
+        self.see(app, "> Blue")
+        self.until(lambda: self.said(id)[-1] == "Blue")
 
     def test_the_daemon_dies_and_comes_back(self):
         app = self.open()
         self.see(app, "No agents yet")
         id = self.new("Survivor", "step")
-        self.see(app, "Finished")
-        app.keys(ENTER)
-        self.see(app, "You asked")
+        self.see(app, "1 agent")
+        self.chat(app, "Survivor")
+        self.see(app, "Test answer")
         self.kill_daemon()
         self.see(app, "Vitals is not running", 12)
-        self.see(app, "Survivor")  # what was known stays
-        app.keys("S")
-        end = time.time() + 8
-        while "notrunning" in app.screen() or "Connecting" in app.screen():
-            self.assertLess(time.time(), end, "did not connect again")
-        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step after the crash"})
-        shown = self.see(app, "step after the crash")
-        self.assertEqual(shown.count("stepafterthecrash"), 1)
+        self.see(app, "Test answer")  # what was known stays
+        app.keys("step typed meanwhile", ENTER)
+        self.see(app, "waits for Vitals: step typed meanwhile")
+        app.keys(ESC, "S")
+        self.see(app, "> step typed meanwhile", 12)
+        self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
 
     def project(self):
         # Longer than one line of the window, as on some build machines.
@@ -220,11 +234,11 @@ class Tui(unittest.TestCase):
             app.read(0.05)
         self.kill_daemon()
         self.see(app, "Vitals is not running", 12)
-        app.keys("S")
+        app.keys(ESC, "S")
         self.see(app, "1 agent was cut off", 12)
-        app.keys(ENTER)
+        self.chat(app, "Painter")
         self.see(app, "1 file changed")
-        app.keys("u", "y")
+        app.keys(ESC, "u", "y")
         shown = self.see(app, "undo anyway")
         self.assertIn(squeeze("edits you made yourself"), shown)
         self.assertIn(squeeze("new half.txt"), shown)
@@ -240,8 +254,10 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         id = self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})["id"]
+        self.see(app, "1 agent")
+        self.chat(app, "Painter")
         self.see(app, "1 file changed")
-        app.keys("p")
+        app.keys(ESC, "p")
         self.see(app, "Command that proves the work")
         app.keys("grep -q line work.txt", ENTER)
         shown = self.see(app, "Save this command?")
@@ -260,10 +276,10 @@ class Tui(unittest.TestCase):
         app = self.open()
         self.see(app, "No agents yet")
         self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})
+        self.see(app, "1 agent")
+        self.chat(app, "Painter")
         self.see(app, "1 file changed")
-        app.keys(ENTER)
-        self.see(app, "1 file changed")
-        app.keys("u", "n")
+        app.keys(ESC, "u", "n")
         with open(f"{repo}/work.txt") as f:
             self.assertNotEqual(f.read(), "mine\n")
         app.keys("u")
@@ -276,20 +292,21 @@ class Tui(unittest.TestCase):
     def test_an_unsent_message_survives_a_crash_of_the_app(self):
         app = self.open()
         self.see(app, "No agents yet")
-        self.new("Baker", "step")
-        self.see(app, "Finished")
-        app.keys("r", "half a thought")
+        id = self.new("Baker", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Baker")
+        app.keys("half a thought")
         time.sleep(1.5)
         app.read(0.1)
         os.kill(app.pid, signal.SIGKILL)
         self.assertEqual(os.stat(f"{self.home}/data/drafts.json").st_mode & 0o777, 0o600)
         again = self.open()
-        self.see(again, "Finished")
-        again.keys("r")
+        self.see(again, "1 agent")
+        self.chat(again, "Baker")
         self.see(again, "half a thought")
         again.keys(" more", ENTER)
-        self.see(again, "Sent to Baker")
-        again.keys("q")
+        self.until(lambda: self.said(id)[-1] == "half a thought more")
+        again.keys(ESC, "q")
         self.assertEqual(again.end(), 0)
         with open(f"{self.home}/data/drafts.json") as f:
             self.assertEqual(json.load(f), {})
@@ -301,7 +318,7 @@ class Tui(unittest.TestCase):
         self.see(app, "Working")
         self.kill_daemon()
         self.see(app, "Vitals is not running", 12)
-        app.keys("S")
+        app.keys(ESC, "S")
         self.see(app, "1 agent was cut off. Press C to continue it", 12)
         self.assertTrue(self.agent(id)["cut_off"])
         app.keys("C")
@@ -314,14 +331,14 @@ class Tui(unittest.TestCase):
         self.see(app, "No agents yet")
         id = self.new("Long", "slow " * 20)
         self.see(app, "Working")
-        app.keys("q")
+        app.keys(ESC, "q")
         self.assertEqual(app.end(), 0)
         self.assertEqual(self.agent(id)["state"], "working")
         self.call("POST", f"/api/agents/{id}/stop")
 
     def test_every_way_out_restores_the_terminal(self):
         ways = {
-            "q": lambda a: a.keys("q"), "Ctrl-C": lambda a: a.keys("\x03"),
+            "q": lambda a: a.keys(ESC, "q"), "Ctrl-C twice": lambda a: a.keys("\x03", "\x03"),
             "kill": lambda a: os.kill(a.pid, signal.SIGTERM), "closed window": lambda a: os.kill(a.pid, signal.SIGHUP),
             "crash": lambda a: os.kill(a.pid, signal.SIGSEGV), "trap": lambda a: os.kill(a.pid, signal.SIGABRT),
         }
@@ -342,20 +359,19 @@ class Tui(unittest.TestCase):
         slow = "slow " * 30
         ids = {n: self.new(n, f"step {n.lower()} {slow}") for n in ("Painter", "Baker")}
         self.see(app, "2 working")
-        app.keys("v")
-        shown = self.see(app, "one agent")
-        for word in ("step painter", "step baker"):
-            self.assertIn(squeeze(word), shown)
+        app.keys(ESC, "v")
+        self.see(app, "step painter")
+        self.assertIn(squeeze("step baker"), app.screen())
         self.call("POST", f"/api/agents/{ids['Painter']}/need", {"text": "Which mauve?"})
         self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
         shown = self.see(app, "Which bread?")
         self.assertIn(squeeze("Which mauve?"), shown)
-        app.keys("[" if "▌?AsksyouBaker" in shown else "]")  # whichever was in focus, now the other one
-        first = "Baker" if "▌?AsksyouBaker" in shown else "Painter"
+        app.keys("[" if "▌?BakerAsksyou" in shown else "]")  # whichever was in focus, now the other one
+        first = "Baker" if "▌?BakerAsksyou" in shown else "Painter"
         other = "Painter" if first == "Baker" else "Baker"
-        self.see(app, f"▌? Asks you {other}")
+        self.see(app, f"▌? {other} Asks you")
         app.keys("\x1b[D")
-        self.see(app, f"▌? Asks you {first}")
+        self.see(app, f"▌? {first} Asks you")
         app.keys("s", "y")
         end = time.time() + 5
         while self.agent(ids[first])["state"] != "stopped" and time.time() < end:
@@ -368,13 +384,39 @@ class Tui(unittest.TestCase):
         app.size = (24, 120)
         self.see(app, f"step {other.lower()}")
 
+    def test_new_lines_as_each_terminal_sends_them(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        # Shift+Enter and Ctrl+J as terminals report them that tell keys apart, Alt+Enter, and a backslash for all others.
+        app.keys("one", "\x1b[13;2u", "two", "\x1b[106;5u", "three", "\x1b\r", "four\\", ENTER, "five", ENTER)
+        self.until(lambda: self.call("GET", "/api/state")["agents"])
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        self.until(lambda: self.said(id) == ["one\ntwo\nthree\nfour\nfive"])
+
+    def test_stop_a_turn_and_the_waiting_message_runs_once(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("step " + "slow " * 30, ENTER)
+        self.see(app, "1 working")
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        app.keys("step later", ENTER)
+        self.see(app, "next: step later")
+        app.keys("typed", "\x03")
+        self.until(lambda: self.said(id)[1:] == ["step later"])
+        self.see(app, "> step later")
+        self.see(app, "Test answer")
+        self.assertIn("typed", app.screen())
+        self.assertEqual(self.said(id)[1:], ["step later"])
+        app.keys("\x03")  # empties the box, and does not close the app
+        self.assertNotIn("typed", app.screen())
+
     def test_agent_text_cannot_steer_the_terminal(self):
         app = self.open()
         self.see(app, "No agents yet")
         self.new("Evil\x1b]0;hacked\x07", "step \x1b[2J\x1b]0;hacked\x07 \x1b[31mred")
-        self.see(app, "Finished")
-        app.keys(ENTER)
-        self.see(app, "You asked")
+        self.see(app, "1 agent")
+        self.chat(app, "Evil")
+        self.see(app, "Test answer")
         self.assertNotIn("\x1b]0;hacked", app.out)
 
     def test_ground_is_black_and_settings_win(self):
@@ -391,8 +433,8 @@ class Tui(unittest.TestCase):
     def test_no_colour_and_narrow(self):
         app = self.open(width=60, env={"NO_COLOR": "1"})
         self.see(app, "No agents yet")
-        self.new("Plain", "step")
-        self.see(app, "Finished")
+        app.keys("step", ENTER)
+        self.see(app, "Test answer")
         self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:3[0-8]|4[0-8]|9[0-7])[;m]", app.out), "colour was used")
 
 

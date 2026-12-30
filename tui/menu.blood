@@ -44,7 +44,7 @@ pub fn App.groups(a: App) -> Vec<Group> {
     if a.asking() is .Some(_) { mine.push(letter(k.answer, "answer a question")) }
     if a.find(a.cursor) is .Some(i) {
         let x = a.agents[i]
-        mine.push(letter(k.reply, "write to it"))
+        mine.push(letter(k.write, "write a message"))
         if x.cut_off { mine.push(letter(k.go_on, "let it go on")) }
         if a.can_stop(x.id) { mine.push(letter(k.stop, "stop it")) }
         if !x.is_busy() {
@@ -98,14 +98,11 @@ priv fn packed(groups: Vec<Group>, most: u64) -> Vec<Vec<Cell>> {
 
 priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>(a.width / CELL, 1)) }
 
-/// Rows for the facts about the agent.
-priv fn App.menu_head(a: App) -> u64 { if a.accounts is .None && a.find(a.cursor) is .Some(_) { 1 } else { 0 } }
-
 /// `(rows on the screen, rows in all)`
 fn App.menu_size(a: App) -> (u64, u64) {
     let rows: u64 = 0
     for c in a.menu_columns() { rows = std.num.max<u64>(rows, c.len()) }
-    (std.num.min<u64>(rows, a.height - 4 - a.menu_head()), rows)
+    (std.num.min<u64>(rows, a.height - 4), rows)
 }
 
 /// A key while the menu is open. Returns whether it still has to do its action.
@@ -127,11 +124,9 @@ fn App.draw_menu(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let (seen, rows) = a.menu_size()
     let top = std.num.min<u64>(a.menu_top, rows - seen)
     let width = std.num.min<u64>(a.width / columns.len(), 40)
-    let head = a.menu_head()
     // Above the bottom line.
-    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 2 - head).to_i16(), width: wide(a.width), height: wide(seen + 1 + head), background: t.overlay, backdrop: false) { mut v =>
+    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 2).to_i16(), width: wide(a.width), height: wide(seen + 1), background: t.overlay, backdrop: false) { mut v =>
         a.line(mut v, t, a.width, false, [Piece { text: std.text.repeat("─", a.width), ink: .Soft }])
-        if head > 0 { a.line(mut v, t, a.width, false, [Piece { text: " ${ui.tokens.fit(a.facts(), a.width - 2, .Right)}", ink: .Soft }]) }
         for r in top..top + seen {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>
                 for c in columns {
