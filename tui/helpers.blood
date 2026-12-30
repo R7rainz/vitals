@@ -50,7 +50,7 @@ const DOTTED: u64 = 8
 const NUMBER: u64 = 9
 /// The least and the most for a name with the blanks behind it, and the least worth having for what it does.
 const NAMED: u64 = 14
-const WORDS_LEAST: u64 = 12
+const WORDS_LEAST: u64 = 8
 
 /// How far one is, by its own list of tasks: the part that is done in the colour of what is alive. Without a list its last beat, and never
 /// a share that somebody made up.
@@ -70,7 +70,7 @@ fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ma
         names = std.num.max<u64>(names, clean(x.name, false).str_width() + (if a.helpers_of(x.id).1 > 0 { 5 } else { 0 }) + 2)
         if tasks_of(x).1 > 0 { listed = true }
     }
-    names = std.num.min<u64>(std.num.max<u64>(names, NAMED), room / 3)
+    names = std.num.min<u64>(std.num.max<u64>(names, NAMED), room * 2 / 5)
     let number = if listed { NUMBER } else { 0 }
     let line = if room >= names + DOTTED + 1 + number + WORDS_LEAST + 9 { DOTTED + 1 } else { 0 }
     for n in 0..ids.len() {
@@ -79,6 +79,8 @@ fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ma
         let (done, all) = tasks_of(x)
         let over = x.is_finished() && a.helpers_of(x.id).0 == 0
         let side = if over { Piece { text: "done", ink: .Soft } } else { a.side_of(x, false) }
+        // What it waits for stands before it.
+        side.text = side.text.replace("waiting ", "")
         let below = a.helpers_of(x.id).1
         let more = if below > 0 { " +$below" } else { "" }
         let name = ui.tokens.fit(clean(x.name, false), names - 2 - more.len(), .Right)

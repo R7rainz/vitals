@@ -31,22 +31,25 @@ test "a helper has its lead before its name" {
     assert picture_of(mut app, 142, 43).contains("Agent a  Agent c ")
 }
 
-test "where it is narrow the picked numbers go first, then who asks, and the name always stays" {
+test "the name of the chat and who asks fit in every window" {
     for height in [12u64, 24, 43] {
         for width in 40u64..160 {
             let app = watched(width, height)
             app.agents[0].name = "Shipping should be free from 5 items on and more"
-            app.settings.widgets = "tokens working"
             let t = tui.TestApp.new<Msg>(width.to_u16(), height.to_u16())
             t.draw { mut v => app.draw(mut v) }
             let text = t.text()
             assert text.contains("Shipping sh") && text.contains("1 asks you")
-            if width > 80 { assert text.contains("38.6k tokens   1 working   1 asks you") }
         }
     }
 }
 
-test "without agents it says so" {
+test "a new chat says how many agents there are, or that there are none" {
+    let busy = watched(80, 24)
+    busy.new_chat()
+    assert picture_of(mut busy, 80, 24).contains("New chat   1 working") && picture_of(mut busy, 80, 24).contains("1 asks you")
+    busy.agents[0].state = "idle"
+    assert picture_of(mut busy, 80, 24).contains("New chat   3 agents")
     let app = App { fresh: true, writing: true, pane: .Story }
     let _ = app.on_msg(online([]))
     assert picture_of(mut app, 80, 24).contains("New chat   No agents yet") && picture_of(mut app, 120, 40).contains("No agents yet")

@@ -118,11 +118,15 @@ pub fn App.toggle_list(mut a: App) {
     if a.list_open { a.go_to_list() } else { a.start_reading() }
 }
 
-/// The same from the box, where letters go on: beside the chat the list only comes or goes. Where it takes the window the keys go there.
+/// The same from the box, where letters go on: beside the chat the list only comes or goes. In a narrow window the keys go there, and come
+/// back with it.
 fn App.flip_list(mut a: App) {
     if a.accounts is .Some(_) { return }
     if a.rows.is_empty() { return a.say("There are no agents yet", false) }
-    if !a.has_both() || !a.is_writing() || a.overview {
+    if !a.is_writing() && a.shows_list() && a.width < FULL_PANEL {
+        a.list_open = false
+        a.write()
+    } else if a.width < FULL_PANEL || !a.is_writing() || a.overview {
         let wrote = a.is_writing()
         a.toggle_list()
         a.writing = wrote && a.pane is .Story

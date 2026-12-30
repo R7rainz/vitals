@@ -20,8 +20,8 @@ fn App.side_of(a: App, x: vitals.core.Agent, asks: bool) -> Piece {
         "needs_you" => Piece { text: "asks you", ink: .Need }
         "failed" => Piece { text: "failed", ink: .Bad }
         "cut_off" => Piece { text: "cut off", ink: .Quiet }
-        "queued" if !asks => Piece { text: "waiting", ink: .Soft }
-        "idle" if busy > 0 && !asks => Piece { text: "waiting", ink: .Soft }
+        "queued" if !asks => Piece { text: "waiting ${brief(x, a.now)}", ink: .Soft }
+        "idle" if busy > 0 && !asks => Piece { text: "waiting ${brief(x, a.now)}", ink: .Soft }
         _ => if asks { Piece { text: "asks you", ink: .Need } } else { Piece { text: brief(x, a.now), ink: .Soft } }
     }
 }
@@ -51,13 +51,13 @@ fn App.list_top(a: App) -> u64 { if !a.is_roomy() { 1 } else { a.air_above() + 2
 /// The list beside a chat: its title, the agents, and the numbers in line with the last row of the app.
 fn App.draw_panel(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let edge = std.text.repeat(" ", LIST_AT)
-    for _ in 0..a.air_above() { a.line(mut v, t, PANEL, false, []) }
+    for _ in 0..a.air_above() { a.line(mut v, t, a.panel(), false, []) }
     // Where people meet it, it says how to open and close it.
-    a.line(mut v, t, PANEL, false, [Piece { text: "${edge}Agents", ink: .Quiet }, Piece { text: pad_left("Ctrl+L", PANEL - 1 - LIST_AT - "Agents".len()), ink: .Soft }])
+    a.line(mut v, t, a.panel(), false, [Piece { text: "${edge}Agents", ink: .Quiet }, Piece { text: pad_left("Ctrl+L", a.panel() - 1 - LIST_AT - "Agents".len()), ink: .Soft }])
     v.on_click(Msg.Click { on: .Key { code: a.look.keys.list } })
-    if a.is_roomy() { a.line(mut v, t, PANEL, false, []) }
-    v.col(width: wide(PANEL), height: wide(a.list_rows()), clip: true) { mut v => a.draw_list(mut v, t) }
-    for w in a.list_foot() { a.line(mut v, t, PANEL, false, [Piece { text: ui.tokens.fit("$edge${w.label}  ${w.value}${if w.more.is_empty() { "" } else { "  ${w.more}" }}", PANEL - 1, .Right), ink: w.ink }]) }
+    if a.is_roomy() { a.line(mut v, t, a.panel(), false, []) }
+    v.col(width: wide(a.panel()), height: wide(a.list_rows()), clip: true) { mut v => a.draw_list(mut v, t) }
+    for w in a.list_foot() { a.line(mut v, t, a.panel(), false, [Piece { text: ui.tokens.fit("$edge${w.row()}", a.panel() - 1, .Right), ink: w.ink }]) }
 }
 
 /// Whether a blank row goes before row `r`: teams stand apart, and those at rest close together.

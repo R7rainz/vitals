@@ -19,12 +19,12 @@ pub struct Widget {
     pub label: str
     pub value: str
     pub more: str = ""
-    /// The same in a line of the top: `38.6k tokens`.
+    /// The same as one says it: `38.6k tokens`.
     pub words: str
     pub ink: Ink = .Soft
 }
 
-priv fn App.count_of(a: App, state: str) -> u64 {
+fn App.count_of(a: App, state: str) -> u64 {
     let n: u64 = 0
     for x in a.agents { if x.state == state { n += 1 } }
     n
@@ -37,7 +37,7 @@ fn App.widgets_on(a: App) -> Vec<str> {
 }
 
 /// Whether one of them needs the numbers that only the daemon knows.
-fn App.widgets_need_numbers(a: App) -> bool { (a.shows_list() || !a.settings.widgets.is_empty()) && a.widgets_on().any({ w => w is "limits" | "spend" | "computer" | "vitals" | "load" }) }
+fn App.widgets_need_numbers(a: App) -> bool { a.widgets_on().any({ w => w is "limits" | "spend" | "computer" | "vitals" | "load" }) }
 
 priv fn count(name: str, words: str, n: u64, ink: Ink) -> Vec<Widget> { if n == 0 { [] } else { [Widget { name: name.clone(), label: words.clone(), value: "$n", words: "$n $words", ink }] } }
 
@@ -131,21 +131,29 @@ fn App.switch_widget(mut a: App, name: str) {
     if a.set_setting("widgets", value) { a.settings.widgets = value.clone() }
 }
 
-/// Who asks, and what else the person picked, as far as it fits into `room` cells of the top. Where the list is, it says all that.
-fn App.top_widgets(a: App, room: u64) -> Vec<Widget> {
-    let out: Vec<Widget> = []
-    if a.shows_list() || a.overview { return out }
-    let used: u64 = 0
-    let picked = if a.settings.widgets.is_empty() { [] } else { [w.clone() for w in a.widgets_on() if w != "asks"] }
-    picked.push("asks")
-    for name in picked { for w in a.widget(name) { out.push(w.clone()); used += w.words.str_width() + APART } }
-    // Who asks stands at the edge and goes last.
-    while !out.is_empty() && used > room {
-        let w = out.remove(if out.len() > 1 { out.len() - 2 } else { 0 }) ?? break
-        used -= w.words.str_width() + APART
-    }
+/// Who asks, at the top. Where the list is, it says that.
+fn App.top_asks(a: App) -> Option<Widget> {
+    if a.shows_list() || a.overview { return .None }
+    let asks = a.widget("asks")
+    if asks.is_empty() { .None } else { .Some(asks[0].clone()) }
+}
+
+/// The numbers for the last row while the list is closed, as far as they fit into `room` cells. The last one stays the longest.
+fn App.foot_numbers(a: App, room: u64) -> Vec<Widget> {
+    if a.shows_list() { return [] }
+    let out = [w.clone() for w in a.list_foot() if w.name != "asks"]
+    while !out.is_empty() && wide_of(out) > room { let _ = try out.remove(0) }
     out
 }
+
+priv fn wide_of(all: Vec<Widget>) -> u64 {
+    let n: u64 = 0
+    for w in all { n += w.row().str_width() + APART }
+    std.u64.saturating_sub(n, APART)
+}
+
+/// `5h limit  64%`
+fn Widget.row(w: Widget) -> str { "${w.label}  ${w.value}${if w.more.is_empty() { "" } else { "  ${w.more}" }}" }
 
 /// What stands under the list, one row each. In a low window the agents need the room.
 fn App.list_foot(a: App) -> Vec<Widget> {

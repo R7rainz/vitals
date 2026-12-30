@@ -39,14 +39,24 @@ test "money that nobody is charged for never looks like a bill, and what is unkn
     for name in ["limits", "spend", "computer", "vitals", "load", "what"] { assert app.widget(name).is_empty() }
 }
 
-test "under the list stand two numbers by default, and with the list closed only what the person picked stands at the top" {
+test "under the list stand two numbers by default, and with the list closed as many as fit in the last row" {
     let app = numbered(.None)
     let text = picture_of(mut app, 200, 43)
     assert text.contains("5h limit  64%") && text.contains("week  91%  until ") && !text.contains("opus  20%")
     app.list_open = false
+    // The keys come first, until the person has found the commands.
+    app.write()
     assert !picture_of(mut app, 200, 43).contains("64%")
-    app.settings.widgets = "limits"
-    assert picture_of(mut app, 200, 43).lines()[2].contains("5h 64%")
+    app.used = [Used { name: "model", n: 1 }]
+    assert picture_of(mut app, 200, 43).contains("5h limit  64%   week  91%  until ")
+    // The last one stays the longest, and the branch keeps its place beside them.
+    for w in 60u16..120 {
+        let text = picture_of(mut app, w, 43)
+        assert !text.contains("64%") || text.contains("91%  until ")
+        assert w < 80 || text.contains("91%  until ") && text.contains("work")
+    }
+    app.settings.widgets = "none"
+    assert !picture_of(mut app, 200, 43).contains("91%")
 }
 
 test "/widgets switches numbers on and off, keeps the list open and the order" {

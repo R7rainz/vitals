@@ -53,10 +53,12 @@ test "the question is on the screen, and one key answers it" {
     let app = ready(80)
     app.go("a")
     let text = picture(mut app, 80, false)
-    assert text.contains("Agent b asks: Doing b") && text.contains("press a to answer")
-    // Where its own timeline shows the question, once is enough.
+    assert text.contains("Agent b            asks you") && text.contains("a answer")
+    // Without the list it stands at the top.
+    app.write()
+    assert picture(mut app, 80, false).lines()[1].contains("1 asks you")
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
     app.go("b")
-    assert !picture(mut app, 80, false).contains("press a to answer")
     press(mut app, "aYes")
     let _ = app.on_key(terminal.KEY_ENTER, 0)
     assert app.calls.contains(Call.Prompt { id: "b", text: "Yes", question: 0, mode: "auto" })
@@ -71,8 +73,8 @@ test "the question can be answered from the accounts screen too" {
 test "state shows as a word without colour too" {
     let app = ready(80)
     let text = picture(mut app, 80, true)
-    // The list has a sign for each, and the open one says it in words.
-    assert text.contains("● Agent a") && text.contains("? Agent b") && text.contains("✓ Agent c") && text.contains("1 asks you")
+    // Who asks says so, who works has a beat, and who rests has neither.
+    assert text.contains("Agent b            asks you") && text.contains("Agent a         ⠤⠤⠤⠤⠤⠤   9s") && text.contains("Agent c                 now")
 }
 
 test "an agent that starts late does not take the person away from what is being typed" {
@@ -122,11 +124,17 @@ test "the list opens and closes, and the timeline gets its room" {
     assert !app.shows_list() && app.pane is .Story && app.story_width() == 80
     press(mut app, "e")
     assert app.shows_list() && app.pane is .List
-    // Opened by the person, it stays.
+    // In a narrow window the chat needs the room again.
     let _ = app.on_key(terminal.KEY_RIGHT, 0)
-    assert app.shows_list() && app.pane is .Story
-    press(mut app, "e")
-    assert !app.shows_list() && app.pane is .Story && !app.list_open
+    assert !app.shows_list() && app.pane is .Story
+    // In a wide one it stays when the person opened it.
+    let wide = ready(100)
+    let _ = wide.on_key(terminal.KEY_RIGHT, 0)
+    press(mut wide, "e")
+    let _ = wide.on_key(terminal.KEY_RIGHT, 0)
+    assert wide.shows_list() && wide.pane is .Story && wide.story_width() == 62
+    press(mut wide, "e")
+    assert !wide.shows_list() && wide.pane is .Story && !wide.list_open
     let _ = app.on_key(terminal.KEY_ESCAPE, 0)
     assert app.shows_list()
     let _ = app.on_key(terminal.KEY_ESCAPE, 0)
@@ -235,7 +243,7 @@ test "agents that were cut off are offered to go on, one or all, and look differ
     let _ = app.on_msg(online(cut.to_vec()))
     app.calls.clear()
     let text = picture(mut app, 80, false)
-    assert text.contains("2 agents were cut off. Press C to continue") && text.contains("↻ Agent a") && text.contains("■ Agent c") && text.contains("Cut off")
+    assert text.contains("2 agents were cut off. Press C to continue") && text.contains("Agent a             cut off") && !text.contains("Agent c             cut off") && text.contains("Cut off")
     app.go("c")
     app.calls.clear()
     press(mut app, "o")

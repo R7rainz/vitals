@@ -16,7 +16,7 @@ const VIEW_HEAD: u64 = 2
 pub struct TeamView {
     /// The chat whose helpers these are. Empty while no team shows.
     pub lead: str = ""
-    /// The helpers in the score, the oldest first, and how many had no room.
+    /// The helpers with a row, in the order of the rows, and how many had no room.
     pub rows: Vec<str> = []
     pub more: u64 = 0
     /// Beside the chat, or at its top. Else above the message line.
@@ -85,7 +85,9 @@ priv fn App.renew_team(mut a: App, lead: u64, team: Vec<u64>) {
     // Without room for all, those stay that matter now, and of the rest the newest.
     by_need.sort_by({ (x: u64, y: u64) -> std.Ordering => if a.need_of(x) != a.need_of(y) { a.need_of(x).cmp(a.need_of(y)) } else { a.agents[y].created.cmp(a.agents[x].created) } })
     by_need.truncate(most)
-    a.team.rows = [a.agents[k].id.clone() for k in team if by_need.contains(k)]
+    // Who needs the person stands first and who is done last, each the oldest first.
+    by_need.sort_by({ (x: u64, y: u64) -> std.Ordering => if rank(a.agents[x]) != rank(a.agents[y]) { rank(a.agents[x]).cmp(rank(a.agents[y])) } else { a.agents[x].created.cmp(a.agents[y].created) } })
+    a.team.rows = [a.agents[k].id.clone() for k in by_need]
     a.team.more = team.len() - a.team.rows.len()
     a.load_team()
 }

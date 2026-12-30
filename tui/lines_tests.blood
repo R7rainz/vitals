@@ -66,10 +66,16 @@ test "the end of a turn is one row for each result" {
     assert text_of(lines_of(failed, "", Look {}, 60)) == "failed    npm test failed  ▾\n          1 failed"
     let files = Item { kind: .Note, text: "2 files changed", output: "changed  a.txt\nnew      b.txt", can_undo: true }
     // The files, and at the right edge how many lines are new and gone.
-    assert text_of(lines_of(files, "", Look {}, 60)).trim_end() == "a.txt   new b.txt"
-    let counted = lines_of(Item { count: "+14 -2", ..files.clone() }, "", Look {}, 40)[0]
-    assert join_text(counted.pieces).starts_with("a.txt   new b.txt ") && join_text(counted.pieces).ends_with("  +14 -2") && join_text(counted.pieces).str_width() == 40
-    assert text_of(lines_of(files, "", Look {}, 10)) == "a.txt   n…"
+    assert text_of(lines_of(files, "", Look {}, 60)).lines()[0].trim_end() == "a.txt" && text_of(lines_of(files, "", Look {}, 60)).lines()[1].trim_end() == "new b.txt"
+    let counts = Item { count: "+14 -2\n+3", output: "changed  a/long/way/down/to/a.txt\nnew      b.txt", ..files.clone() }
+    assert text_of(lines_of(counts, "", Look {}, 40)) == "a/long/way/down/to/a.txt          +14 -2\nnew b.txt                             +3"
+    // Of a long path the end says most, and no row is wider than asked.
+    assert join_text(lines_of(counts, "", Look {}, 20)[0].pieces).ends_with("to/a.txt  +14 -2")
+    for w in 10u64..60 { for l in lines_of(counts, "", Look {}, w) { assert join_text(l.pieces).str_width() <= w } }
+    // Many files fold after the first few.
+    let many = Item { output: std.text.repeat("changed  a.txt\n", 9).trim().clone(), ..files.clone() }
+    assert lines_of(many, "", Look {}, 60).len() == 6 && text_of(lines_of(many, "", Look {}, 60)).ends_with("▸ 4 more files")
+    assert lines_of(Item { open: true, ..many.clone() }, "", Look {}, 60).len() == 10
 }
 
 test "a message from another agent says whose it is" {

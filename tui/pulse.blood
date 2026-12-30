@@ -21,9 +21,9 @@ pub struct Tally {
     pub no: u64 = 0, pub asks: Option<Ink> = .None
 }
 
-/// Cells from one beat to the next in the line under the message, and in the list. The first cell of a beat there.
+/// Cells from one beat to the next in the line under the message, and in a list. The first cell of a beat there.
 const APART_BEATS: u64 = 12
-const BEAT_AT: u64 = 5
+const BEAT_AT: u64 = 4
 pub const SMALL: u64 = 6
 /// How much of its colour the oldest beat has, of 255.
 const OLDEST: f64 = 60.0
@@ -38,10 +38,9 @@ pub fn heart(beats: str, wide: u64, every: u64, at: u64, took: u64, dots: bool) 
     for c in 0..wide {
         let right = wide - 1 - c
         let (step, cell) = (right / every, every - 1 - right % every)
-        let drawn = if step < n && (cell == at || cell == at + 1) {
+        let drawn = if step < n && cell >= at {
             let height = beats.byte(2 * (n - 1 - step) + 1)
-            let level = if height >= '0' && height <= '7' { (height - '0').to_u64() } else { vitals.core.height_of(took) }
-            beat_cell(level, cell == at, dots)
+            beat_cell(if height >= '0' && height <= '7' { (height - '0').to_u64() } else { vitals.core.height_of(took) }, cell - at, dots)
         } else { flat_cell(dots) }
         let part = (wide - right / shade * shade).to_f64() / wide.to_f64()
         add_bar(mut out, drawn, .Beat { n: (OLDEST + (255.0 - OLDEST) * part * part).to_u8() })
@@ -51,21 +50,53 @@ pub fn heart(beats: str, wide: u64, every: u64, at: u64, took: u64, dots: bool) 
 
 fn flat_cell(dots: bool) -> str { if dots { "⠤" } else { BARS[0].clone() } }
 
-/// One of the two cells of a beat. Dots are only four rows high, so two heights share one form.
-priv fn beat_cell(level: u64, left: bool, dots: bool) -> str {
-    if !dots { return if left { BARS[level].clone() } else { BARS[0].clone() } }
-    let (a, b) = match level { 0 | 1 => ("⠴", "⠤"), 2 | 3 => ("⠴", "⠦"), 4 | 5 => ("⠼", "⠧"), _ => ("⢼", "⡧") }
-    if left { a.clone() } else { b.clone() }
+/// Cell `i` of a beat. It goes up from the line, falls a little below it and comes back, and a long step swings on after that. Dots are only
+/// four rows high, so several heights share one form.
+priv fn beat_cell(level: u64, i: u64, dots: bool) -> str {
+    if !dots { return if i == 0 { BARS[level].clone() } else { BARS[0].clone() } }
+    let form: [str; 5] = if level < 2 { ["⠴", "⣦", "⠤", "⠤", "⠤"] } else if level < 5 { ["⠼", "⣧", "⠤", "⠤", "⠤"] } else { ["⢼", "⣧", "⠤", "⠴", "⠦"] }
+    if i < form.len() { form[i].clone() } else { flat_cell(dots) }
 }
 
-/// The line under the message: it beats while the agent that gets it works, lies flat while that one rests, and is pink when it asks.
+/// The line under the message: it beats while the agent that gets it works, or its helpers do, lies flat while that one rests, and is pink
+/// when it asks.
 fn App.heartbeat(a: App, wide: u64) -> Vec<Piece> {
     let still = std.text.repeat(flat_cell(a.look.dots), wide)
     let x = a.agents[a.addressed() ?? return [Piece { text: still, ink: .Faint }]]
-    if a.fresh && !a.is_overview() || !(x.state is "working" | "needs_you") { return [Piece { text: still, ink: .Faint }] }
+    if a.fresh && !a.is_overview() { return [Piece { text: still, ink: .Faint }] }
     if x.state == "needs_you" { return [Piece { text: still, ink: .Need }] }
-    heart(x.beats, wide, APART_BEATS, BEAT_AT, since(x.beat_from, a.now), a.look.dots)
+    let (beats, from) = if x.state == "working" { (x.beats.clone(), x.beat_from) } else { a.team_beats(x.id) }
+    if beats.is_empty() && x.state != "working" { [Piece { text: still, ink: .Faint }] } else { heart(beats, wide, APART_BEATS, BEAT_AT, since(from, a.now), a.look.dots) }
 }
+
+/// The newest steps of everybody under agent `lead` who works, and when the last one began. Who did something last comes last, so the line
+/// moves on with each step. Of the others only their order is known, so they take turns.
+fn App.team_beats(a: App, lead: str) -> (str, u64) {
+    let under: Set<str> = []
+    under.insert(lead.clone())
+    let busy: Vec<u64> = []
+    for i in 0..a.agents.len() {
+        // A helper is always newer than who started it.
+        if !under.contains(a.agents[i].parent) { continue }
+        under.insert(a.agents[i].id.clone())
+        if a.agents[i].state == "working" && !a.agents[i].beats.is_empty() { busy.push(i) }
+    }
+    if busy.is_empty() { return ("", 0) }
+    busy.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[x].beat_from.cmp(a.agents[y].beat_from) })
+    let out = ""
+    loop (back: u64 = TEAM_STEPS) {
+        if back == 0 { break () }
+        for i in busy {
+            let b = a.agents[i].beats
+            if b.len() >= 2 * back { out.push(b[b.len() - 2 * back..b.len() - 2 * back + 2]) }
+        }
+        continue(back - 1)
+    }
+    (out, a.agents[busy[busy.len() - 1]].beat_from)
+}
+
+/// Steps of each helper in the line of its lead.
+const TEAM_STEPS: u64 = 6
 
 /// The same in the few cells of a list. Where the beat is changes with every step, so it is seen to move.
 fn App.small_heart(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> { if x.state == "working" { heart(x.beats, wide, SMALL, x.beat_from % (SMALL - 1), since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", wide) }] } }

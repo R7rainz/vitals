@@ -30,6 +30,8 @@ const FOLDED: u64 = 8
 const DIFF: u64 = 12
 const PRINTED: u64 = 4
 const WRONG: u64 = 8
+/// Changed files that show by themselves at the end of a turn.
+const FILES: u64 = 5
 /// Letters of a question that is a question from its first word to its last.
 const SHORT: u64 = 400
 
@@ -94,13 +96,19 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
             wrap(pieces, width, 0, TOOL, mut out)
             if item.open { plain(item.output, .Text, width, if width < SLIM { 2 } else { TOOL }, mut out) }
         } else if item.can_undo && !item.open {
-            // All files on one row, those that were only changed by name alone, and how many lines at the right edge.
-            let tail = item.counted()
-            let room = std.u64.saturating_sub(width, join_text(tail).str_width())
-            let names = std.text.join([l.replace("changed  ", "").replace("new      ", "new ").replace("deleted  ", "deleted ") for l in item.output.lines()], "   ")
-            let pieces: Vec<Piece> = [Piece { text: pad(if names.is_empty() { item.text.clone() } else { names }, room), ink: .Called }]
-            pieces.append_move(move tail)
-            out.push(Line { pieces })
+            // A row for each file, those that were only changed by name alone, and at the right edge how many lines are new and gone.
+            let (files, counts) = (item.output.lines(), item.count.split("\n"))
+            let shown = if files.len() > FILES + 1 { FILES } else { files.len() }
+            for i in 0..shown {
+                let tail = counted(if i < counts.len() { counts[i] } else { "" })
+                let name = files[i].replace("changed  ", "").replace("new      ", "new ").replace("deleted  ", "deleted ")
+                let room = std.u64.saturating_sub(width, join_text(tail).str_width())
+                // Of a long path its end says most.
+                let row: Vec<Piece> = [Piece { text: pad(ui.tokens.fit(name, room, .Left), room), ink: .Called }]
+                row.append_move(move tail)
+                out.push(Line { pieces: row })
+            }
+            if shown < files.len() { out.push(Line { mute: true, pieces: [Piece { text: "▸ ${files.len() - shown} more files", ink: .Soft }] }) } else if files.is_empty() { out.push(Line { pieces: [Piece { text: item.text.clone(), ink: .Called }] }) }
         } else {
             // A small change is what people want to see. A long list folds.
             let small = item.can_undo && item.output.lines().len() <= DIFF
@@ -154,9 +162,9 @@ fn verb_of(name: str, live: bool) -> str {
 fn tagged(word: str, ink: Ink) -> Piece { Piece { text: fill(word, TOOL), ink } }
 
 /// `  +2 -1`: the lines that are new, and those that are gone.
-priv fn Item.counted(i: Item) -> Vec<Piece> {
+priv fn counted(count: str) -> Vec<Piece> {
     let out: Vec<Piece> = []
-    for part in std.text.split(i.count, " ") { if !part.is_empty() { out.push(Piece { text: "${if out.is_empty() { "  " } else { " " }}$part", ink: if part.starts_with("+") { .Live } else { .Bad } }) } }
+    for part in std.text.split(count, " ") { if !part.is_empty() { out.push(Piece { text: "${if out.is_empty() { "  " } else { " " }}$part", ink: if part.starts_with("+") { .Live } else { .Bad } }) } }
     out
 }
 
@@ -178,7 +186,7 @@ priv fn Item.light_question(i: Item, mut body: Vec<Line>) {
 priv fn headline(item: Item, right: str, width: u64) -> Line {
     let live = item.kind is .Step && item.state is .Running
     let bad = item.kind is .Step && item.state is .Failed
-    let tail = item.counted()
+    let tail = counted(item.count)
     if !right.is_empty() { tail.push(Piece { text: "  $right", ink: if bad && !item.is_no() { .Bad } else { .Soft } }) }
     let verb = if !item.wants_yes || bad { verb_of(item.name, live) } else if live { "asks" } else { "asked" }
     // The name of a tool nobody here knows does not fit into that column.
@@ -261,7 +269,7 @@ pub fn plain(text: str, ink: Ink, width: u64, indent: u64, mut out: Vec<Line>) {
 priv fn to_the_letter(text: str, width: u64, mut out: Vec<Line>) {
     for line in text.lines() {
         let at: u64 = 0
-        let left: u64 = 2
+        let left: u64 = 0
         loop {
             let rest: view str = line[at..]
             let end = byte_at(rest, std.num.max<u64>(std.u64.saturating_sub(width, left), 8))

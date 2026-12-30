@@ -228,14 +228,22 @@ priv fn App.offer_settings(a: App, line: str, typed: str) -> Vec<Offer> {
     if is_picked(name, now) { ranked(rows, word, 0) } else { rows }
 }
 
-/// The colours of the theme whose row is lit in that list, so the person sees each one before they take it.
-fn App.look_now(a: App) -> Look {
+/// While the person goes through the themes, the whole app wears the one whose row is lit. Afterwards it has its own look again. Runs before
+/// every frame.
+fn App.try_theme(mut a: App) {
+    if a.own_look is .Some(own) {
+        a.look = Look { pictures: a.look.pictures, cell_wide: a.look.cell_wide, cell_high: a.look.cell_high, tight: a.look.tight, ..own.clone() }
+        a.own_look = .None
+    }
     let line = if a.asked.is_empty() { a.box.input.text() } else { a.asked.clone() }
-    if !line.starts_with(THEMES) { return a.look.clone() }
+    if !line.starts_with(THEMES) { return }
     let rows = a.offered()
-    let word = if rows.is_empty() { return a.look.clone() } else { rows[a.lit_offer(rows)].text.clone() }
-    let (l, _) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { name: if word == USUAL { "" } else { word }, ..a.settings.theme.clone() }, ..a.settings.clone() })
-    Look { ground: l.ground, text: l.text, strong: l.strong, soft: l.soft, mark: l.mark, live: l.live, need: l.need, bad: l.bad, selected: l.selected, ..a.look.clone() }
+    if rows.is_empty() { return }
+    let word = rows[a.lit_offer(rows)].text.clone()
+    let theme = vitals.config.Theme { name: if word == USUAL { "" } else { word }, ..a.settings.theme.clone() }
+    let (l, _) = Look.of(vitals.config.Settings { theme, ..a.settings.clone() })
+    a.own_look = .Some(a.look.clone())
+    a.look = Look { ground: l.ground, text: l.text, strong: l.strong, soft: l.soft, mark: l.mark, live: l.live, need: l.need, bad: l.bad, selected: l.selected, ..a.look.clone() }
 }
 
 /// What a line begins with that picks a theme.

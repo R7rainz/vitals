@@ -2,10 +2,12 @@
 /// draws. Sizes are worked out once in `App.fit`, and the panes are in panes.blood.
 namespace vitals.tui
 
-/// Width of the list beside a timeline.
+/// Width of the list beside a timeline. In a window narrower than `FULL_PANEL` it is slim, and closed unless the keys are in it.
 const PANEL: u64 = 38
+const SLIM_PANEL: u64 = 32
+const FULL_PANEL: u64 = 100
 /// In a window narrower than this, the list takes all of it.
-const BOTH: u64 = 100
+const BOTH: u64 = 77
 
 /// How wide a chat has to be for wide margins, and those.
 const HAS_AIR: u64 = 72
@@ -39,6 +41,7 @@ pub fn App.fit(mut a: App, width: u64, height: u64, now: u64) {
     if a.split { if !same { a.fill_columns() } } else if a.has_both() != had_both {
         if a.has_both() { a.show_beside() } else if a.pane is .List { a.leave_reader() }
     }
+    a.try_theme()
     a.look.tight = !a.is_tall()
     a.renew_numbers()
     a.send_wishes(false)
@@ -110,15 +113,16 @@ pub fn App.list_rows(a: App) -> u64 { if a.has_both() { std.num.max<u64>(std.u64
 pub fn App.has_both(a: App) -> bool { a.width >= BOTH && !a.overview }
 
 /// The list shows while the keys work on it, and beside the timeline when the person opened it to stay.
-pub fn App.shows_list(a: App) -> bool { !a.rows.is_empty() && a.accounts is .None && (a.pane is .List || a.list_open && a.has_both()) }
+pub fn App.shows_list(a: App) -> bool { !a.rows.is_empty() && a.accounts is .None && (a.pane is .List || a.list_open && a.width >= FULL_PANEL && !a.overview) }
 
 /// One chat, and nothing instead of it.
 pub fn App.shows_chat(a: App) -> bool { a.accounts is .None && a.page is .None && !a.is_split() && (a.has_both() || !a.shows_list()) }
 
-pub fn App.list_width(a: App) -> u64 { if !a.shows_list() { 0 } else if a.has_both() { PANEL } else { a.width } }
+pub fn App.list_width(a: App) -> u64 { if !a.shows_list() { 0 } else if a.has_both() { a.panel() } else { a.width } }
+fn App.panel(a: App) -> u64 { if a.width < FULL_PANEL { SLIM_PANEL } else { PANEL } }
 
 /// Where everything beside the list starts, and its width.
-pub fn App.body_left(a: App) -> u64 { if a.shows_list() && a.has_both() { PANEL } else { 0 } }
+pub fn App.body_left(a: App) -> u64 { if a.shows_list() && a.has_both() { a.panel() } else { 0 } }
 fn App.main_width(a: App) -> u64 { a.width - a.body_left() - a.team_width() }
 
 /// Width of the timeline in focus, its margins included.
@@ -141,7 +145,7 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
     }
     v.row(width: .Fill, height: .Fill, background: t.base) { mut v =>
         if a.body_left() > 0 {
-            v.col(width: wide(PANEL), height: .Fill) { mut v => a.draw_panel(mut v, t) }
+            v.col(width: wide(a.panel()), height: .Fill) { mut v => a.draw_panel(mut v, t) }
         }
         v.col(width: wide(a.main_width()), height: .Fill) { mut v => a.draw_main(mut v, t) }
         if a.team.beside { v.col(width: wide(a.team_width()), height: .Fill, clip: true) { mut v => a.draw_team(mut v, t) } }

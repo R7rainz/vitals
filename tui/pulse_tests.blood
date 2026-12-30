@@ -37,7 +37,7 @@ test "while it runs, what happens now comes first" {
 
 test "a heartbeat has one beat for each step, the newest at the right and the brightest" {
     let row = heart("r0e7x3f7", 48, 12, 5, 0, true)
-    assert join_text(row) == "⠤⠤⠤⠤⠤⠴⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⢼⡧⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⢼⡧⠤⠤⠤⠤⠤"
+    assert join_text(row) == "⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⢼⣧⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠼⣧⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⢼⣧⠤⠴⠦⠤⠤"
     let last = 0u8
     for p in row {
         assert p.ink is .Beat { n } && n >= last
@@ -45,7 +45,7 @@ test "a heartbeat has one beat for each step, the newest at the right and the br
     }
     assert last == 255
     // Too narrow for all of them: the oldest go. The step that runs grows with the clock whenever something is drawn.
-    assert join_text(heart("r0e7x3f7", 12, 12, 5, 0, true)) == "⠤⠤⠤⠤⠤⢼⡧⠤⠤⠤⠤⠤"
+    assert join_text(heart("r0e7x3f7", 12, 12, 5, 0, true)) == "⠤⠤⠤⠤⠤⢼⣧⠤⠴⠦⠤⠤"
     assert join_text(heart("x.", 6, 6, 0, 50, true)) != join_text(heart("x.", 6, 6, 0, 50_000, true))
     // Without dots, and with nothing done yet, or text that is no list of steps.
     assert join_text(heart("r0x7", 12, 6, 2, 0, false)) == "▁▁▁▁▁▁▁▁█▁▁▁"
@@ -118,10 +118,11 @@ test "a turn that only answers has no pulse once the answer begins" {
     let _ = s.fill([ev(1, "user", "Hi")])
     assert !s.items[1].hidden && s.items[1].text == "Starting"
     let _ = s.take(ev(1, "delta", "Hel"))
-    assert s.items[1].hidden
+    // It stays under what it is about.
+    assert pulse_in(s) == 2 && s.items[2].hidden
     let _ = s.take(ev(2, "say", "Hello"))
     let _ = s.take(ev(3, "done", ""))
-    assert s.items[1].hidden && s.items[s.items.len() - 1].why == "2s"
+    assert s.items[pulse_in(s)].hidden && s.items[s.items.len() - 1].why == "2s"
 }
 
 test "a question, a failure and a failed check are never folded away" {
@@ -133,7 +134,7 @@ test "a question, a failure and a failed check are never folded away" {
     ])
     let shown = open_items(s)
     assert shown.contains("Which one?") && shown.contains("The check failed") && shown.contains("No more tokens")
-    let x = s.items[1]
+    let x = s.items[pulse_in(s)]
     assert x.tally.failed == 1 && x.beats[0].state is .Failed && x.took == 3000 && x.state is .Ok
 }
 
@@ -148,7 +149,7 @@ test "nothing behind a closed pulse is laid out, and search, Ctrl+O and a click 
     // A step without words of its own shows what it is.
     let bare = Story.new("a1", 0)
     let _ = bare.fill([ev(1, "user", "Go"), call_of(2, "Bash", "c", "{\"command\":\"make\"}")])
-    assert bare.items[1].text == "runs make"
+    assert bare.items[pulse_in(bare)].text == "runs make"
     // Also while a message is typed.
     press(mut app, "ihello")
     let _ = app.on_key('o', terminal.MOD_CTRL)

@@ -19,7 +19,9 @@ fn App.top_rows(a: App) -> u64 { a.team_head() + if !a.is_roomy() { 1 } else if 
 priv fn App.title(a: App) -> (str, str, str) {
     if a.page is .Some(_) { return ("", match a.sheet { .Usage => "Usage", .Changelog => "Changelog", .Update => "Update" }, "Esc goes back") }
     if a.accounts is .Some(_) { return ("", "Accounts", "Agents use the first one that is ready") }
-    let none = if a.agents.is_empty() && !(a.link is .Connecting | .Starting) { "No agents yet" } else { "" }
+    // Without a chat nothing else says what is there.
+    let (busy, n) = (a.count_of("working"), a.agents.len())
+    let none = if a.link is .Connecting | .Starting { "" } else if n == 0 { "No agents yet" } else if busy > 0 { "$busy working" } else { "$n ${if n == 1 { "agent" } else { "agents" }}" }
     if a.overview { return ("", "Your agents", "") }
     if !a.shows_chat() { return ("", if a.shows_list() && !a.has_both() { "Agents" } else { "Vitals" }, none) }
     let i = a.find(a.chat_id()) ?? return ("", if a.fresh { "New chat" } else { "Vitals" }, none)
@@ -37,10 +39,8 @@ fn App.news_of(a: App, x: vitals.core.Agent) -> str {
 /// `Lead   Name   more                 1 asks you`
 fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let room = a.main_width() - 2 * a.margin()
-    let facts = a.top_widgets(std.u64.saturating_sub(room, NAME_LEAST + APART))
-    let taken: u64 = 0
-    for w in facts { taken += w.words.str_width() + APART }
-    let rest = std.u64.saturating_sub(room, taken)
+    let asks = a.top_asks()
+    let rest = if asks is .Some(w) { std.u64.saturating_sub(room, w.words.str_width() + APART) } else { room }
     let (lead, title, more) = a.title()
     // Who leads it gives way first, then what else there is to say. Of the name something always stays.
     let before = if lead.is_empty() || lead.str_width() + 2 + title.str_width() > rest { "" } else { "$lead  " }
@@ -48,9 +48,9 @@ fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let said = pad(if more.is_empty() { "" } else { "   $more" }, rest - before.str_width() - name.str_width())
     v.row(width: wide(a.main_width()), height: .fixed(1)) { mut v =>
         a.line(mut v, t, a.margin() + rest, false, [Piece { text: "${a.edge()}$before", ink: .Soft }, Piece { text: name, ink: .Strong }, Piece { text: said, ink: .Soft }])
-        for w in facts {
+        if asks is .Some(w) {
             a.line(mut v, t, APART + w.words.str_width(), false, [Piece { text: "${std.text.repeat(" ", APART)}${w.words}", ink: w.ink }])
-            if w.name == "asks" { v.on_click(Msg.Click { on: .Asking }) }
+            v.on_click(Msg.Click { on: .Asking })
         }
     }
 }
