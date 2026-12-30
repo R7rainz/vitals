@@ -10,8 +10,8 @@ pub shareable service Hub {
     /// Registers a new agent and saves it.
     fn add(a: Agent) fails { std.sys.IoError };
     fn remove(id: str) fails { std.sys.IoError };
-    /// The folders of removed agents that had still done something after `since`. Nobody can look up any more what that was.
-    fn gone_since(since: u64) -> Vec<str>;
+    /// Whether an agent was removed that had still done something after `since`. Nobody can look up any more what that was.
+    fn gone_since(since: u64) -> bool;
     /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent and for an event that no
     /// longer fits, see `Agent.takes`.
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError };
@@ -33,8 +33,8 @@ pub shareable service Hub {
 priv struct HubState {
     agents: std.OrderedMap<str, Agent>
     stops: Set<str>
-    /// When the newest removed agent of a folder had last done something.
-    gone: Map<str, u64>
+    /// When any of the removed agents had last done something.
+    gone: u64
 }
 
 pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.sys.Clock } {
@@ -60,13 +60,11 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
     fn remove(id: str) fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
             std.sys.Fs.remove_tree(agent_dir(home, id))?
-            if s.agents.remove(id) is .Some(a) { s.gone.insert(a.dir.clone(), std.num.max(a.updated, s.gone.get_cloned(a.dir) ?? 0)) }
+            if s.agents.remove(id) is .Some(a) { s.gone = std.num.max(s.gone, a.updated) }
         })
     }
 
-    fn gone_since(since: u64) -> Vec<str> {
-        std.sync.Shared.with_mutex(state, { s => [dir.clone() for dir in s.gone.keys() if (s.gone.get_cloned(dir) ?? 0) >= since] })
-    }
+    fn gone_since(since: u64) -> bool { std.sync.Shared.with_mutex(state, { s => s.gone > 0 && s.gone >= since }) }
 
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
@@ -181,5 +179,5 @@ priv fn unsaved_end(e: Event) -> Option<Event> {
 priv fn fresh_state(agents: Vec<Agent>) -> std.sync.Shared<std.sync.Mutex<HubState>> {
     let map: std.OrderedMap<str, Agent> = std.OrderedMap.new()
     for a in agents { map.insert(a.id.clone(), a.clone()) }
-    std.sync.Shared.new_mutex(HubState { agents: map, stops: [], gone: Map.new() })
+    std.sync.Shared.new_mutex(HubState { agents: map, stops: [], gone: 0 })
 }

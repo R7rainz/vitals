@@ -85,7 +85,7 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
         match e.kind {
             // Cut off twice: the request is still the first one, and the steps add up.
             "user" => if !vitals.core.is_go_on(e) {
-                request = e.text.clone()
+                request = vitals.core.told(e.text, e.detail)
                 asked = seen
                 steps = []
             }
@@ -242,7 +242,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         }
         match e.kind {
             "need" => asks = !pauses
-            "message" => if e.mail() is .Some(text) { m.waiting.push((text.clone(), e.why.clone())) }
+            "message" => if e.mail() is .Some(text) { m.waiting.push((vitals.core.told(text, e.detail), e.why.clone())) }
             "stopped" => {
                 if m.cut { m.left.append_move(std.mem.take(mut m.waiting)) } else {
                     // As `Queue.forget` does.
@@ -253,10 +253,11 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
             }
             "user" => {
                 // One of them can be this very prompt.
-                for i in 0..m.left.len() { if m.left[i].0 == e.text { let _ = try m.left.remove(i); break } }
+                let said = vitals.core.told(e.text, e.detail)
+                for i in 0..m.left.len() { if m.left[i].0 == said { let _ = try m.left.remove(i); break } }
                 m.due = if vitals.core.is_go_on(e) { [] } else { m.left.clone() }
                 m.given = std.mem.take(mut m.left)
-                for i in 0..m.waiting.len() { if m.waiting[i].0 == e.text { let _ = try m.waiting.remove(i); break } }
+                for i in 0..m.waiting.len() { if m.waiting[i].0 == said { let _ = try m.waiting.remove(i); break } }
                 m.held = if asks { m.waiting.filter { w => w.1 != "you" } } else { [] }
                 if asks { m.waiting = m.waiting.filter { w => w.1 == "you" } }
                 m.given.append_cloned(m.held)

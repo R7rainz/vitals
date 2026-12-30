@@ -927,7 +927,7 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "ok"}}))
         self.answer(id, "yes", question=self.agent(id)["question"])
         self.until(lambda: len(runs()) == 3)
         done = runs()[2]
-        self.assertEqual((done["mode"], done["prompt"], self.agent(id)["mode"]), ("auto", "yes", "auto"))
+        self.assertEqual((done["mode"], done["prompt"], self.agent(id)["mode"]), ("auto", "yes\n\nThe chat is in auto now. Carry out your plan.", "auto"))
         self.assertTrue("start_helper" in done["offered"] and "offer_plan" not in done["offered"])
         self.assertEqual(self.wait(id, "idle")["turns"], 3)
 
@@ -1546,7 +1546,7 @@ exit 1
         """A Git that needs three seconds stands for a big project or a slow disk."""
         folder = tempfile.mkdtemp(prefix="vitals-git-")
         with open(f"{folder}/git", "w") as f:
-            f.write(f"#!/bin/sh\ncase \" $* \" in *' add '*) touch {folder}/adding; sleep 3;; esac\nexec {shutil.which('git')} \"$@\"\n")
+            f.write(f"#!/bin/sh\ncase \" $* \" in *' --exec-path '*) echo {folder}; exit;; *' add '*) touch {folder}/adding; sleep 3;; esac\nexec {shutil.which('git')} \"$@\"\n")
         os.chmod(f"{folder}/git", 0o755)
         repo, _ = self.project()
         path = os.environ["PATH"]
