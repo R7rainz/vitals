@@ -48,6 +48,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
   long it took (`vitals.core.height_of`). A failed step is red. `Agent.beats` has the newest 60 of every agent.
 - **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
 - **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
+- **A question that waited for a yes** and got none ends with a row of its own in bright letters: "Nothing was changed".
 - **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
 - **Helpers** stand inside the chat of their lead, as a score. See below.
 
