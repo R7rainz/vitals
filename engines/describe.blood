@@ -16,11 +16,9 @@ pub fn describe(tool: str, input: str) -> (str, str) {
         "bash" | "run_command" => if why.is_empty() { "Running ${short(text_at(v, "command"))}" } else { why.clone() }
         "grep" | "search" | "search_files" => "Searching the code for \"${short(text_at(v, "pattern"))}\""
         "glob" => "Looking for files like ${short(text_at(v, "pattern"))}"
-        "webfetch" | "fetch_page" => "Reading the page ${short(text_at(v, "url"))}"
-        "find_links" => "Listing the links on ${short(text_at(v, "url"))}"
+        "webfetch" | "fetch_page" => "${if text_at(v, "links").is_empty() { "Reading the page" } else { "Listing the links on" }} ${short(text_at(v, "url"))}"
         "extract" => "Picking out part of ${short(text_at(v, "url"))}"
-        "open_page" => "Opening ${short(text_at(v, "url"))} in a browser"
-        "screenshot" => "Taking a picture of ${short(text_at(v, "url"))}"
+        "open_page" => if is_set(v, "picture") { "Taking a picture of ${short(text_at(v, "url"))}" } else { "Opening ${short(text_at(v, "url"))} in a browser" }
         "websearch" => "Searching the web for \"${short(text_at(v, "query"))}\""
         "todowrite" => "Updating its task list"
         "start_helper" => "Starting a helper: ${short(text_at(v, "name"))}"
@@ -28,16 +26,19 @@ pub fn describe(tool: str, input: str) -> (str, str) {
         "message_agent" => "Writing to ${short(text_at(v, "agent"))}"
         "list_agents" => "Checking on the other agents"
         "ask_person" => "Asking you a question"
-        "show_settings" => "Looking at your Vitals settings"
-        "change_setting" => if text_at(v, "value").is_empty() {
+        "change_setting" => if text_at(v, "name").is_empty() {
+            "Looking at your Vitals settings"
+        } else if text_at(v, "value").is_empty() {
             "Putting the setting ${short(text_at(v, "name"))} back to its default"
         } else {
             "Changing the setting ${short(text_at(v, "name"))} to ${short(text_at(v, "value"))}"
         }
         "remind_me" => "Setting itself a reminder: ${short(text_at(v, "when"))}"
-        "save_automation" => "Setting up the automation ${short(text_at(v, "name"))}".trim()
-        "list_automations" => "Looking at the automations"
-        "delete_automation" => "Deleting an automation"
+        "save_automation" => if is_set(v, "delete") {
+            "Deleting an automation"
+        } else if std.json.encode(v) == "{}" {
+            "Looking at the automations"
+        } else { "Setting up the automation ${short(text_at(v, "name"))}".trim() }
         "use_skill" => "Loading the skill ${short(text_at(v, "name"))}"
         "toolsearch" => "Looking up which tools it has"
         "task" | "agent" => "Asking a helper: ${short(why)}"
@@ -52,6 +53,8 @@ pub fn describe(tool: str, input: str) -> (str, str) {
     }
     (sentence, reason)
 }
+
+priv fn is_set(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(x) && x.as_bool() == .Some(true) }
 
 priv fn file_name(path: str) -> str {
     let last = "a file"

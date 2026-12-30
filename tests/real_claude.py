@@ -1,5 +1,5 @@
 """Real, cheap Claude Code runs through the daemon. They cost a little, so they are run by hand.
-Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|busy|settings|switch]...
+Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|busy|settings|automate|switch]...
 `switch` needs a second login: VITALS_SECOND_LOGIN=<its folder>, such as ~/.vitals/logins/work"""
 import json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
 
@@ -132,7 +132,7 @@ def settings():
     """Plain words must end in the right two lines of vitals.lua, and nothing else."""
     with open(f"{home}/vitals.lua") as f:
         before = f.read()
-    id = start("Setup", "make the accent pink and use l for the next session")
+    id = start("Setup", "make the accent pink and use l to go to the next agent")
     settle()
     show(id)
     with open(f"{home}/vitals.lua") as f:
@@ -141,6 +141,27 @@ def settings():
     pink = [line for line in added if re.fullmatch(r'vitals\.theme\.accent = "#[fF][0-9a-fA-F]{5}"', line)]
     assert len(added) == 2 and len(pink) == 1 and 'vitals.keys.next = "l"' in added, "not the two lines asked for"
     print("settings: ok")
+
+
+def automate():
+    """Made and deleted with one yes each, also when it comes before the turn has ended."""
+    def agree(text):
+        settle()
+        a = next(a for a in agents() if a["id"] == id)
+        assert a["state"] == "needs_you" and text in a["doing"], a["doing"]
+        question, end = a["question"], time.time() + 120
+        call(f"/api/agents/{id}/prompt", {"text": "yes", "question": question})
+        while (a["question"] == question or a["state"] in ("queued", "working")) and time.time() < end:
+            a = next(a for a in agents() if a["id"] == id)
+        assert a["state"] == "idle", f"it asks again: {a['doing']}"
+    id = start("Planner", "Every weekday at 09:00, read notes.txt and tell me the launch colour. Set that up.")
+    agree("Save this automation?")
+    assert [a["when"] for a in call("/api/automations")] == ["weekdays 09:00"]
+    call(f"/api/agents/{id}/prompt", {"text": "Delete that automation again."})
+    agree("Delete this automation?")
+    show(id)
+    assert call("/api/automations") == []
+    print("automate: ok")
 
 
 def cut():
@@ -245,10 +266,10 @@ def serve():
 
 daemon = serve()
 try:
-    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review", "cut", "busy", "settings"]:
+    for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review", "cut", "busy", "settings", "automate"]:
         print(f"\n== {name}")
         {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review, "cut": cut, "busy": busy,
-         "settings": settings, "switch": switch}[name]()
+         "settings": settings, "automate": automate, "switch": switch}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()

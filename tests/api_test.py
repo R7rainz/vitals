@@ -91,6 +91,9 @@ class Api(unittest.TestCase):
         with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
             f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         self.log = f"{self.home}/daemon.log"
+        self.serve()
+
+    def serve(self):
         self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)],
                                      env={**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}, stderr=open(self.log, "a"))
         for _ in range(50):
@@ -336,6 +339,7 @@ class Api(unittest.TestCase):
         lines = lambda: open(began).read().splitlines() if os.path.exists(began) else []
         one = self.start()
         self.until(lambda: len(lines()) == 1)
+        time.sleep(2)  # the first turn starts without a look at the computer, which follows at once
         two = self.start()
         agent = lambda id: next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)
         self.until(lambda: agent(two)["held"])
@@ -358,14 +362,45 @@ class Api(unittest.TestCase):
         self.wait(two, "idle")
         self.assertEqual([e["ok"] for e in self.events(two) if e["kind"] == "busy"], [False, True])
 
+    def test_no_waiting_command_starts_because_vitals_closes(self):
+        """It could be a `git push`, and nobody would see it. The one that runs is ended, at the latest by the next Vitals."""
+        computer.pretend(self.home, computer.BUSY)
+        self.accounts("first")
+        for how in (signal.SIGTERM, signal.SIGKILL):
+            began = f"{self.dir}/began{how}"
+            long = ("run_command", {"command": f"echo x >> {began}; while true; do sleep 0.1; done", "description": "Long"})
+            Model.script = {"first": [anthropic(long), anthropic(long)]}
+            for id in (self.start(), self.start()):
+                self.wait(id, "working")
+            self.until(lambda: os.path.exists(began) and sum(a["held"] for a in self.call("GET", "/api/state")[1]["agents"]) == 1)
+            self.proc.send_signal(how)
+            self.proc.wait(20)
+            time.sleep(2)
+            self.assertEqual(open(began).read(), "x\n")
+            self.serve()
+            computer.pretend(self.home, computer.BUSY)
+
+    def test_switching_the_brake_off_lets_all_go_at_once(self):
+        self.accounts("first")
+        long = ("run_command", {"command": f"echo x >> {self.dir}/began; while [ ! -e {self.dir}/go ]; do sleep 0.1; done", "description": "Long"})
+        Model.script = {"first": [anthropic(long) for _ in range(4)] + [anthropic("Ready") for _ in range(4)]}
+        ids = [self.start() for _ in range(4)]
+        held = lambda: sum(a["held"] for a in self.call("GET", "/api/state")[1]["agents"])
+        self.until(lambda: held() == 2)  # a team that begins together starts two commands on 4 cores, however calm they are
+        self.call("POST", "/api/config", {"line": "vitals.calm = false"})
+        self.until(lambda: open(f"{self.dir}/began").read() == "x\n" * 4 and held() == 0, seconds=3)
+        open(f"{self.dir}/go", "w").close()
+        for id in ids:
+            self.wait(id, "idle")
+
     def test_nobody_waits_on_a_calm_computer_or_with_the_brake_off(self):
         self.accounts("first")
         nice = ("run_command", {"command": "ps -o nice= -p $$", "description": "Look"})
-        for load, line, more in ((computer.CALM, "vitals.calm = true", 10), (computer.BUSY, "vitals.calm = false", 0)):
+        for load, line, more, many in ((computer.CALM, "vitals.calm = true", 10, 2), (computer.BUSY, "vitals.calm = false", 0, 5)):
             computer.pretend(self.home, load)
             self.assertEqual(self.call("POST", "/api/config", {"line": line})[1]["calm"], more > 0)
-            Model.script = {"first": [anthropic(nice, pause=1) for _ in range(3)] + [anthropic("Ready") for _ in range(3)]}
-            for id in [self.start() for _ in range(3)]:
+            Model.script = {"first": [anthropic(nice, pause=1) for _ in range(many)] + [anthropic("Ready") for _ in range(many)]}
+            for id in [self.start() for _ in range(many)]:
                 self.wait(id, "idle")
                 events = self.events(id)
                 self.assertNotIn("busy", [e["kind"] for e in events])

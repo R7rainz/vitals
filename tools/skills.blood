@@ -3,7 +3,9 @@ namespace vitals.tools
 
 /// Claude Code cuts tool descriptions at 2,048 characters.
 const MAX_LIST: u64 = 1900
-const MAX_ABOUT: u64 = 240
+/// Every request pays for this: what a skill does, and when to use it. Its own text has the rest.
+const MAX_ABOUT: u64 = 80
+const MAX_WHEN: u64 = 160
 
 @derive(std.Json)
 struct UseSkill { name: str }
@@ -13,15 +15,31 @@ pub fn skill_tools(skills: Vec<vitals.skills.Skill>) -> Vec<Tool> {
     let left_out: Vec<str> = []
     for s in skills {
         if s.typed { continue }
-        let line = "\n- ${s.name}: ${vitals.engines.clip(s.about, MAX_ABOUT)}"
+        let line = "\n- ${s.name}: ${brief(s.about)}"
         if list.len() + line.len() > MAX_LIST { left_out.push(s.name.clone()) } else { list.push(line) }
     }
     if !left_out.is_empty() { list.push(vitals.engines.clip("\nAlso: ${std.text.join(left_out, ", ")}", 120)) }
     [Tool {
         name: "use_skill"
         about: list
-        schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"Name from the list"}},"required":["name"]}"#
+        schema: r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#
     }]
+}
+
+/// The first sentence, and the one that begins with "Use". Without that one a model does not know when to take the skill.
+fn brief(about: str) -> str {
+    let all = std.text.join(about.split_whitespace(), " ")
+    let what = first_sentence(all, MAX_ABOUT)
+    let at = all.find(". Use ") ?? return what
+    "$what ${first_sentence(all[at + 2..all.len()].clone(), MAX_WHEN)}"
+}
+
+/// As many whole words of it as fit.
+priv fn first_sentence(text: str, most: u64) -> str {
+    let end = if (try text.find(". ")) is .Ok(at) { at + 1 } else { text.len() }
+    if end <= most { return text[0..end].clone() }
+    let kept = text[0..text.floor_char_boundary(most)].clone()
+    "${kept[0..kept.rfind(" ") ?? kept.len()]}…"
 }
 
 pub fn run_skill(name: str, input: str, skills: Vec<vitals.skills.Skill>) -> Option<ToolOutput> {

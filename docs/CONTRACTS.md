@@ -8,7 +8,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 | Kind | Meaning | Uses |
 |---|---|---|
-| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>` |
+| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
@@ -21,7 +21,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
 | `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
-| `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` as for `user` |
+| `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it. `detail`: what a yes would do, for Vitals itself |
 | `note` | something the person should know. Changes nothing | `text` |
 | `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
@@ -68,8 +68,8 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
   when the name is not in this group
 
 Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
-`show_settings` and `change_setting`, which only a turn the person started may use, and no helper can), `automations`
-(`list_automations`, `save_automation`, `delete_automation` under the same rule, and `remind_me` for everyone). They are joined in
+`change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
+`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
@@ -246,7 +246,8 @@ A look costs about 46 ms of processor time and one at the battery 11 ms more, me
 `Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
 `question` that was on the person's screen. When another one has taken its place, the answer is refused with 409, so nobody says
 yes to what they have not seen. `yes`, `y` or `ok` to a question about an automation does it at once, without a turn and without
-tokens. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
+tokens. While the turn that asked still runs, the agent reads the yes after it, and in `detail` what was done, so it does not ask
+again. Such a yes has to name its question. It is refused too when something it is about has changed since. Any other text
 goes to the agent as a prompt, and the question is closed.
 
 Only the person closes a question, or the lead when its helper asks. The word of a lead is an answer like any other, never a yes
@@ -272,16 +273,24 @@ those that still wait.
 So that many agents do not choke it. `vitals.calm = false` switches all of this off.
 
 - **Lower priority.** A runner, and all it starts, runs with `nice` 10. So the person's own programs and Vitals itself go first.
-- **Busy** is a load of more than 1.5 for each core over the last minute, less than 10% of the memory free, or a Mac that says it is
-  hot. Calm again is a load below 1, 15% free and no heat. Vitals looks every 5 seconds, and only while a turn runs.
+- **Busy** is a load of more than 1.5 for each core, less than 10% of the memory free, or a Mac that says it is hot. Calm again is a load
+  below 1, 15% free and no heat. The load is the higher one of the last minute's average and of this moment, which Vitals works out from
+  two averages. When fewer than half of the cores are wanted at this moment, the average does not count: it remembers a crowd for
+  minutes after it has gone. Vitals looks every 5 seconds, and only while a turn runs.
 - **Commands** then take turns, oldest first: one for every 4 cores, and always one. The project's check is such a command too. One that
   runs already is left alone.
+- **Many at once.** A look notices a command only after it has begun, and a team begins together. So also while it is calm, only one
+  command for every 2 cores may have begun in the last 10 seconds, and always two. Older ones do not count, so a command that runs for
+  hours holds up nobody.
+- **Quick commands never wait**, such as `ls`, `grep` or `git status`. `QUICK` in `daemon/calm.blood` lists them.
 - **Turns** then wait as well, but 2 always go on. What the person sent goes before what agents sent.
 - Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
   ended it. A command that Claude Code puts in the background gives its place back at once.
 
-A command asks with `POST /room/<agent>/<pass>` and `{"tool_use_id"}`, and **the end of the answer means that it may start**. While it has
-to wait, only the head of the answer comes. After any failure it starts too. `<pass>` is `room_pass` in `core/home.blood`: it lets one
+A command asks with `POST /room/<agent>/<pass>` and `{"tool_use_id","tool_input":{"command"}}`, and **the end of the answer means that it may start**. While it has
+to wait, only the head of the answer comes. After any failure it starts too, but not when Vitals has
+ended: closing stops all runners before it lets go of these answers, and ours look whether Vitals still answers. Only a command of
+Claude Code may start when Vitals is killed. `<pass>` is `room_pass` in `core/home.blood`: it lets one
 agent's commands stand in the line and nothing more, because Claude Code gets it in its arguments, where others can read it.
 Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`.
 
@@ -346,7 +355,7 @@ folder during a turn counts as that turn's, so agents that edit side by side sho
 `vitals.slots = 8`, `vitals.theme.accent = "#0a7"`. A missing file means the defaults. A broken one means the defaults
 plus `error` in `GET /api/config`, which the page shows.
 
-The full list, with what each one does and its default, is `config/catalog.blood`. It is what `show_settings` shows.
+The full list, with what each one does and its default, is `config/catalog.blood`. It is what `change_setting` lists.
 
 - `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
