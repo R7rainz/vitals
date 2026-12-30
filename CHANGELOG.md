@@ -13,6 +13,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Log in to another Claude account when yours is used up, and your chats go on with it, also when you did that in a terminal or while Vitals was closed. Before, the new login could be taken for used up as well, and everything waited for days.
 - `Tab` goes straight to the helper that asks you. Before, it could stop at another one that then got your answer. After `Esc` it also finds one in a team you folded away.
 - When work moves on to another account, the chat says that it is a login: "Goes on with the login work, because the login main is used up until 15:40".
+- Stop pressed right after you sent a message no longer says "Stopped" while a command still runs for a moment.
 
 ## 0.1.0 (2026-12-30)
 

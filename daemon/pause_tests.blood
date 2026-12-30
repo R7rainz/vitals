@@ -179,6 +179,24 @@ test "whoever is stopped neither waits again nor goes on, also when that was dec
     }
 }
 
+test "Stopped is said at once only while nothing of the turn can run yet" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { http.SseHub.Memory(http.SseHubConfig {}), vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, Schedule.Live(tmp.path(), []) } {
+            for begun in [true, false] {
+                vitals.core.Hub.add(chat("$begun"))?
+                send("$begun", "Paint", "you")?
+                let _ = Queue.take()
+                Queue.begins("$begun")
+                if !begun { Queue.ended("$begun") }
+                stop_agent(vitals.core.Hub.find("$begun") ?? chat(""), "")
+                assert state_of("$begun").0 == (if begun { "queued" } else { "stopped" }) && vitals.core.Hub.take_stop("$begun")
+            }
+        }
+    }
+}
+
 test "what the person wrote to an agent that waits is not lost when they stop it" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
