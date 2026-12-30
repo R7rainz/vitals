@@ -1,0 +1,19 @@
+namespace vitals.daemon
+
+test "a check counts in every copy of its project, and nowhere else" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (top, home) = (std.sys.Fs.resolve(tmp.path())?, "${tmp.path()}/home")
+        let p = saves_agent(tmp.path())?.dir
+        let _ = saves_sh(p, "mkdir sub; git worktree add -q ../copy; mkdir ../other; cd ../other; git init -q; cd ..; git clone -q --bare p bare.git; git -C bare.git worktree add -q ../left; git -C bare.git worktree add -q ../right")?
+        set_check(home, "$p/sub", "sh prove.sh")?
+        set_check(home, "$top/left", "make")?
+        for (dir, command, project) in [("p", "sh prove.sh", "p"), ("p/sub", "sh prove.sh", "p"), ("copy", "sh prove.sh", "p"), ("other", "", "other"), ("right", "make", "bare.git"), ("", "", "")] {
+            let v = view_check(home, "$top/$dir")
+            assert v.command == command && v.project == (if project.is_empty() { "" } else { "$top/$project" })
+        }
+        let refused: Option<()> = try set_check(home, top, "make")
+        assert refused is .None
+    }
+}

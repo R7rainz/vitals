@@ -127,11 +127,9 @@ test "a finished chat closes with all it has, and work opens it" {
         assert x.closed.is_empty()
     }
     // What the person may still want to see. They can close it, its lead cannot.
-    for x in [Agent { state: "failed", ..before.clone() }, Agent { cut_off: true, state: "stopped", ..before.clone() }, Agent { wakes: 9000, ..before.clone() }] {
+    for x in [Agent { state: "failed", ..before.clone() }, Agent { state: "needs_you", ..before.clone() }, Agent { cut_off: true, state: "stopped", ..before.clone() }, Agent { wakes: 9000, ..before.clone() }] {
         assert !x.takes(by_lead) && x.takes(by_person)
     }
-    let asks = Agent { state: "needs_you", ..before.clone() }
-    assert !asks.takes(by_lead) && !asks.takes(by_person)
 }
 
 test "an agent without an account waits, and waiting is not work" {
@@ -149,4 +147,24 @@ test "an agent without an account waits, and waiting is not work" {
     assert a.paused && a.state == "needs_you" && a.question == 6
     a.apply(at(62_000, 7, "stopped", "Stopped"))
     assert !a.paused && a.state == "stopped" && a.worked_ms == 2000
+}
+
+test "one that waits for the computer says so until it goes on, and only while it has a turn" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    let waits = Event { ok: false, ..at(1100, 2, "busy", "") }
+    assert !a.takes(waits)
+    a.apply(at(1000, 1, "user", "hi"))
+    assert a.takes(waits)
+    a.apply(waits)
+    assert a.held && a.state == "queued"
+    a.apply(at(1200, 3, "status", "Starting"))
+    a.apply(at(1300, 4, "tool", "Runs tests"))
+    a.apply(waits)
+    // What it wanted to do stays readable.
+    assert a.held && a.state == "working" && a.doing == "Runs tests"
+    a.apply(at(1400, 5, "busy", ""))
+    assert !a.held
+    a.apply(waits)
+    a.apply(at(1500, 6, "stopped", "Stopped"))
+    assert !a.held && !a.takes(waits)
 }

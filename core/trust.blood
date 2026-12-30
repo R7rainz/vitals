@@ -74,14 +74,18 @@ pub fn project_at(dir: str) -> (str, str) needs { std.sys.Fs } {
 }
 
 /// A copy made by `git worktree` names its original in a file. That counts only when the original knows the copy too: a stranger's
-/// folder can name any project.
+/// folder can name any project. The original of a bare repository's copies is the repository. Either name may be relative.
+/// shortcut: a copy of a submodule is a project of its own, follow `core.worktree` when somebody minds.
 priv fn original_of(root: str) -> str needs { std.sys.Fs } {
     let link = read_small("$root/.git") ?? return root.clone()
     if !link.starts_with("gitdir: ") { return root.clone() }
-    let record = std.sys.Fs.resolve(link["gitdir: ".len()..].trim()) ?? return root.clone()
-    let at = record.find("/.git/worktrees/") ?? return root.clone()
+    let record = std.sys.Fs.resolve(std.path.join(root, link["gitdir: ".len()..].trim())) ?? return root.clone()
+    let store = std.text.strip_suffix(std.path.parent(record) ?? "", "/worktrees") ?? return root.clone()
     let back = read_small("$record/gitdir") ?? return root.clone()
-    if (std.sys.Fs.resolve(back.trim()) ?? "") == "$root/.git" { record[0..at].clone() } else { root.clone() }
+    if (std.sys.Fs.resolve(std.path.join(record, back.trim())) ?? "") != "$root/.git" { return root.clone() }
+    if store.ends_with("/.git") { return store[0..store.len() - "/.git".len()].clone() }
+    // No repository but a project with a folder of that name, which a stranger can have filled.
+    if std.sys.Fs.exists("$store/.git") ?? true { root.clone() } else { store.clone() }
 }
 
 priv fn read_small(file: str) -> Option<str> needs { std.sys.Fs } {

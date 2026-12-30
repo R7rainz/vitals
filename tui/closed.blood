@@ -19,9 +19,12 @@ fn App.close_chat(mut a: App, what: str) {
     if !only && !what.is_empty() && what != "chat" { return a.say("/close closes this chat, and /close helpers its helpers that have finished", true) }
     let all = a.agents.filter { x => x.parent == id && (!only || x.is_finished()) }
     if only && all.is_empty() { return a.say("No helper of $name has finished", false) }
-    if !only && (a.can_stop(id) || all.any({ x => a.can_stop(x.id) })) { return a.say("Stop $name first, then close it", false) }
+    if !only && !a.can_close(id) { return a.say("Stop $name first, then close it", false) }
     if all.is_empty() { a.calls.push(.Close { id, only }) } else { a.confirm = .Some(.Close { id, count: all.len(), only }) }
 }
+
+/// Whether nothing works in it or for it. A question may be open: it stays in the chat.
+fn App.can_close(a: App, id: str) -> bool { !a.agents.any({ x => (x.id == id || x.parent == id) && x.is_busy() }) }
 
 fn App.has_closed(mut a: App, id: str, only: bool, text: str) {
     let n = (std.json.decode<vitals.daemon.Closed>(text) ?? vitals.daemon.Closed { closed: 1 }).closed

@@ -1,0 +1,159 @@
+/// Keeps many agents from choking the computer: when it counts as busy, and how a turn and a command wait for their place in
+/// `room.blood`. The look is nearly free and happens only while a turn runs. The numbers for the screen are in `machine.blood`.
+namespace vitals.daemon
+
+/// What decides whether the computer is busy. `load` is how many programs want to run for each core, over the last minute, and
+/// `free` the share of the memory that is free. What the system does not tell stays harmless.
+@derive(Copy, std.Show)
+struct Strain { cores: u64 = 0, load: f64 = 0.0, free: f64 = 1.0, hot: bool = false }
+
+/// Busy from the first number on, and calm again only at the second, so that it does not change back and forth.
+const LOADS: (f64, f64) = (1.5, 1.0)
+const FREE: (f64, f64) = (0.1, 0.15)
+/// With fewer than this for each core right now, the average is only a memory of what has ended.
+const IDLE: f64 = 0.5
+/// How much of the average is left when both systems renew it, every 5 seconds.
+const LOAD_KEPT: f64 = 0.92
+
+/// `now` is what `load_now` works out. It notices a crowd at once and the average keeps it in mind, because `now` jumps. Taken
+/// for calm by mistake, a computer gets only the few commands that may be young, until the next look.
+fn is_busy(was: bool, s: Strain, now: f64) -> bool {
+    let load = if now > IDLE { std.num.max<f64>(now, s.load) } else { now }
+    s.hot || load > (if was { LOADS.1 } else { LOADS.0 }) || is_short(was, s)
+}
+
+/// Whether memory runs out.
+fn is_short(was: bool, s: Strain) -> bool { s.free < (if was { FREE.1 } else { FREE.0 }) }
+
+/// How many programs want to run for each core at this moment, from two averages that follow each other. The average itself
+/// remembers a crowd for minutes after it has gone.
+fn load_now(before: f64, load: f64) -> f64 { (load - before * LOAD_KEPT) / (1.0 - LOAD_KEPT) }
+
+/// How the lower priority is given, the same on a Mac and on Linux. Everything a runner starts inherits it.
+fn gentle(cmd: std.sys.Command, home: str) -> std.sys.Command needs { std.sys.Fs } {
+    if !vitals.config.load(home).calm { return cmd.clone() }
+    let out = std.sys.command("nice")
+    out.args = ["-n", "10", cmd.program.clone()]
+    out.args.append_move(cmd.args.clone())
+    out
+}
+
+/// For everybody who watches a turn or waits for one. Whoever comes first after `LOOK_MS` looks for all.
+fn look_if_due() needs { Room, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !Room.look_is_due(vitals.core.now_ms()) { return }
+    let strain = if vitals.config.load(vitals.core.Hub.home()).calm { Option<Strain>.Some(look_at_strain()) } else { Option<Strain>.None }
+    Room.seen(strain, vitals.core.now_ms())
+}
+
+priv fn look_at_strain() -> Strain needs { std.sys.Process } {
+    if std.os.linux() { return linux_strain(said_by(["/bin/sh", "-c", "getconf _NPROCESSORS_ONLN; cat /proc/loadavg /proc/meminfo"])) }
+    let heat = heat_in(said_by(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"]))
+    // Some languages write numbers with a comma.
+    mac_strain(said_by(["env", "LC_ALL=C", "sysctl", "-n", "hw.logicalcpu", "kern.memorystatus_level", "vm.loadavg"]), heat)
+}
+
+/// Three lines: the cores, the free memory in percent, and `{ 1.20 1.31 1.40 }`.
+fn mac_strain(text: str, heat: Option<str>) -> Strain {
+    let l = [x.trim().clone() for x in text.lines()]
+    let hot = heat is .Some(h) && (h == "hot" || h == "critical")
+    if l.len() != 3 { return Strain { hot } }
+    strain_of(l[0], std.text.split_whitespace(l[2]).get_cloned(1) ?? "", (std.num.parse_f64(l[1]) ?? 100.0) / 100.0, hot)
+}
+
+/// The cores, then what the two files in /proc hold.
+fn linux_strain(text: str) -> Strain {
+    let l = text.split("\n")
+    let (total, free) = (kilobytes(text, "MemTotal:"), kilobytes(text, "MemAvailable:"))
+    strain_of(l.get_cloned(0) ?? "", (l.get_cloned(1) ?? "").split(" ").get_cloned(0) ?? "", if total == 0 { 1.0 } else { free.to_f64() / total.to_f64() }, false)
+}
+
+priv fn strain_of(cores: str, load: str, free: f64, hot: bool) -> Strain {
+    let n = std.num.parse_u64(cores.trim()) ?? 0
+    Strain { cores: n, load: if n == 0 { 0.0 } else { (std.num.parse_f64(load) ?? 0.0) / n.to_f64() }, free, hot }
+}
+
+/// How the waiting of a turn ended. `GaveWay`: it is back in the line, because the person waits for another one.
+enum Waited { Go, Stopped, GaveWay }
+
+/// Waits until the turn may start, or Vitals closes.
+fn wait_for_turn(job: Job) -> Waited
+    needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+{
+    loop {
+        // Some go on in any case, so they do not pay for a look.
+        let first = Queue.is_yours(job)
+        if Room.turn_may_start(job.agent, first, vitals.core.now_ms()) { return .Go }
+        look_if_due()
+        if !Room.is_known(vitals.core.now_ms()) {
+            // Another one looks for all of us right now.
+            std.sys.Clock.sleep(std.time.millis(10))
+            continue
+        }
+        if Room.turn_may_start(job.agent, first, vitals.core.now_ms()) { return .Go }
+        say_held(job.agent, true)
+        for _ in 0..5 {
+            std.sys.Clock.sleep(std.time.nanos(POLL_NS))
+            if vitals.core.Hub.take_stop(job.agent) { return .Stopped }
+            if Queue.is_closed() { return .Go }
+            if Queue.give_way(job) { return .GaveWay }
+        }
+    }
+}
+
+/// What Claude Code sends before a command, and we ourselves. The rest of it is not needed.
+@derive(std.Json)
+struct NextCommand { tool_use_id: str, tool_input: CommandText = CommandText {} }
+
+@derive(std.Json)
+struct CommandText { command: str = "" }
+
+/// Programs that are done in a moment. An agent starts dozens of them for each task, and behind a build they would cost it minutes.
+const QUICK: Vec<str> = ["cat", "cd", "cut", "date", "echo", "file", "grep", "head", "ls", "mkdir", "printf", "pwd", "rg", "sed", "sort", "stat", "tail", "test", "tr", "true", "uniq", "wc", "which"]
+const QUICK_GIT: Vec<str> = ["blame", "branch", "diff", "log", "ls-files", "rev-parse", "show", "status"]
+
+/// Whether a command is made of nothing but quick programs. Only its cost counts here, not what it may do, and what cannot be told
+/// is not quick.
+fn is_quick(command: str) -> bool {
+    if command.contains("$(") || command.contains("`") || command.contains("<(") { return false }
+    let parts = command.replace("2>&1", "").replace("&", "\n").replace("|", "\n").replace(";", "\n").split("\n")
+    let any = false
+    for p in parts {
+        let words = p.split(" ").filter { w => !w.is_empty() }
+        if words.is_empty() { continue }
+        if !(QUICK.contains(words[0]) || (words[0] == "git" && words.len() > 1 && QUICK_GIT.contains(words[1]))) { return false }
+        any = true
+    }
+    any
+}
+
+/// `POST /room/{agent}/{pass}`: a command asks whether it may start. The end of the answer means that it may, so while it has
+/// to wait only the head goes out. See docs/CONTRACTS.md.
+fn room_for(meta: http.RequestMeta, req: http.Request, key: str) -> http.Outcome
+    needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+{
+    let id = req.param(0) ?? ""
+    if !same(req.param(1) ?? "", vitals.core.room_pass(key, id)) { return .Reply(problem(403, "This pass is not for this agent")) }
+    let ask = req.json<NextCommand>() catch { http.Answered { .. } => return .Reply(problem(422, "The request is not in the expected form")) }
+    // Nothing would give the place back after the turn, and without a number nothing could find it.
+    if ask.tool_use_id.is_empty() || is_quick(ask.tool_input.command) || !Queue.is_busy(id) || may_go(id, ask.tool_use_id, meta.conn_id.raw()) { return .Reply(http.Response.text(200, "")) }
+    .Pull { head: http.ResponseHead.ok() }
+}
+
+/// Whether the answer on this connection may end now.
+fn still_waits(conn: u64) -> bool needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    // While Vitals closes the places of those that end are free, and nothing may start in them.
+    if Queue.is_closed() || !Room.has_news(conn) { return true }
+    let (id, call) = Room.command_on(conn) ?? return false
+    !may_go(id, call, conn)
+}
+
+priv fn may_go(id: str, call: str, conn: u64) -> bool needs { Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let go = Room.command_may_start(id, call, conn, vitals.core.now_ms())
+    // While another of its commands goes on, the agent works.
+    say_held(id, !go && !Room.has_command(id))
+    go
+}
+
+priv fn say_held(id: str, held: bool) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    if vitals.core.Hub.find(id) is .Some(a) && a.held != held { publish(vitals.core.Event { kind: "busy", agent: id.clone(), ok: !held }) }
+}

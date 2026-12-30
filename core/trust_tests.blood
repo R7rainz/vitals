@@ -70,6 +70,17 @@ test "a copy belongs to its original only when the original knows it" {
         put("$base/worse/record/gitdir", "$base/worse/.git\n")?
         put("$base/worse/.git", "gitdir: $record/../../../../worse/record\n")?
         for name in ["bad", "worse"] { assert project_at("$base/$name") == ("$base/$name", "$base/$name") }
+        // With relative names, as Git writes them when it is told to.
+        put("$base/main/.git/worktrees/near/gitdir", "../../../../near/.git\n")?
+        put("$base/near/.git", "gitdir: ../main/.git/worktrees/near\n")?
+        assert project_at("$base/near").1 == "$base/main"
+        // Of a bare repository. A folder of that name in a project is none.
+        for (store, original) in [("bare.git", "$base/bare.git"), ("main", "$base/of-main")] {
+            let copy = "$base/of-${store.replace(".git", "")}"
+            put("$base/$store/worktrees/x/gitdir", "$copy/.git\n")?
+            put("$copy/.git", "gitdir: $base/$store/worktrees/x\n")?
+            assert project_at(copy).1 == original
+        }
         // A project inside a project is one of its own.
         put("$base/main/inner/.git/HEAD", "")?
         assert project_at("$base/main/inner").1 == "$base/main/inner"

@@ -59,6 +59,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   `ANTHROPIC_API_KEY` in the environment wins over all of them, so an account with a folder of its own does not get it.
 - **`--resume` finds a conversation by its file** `projects/<folder>/<id>.jsonl`, also when it was copied from another config folder.
   Without it the turn ends with `No conversation found` in `errors`, and `result` is missing.
+- **A PreToolUse hook can hold a command, and the `http` kind costs nothing we could measure** (2.1.358, 2026-12-30). A program
+  as a hook cost each command 23 ms, a tool of an MCP server 10 ms. The wait does not count against the command's own time, the
+  project's hooks still run, and any failure lets the command run. An MCP tool that answers without text refuses it.
 
 ## Prompts for models
 
@@ -136,6 +139,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   that one keeps its rights.
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
+- **A new key in an update can switch off somebody's settings.** `w` for closing a chat clashed with a person's own `w`, and with a clash all of
+  `vitals.lua` is left out. A new key gives way to one the person picked: see `gives_way` in `config/catalog.blood`.
+
+- **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
+  command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
 
 ## A new computer does not have `~/.local/bin` in its PATH
 

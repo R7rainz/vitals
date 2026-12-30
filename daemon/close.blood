@@ -23,9 +23,9 @@ fn close_chat(req: http.Request, agent: vitals.core.Agent) -> http.Response
         let only = (std.url.query_param(query, "only") ?? "") == "helpers"
         let all = below(agent.id).filter { h => h.closed.is_empty() && (!only || h.is_finished()) }
         if !only {
-            let busy = all.filter({ h => !rests(h) }).len()
-            if !rests(vitals.core.Hub.find(agent.id) ?? agent) { fail No { status: 409, message: "Stop ${agent.name} before closing it" } }
-            if busy > 0 { fail No { status: 409, message: "${if busy == 1 { "A helper" } else { "$busy helpers" }} of ${agent.name} still work or ask something. Stop them first, or close only those that have finished" } }
+            let busy = all.filter({ h => occupied(h) }).len()
+            if occupied(vitals.core.Hub.find(agent.id) ?? agent) { fail No { status: 409, message: "Stop ${agent.name} before closing it" } }
+            if busy > 0 { fail No { status: 409, message: "${if busy == 1 { "A helper" } else { "$busy helpers" }} of ${agent.name} still work. Stop them first, or close only those that have finished" } }
         }
         for h in all { close(h.id, "you")? }
         if only {
@@ -46,9 +46,6 @@ fn open_chat(agent: vitals.core.Agent) -> http.Response needs { vitals.core.Hub,
     }
     current(agent.id)
 }
-
-/// Whether no turn runs and no question is open.
-priv fn rests(a: vitals.core.Agent) -> bool needs { Queue } { !occupied(a) && a.state != "needs_you" }
 
 priv fn close(id: str, by: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     must_save(vitals.core.Event { kind: "closed", agent: id.clone(), why: by.clone(), text: if by == "you" { "Closed" } else { "Closed by its lead" } })?

@@ -51,10 +51,16 @@ pub fn random_hex(n: u64) -> str needs { std.sys.Random } fails { std.os.Errno }
 
 /// Shows that the daemon on `port` knows the key, without saying it. The port is part of it, so another program cannot
 /// pass the question on to the real one.
-pub fn proof_of(key: str, nonce: str, port: u64) -> str {
+pub fn proof_of(key: str, nonce: str, port: u64) -> str { sealed(key, "vitals $port $nonce") }
+
+/// Lets a hook of agent `id` ask for room for its commands, and do nothing else, so it may stand where others can read it.
+/// Anybody gets a `proof_of` for words of their own, but those always follow a port.
+pub fn room_pass(key: str, id: str) -> str { sealed(key, "vitals room $id") }
+
+priv fn sealed(key: str, message: str) -> str {
     let out = std.bytes.Bytes.new()
     // This step of HKDF is exactly HMAC-SHA256(key, message).
-    for b in std.crypto.hkdf_sha256_extract(std.bytes.of_str(key), std.bytes.of_str("vitals $port $nonce")) { out.push_hex(b.to_u64(), 2, .Lower) }
+    for b in std.crypto.hkdf_sha256_extract(std.bytes.of_str(key), std.bytes.of_str(message)) { out.push_hex(b.to_u64(), 2, .Lower) }
     out.to_str() ?? ""
 }
 
