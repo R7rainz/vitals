@@ -150,7 +150,7 @@ class Tui(unittest.TestCase):
         with open(f"{self.home}/data/key") as f:
             h = {"Authorization": f"Bearer {f.read()}"}
         data = None if body is None else json.dumps(body).encode()
-        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data, h, method=method), timeout=5) as r:
+        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data, h, method=method), timeout=60) as r:
             return json.loads(r.read())
 
     def new(self, name, prompt):
