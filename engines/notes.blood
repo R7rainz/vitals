@@ -64,12 +64,14 @@ priv fn Notes.add(mut n: Notes, path: str, within: str, hops: u64) needs { std.s
 }
 
 priv fn Notes.leave(mut n: Notes, path: str, why: str) {
-    let line = "$path $why"
-    if n.left_out.len() < 5 && !n.left_out.contains(line) { n.left_out.push(line) }
+    if n.left_out.len() == 5 { return }
+    let line = "${vitals.core.name_in_sight(path)} $why"
+    if !n.left_out.contains(line) { n.left_out.push(line) }
 }
 
 /// A rule can say in its header for which files it counts.
 priv fn is_for_some_files(text: str) -> bool {
+    let text = text.replace("\r\n", "\n")
     if !text.starts_with("---\n") { return false }
     let end = text.find_from("\n---", 3) ?? return false
     text[0..end].contains("\npaths:")

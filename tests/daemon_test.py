@@ -89,7 +89,18 @@ class Daemon(unittest.TestCase):
     def test_only_the_owner_gets_in(self):
         for headers in ({"Authorization": "Bearer wrong"}, {"Origin": "http://evil.example"}, {"Host": "evil.example"}):
             self.assertIn(self.call("GET", "/api/state", headers=headers)[0], (401, 403), headers)
-        self.assertEqual(oct(os.stat(f"{self.home}/key").st_mode & 0o777), "0o600")
+        rights = lambda path: oct(os.stat(path).st_mode & 0o777)
+        self.assertEqual(rights(f"{self.home}/key"), "0o600")
+        # Whoever makes the data folder first, and also when it was open before, or is the end of a link.
+        subprocess.run([f"{ROOT}/vitals", "login"], env={**os.environ, "VITALS_HOME": f"{self.home}/new", "VITALS_CLAUDE": "/usr/bin/false"}, stdin=subprocess.DEVNULL, capture_output=True, umask=0o022)
+        self.assertEqual(rights(f"{self.home}/new"), "0o700")
+        os.symlink(self.home, f"{self.home}-link")
+        for home in (self.home, f"{self.home}-link"):
+            os.chmod(self.home, 0o755)
+            self.tearDown()
+            self.home = home
+            self.start()
+            self.assertEqual(rights(self.home), "0o700", home)
 
     def test_a_turn_finishes_and_is_counted(self):
         a = self.wait(self.new("step step"), "idle")
@@ -933,6 +944,17 @@ print(json.dumps({"type": "result", "is_error": False, "result": "Done"}))
         other = self.in_project(repo, "go")
         self.wait(other, "idle")
         self.assertEqual([e for e in self.events(other, "note") if "/trust" in e["text"]], [])
+
+    def test_a_projects_own_git_filters_wait_for_a_yes(self):
+        repo, git = self.project()
+        git("config", "filter.own.smudge", "cat")
+        id = self.in_project(repo, "step", own_copy=True)
+        a = self.wait(id, "failed")
+        self.assertEqual(("/trust" in a["doing"], a.get("branch", "")), (True, ""), a["doing"])
+        trust = self.call("GET", f"/api/agents/{id}/trust")[1]
+        self.assertTrue(self.call("POST", f"/api/agents/{id}/trust", {"trust": True, "seen": trust["seen"]})[1]["on"])
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
+        self.assertEqual(self.wait(id, "idle")["branch"], f"vitals/{id}")
 
     def two_logins(self):
         """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`

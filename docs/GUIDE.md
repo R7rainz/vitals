@@ -587,7 +587,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
-| `/trust` | Lets the project's own Claude settings count. `/trust off` takes it back |
+| `/trust` | Lets the project's own Claude settings and Git filters run. `/trust off` takes it back |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
 
@@ -840,6 +840,14 @@ Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
 - Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again. It does
   not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.
+- The Git of a project can name programs that Git starts by itself. Vitals uses Git for save points and copies, and keeps those programs off.
+  So a project's Git hooks do not run when an agent gets a copy of its own, and Git downloads nothing for it. In a project that you
+  cloned without all its files, a copy may therefore fail.
+- File filters change files when Git fills a copy, as Git LFS does. Yours run as always. When the settings inside the project's `.git` folder
+  name some, or include other settings under a condition, an agent gets a copy of its own only after `/trust`. A clone never brings such
+  settings, but tools such as `git-crypt` write them there.
+- If you have Git LFS, it fetches missing files for a copy by itself. So the same `/trust` is needed when the project's own settings name a
+  program for that: `core.sshCommand`, `core.askPass`, `credential.helper`, or an extension or transfer program of LFS.
 - Vitals asks you before one of its own tools saves, changes or deletes something that runs later without you. An agent with a
   shell can still edit files, those of Vitals too.
 - Such a question shows everything to the letter. A character you could not see is written as its code, such as `\u{200d}`.
