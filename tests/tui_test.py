@@ -107,6 +107,8 @@ class Tui(unittest.TestCase):
             json.dump([{"id": "one", "kind": "test"}], f)
         with open(f"{self.home}/data/vitals.lua", "w") as f:
             f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
+        with open(f"{self.home}/data/view.json", "w") as f:  # a tip covers "/ commands" when an agent is faster than the test
+            json.dump({"told": ["steps", "agents"]}, f)
         self.apps = []
 
     def tearDown(self):
