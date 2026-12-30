@@ -44,6 +44,8 @@ pub enum Call {
     Automations
     SetAutomation { body: str }
     RunAutomation { id: str }
+    /// Limits, what was used, and how busy the computer is.
+    Widgets
     /// What Vitals would change, learned from how it is used.
     Tips
     TakeTip { id: str, accept: bool }
@@ -54,6 +56,17 @@ pub enum Call {
     SaveAccount { body: str }
     OrderAccounts { body: str }
     DeleteAccount { id: str }
+    /// Starts one. An empty `id` is a new login under the next free name.
+    Login { id: str }
+    LoginView { id: str }
+    LoginCode { id: str, code: str }
+    EndLogin { id: str }
+    /// An agent in a pane of the terminal. `most` is how many may stand beside this app, 0 when the person asked for it.
+    OpenPane { id: str, most: u64 }
+    /// Closes this app, which runs in such a pane.
+    Leave
+    /// Closes this app for tmux. Comes only from the question that shows `install`.
+    GoToTmux { install: Vec<str> }
 }
 
 /// News from the live stream, in order.
@@ -95,6 +108,9 @@ struct NewCheck { command: str }
 
 @derive(std.Json)
 struct NewLine { line: str }
+
+@derive(std.Json)
+struct TypedCode { code: str }
 
 /// Follows the live stream and connects again whenever it ends. Returns when the app closes.
 pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
@@ -198,6 +214,7 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { 
         .Automations => vitals.tools.get(at, "/api/automations")?
         .SetAutomation { body } => vitals.tools.post(at, "/api/automations", body)?
         .RunAutomation { id } => vitals.tools.post(at, "/api/automations/$id/run", "{}")?
+        .Widgets => vitals.tools.get(at, "/api/widgets")?
         .Tips => vitals.tools.get(at, "/api/insights")?
         .TakeTip { id, accept } => vitals.tools.post(at, "/api/insights/$id", "{\"accept\":$accept}")?
         .DeleteAutomation { id } => vitals.tools.delete(at, "/api/automations/$id")?
@@ -212,6 +229,12 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { 
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?
         .OrderAccounts { body } => vitals.tools.post(at, "/api/accounts/order", body)?
         .DeleteAccount { id } => vitals.tools.delete(at, "/api/accounts/$id")?
+        .Login { id } => vitals.tools.post(at, if id.is_empty() { "/api/accounts/login" } else { "/api/accounts/$id/login" }, "{}")?
+        .LoginView { id } => vitals.tools.get(at, "/api/accounts/$id/login")?
+        .LoginCode { id, code } => vitals.tools.post(at, "/api/accounts/$id/login/code", std.json.encode(TypedCode { code: code.clone() }))?
+        .EndLogin { id } => vitals.tools.delete(at, "/api/accounts/$id/login")?
+        // Those go to `keep_panes`.
+        .OpenPane { .. } | .Leave | .GoToTmux { .. } => ""
     }
 }
 

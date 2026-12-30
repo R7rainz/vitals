@@ -143,7 +143,7 @@ esac
         self.assertRegex(listed.splitlines()[0], r"^ask .*Which colour do you want\?$")  # who asks is on top
 
         used = run("usage").stdout
-        self.assertRegex(used, r"(?m)^Limits\n  one +no limit known yet$")
+        self.assertRegex(used, r"(?m)^LIMITS\n  one +works$")
         self.assertRegex(used, r"(?m)^  everything +\d+ +\d+$")
         self.assertIn("step say", used)
 

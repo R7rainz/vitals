@@ -5,7 +5,7 @@ namespace vitals.tui
 
 /// What follows a name. `Words` have to, `Maybe` can.
 @derive(Copy, std.Eq, std.Show)
-pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Message, Change, Folder, Automation, Part, Tip }
+pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Pane, Message, Change, Folder, Automation, Part, Tip, Login, Widget }
 
 pub struct Command {
     pub name: str
@@ -42,6 +42,7 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: TEAM.clone(), name: "review", about: "a second agent looks for faults in the changes" }
         Command { group: TEAM.clone(), name: "agents", about: "all of them, and what each one does. Ctrl+G too" }
         Command { group: TEAM.clone(), name: "helpers", about: "go to a helper of this chat", takes: .Helper }
+        Command { group: TEAM.clone(), name: "pane", about: "a helper or chat in a pane beside this one", takes: .Pane }
         Command { group: TEAM.clone(), name: "chats", about: "go to another chat", takes: .Chat, also: ["resume"] }
         Command { group: LATER.clone(), name: "automate", about: "something that runs by itself, again and again", takes: .Words, example: "every weekday 09:00 look at new issues", skill: true }
         Command { group: LATER.clone(), name: "remind", about: "comes back to something later in this chat", takes: .Words, example: "20m check the build", skill: true }
@@ -58,8 +59,11 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: CHAT.clone(), name: "name", about: "another name for this chat", takes: .Words, example: "Invoice bug", also: ["rename"] }
         Command { group: APP.clone(), name: "new", about: "an empty chat, or one that starts with your words", takes: .Folder, also: ["clear"] }
         Command { group: APP.clone(), name: "settings", about: "how Vitals looks and works", takes: .Setting, also: ["config"] }
+        Command { group: APP.clone(), name: "usage", about: "limits, tokens, money, and this computer", also: ["cost", "stats"] }
+        Command { group: APP.clone(), name: "widgets", about: "which numbers stand at the top", takes: .Widget }
         Command { group: APP.clone(), name: "suggestions", about: "what Vitals would change, from how you use it", takes: .Tip, also: ["tips"] }
-        Command { group: APP.clone(), name: "account", about: "your logins and keys", takes: .Account, also: ["login"] }
+        Command { group: APP.clone(), name: "account", about: "your logins and keys", takes: .Account }
+        Command { group: APP.clone(), name: "login", about: "log in to Claude Code, again or once more", takes: .Login }
         Command { group: APP.clone(), name: "help", about: "every key that works right now" }
         Command { group: APP.clone(), name: "quit", about: "close the app. Agents go on working", also: ["exit"] }
     ]
@@ -71,6 +75,7 @@ priv fn App.can_use(a: App, c: Command) -> bool {
     let there = a.find(a.cursor) is .Some(_)
     match c.name {
         "review" | "copy" | "check" => there
+        "pane" => a.agents.len() > if there { 1 } else { 0 } || !a.beside.place.has_panes()
         "timeline" | "undo" => there && !a.reader.story.asks.is_empty()
         "agents" => !a.agents.is_empty()
         "helpers" => a.helpers_of(a.cursor).1 > 0
@@ -82,7 +87,7 @@ priv fn App.can_use(a: App, c: Command) -> bool {
 
 /// Everything that works now: the table, then the person's own skills, so they never push ours away.
 fn App.all_commands(a: App) -> Vec<Command> {
-    let out = [c.clone() for c in our_commands() if a.can_use(c)]
+    let out = [if c.takes is .Pane && !a.beside.place.has_panes() { Command { takes: .Nothing, ..c.clone() } } else { c.clone() } for c in our_commands() if a.can_use(c)]
     let own = our_commands()
     for (from, group) in [("you", "Your skills"), ("project", "Skills of this project"), ("vitals", "Skills of Vitals")] {
         for s in a.skills {
@@ -182,13 +187,17 @@ fn App.obey(mut a: App, text: str) -> bool {
         "model" | "effort" => if !a.choose(name, rest) { a.write_line("/$name ", in_box) }
         "name" => { let _ = a.choose(name, rest) }
         "settings" => if !a.set_by_line(rest) { a.write_line(text, in_box) }
+        "login" => if std.text.ascii_lower_str(rest) == "another" { a.start_login("") } else { a.login_named(rest) }
         "agent" => a.form = .Some(a.setup_form())
         "copy" => a.copy_command(rest)
         "improve" => a.improve(rest)
+        "usage" => a.open_usage()
         "review" => a.review()
         "continue" => a.carry_on()
         "quit" => a.leaving = true
         "agents" => a.open_overview()
+        // Says why there is nothing to choose.
+        "pane" if !a.beside.place.has_panes() || !a.beside.mark.is_empty() => a.open_beside("")
         "check" => a.calls.push(.Check { id: a.cursor.clone() })
         "help" => {
             // The next key is one of those shown, not a letter for the box.

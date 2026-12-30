@@ -9,6 +9,8 @@ pub enum Run {
     /// As if this line was typed and sent.
     Line { text: str }
     Open { id: str }
+    /// In a pane of the terminal.
+    Beside { id: str }
     /// To the message of that event, or its files taken back.
     Jump { seq: u64 }
     TakeBack { seq: u64 }
@@ -17,6 +19,8 @@ pub enum Run {
     /// `run`, `on`, `off` or `delete`.
     Automation { id: str, what: str }
     Tip { id: str, accept: bool }
+    Login { id: str }
+    Widget { name: str }
 }
 
 pub struct Offer {
@@ -122,16 +126,16 @@ fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
             Offer { group: "Copy", text: "chat", about: "everything that was said here", run: .Line { text: "/copy chat" }, fill: "/copy chat" }
         ], typed, 0)
         .Setting => a.offer_settings(line, typed)
-        .Chat | .Helper => {
-            let mine = c.takes is .Helper
+        .Chat | .Helper | .Pane => {
+            let pane = c.takes is .Pane
             let rows: Vec<Offer> = []
-            for i in a.newest_first() {
+            for mine in if pane { [true, false].to_vec() } else { [c.takes is .Helper].to_vec() } { for i in a.newest_first() {
                 let x = a.agents[i]
-                if x.id == a.cursor || mine && x.parent != a.cursor { continue }
+                if x.id == a.cursor || mine && x.parent != a.cursor || pane && !mine && x.parent == a.cursor { continue }
                 let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
                 let name = clean(x.name, false)
-                rows.push(Offer { group: if mine { "Helpers of this chat" } else { "Chats" }, text: name.clone(), about: "$word  ${if mine { doing } else { short_dir(x.dir, a.user_home) }}  ${ago(x.updated, a.now)}", run: .Open { id: x.id.clone() }, fill: "$line$name" })
-            }
+                rows.push(Offer { group: if mine { "Helpers of this chat" } else { "Chats" }, text: name.clone(), about: "$word  ${if mine { doing } else { short_dir(x.dir, a.user_home) }}  ${ago(x.updated, a.now)}", run: if pane { .Beside { id: x.id.clone() } } else { .Open { id: x.id.clone() } }, fill: "$line$name" })
+            } }
             ranked(rows, typed, 0)
         }
         .Message | .Change => a.offer_messages(line, typed, c.takes is .Change)
@@ -146,6 +150,8 @@ fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
         }
         .Automation => a.offer_automations(line, typed)
         .Tip => a.offer_tips(line, typed)
+        .Login => a.offer_logins(line, typed)
+        .Widget => a.offer_widgets(line, typed)
     }
 }
 
@@ -207,7 +213,7 @@ priv fn App.offer_settings(a: App, line: str, typed: str) -> Vec<Offer> {
     let (now, start, word) = (vitals.config.value_of(a.settings, name), "$line$name ", typed[end + 1..].trim())
     let rows: Vec<Offer> = []
     if is_picked(name, now) {
-        let words: Vec<str> = match name { "model" => a.model_names(), "effort" => EFFORTS.clone(), "work" => ["closed", "open"], _ => ["true", "false"] }
+        let words: Vec<str> = match name { "model" => a.model_names(), "effort" => EFFORTS.clone(), "work" => ["closed", "open"], "panes" => ["auto", "ask", "off"], _ => ["true", "false"] }
         for w in words { rows.push(Offer { group: k.about.clone(), text: w.clone(), about: match w { "true" => "yes", "false" => "no", _ => "" }, run: .Line { text: "$start$w" }, fill: "$start$w", now: w == now }) }
     } else if !word.is_empty() { rows.push(Offer { group: k.about.clone(), text: word.clone(), about: if word == now { "as it is now" } else { "Enter saves it" }, run: .Line { text: "$start$word" }, fill: "$start$word", now: word == now }) }
     rows.push(Offer { group: k.about.clone(), text: USUAL.clone(), about: k.default.clone(), run: .Line { text: "$start$USUAL" }, fill: "$start$USUAL", now: now.is_empty() })
@@ -215,7 +221,7 @@ priv fn App.offer_settings(a: App, line: str, typed: str) -> Vec<Offer> {
 }
 
 /// Whether a setting is one of a few words.
-priv fn is_picked(name: str, value: str) -> bool { value is "true" | "false" || name is "model" | "effort" | "work" }
+priv fn is_picked(name: str, value: str) -> bool { value is "true" | "false" || name is "model" | "effort" | "work" | "panes" }
 
 priv fn App.offer_messages(a: App, line: str, typed: str, changed: bool) -> Vec<Offer> {
     let s = a.reader.story
@@ -347,6 +353,8 @@ priv fn App.asked_key(mut a: App, code: u32, mods: u8) -> bool {
 fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
     match o.run {
         .Write { text } => return a.write_line(text, in_box)
+        // The list stays, for the next one.
+        .Widget { name } => return a.switch_widget(name)
         .Line { text } => {
             if in_box {
                 a.put_in_box(text)
@@ -364,6 +372,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
             a.go(id)
             a.write()
         }
+        .Beside { id } => a.open_beside(id)
         .Jump { seq } => if a.message_at(seq) is .Some(k) { a.to_message(k) }
         .TakeBack { seq } => { let _ = a.ask_undo(seq) }
         .NewIn { dir } => {
@@ -377,6 +386,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
             a.calls.push(.Accounts)
         }
         .Tip { id, accept } => a.calls.push(.TakeTip { id: id.clone(), accept })
+        .Login { id } => a.start_login(id)
         .Automation { id, what } => {
             if what == "delete" {
                 let name = [first_words(clean(x.name, false), 30) for x in a.automations if x.id == id].get_cloned(0) ?? ""
@@ -388,7 +398,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
                 _ => Call.SetAutomation { body: std.json.encode(Switch { id: id.clone(), enabled: what == "on" }) }
             })
         }
-        .Write { .. } | .Line { .. } => {}
+        .Write { .. } | .Line { .. } | .Widget { .. } => {}
     }
 }
 

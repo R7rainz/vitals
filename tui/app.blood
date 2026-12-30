@@ -15,6 +15,8 @@ pub enum Confirm {
     Delete { id: str }
     DeleteAccount { id: str }
     DeleteAutomation { id: str, name: str }
+    /// `install` are the words that would run, empty when tmux is there.
+    Tmux { install: Vec<str> }
     Review { id: str }
     Check { id: str, project: str, command: str }
     /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
@@ -93,7 +95,14 @@ pub struct App {
     pub models: Vec<vitals.accounts.ModelView> = []
     pub known_accounts: Vec<vitals.accounts.AccountView> = []
     pub automations: Vec<vitals.automations.Automation> = []
+    /// The card of a login that goes on. See login.blood.
+    pub login: Option<Login> = .None
     pub tips: Vec<vitals.insight.Suggestion> = []
+    /// Limits, use and the computer, and when they were asked for.
+    pub numbers: Option<vitals.daemon.Widgets> = .None
+    pub numbers_at: u64 = 0
+    /// The usage page is open, from this line on. See usage.blood.
+    pub usage: Option<u64> = .None
     /// The line of a list that a click opened, while the box keeps what is in it.
     pub asked: str = ""
     /// Commands that ran in this window, and how often each was used at all.
@@ -132,6 +141,8 @@ pub struct App {
     pub branches: Map<str, str> = Map.new()
     pub branch_of: str = ""
     pub branch_at: u64 = 0
+    /// Panes of the terminal, see beside.blood.
+    pub beside: Beside = Beside {}
     pub form: Option<Form> = .None
     pub confirm: Option<Confirm> = .None
     /// When a warning came up, or the last key that was pressed too soon to be an answer to it.
@@ -216,7 +227,7 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
         .News { items } => if a.hear(items) { .Redraw } else { .None }
         .Answer { call, text } => {
             a.answered(call, text)
-            .Redraw
+            if a.leaving { .Quit } else { .Redraw }
         }
         .Refused { call, why } => {
             a.refused(call, why)
@@ -253,10 +264,26 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 a.forget(data)
                 changed = true
             }
+            .Frame { name: "machine", data } => if a.numbers is .Some(w) && (try std.json.decode<vitals.daemon.Machine>(data)) is .Ok(m) {
+                a.numbers = .Some(vitals.daemon.Widgets { machine: .Some(m.clone()), ..w.clone() })
+                changed = true
+            }
             .Frame { name: "config", data } => {
                 a.dress(data)
                 changed = true
             }
+            .Frame { name: "login", data } => a.login_news(data)
+            .Frame { name: "notice", data } => if (try std.json.decode<vitals.insight.Notice>(data)) is .Ok(n) {
+                a.say(clean("${n.title}: ${n.text}", false), false)
+                changed = true
+            }
+            // The person clicked a notification about this agent.
+            .Frame { name: "show", data } => if a.find(data) is .Some(_) {
+                a.go(data)
+                a.write()
+                changed = true
+            }
+            .Frame { name: "automation" | "automation_gone", .. } => if !a.calls.contains(Call.Automations) { a.calls.push(.Automations) }
             .Frame { name: "event", data } => { if a.follow(data) { changed = true } }
             _ => {}
         }
@@ -271,6 +298,7 @@ priv fn App.dress(mut a: App, settings: str) {
     let (look, wrong) = Look.of(s)
     a.look = look
     a.settings = s.clone()
+    a.beside.ready = true
     if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
     else if !wrong.is_empty() { a.say("$wrong must be a colour such as #8cb4e2 or rgb(140, 180, 226)", true) }
 }
@@ -304,6 +332,7 @@ priv fn App.start_from(mut a: App, state: str) {
         if !(a.reader.story.is_past && a.reader.story.loaded) { a.load() }
     }
     if a.accounts is .Some(_) { a.calls.push(.Accounts) }
+    if a.login is .Some(l) && !l.id.is_empty() { a.calls.push(.LoginView { id: l.id.clone() }) }
 }
 
 /// Returns whether that is news.
@@ -359,6 +388,7 @@ pub fn App.list_changed(mut a: App, before: u64) {
         a.pane = .List
     }
     a.show_beside()
+    a.look_at_accounts()
     if a.picker is .Some(p) && p.seek is .Agents {
         let next = p.clone()
         next.renew(a.agent_choices())
@@ -418,6 +448,9 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         }
         // How it went is an event of the agent.
         .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
+        .OpenPane { id, most } => a.pane_came(id, most == 0, text)
+        .Leave => a.leave_pane()
+        .GoToTmux { install } => a.go_to_tmux(install)
         .GoOnAll => a.say("All that were cut off go on", false)
         .Settings => a.dress(text)
         .SetConfig { line } => {
@@ -435,6 +468,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say("${first_words(clean(x.name, false), 40)} is ${if x.enabled { "on" } else { "off" }}", false)
             a.calls.push(.Automations)
         }
+        .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
         .Tips => a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
         .TakeTip { accept, .. } => {
             a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
@@ -453,6 +487,8 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say(copied(what, by_terminal), false)
         }
         .SetUp { id, .. } => a.set_up_done(call, id, text)
+        .Login { .. } | .LoginView { .. } | .LoginCode { .. } => a.login_came(text)
+        .EndLogin { .. } => {}
         .Accounts | .SaveAccount | .OrderAccounts | .DeleteAccount => {
             let list = std.json.decode<Vec<vitals.accounts.AccountView>>(text) ?? return a.say("The account list cannot be read", true)
             if call is .SaveAccount { .. } { a.was_sent(call) }
@@ -484,11 +520,14 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations | .Tips { return }
+    if call is .Models | .Automations | .Tips | .Widgets | .EndLogin { .. } { return }
+    if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
+    if call is .OpenPane { .. } { a.pane_refused() }
     // What was typed for it comes back.
     if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
     // What was shown at once was not taken.
     if call is .SetUp { .. } { a.wish = .None }
+    if call is .SetConfig { .. } { a.calls.push(.Settings) }
     if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })
         return
