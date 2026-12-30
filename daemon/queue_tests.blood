@@ -1,5 +1,24 @@
 namespace vitals.daemon
 
+test "what the person waits for is taken first, and a turn that waits for the computer makes room for it" {
+    provide { Queue.Live } {
+        for a in ["a", "b", "c"] { assert Queue.submit(Job { agent: a.clone(), prompt: a.clone(), from: "lead" }) }
+        let .Some(held) = Queue.take() else { assert false; return }
+        assert held.agent == "a" && !Queue.is_yours(held) && !Queue.give_way(held)
+        // The person writes to one that is in the line already, so its turn counts as theirs.
+        assert !Queue.submit(Job { agent: "c", prompt: "mine", from: "you" })
+        assert Queue.give_way(Job { late: true, ..held.clone() }) && Queue.is_busy("a")
+        assert Queue.take() is .Some(j) && j.agent == "c" && Queue.is_yours(j) && !Queue.give_way(j)
+        assert Queue.take() is .Some(j) && j.agent == "a" && !j.late
+        assert Queue.take() is .Some(j) && j.agent == "b"
+        // While Vitals closes nothing goes back into the line.
+        assert Queue.submit(Job { agent: "d", prompt: "", from: "you" })
+        Queue.close()
+        assert !Queue.give_way(held) && Queue.take() is .Some(j) && j.agent == "d"
+        assert Queue.take() is .None
+    }
+}
+
 test "a job for a busy agent waits, and the commands of automations have a line of their own" {
     provide { Queue.Live } {
         assert Queue.submit(Job { agent: "h", prompt: "one", from: "you" })

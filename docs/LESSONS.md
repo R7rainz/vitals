@@ -37,7 +37,10 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,
-  `--setting-sources project` and `--disable-slash-commands`.
+  `--disable-slash-commands` and `--setting-sources`, which is `project` only for a project the person trusts.
+- **With `-p` Claude Code never asks whether a folder is trusted, and it takes settings that appear while it works.** We passed
+  `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
+  `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 - **A failed turn has a code: `error` on its `assistant` line, `api_error_status` on `result`.** We looked for words such as
@@ -136,6 +139,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   that one keeps its rights.
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
+
+- **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
+  command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
 
 ## A new computer does not have `~/.local/bin` in its PATH
 

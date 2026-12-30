@@ -1,0 +1,26 @@
+/// Tells the person that a project brings Claude settings of its own, which stay off until they say yes. It is a note and no question
+/// that holds anything up: the turn goes on without those settings. Which ones count is decided in core/trust.blood.
+namespace vitals.daemon
+
+/// How far back a chat is searched for the same note.
+const LOOK_BACK: u64 = 2000
+
+/// Once in every chat for each version of the settings. A helper says nothing, because its lead works in the same project.
+pub fn tell_trust(home: str, agent: vitals.core.Agent) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let t = vitals.core.trust_of(home, agent.dir)
+    if !t.open || !agent.parent.is_empty() || !(vitals.accounts.load(home) ?? []).any({ a => a.kind == "claude" }) { return }
+    let told = vitals.core.kept_events(home, agent.id, LOOK_BACK, { e => if e.kind == "note" && e.detail == t.seen { .Some(e.clone()) } else { .None } }) ?? []
+    if told.is_empty() { publish(vitals.core.Event { kind: "note", agent: agent.id.clone(), text: trust_note(t.changed), detail: t.seen.clone() }) }
+}
+
+fn trust_note(changed: bool) -> str {
+    let file = "`${vitals.core.OWN_SETTINGS}`"
+    if changed { return "The Claude settings of this project ($file) have changed since you trusted it. They can run commands on your computer, so they are off again. `/trust` switches them on, `/trust off` ends this question." }
+    "This project brings its own Claude settings ($file). They can run commands on your computer, so they are off: its hooks and permissions do not count. `/trust` switches them on, `/trust off` ends this question."
+}
+
+/// `on` is how it is now that the answer is saved.
+fn answered_trust(yes: bool, on: bool) -> str {
+    if on { return "This project is trusted. Its own Claude settings count from the next turn on, and its Git filters run when an agent gets its own copy" }
+    if yes { "The Claude settings of this project changed after you saw the question, or cannot be read. They stay off" } else { "The Claude settings and Git filters of this project stay off" }
+}

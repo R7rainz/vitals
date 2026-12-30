@@ -10,6 +10,8 @@ set -eu
 # Everything is inside a function, so half a download of this file runs nothing.
 main() {
     url="${VITALS_RELEASE_URL:-https://github.com/R7rainz/vitals/releases/latest/download}"
+    # Also where GitHub sends us on to. A mirror may be anything.
+    only='=https'; [ -z "${VITALS_RELEASE_URL:-}" ] || only='=https,http,file'
     dir="${VITALS_BIN_DIR:-$HOME/.local/bin}"
     # Another program may be called bgrep. Never write over it.
     if [ -z "${VITALS_BIN_DIR:-}" ] && [ -e "$dir/bgrep" ] && [ ! -e "$dir/vitals" ]; then dir="$HOME/.vitals/bin"; fi
@@ -31,7 +33,7 @@ main() {
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"; rm -f "$dir/.vitals.new" "$dir/.bgrep.new"' EXIT
     for file in "$name" "$name.sha256"; do
-        curl -fsSL "$url/$file" -o "$tmp/$file" || fail "$url/$file could not be downloaded"
+        curl -fsSL --proto "$only" "$url/$file" -o "$tmp/$file" || fail "$url/$file could not be downloaded"
     done
     if command -v shasum >/dev/null; then sum="shasum -a 256"; else sum=sha256sum; fi
     # The sum is compared here, not with `-c`, so it can only ever be about the file just downloaded.

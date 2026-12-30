@@ -100,9 +100,13 @@ test "a waiting command is asked for again only after news, and one look is enou
             Room.gave_up(9)
             assert Room.command_on(9) is .None
             // Two turns go on in any case.
-            assert Room.turn_may_start("a", false, 0) && Room.turn_may_start("b", false, 0) && !Room.turn_may_start("c", true, 0)
-            Room.turn_ended("a")
-            assert Room.turn_may_start("c", true, 1)
+            assert Room.turn_may_start("a", false, 0) && Room.turn_may_start("b", false, 0) && !Room.turn_may_start("c", false, 0)
+            // What the person asked for as well, but not without memory. Then it goes before the others.
+            assert Room.turn_may_start("mine", true, 0)
+            Room.seen(.Some(Strain { cores: 4, free: 0.05 }), 90_003)
+            assert !Room.turn_may_start("mine too", true, 0)
+            for x in ["a", "b"] { Room.turn_ended(x) }
+            assert !Room.turn_may_start("c", false, 1) && Room.turn_may_start("mine too", true, 1)
         }
     }
 }

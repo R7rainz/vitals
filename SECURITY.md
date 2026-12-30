@@ -8,5 +8,37 @@ Only the newest version gets fixes.
 **What counts:** anything that lets somebody without the key in `~/.vitals/key` talk to Vitals, that shows a login or an API key,
 that lets an agent say yes in the person's name, or that runs a command nobody asked for because of a name, a file or a web page.
 
-**What is known and meant to be so:** an agent works with your rights in your folders. Vitals is not a sandbox. See
-[Safety](README.md#safety).
+**What is known and meant to be so:** an agent works with your rights in your folders. Vitals is not a sandbox. An agent with a shell can
+read the key in `~/.vitals` and then do what you can do. See [Safety](README.md#safety).
+
+## What was checked before 0.1.0
+
+We attacked Vitals ourselves in December 2026, on a Mac, with Claude Code 2.1.358. Nobody from outside has checked it yet. What we found is
+fixed in 0.1.0.
+
+**Attacked with the running program, and it held or holds now:**
+
+- The port: wrong keys, other web sites, forms, other names for this computer, odd addresses, two requests in one, wrong lengths, 60 MB at
+  once and 1,500 open connections.
+- Text that tries to steer your terminal, in names, answers, commands, results, branches and skills, in the app and on the command line.
+- Projects that try to start something by themselves: with Claude settings, with Git settings, hooks and filters, and by saying that they
+  belong to another project of yours. A project's Claude settings and Git filters count only after your
+  `/trust`, and Vitals never starts its Git hooks. An agent that uses Git itself can start them.
+- Who may open the data folder and the files in it.
+
+**Only read, or covered by our usual tests:** which addresses the web tools may open, notifications, panes, undo and copies with links in
+them, the way of an API key to its provider, the update, the installer, and what a project's Git settings can make Git LFS start.
+
+**Not checked:**
+
+- A computer with several users, with a real second account.
+- Linux by hand. The tests run there.
+- API keys with a real provider.
+- The parts that Vitals builds on: Claude Code itself and its other versions, Blood, Git, `curl`, Chrome, and the picture reader of macOS, which
+  opens pictures that an agent names.
+
+## The download
+
+The installer uses https only and compares a checksum. The checksum lies beside the download, so it finds a damaged file and **not a swapped
+one**. Releases are not signed. Whoever can publish in this repository could publish a bad version. If that is too much trust for you,
+[build it yourself](CONTRIBUTING.md).

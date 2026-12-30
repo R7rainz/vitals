@@ -30,6 +30,8 @@ const ANSWERS_MS: u64 = 1_000
 
 priv fn only_one(home: str, port: u16) -> std.sys.Fs.Lock needs { std.sys.Host, std.tasks.Tasks } fails { CannotStart, std.sys.IoError } {
     if !std.sys.Fs.exists(home)? { std.sys.Fs.create_dir_mode(home, 448)? } // 0700: only the owner
+    // Most files in it can be read by whoever gets in. A disk without such rights is left as it is. It may be a link to the real folder.
+    let _: Option<bool> = try private_dir(std.sys.Fs.resolve(home) ?? home.clone())
     let began = vitals.core.now_ms()
     let asked = false
     loop {

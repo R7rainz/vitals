@@ -241,6 +241,28 @@ while something on the screen needs it.
 
 A look costs about 46 ms of processor time and one at the battery 11 ms more, measured on a busy Mac: with an open app about 1% of one core.
 
+## A project's own Claude settings
+
+`.claude/settings.json` in the folder of a chat can run commands and send a login to another address, and Claude Code does not ask about
+it when it is started by a program. So it counts only for a project that the person trusts. `trust_of` in `core/trust.blood` decides
+that, and nothing else does. The runner asks it before every start of Claude Code, whatever started the turn.
+
+- **Without trust Claude Code gets no settings files at all**, also when the project has none: it takes one that appears during a turn.
+  Vitals then hands over the notes itself: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` and what they name with `@`, or
+  `AGENTS.md` where a folder has no `CLAUDE.md`, from the highest folder down. Only plain files that really lie in the project are
+  read, 100 KB in all. A `note` names what was left out. Rules for some files only and the notes of deeper folders are not handed over.
+- **With trust** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
+  tried is in docs/LESSONS.md.
+- The answers are in `<home>/trust.json`, by the real path of the project. A copy that `git worktree` made counts as its original, when the
+  original knows that copy. A project inside a project is one of its own.
+- An answer holds for the settings as they were. `seen` is their fingerprint, `none` without a file. `on` tells whether they count from
+  the next turn on, `open` that the person has not answered for them, `changed` that they trusted the project with other ones.
+- The same yes lets file filters run that the project's own Git settings name, or could name through an `includeIf`,
+  and what those settings tell the Git LFS of the person to start.
+  `make_copy` in `daemon/copy.blood` asks for it, and without it that turn ends with an `error` that names `/trust`. It holds for all of
+  them, because a clone or a pull does not write those settings.
+- While it is `open`, a `note` says so once in each chat, with the fingerprint as `detail`. It holds nothing up. Helpers do not say it.
+
 ## Answering a question
 
 `Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
@@ -283,7 +305,9 @@ So that many agents do not choke it. `vitals.calm = false` switches all of this 
   command for every 2 cores may have begun in the last 10 seconds, and always two. Older ones do not count, so a command that runs for
   hours holds up nobody.
 - **Quick commands never wait**, such as `ls`, `grep` or `git status`. `QUICK` in `daemon/calm.blood` lists them.
-- **Turns** then wait as well, but 2 always go on. What the person sent goes before what agents sent.
+- **Turns** then wait as well, but 2 always go on. What the person sent starts at once, and only its commands take turns. When memory is
+  short it waits too, before what agents sent. A turn that waits gives its slot to what the person sent and goes back to the head of the line
+  for slots. A turn counts as the person's also when a message of theirs waits behind it.
 - Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
   ended it. A command that Claude Code puts in the background gives its place back at once.
 
@@ -326,6 +350,8 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
+| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed}`, see "A project's own Claude settings" |
+| `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
