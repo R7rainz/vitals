@@ -9,6 +9,8 @@ pub enum Hunt { None, Newest, Named { word: str } }
 pub struct Abroad {
     /// Those that came so far, the newest first.
     pub chats: Vec<vitals.elsewhere.Chat> = []
+    /// How many of them have the same title.
+    pub titles: Map<str, u64> = Map.new()
     /// A page is on its way, and whether all have come.
     pub loads: bool = false
     pub whole: bool = false
@@ -27,6 +29,7 @@ fn App.look_abroad(mut a: App) {
     a.abroad.wanted = []
     if a.abroad.loads { return }
     a.abroad.chats = []
+    a.abroad.titles = Map.new()
     a.abroad.whole = false
     a.abroad.loads = true
     a.calls.push(.Elsewhere { from: 0 })
@@ -40,12 +43,13 @@ priv fn App.needs_more(a: App) -> bool {
 /// The newest of this folder.
 fn App.other_here(a: App) -> Option<vitals.elsewhere.Chat> { a.abroad.chats.find({ c => c.dir == a.here && !c.helper }) }
 
-/// Those that `word` names: by title, or by what jcode calls them. Those of helpers only when there is no other.
+/// Those that `word` names: by title, or by what else jcode calls them. Those of helpers only when there is no other.
 fn App.others_called(a: App, word: str) -> Vec<str> {
+    let low = std.text.ascii_lower_str(word.trim())
     for helper in [false, true] {
         let some = a.abroad.chats.filter { c => c.helper == helper }
         let found = vitals.core.called([vitals.core.Agent { id: c.id.clone(), name: c.title.clone(), dir: "" } for c in some], word)
-        if found.is_empty() { found = [i for i in 0..some.len() if std.text.ascii_lower_str(some[i].name) == std.text.ascii_lower_str(word.trim())] }
+        if found.is_empty() { found = [i for i in 0..some.len() if std.text.ascii_lower_str(some[i].name) == low || std.text.ascii_lower_str(some[i].also).contains(low)] }
         if !found.is_empty() { return [vitals.daemon.key_of(some[i].source, some[i].id) for i in found] }
     }
     []
@@ -55,7 +59,9 @@ fn App.others_came(mut a: App, text: str) {
     let page = std.json.decode<vitals.daemon.Page>(text) ?? vitals.daemon.Page {}
     for c in page.chats {
         // One that was used in between comes on two pages.
-        if !a.abroad.chats.any({ x => x.id == c.id && x.source == c.source }) { a.abroad.chats.push(c.clone()) }
+        if a.abroad.chats.any({ x => x.id == c.id && x.source == c.source }) { continue }
+        a.abroad.chats.push(c.clone())
+        a.abroad.titles.insert(c.title.clone(), (a.abroad.titles.get_cloned(c.title) ?? 0) + 1)
     }
     a.abroad.whole = page.next == 0
     a.abroad.loads = page.next > 0 && a.needs_more()

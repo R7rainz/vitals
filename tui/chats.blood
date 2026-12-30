@@ -5,6 +5,8 @@ namespace vitals.tui
 /// Lines of the look at the chat under the cursor. A window lower than `LOWEST` shows none.
 const GLIMPSE: u64 = 3
 const LOWEST: u64 = 20
+/// Of a title that several chats have, so much stands before what tells them apart.
+const TWIN: u64 = 26
 
 /// The parts of the list, in their order.
 @derive(Copy, std.Eq, std.Show)
@@ -77,10 +79,14 @@ fn App.row_of_ours(a: App, x: vitals.core.Agent) -> ChatRow {
 fn App.row_of_other(a: App, c: vitals.elsewhere.Chat) -> ChatRow {
     let key = vitals.daemon.key_of(c.source, c.id)
     let source = vitals.elsewhere.source_name(c.source)
+    let title = clean(c.title, false)
+    // Two that are called the same differ by what was written last.
+    if (a.abroad.titles.get_cloned(c.title) ?? 0) > 1 { title = "${ui.tokens.fit(title, std.num.min<u64>(title.str_width(), TWIN), .Right)}: ${clean(c.asked, false)}" }
+    let words = if c.helper { "a helper in $source ${c.name}".trim().clone() } else if c.name.is_empty() { "" } else { "${clean(c.name, false)} in $source" }
+    if !c.also.is_empty() { words = "$words, also called ${clean(c.also, false)}" }
     ChatRow {
         messages: if a.abroad.facts.get_cloned(key) is .Some(f) { f.messages } else { 0 }
-        key, title: clean(c.title, false), from: if c.helper { "helper" } else if c.source == vitals.elsewhere.CLAUDE { "Claude" } else { source.clone() }, helper: c.helper, branch: clean(c.branch, false), dir: short_dir(c.dir, a.user_home), model: model_name(c.model)
-        words: if c.helper { "a helper in $source ${c.name}".trim().clone() } else if c.name.is_empty() { "" } else { "${clean(c.name, false)} in $source" }
+        key, title, words, from: if c.helper { "helper" } else if c.source == vitals.elsewhere.CLAUDE { "Claude" } else { source.clone() }, helper: c.helper, branch: clean(c.branch, false), dir: short_dir(c.dir, a.user_home), model: model_name(c.model)
         used: c.when, bytes: c.bytes, group: if c.dir == a.here { .Here } else { .Elsewhere }, asked: clean(c.asked, false), answer: clean(c.answer, false),
     }
 }

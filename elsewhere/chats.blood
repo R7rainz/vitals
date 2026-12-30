@@ -21,6 +21,8 @@ pub struct Chat {
     pub source: str
     pub id: str
     pub title: str = ""
+    /// Its other titles, for whoever searches.
+    pub also: str = ""
     /// What its program calls it, where that is another word than the title.
     pub name: str = ""
     /// An agent started it for a part of its work, and no person ever wrote to it.
@@ -41,7 +43,7 @@ pub struct Chat {
 pub struct Told {
     /// What its own program wrote down about the older part, when the whole had become too long for the model.
     pub summary: str = ""
-    /// How many values were too long to be read.
+    /// How many messages are missing, because they are too large or broken.
     pub left_out: u64 = 0
 }
 
@@ -50,6 +52,7 @@ const BLOCK: u64 = 256 * 1024
 const EDGE: u64 = 64 * 1024
 /// The end of a file is looked at up to here when nothing useful is nearer.
 const FAR: u64 = 4 * 1024 * 1024
+const DAY_MS: u64 = 86_400_000
 
 /// Longest title, and longest beginning of a message in a list.
 const MAX_TITLE: u64 = 100
@@ -74,8 +77,18 @@ pub fn file_of(places: Places, source: str, id: str) -> Option<Found> needs { st
     .None
 }
 
-/// What the list says about it. `.None` when a program started it, and when it is empty.
-pub fn look_at(f: Found) -> Option<Chat> needs { std.sys.Fs } { if f.source == CLAUDE { look_at_claude(f) } else { look_at_jcode(f) } }
+/// What the list says about it. `.None` when a program started it, and when nobody wrote in it.
+pub fn look_at(f: Found) -> Option<Chat> needs { std.sys.Fs } {
+    let g = (if f.source == CLAUDE { look_at_claude(f) } else { look_at_jcode(f) }) ?? return .None
+    // The person's words can stand far from both ends, behind a long reminder or before many steps.
+    if !g.about.by_program && g.asked.is_empty() && g.began.is_empty() && g.task.is_empty() && f.bytes > 2 * EDGE {
+        let _ = try read_chat(f, { all =>
+            for e in all { if e.kind == "user" && g.began.is_empty() && g.task.is_empty() { g.hear_words(e.text) } }
+            g.began.is_empty() && g.task.is_empty()
+        })
+    }
+    g.chat(f)
+}
 
 /// Gives `take` everything that happened in the chat, oldest first and a few at a time, until it says `false`.
 pub fn read_chat(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs { std.sys.Fs } fails { std.sys.IoError } { if f.source == CLAUDE { read_claude(f, take)? } else { read_jcode(f, take)? } }
@@ -83,18 +96,22 @@ pub fn read_chat(f: Found, take: Vec<vitals.core.Event> -> bool) -> Told needs {
 // For every reader. `glance` is for whoever shows a beginning too.
 
 /// Turns a chat of another program into ours: each prompt starts a turn, and the turn before it has ended then.
-struct Turns { works: bool = false, at: u64 = 0 }
+/// `until` is when nothing in it can be later, because its file has not changed since.
+struct Turns { works: bool = false, at: u64 = 0, until: u64 = 0 }
+
+/// Times never go back, whatever the file says, and one that lies ahead does not take the others along.
+fn Turns.pass(mut t: Turns, ts: u64) { if t.until == 0 || ts <= t.until { t.at = std.num.max(t.at, ts) } }
 
 fn Turns.prompt(mut t: Turns, text: str, ts: u64, mut out: Vec<vitals.core.Event>) {
     t.end(mut out)
     t.works = true
-    t.at = std.num.max(t.at, ts)
+    t.pass(ts)
     out.push(vitals.core.Event { kind: "user", ts: t.at, text: text.clone(), why: "you" })
 }
 
-/// Anything the agent did. Times never go back, whatever the file says.
+/// Anything the agent did.
 fn Turns.add(mut t: Turns, e: vitals.core.Event, ts: u64, mut out: Vec<vitals.core.Event>) {
-    t.at = std.num.max(t.at, ts)
+    t.pass(ts)
     out.push(vitals.core.Event { ts: t.at, ..e.clone() })
 }
 
@@ -136,9 +153,9 @@ fn is_file_word(id: str) -> bool {
     true
 }
 
-/// When it last changed and how large it is. `.None` for what is no plain file.
+/// When it last changed and how large it is. `.None` for what is no plain file: a pipe would hold up everything, and a link leads elsewhere.
 fn facts_of(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
-    let info = std.sys.Fs.stat(path) ?? return .None
+    let info = std.sys.Fs.lstat(path) ?? return .None
     if !(info.kind is .File) { return .None }
     .Some((if info.modified.ns < 0 { 0 } else { (info.modified.ns / 1_000_000).to_u64() }, info.len))
 }
@@ -156,7 +173,7 @@ fn first_lines(path: str, len: u64) -> Vec<std.json.Value> needs { std.sys.Fs } 
     defer std.sys.Fs.close_quiet(move fd)
     let piece = piece_of(fd, 0, len)?
     let out: Vec<std.json.Value> = []
-    for line in vitals.core.take_lines(mut piece, 0) { if (try std.json.Value.parse(line)) is .Ok(v) { out.push(v) } }
+    for line in vitals.core.take_lines(mut piece, 0) { if value_of(line) is .Some(v) { out.push(v) } }
     out
 }
 

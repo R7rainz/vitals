@@ -101,3 +101,24 @@ test "a chat that jcode took over from Claude Code is there once, until the orig
         std.sys.Fs.remove_tree(home) ?? ()
     }
 }
+
+test "what the person wrote while Claude Code was at work comes too, and what other agents wrote does not" {
+    provide { std.sys.Host } {
+        let queued = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"commandMode\":\"prompt\",\"prompt\":\"And the docs\"MORE},\"timestamp\":\"2026-12-01T10:00:02Z\"}\n"
+        let text = std.text.join([
+            line_of("user", "\"Fix the till\"", 1, ",\"origin\":{\"kind\":\"human\"}")
+            queued.replace("MORE", ",\"origin\":{\"kind\":\"human\"}")
+            queued.replace("docs", "bill").replace("MORE", "")
+            queued.replace("MORE", ",\"origin\":{\"kind\":\"peer\"}")
+            queued.replace("MORE", ",\"isMeta\":true")
+            queued.replace("\"prompt\",\"prompt\"", "\"task-notification\",\"prompt\"").replace("MORE", "")
+            line_of("user", "\"The build is done\"", 3, ",\"origin\":{\"kind\":\"task-notification\"}")
+        ], "")
+        let home = kept_as(text, ID)
+        let f = file_of(Places { claude: [home.clone()] }, CLAUDE, ID) ?? Found { source: "", id: "", path: "" }
+        let said: Vec<str> = []
+        let _ = read_chat(f, { some => for e in some { if e.kind == "user" { said.push(e.text.clone()) } }; true })?
+        assert said == ["Fix the till", "And the docs", "And the bill"] && look_at(f) is .Some(c) && c.asked == "And the bill"
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}

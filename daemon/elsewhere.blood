@@ -106,6 +106,7 @@ fn owner_of(places: vitals.elsewhere.Places, f: vitals.elsewhere.Found) -> str n
 }
 
 pub fn others_loop(places: vitals.elsewhere.Places) needs { Others, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    vitals.elsewhere.clear_half(vitals.core.Hub.home())
     while Others.next() is .Some(errand) {
         match errand {
             .Bring(key) => {
@@ -169,11 +170,10 @@ priv fn count_messages(places: vitals.elsewhere.Places, key: str) -> Option<Fact
     if vitals.core.Hub.find(key) is .Some(a) {
         f.when = a.updated
         f.bytes = size_of_history(a.id)
-        let _ = vitals.core.walk_back(vitals.core.Hub.home(), a.id, { e =>
+        vitals.core.each_begun(vitals.core.Hub.home(), a.id, ["user", "say"], { e =>
             if vitals.elsewhere.is_message(e) {
                 f.messages += 1
-                if e.kind == "user" && f.asked.is_empty() { f.asked = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
-                if e.kind == "say" && f.answer.is_empty() { f.answer = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
+                if e.kind == "user" { f.asked = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) } else { f.answer = vitals.elsewhere.glance(e.text, vitals.elsewhere.MAX_GLANCE) }
                 if f.messages % 500 == 0 { whole = Others.wants(key) }
             }
             whole

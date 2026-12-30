@@ -1,0 +1,31 @@
+namespace vitals.core
+
+test "a history is gone through by the beginnings of its lines, wherever these are cut" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        std.sys.Fs.make_dir_all(agent_dir(home, "a"))?
+        // The cut falls into a letter, a sign before a quote, and a letter written as a number.
+        for unit in ["é", "\\\"", "\u{1}", "x"] {
+            for before in 0..7u64 {
+                let long = "${std.text.repeat("a", before)}${std.text.repeat(unit, 60_000)}"
+                let events = [
+                    Event { seq: 1, ts: 5, agent: "a", kind: "user", text: "Short", why: "you" }
+                    Event { seq: 2, ts: 6, agent: "a", kind: "result", detail: "\"kind\":\"user\"" }
+                    Event { seq: 3, ts: 7, agent: "a", kind: "say", text: long.clone() }
+                    Event { seq: 4, ts: 8, agent: "a", kind: "user", text: "Last", account: "one" }
+                ]
+                std.sys.Fs.write("${agent_dir(home, "a")}/events.jsonl", std.bytes.of_str("${std.text.join([e.to_line() for e in events], "\n")}\n{\"seq\":5,\"kind\":\"user\""))?
+                let seen: Vec<Event> = []
+                each_begun(home, "a", ["user", "say"], { e => seen.push(e.clone()); true })?
+                assert [e.seq for e in seen] == [1u64, 3, 4] && seen[2].account == "one" && seen[0].text == "Short"
+                assert long.starts_with(seen[1].text) && seen[1].text.len() > 2_000 && seen[1].text.len() < HEAD
+            }
+        }
+        let n: u64 = 0
+        each_begun(home, "a", ["user", "say"], { _ => n += 1; false })?
+        assert n == 1
+        each_begun(home, "nobody", ["user"], { _ => true })?
+    }
+}

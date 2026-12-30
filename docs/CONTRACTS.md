@@ -351,11 +351,13 @@ for a helper that the person closed, and hears how far it came. One that waits f
 three functions, which `files_in`, `file_of`, `look_at` and `read_chat` in `elsewhere/chats.blood` call: all its files with time and size, what the list
 says about one from the beginning and the end of its file, and all that happened as events, a few at a time. No file is held as a whole. What cannot be read
 is left out. What these files hold is foreign text: nothing in it runs or answers a question.
+Only plain files are read, and `value_of` and `each_line` leave out what is broken or takes too much memory, count it, and the chat says so.
 
 `copy_chat` makes a chat of ours out of one: `events.jsonl` with the times of the original, then a `note` with `why` = `elsewhere`, where what happened there ends.
 A chat of Claude Code keeps its id as `session` when an account of ours has the folder it lies in. The first turn then runs with `--resume` and
 `--fork-session`, which gives it an id of its own and leaves the file of the person alone. When that conversation cannot go on, `before.md` does it.
-`before.md` beside it is what the agent is told: the newest 160,000 bytes, and the summary of the other program. `history` in `engines/runner.blood` hands it over like the
+`before.md` beside it is what the agent is told: the newest 160,000 bytes, and the summary of the other program. Whatever others wrote goes through
+`quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up. `history` in `engines/runner.blood` hands it over like the
 summary for another account, so there is no second way for that. It grows in `<home>/coming` and moves in one step. `Agent.origin` is `<source>:<id>`, and
 the same chat is never taken over twice, also not when it is closed.
 
@@ -443,7 +445,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |
 | `POST /api/agents/{id}/open` | | the Agent, in the lists again |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
-| `GET /api/elsewhere?from=N` | | `{chats:[{source,id,title,name,helper,dir,branch,model,when,bytes,asked,answer}],next}`, a page of the chats of other programs, the newest first, without those that go on here. `name` is what jcode calls it. `helper` is one that only another agent wrote to: the app shows it to somebody who searches. `next` is the `from` of the next page, 0 after the last. A page can be empty. What nobody knows is empty |
+| `GET /api/elsewhere?from=N` | | `{chats:[{source,id,title,also,name,helper,dir,branch,model,when,bytes,asked,answer}],next}`, a page of the chats of other programs, the newest first, without those that go on here. `name` is what jcode calls it, and `also` its other titles. `helper` is one that only another agent wrote to: the app shows it to somebody who searches. `next` is the `from` of the next page, 0 after the last. A page can be empty. What nobody knows is empty |
 | `POST /api/elsewhere` | `{source,id}` | takes one over. 200 with `{of,id,problem}` when it is here already, else 202, and `event: taken` tells the rest: `of` is `<source>:<id>`, `id` the new agent, or `problem` why there is none. 404 when it is not there any more |
 | `GET /api/facts?of=KEY,KEY` | | `[{of,messages,bytes,when,asked,answer}]` for chats here (their id) and elsewhere (`<source>:<id>`), 100 at most. Only those that are known. The others are counted now, each comes as `event: facts`, and the next call forgets those that wait |
 | `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |

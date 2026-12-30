@@ -24,6 +24,8 @@ pub struct Walk {
     skips: bool = false
     /// How many values were too long.
     pub left_out: u64 = 0
+    /// How many ends came that belong to no value here. The object itself has one.
+    ends: u64 = 0
 }
 
 /// From the first byte of the object.
@@ -32,13 +34,16 @@ pub fn Walk.whole(list: str) -> Walk { Walk { list: list.clone() } }
 /// From the first byte of an entry of the list, for whoever reads only the end of a file.
 pub fn Walk.inside(list: str) -> Walk { Walk { list: list.clone(), key: list.clone(), in_list: true } }
 
+/// Whether the object was there to its end, and nothing around it.
+pub fn Walk.has_ended(w: Walk) -> bool { w.ends == 1 && !w.in_list && w.from is .None }
+
 /// Takes the next bytes of the file and returns every value that ends in them.
 pub fn Walk.add(mut w: Walk, block: [u8]) -> Vec<Part> {
     let out: Vec<Part> = []
     w.pending.push_bytes(block)
     let data = w.pending.view_of()
     let (at, from, depth, in_text, len) = (w.at, w.from, w.depth, w.in_text, data.len())
-    let (key, in_list) = (w.key.clone(), w.in_list)
+    let (key, in_list, ends) = (w.key.clone(), w.in_list, w.ends)
     while at < len {
         if in_text {
             // Nearly all of such a file is inside of texts, so this has to be quick.
@@ -61,6 +66,7 @@ pub fn Walk.add(mut w: Walk, block: [u8]) -> Vec<Part> {
                 if c == ']' && in_list { in_list = false; key = ""; at += 1; continue }
                 // The object itself begins and ends here too.
                 let between = c == ',' || c == ':' || c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '}' || c == ']' || (c == '{' && key.is_empty())
+                if c == '}' || c == ']' { ends += 1 }
                 if between { at += 1; continue }
                 from = .Some(at)
             }
@@ -74,7 +80,7 @@ pub fn Walk.add(mut w: Walk, block: [u8]) -> Vec<Part> {
         }
         // Here a value has ended just before `at`.
         let start = from ?? at
-        let text = if w.skips { "" } else { std.bytes.to_str(data[start..at]) ?? "" }
+        let text = if w.skips { "" } else { vitals.core.text_of(data[start..at]) }
         if key.is_empty() { key = std.json.decode<str>(text) ?? "?" } else {
             if w.skips { w.left_out += 1 } else { out.push(Part { key: key.clone(), text }) }
             if !in_list { key = "" }
@@ -84,6 +90,7 @@ pub fn Walk.add(mut w: Walk, block: [u8]) -> Vec<Part> {
     }
     w.key = key
     w.in_list = in_list
+    w.ends = ends
     w.depth = depth
     w.in_text = in_text
     // What is done with goes, and also what is too long to keep.
