@@ -73,11 +73,15 @@ short as it can be and still be used right.
 ## A skill
 
 A folder with a `SKILL.md`: a header with `description` (what it does and when to use it), then instructions. This is
-Claude's own format, so skills work in both. The folder's name is the skill's name. Skills are read from the project's
-`.claude/skills`, then `<home>/skills`, and are loaded with the tool `use_skill`. Built-in ones are in `skills/built_in.blood`.
+Claude's own format, so skills work in both. The folder's name is the skill's name. Skills are read from `.claude/skills` and
+`.agents/skills` of the project and of the person's own folder, and from `<home>/skills`. Old commands count too:
+`.claude/commands/NAME.md` in both. Each name comes once. The person's own wins over the project's, because a cloned project must
+not replace what they wrote, and a built-in one (`skills/built_in.blood`) never replaces any. Agents load them with the tool
+`use_skill`. Its text goes along with every request, so it leaves out old commands and `team`, `plan`, `automate` and `remind`,
+which are for people to type.
 
 A prompt that starts with `/skill-name` runs that skill, with the rest as its input. The daemon puts the skill's text in when the
-turn starts, for every engine. The history keeps what was typed. An unknown `/word` stays plain text.
+turn starts, for every engine. A skill that has `$ARGUMENTS` in its text gets the input there. The history keeps what was typed. An unknown `/word` stays plain text.
 
 ## Automations and reminders
 
@@ -138,7 +142,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...]}` | Agent. `after` only with a `parent` |
 | `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
-| `GET /api/skills?dir=FOLDER` | | `[{"name","about"}]`, one line each: built in, the project's and the person's own |
+| `GET /api/skills?dir=FOLDER` | | `[{"name","about"}]`, one line each: the project's, then the person's own, then the built-in ones |
 | `GET /api/automations` | | `[Automation]`, reminders too |
 | `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. 422 with a sentence when something is wrong with it, 403 when that agent may not |
 | `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |

@@ -34,6 +34,7 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     let slots = vitals.config.load(home).slots
+    let user = vitals.core.user_dir()
     let planned = vitals.automations.load(home, vitals.core.now_ms()) catch {
         _ => fail CannotStart { message: "The list of automations ($home/automations.json) cannot be read. Fix or delete it" }
     }
@@ -51,10 +52,10 @@ pub fn serve(port: u16) needs { std.sys.Host, std.tasks.Tasks }
         end_runs()
         std.sys.Stdio.eprintln("Vitals is ready on port $at. Open it with: vitals --port $at")
         scope {
-            let workers = fork { let _ = std.tasks.for_n_bounded(slots, slots) { _ => work_loop(at) } }
+            let workers = fork { let _ = std.tasks.for_n_bounded(slots, slots) { _ => work_loop(at, user) } }
             let notices = fork { notice_loop(home, at) }
             let planner = fork { schedule_loop() }
-            provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, slots) } {
+            provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, at, slots, user) } {
                 try { server.run_on_signals(signals)? } catch {
                     _ => std.sys.Stdio.eprintln("vitals: the web server stopped")
                 }
