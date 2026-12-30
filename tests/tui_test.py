@@ -630,7 +630,9 @@ if os.fork() == 0:
         self.see(app, "No agents yet")
         id = self.new("$(touch x); Baker", "step")
         self.see(app, "1 agent")
-        app.keys("\x07", "P")  # Ctrl+G
+        app.keys("\x07")  # Ctrl+G
+        self.see(app, "Your agents")
+        app.keys(ESC, "P")
         self.see(app, "is beside this chat now", 20)
         (words,) = self.ran()
         self.assertEqual(words[:8], ["tmux", "split-window", "-d", "-h", "-l", "60%", "-t", "%7"])
