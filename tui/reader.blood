@@ -45,6 +45,10 @@ pub struct Reader {
     pub spot: Option<u64> = .None
     pub width: u64 = 0
     priv tight: bool = false
+    /// Whether pictures are drawn, and the size of a cell.
+    priv drawn: bool = false
+    priv cell_wide: u64 = 0
+    priv cell_high: u64 = 0
 }
 
 pub fn Reader.none() -> Reader { Reader { story: Story.new("", 0), heights: tui.VList.new(64) } }
@@ -86,9 +90,12 @@ pub fn Reader.ask(mut r: Reader, mut calls: Vec<Call>) {
 
 /// Brings the heights up to date. Must run before anything is drawn or moved.
 pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
-    if width != r.width || look.tight != r.tight {
+    if width != r.width || look.tight != r.tight || r.drawn != look.pictures || r.cell_wide != look.cell_wide || r.cell_high != look.cell_high {
         r.width = width
         r.tight = look.tight
+        r.drawn = look.pictures
+        r.cell_wide = look.cell_wide
+        r.cell_high = look.cell_high
         r.story.changed = 0
     }
     if look.work_open != r.story.work_open { r.story.show_work(look.work_open) }
@@ -137,7 +144,7 @@ priv fn Reader.top_place(r: Reader) -> Place {
 pub fn Reader.can_pick(r: Reader, i: u64) -> bool {
     if i >= r.story.items.len() || r.heights.height(i) == 0 { return false }
     let x = r.story.items[i]
-    if x.kind is .Fold { !x.text.is_empty() } else if x.kind is .Pulse { !x.beats.is_empty() } else { x.kind is .Step | .Think | .Asked | .Wrote || !x.output.is_empty() }
+    if x.kind is .Fold { !x.text.is_empty() } else if x.kind is .Pulse { !x.beats.is_empty() } else { x.kind is .Step | .Think | .Asked | .Wrote || !x.output.is_empty() || !x.pictures.is_empty() }
 }
 
 /// The line the person sees for item `i`: its first one with something of its own on it.

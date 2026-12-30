@@ -54,10 +54,15 @@ pub enum Call {
     Copy { text: str }
     /// The picture on the clipboard, for the message to agent `of`.
     Picture { of: str }
+    /// What there is to know about a picture in the chat.
+    Look { key: str, path: str }
+    OpenFile { path: str }
     Accounts
     SaveAccount { body: str }
     OrderAccounts { body: str }
     DeleteAccount { id: str }
+    /// Whether somebody is logged in to Claude Code in `dir`. See welcome.blood.
+    ClaudeState { dir: str }
     /// Starts one. An empty `id` is a new login under the next free name.
     Login { id: str }
     LoginView { id: str }
@@ -96,7 +101,7 @@ pub enum Msg {
 
 /// What can be clicked.
 @derive(Copy, std.Eq, std.Show)
-pub enum Target { Agent { row: u64 }, Item { column: u64, at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Model, Effort, Offer { at: u64 }, Key { code: u32 } }
+pub enum Target { Agent { row: u64 }, Item { column: u64, at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Model, Effort, Offer { at: u64 }, First { at: u64 }, Key { code: u32 } }
 
 @derive(std.Json)
 struct Ask {
@@ -174,13 +179,13 @@ pub fn hand_over(news: std.sync.Channel<Signal>, move inbox: std.sync.Sink<Msg>,
 }
 
 /// Makes the calls the app asks for, one after the other.
-pub fn make_calls(at: vitals.tools.Caller, to: Clipboard, calls: std.sync.Channel<Call>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
+pub fn make_calls(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, calls: std.sync.Channel<Call>, move inbox: std.sync.Sink<Msg>, waker: terminal.Waker)
     needs { http.Client, terminal.TermWakeSys, std.sys.Random, std.sys.Fs, std.sys.Process, std.sys.Clock }
 {
     defer std.sync.Sink.release(move inbox)
     loop {
         let call = calls.recv() ?? return
-        let msg = try { Msg.Answer { call: call.clone(), text: make(at, to, call)? } } catch {
+        let msg = try { Msg.Answer { call: call.clone(), text: make(at, to, vars, call)? } } catch {
             vitals.tools.DaemonError { message, status } => {
                 if status == ASKS { Msg.Unsure { call: call.clone(), why: clean(with_file_words(message), true) } } else { Msg.Refused { call: call.clone(), why: clean(message, false) } }
             }
@@ -190,11 +195,13 @@ pub fn make_calls(at: vitals.tools.Caller, to: Clipboard, calls: std.sync.Channe
     }
 }
 
-priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { vitals.tools.DaemonError } {
+priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call: Call) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { vitals.tools.DaemonError } {
     match call {
         .Start => start_daemon(at)?
         .Copy { text } => copy(to, text)
         .Picture { .. } => save_picture(at.home, to.remote)?
+        .Look { path, .. } => look_at(at.home, path)?
+        .OpenFile { path } => open_file(path, to)?
         .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
         .Part { id, before, limit } => vitals.tools.get(at, "/api/agents/$id/events?before=$before&limit=$limit")?
         .Search { words } => {
@@ -232,6 +239,7 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, call: Call) -> str needs { 
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?
         .OrderAccounts { body } => vitals.tools.post(at, "/api/accounts/order", body)?
         .DeleteAccount { id } => vitals.tools.delete(at, "/api/accounts/$id")?
+        .ClaudeState { dir } => vitals.accounts.claude_state(dir, vars)
         .Login { id } => vitals.tools.post(at, if id.is_empty() { "/api/accounts/login" } else { "/api/accounts/$id/login" }, "{}")?
         .LoginView { id } => vitals.tools.get(at, "/api/accounts/$id/login")?
         .LoginCode { id, code } => vitals.tools.post(at, "/api/accounts/$id/login/code", std.json.encode(TypedCode { code: code.clone() }))?

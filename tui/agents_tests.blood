@@ -113,6 +113,27 @@ test "@ lists the agents, picks one, or sends a whole line to it" {
     }
 }
 
+test "a helper cannot catch what is meant for a chat, and the line says who gets it" {
+    let app = over()
+    app.agents[0].name = "Shop"
+    app.agents[1].name = "Shop run"
+    app.agents[1].parent = "c"
+    press(mut app, "@sh")
+    assert app.recipient() == "To  "
+    press(mut app, "op run the tests")
+    assert app.recipient() == "Shop  " && picture_of(mut app, 120, 40).contains("Shop  @shop run the tests")
+    enter(mut app)
+    assert app.calls == [Call.Prompt { id: "a", text: "run the tests", question: 0 }]
+    // Two chats of the person's own: the longer name, as the line says.
+    app.calls.clear()
+    app.outbox = []
+    app.agents[1].parent = ""
+    press(mut app, "@Shop run the tests")
+    assert app.recipient() == "Shop run  "
+    enter(mut app)
+    assert app.calls.len() == 1 && app.calls[0] is .Prompt { id: "b", text: "the tests", .. }
+}
+
 test "Esc gives the keys back, which work on the lit agent, and Ctrl+C never stops it" {
     let app = over()
     let _ = app.on_key(terminal.KEY_DOWN, 0)

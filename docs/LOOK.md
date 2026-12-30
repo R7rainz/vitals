@@ -79,6 +79,28 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
 - More than fit: first without the blank rows, then one row each.
 - It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
 
+## Tables
+
+- No lines. The names of the columns are quiet, and every second row has the ground of a panel, so the eye keeps the row.
+- A long cell goes on inside its column. Columns that need little get all of it, the others share the rest. A column stands left, right or in
+  the middle as the table says, and numbers stand right when it says nothing.
+- Where a column would get less than 14 cells, each row becomes a few lines of `name: value`.
+- It is a table from its first letters on, so nothing jumps from marks to columns while an agent writes.
+
+## Pictures
+
+A picture is drawn in the chat where the terminal can do it (kitty graphics, as in Rex, Ghostty and kitty), else its name and size stand there.
+
+- **Which:** files the person sends, a picture a step read or made, and `![caption](path)` in an answer. Only files on this computer, never an
+  address in the web, and never SVG, which can hold more than a picture.
+- **How large:** its own size at most, in proportion, up to 16 rows and 100 columns. No frame, air above and below. A click or Enter opens it.
+- **How:** the terminal gets the path once and reads the file itself. On the screen a picture is text: a letter no font has, whose marks say row and
+  column and whose colour is the number of the picture. So it scrolls and is cut like any text, and no pixels pass through Vitals.
+- **What it costs:** a file is looked at once it is less than a screen away, on a queue of its own. Twelve pictures stay in the terminal's memory,
+  those of a chat that was left go. What is no PNG, or larger than 2000 pixels, becomes a copy in `pictures/shown`, at most 60 of them.
+- **Safe:** the terminal's own answer decides whether it can. The path goes to it encoded, so no name can hold a code of its own. Only plain files up
+  to 20 MB are opened.
+
 ## Widgets
 
 The numbers at the top are widgets. The person chooses which: with `/widgets` (Enter switches one on or off, the top row shows it at

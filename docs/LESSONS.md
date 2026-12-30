@@ -124,3 +124,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
+
+## A new computer does not have `~/.local/bin` in its PATH
+
+Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look
+there too (`claude_program`). A list that changes by itself lights no row that starts an agent: an Enter meant for the old rows would
+start one.

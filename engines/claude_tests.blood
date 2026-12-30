@@ -147,3 +147,18 @@ test "without a reason of its own, the end of its errors is the reason" {
     assert last_words(std.text.repeat("é", 700)).len() <= 601
     assert classify("", 0, last_words("Invalid API key")) is .AccountDown { .. }
 }
+
+test "Claude Code is found where its installer puts it, also when the PATH does not say so" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let vars: Vec<(str, str)> = [("HOME", home.clone()), ("PATH", "$home/nothing")]
+        assert claude_program(vars) == "claude"
+        for dir in ["$home/.local", "$home/.local/bin"] { std.sys.Fs.create_dir_mode(dir, 448)? }
+        std.sys.Fs.write("$home/.local/bin/claude", [])?
+        assert claude_program(vars) == "$home/.local/bin/claude"
+        vars.push(("VITALS_CLAUDE", "/own/claude"))
+        assert claude_program(vars) == "/own/claude"
+    }
+}

@@ -16,6 +16,8 @@ pub enum Ink {
     Voice { n: u64 }
     /// One word on a faint ground of its colour says what a step was. On the full colour it is a result.
     Tag { of: Hue }, Proved, Wrong
+    /// The cells of a picture. Its number is their colour, which the terminal reads.
+    Shown { id: u32 }
 }
 
 /// The colour of a tag, by the kind of step.
@@ -67,6 +69,10 @@ pub struct Look {
     pub cursor: str = "›"
     /// The person wants to see the steps of every turn.
     pub work_open: bool = false
+    /// The terminal draws pictures, and a cell is so many pixels wide and high.
+    pub pictures: bool = false
+    pub cell_wide: u64 = 8
+    pub cell_high: u64 = 16
     /// A small window: no air.
     pub tight: bool = false
     pub keys: Keys = Keys {}
@@ -174,7 +180,7 @@ pub fn Look.theme(l: Look, depth: std.sys.ColorDepth) -> tui.Theme {
 pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     if t.depth is .Mono {
         return match ink {
-            .Text | .Live | .Read | .Change | .Run | .Search | .Team => tui.Style {}
+            .Text | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } => tui.Style {}
             .Soft | .Faint => tui.Style { dim: true }
             .Strong | .Bad | .Mark | .You | .Ask | .Code | .Voice { .. } => tui.Style { bold: true }
             .Link => tui.Style { underline: true }
@@ -185,6 +191,7 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     }
     match ink {
         .Text => tui.Style { foreground: l.text }
+        .Shown { id } => tui.Style { foreground: ui.tokens.PackedColor.hex(id) }
         .Soft => tui.Style { foreground: l.soft }
         .Faint => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.soft, 80) }
         .Strong => tui.Style { foreground: l.strong, bold: true }
