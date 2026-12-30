@@ -237,23 +237,30 @@ pub fn stop_agent(agent: vitals.core.Agent, by: str) needs { Schedule, vitals.co
     end_runs()
 }
 
-/// Deletes an agent. Returns the folder of its own copy when that still holds something that exists nowhere else.
+/// Deletes an agent, so that the person can still bring it back. Returns the folder of its own copy when that still holds something
+/// that exists nowhere else.
 pub fn delete_agent(agent: vitals.core.Agent) -> str
     needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { No }
 {
     settle(agent)
     if occupied(agent) { fail No { status: 409, message: "Stop this agent before deleting it" } }
-    let home = vitals.core.Hub.home()
-    let folder = "$home/worktrees/${agent.id}"
-    let in_use = vitals.core.Hub.all().any({ a => a.id != agent.id && (a.dir == folder || a.dir.starts_with("$folder/")) })
     // Nobody is left to hear from them.
     call_off_waiting(below(agent.id), "Did not start, because its lead was deleted")
-    let kept = if agent.branch.is_empty() { "" } else { drop_copy(home, agent, in_use) }
-    vitals.core.Hub.remove(agent.id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The agent's files could not be deleted ($kind)" } }
+    vitals.core.Hub.put_aside(agent.id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The chat could not be deleted ($kind)" } }
+    // Only now, so that no chat stays without its copy.
+    let kept = drop_own_copy(agent)
     let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
     // Its lead may have waited for this one alone.
     report_helpers(agent.parent)
     forget_chat(agent.id)
     end_runs()
     kept
+}
+
+/// Removes the copy of a deleted agent, unless something would be lost with it or another agent works there. Then it returns the folder.
+fn drop_own_copy(agent: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys.Fs, std.sys.Process } {
+    if agent.branch.is_empty() { return "" }
+    let home = vitals.core.Hub.home()
+    let folder = "$home/worktrees/${agent.id}"
+    drop_copy(home, agent, vitals.core.Hub.all().any({ a => a.id != agent.id && (a.dir == folder || a.dir.starts_with("$folder/")) }))
 }

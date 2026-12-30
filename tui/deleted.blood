@@ -1,0 +1,50 @@
+/// The chats the person deleted, in the finder: `/deleted`. Enter brings one back and opens it, Ctrl+X deletes it for good after a yes.
+/// The daemon keeps them, see core/deleted.blood.
+namespace vitals.tui
+
+fn App.open_deleted(mut a: App) {
+    a.open_picker(.Deleted)
+    a.calls.push(.Deleted)
+}
+
+fn App.deleted_came(mut a: App, text: str) {
+    let .Some(p) = a.picker else { return }
+    if !(p.seek is .Deleted) { return }
+    let chats = std.json.decode<Vec<vitals.core.DeletedChat>>(text) ?? []
+    let bytes: u64 = 0
+    for c in chats { bytes += c.bytes }
+    let next = p.clone()
+    next.title = if chats.is_empty() { "Deleted chats" } else { "Deleted chats, ${size_of(bytes)} on the disk" }
+    next.all = [{
+        let name = if c.name.is_empty() { "A chat that cannot be read" } else { fill(clean(c.name, false), 24) }
+        Choice { key: c.id.clone(), text: "$name  ${short_dir(c.dir, a.user_home)}", quiet: name.len(), side: "${size_of(c.bytes)}  ${ago(c.when, a.now)}" }
+    } for c in chats]
+    next.filter()
+    a.picker = .Some(next)
+}
+
+/// Returns whether that was the key for it.
+fn App.erase_key(mut a: App, p: Picker, code: u32, mods: u8) -> bool {
+    if mods & terminal.MOD_CTRL == 0 || code != 'x' { return false }
+    if p.held() is .Some(c) { a.confirm = .Some(.Erase { id: c.key.clone(), name: c.text[0..c.quiet].trim() }) }
+    true
+}
+
+fn App.is_back(mut a: App, text: str) {
+    let back = std.json.decode<vitals.core.Agent>(text) ?? return
+    let _ = a.put(back)
+    a.list_changed(a.row_at())
+    a.say("${a.name_of(back.id)} is back", false)
+    // Not when the person went on to something else.
+    if a.form is .Some(_) || a.is_writing() && !a.box.input.is_empty() { return }
+    a.accounts = .None
+    a.go(back.id)
+    a.write()
+}
+
+fn App.is_erased(mut a: App, id: str, name: str, text: str) {
+    let kept = (std.json.decode<Deleted>(text) ?? Deleted {}).kept
+    a.say(if kept.is_empty() { "$name is deleted for good" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
+    a.set_draft(id, "")
+    if a.picker is .Some(p) && p.seek is .Deleted { a.calls.push(.Deleted) }
+}

@@ -382,6 +382,20 @@ it. The third shows all of them.
 They could overwrite each other. Press Esc, then `n`, and pick "a copy of its own" for the new agent. It then works on a Git branch of its
 own, `vitals/` and its id. The branch stays when you delete the chat. This needs a Git project.
 
+### Delete a chat, and bring it back
+
+Press Esc, then `x`. Vitals asks first. **`/deleted` brings it back**, with every message, its changes to undo and what you had typed. It goes on
+as if nothing had happened. Deleted chats stay there until you delete them for good. Nothing removes them by itself, and they do not slow Vitals
+down.
+
+- Type to find one. Enter brings it back and opens it.
+- The line at the top says how much room they take on your disk.
+- Ctrl+X deletes one for good, after a question. Only you can do that in Vitals. There is no tool for agents, but one with a shell can still
+  delete files.
+- What ran by itself in the chat does not start again. Switch an automation on with `/automations`. A reminder is gone.
+- A chat with a copy of its own gets the copy back from its branch. If you deleted the branch, you can still read the chat, but it cannot work
+  there.
+
 ## Teams of agents
 
 **`/team build the export page with tests`** lets the agent plan the parts, start helpers for them and check the result. You can also just
@@ -630,6 +644,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | Command | What happens |
 |---|---|
 | `/new fix the login page` | A new chat that starts with your words, or an empty one. `/clear` is the same |
+| `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
 | `/usage` | Limits, tokens, money, and this computer. `/cost` and `/stats` are the same |
@@ -728,7 +743,7 @@ the settings, so `/settings keys.stop z` puts Stop on `z`.
 | `m` | Name, model and effort | `agent` |
 | `y` | Copy the last answer, or what you picked | `copy` |
 | `Y` | Copy only the code in it | `copy_code` |
-| `x` | Delete the agent | `delete` |
+| `x` | Delete the agent. `/deleted` brings it back | `delete` |
 | `c` | Open the accounts | `accounts` |
 | `S` | Start Vitals again when it is gone | `start_again` |
 | `q` | Close the app | `quit` |

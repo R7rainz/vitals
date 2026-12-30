@@ -179,7 +179,7 @@ app that opens gets a `notice` about it. A damaged `accounts.json` stays where i
 - What was missed while Vitals was off or the computer slept gives one run afterwards.
 - A daily time that a change of summer time leaves out runs as much later as the clock jumped. One that comes twice runs once.
 - Runs wait for a free slot like any other turn. A run that was cut off does not go on by itself.
-- When its chat is deleted, an automation switches itself off and a reminder is removed. Stopping an agent removes its reminders.
+- When its chat is deleted, an automation switches itself off and a reminder is removed, also for when the chat comes back. Stopping an agent removes its reminders.
 - An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper. Each time it
   saves, changes or deletes one, the person has to say yes first, because a web page could have talked it into that. The answer to
   the agent is then 202 with `{question}`. Only switching one off, with nothing else, needs no yes, and `note` says which chat did.
@@ -278,7 +278,8 @@ that, and nothing else does. The runner asks it before every start of Claude Cod
   the next turn on, `open` that the person has not answered for them, `changed` that they trusted the project with other ones.
 - The same yes lets file filters run that the project's own Git settings name, or could name through an `includeIf`,
   and what those settings tell the Git LFS of the person to start.
-  `make_copy` in `daemon/copy.blood` asks for it, and without it that turn ends with an `error` that names `/trust`. It holds for all of
+  Every copy is made by `add_copy` in `daemon/copy.blood`, which asks for it. Without it that turn ends with an `error` that names `/trust`,
+  and a chat that comes back from the deleted ones can be read, but gets its copy only with the next prompt after the yes. It holds for all of
   them, because a clone or a pull does not write those settings.
 - While it is `open`, a `note` says so once in each chat, with the fingerprint as `detail`. It holds nothing up. Helpers do not say it.
 
@@ -388,7 +389,10 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed}`, see "A project's own Claude settings" |
 | `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
-| `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
+| `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
+| `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |
+| `POST /api/deleted/{id}` | | the Agent, back with its history. What did not come back with it, such as a reminder, is a `note` in the chat. 404 when it is not there any more, 422 when it cannot be read. Open apps get `event: agent` |
+| `DELETE /api/deleted/{id}` | | deletes it for good. The same answer as `DELETE /api/agents/{id}`. Only for the person: no tool of an agent calls it |
 | `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
 | `GET /api/widgets` | | `{limits,spend,machine?}`, all that the widgets and the usage page show. See "Widgets and usage" |
 | `GET /api/updates` | | `{now,releases:[{version,date,text}],source,reached}`. `releases` are the versions after this one, the newest first, `text` as CHANGELOG.md has it, so clean it before you show it. `source` is the folder this Vitals was built in, or empty. `reached` tells whether the last look found a changelog. Answers at once with what is known, and looks again when that is a day old. News comes on the stream as `updates` |

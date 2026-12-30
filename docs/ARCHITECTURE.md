@@ -120,3 +120,5 @@ Only the app opens panes. There is no tool and no HTTP call for it, so an agent 
    so it can be undone.
 5. The agent is `stopped` with `cut_off: true`. `continue` sends it the request, its steps and the messages it had not
    read. The person decides when, because going on costs tokens and may repeat a half-finished step.
+6. A deleted chat is its whole folder under `deleted/<when>-<id>`. Deleting and bringing back are one rename each, so it is always whole
+   in one of the two places. Nothing reads that folder but `/deleted`.

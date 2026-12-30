@@ -23,6 +23,29 @@ test "a project's own file filters run for a copy only after a yes" {
     }
 }
 
+test "a chat that comes back gets its copy only after a yes when the project can start programs for it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (home, ran) = ("${tmp.path()}/home", "${tmp.path()}/ran")
+        let a = saves_agent(tmp.path())?
+        let (copy, branch) = make_copy(home, a)?
+        let gone = vitals.core.Agent { dir: copy.clone(), project: a.dir.clone(), branch, ..a.clone() }
+        assert drop_copy(home, gone, false).is_empty() && !std.sys.Fs.exists(copy)?
+        let _ = saves_sh(a.dir, "echo '* filter=x' > .git/info/attributes; git config filter.x.smudge \"echo x >> $$PWD/../ran; cat\"")?
+        let said = copy_again(home, gone)
+        assert said.starts_with("You can read it") && said.contains("/trust") && said.contains("filter.x.smudge")
+        assert !std.sys.Fs.exists(ran)? && !std.sys.Fs.exists(copy)?
+        vitals.core.set_trust(home, a.dir, true, vitals.core.trust_of(home, a.dir).seen)?
+        assert copy_again(home, gone).is_empty()
+        assert std.sys.Fs.read_text("$copy/work")? == "one\n" && std.sys.Fs.exists(ran)?
+        // Nothing to do for one that has it, and a missing project is no question of trust.
+        assert copy_again(home, gone).is_empty()
+        let lost = copy_again(home, vitals.core.Agent { id: "b", project: "${tmp.path()}/nowhere", ..gone.clone() })
+        assert lost.contains("could not be made again") && !lost.contains("/trust")
+    }
+}
+
 test "every way to name a filter in a project is seen" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
