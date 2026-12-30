@@ -1624,7 +1624,6 @@ exit 1
             self.assertEqual(f.read().split("\n"), ["version", "restart", ""])
         self.assertEqual(sorted(os.listdir(bin)), ["bgrep", "vitals"])
 
-    @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
     def test_a_command_of_claude_waits_for_the_end_of_an_answer(self):
         """What the hook of Claude Code does before each command. The end of the answer lets the command run."""
         computer.pretend(self.home, computer.BUSY)
@@ -1653,6 +1652,7 @@ exit 1
         self.assertFalse(self.agent(b)["held"])
         self.assertEqual(ask(a, "late").read(), b"")  # its turn is over, so nothing could give a place back
 
+    @unittest.skipUnless(sys.platform == "darwin", "caffeinate is a Mac program")
     def test_the_mac_stays_awake_only_while_an_agent_works(self):
         def held():
             rows = subprocess.check_output(["ps", "-axo", "ppid=,command="], text=True).splitlines()
