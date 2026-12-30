@@ -16,8 +16,9 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
 | `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters |
 | `usage` | tokens and cost | token fields, `account`, `model` |
-| `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>}` |
-| `account` | an account failed and the next one takes over | `account` = the failed one, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>}` |
+| `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
+| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":""}` |
+| `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds, empty when only the person can end the wait |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` as for `user` |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `detail`: what a yes would do, for Vitals itself |
@@ -172,6 +173,31 @@ An automation is a prompt that runs by itself. A reminder is one that an agent s
   person, so the limit of 25 holds. An agent with an open reminder is not finished: its lead does not hear from it yet. While
   the chat works, asks the person something or is cut off, the reminder waits, so it never closes a question.
 
+## Accounts
+
+`vitals login [name] [--port N]` adds a Claude Code login: a folder of its own in `<home>/logins/<name>`, in which Claude Code's own
+login runs with the whole terminal. With the name of an account that exists it logs that one in again. Exit status 0 means it
+works now. `vitals accounts [--port N]` prints them. Vitals never reads, copies or prints a token: a login is only a folder name.
+A new login that turns out to be the same as one there is, is not added, because both would share one limit.
+
+A `Window` is one limit of an account: `{"name":"five_hour","used":0.34,"resets":<unix seconds>,"models":[]}`. The name is the one
+Claude Code gives. A window with `models` counts only for those: `opus`, or the models that were seen to use it. One with
+`"scoped":true` and no `models` belongs to models nobody has used here yet, so it stops nothing. All others count for every model.
+`used` and `resets` beside the list are those of the fullest window that counts for every model.
+
+- **Order.** A new chat starts on the first account that is healthy and at most 97% full for its model. After that a chat stays where it
+  is as long as that holds, because its conversation is cached there. Fuller accounts come last, and are still used.
+- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on under the
+  same id. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
+  wrote since, the changed files and the newest steps.
+- **All used up.** The agent is `queued`, with `Agent.paused` true, `Agent.resumes` the time in Unix milliseconds and `doing` the text of
+  the `paused` event. It takes no slot. It goes on by itself at that time, or at once when an account is added, saved, switched on or
+  logged in again, or the agent gets another model. Then a `user` event with a text that begins with `Goes on with ` follows. What
+  others send it meanwhile waits as a `message`. Stop ends the wait. A restart of Vitals does not.
+- **All need a login.** Then waiting does not help: the agent is `needs_you` with `paused` true and `resumes` 0, and its question says what
+  to run. It still goes on by itself as soon as an account works. An answer starts a turn, which asks again if nothing changed.
+- One notification says that work stands still, and one that it goes on, however many agents wait.
+
 ## Answering a question
 
 `Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
@@ -231,7 +257,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else |
-| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets}]` in priority order |
+| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
 | `POST /api/accounts` | `{id,kind,label,api?,base_url?,model?,config_dir?,secret?,enabled?}`. An existing id is updated and its health cleared | same list |
 | `POST /api/accounts/order` | `["id",...]` | same list |
 | `DELETE /api/accounts/{id}` | | same list |
@@ -243,7 +269,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 
 A secret is only ever sent in, never returned.
 
-`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none.
+`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts".
 
 `Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be listed, or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
