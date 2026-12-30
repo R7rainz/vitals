@@ -253,7 +253,7 @@ test "a held key says yes once, and never to what came up meanwhile" {
                 if i == 20 || i == 40 { asks_at(mut app, 21_650 + i * 33, 5 + i / 20, lines) }
                 at(mut app, 21_660 + i * 33, 'y', repeats)
             }
-            assert yes_to(app) == [4] && app.note.starts_with("This came up just now")
+            assert yes_to(app) == [4] && app.note == "Let go of the key for a moment, then say yes"
             // After a pause the question that is there by now can be answered.
             for i in 1..9u64 {
                 if yes_to(app).len() == 1 { at(mut app, 23_607 + i * 1000, 'y', false) }
@@ -444,4 +444,45 @@ test "a yes with one key, a word to another chat and going on come after a mode 
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
     app.go_on()
     assert sent_by(app) == "c {\"mode\":\"plan\"} | c goes on"
+}
+
+test "a clock that is set back while a question waits keeps nobody from saying yes" {
+    let app = with_question(4)
+    at(mut app, 21_000, 'y', false)
+    asks_at(mut app, 7_200_000, 5, 1)
+    // The key a moment before it, and the question itself, are from the future now.
+    at(mut app, 7_200_100, 'y', false)
+    app.fit(80, 24, 3_600_000)
+    at(mut app, 3_600_100, 'y', false)
+    assert yes_to(app) == [4]
+    at(mut app, 3_600_100 + PAUSE_MS, 'y', false)
+    assert yes_to(app) == [4, 5]
+    // A picked mode is not kept back either.
+    app.calls.clear()
+    app.pick_mode("b", "plan")
+    app.fit(80, 24, 1_800_000)
+    assert sent_by(app) == "b {\"mode\":\"plan\"}"
+}
+
+test "somebody who taps on is told to let go" {
+    let app = with_question(4)
+    for i in 0..5u64 { at(mut app, 20_100 + i * 500, 'y', false) }
+    assert yes_to(app).is_empty() && app.note == "Let go of the key for a moment, then say yes"
+}
+
+test "a long question that left the screen comes back before it takes a yes" {
+    let app = with_question(4)
+    at(mut app, 21_000, 'y', false)
+    asks_at(mut app, 30_000, 5, 45)
+    assert app.read_from_start == 5
+    for i in 0..60u64 {
+        app.now = 31_000
+        let _ = app.on_msg(frame("event", vitals.core.Event { seq: 6 + i, agent: "b", kind: "message", text: "More", why: "helper" }.to_line()))
+        app.fit(80, 24, 31_000)
+    }
+    app.to_newest()
+    app.fit(80, 24, 32_000)
+    assert app.sight.seq == 0
+    at(mut app, 34_000, 'y', false)
+    assert yes_to(app) == [4] && app.sight.seq == 5 && app.sight.first == 0
 }

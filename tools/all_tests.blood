@@ -34,6 +34,25 @@ test "a chat that only plans gets no tool that changes anything, and calling one
     }
 }
 
+test "a helper gets no tools for helpers of its own, and all others" {
+    for mode in ["auto", "ask"] {
+        let (mine, its) = ([t.name.clone() for t in shared_tools([], [], mode)], [t.name.clone() for t in shared_tools([], [], mode, true)])
+        assert [n.clone() for n in mine if !its.contains(n)] == ["start_helper", "stop_helper"] && its.contains("message_agent")
+    }
+}
+
+test "a helper can say how far it is in every mode, and a wrong list is sent back" {
+    for mode in ["auto", "plan", "ask"] {
+        assert all_tools([], [], mode, true).any({ t => t.name == vitals.core.SHOW_PROGRESS })
+        // Nobody else pays for it.
+        assert !all_tools([], [], mode).any({ t => t.name == vitals.core.SHOW_PROGRESS })
+        assert barred(vitals.core.SHOW_PROGRESS, "{}", Caller { agent: "a", home: "/", port: 0, mode: mode.clone() }) is .None
+    }
+    assert run_progress("show_progress", r#"{"tasks":["Read","Fix"],"done":1}"#) is .Some(good) && good.ok
+    assert run_progress("show_progress", r#"{"tasks":["Read"],"done":2}"#) is .Some(bad) && !bad.ok
+    assert run_progress("list_agents", "{}") is .None
+}
+
 test "a tool that is barred does not run" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

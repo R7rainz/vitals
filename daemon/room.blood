@@ -30,12 +30,15 @@ const NO_LIMIT: Limit = Limit { most: std.u64.MAX }
 /// Whether `p` may start. Otherwise it stands in the line from now on.
 fn Line.ask(mut l: Line, p: Place, limit: Limit, now: u64) -> bool {
     if l.going.any({ x => x.is(p) }) { return true }
-    let (at, since) = if l.waiting.find_index({ x => x.is(p) }) is .Some(i) { (i, l.waiting[i].since) } else {
+    let (at, since) = if l.waiting.find_index({ x => x.is(p) }) is .Some(i) {
+        // When the clock was set back, the wait begins again. All of them at once would be too much.
+        (i, std.num.min<u64>(l.waiting[i].since, now))
+    } else {
         // What the person waits for goes before the rest, and behind what they asked for earlier.
         (if p.first { l.waiting.find_index({ x => !x.first }) ?? l.waiting.len() } else { l.waiting.len() }, now)
     }
     l.waiting = l.waiting.filter { x => !x.is(p) }
-    let count = l.going.filter({ x => !limit.young || x.since + YOUNG_MS > now }).len()
+    let count = l.going.filter({ x => !limit.young || !vitals.core.has_passed(x.since, now, YOUNG_MS) }).len()
     // Room for those before it too, so it does not matter who of them asks first.
     if count + at < limit.most || since + LONGEST_WAIT_MS <= now {
         l.going.push(Place { since: now, ..p.clone() })
@@ -78,7 +81,7 @@ pub shareable service Room {
 /// `looked` is when the last look began, `known` when one last ended.
 priv struct RoomState { turns: Line, commands: Line, off: bool, busy: bool, short: bool, load: f64, cores: u64, looked: u64, known: u64, news: u64 }
 
-priv fn RoomState.is_known(s: RoomState, now: u64) -> bool { s.known + 3 * LOOK_MS > now }
+priv fn RoomState.is_known(s: RoomState, now: u64) -> bool { !vitals.core.has_passed(s.known, now, 3 * LOOK_MS) }
 
 /// Before the first look `cores` is 0, which gives the fewest.
 fn command_limit(off: bool, busy: bool, cores: u64) -> Limit {
@@ -121,7 +124,7 @@ pub layer Room.Live(server: http.ServerHandle): Room {
     fn has_command(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.commands.going.any({ x => x.agent == agent }) }) }
     fn look_is_due(now: u64) -> bool {
         std.sync.Shared.with_mutex(state, { mut s =>
-            if s.looked + LOOK_MS > now { return false }
+            if !vitals.core.has_passed(s.looked, now, LOOK_MS) { return false }
             s.looked = now
             true
         })
@@ -134,7 +137,7 @@ pub layer Room.Live(server: http.ServerHandle): Room {
             r.short = s is .Some(x) && is_short(r.short, x)
             if s is .Some(x) {
                 // Only two looks in a row tell what happened between them.
-                r.busy = is_busy(was, x, if r.known + 2 * LOOK_MS > now { load_now(r.load, x.load) } else { x.load })
+                r.busy = is_busy(was, x, if !vitals.core.has_passed(r.known, now, 2 * LOOK_MS) { load_now(r.load, x.load) } else { x.load })
                 r.cores = x.cores
                 r.load = x.load
             }

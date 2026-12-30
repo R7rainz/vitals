@@ -1,0 +1,23 @@
+/// How far an agent is, by the list it keeps of its own work. It sends the whole list each time, so a task that was dropped or a new list
+/// needs nothing here. Nobody else fills these numbers: without a list they stay 0.
+namespace vitals.core
+
+/// The tool that takes the list. Its input is on record with the step, so no event of its own is needed.
+pub const SHOW_PROGRESS: str = "show_progress"
+
+/// Longest list that counts, in bytes. An event keeps the input of a step up to 32,000, and nobody works through so many tasks.
+const MAX_LIST: u64 = 8000
+
+@derive(std.Json)
+priv struct TaskList { tasks: Vec<str>, done: u64 }
+
+/// How many tasks of the list in `input` are done, and how many there are. `.None` when it is no list, or says more are done than there are.
+pub fn progress_in(input: str) -> Option<(u64, u64)> {
+    if input.len() > MAX_LIST { return .None }
+    let list = std.json.decode<TaskList>(input) ?? return .None
+    let all = list.tasks.filter({ t => !t.trim().is_empty() }).len()
+    if list.done > all { .None } else { .Some((list.done, all)) }
+}
+
+/// Whether the step is that tool. Claude Code puts the server's name before it.
+fn Event.shows_progress(e: Event) -> bool { e.kind == "tool" && e.tool.replace("mcp__vitals__", "") == SHOW_PROGRESS }

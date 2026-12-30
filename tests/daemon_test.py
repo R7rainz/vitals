@@ -2418,6 +2418,11 @@ exit 1
     def closed(self, id):
         return self.agent(id).get("closed", "")
 
+    def test_a_helper_can_say_how_far_it_is(self):
+        one = self.helper(self.new("step"), "step")
+        self.assertEqual(self.tool(one, "show_progress", {"tasks": ["Read", "Mend"], "done": 1}), (True, "Shown"))
+        self.assertFalse(self.tool(one, "show_progress", {"tasks": ["Read"], "done": 2})[0])
+
     def test_a_lead_closes_its_finished_helpers_and_they_keep_everything(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         one, two = self.helper(lead, "step"), self.helper(lead, "step")
