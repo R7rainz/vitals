@@ -9,16 +9,18 @@ permissions:
 env:
   RUN: 52761012744
 jobs:
-  ninth:
+  turns:
     strategy:
       fail-fast: false
       matrix:
+        target: [linux-x64, linux-arm64]
+        pace: [0, 1]
         include:
           - { target: linux-x64, runner: ubuntu-24.04 }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
-    name: ninth (${{ matrix.target }})
+    name: turns, rests ${{ matrix.pace }} s (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,4 +31,6 @@ jobs:
           run-id: ${{ env.RUN }}
           github-token: ${{ github.token }}
       - run: VITALS_RELEASE_URL="file://$PWD" VITALS_BIN_DIR="$PWD" sh install.sh
-      - run: python3 tests/ninth.py
+      - run: python3 tests/turns.py Turns.test_off_and_on_in_turns
+        env:
+          PACE: ${{ matrix.pace }}
