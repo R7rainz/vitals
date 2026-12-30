@@ -1,0 +1,71 @@
+namespace vitals.daemon
+
+/// Runs `script` in `dir` and returns what it printed.
+priv fn saves_sh(dir: str, script: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-ec", "git() { command git -c user.name=t -c user.email=t@t \"$$@\"; }\n$script"]
+    cmd.cwd = dir.clone()
+    std.sys.Process.run(cmd)?.stdout.trim()
+}
+
+/// An agent in a new project with one commit: `work` holds `one`.
+priv fn saves_agent(tmp: str) -> vitals.core.Agent needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = saves_sh(tmp, "mkdir -p home/agents/a1 p; cd p; git init -q; echo one > work; git add .; git commit -qm one")?
+    vitals.core.Agent { id: "a1", name: "One", dir: "$tmp/p" }
+}
+
+/// The result, or a failed test that shows the reason.
+priv fn said(r: Result<str, CopyError>) -> str needs { std.sys.Stdio } {
+    match r {
+        .Ok(v) => v.clone()
+        .Err(e) => { std.sys.Stdio.eprintln(e.message); assert false; "" }
+    }
+}
+
+test "thousands of tracked files that a rule ignores are saved and come back" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        // More than a megabyte of names, which is the most a Mac passes to a program.
+        let _ = saves_sh(a.dir, """
+            mkdir out; long=$$(printf 'x%.0s' $$(seq 230))
+            seq 5000 | sed "s|^|out/$$long|" | xargs touch
+            echo a > "out/$${long}1234"; echo out > .gitignore; git add -f .; git commit -qm two
+            """)?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "for f in out/*x1234; do echo b > $$f; done; rm out/*x77; echo new > out/not-tracked")?
+        let after = said(try save_files(home, a, false))
+        let changed = said(try changed_files(home, a, before, after))
+        assert changed.lines().len() == 2
+        assert changed.contains("x1234\nD\tout/")
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "cat out/*x1234; ls out/*x77 | wc -l; cat out/not-tracked")?.replace(" ", "") == "a\n1\nnew"
+    }
+}
+
+test "ignored folders that hold tracked files, or become links, do not end the save points" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, """
+            printf 'out\nnm/\n*.log\n' > .gitignore; mkdir -p out/deep nm d v ../else
+            echo 1 > out/deep/kept; echo 1 > d/kept.log; echo 1 > v/kept.log; echo 1 > swap.log
+            git add -f .; git commit -qm two
+            echo secret > out/secret; echo secret > nm/secret; echo secret > d/secret.log
+            """)?
+        let before = said(try save_files(home, a, true))
+        assert said(try save_files(home, a, false)) == before
+        let _ = saves_sh(a.dir, "echo 2 > out/deep/kept; rm -r nm d; ln -s ../else nm; ln -s ../else d; echo x > ../else/a.log; rm swap.log; mkdir swap.log")?
+        let after = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, before, after)) == "A\td\nD\td/kept.log\nA\tnm\nM\tout/deep/kept\nD\tswap.log"
+        // The next turn starts from there, and the one after it from a project without the links.
+        assert said(try save_files(home, a, true)) == after
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "cat out/deep/kept d/kept.log out/secret swap.log; ls ../else; [ ! -e nm ]")? == "1\n1\nsecret\n1\na.log"
+        assert said(try save_files(home, a, true)) != after
+    }
+}

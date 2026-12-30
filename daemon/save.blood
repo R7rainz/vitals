@@ -33,26 +33,25 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     let list = "${s.store}/left-out"
     // Files the project tracks although a rule ignores them. Also fixed at the start: `git add -f` must not bring in more.
     let tracked = "${s.store}/tracked"
-    let ignored = s.files("ls-files -z -o -i --exclude-standard --directory")?
     if starts {
-        write_saved(list, "$ignored${s.nested()?}")?
         let theirs = std.sys.command("git")
         theirs.args = ["-C", s.root.clone(), "ls-files", "-z", "-c", "-i", "--exclude-standard"]
         write_saved(tracked, readable_names(run_git_exact(theirs)?)?)?
     }
+    // Before the list of ignored files is made. Without them Git names their whole folder as ignored, and later no more.
+    s.add_ignored(s.reachable(read_saved(tracked)?))?
+    let ignored = s.files("ls-files -z -o -i --exclude-standard --directory")?
+    if starts { write_saved(list, "$ignored${s.nested()?}")? }
     let specs = "."
     // Git takes care of what is still ignored, and refuses to hear about it.
     let now = [i.clone() for i in ignored.split("\0") if !i.is_empty()]
-    for path in "${read_saved(list)?}${s.nested()?}".split("\0") {
-        if !path.is_empty() && !now.any({ i => i == path || (i.ends_with("/") && path.starts_with(i)) }) {
+    for path in s.reachable("${read_saved(list)?}${s.nested()?}") {
+        if !now.any({ i => i == path || (i.ends_with("/") && path.starts_with(i)) }) {
             specs.push("\0:(top,exclude,literal)$path")
         }
     }
     write_saved("${s.store}/what", specs)?
     let _ = s.git(["add", "-A", "--pathspec-from-file=${s.store}/what", "--pathspec-file-nul"])?
-    let kept: Vec<str> = ["update-index", "--add", "--remove", "--"]
-    for path in read_saved(tracked)?.split("\0") { if !path.is_empty() { kept.push(path.clone()) } }
-    if kept.len() > 4 { let _ = s.git(kept)? }
     let tree = s.git(["write-tree"])?
     let last = s.git(["rev-parse", "-q", "--verify", "refs/heads/saves"]) ?? ""
     if !last.is_empty() && s.git(["rev-parse", "$last^{tree}"])? == tree {
@@ -65,6 +64,50 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     let _ = s.git(["update-ref", "refs/heads/saves", commit.clone()])?
     if starts { s.note_modes(commit)? }
     commit
+}
+
+/// Puts files that a rule ignores into the save point, or takes them out when they are gone.
+priv fn Saves.add_ignored(s: Saves, names: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let what = "${s.store}/what"
+    let text = ""
+    for path in names {
+        // A folder here is another repository, or took the place of a file. `git add` deals with both.
+        if (try std.sys.Fs.lstat("${s.root}/$path")) is .Ok(info) && info.kind is .Dir { continue }
+        text.push("$path\0")
+    }
+    if text.is_empty() { return }
+    write_saved(what, text)?
+    // Read from a file, because thousands of names do not fit on a command line.
+    let git = s.command(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"])
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "exec \"$$@\" < \"$$0\"", what, git.program.clone()]
+    for x in git.args { cmd.args.push(x.clone()) }
+    let _ = run_git(cmd)?
+}
+
+/// `names` without those behind a folder that is now a link. They are no longer part of the project, and Git gives up
+/// when it hears of one.
+priv fn Saves.reachable(s: Saves, names: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let folder = ""
+    let linked = false
+    for path in names.split("\0") {
+        if path.is_empty() { continue }
+        let parts = path.split("/")
+        let _ = parts.pop() ?? ""
+        let parent = std.text.join(parts, "/")
+        if parent != folder {
+            folder = parent
+            linked = false
+            let at = s.root.clone()
+            for part in parts {
+                at.push("/$part")
+                if (try std.sys.Fs.lstat(at)) is .Ok(info) && info.kind is .Symlink { linked = true }
+            }
+        }
+        if !linked { out.push(path.clone()) }
+    }
+    out
 }
 
 /// The files that differ between two save points, one `A`, `M` or `D`, a tab and a path per line.

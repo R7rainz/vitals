@@ -70,6 +70,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Closing Vitals looked like the person pressing Stop.** One signal with two meanings lost waiting work. Ask why
   something stopped before deciding what it means.
 
+- **One tracked file in an ignored folder ended every save point.** Git lists such a folder as one name until its index
+  holds a file from it, then file by file, and refuses to exclude what it ignores anyway. Fill the index first, then list.
+
 ## Working in lanes
 
 - **Names are shared by a whole namespace, test files included.** Two lanes that each pass can clash after a merge. Give
