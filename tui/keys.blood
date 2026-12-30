@@ -15,8 +15,8 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
         // A key held down is never an answer to a question.
         .Key { code, mods, kind, .. } => if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { .None } else { a.on_key(code, mods) }
         .Mouse { kind: terminal.MOUSE_MOVE, col, row, .. } => {
-            let dots = a.hover(col.to_u64(), row.to_u64())
-            if a.over_code(col.to_u64(), row.to_u64()) || dots { .Redraw } else { .None }
+            let card = a.hover(col.to_u64(), row.to_u64())
+            if a.over_code(col.to_u64(), row.to_u64()) || card { .Redraw } else { .None }
         }
         .Mouse { kind: terminal.MOUSE_PRESS, button: 0, col, row, .. } => if a.mouse_down(col.to_u64(), row.to_u64()) { .Redraw } else { .None }
         .Mouse { kind: terminal.MOUSE_DRAG, button: 0, col, row, .. } => if a.mouse_drag(col.to_u64(), row.to_u64()) { .Redraw } else { .None }
@@ -354,10 +354,6 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Box => a.write()
         .Model => a.ask_list("/model ")
         .Effort => a.ask_list("/effort ")
-        .Dot { at } => {
-            a.card = .None
-            a.to_message(at)
-        }
         .Offer { at } => {
             let rows = a.offered()
             if at < rows.len() { a.take_offer(rows[at], a.asked.is_empty()) }

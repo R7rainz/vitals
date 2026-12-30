@@ -1,4 +1,4 @@
-/// The frame of the app: the line on top, what needs the person, the body and the keys at the bottom. Only
+/// The frame of the app: what needs the person, the body and the keys at the bottom. Only
 /// draws. Sizes are worked out once in `App.fit`, and the panes are in panes.blood.
 namespace vitals.tui
 
@@ -12,8 +12,6 @@ const TEXT_FROM: u64 = 10
 const HAS_TIMES: u64 = 72
 /// The empty columns between chats side by side.
 pub const BETWEEN: u64 = 3
-/// The dots stand in the right margin of a chat.
-pub const RAIL: u64 = 2
 
 /// The smallest window the app draws in.
 const LEAST_WIDTH: u64 = 40
@@ -62,11 +60,11 @@ pub fn App.is_roomy(a: App) -> bool { a.width >= 60 && a.height >= 16 }
 
 pub fn App.margin(a: App) -> u64 { if a.is_roomy() { 2 } else { 1 } }
 
+/// Whether times stand before the text of the chat.
+pub fn App.has_times(a: App) -> bool { a.before() == TEXT_FROM }
+
 /// The columns before the text of a chat. A narrow one has no room for times, nor have several side by side.
 pub fn App.before(a: App) -> u64 { if a.is_roomy() && a.shows_chat() && a.main_width() >= HAS_TIMES { TEXT_FROM } else { a.margin() } }
-
-/// The top line and the blank ones around it.
-priv fn App.top_rows(a: App) -> u64 { if !a.is_roomy() { 1 } else if a.shows_chat() { 4 } else { 3 } }
 
 /// Lines for what somebody has to know at once.
 priv fn App.bars(a: App) -> u64 { (if a.asks_unseen() is .Some(_) { 1 } else { 0 }) + a.bar(a.trouble()).len() + a.bar(a.cut_line()).len() }
@@ -105,7 +103,7 @@ pub fn App.list_width(a: App) -> u64 { if !a.shows_list() { 0 } else if a.has_bo
 
 /// Where everything beside the list starts, and its width.
 pub fn App.body_left(a: App) -> u64 { if a.shows_list() && a.has_both() { PANEL } else { 0 } }
-priv fn App.main_width(a: App) -> u64 { a.width - a.body_left() }
+fn App.main_width(a: App) -> u64 { a.width - a.body_left() }
 
 /// Width of the timeline in focus, its margins included.
 pub fn App.story_width(a: App) -> u64 { if a.is_split() { a.column_width(a.focus) } else { a.main_width() } }
@@ -152,7 +150,6 @@ priv fn App.draw_main(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
         a.line(mut v, t, width, false, [Piece { text: "$edge${join_text(l.pieces)}", ink: .Mark }])
         v.on_click(Msg.Click { on: .Key { code: a.look.keys.go_on_all } })
     }
-    if a.is_roomy() { for _ in 3..a.top_rows() { a.line(mut v, t, width, false, []) } }
     v.col(width: .Fill, height: wide(a.body_rows()), clip: true) { mut v => a.draw_body(mut v, t) }
     a.draw_bottom(mut v, t, width)
 }
@@ -179,63 +176,12 @@ priv fn App.draw_columns(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 }
 
 /// The blank cells before everything that stands in line with the chat.
-priv fn App.edge(a: App) -> str { std.text.repeat(" ", a.before()) }
-
-/// What the top line is about, and what there is to say about it.
-priv fn App.title(a: App) -> (str, str) {
-    if a.accounts is .Some(_) { return ("Accounts", "Agents use the first one that is ready") }
-    if a.overview { return ("Your agents", "") }
-    if !a.shows_chat() { return ("Vitals", "") }
-    let i = a.find(a.reader.story.id) ?? return (if a.fresh { "New chat" } else { "Vitals" }, "")
-    (a.name_of(a.agents[i].id), std.text.join([x.clone() for x in [a.news_of(a.agents[i]), a.reader.place_words()] if !x.is_empty()], "   "))
-}
-
-/// What the conversation does not say: that it waits for others, was cut off or has gone quiet.
-fn App.news_of(a: App, x: vitals.core.Agent) -> str {
-    let (word, detail) = sentence(x, a.helpers_of(x.id), a.now)
-    if x.state == "working" { silence(x, a.now) } else if x.cut_off { word } else if word == "Waiting" { "$word $detail" } else { "" }
-}
-
-/// How many agents are in which state. The one that matters most comes last and stays longest.
-priv fn App.counts(a: App) -> Vec<Piece> {
-    let (asks, working, queued, failed): (u64, u64, u64, u64) = (0, 0, 0, 0)
-    for x in a.agents {
-        match x.state {
-            "needs_you" => asks += 1
-            "working" => working += 1
-            "queued" => queued += 1
-            "failed" => failed += 1
-            _ => {}
-        }
-    }
-    let out: Vec<Piece> = []
-    if working > 0 { out.push(Piece { text: "   $working working", ink: .Live }) }
-    if queued > 0 { out.push(Piece { text: "   $queued waiting", ink: .Soft }) }
-    if a.cut_count() > 0 { out.push(Piece { text: "   ${a.cut_count()} cut off", ink: .Mark }) }
-    if failed > 0 { out.push(Piece { text: "   $failed failed", ink: .Bad }) }
-    if asks > 0 { out.push(Piece { text: "   $asks ${if asks == 1 { "asks" } else { "ask" }} you", ink: .Ask }) }
-    if out.is_empty() && !(a.link is .Connecting | .Starting) { out.push(Piece { text: "   ${if a.agents.is_empty() { "No agents yet" } else { plural(a.agents.len(), "agent") }}", ink: .Soft }) }
-    out
-}
-
-/// The top line: whose chat this is, and how the others are doing.
-priv fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    let room = a.main_width() - a.before() - a.margin()
-    let counts = a.counts()
-    while counts.len() > 1 && join_text(counts).str_width() + 12 > room { let _ = try counts.remove(0) }
-    let rest = std.u64.saturating_sub(room, join_text(counts).str_width())
-    let (title, more) = a.title()
-    let name = ui.tokens.fit(title, rest, .Right)
-    let parts: Vec<Piece> = [
-        Piece { text: "${a.edge()}$name", ink: .Strong }
-        Piece { text: pad(if more.is_empty() { "" } else { "   $more" }, rest - name.str_width()), ink: .Soft }
-    ]
-    parts.append_move(move counts)
-    a.line(mut v, t, a.main_width(), false, parts)
-}
+fn App.edge(a: App) -> str { std.text.repeat(" ", a.before()) }
 
 /// The agent that asks, unless its timeline with the question is on the screen.
 priv fn App.asks_unseen(a: App) -> Option<str> {
+    // There it stands on top anyway.
+    if a.overview { return .None }
     let id = a.asking() ?? return .None
     let beside = false
     if a.is_split() { for i in 0..a.columns.len() { if a.id_in(i) == id { beside = true } } }
@@ -250,10 +196,11 @@ priv fn App.draw_asking(a: App, mut v: tui.View<Msg>, t: tui.Theme, id: str, wid
     for x in a.agents { if x.state == "needs_you" && x.id != id { others += 1 } }
     let more = if others > 0 { "  (and $others more)" } else { "" }
     let key = "$more   ${if a.is_writing() { "Esc, then" } else { "press" }} ${key_name(a.look.keys.answer)} to answer"
-    let edge = a.edge()
-    let room = std.u64.saturating_sub(width, a.before() + a.margin() + key.str_width())
-    let text = "${a.look.needs_you} ${a.name_of(id)} asks: ${unmarked(first_words(clean(a.agents[i].doing, false), a.width))}"
-    a.line(mut v, t, width, false, [Piece { text: "$edge${pad(text, room)}", ink: .Ask }, Piece { text: key, ink: .Soft }])
+    // On a band as wide as the window, its sign where the times are.
+    let sign = "${std.text.repeat(" ", a.margin())}${fill(a.look.needs_you, std.num.max<u64>(a.before() - a.margin(), 2))}"
+    let room = std.u64.saturating_sub(width, sign.str_width() + a.margin() + key.str_width())
+    let text = "${a.name_of(id)} asks: ${unmarked(first_words(clean(a.agents[i].doing, false), a.width))}"
+    a.line_on(mut v, t, width, .Ask, [Piece { text: "$sign${pad(text, room)}", ink: .Ask }, Piece { text: key, ink: .Soft }])
     v.on_click(Msg.Click { on: .Asking })
 }
 
@@ -280,136 +227,6 @@ pub fn App.trouble(a: App) -> str {
         .Foreign => "Port ${a.port} belongs to a Vitals with another data folder. Use --port to choose another"
     }
 }
-
-priv fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
-    let edge = a.edge()
-    if a.confirm is .Some(c) {
-        let text = match c {
-            .Stop { id } => {
-                let (busy, _) = a.helpers_of(id)
-                "Stop ${a.name_of(id)}${if busy > 0 { " and its helpers" } else { "" }}?"
-            }
-            .Delete { id } => "Delete ${a.name_of(id)} and its history?"
-            .DeleteAccount { id } => "Remove the account $id?"
-            .DeleteAutomation { name, .. } => "Delete \"$name\"?"
-            .Review { id } => "Start a second agent that reviews the changes of ${a.name_of(id)}?"
-            .Check { command, project, .. } => if command.is_empty() { "Work in $project is no longer checked. Save that?" } else { "Save this command?" }
-            .Undo { id, what, why, .. } => if why.is_empty() { "Undo \"$what\" of ${a.name_of(id)}?" } else { "Undo anyway?" }
-        }
-        let choice = if a.hides_command() { "Make this window bigger to read all of it" } else { "y yes, any other key no" }
-        return a.line(mut v, t, width, false, [Piece { text: pad("$edge$text  $choice", width), ink: .Need }])
-    }
-    if !a.note.is_empty() {
-        return a.line(mut v, t, width, false, [Piece { text: "$edge${ui.tokens.fit(a.note, width - edge.len() - 1, .Right)}", ink: if a.note_is_bad { .Bad } else { .Strong } }])
-    }
-    // The person can put away the line of keys, not the keys of something that opened.
-    if !a.settings.hints && !(a.menu || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_)) { return }
-    v.row(width: .Fill, height: .fixed(1)) { mut v =>
-        v.spacer(wide(edge.len()), .fixed(1))
-        v.row(height: .fixed(1), gap: 3) { mut v =>
-            for h in a.hints_that_fit(width - edge.len()) {
-                v.rich(width: .Hug, height: .fixed(1)) { mut v =>
-                    v.span(h.key, a.look.pen(.Text, t))
-                    v.span(" ${h.label}", a.look.pen(.Soft, t))
-                }
-                if h.code != 0 { v.on_click(Msg.Click { on: .Key { code: h.code } }) }
-            }
-        }
-    }
-}
-
-/// As many of the keys as the bottom line has room for. The one that shows all keys always stays.
-priv fn App.hints_that_fit(a: App, width: u64) -> Vec<Hint> {
-    let out = a.hints()
-    loop {
-        let needs: u64 = 0
-        for h in out { needs += h.key.str_width() + h.label.str_width() + 4 }
-        if needs < width + 3 || out.len() < 2 { return out }
-        let last = out.len() - 1
-        let _ = try out.remove(if out[last].code == a.look.keys.menu { last - 1 } else { last })
-    }
-}
-
-/// Most keys in sight besides the one that shows all.
-const FEW: u64 = 5
-
-/// The few keys that matter most right now. All of them are in the menu.
-pub fn App.hints(a: App) -> Vec<Hint> {
-    let k = a.look.keys
-    let out: Vec<Hint> = []
-    if a.menu {
-        let (seen, rows) = a.menu_size()
-        if a.menu_top + seen < rows { out.push(hint("PgDn", terminal.KEY_PAGE_DOWN, "more")) } else if rows > seen { out.push(hint("PgUp", terminal.KEY_PAGE_UP, "back")) }
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
-        return out
-    }
-    if a.picker is .Some(p) {
-        out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else if p.seek is .Messages { "stay there" } else { "open" }))
-        if p.seek is .Messages { return [out[0].clone(), hint("Ctrl+E", 0, "write it again"), hint("Ctrl+Y", 0, "copy"), hint("Ctrl+Z", 0, "undo its files"), hint("Esc", terminal.KEY_ESCAPE, "back")] }
-        out.push(hint("↑↓", 0, "choose"))
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
-        return out
-    }
-    if a.typing is .Some(_) { return [hint("Enter", terminal.KEY_ENTER, "find"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
-    if a.form is .Some(f) {
-        out.push(hint("Enter", terminal.KEY_ENTER, f.submit))
-        if f.fields.len() > 1 { out.push(hint("Tab", terminal.KEY_TAB, "next field")) }
-        if f.fields.get_view(f.at) is .Some(x) {
-            if x.kind is .Text { rows } && rows > 1 { out.push(hint("Alt+Enter", 0, "new line")) }
-            if x.kind is .Choice { .. } { out.push(hint("Space", ' ', "change")) }
-            if x.key == "dir" { out.push(hint("Ctrl+F", 0, "pick a folder")) }
-        }
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
-        return out
-    }
-    let rows = a.offered()
-    if !rows.is_empty() { return [hint("Enter", terminal.KEY_ENTER, if rows[a.lit_offer(rows)].run is .Write { .. } { "go on" } else { "run" }), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
-    if a.is_writing() {
-        out.push(hint("/", '/', "commands"))
-        out.push(hint("Shift+Tab", 0, "effort"))
-        if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { out.push(hint("Ctrl+C", 0, "stop")) }
-        out.push(hint("Alt+Enter", 0, "new line"))
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "keys"))
-        out.push(hint("Ctrl+G", 0, "your agents"))
-        out.push(hint("Ctrl+F", 0, "find a chat"))
-        return out
-    }
-    if a.accounts is .Some(list) {
-        if list.get_view(a.account_at) is .Some(x) && (x.state is "login" | "limit" | "error") { out.push(letter(k.fixed, "it is fixed")) }
-        out.push(letter(k.new, "add"))
-        if !list.is_empty() {
-            out.push(letter(k.change, "change"))
-            out.push(letter(k.switch, "on or off"))
-        }
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "back"))
-    } else if a.pane is .Story && !a.reader.search.is_empty() {
-        out.push(letter(k.previous_hit, "earlier hit"))
-        out.push(letter(k.next_hit, "later hit"))
-        out.push(hint("Esc", terminal.KEY_ESCAPE, "end the search"))
-    } else {
-        let reading = a.pane is .Story
-        if a.asks_yes() { out.push(hint("y", 'y', "yes")) }
-        if a.asking() is .Some(_) { out.push(letter(k.answer, "answer")) }
-        if a.find(a.cursor) is .Some(i) {
-            if !reading { out.push(hint("Enter", terminal.KEY_ENTER, "open")) } else if a.reader.picked is .Some(_) { out.push(hint("Enter", terminal.KEY_ENTER, "unfold")) }
-            if a.agents[i].cut_off { out.push(letter(k.go_on, "go on")) }
-            out.push(letter(k.write, "write"))
-            if a.can_stop(a.cursor) { out.push(letter(k.stop, "stop")) } else if reading && a.reader.change() is .Some(_) { out.push(letter(k.undo, "undo")) }
-        }
-        if !reading || a.cursor.is_empty() { out.push(letter(k.new, "new agent")) }
-        if !a.rows.is_empty() {
-            out.push(letter(k.list, if a.shows_list() { "close list" } else { "list" }))
-            out.push(letter(k.find, "find"))
-        }
-        out.truncate(FEW)
-    }
-    out.push(letter(k.menu, "all keys"))
-    out
-}
-
-fn hint(key: str, code: u32, label: str) -> Hint { Hint { key: key.clone(), code, label: label.clone() } }
-
-fn letter(code: u32, label: str) -> Hint { hint(key_name(code), code, label) }
 
 pub fn wide(n: u64) -> tui.Sizing { .Fixed { cells: std.num.min<u64>(n, 65535).to_u16() } }
 

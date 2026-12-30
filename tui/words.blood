@@ -57,6 +57,21 @@ pub fn ago(ts: u64, now: u64) -> str {
 /// Milliseconds from `ts` to `now`, 0 when the clock was set back.
 pub fn since(ts: u64, now: u64) -> u64 { if now > ts { now - ts } else { 0 } }
 
+/// When `ms` was, in at most 6 cells: `15:40` today, else `3 Jan`. `zone` is how many minutes the person is ahead of UTC.
+/// shortcut: a time from before the clocks changed is an hour off, take the zone of that day when somebody misses it.
+pub fn when(ms: u64, now: u64, zone: i64) -> str {
+    let text = vitals.core.short_time(civil(ms, zone), civil(now, zone))
+    if text.len() > 5 { text[0..text.len() - 6].clone() } else { text }
+}
+
+/// The time of day alone, whatever day it was.
+pub fn time_of_day(ms: u64, zone: i64) -> str { civil(ms, zone)[11..16].clone() }
+
+priv fn civil(ms: u64, zone: i64) -> str {
+    let text = "${std.time.utc(std.time.Timestamp { ns: (ms.to_i64() + zone * 60_000) * 1_000_000 })}".replace("T", " ")
+    text[0..16].clone()
+}
+
 /// `950`, `12.4k`, `1.2M`
 pub fn short(n: u64) -> str {
     if n < 1000 { return "$n" }

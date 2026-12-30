@@ -77,7 +77,7 @@ priv fn part_of(l: Line, from: u64, to: u64) -> str {
 fn App.lines_in(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     let item = r.story.items[i]
     if item.kind is .Pulse { return a.pulse_lines(r, i, width - a.before() - a.margin()) }
-    lines_of(item, if item.starts { a.voice(r.story.id) } else if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width - a.before() - a.margin())
+    lines_of(item, if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width - a.before() - a.margin())
 }
 
 priv fn App.first_seq(a: App) -> u64 { if a.reader.story.items.is_empty() { 0 } else { a.reader.story.items[0].seq } }
@@ -145,8 +145,7 @@ fn App.mouse_down(mut a: App, col: u64, row: u64) -> bool {
         let i = std.num.min<u64>((col - a.body_left()) / (a.column_width(0) + BETWEEN), a.columns.len() - 1)
         if i != a.focus { a.go(a.id_in(i)) }
     }
-    let right = a.story_left() + a.story_width() - if a.has_rail() { RAIL } else { 0 }
-    if col < a.story_left() || col >= right { return had }
+    if col < a.story_left() || col >= a.story_left() + a.story_width() { return had }
     let spot = a.spot_at(col, row) ?? return had
     let count: u64 = if was is .Some(p) && p.col == col && p.row == row && since(p.at, a.now) <= TWICE_MS { p.count % 3 + 1 } else { 1 }
     a.press = .Some(Press { col, row, at: a.now, spot, count })
@@ -230,6 +229,11 @@ fn App.mouse_up(mut a: App) -> bool {
     if p.count > 1 { return false }
     let at = p.spot.item
     if at >= a.reader.story.items.len() { return false }
+    if a.time_at(p.col, p.row) is .Some(k) {
+        a.card = .None
+        a.to_message(k)
+        return true
+    }
     if a.over is .Some((item, block)) && item == at && p.spot.col + COPY.len() >= a.text_width() && a.is_copy_row(p.spot, block) {
         if code_in(a.reader.story.items[at].text).get_cloned(block - 1) is .Some(text) { a.to_clipboard(text) }
         return true

@@ -6,6 +6,8 @@ namespace vitals.tui
 @derive(Copy, std.Eq, std.Show)
 pub enum Ink {
     Text, Soft, Strong, Live, Bad, Need, Mark, Hit
+    /// The flat line of a pulse.
+    Faint
     /// The person's own words, a question of an agent, and code and links in a text.
     You, Ask, Code, Link
     /// Tools by what they do: read, change, run, look something up, and work with other agents.
@@ -22,7 +24,7 @@ pub enum Hue { Looked, Changed, Ran, Others, Quiet, Bad }
 
 /// What is behind a row. Areas are told apart by this and by space, never by lines.
 @derive(Copy, std.Eq, std.Show)
-pub enum Ground { None, Lit, Panel, You, Code, Plus, Minus, Need }
+pub enum Ground { None, Lit, Panel, You, Ask, Code, Plus, Minus }
 
 /// The bars of a pulse, from the lowest.
 const BARS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
@@ -171,7 +173,7 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     if t.depth is .Mono {
         return match ink {
             .Text | .Live | .Read | .Change | .Run | .Search | .Team => tui.Style {}
-            .Soft => tui.Style { dim: true }
+            .Soft | .Faint => tui.Style { dim: true }
             .Strong | .Bad | .Mark | .You | .Ask | .Code | .Voice { .. } => tui.Style { bold: true }
             .Link => tui.Style { underline: true }
             .Need | .Proved | .Wrong => tui.Style { reverse: true, bold: true }
@@ -182,6 +184,7 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     match ink {
         .Text => tui.Style { foreground: l.text }
         .Soft => tui.Style { foreground: l.soft }
+        .Faint => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.soft, 80) }
         .Strong => tui.Style { foreground: l.strong, bold: true }
         .Live => tui.Style { foreground: l.live }
         .Bad => tui.Style { foreground: l.bad }
@@ -219,9 +222,9 @@ pub fn Look.ground_of(l: Look, g: Ground, t: tui.Theme) -> ui.tokens.PackedColor
         .Lit => t.selected
         .Panel | .Code => l.panel
         .You => l.you
+        .Ask => ui.tokens.PackedColor.tint(l.ground, l.need, FAINT)
         .Plus => l.plus
         .Minus => l.minus
-        .Need => ui.tokens.PackedColor.tint(l.ground, l.need, FAINT)
     }
 }
 

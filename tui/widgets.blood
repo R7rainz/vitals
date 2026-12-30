@@ -1,0 +1,75 @@
+/// The numbers around a chat, each a widget: a tiny label over a bright number, or a few words where only one row is free.
+/// What a widget says and in which colour. Where they stand is in monitor.blood.
+namespace vitals.tui
+
+/// Shown in this order from the left. Where it is narrow the last ones go first, so this is also the order of importance.
+const TOP: Vec<str> = ["asks", "working", "failed", "tokens", "agents"]
+
+pub struct Widget {
+    pub name: str
+    /// `TOKENS`, `38.6` and `k`.
+    pub label: str
+    pub value: str
+    pub unit: str = ""
+    /// The same in a single row: `38.6k tokens`.
+    pub words: str
+    pub ink: Ink = .Strong
+}
+
+fn Widget.width(w: Widget) -> u64 { std.num.max<u64>(w.label.str_width(), w.value.str_width() + w.unit.str_width()) }
+
+/// `38.6k` as the number and its unit.
+priv fn parted(text: str) -> (str, str) {
+    let at = text.len()
+    while at > 0 && std.text.is_ascii_alpha(text.byte(at - 1)) { at -= 1 }
+    (text[0..at].clone(), text[at..].clone())
+}
+
+priv fn App.count_of(a: App, state: str) -> u64 {
+    let n: u64 = 0
+    for x in a.agents { if x.state == state { n += 1 } }
+    n
+}
+
+/// What the widget called `name` has to show now. Nothing when its number is unknown or says nothing.
+priv fn App.widget(a: App, name: str) -> Option<Widget> {
+    match name {
+        "asks" => {
+            let n = a.count_of("needs_you")
+            if n == 0 { .None } else { .Some(Widget { name: "asks", label: if n == 1 { "ASKS YOU" } else { "ASK YOU" }, value: "$n", words: "$n ${if n == 1 { "asks" } else { "ask" }} you", ink: .Ask }) }
+        }
+        "working" => {
+            let n = a.count_of("working")
+            if n == 0 { .None } else { .Some(Widget { name: "working", label: "WORKING", value: "$n", words: "$n working", ink: .Live }) }
+        }
+        "failed" => {
+            let n = a.count_of("failed")
+            if n == 0 { .None } else { .Some(Widget { name: "failed", label: "FAILED", value: "$n", words: "$n failed", ink: .Bad }) }
+        }
+        "agents" => if a.agents.is_empty() { .None } else { .Some(Widget { name: "agents", label: "AGENTS", value: "${a.agents.len()}", words: plural(a.agents.len(), "agent"), ink: .Soft }) }
+        // Of this chat, so without one there is nothing to say.
+        "tokens" => {
+            if !a.shows_chat() { return .None }
+            let x = a.agents[a.find(a.reader.story.id) ?? return .None]
+            let n = x.tokens_in + x.tokens_out
+            if n == 0 { return .None }
+            let (value, unit) = parted(short(n))
+            .Some(Widget { name: "tokens", label: "TOKENS", value, unit, words: "${short(n)} tokens", ink: .Text })
+        }
+        _ => .None
+    }
+}
+
+/// The widgets that fit into `room` cells, with `gap` between two.
+fn App.top_widgets(a: App, room: u64, gap: u64, tall: bool) -> Vec<Widget> {
+    let out: Vec<Widget> = []
+    let used: u64 = 0
+    for name in TOP {
+        let w = a.widget(name) ?? continue
+        let wide = (if tall { w.width() } else { w.words.str_width() }) + if out.is_empty() { 0 } else { gap }
+        if used + wide > room { break }
+        used += wide
+        out.push(w.clone())
+    }
+    out
+}
