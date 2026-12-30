@@ -198,3 +198,50 @@ test "a remembered Git that is gone, broken or a folder is looked up again" {
         }
     }
 }
+
+test "nothing that a project's own Git settings name is started by save points and copies" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        // The first line shows that the trap works.
+        let _ = saves_sh(a.dir, """
+            for h in post-checkout post-index-change; do printf '#!/bin/sh\necho x >> %s/../ran\n' "$$PWD" > .git/hooks/$$h; chmod +x .git/hooks/$$h; done
+            git config core.fsmonitor "echo x >> $$PWD/../ran; false"; git status > /dev/null; rm ../ran
+            git init -q --bare looks; git -C looks config core.bare false; git -C looks config core.worktree "$$PWD/looks"
+            """)?
+        let _ = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "echo two > work")?
+        let _ = said(try save_files(home, a, false))
+        let (copy, _) = make_copy(home, a)?
+        assert std.sys.Fs.read_text("$copy/work")? == "one\n" && drop_copy(home, a, false).is_empty()
+        assert !std.sys.Fs.exists("${tmp.path()}/ran")? && (try project_root("${a.dir}/looks")).is_err()
+        // It says that a piece is missing, and where to fetch it. Again the first line shows that the trap works.
+        let _ = saves_sh(a.dir, """
+            git config extensions.partialClone origin; git config core.repositoryformatversion 1; git config remote.origin.promisor true
+            git config remote.origin.url ssh://nowhere.invalid/x; git config core.sshCommand "echo x >> $$PWD/../ran; false"
+            id=$$(git rev-parse HEAD); rm -f .git/objects/$$(echo $$id | cut -c1-2)/$$(echo $$id | cut -c3-); git config core.fsmonitor false
+            git rev-parse -q --verify 'HEAD^{tree}' > /dev/null 2>&1 || true; rm ../ran
+            """)?
+        let _ = saves_sh(a.dir, "echo three > work")?
+        let _ = try save_files(home, a, true)
+        let _ = try make_copy(home, vitals.core.Agent { id: "a0123456789ac", ..a.clone() })
+        assert !std.sys.Fs.exists("${tmp.path()}/ran")?
+    }
+}
+
+test "a project cannot call another folder its own" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "mkdir -p sub/deep; git init -q inner; git worktree add -q ../copy")?
+        for (dir, top) in [("", ""), ("/sub/deep", ""), ("/inner", "/inner")] { assert project_root("${a.dir}$dir")? == std.sys.Fs.resolve("${a.dir}$top")? }
+        assert project_root("${tmp.path()}/copy")? == std.sys.Fs.resolve("${tmp.path()}/copy")?
+        for other in ["../..", "/"] {
+            let _ = saves_sh(a.dir, "git config core.worktree $other")?
+            assert (try project_root(a.dir)).is_err() && (try save_files("${tmp.path()}/home", a, true)).is_err()
+        }
+    }
+}
