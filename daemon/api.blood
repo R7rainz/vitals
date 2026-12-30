@@ -45,11 +45,13 @@ const R_LOGIN_NEW: u32 = 42
 const R_CLOSE: u32 = 43
 const R_UPDATES: u32 = 44
 const R_UPDATES_LOOK: u32 = 45
-const R_DELETED: u32 = 47
-const R_BRING_BACK: u32 = 48
-const R_DELETE_FOR_GOOD: u32 = 49
-const R_CLOSE_CHAT: u32 = 50
-const R_OPEN_CHAT: u32 = 51
+const R_TRUST: u32 = 46
+const R_TRUST_SET: u32 = 47
+const R_DELETED: u32 = 48
+const R_BRING_BACK: u32 = 49
+const R_DELETE_FOR_GOOD: u32 = 50
+const R_CLOSE_CHAT: u32 = 51
+const R_OPEN_CHAT: u32 = 52
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -70,6 +72,10 @@ pub struct Shown { pub apps: u64 }
 
 @derive(std.Json)
 struct NewCheck { command: str }
+
+/// `seen` is the fingerprint that came with the question.
+@derive(std.Json)
+struct NewTrust { trust: bool, seen: str }
 
 @derive(std.Json)
 struct Undo { seq: u64, sure: bool = false }
@@ -129,6 +135,8 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
     b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
     b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
+    b.add(.Get, "/api/agents/{id}/trust", R_TRUST)?
+    b.add(.Post, "/api/agents/{id}/trust", R_TRUST_SET)?
     b.add(.Post, "/api/agents/{id}/undo", R_UNDO)?
     b.add(.Post, "/api/agents/{id}/review", R_REVIEW)?
     b.add(.Post, "/api/agents/{id}/continue", R_CONTINUE)?
@@ -209,7 +217,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
         R_INSIGHTS | R_INSIGHT_ANSWER => insights(meta.route_id, req)
         R_ACCOUNTS | R_ACCOUNT_PUT | R_ACCOUNT_ORDER | R_ACCOUNT_DELETE => accounts(meta.route_id, req)
         R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
-        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT => {
+        R_EVENTS | R_PROMPT | R_NEED | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
@@ -229,6 +237,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
                 R_CLOSE_CHAT => close_chat(req, agent)
                 R_OPEN_CHAT => open_chat(agent)
                 R_CHECK | R_CHECK_SET => check(meta.route_id, req, agent)
+                R_TRUST | R_TRUST_SET => trust(meta.route_id, req, agent)
                 R_UNDO => undo(req, agent)
                 R_REVIEW => review(agent)
                 R_SHOW => http.Response.json(200, Shown { apps: http.SseHub.publish("all", http.SseFrame { event: "show", data: agent.id.clone() }) })
@@ -387,6 +396,24 @@ priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
         CopyError { message } => problem(422, message)
         http.Answered { .. } => problem(422, "The request is not in the expected form")
         std.sys.IoError { kind, .. } => problem(500, "The check could not be saved ($kind)")
+    }
+}
+
+/// Whether the project's own Claude settings count. Each answer is on record, because an agent on this machine could do this as well.
+priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.Response
+    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio }
+{
+    let home = vitals.core.Hub.home()
+    try {
+        if route == R_TRUST_SET {
+            let answer = req.json<NewTrust>()?
+            vitals.core.set_trust(home, agent.dir, answer.trust, answer.seen)?
+            tell(agent.id, "note", answered_trust(answer.trust, vitals.core.trust_of(home, agent.dir).on))
+        }
+        http.Response.json(200, vitals.core.trust_of(home, agent.dir))
+    } catch {
+        http.Answered { .. } => problem(422, "The request is not in the expected form")
+        std.sys.IoError { kind, .. } => problem(500, "The answer could not be saved ($kind)")
     }
 }
 

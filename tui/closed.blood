@@ -13,13 +13,13 @@ fn App.closed_choices(a: App) -> Vec<Choice> {
 /// The open chat with all its helpers, or only those that have finished, `what` being `helpers`. A question comes first when that is
 /// more than the one chat.
 fn App.close_chat(mut a: App, what: str) {
-    let i = a.find(a.cursor) ?? return
+    if a.find(a.cursor) is .None { return }
     let (id, name) = (a.cursor.clone(), a.name_of(a.cursor))
     let only = what == "helpers"
     if !only && !what.is_empty() && what != "chat" { return a.say("/close closes this chat, and /close helpers its helpers that have finished", true) }
     let all = a.agents.filter { x => x.parent == id && (!only || x.is_finished()) }
     if only && all.is_empty() { return a.say("No helper of $name has finished", false) }
-    if !only && (a.agents[i].is_busy() || all.any({ x => x.is_busy() })) { return a.say("Stop $name first, then close it", false) }
+    if !only && (a.can_stop(id) || all.any({ x => a.can_stop(x.id) })) { return a.say("Stop $name first, then close it", false) }
     if all.is_empty() { a.calls.push(.Close { id, only }) } else { a.confirm = .Some(.Close { id, count: all.len(), only }) }
 }
 

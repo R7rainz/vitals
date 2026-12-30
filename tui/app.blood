@@ -24,6 +24,8 @@ pub enum Confirm {
     Review { id: str }
     Update { version: str }
     Check { id: str, project: str, command: str }
+    /// `seen` is the fingerprint of the settings that the question is about.
+    Trust { id: str, project: str, seen: str }
     /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
     Undo { id: str, seq: u64, what: str, why: str }
 }
@@ -501,6 +503,9 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             if a.update(text) { a.list_changed(a.row_at()) }
         }
         .Check { id } => a.check_came(id, text)
+        .Trust { id, off } => a.trust_came(id, off, text)
+        // The daemon says it in the chat.
+        .SetTrust { .. } => {}
         .SetCheck { command, .. } => {
             a.was_sent(call)
             a.say(if command.is_empty() { "This project has no check any more" } else { "Saved. Work in this project is checked from now on" }, false)

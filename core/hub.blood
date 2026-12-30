@@ -128,7 +128,7 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             for a in s.agents.values() {
                 if a.parent != parent { continue }
                 let asked = a.asked_by == parent
-                if a.is_busy() || (asked && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) { return Vec.new<Agent>() }
+                if a.is_busy() || (asked && a.is_pending()) { return Vec.new<Agent>() }
                 if asked && a.turns > a.reported { ready.push(Agent { reported: a.turns, ..a.clone() }) }
             }
             for a in ready {
@@ -179,7 +179,7 @@ priv fn wait_over(ids: Vec<str>, all: Vec<Agent>) -> Option<str> {
     let open = false
     for id in ids {
         let .Some(a) = all.find({ a => a.id == id }) else { return .Some("a helper it waited for was deleted") }
-        if a.is_busy() || a.state == "needs_you" || a.cut_off || a.wakes > 0 {
+        if a.is_pending() {
             open = true
             continue
         }

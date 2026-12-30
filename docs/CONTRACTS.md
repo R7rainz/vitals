@@ -26,6 +26,8 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
+| `closed` | the chat left every list, with all it has | `why` = `you` or the lead that did it, `text` |
+| `opened` | the person opened it again. A `user` or a `message` event opens it too | `why` = `you` |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What surely is another agent's work in the same folder is left out: a new file that still is as that one wrote it, and everything this one did not name when it ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
@@ -240,6 +242,24 @@ while something on the screen needs it.
 
 A look costs about 46 ms of processor time and one at the battery 11 ms more, measured on a busy Mac: with an open app about 1% of one core.
 
+## A project's own Claude settings
+
+`.claude/settings.json` in the folder of a chat can run commands and send a login to another address, and Claude Code does not ask about
+it when it is started by a program. So it counts only for a project that the person trusts. `trust_of` in `core/trust.blood` decides
+that, and nothing else does. The runner asks it before every start of Claude Code, whatever started the turn.
+
+- **Without trust Claude Code gets no settings files at all**, also when the project has none: it takes one that appears during a turn.
+  Vitals then hands over the notes itself: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` and what they name with `@`, or
+  `AGENTS.md` where a folder has no `CLAUDE.md`, from the highest folder down. Only plain files that really lie in the project are
+  read, 100 KB in all. A `note` names what was left out. Rules for some files only and the notes of deeper folders are not handed over.
+- **With trust** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
+  tried is in docs/LESSONS.md.
+- The answers are in `<home>/trust.json`, by the real path of the project. A copy that `git worktree` made counts as its original, when the
+  original knows that copy. A project inside a project is one of its own.
+- An answer holds for the settings as they were. `seen` is their fingerprint, `none` without a file. `on` tells whether they count from
+  the next turn on, `open` that the person has not answered for them, `changed` that they trusted the project with other ones.
+- While it is `open`, a `note` says so once in each chat, with the fingerprint as `detail`. It holds nothing up. Helpers do not say it.
+
 ## Answering a question
 
 `Agent.question` is the number of the open question, 0 for none. An answer is `POST /api/agents/{id}/prompt` with `text` and the
@@ -266,6 +286,17 @@ If one of them fails, is stopped or is deleted, it does not start: it is `stoppe
 with the other results. One that was cut off, asks the person or has a reminder is not finished yet. An id that is not such a
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.
+
+## Closed chats
+
+A closed chat is one with `Agent.closed` set, to `you` or to the id of its lead. Nothing else about it changes: no file moves, and it
+stays in `GET /api/state`, so whoever shows a list leaves it out. It opens by itself when anybody gives it work, a reminder or an
+automation too.
+
+A lead closes a helper with `stop_helper` once that has finished. Refused, with the reason, for a helper that works, waits, asks
+something, failed or was cut off, that has a reminder or an automation, that the person wrote to, or that the person has open. An app
+says what it shows with a shared lock on `<home>/agents/<id>/shown`, so a crash of either side leaves nothing behind. No tool deletes.
+The person can close all but a chat that works or asks something. A lead then no longer waits for a helper that was cut off.
 
 ## HTTP API
 
@@ -299,7 +330,11 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
+| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed}`, see "A project's own Claude settings" |
+| `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
+| `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |
+| `POST /api/agents/{id}/open` | | the Agent, in the lists again |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
 | `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |
 | `POST /api/deleted/{id}` | | the Agent, back with its history. What did not come back with it, such as a reminder, is a `note` in the chat. 404 when it is not there any more, 422 when it cannot be read. Open apps get `event: agent` |

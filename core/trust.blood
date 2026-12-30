@@ -1,0 +1,90 @@
+/// Whether the Claude settings that a project brings count. They can run commands and send a login elsewhere, so only the person's yes
+/// switches them on. It belongs to the project, and to the settings as they were then. Kept in `<home>/trust.json`.
+/// Nothing here asks, tells or starts anything.
+namespace vitals.core
+
+/// Claude Code takes this one from the folder it works in, and none from a folder above it.
+pub const OWN_SETTINGS: str = ".claude/settings.json"
+const MAX_SETTINGS: u64 = 1024 * 1024
+
+/// In the place of a fingerprint: there is no such file, or none that can be read.
+const NO_SETTINGS: str = "none"
+const UNREADABLE: str = "unreadable"
+
+/// The answer for one project, and the fingerprints of the settings it was given for.
+@derive(std.Json)
+priv struct Said { yes: bool = false, seen: Vec<str> = [] }
+
+@derive(std.Json)
+pub struct Trust {
+    /// The folder the answer belongs to: the original project, also for a copy of it.
+    pub project: str
+    /// Fingerprint of the settings as they are now.
+    pub seen: str
+    pub on: bool = false
+    /// The person has not answered for these settings.
+    pub open: bool = false
+    /// They have trusted this project, but with other settings.
+    pub changed: bool = false
+}
+
+pub fn trust_of(home: str, dir: str) -> Trust needs { std.sys.Fs } {
+    let (_, project) = project_at(dir)
+    let seen = fingerprint("$dir/$OWN_SETTINGS")
+    let said = load_answers(home).get_cloned(project) ?? Said {}
+    let known = said.seen.contains(seen)
+    let on = said.yes && seen != UNREADABLE && (known || seen == NO_SETTINGS)
+    let open = seen != NO_SETTINGS && !known
+    Trust { project, seen, on, open, changed: said.yes && open }
+}
+
+/// `seen` is what the person was asked about. When the settings are different ones by now, their yes does not count for those.
+pub fn set_trust(home: str, dir: str, yes: bool, seen: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (_, project) = project_at(dir)
+    let all = load_answers(home)
+    let before = all.get_cloned(project) ?? Said {}
+    let known = if before.yes == yes { before.seen.clone() } else { [] }
+    if seen != NO_SETTINGS && !known.contains(seen) { known.push(seen.clone()) }
+    all.insert(project, Said { yes, seen: known })
+    std.sys.Fs.write_atomic("$home/trust.json", std.json.encode(all))?
+}
+
+/// A list that cannot be read trusts nobody, so the person is asked again.
+priv fn load_answers(home: str) -> Map<str, Said> needs { std.sys.Fs } {
+    std.json.decode<Map<str, Said>>(std.sys.Fs.read_text("$home/trust.json") ?? "{}") ?? Map.new()
+}
+
+priv fn fingerprint(file: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(file) ?? true) { return NO_SETTINGS.clone() }
+    let bytes = std.sys.Fs.read_regular_bounded(file, MAX_SETTINGS) ?? return UNREADABLE.clone()
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.hkdf_sha256_extract(std.bytes.of_str("settings"), bytes.view_of()) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? UNREADABLE.clone()
+}
+
+/// The top folder of the project that `dir` is in, and the one that all its copies belong to. Without Git both are `dir`.
+/// Git is not asked, because this is read before every turn.
+pub fn project_at(dir: str) -> (str, str) needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(dir) ?? return (dir.clone(), dir.clone())
+    let at = real.clone()
+    loop {
+        if std.sys.Fs.exists("$at/.git") ?? false { return (at.clone(), original_of(at)) }
+        at = std.path.parent(at) ?? return (real.clone(), real)
+    }
+}
+
+/// A copy made by `git worktree` names its original in a file. That counts only when the original knows the copy too: a stranger's
+/// folder can name any project.
+priv fn original_of(root: str) -> str needs { std.sys.Fs } {
+    let link = read_small("$root/.git") ?? return root.clone()
+    if !link.starts_with("gitdir: ") { return root.clone() }
+    let record = std.sys.Fs.resolve(link["gitdir: ".len()..].trim()) ?? return root.clone()
+    let at = record.find("/.git/worktrees/") ?? return root.clone()
+    let back = read_small("$record/gitdir") ?? return root.clone()
+    if (std.sys.Fs.resolve(back.trim()) ?? "") == "$root/.git" { record[0..at].clone() } else { root.clone() }
+}
+
+priv fn read_small(file: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(file, 4096) ?? return .None
+    .Some(bytes.to_str() ?? return .None)
+}

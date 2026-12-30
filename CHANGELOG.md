@@ -4,6 +4,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
+- `/close` takes a chat off the list and keeps everything in it. `/closed` finds it again. Agents can close their helpers once they have finished.
 - `/deleted` brings back a chat you deleted, with all of its history. Deleted chats stay on your disk until you delete them for good there.
 
 ## 0.1.0 (2026-12-30)

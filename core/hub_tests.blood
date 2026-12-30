@@ -134,6 +134,23 @@ test "a turn that ends while nothing can be saved still ends, and its number sta
     }
 }
 
+test "a lead no longer waits for a helper that was cut off once the person closed that" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { Hub.Live(tmp.path(), []) } {
+            Hub.add(Agent { id: "h1", name: "h1", dir: "/", parent: "lead" })?
+            let _ = Hub.record(Event { kind: "user", agent: "h1", why: "lead" })?
+            assert Hub.record(Event { kind: "closed", agent: "h1", why: "you" })? is .None // it works
+            let _ = Hub.record(Event { kind: "stopped", agent: "h1", why: "cut_off" })?
+            assert Hub.collect("lead")?.is_empty()
+            assert Hub.record(Event { kind: "closed", agent: "h1", why: "lead" })? is .None
+            assert Hub.record(Event { kind: "closed", agent: "h1", why: "you" })? is .Some(_)
+            assert Hub.collect("lead")?.len() == 1
+        }
+    }
+}
+
 test "a helper that waits is ready once, when all it waits for are done, or cannot start when one of them is not coming" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

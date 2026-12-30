@@ -112,16 +112,16 @@ test "the code of a failure counts more than its words" {
 
 test "only the account that owns a conversation resumes it" {
     let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", session: "s-1", session_account: "one", handoff: "did X" }
-    assert claude_args(turn, "one", "").contains("--resume")
-    assert !claude_args(turn, "two", "").contains("--resume")
+    assert claude_args(turn, "one", "", false, "/r").contains("--resume")
+    assert !claude_args(turn, "two", "", false, "/r").contains("--resume")
     assert prompt_for(turn, "one") == "go"
     assert prompt_for(turn, "two").contains("did X")
 }
 
 test "the instructions of a kind come after the house rules" {
     let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", role: "Change nothing." }
-    assert claude_args(turn, "one", "{}").contains("$HOUSE_RULES\nChange nothing.")
-    assert claude_args(Turn { role: "", ..turn.clone() }, "one", "{}").contains(HOUSE_RULES)
+    assert rules_text(turn, "Notes") == "${HOUSE_RULES.trim()}\n\nChange nothing.\n\nNotes"
+    assert rules_text(Turn { role: "", ..turn.clone() }, "") == HOUSE_RULES.trim()
 }
 
 test "a model the account does not have is no answer, and the ending says so" {
