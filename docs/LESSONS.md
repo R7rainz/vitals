@@ -96,6 +96,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Replacing the coordinator's plan emptied every worker's task list without a word.** All four had to ask whether it
   was a stop. Change plans with small updates, never a full replacement while workers run, and say what changed and why.
 - **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
+- **"Stopped" was said while the command still ran.** An agent is `queued` until the first word of its runner is read, and by then a command
+  may run. The state tells what the person sees, not what runs. Before you say that nothing has started, ask `Queue.has_begun`.
 
 - **A killed runner left its engine writing, beside the next one.** What lost its parent cannot be found afterwards, and Apple's own
   programs (`sh`, `sleep`) hide their environment, so a mark there does not help. Note number and start time while it runs.

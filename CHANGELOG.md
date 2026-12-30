@@ -13,6 +13,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Go on with a chat from jcode or Claude Code. `vitals resume` and `/resume` show those chats beside your own, with branch, messages and size. Enter brings a copy here, and the original stays as it is. The chat says when a part of it is missing, and which messages may not be yours. One from Claude Code goes on as the same conversation when its login is an account here.
 - Log in to another Claude account when yours is used up, and your chats go on with it, also when you did that in a terminal or while Vitals was closed. Before, the new login could be taken for used up as well, and everything waited for days.
 - When work moves on to another account, the chat says that it is a login: "Goes on with the login work, because the login main is used up until 15:40".
+- Stop pressed right after you sent a message no longer says "Stopped" while a command still runs for a moment.
 
 ## 0.1.0 (2026-12-30)
 

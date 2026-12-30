@@ -50,6 +50,10 @@ pub shareable service Queue {
     fn finish_paused(agent: str);
     /// Whether the agent has a turn running or handed over.
     fn is_busy(agent: str) -> bool;
+    /// From here on, until `ended`, something of its turn may run, so only the thread of the turn can say that it stopped.
+    fn begins(agent: str);
+    fn ended(agent: str);
+    fn has_begun(agent: str) -> bool;
     /// Forgets what other agents sent to `agent` and it has not read yet. The person's own prompts stay.
     fn forget(agent: str);
     /// Keeps turns from starting in `folder` while files are being put back there. `false` if it is held already.
@@ -72,6 +76,7 @@ struct QueueState {
     asking: Set<str> = []
     slots: u64 = std.u64.MAX
     busy: Set<str> = []
+    begun: Set<str> = []
     waiting: Vec<Job> = []
     held: Vec<str> = []
     closed: bool = false
@@ -182,6 +187,9 @@ pub layer Queue.Live: Queue {
     }
 
     fn is_busy(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.busy.contains(agent) }) }
+    fn begins(agent: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.begun.insert(agent.clone()) }) }
+    fn ended(agent: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.begun.remove(agent) }) }
+    fn has_begun(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.begun.contains(agent) }) }
 
     fn forget(agent: str) {
         std.sync.Shared.with_mutex(state, { mut s =>
