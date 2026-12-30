@@ -1,0 +1,47 @@
+namespace vitals.insight
+
+const NOON: u64 = 43_200_000 + 20 * 86_400_000
+
+/// A clock in UTC.
+priv layer Utc: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: NOON.to_i64() * 1_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+priv fn use_of(chat: str, account: str, model: str, cost: u64, detail: str) -> vitals.core.Event {
+    vitals.core.Event { kind: "usage", agent: chat.clone(), account: account.clone(), model: model.clone(), tokens_in: 100, tokens_out: 10, tokens_cached: 80, cost_micros: cost, detail: detail.clone() }
+}
+
+test "use is counted per day, account, model and chat, and an unknown price stays unknown" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        provide { Utc } {
+            assert spend_of(home, [], NOON).week == Sum {} && spend_of(home, [], NOON).since == "1970-01-21"
+            note_spend(home, use_of("a1", "main", "opus", 900, ""), "Old", NOON - 7 * DAY_MS)?
+            note_spend(home, use_of("a1", "main", "opus", 500, ""), "Shop", NOON - 6 * DAY_MS)?
+            note_spend(home, use_of("a1", "main", "opus", 200, ""), "Shop", NOON)?
+            note_spend(home, use_of("a1", "main", "haiku", 1, ""), "The shop", NOON)?
+            note_spend(home, use_of("a2", "key1", "gpt", 0, ""), "Notes", NOON)?
+            note_spend(home, use_of("a3", "key2", "sonnet", 300, PAID), "Site", NOON)?
+            note_spend(home, vitals.core.Event { kind: "say", text: "x" }, "Site", NOON)?
+            let s = spend_of(home, [("main", "Mine")], NOON)
+            assert s.since == "1970-01-15"
+            assert s.today == Sum { tokens_in: 400, tokens_out: 40, tokens_cached: 320, worth: .Some(201), paid: .Some(300) }
+            assert s.week.worth == .Some(701) && s.week.tokens_in == 500
+            assert [p.id.clone() for p in s.accounts] == ["main", "key2", "key1"] && s.accounts[0].name == "Mine" && s.accounts[1].name == "key2"
+            assert s.accounts[2].week.worth is .None && s.accounts[2].week.paid is .None && s.accounts[2].week.tokens_out == 10
+            assert s.accounts[1].today.paid == .Some(300) && s.accounts[1].today.worth is .None
+            assert [p.id.clone() for p in s.models] == ["opus", "sonnet", "haiku", "gpt"]
+            assert s.chats[0].id == "a1" && s.chats[0].today.worth == .Some(201) && s.chats[0].week.worth == .Some(701)
+            assert !std.json.encode(s.accounts[2]).contains("worth") && std.json.encode(s.accounts[2]).contains("tokens_in")
+            // The next day.
+            assert spend_of(home, [], NOON + DAY_MS).today == Sum {} && spend_of(home, [], NOON + DAY_MS).week.worth == .Some(201)
+        }
+        std.sys.Fs.write("$home/spend.json", std.bytes.of_str("[{"))?
+        provide { Utc } { assert spend_of(home, [], NOON).week == Sum {} }
+    }
+}

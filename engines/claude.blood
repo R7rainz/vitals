@@ -23,6 +23,8 @@ pub struct ClaudeRead {
     pub account: str
     /// The model that answers.
     pub model: str = ""
+    /// Whether an API key is charged for what it does.
+    pub pays: bool = false
     pub ending: Option<Ending> = .None
     /// Tool names by call id, because results only carry the id.
     pub tools: Map<str, str> = Map.new()
@@ -57,6 +59,9 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         "system" => {
             if text_at(v, "subtype") == "init" {
                 read.model = text_at(v, "model")
+                // `none` is a subscription login.
+                let key = text_at(v, "apiKeySource")
+                read.pays = !key.is_empty() && key != "none" && key != "oauth"
                 out.push(vitals.core.Event {
                     kind: "session", detail: text_at(v, "session_id"),
                     account: read.account.clone(), model: text_at(v, "model"),
@@ -178,7 +183,7 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
         let cost = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
         let cached = number_at(u, "cache_read_input_tokens")
         out.push(vitals.core.Event {
-            kind: "usage", account: read.account.clone(),
+            kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },
             tokens_in: number_at(u, "input_tokens") + number_at(u, "cache_creation_input_tokens") + cached,
             tokens_out: number_at(u, "output_tokens"), tokens_cached: cached,
             cost_micros: (cost * 1_000_000.0).to_u64(),

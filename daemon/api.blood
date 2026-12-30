@@ -36,6 +36,7 @@ const R_AUTOMATION_PUT: u32 = 32
 const R_AUTOMATION_RUN: u32 = 33
 const R_AUTOMATION_DELETE: u32 = 34
 const R_SHOW: u32 = 35
+const R_WIDGETS: u32 = 36
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -79,7 +80,7 @@ struct NewLine {
 
 /// `user` is the person's own folder.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchange
-    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Monitor, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", R_PAGE)?
@@ -88,6 +89,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchang
         b.add(.Get, "/api/stream", R_STREAM)?
         b.add(.Get, "/api/search", R_SEARCH)?
         b.add(.Get, "/api/agents/{id}/events", R_EVENTS)?
+        b.add(.Get, "/api/widgets", R_WIDGETS)?
         b.add(.Get, "/api/accounts", R_ACCOUNTS)?
         b.add(.Post, "/api/accounts", R_ACCOUNT_PUT)?
         b.add(.Post, "/api/accounts/order", R_ACCOUNT_ORDER)?
@@ -130,7 +132,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str): http.Exchang
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str) -> http.Response
-    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Monitor, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
         // No web page: a browser would send its key to other programs on this machine.
@@ -143,6 +145,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str)
             }
             http.Response.json(200, StateView { agents: vitals.core.Hub.all(), slots })
         }
+        R_WIDGETS => http.Response.json(200, widgets())
         R_SEARCH => {
             let query = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "q") ?? ""
             let found = search_histories(vitals.core.Hub.home(), query) catch {
@@ -259,26 +262,6 @@ priv fn create(req: http.Request) -> http.Response
     let ask = req.json<NewAgent>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     let made = start_agent(ask) catch { No { status, message } => return problem(status, message) }
     http.Response.json(200, made)
-}
-
-/// Changes the account list when asked to, then answers with the list as it is now.
-priv fn accounts(route: u32, req: http.Request) -> http.Response needs { Schedule, vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
-    let home = vitals.core.Hub.home()
-    try {
-        match route {
-            R_ACCOUNT_PUT => vitals.accounts.put(home, req.json<vitals.accounts.NewAccount>()?)?
-            R_ACCOUNT_ORDER => vitals.accounts.reorder(home, req.json<Vec<str>>()?)?
-            R_ACCOUNT_DELETE => vitals.accounts.remove(home, req.param(0) ?? "")?
-            _ => {}
-        }
-        if route != R_ACCOUNTS { Schedule.look() }
-        http.Response.json(200, vitals.accounts.list(home, vitals.core.now_ms() / 1000)?)
-    } catch {
-        vitals.accounts.Refused { message } => problem(422, message)
-        http.Answered { .. } => problem(422, "The request is not in the expected form")
-        std.sys.IoError { kind, .. } => problem(500, "The account list cannot be read or saved ($kind)")
-        std.json.Bad { .. } | std.Malformed { .. } => problem(500, "The account list (accounts.json) is damaged. Fix or delete it.")
-    }
 }
 
 /// Changes one setting and answers with all of them as they are then, or asks the person first.
