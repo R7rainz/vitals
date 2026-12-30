@@ -106,7 +106,7 @@ class Tui(unittest.TestCase):
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
         with open(f"{self.home}/data/vitals.lua", "w") as f:
-            f.write('vitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
+            f.write('vitals.updates = "off"\nvitals.widgets = "asks working failed agents"')  # "1 agent" tells that the app knows of it
         with open(f"{self.home}/data/view.json", "w") as f:
             json.dump({"told": ["welcome", "steps", "agents"]}, f)  # a tip would hide the keys in the last row until the next key
         self.apps = []
