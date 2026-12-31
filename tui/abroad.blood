@@ -19,9 +19,10 @@ pub struct Abroad {
     /// Chats on the screen whose facts were asked for.
     pub wanted: Vec<str> = []
     pub hunt: Hunt = .None
-    /// The one that is being taken over, and the chat that was open then.
+    /// The one that is being taken over, the chat that was open then, and what was typed there already.
     pub taking: str = ""
     pub left: str = ""
+    pub had: str = ""
 }
 
 /// Asks for all of them again, because other programs write while nobody looks.
@@ -153,15 +154,29 @@ fn App.take_over(mut a: App, key: str) {
     a.abroad.hunt = .None
     a.abroad.taking = key.clone()
     a.abroad.left = a.cursor.clone()
+    a.abroad.had = a.unsent(a.cursor)
     a.calls.push(.TakeOver { source: at.before.clone(), id: at.after.clone() })
     a.say("Bringing the chat here from ${vitals.elsewhere.source_name(at.before)}", false)
+}
+
+/// Whether a yes has nobody to go to: the person chose another chat, and the one that still shows would get it.
+fn App.is_leaving(mut a: App) -> bool {
+    if a.abroad.taking.is_empty() || a.cursor != a.abroad.left { return false }
+    a.say("Another chat is opening, so your yes went nowhere", false)
+    true
+}
+
+/// It is here, or it is not coming. Where the person stays, a yes that was begun before counts only after another look at the question.
+fn App.end_taking(mut a: App) {
+    a.abroad.taking = ""
+    a.sight = Sight {}
 }
 
 /// The daemon's word about it: that it is on its way, that it is here, or why not.
 fn App.taken(mut a: App, text: str) -> bool {
     let t = std.json.decode<vitals.daemon.Taken>(text) ?? return false
     if a.abroad.taking.is_empty() || t.of != a.abroad.taking || t.id.is_empty() && t.problem.is_empty() { return false }
-    a.abroad.taking = ""
+    a.end_taking()
     if !t.problem.is_empty() { a.say(clean(t.problem, false), true) } else {
         a.arrive(t.id)
         if t.changed { a.say("The original changed since this chat came here. What is new there is not here", false) }
@@ -178,8 +193,19 @@ fn App.ask_for_taken(mut a: App) {
 priv fn App.arrive(mut a: App, id: str) {
     a.open_again(id)
     let i = a.find(id) ?? return a.say("The chat is here. /chats shows it", false)
+    let typed = a.unsent(a.cursor)
     // Not when the person went on to something else.
-    if a.is_asking_more() || a.cursor != a.abroad.left || !a.cursor.is_empty() && !a.box.input.is_empty() { return a.say("${a.name_of(id)} is here. /chats shows it", false) }
+    if a.is_asking_more() || a.cursor != a.abroad.left || !a.cursor.is_empty() && !typed.starts_with(a.abroad.had) { return a.say("${a.name_of(id)} is here. /chats shows it", false) }
     a.say("", false)
-    a.enter(i)
+    if a.cursor.is_empty() { return a.enter(i) }
+    // What was typed since the choice was meant for this chat. An older draft stays where it was.
+    let more = typed[a.abroad.had.len()..].clone()
+    if !more.is_empty() {
+        a.load_box()
+        a.put_in_box(a.abroad.had)
+    }
+    a.go(id)
+    a.write()
+    a.load_box()
+    if !more.is_empty() { a.put_in_box("${a.unsent(id)}$more") }
 }

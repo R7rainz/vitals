@@ -145,6 +145,8 @@ fn App.send(mut a: App) {
     }
     // The first message makes the agent. A second one before that would make another.
     if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
+    // It does not stay in the box, or the next Enter would send it after all.
+    if is_yes(text) && a.is_leaving() { return a.put_in_box("") }
     if a.asks_yes() && is_yes(text) && !a.takes_yes() { return }
     let question = if a.is_overview() { a.question_of(a.cursor, text) } else { a.question_here() }
     a.put_out(a.cursor.clone(), text, question)
@@ -209,7 +211,7 @@ fn App.has_read_question(mut a: App) -> bool {
 
 /// Yes, with one key, to a question that does something at once.
 fn App.say_yes(mut a: App) {
-    if !a.takes_yes() { return }
+    if a.is_leaving() || !a.takes_yes() { return }
     a.put_out(a.cursor.clone(), "yes", a.question_here())
     a.send_waiting()
     a.to_newest()

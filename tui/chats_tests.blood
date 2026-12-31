@@ -107,14 +107,83 @@ test "Enter brings a chat of another program here and opens it, or says why not"
     }
 }
 
-test "a chat that comes while the person writes elsewhere does not take the screen" {
-    let app = at_home(80)
-    app.go("a")
+priv fn arrives(mut a: App) { let _ = a.on_msg(.News { items: [.Frame { name: "agent", data: std.json.encode(some_agent("new", "idle")) }, .Frame { name: "taken", data: "{\"of\":\"jcode:s1\",\"id\":\"new\"}" }] }) }
+
+test "what is typed while a chat comes goes there with the person, and an older draft stays" {
+    for (draft, typed) in [("", ""), ("", "half a message"), ("An old thought", ""), ("An old thought", " and more")] {
+        let app = at_home(80)
+        app.go("a")
+        app.write()
+        app.load_box()
+        app.put_in_box(draft)
+        app.take_over("jcode:s1")
+        press(mut app, typed)
+        arrives(mut app)
+        assert app.cursor == "new" && app.is_writing() && app.box.text() == typed && app.unsent("a") == draft && app.note.is_empty()
+    }
+}
+
+test "a chat that comes does not take the screen when the person went on to another one or changed an older draft" {
+    for elsewhere in [true, false] {
+        let app = at_home(80)
+        app.go("a")
+        app.write()
+        app.load_box()
+        app.put_in_box("An old thought")
+        app.take_over("jcode:s1")
+        if elsewhere { app.go("b") } else { app.put_in_box("A new one") }
+        arrives(mut app)
+        assert app.cursor == if elsewhere { "b" } else { "a" } && app.note.contains("is here") && app.unsent("a") == if elsewhere { "An old thought" } else { "A new one" }
+    }
+}
+
+test "no yes reaches the question of the chat that is being left" {
+    // Before the other one is here, with letters and with one key.
+    for written in [true, false] {
+        let app = with_question(4)
+        app.now += PAUSE_MS
+        app.take_over("jcode:s1")
+        app.calls.clear()
+        if written {
+            app.write()
+            press(mut app, "yes")
+            enter(mut app)
+        } else { let _ = app.on_key('y', 0) }
+        assert app.note.contains("went nowhere") && app.box.input.is_empty()
+        // A second Enter has nothing left to send.
+        enter(mut app)
+        assert app.outbox.is_empty() && yes_to(app).is_empty()
+        arrives(mut app)
+        assert app.cursor == "new"
+    }
+    // Begun before it is here and ended after.
+    let app = with_question(4)
+    app.now += PAUSE_MS
     app.write()
     app.take_over("jcode:s1")
-    app.put_in_box("half a message")
-    let _ = app.on_msg(.News { items: [.Frame { name: "agent", data: std.json.encode(some_agent("new", "idle")) }, .Frame { name: "taken", data: "{\"of\":\"jcode:s1\",\"id\":\"new\"}" }] })
-    assert app.cursor == "a" && app.box.input.text() == "half a message" && app.note.contains("is here")
+    press(mut app, "ye")
+    arrives(mut app)
+    press(mut app, "s")
+    app.calls.clear()
+    enter(mut app)
+    assert app.cursor == "new" && app.calls.len() == 1 && app.calls[0] is .Prompt { id, .. } && id == "new"
+    // It does not come.
+    for refused in [true, false] {
+        let app = with_question(4)
+        app.now += PAUSE_MS
+        app.write()
+        app.take_over("jcode:s1")
+        press(mut app, "ye")
+        let _ = app.on_msg(if refused { .Refused { call: .TakeOver { source: "jcode", id: "s1" }, why: "No" } } else { .News { items: [.Frame { name: "taken", data: "{\"of\":\"jcode:s1\",\"problem\":\"No\"}" }] } })
+        press(mut app, "s")
+        app.calls.clear()
+        enter(mut app)
+        assert yes_to(app).is_empty() && app.note.starts_with("This came up just now")
+        app.fit(80, 24, app.now)
+        app.now += PAUSE_MS
+        enter(mut app)
+        assert yes_to(app) == [4]
+    }
 }
 
 /// The app as `start` opens it, without a chat of ours, after the others have come.
