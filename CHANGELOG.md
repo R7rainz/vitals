@@ -29,7 +29,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - What waits for you is a warm orange instead of pink. In the `orange` theme, and beside an orange accent of your own, it is blue.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll. They look the same everywhere: in `/resume`, while they wait over the box, and when you point at their time.
-- An agent that has answered takes your next message at once, also while a command of it still runs in the background. It says so then, instead of "thinking". Before, your message waited until that command ended, which could take an hour. The command goes on, unless you changed the mode, the model or the effort.
+- An agent that has answered takes your next message at once, also while a command of it still runs in the background. It says so then, instead of "thinking". Before, your message waited until that command ended, which could take an hour. The command goes on, unless you changed the mode, the model or the effort before that message. When it ends after you switched to `plan` or `ask`, the agent goes on only in that mode.
 - In a project with very many files, a new agent says that the state of the project is being saved, or that it makes its own copy. Before, it said for many seconds that it waited for a free slot.
 - What you write while an agent works no longer costs that work. A command that runs goes on in the background, the agent reads your message within a few seconds, does what it asks, and goes on where it was. While it thinks or writes, it finishes that first. `Ctrl+C` makes it read your message at once. Its helpers and its commands go on. Only a Claude Code that does not react any more has to be ended for that, with what runs in it: then the chat says so, the agent hears what was lost, and what it had not begun with it gets once more. Pressing it again right away stops nothing. Without a message waiting it stops the agent and its helpers, as before.
 - Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
@@ -45,6 +45,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - In a narrow window you can read what a helper asks you. The question takes the empty places in its row now.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
+- A message that waited for the next turn is kept when Vitals is killed or the computer goes down right as the turn before it ends. The chat offers to go on with it. Before, it stood there as waiting and was never read.
 
 ## 0.1.1 (2026-12-31)
 
