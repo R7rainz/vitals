@@ -61,9 +61,10 @@ test "what other agents sent while a question was open comes once, after the ans
         events.push(past("user", "Next"))
         assert with_unread("Next", events) == "Next"
     }
+    // Stopped instead, it reads them with the next message.
     asked.push(ended(""))
     asked.push(past("user", "Next"))
-    assert with_unread("Next", asked) == "Next"
+    assert with_unread("Next", asked).contains("From b1, not from the person:\nEarly\n\nFrom helpers, not from the person:\nLate\n\n")
 }
 
 test "a yes that starts no turn leaves them for the next one" {
@@ -95,8 +96,18 @@ test "messages that wait in the normal way are not told twice" {
     assert unread(events) == ["Bread"]
 }
 
-test "a stop somebody asked for drops what agents sent, and keeps the person's words" {
-    assert unread([past("user", "Paint"), waits("From a helper", "helpers"), waits("Mine", "you"), ended("")]) == ["Mine"]
+test "after a stop somebody asked for, what agents sent comes once with the next turn, and a reminder does not" {
+    let report = "From helpers, not from the person:\nDone"
+    // The report came before the stop, or in the moment after it.
+    for late in [false, true] {
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Look again", "wake:1"), waits("Done", "helpers"), ended("")]
+        if late { events = [past("user", "Paint"), ended(""), waits("Done", "helpers")] }
+        assert !has_unread_words(events)
+        events.push(past("user", "Next"))
+        assert with_unread("Next", events) == "You may not have read these earlier messages yet:\n\n$report\n\nThe newest message:\nNext"
+        for e in [past("say", "Done"), past("done", "Finished"), past("user", "And then")] { events.push(e.clone()) }
+        assert unread(events).is_empty() && with_unread("And then", events) == "And then"
+    }
 }
 
 test "work that was finished before the cut is not asked for again" {
@@ -150,9 +161,9 @@ test "a stop while it waits for an account leaves the person's words for the nex
         events.push(past("user", "And then"))
         assert with_unread("And then", events) == "And then" && !has_unread_words(events)
     }
-    // What other agents sent is gone after a stop somebody asked for, also what came before it waited.
+    // What other agents sent is kept in the same way, but no reason to say so.
     let theirs: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Early", "b1"), rest.clone(), waits("Late", "helpers"), ended("")]
-    assert unread(theirs).is_empty() && !has_unread_words(theirs)
+    assert unread(theirs) == ["Early", "Late"] && !has_unread_words(theirs)
     // Sent again by hand, it is not told twice.
     let again: Vec<vitals.core.Event> = [past("user", "Paint"), rest.clone(), waits("Milk", "you"), ended(""), past("user", "Milk")]
     assert with_unread("Milk", again) == "Milk"
@@ -269,10 +280,11 @@ test "one that went on by itself after its command hears of that after a cut" {
     assert told.contains("Background command \"CI\" completed. You had started it in the background") && told.contains("- Reads the log") && !told.contains("Watch it")
 }
 
-test "what others sent outlasts a stop that only made room for the person's message, and no other stop" {
+test "what others sent has turns of its own after a stop that only made room for the person's message, and goes with that message after any other" {
     for (why, left) in [(vitals.core.NEXT, ["Done", "Use dots"].to_vec()), ("", Vec.new<str>())] {
         let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("tool", "Editing a"), waits("Done", "helpers"), waits("Milk", "you"), waits("Use dots", "b1"), ended(why), past("user", "Milk")]
-        assert unread(events) == left && with_unread("Milk", events) == "Milk"
+        let told = with_unread("Milk", events)
+        assert unread(events) == left && if why.is_empty() { told.contains("From helpers, not from the person:\nDone\n\nFrom b1, not from the person:\nUse dots") && told.ends_with("\nMilk") } else { told == "Milk" }
         // Each has a turn of its own then.
         for text in left { events.push(past("done", "")); events.push(past("user", text)) }
         assert unread(events).is_empty()

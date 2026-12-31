@@ -158,10 +158,11 @@ pub fn unread(events: Vec<vitals.core.Event>) -> Vec<str> {
 }
 
 /// A new prompt with what its agent has not read yet: what other agents sent while it asked the person something, and after
-/// a cut, or a Stop while it waited for an account, what was left before it. Going on passes those on by itself.
+/// a cut or a Stop, what was left before it. Going on passes those on by itself.
 pub fn with_unread(prompt: str, events: Vec<vitals.core.Event>) -> str {
     let m = sort_mail(events)
-    let (due, told) = ([text.clone() for (text, _, _) in m.due], "$prompt${brought(m.held)}")
+    let due = [if from == "you" { text.clone() } else { "From $from, not from the person:\n$text" } for (text, from, _) in m.due]
+    let told = "$prompt${brought(m.held)}"
     if due.is_empty() { return told }
     let why = if m.cut { "Before this you were cut off, because Vitals or the computer stopped. " } else { "" }
     "${why}You may not have read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
@@ -233,6 +234,8 @@ priv struct Mail {
     given: Vec<(str, str, str)>
     /// The newest end of the work was one that nobody asked for.
     cut: bool
+    /// The person stopped it, and no turn has begun since.
+    stopped: bool = false
 }
 
 priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
@@ -267,7 +270,11 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         }
         match e.kind {
             "need" => asks = !pauses
-            "message" => if e.mail() is .Some(text) { m.waiting.push((vitals.core.told(text, e.detail), e.why.clone(), e.mode.clone())) }
+            "message" => if e.mail() is .Some(text) {
+                let mail = (vitals.core.told(text, e.detail), e.why.clone(), e.mode.clone())
+                // One that came to a stopped agent just before its turn was over starts none.
+                if m.stopped && e.why != "you" { m.left.push(mail) } else { m.waiting.push(mail) }
+            }
             "read" => for i in 0..m.waiting.len() {
                 if m.waiting[i].0 == vitals.core.told(e.text, e.detail) && m.waiting[i].1 == e.why {
                     if (try m.waiting.remove(i)) is .Ok(w) { fresh.push(w.clone()) }
@@ -276,13 +283,16 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
             }
             "stopped" => {
                 if m.cut { m.left.append_move(std.mem.take(mut m.waiting)) } else { asks = false }
-                // As `Queue.forget` does.
+                // `Queue.forget` takes what others sent out of the line. It goes along with the next turn, except for a reminder, which a stop ends.
                 if !m.cut && e.why != vitals.core.NEXT {
+                    m.stopped = true
+                    m.left.append_move(m.waiting.filter { w => w.1 != "you" })
                     m.waiting = m.waiting.filter { w => w.1 == "you" }
-                    m.left = m.left.filter { w => w.1 == "you" }
+                    m.left = m.left.filter { w => !w.1.contains(":") }
                 }
             }
             "user" => {
+                m.stopped = false
                 // One of them can be this very prompt.
                 let said = vitals.core.told(e.text, e.detail)
                 for i in 0..m.left.len() { if m.left[i].0 == said { let _ = try m.left.remove(i); break } }
