@@ -103,3 +103,26 @@ test "side by side needs room and a second agent" {
     press(mut app, "v")
     assert !app.split && app.note.contains("120")
 }
+
+test "Ctrl with H, J, K and L goes to the list, the box and the chat, and typing loses nothing" {
+    for wide in [160u64, 70] {
+        let app = writing_to("a")
+        app.fit(wide, 40, 10_000)
+        app.put_in_box("half a tho")
+        let _ = app.on_key('h', terminal.MOD_CTRL)
+        assert app.pane is .List && app.shows_list() && !app.is_writing()
+        let _ = app.on_key('h', terminal.MOD_CTRL)
+        assert app.pane is .List
+        let _ = app.on_key('l', terminal.MOD_CTRL)
+        assert app.pane is .Story && app.is_writing() && app.shows_list() == (wide == 160)
+        app.load_box()
+        assert app.box.input.text() == "half a tho"
+        let _ = app.on_key('k', terminal.MOD_CTRL)
+        assert !app.is_writing() && app.pane is .Story
+        let _ = app.on_key('j', terminal.MOD_CTRL)
+        assert app.is_writing() && app.box.input.text() == "half a tho"
+        // While typing it stays a new line.
+        let _ = app.on_key('j', terminal.MOD_CTRL)
+        assert app.box.input.text() == "half a tho\n"
+    }
+}

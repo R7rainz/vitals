@@ -7,13 +7,36 @@ fn text_of(lines: Vec<Line>) -> str {
 test "markdown marks become styles" {
     let lines = formatted("# Title\nSome **bold** and `code`.\n\n- one\n  - two\n1. first", 60, 0)
     assert text_of(lines) == "Title\nSome bold and code.\n\n• one\n  • two\n1. first"
-    assert lines[0].pieces[0].ink is .Strong
-    assert lines[1].pieces[1] == Piece { text: "bold", ink: .Strong }
+    assert lines[0].pieces[0].ink is .Head
+    assert lines[1].pieces[1] == Piece { text: "bold", ink: .Strong } && lines[0].ruled
+}
+
+test "the parts of an answer stand apart, and what only looks like a heading does not" {
+    assert text_of(formatted("One\n## Two\nText\n### Three\nMore\n***\nEnd", 20, 0)) == "One\n\nTwo\nText\n\nThree\nMore\n${rule(20)}\nEnd"
+    assert text_of(formatted("#12 is fixed\n#!/bin/sh\n####### x\n#", 40, 0)) == "#12 is fixed\n#!/bin/sh\n####### x\n#"
+}
+
+test "a quote has a line before it, which is not copied, and may hold a list and code" {
+    let lines = formatted("Told:\n> Be **kind**\n>> - one\n> ```sh\n> ls\n> ```\nDone", 40, 0)
+    assert text_of(lines) == "Told:\n  Be kind\n  • one\n    sh\n    ls\n\nDone"
+    for i in 0..lines.len() { assert (lines[i].bar == .Some(0u64)) == (i > 0 && i < 5) && lines[i].block == 0 }
+    // Thousands of marks are one quote, not a quote in a quote in a quote.
+    assert text_of(formatted("${std.text.repeat(">", 5000)} x", 40, 0)) == "  x"
+}
+
+test "tasks say whether they are done, and leant words lose their marks" {
+    assert text_of(formatted("- [x] built\n- [ ] tried\n* [X] read", 40, 0)) == "✓ built\n☐ tried\n✓ read"
+    let lines = formatted("So *very* good, and _really so_.", 60, 0)
+    assert text_of(lines) == "So very good, and really so." && lines[0].pieces[1] == Piece { text: "very", ink: .Slant }
+    for plain in ["2 * 3 * 4", "*.ts and *.js", "a_b_c and __init__", "https://a.b/_x_y", "5*3*2", "* alone", "_open"] {
+        let shown = text_of(formatted(plain, 60, 0))
+        assert shown == plain.replace("* alone", "• alone")
+    }
 }
 
 test "code stands further in, with strings, numbers and comments in colour" {
     let lines = formatted("Run:\n```\nlet n = 42 // \"why\"\n\nsay('it is', x1)\nhttps://a.b/c don't\n```\nDone", 60, 0)
-    assert text_of(lines) == "Run:\n  let n = 42 // \"why\"\n  \n  say('it is', x1)\n  https://a.b/c don't\nDone"
+    assert text_of(lines) == "Run:\n  let n = 42 // \"why\"\n  \n  say('it is', x1)\n  https://a.b/c don't\n\nDone"
     for i in 0..lines.len() { assert (lines[i].block == 1) == (i > 0 && i < 5) }
     assert lines[1].pieces == [Piece { text: "let n = " }, Piece { text: "42", ink: .Code }, Piece { text: " " }, Piece { text: "// \"why\"", ink: .Soft }]
     assert lines[3].pieces[1] == Piece { text: "'it is'", ink: .Live } && lines[4].pieces == [Piece { text: "https://a.b/c don't" }]
@@ -86,8 +109,8 @@ test "a message from another agent says whose it is" {
     // Where there is room a blank row goes after it, and another one before it.
     assert text_of(mine) == "Fix the login\nand test it\n"
     assert text_of(lines_of(Item { gap: true, ..item.clone() }, "", Look {}, 60)) == "\n\nFix the login\nand test it\n"
-    for l in mine { assert l.pieces.is_empty() || l.pieces[0].ink is .You }
-    for l in lines_of(Item { why: "a7", ..item.clone() }, "Shop", Look {}, 60) { assert !(l.pieces[0].ink is .You) }
+    for l in mine { assert l.pieces.is_empty() || l.pieces[0].ink is .Said }
+    for l in lines_of(Item { why: "a7", ..item.clone() }, "Shop", Look {}, 60) { assert !(l.pieces[0].ink is .Said) }
     assert text_of(lines_of(item, "", Look { tight: true }, 60)) == "Fix the login\nand test it"
 }
 

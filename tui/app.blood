@@ -54,6 +54,11 @@ pub struct App {
     pub rows: Vec<Row> = []
     /// The agents in `rows` by their names, because an agent that goes moves the others in `agents`.
     pub row_ids: Vec<str> = []
+    /// The colours of the terminal, and how many of its two last answers are in. Until then nothing is drawn, so that no first picture has the
+    /// wrong ones.
+    pub seen: Seen = Seen {}
+    pub colours_asked: bool = false
+    pub answers: u64 = ANSWERS
     /// The colour the caret of the terminal has.
     pub caret: Option<ui.tokens.PackedColor> = .None
     /// The look the person has, while another theme is only tried on.
@@ -374,14 +379,37 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
 /// Takes over colours and keys from the settings.
 priv fn App.dress(mut a: App, settings: str) {
     let s = std.json.decode<vitals.config.Settings>(settings) ?? return
-    let (look, wrong) = Look.of(s)
-    // What the terminal told is no setting, and it is asked only once.
-    a.own_look = .None
-    a.look = Look { dots: a.look.dots, pictures: a.look.pictures, cell_wide: a.look.cell_wide, cell_high: a.look.cell_high, tight: a.look.tight, ..look }
     a.settings = s.clone()
+    let wrong = a.put_on()
     a.beside.ready = true
     if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
     else if !wrong.is_empty() { a.say("$wrong must be a colour such as #8cb4e2 or rgb(140, 180, 226)", true) }
+}
+
+/// Puts on the look of the settings, on the ground of the terminal. Names the first colour that cannot be read.
+priv fn App.put_on(mut a: App) -> str {
+    let (look, wrong) = Look.of(a.settings, a.seen)
+    // What the terminal told is no setting, and it is asked only once.
+    a.own_look = .None
+    a.look = Look { dots: a.look.dots, pictures: a.look.pictures, cell_wide: a.look.cell_wide, cell_high: a.look.cell_high, tight: a.look.tight, ..look }
+    wrong
+}
+
+/// How often the terminal says that it has answered everything: once for the questions of the terminal package, once for ours.
+pub const ANSWERS: u64 = 2
+
+/// The terminal tells one of its colours, or that all answers are in. It tells them again when the person switches it to light or dark.
+fn App.learn_colours(mut a: App, ev: terminal.Event) {
+    match ev {
+        .Background { rgb: .Some(c), .. } => a.seen.ground = .Some(ui.tokens.PackedColor.hex(c))
+        .Foreground { rgb } => a.seen.text = .Some(ui.tokens.PackedColor.hex(rgb))
+        .DeviceAttrs => {
+            a.answers += 1
+            return
+        }
+        _ => return
+    }
+    let _ = a.put_on()
 }
 
 priv fn App.set_link(mut a: App, link: Link) {
