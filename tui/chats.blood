@@ -188,7 +188,7 @@ priv fn App.draw_chat_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker
         v.on_click(Msg.Click { on: .Choice { at: i } })
         left -= 1
         if i != p.at || a.height < LOWEST { continue }
-        for l in glimpse_of(r, std.u64.saturating_sub(inner, 3)) { if left > 0 { a.line(mut v, t, inner, false, [Piece { text: "   " }, l.clone()]); left -= 1 } }
+        for l in glimpse_of(r, std.u64.saturating_sub(inner, 3)) { if left > 0 { a.line(mut v, t, inner, false, [Piece { text: if l.ink is .Said && !l.text.is_empty() { " ${own_sign(t)} " } else { "   " }, ink: .Mark }, l.clone()]); left -= 1 } }
     }
 }
 
@@ -237,7 +237,7 @@ fn used_ago(ms: u64) -> str {
 fn glimpse_of(r: ChatRow, width: u64) -> [Piece; 4] {
     let about = std.text.join([s.clone() for s in ["In ${r.dir}", r.model.clone(), r.words.clone()] if !s.is_empty()], ", ")
     [
-        Piece { text: ui.tokens.fit(r.asked, width, .Right), ink: if r.theirs { .You } else { .Quiet } }
+        Piece { text: ui.tokens.fit(r.asked, width, .Right), ink: if r.theirs { .Said } else { .Quiet } }
         Piece { text: ui.tokens.fit(r.answer, width, .Right), ink: .Text }
         Piece { text: ui.tokens.fit(about, width, .Right), ink: .Soft }
         Piece { text: "" }
