@@ -99,6 +99,11 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Follow Claude's own guides, and read the page of the exact model**: platform.claude.com/docs, "Prompting best practices".
   Add a rule only for a behaviour you have seen. Old habits such as "CRITICAL: you MUST" make current models worse.
 
+- **"Or start a helper for it" beside a new message changed nothing, "call start_helper for it now, or one of the two would wait" did** (Haiku, one run each).
+  The second request was then done after 14 s, not 74. "The files are small" is why Haiku and Sonnet still did all parts of a small job themselves.
+  Name the tool, the moment and the reason, and compare with `tests/real_hand_off.py`.
+- **"Compare it on real files" sent a test agent through folders that were not its own.** Give a real model made-up files, and name their folder in the task.
+
 ## Telling the truth about agents
 
 - **Our own tool said "agent finished" two seconds after it started, with 0 of 7 tasks done.** Vitals reports a turn as
@@ -125,6 +130,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
   engine too. A child should watch something that closes when its parent dies.
+- **Vitals ended five times without a word, and we looked for the fault in new code.** `kill_daemon` in `tests/tui_test.py` ends whatever listens on its port,
+  and somebody else had picked the same `VITALS_TEST_PORT`. Leave it unset for the app tests, which find a free one, and agree on one for every other run.
 - **`pgrep` for a common command finds other people's.** A test waited for `sleep 20`, found a stranger's, and went on too
   early. Use a value nobody else would pick.
 
