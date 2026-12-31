@@ -224,9 +224,12 @@ Under the answer stand the files that changed, each with its new and gone lines,
 The line under the text field is the agent's heartbeat: a beat for each step, the newest at the right, and higher when the step took longer. It moves
 only when something happened. While an agent waits for its helpers, you see theirs.
 
-While an agent works, the last row of the chat says what happens now: that it starts, waits for the model, thinks, writes, or which step runs. After 10
-seconds it also says for how long. Without an answer it says so, and when the next try comes. The V of dots before it moves with that: its left arm is
-what goes to the model, its right arm what comes back. `/settings motion false` keeps it still.
+While an agent works, the last row of the chat says what happens now: that it starts, waits for the model, thinks, writes, or which step runs, and for how
+long. The V of dots before it moves with that: its left arm is what goes to the model, its right arm what comes back. It also stands beside every agent at
+work in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
+
+When the model does not answer, it says so and when the next try comes. When nothing at all is heard for a minute, the V goes dark, and the row says "No sign
+of life" and since when. Ctrl+C stops the turn, and you can send your message again.
 
 Questions and failures always stand open. If you would rather see every step all the time: `/settings work open`.
 
@@ -372,7 +375,7 @@ starts at once although 8 agents work.
 
 ### See all of them
 
-**Ctrl+L** opens the list at the left, and closes it again. Helpers stand under the agent that started them. Whoever works has a small heartbeat, and
+**Ctrl+L** opens the list at the left, and closes it again. Helpers stand under the agent that started them. Whoever works has a small moving V, and
 whoever asks you something is on top and says so.
 
 ```text
@@ -525,7 +528,7 @@ own.
 ### Watch the helpers and talk to them
 
 While helpers work, they stand under the name of the chat that started them, and stay there while you scroll. Each row has the name, how far it is, what
-it does now, and for how long. How far comes from the helper's own list of tasks. One without a list shows its heartbeat instead.
+it does now, and for how long. How far comes from the helper's own list of tasks. The V before it moves while it works.
 
 - **Tab** goes to them, first to one that asks you, and back to the chat. The arrows go to the next one. What you type goes to that helper, and its name stands in the text field.
 - **Enter** in the empty line, or a click on a row, opens its chat.

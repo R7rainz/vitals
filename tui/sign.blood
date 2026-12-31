@@ -55,6 +55,8 @@ fn dot_light(phase: str, ms: u64, i: u64, back: f64 = 0.0) -> f64 {
         "helps" => if left { 0.6 } else if up + 1.0 <= back * 4.0 { 0.8 } else if up <= back * 4.0 { 0.9 * swell(ms, 2200) } else { 0.0 }
         // What was sent is there, faint, and nothing is on the right.
         "retries" => if left && i != 2 { 0.5 + 0.2 * swell(ms, 3000) } else { 0.0 }
+        // Nothing is heard, so nothing is lit.
+        "silent" => 0.0
         // All of it.
         _ => 0.8
     }
@@ -80,15 +82,24 @@ fn passing(at: f64, i: f64) -> f64 {
 }
 
 /// The sign of an agent at work.
-fn App.moving_sign(a: App, x: vitals.core.Agent) -> Vec<Piece> { a.sign_since(phase_shown(x), x.phase_from) }
+fn App.moving_sign(a: App, x: vitals.core.Agent) -> Vec<Piece> { a.sign_since(phase_shown(x, a.known_at()), x.phase_from) }
+
+/// The same in a list, `wide` cells with the blank ones behind it. Who does not work has none.
+fn App.list_sign(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> {
+    let works = x.state == "working" && a.lost_at == 0
+    let out = if works { a.moving_sign(x) } else { [] }
+    out.push(Piece { text: std.text.repeat(" ", if works { wide - SIGN } else { wide }) })
+    out
+}
 
 fn App.sign_since(a: App, phase: str, from: u64, back: f64 = 0.0) -> Vec<Piece> { sign(phase, if a.settings.motion { since(from, a.now) } else { STILL_MS }, a.look.dots, a.look.plain, back) }
 
-/// The sign in the top row, of a chat that rests while its helpers work. Empty when it does not.
+/// The sign in the top row: of a chat whose last row is out of sight, or that rests while its helpers work.
 fn App.top_sign(a: App) -> Vec<Piece> {
     let out: Vec<Piece> = []
     if !a.shows_chat() || a.lost_at > 0 { return out }
     let x = a.agents[a.find(a.chat_id()) ?? return out]
+    if x.state == "working" && !a.reader.at_end() { return a.moving_sign(x) }
     let (busy, all) = a.helpers_of(x.id)
     if busy == 0 || x.state != "idle" || x.cut_off { return out }
     a.sign_since("helps", 0, (all - busy).to_f64() / all.to_f64())
@@ -107,15 +118,20 @@ const STILL_MS: u64 = 900
 fn App.is_moving(a: App) -> bool {
     if !a.settings.motion || a.away { return false }
     if a.is_starting() || a.is_installing() || !a.top_sign().is_empty() { return true }
-    if a.lost_at > 0 || a.page is .Some(_) || a.accounts is .Some(_) || a.shows_list() && (a.overview || !a.has_both()) { return false }
+    if a.lost_at > 0 { return false }
+    if a.shows_list() && a.agents.any({ x => a.pulses(x) }) || a.team_head() > 0 && a.team.rows.any({ id => a.find(id) is .Some(k) && a.pulses(a.agents[k]) }) { return true }
+    if a.page is .Some(_) || a.accounts is .Some(_) || a.shows_list() && (a.overview || !a.has_both()) { return false }
     if a.moves_in(a.reader, a.focus) { return true }
     for i in 0..a.columns.len() { if i != a.focus && a.moves_in(a.columns[i], i) { return true } }
     false
 }
 
+/// Whether its sign in a list moves.
+priv fn App.pulses(a: App, x: vitals.core.Agent) -> bool { x.state == "working" && !is_silent(x, a.now) }
+
 priv fn App.moves_in(a: App, r: Reader, column: u64) -> bool {
     if !r.is_open() || r.story.is_past || a.page_in(column) == 0 { return false }
     let p = r.story.pulse ?? return false
     let range = r.heights.visible_range(r.page, 0)
-    p >= range.first && p < range.end && !r.story.items[p].hidden && r.story.items[p].state is .Running && a.find(r.story.id) is .Some(k) && a.agents[k].is_busy()
+    p >= range.first && p < range.end && !r.story.items[p].hidden && r.story.items[p].state is .Running && a.find(r.story.id) is .Some(k) && a.agents[k].is_busy() && !is_silent(a.agents[k], a.now)
 }

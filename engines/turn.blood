@@ -54,6 +54,17 @@ pub fn emit(e: vitals.core.Event) needs { std.sys.Stdio } {
     let _ = try std.sys.Stdio.write_out(line)
 }
 
+/// How often a runner tells that its engine still says something.
+const ALIVE_NS: u64 = 5_000_000_000
+
+/// To be called when the engine wrote something, also when nothing else is made of it. `last` is when that was told before.
+pub fn note_alive(mut last: u64) needs { std.sys.Stdio, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now - last < ALIVE_NS { return }
+    last = now
+    emit(vitals.core.Event.alive())
+}
+
 /// Whether `clip` took something away.
 pub fn is_clipped(text: str) -> bool { text.ends_with(" more bytes") && text.contains("\n... ") }
 

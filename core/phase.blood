@@ -32,6 +32,10 @@ pub fn Event.retry(status: u64, wait_ms: u64, number: u64, most: u64) -> Event {
     Event.phase("retries", std.json.encode(Retry { why, wait: wait_ms, number, most }))
 }
 
+/// The engine still says something, whatever it is. Only `Agent.updated` hears of it, so silence is known from everything else.
+pub fn Event.alive() -> Event { Event.phase(ALIVE) }
+pub const ALIVE: str = "alive"
+
 /// Steps that have begun and not ended.
 fn Agent.running(a: Agent) -> u64 { a.beats.split(".").len() - 1 }
 
@@ -39,7 +43,7 @@ fn Agent.running(a: Agent) -> u64 { a.beats.split(".").len() - 1 }
 fn Agent.turn_phase(mut a: Agent, e: Event) {
     let (next, of) = match e.kind {
         // The model writes several calls in one go, and the first of them may run by then.
-        "phase" => if a.running() > 0 { return } else { (e.why.clone(), e.detail.clone()) }
+        "phase" => if e.why == ALIVE || a.running() > 0 { return } else { (e.why.clone(), e.detail.clone()) }
         "delta" => ("writes", "")
         "status" => (if e.account.is_empty() { "checks" } else { "starts" }, "")
         // An engine that asks by itself has said more by then.

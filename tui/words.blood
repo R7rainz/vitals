@@ -2,8 +2,6 @@
 /// Pure: no drawing, no clock. `clean` is the one door for text that came from an agent.
 namespace vitals.tui
 
-/// After this long without any sign of life a working agent says so.
-const SILENT_MS: u64 = 60_000
 
 /// A tab as it is shown: blanks that are told apart from others, so `with_tabs` finds it again.
 const TAB: str = "\u{a0}\u{a0}\u{a0}\u{a0}"
@@ -118,8 +116,8 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
         // Its own words say for whom or what, where it is not just its turn.
         "queued" => ("Waiting", if doing.starts_with("Waits ") { doing["Waits ".len()..].clone() } else { "for a free slot" })
         "working" => {
-            let quiet = silence(a, now)
-            ("Working", if quiet.is_empty() { doing } else { "$doing ($quiet)" })
+            let (what, more) = words_now(a, doing, now)
+            ("Working", "$what$more")
         }
         _ => {
             let (busy, all) = helpers
@@ -132,12 +130,6 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
 pub fn row_words(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> str {
     let (word, doing) = sentence(a, helpers, now)
     if doing.is_empty() || a.state == "idle" || word == "Waiting" { "$word $doing".trim().clone() } else { doing }
-}
-
-/// How long a working agent gave no sign of life, once that is worth saying.
-pub fn silence(a: vitals.core.Agent, now: u64) -> str {
-    let silent = since(a.updated, now)
-    if a.state == "working" && silent > SILENT_MS { "no news for ${span(silent)}" } else { "" }
 }
 
 /// What the check of the project said about the last changes. Empty when it has none, or no file changed.

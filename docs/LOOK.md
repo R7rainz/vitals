@@ -81,7 +81,7 @@ the dots for it the heartbeat is drawn with lines.
 
 ## What goes on now
 
-One row, at the end of the chat: the sign, what happens, for how long once that is 10 s, and what the turn did so far. Each says only what an event has
+One row, at the end of the chat: the sign, what happens, for how long, and what the turn did so far. The seconds go on without any news. Each says only what an event has
 proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/sign.blood` the sign.
 
 | It says | True, because | The sign |
@@ -91,11 +91,12 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 | Waiting while the computer is busy | `busy` holds it | The same |
 | Starting | `status` with an account: the engine starts | A light goes down the left arm |
 | Waiting for the model | The engine sent the request (`requesting`), or every step has its result | The left arm is there, its lowest dot blinks |
-| No word from the model for 14s | The same for 10 s | The same |
 | Thinking | The stream began a thought | The right arm rises and sinks |
 | Writing | Words for the person come in | Light runs up the right arm and out |
 | Writing a command, a change, the next step | The stream began a call of that tool | The same |
 | The agent's words for a step | `tool` came and its `result` did not. Of several it is one that still runs | A beat goes through all of it |
+| No sign of life for 1m 5s | The engine said nothing at all for a minute (`SILENT_MS`). While a model thinks it does so every few seconds, and the runner tells (`Event.alive`). A step may be quiet for hours, so it is not meant | Dark, and still |
+| Not known while Vitals is away 12s | The app lost the daemon | None |
 | No answer from the model. Next try in 6s, 2 of 10 | `api_retry`, or our own engine tries again | The left arm is broken, and still |
 | Making the conversation shorter | The engine says so (`compacting`) | A beat goes through all of it |
 | Checking the work with `make test` | `status` without an account. The words are the daemon's | The same |
@@ -107,7 +108,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 - **It moves ten times a second at most** (`FRAME_MS`), and only while it is in sight (`App.is_moving`). When the person is in another window, which many
   terminals tell, it moves with the clock, once a second. At rest nothing is drawn.
 - `vitals.motion = false` keeps it still. In a place under 50 cells it stands closer, and where its words would have no room it goes first.
-- Who waits for nothing hears how to end it: after 10 s without a word, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where the chat has 72 cells or more.
+- **The same sign stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
+- Who waits for nothing hears how to end it: without a sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where the chat has 72 cells or more.
 - A question has no sign. The question itself is the last thing in the chat, in its own colour.
 
 ## The heartbeat
@@ -117,14 +119,14 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 - It is the one of the agent that gets the message. While that one waits for its helpers, their newest steps beat in its line (`App.team_beats`).
 - Flat means rest. Flat in the colour of a question means that it asks. While Vitals is not running nothing beats, and no time goes on
   (`App.known_at`).
-- In lists it is six cells wide and only there while the agent works. Where the beat stands in them changes with every step.
+- Lists have the sign instead, see [What goes on now](#what-goes-on-now).
 - The caret is a bar, so it hides nothing of the line.
 
 ## The team
 
 - While a helper of the open chat has something going on, the rows of all stand under the name of the chat, and stay there while it scrolls.
 - **A row:** name, how far it is, what it does now in its own words, how long. How far comes from its own list of tasks (`Agent.tasks_done` of
-  `Agent.tasks`), and only while it works. Without a list its beat stands there.
+  `Agent.tasks`), and only while it works. Before both stands the sign while it works.
 - **Order:** who asks, who failed, who works, who waits, who is done. The list has the same order.
 - **Tab** goes to who asks at once, whoever is in the light. Once the person is there, the target of what they type never moves.
 - **At most five**, three in a window under 30 rows. The rest is one soft row, "+3 more, 1 done". One alone gets that row itself.

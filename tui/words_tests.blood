@@ -50,7 +50,10 @@ test "one that waits for the computer says so, whatever it does and however long
 
 test "a silent agent says how long it has been silent" {
     let a = vitals.core.Agent { id: "a", name: "A", dir: "/", state: "working", doing: "Runs tests", updated: 1 }
-    assert sentence(a, (0, 0), 90_001) == ("Working", "Runs tests (no news for 1m 30s)")
+    assert sentence(a, (0, 0), 90_001) == ("Working", "No sign of life for 1m 30s") && sentence(a, (0, 0), 50_000) == ("Working", "Runs tests")
+    // Thinking tells every few seconds that it goes on, a long command may say nothing.
+    assert row_words(vitals.core.Agent { phase: "thinks", phase_from: 1, updated: 85_000, ..a.clone() }, (0, 0), 90_001) == "Thinking 1m 30s"
+    assert row_words(vitals.core.Agent { phase: "runs", phase_from: 1, ..a }, (0, 0), 90_001) == "Runs tests 1m 30s"
 }
 
 test "the person's own folder is written short" {

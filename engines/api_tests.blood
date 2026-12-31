@@ -26,7 +26,7 @@ test "an Anthropic stream becomes thoughts, text, a call, and the same message b
         r#"{"type":"content_block_delta","index":99,"delta":{"type":"text_delta","text":"nowhere"}}"#,
         r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}"#,
     ])
-    assert seen == "phase:|think:Look first|phase:|delta:I \"read\" |delta:it|phase:"
+    assert seen == "phase:|think:Look first|phase:|phase:|delta:I \"read\" |delta:it|phase:"
     assert text_of_reply(r) == "I \"read\" it"
     assert (r.model.clone(), r.tokens_in, r.tokens_cached, r.tokens_out) == ("m-1", 113, 100, 42)
     assert calls_of(r).len() == 1
@@ -48,7 +48,7 @@ test "a chat completions stream with two mixed calls is put together" {
         r#"{"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":40}}}"#,
         "[DONE]",
     ])
-    assert seen == "phase:|delta:On it|phase:|phase:|think:Hm"
+    assert seen == "phase:|phase:|delta:On it|phase:|phase:|think:Hm"
     assert (r.model.clone(), r.tokens_in, r.tokens_cached, r.tokens_out) == ("g-1", 50, 40, 7)
     assert message_of(r) == r#"{"role":"assistant","content":"On it","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"file_path\":\"a\"}"}},{"id":"c2","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"ls\"}"}}]}"#
     assert openai_results([Outcome { id: "c1", ok: true, text: "x" }]) == [r#"{"role":"tool","tool_call_id":"c1","content":"x"}"#]

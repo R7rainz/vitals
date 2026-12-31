@@ -30,10 +30,11 @@ priv fn App.title(a: App) -> (str, str, str) {
     (if a.find(x.parent) is .Some(_) { a.name_of(x.parent) } else { "" }, a.name_of(x.id), more)
 }
 
-/// What the conversation does not say on the screen: that it waits, was cut off or has gone quiet. Its last row says what it does, and since when.
+/// What the conversation does not say on the screen: that it waits, was cut off, or what it does while its last row, which says that, is out of
+/// sight.
 fn App.news_of(a: App, x: vitals.core.Agent) -> str {
     let (word, detail) = sentence(x, a.helpers_of(x.id), a.known_at())
-    if x.cut_off { word } else if x.state == "working" && a.reader.at_end() { "" } else if word == "Waiting" { "$word $detail" } else { silence(x, a.known_at()) }
+    if x.cut_off { word } else if x.state == "working" { if a.reader.at_end() { "" } else { row_words(x, a.helpers_of(x.id), a.known_at()) } } else if word == "Waiting" { "$word $detail" } else { "" }
 }
 
 /// `Lead   Name   more                 1 asks you`

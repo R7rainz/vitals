@@ -99,9 +99,6 @@ fn App.team_beats(a: App, lead: str) -> (str, u64) {
 /// Steps of each helper in the line of its lead.
 const TEAM_STEPS: u64 = 6
 
-/// The same in the few cells of a list. Where the beat is changes with every step, so it is seen to move.
-fn App.small_heart(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> { if x.state == "working" && a.lost_at == 0 { heart(x.beats, wide, SMALL, x.beat_from % (SMALL - 1), since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", wide) }] } }
-
 priv fn add_bar(mut row: Vec<Piece>, bar: str, ink: Ink) {
     let last = row.len()
     if last > 0 && row[last - 1].ink == ink { row[last - 1].text.push(bar) } else { row.push(Piece { text: bar.clone(), ink }) }
@@ -180,10 +177,11 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     let (now, k) = (a.known_at(), agent ?? 0)
     if !live { out.push(pulse_row(item, false, "", now, width)) } else {
         let x = a.agents[k]
-        let (doing, more) = words_now(x, item.text, now)
+        // Without Vitals nobody here knows what goes on.
+        let (doing, more) = if a.lost_at > 0 { ("Not known while Vitals is away", " ${span(since(a.lost_at, a.now))}") } else { words_now(x, item.text, now) }
         // Who waits for nothing may want to end it.
-        if width >= HAS_WAY_OUT && (x.phase == "retries" || x.phase == "asks" && !more.is_empty()) { more.push(". Ctrl+C stops it") }
-        out.push(pulse_row(item, true, doing, now, width, more, a.moving_sign(x)))
+        if width >= HAS_WAY_OUT && a.lost_at == 0 && phase_shown(x, now) is "retries" | "silent" { more.push(". Ctrl+C stops it") }
+        out.push(pulse_row(item, true, doing, now, width, more, if a.lost_at > 0 { [] } else { a.moving_sign(x) }))
     }
     out
 }
