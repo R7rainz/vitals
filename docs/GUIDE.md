@@ -398,6 +398,8 @@ It counts from your next message. `/agent` sets both for all new chats. `/model`
 
 ### Name a file of the project
 
+![Somebody types: Explain @inv. A list shows the files that fit, Enter puts invoice.py into the message, and a second Enter sends it. The agent says what the file does.](media/guide/file.gif)
+
 Type `@` and some letters of its name. Enter puts the name into your message.
 
 <details><summary>More about naming files</summary>
@@ -411,6 +413,8 @@ Type `@` and some letters of its name. Enter puts the name into your message.
 </details>
 
 ### Run a command yourself
+
+![Somebody types !git status and presses Enter. The command runs at once, and what it prints stands in the chat: invoice.py is changed.](media/guide/command.gif)
 
 `!git status` runs at once in the folder of the chat, without a question. The agent gets it with your next message, and what it printed too.
 
@@ -1150,7 +1154,7 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 
 ### Colours
 
-![Somebody types /theme and goes through all fourteen looks with the arrow key, from mint to solarized. The whole app takes the colours of each, and Enter keeps the last one.](media/guide/themes.gif)
+![Somebody types /theme and goes with the arrow key from mint to blue and orange. The whole app takes the colours of each, and Enter keeps orange.](media/guide/themes.gif)
 
 `/theme` has fourteen ready looks. The arrows show each one on the whole app. Enter keeps it, Esc leaves all as it was.
 
