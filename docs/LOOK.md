@@ -20,11 +20,11 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
    | Colour | On the screen | In code and output |
    |---|---|---|
-   | `cool` | headings, links, what an agent read | names of functions |
+   | `cool` | headings, titles of menus, links, what an agent read | names of functions |
    | `warm` | what it ran, commands in a text | numbers |
    | `green` | what it changed, what went well, new lines | texts |
    | `aqua` | what it searched, files and folders, smaller headings | paths |
-   | `yellow` | a warning that needs nobody, titles of menus, the branch | kinds of things |
+   | `yellow` | a warning that needs nobody, the branch | kinds of things |
    | `purple` | other agents, models | words of the language |
 4. **One heartbeat, one wave.** The line under the text field moves when a step comes. The wave beside the words of a turn rolls while it goes on.
 5. **What the agent says is the brightest text.** What it did is one sentence, closed, each part in the colour of its kind. Nobody has to read a command to follow a chat.
@@ -227,7 +227,7 @@ The same thing has the same colour on every screen, and its sign or word stands 
 | Model, folder, branch | purple, aqua, yellow |
 | What an agent does now | its first word has the colour of that kind of step while the step runs (`now_pieces`) |
 | Keys, commands behind `/` | accent, blue. What they do is soft |
-| Titles, groups in a list | yellow, aqua |
+| Titles, groups in a list | blue, aqua |
 | Times, tokens, sizes | soft |
 
 ## Your agents
@@ -249,7 +249,7 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
 - A theme names a few base colours, and `Look` makes every other one from them: `mint` (the usual one), `blue`, `orange`, `rose`, `light`.
 - Well-known ones stand beside ours, because people have them in their editor already: they keep their makers' colours and their own ground.
 - A colour the person set wins over the theme. While they go through the themes in `/theme` or `/settings`, the whole app wears the one that is lit.
-- No yellow and no violet in ours. Not more than this: no editor, no downloads, no theme for each agent.
+- Not more than this: no editor, no downloads, no theme for each agent.
 - `theme.panel`, `you`, `line`, `ran` and `hit` are of the look before this one. They are still read, so nobody's file breaks, and do nothing.
 
 ## Answers

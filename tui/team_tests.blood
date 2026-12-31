@@ -150,6 +150,15 @@ test "a click lights a helper, the next one opens it, and one on the chat goes b
     assert app.cursor == "h1" && !app.has_team() && app.columns.is_empty() && app.reader.story.id == "h1"
 }
 
+test "a helper that was stopped is not called done" {
+    let app = leading([helper("h1", "stopped", 2000), helper("h2", "idle", 3000), helper("h3", "working", 4000)], 142, 43)
+    let rows = picture_of(mut app, 142, 43).lines()
+    for (name, says) in [("Agent h1", "stopped"), ("Agent h2", "done")] {
+        let row = rows.find({ l => l.contains(name) }) ?? ""
+        assert row.trim_end().ends_with(says)
+    }
+}
+
 test "it closes by itself once all are done, and one row keeps what each came to" {
     let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
     turn(mut app, "h1", "idle", 20)
