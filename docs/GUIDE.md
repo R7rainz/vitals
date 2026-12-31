@@ -274,7 +274,8 @@ want to work an hour like that. For everything else take `plan`, where you say y
 Under a plan the agent asks whether to carry it out. Type `yes`, or press Esc and then `y`: the chat goes back to `auto` and works with that
 plan. Whatever else you write is what you want changed in it.
 
-- **It counts from your next message.** A turn that runs now ends as it began, and the app says so.
+- **It counts from your next message.** A turn that runs now ends as it began, and the app says so. An agent that has answered and only waits for a
+  command goes on after that in the new mode, when the new one allows less.
 - **A message never gets more freedom than the mode you saw when you sent it.** That holds also when it waits for a running turn, for an account or
   for the connection, and when you pick another mode meanwhile. After a stop or a crash you start the work again yourself, with a message or with
   `o`. Then the mode of that moment counts, also for what the agent had not read yet.

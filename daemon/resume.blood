@@ -25,9 +25,16 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             if now != before { publish_own_change(a, before, now, last_start(home, a.id), CUT_OFF) }
             note_turn(home, a, "")
         }
+        let rests = !a.is_busy() && a.state != "needs_you"
         // Nothing it could have been cut off from.
-        if !a.is_busy() && a.state != "needs_you" { continue }
+        if rests && a.unread == 0 { continue }
         let events = mail_events(home, a.id, 200)
+        if rests {
+            // Its turn was over, and Vitals ended before the next one began with what waited for that.
+            let next = sort_mail(events).waiting
+            if !next.is_empty() { cut_off(a.id, "Vitals stopped before it read ${if next.any({ w => w.1 == "you" }) { "your last message" } else { "what other agents sent" }}. It can go on from here.") }
+            continue
+        }
         let waiting = unread(events)
         if a.is_busy() && (a.doing == UNDOING || a.doing == vitals.engines.SHORTENING) {
             let how = if a.doing != UNDOING { not_shortened("Vitals stopped", a).text } else if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
@@ -305,7 +312,12 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // Nor its request, when the person did not end it for good. An engine that had begun may have read that: said twice is better
                 // than lost.
                 let told = std.mem.take(mut m.told)
-                let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF) && !told.is_empty()
+                // After a failure the person sends that one again, but not what was told with it: they do not see that this failed too.
+                if e.kind == "error" && m.asked.len() > 0 {
+                    let own = m.asked[m.asked.len() - 1].clone()
+                    told = told.filter { w => w != own }
+                }
+                let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF || e.kind == "error") && !told.is_empty()
                 if unheard { m.given = move told }
                 if !ends_short(e) { room = e.why == vitals.core.NEXT || unheard }
                 m.given.append_cloned(m.left)

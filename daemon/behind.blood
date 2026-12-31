@@ -137,6 +137,32 @@ fn tell_behind_ended(id: str, why: str) needs { vitals.core.Hub, Notices, http.S
     publish(vitals.core.Event { kind: "behind", agent: id.clone(), call: "0" })
 }
 
+/// Whether a process that was started as `was` may do more than one that starts as `now`, see `runs_as`. Another model or effort is neither.
+fn may_more(was: str, now: str) -> bool {
+    let mode = was.split(" ")[0].clone()
+    vitals.core.stricter(mode, now.split(" ")[0]) != mode || (was.ends_with(" true") && now.ends_with(" false"))
+}
+
+priv fn may_more_than(id: str, r: Runner) -> bool needs { vitals.core.Hub, std.sys.Fs } { vitals.core.Hub.find(id) is .Some(a) && may_more(r.setup, runs_as(a)) }
+
+/// The person has set since that this chat may do less, and its process is about to go on by itself because of `ended`. So it is ended, and a
+/// new one goes on with that, which may do no more than the chat shows, nor than the old one could. Commands that still run in the background
+/// end with the old one.
+priv fn go_on_anew(id: str, move r: Runner, ended: str) -> Job
+    needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+{
+    // Its turn may have been asked for in a stricter mode than that of the chat, by another agent.
+    let mode = r.setup.split(" ")[0].clone()
+    let stuck = end_runner(move r, mut [])
+    tell_behind_ended(id, "What you set for this chat")
+    if !stuck.is_empty() { tell(id, "note", stuck) }
+    if vitals.core.Hub.find(id) is .Some(a) { mode = vitals.core.stricter(a.mode, mode) }
+    publish(vitals.core.Event { kind: "woke", agent: id.clone(), text: ended.clone(), mode: mode.clone() })
+    Job { agent: id.clone(), prompt: "[Vitals: this is not from the person. $ended. $LESS_NOW]", from: ITSELF, mode }
+}
+
+const LESS_NOW: str = "You had started that in the background. What it printed is in the file that you were told of then, unless you have it already. Since then the person has set that you may do less here than before, and that holds from now on. Go on with what you wanted it for, as far as that allows."
+
 /// The next job of an agent that has answered while a command still runs: a message, which does not wait for that command, or the agent's own
 /// going on once it has ended. The runner stays in `held` for it. In every other case it is over, and this is `next_job`.
 fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
@@ -183,7 +209,9 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
         while !over && r.lines.get_cloned(0) is .Some(line) {
             let e = vitals.core.Event.from_line(line) ?? vitals.core.Event.of("", "")
             if e.kind is "session" | "say" | "think" | "tool" | "delta" {
-                publish(vitals.core.Event { kind: "woke", agent: id.clone(), text: if e.text.is_empty() || e.kind != "session" { "Goes on after its command in the background" } else { e.text.clone() } })
+                let text = if e.text.is_empty() || e.kind != "session" { "Goes on after its command in the background" } else { e.text.clone() }
+                if may_more_than(id, r) { return .Some(go_on_anew(id, move r, text)) }
+                publish(vitals.core.Event { kind: "woke", agent: id.clone(), text })
                 held.push_linear(move r)
                 return .Some(Job { agent: id.clone(), prompt: "", from: ITSELF })
             }
@@ -192,7 +220,12 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
             if e.kind is "done" | "error" | "paused" {
                 over = true
                 said = if e.kind == "done" { "The command in the background ended" } else { "${if e.text.is_empty() { "Claude Code ended unexpectedly" } else { e.text.clone() }}. With it ended the command in the background" }
-            } else if !e.kind.is_empty() { take_in(id, move e, r.began) }
+            } else if !e.kind.is_empty() {
+                let ended = if e.kind == "behind" { e.why.clone() } else { "" }
+                take_in(id, move e, r.began)
+                // Before it has asked its model with that.
+                if !ended.is_empty() && may_more_than(id, r) { return .Some(go_on_anew(id, move r, ended)) }
+            }
         }
         Monitor.turn_runs(vitals.core.now_ms())
         r.look_if_due()

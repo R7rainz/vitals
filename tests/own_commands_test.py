@@ -91,6 +91,22 @@ if prompt == "deaf": sys.stdout.flush(), until("go")
             told = [(run["prompt"].count("$ echo one\none"), run["prompt"].count("$ echo two\ntwo")) for run in runs()[-3:]]
             self.assertEqual(told, [(1, 0), (0, 1), (0, 0)], runs()[-3:])
 
+    def test_a_message_right_after_the_end_of_one_says_once_that_it_was_stopped(self):
+        runs = self.claude_that(self.HEARS)
+        id = self.new(prompt="go")
+        for i, end in enumerate((lambda: self.call("DELETE", f"/api/agents/{id}/run"), lambda: self.call("POST", f"/api/agents/{id}/stop", {}))):
+            self.wait(id, "idle")
+            self.run_own(id, "echo ready; sleep 60")
+            self.assertTrue(self.until(lambda: subprocess.run(["pgrep", "-f", "^sleep 60"], capture_output=True).stdout))
+            time.sleep(0.1)
+            for text in ("Now", "Bye"):
+                if text == "Now": end()
+                self.call("POST", f"/api/agents/{id}/prompt", {"text": text})
+                self.assertTrue(self.until(lambda: len(runs()) == 2 + 2 * i + (text == "Bye")))
+                self.wait(id, "idle")
+            now, bye = [run["prompt"] for run in runs()[-2:]]
+            self.assertTrue(now.endswith("$ echo ready; sleep 60\nready\n(stopped)") and bye == "Bye", (now, bye))
+
     def test_it_ends_with_ctrl_c_a_stop_and_vitals(self):
         id = self.new(prompt="slow " * 100)
         self.wait(id, "working")
