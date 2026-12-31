@@ -56,7 +56,7 @@ fn App.tend_panes(mut a: App) {
         return
     }
     let lead = a.chat_id()
-    if a.settings.panes == "off" || lead.is_empty() || since(a.beside.tried, a.now) < PLACE_MS { return }
+    if a.settings.panes == "off" || lead.is_empty() || !vitals.core.has_passed(a.beside.tried, a.now, PLACE_MS) { return }
     for x in a.agents {
         if x.parent != lead || !(x.state is "working" | "needs_you") || a.beside.had.get_cloned(x.id) == .Some(x.turns) { continue }
         let (id, turn) = (x.id.clone(), x.turns)
@@ -84,7 +84,7 @@ priv fn App.is_done_here(a: App) -> bool {
     let x = a.agents[i]
     let (busy, _) = a.helpers_of(x.id)
     // One that failed, was cut off or asks something waits for the person.
-    x.state is "idle" | "stopped" && !x.cut_off && x.wakes == 0 && busy == 0 && since(x.updated, a.now) >= STAY_MS
+    x.state is "idle" | "stopped" && !x.cut_off && x.wakes == 0 && busy == 0 && vitals.core.has_passed(x.updated, a.now, STAY_MS)
 }
 
 /// What came of `OpenPane`.

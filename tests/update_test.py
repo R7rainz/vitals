@@ -243,7 +243,7 @@ class Install(unittest.TestCase):
         self.assertNotEqual(self.daemon(), before)
         self.assertEqual(self.call("GET", "/api/updates")["now"], NEW.decode())
         self.app.keys("/changelog", tui_test.ENTER)
-        self.see(self.app, "The first version")
+        self.see(self.app, changelog.sections(changelog.read(f"{ROOT}/CHANGELOG.md"))[0][1].splitlines()[0])
         self.app.keys(tui_test.ESC, "/quit", tui_test.ENTER)
         self.assertEqual(self.app.end(), 0)
 

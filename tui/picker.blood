@@ -4,6 +4,7 @@ namespace vitals.tui
 
 @derive(Copy, std.Eq, std.Show)
 pub enum Seek {
+    /// Every chat, those of other programs too, see chats.blood.
     Agents
     /// Folders for the form that is open below.
     Folders
@@ -29,6 +30,8 @@ pub struct Choice {
     pub quiet: u64 = 0
     /// The event a hit in a history is about.
     pub seq: u64 = 0
+    /// Only shown to somebody who searches for it.
+    pub hidden: bool = false
 }
 
 pub struct Picker {
@@ -39,6 +42,9 @@ pub struct Picker {
     /// Places in `all` that fit what was typed, best first.
     pub shown: Vec<u64> = []
     pub at: u64 = 0
+    /// The first choice on the screen, and whether the person moved since they typed.
+    pub top: u64 = 0
+    pub moved: bool = false
 }
 
 pub fn Picker.open(seek: Seek, title: str, move all: Vec<Choice>) -> Picker {
@@ -51,7 +57,7 @@ pub fn Picker.open(seek: Seek, title: str, move all: Vec<Choice>) -> Picker {
 pub fn Picker.filter(mut p: Picker) {
     let query = p.input.text()
     if query.trim().is_empty() || p.seek is .Histories {
-        p.shown = [i for i in 0..p.all.len()]
+        p.shown = [i for i in 0..p.all.len() if !p.all[i].hidden]
     } else {
         let lines = [c.text.clone() for c in p.all]
         let m = fuzzy.Matcher.new(.Smart)
@@ -78,6 +84,20 @@ pub fn Picker.renew(mut p: Picker, fresh: Vec<Choice>) {
     }
 }
 
+/// Takes new contents in their own order, for more that comes a moment after the list opened. The highlighted choice stays highlighted, and
+/// once the person has moved it stays in its row too.
+pub fn Picker.merge(mut p: Picker, fresh: Vec<Choice>) {
+    let (held, was) = (p.held(), p.at)
+    p.all = [c.clone() for c in fresh]
+    p.filter()
+    let h = held ?? return
+    for i in 0..p.shown.len() { if p.all[p.shown[i]].key == h.key { p.at = i } }
+    if p.moved { p.top = std.u64.saturating_sub(p.top + p.at, was) }
+}
+
+/// The first choice to show in `rows` rows, so that the highlighted one is among them.
+pub fn Picker.first(p: Picker, rows: u64) -> u64 { std.num.clamp<u64>(p.top, std.u64.saturating_sub(p.at + 1, rows), p.at) }
+
 /// The highlighted choice.
 pub fn Picker.held(p: Picker) -> Option<Choice> {
     if p.at < p.shown.len() { .Some(p.all[p.shown[p.at]].clone()) } else { .None }
@@ -99,6 +119,7 @@ pub fn Picker.on_key(mut p: Picker, code: u32, mods: u8, page: u64) -> PickAct {
         else { .None }
     if to is .Some(at) {
         p.at = std.num.min<u64>(at, last)
+        p.moved = true
         return .Stay
     }
     if !(p.input.handle_key(tui.KeyEvent { code, mods }) is .Changed) { return .Stay }
@@ -109,6 +130,8 @@ pub fn Picker.on_key(mut p: Picker, code: u32, mods: u8, page: u64) -> PickAct {
 /// After the typed words changed the best hit is highlighted.
 pub fn Picker.typed(mut p: Picker) {
     p.at = 0
+    p.top = 0
+    p.moved = false
     p.filter()
 }
 

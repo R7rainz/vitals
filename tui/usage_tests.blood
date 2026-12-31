@@ -15,10 +15,31 @@ test "usage shows each limit as a bar, and says when money is only what it would
     let text = std.text.join(plain_lines(usage_lines(numbers(), 0, 90)), "\n")
     assert text.contains("main                    5 hours       ▄▄▄▄▄▄▄▄▄▄▖▁▁▁▁▁▁▁▁▁▁   50%  starts over in 2h")
     assert text.contains("${std.text.repeat("▄", 21)}  120%") && text.contains("needs a login: /login work")
-    assert text.contains("38.6k  ~$$4.20") && text.contains("Nobody charges you") && text.contains("THIS COMPUTER\n  memory ")
+    assert text.contains("38.6k  ~$$4.20") && text.contains("Nobody charges you") && text.contains("This computer\n  memory ")
     // Half of the week is half of the bar, and only a page that is wide enough has it.
     assert text.contains("main                    ▄▄▄▄▄▄▄▄          ") && !std.text.join(plain_lines(usage_lines(numbers(), 0, 83)), "\n").contains("main                    ▄▄▄▄▄▄▄▄          ")
     assert sum_text(vitals.insight.Sum { tokens_in: 10, paid: .Some(995_000) }) == "10  $$1.00" && sum_text(vitals.insight.Sum {}) == "-"
+}
+
+test "usage says whose login has which limit, above its bars" {
+    let page = numbers()
+    page.limits[0].who = "one@example.com"
+    for width in [40u64, 83, 90] {
+        let lines = plain_lines(usage_lines(page, 0, width))
+        let at = lines.find_index({ l => l == "  main                    one@example.com" || l == "  main                    one@example.c…" }) ?? 0
+        assert at == 1 && lines[2].contains("5 hours") && !lines[2].contains("main")
+    }
+}
+
+test "the accounts to choose from are asked for once, each time they appear" {
+    let app = App { here: "/p", skills_of: "/p", link: .Online, writing: true, pane: .Story, fresh: true }
+    let asked: Vec<u64> = []
+    for line in ["/account", "/account ", "/account wo", "", "/account "] {
+        app.put_in_box(line)
+        for at in [10_000u64, 10_100] { app.fit(100, 30, at) }
+        asked.push(app.calls.filter({ c => c == Call.Accounts }).len())
+    }
+    assert asked == [0, 1, 1, 1, 2]
 }
 
 test "the usage page asks for its numbers while it is open, and Esc goes back to the chat" {
@@ -52,16 +73,16 @@ test "sums of numbers that were saved without a cap do not overflow" {
     let page = numbers()
     page.spend.week = full.clone()
     for i in 0..page.spend.days.len() { page.spend.days[i].sum = full.clone() }
-    for width in [40u64, 90, 200] { assert plain_lines(usage_lines(page, 0, width)).any({ l => l.contains("PER DAY") }) }
+    for width in [40u64, 90, 200] { assert plain_lines(usage_lines(page, 0, width)).any({ l => l.contains("per day") }) }
 }
 
 test "each day has a column of tokens and one of money, side by side where there is room" {
     let wide = plain_lines(usage_lines(numbers(), 0, 90))
-    let at = wide.find_index({ l => l.starts_with("TOKENS PER DAY") }) ?? 99
-    assert wide[at].contains("WORTH PER DAY") && wide[at + 1].contains("38.6k") && wide[at + 1].contains("~$$420")
+    let at = wide.find_index({ l => l.starts_with("Tokens per day") }) ?? 99
+    assert wide[at].contains("Worth per day") && wide[at + 1].contains("38.6k") && wide[at + 1].contains("~$$420")
     assert wide[at + 6].starts_with("  ███████  ███████") && wide[at + 7].trim_start().starts_with("Tue") && wide[at + 7].ends_with("today")
     let slim = plain_lines(usage_lines(numbers(), 0, 40))
-    assert slim.contains("TOKENS PER DAY") && slim.contains("WORTH PER DAY")
+    assert slim.contains("Tokens per day") && slim.contains("Worth per day")
     // A Vitals that does not tell the days yet.
     let old = numbers()
     old.spend.days.clear()

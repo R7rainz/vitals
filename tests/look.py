@@ -137,7 +137,7 @@ def show(title):
     print(f"\n----- {title}\n" + tmux("capture-pane", "-p", *(["-e", "-N"] if want.colour else []), "-t", "v"), flush=True)
 
 
-tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], "-c", repo, f"PATH={shlex.quote(computer.pretend(home, computer.BUSY if want.busy else computer.CALM))} VITALS_HOME={home} {ROOT}/vitals --port {PORT}")
+tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], "-c", repo, f"PATH={shlex.quote(computer.pretend(home, computer.BUSY if want.busy else computer.CALM))} VITALS_HOME={home} JCODE_HOME={home}/none CLAUDE_CONFIG_DIR={home}/none {ROOT}/vitals --port {PORT}")
 try:
     time.sleep(2.5)
     if want.helpers:

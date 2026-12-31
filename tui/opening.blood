@@ -36,39 +36,49 @@ fn App.open_first(mut a: App) {
             if a.agents[i].cut_off { a.calls.push(.GoOn { id: a.agents[i].id.clone() }) }
         } else {
             a.new_chat()
-            a.say("There is no chat in this folder yet. This is a new one", false)
+            a.abroad.hunt = .Newest
+            a.look_abroad()
         }
         .Choose => {
             a.new_chat()
-            if a.agents.is_empty() && a.closed.is_empty() { a.say("There are no chats yet. This is a new one", false) } else { a.open_picker(.Agents) }
-        }
-        .Named { word } => {
-            let found = vitals.core.called(a.agents, word)
-            // A pane that opened by itself goes with its helper instead.
-            if found.is_empty() && !a.beside.mark.starts_with("auto") {
-                found = vitals.core.called(a.closed, word)
-                if found.len() == 1 {
-                    let id = a.closed[found[0]].id.clone()
-                    a.open_again(id)
-                    return a.enter(a.find(id) ?? return)
-                }
-            }
-            if found.len() == 1 { return a.enter(found[0]) }
-            a.new_chat()
-            if found.is_empty() { return a.say("There is no chat called \"${clean(word, false)}\". This is a new one", true) }
             a.open_picker(.Agents)
-            if a.picker is .Some(p) {
-                let next = p.clone()
-                next.input.set_text(word.clone())
-                next.typed()
-                next.filter()
-                a.picker = .Some(next)
-            }
+        }
+        .Named { word } => if !a.enter_called(word) {
+            a.new_chat()
+            a.look_for(word)
         }
     }
 }
 
-priv fn App.enter(mut a: App, i: u64) {
+/// Opens the one chat of ours that `word` names. `false` when there is none, or more than one.
+fn App.enter_called(mut a: App, word: str) -> bool {
+    let found = vitals.core.called(a.agents, word)
+    // A pane that opened by itself goes with its helper instead.
+    if found.is_empty() && !a.beside.mark.starts_with("auto") {
+        found = vitals.core.called(a.closed, word)
+        if found.len() == 1 {
+            let id = a.closed[found[0]].id.clone()
+            a.open_again(id)
+            found = [a.find(id) ?? return false]
+        }
+    }
+    if found.len() != 1 { return false }
+    a.enter(found[0])
+    true
+}
+
+/// The list with `word` typed in. When none of ours is called so, the one of another program that is opens as soon as it is found.
+fn App.look_for(mut a: App, word: str) {
+    if vitals.core.called(a.agents, word).is_empty() && vitals.core.called(a.closed, word).is_empty() { a.abroad.hunt = .Named { word: word.clone() } }
+    a.open_picker(.Agents)
+    let next = (a.picker ?? return).clone()
+    next.input.set_text(word.clone())
+    next.typed()
+    a.picker = .Some(next)
+    a.want_facts()
+}
+
+fn App.enter(mut a: App, i: u64) {
     let typed = a.unsent("")
     a.go(a.agents[i].id.clone())
     a.write()

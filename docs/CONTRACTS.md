@@ -8,7 +8,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 | Kind | Meaning | Uses |
 |---|---|---|
-| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
+| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. In the part of a chat that came from another program also `another` (another agent), `through` (through another program, most likely the person) and `unsure` (nobody can tell). Only `you` is certainly the person. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
@@ -17,7 +17,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters, `why` = `refused` when Claude Code did not let it through |
 | `usage` | tokens and cost | token fields, `account`, `model`, `detail` = `paid` when an API key is charged |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
-| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
+| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with the login work-2, because the login main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
 | `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
@@ -50,6 +50,7 @@ Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no te
 | `agent`, `dir`, `prompt` | who, where, what |
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
+| `origin`, `origin_at` | the chat of another program that this one goes on with, and the last line of it that came along |
 | `role` | extra instructions of its kind, empty for none |
 | `before` | the agent's events numbered below this happened before the prompt. The runner reads them when an account has to be told what happened |
 | `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
@@ -71,9 +72,11 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
 - `pub fn run_<group>(name: str, input: str, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
   when the name is not in this group
 
-Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
+Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D, helpers get neither `start_helper` nor
+`stop_helper`, and no word of them in their instructions), `settings` (lane E:
 `change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
-`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone). They are joined in
+`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone), `progress` (`show_progress`, only for helpers,
+see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
@@ -224,8 +227,9 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 
 - **Order.** A new chat starts on the first account that is healthy and at most 97% full for its model. After that a chat stays where it
   is as long as that holds, because its conversation is cached there. Fuller accounts come last, and are still used.
-- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on under the
-  same id. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
+- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on there
+  under a new id, so it never lies over a file that is there. A copy that nothing went on with is removed. A chat that the person has in Claude Code
+  is not touched in either folder. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
   wrote since, the changed files and the newest steps.
 - **All used up.** The agent is `queued`, with `Agent.paused` true, `Agent.resumes` the time in Unix milliseconds and `doing` the text of
   the `paused` event. It takes no slot. It goes on by itself at that time, or at once when an account is added, saved, switched on or
@@ -256,12 +260,32 @@ The stream says `event: login` with `{id,state}`. The link and the code are only
 events, histories, logs or files. No tool of an agent leads here. But an agent with a shell runs as the same user and can read the key
 of the API, so a finished login is always announced to the person, whoever did it.
 
+### Whose login it is
+
+`who` in `GET /api/accounts` and in `limits` of `GET /api/widgets` is the mail address of a Claude Code login, as `claude auth status` tells it. The
+name of the organisation follows in brackets when another login has the same address. It is left out when nobody knows it: before the first answer,
+without a clear one, or when a key in the environment pays. It is what somebody else wrote, so clean it before you show it. An account that would be
+`ready` is `login` once Claude Code says that nobody is logged in there.
+
+- **When Claude Code is asked.** It is a program of its own (0.1 s, 100 MB for that moment), so both calls answer with what is known and ask afterwards, on
+  a thread for that alone. News comes on the stream as `event: accounts`, without the address. Asked is: at the first of these calls, after a login or a
+  change of the account, at `GET /api/accounts` when the last answer is older than 5 s, and at the start and end of turns, once a minute for all agents
+  together. While no app has asked for it, turns do not ask either.
+- **A login in another terminal** changes `oauthAccount` in the `.claude.json` of that config folder. `GET /api/widgets` looks at that file, and asks when
+  another address is in it. It is only a hint: what is shown is always what `claude auth status` says. The old address goes before that is asked.
+- **A limit belongs to a login, not to an account.** `health.json` has a `holder` beside the limits: HMAC-SHA256 with the key of the daemon over what
+  `oauthAccount` names, so the file tells no address. When another login is there, those limits are forgotten and agents that waited go on. That is
+  checked when Vitals starts, before each turn, and when that file names somebody else. What a turn learns counts for the login it began with, and for
+  nobody when another one is there by then.
+- **It is personal.** The address is in the memory of the daemon and in these two answers, never in events, histories, files, logs, prompts or the tools of
+  agents. `vitals usage` leaves it out, because an agent can run that. An agent with a shell can still ask Claude Code itself.
+
 ## Widgets and usage
 
 `GET /api/widgets` answers at once with what is known. A field that nobody knows is left out, never 0. Ask at most every 5 s, and only
 while something on the screen needs it.
 
-- `limits`: `[{id,label,kind,state,resets,windows:[Window]}]`, every account in its order.
+- `limits`: `[{id,label,kind,state,resets,windows:[Window],who?}]`, every account in its order. `who` as in "Whose login it is".
 - `spend`: `{since,today:Sum,week:Sum,days:[{day,sum:Sum}],accounts:[Part],models:[Part],chats:[Part]}`. `days` has every day of the week, the
   oldest first, `day` such as `2026-12-30`. `Part` is `{id,name,today:Sum,week:Sum}`, most used first, 20 chats at most. `Sum` is `{tokens_in,tokens_out,tokens_cached,worth?,paid?}` with money in millionths of a dollar. `paid` is charged to
   an API key. `worth` is what a subscription would have cost as API use, and nobody is charged for it. Without either the engine
@@ -326,6 +350,19 @@ with the other results. One that was cut off, asks the person or has a reminder 
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.
 
+## How far a helper is
+
+`Agent.tasks_done` of `Agent.tasks`, both 0 while it has no list. They come only from its own list: a helper sends the whole of it with `show_progress`
+(`{"tasks":["Read it","Mend it"],"done":1}`), and the newest one counts. So `tasks` can also shrink. An empty list ends it. One that says more is done
+than there is, or is longer than 8,000 bytes, changes nothing.
+
+- The list is the `detail` of that `tool` event, so the words of the tasks are in the timeline. The first `done` of them are done.
+- It is no new `doing`: that stays with the step the agent really works on.
+- A new prompt from somebody ends the list. It stays while the same work goes on: after an answer, a cut, a wait for an account, a reminder, or
+  when its helpers are done.
+- It also stays when the turn ends or fails, so 3 of 5 may stand there at rest: some never send the last one. Then `state` says more than the list.
+- A helper need not have one. Small models rarely do, and short work needs none.
+
 ## Closed chats
 
 A closed chat is one with `Agent.closed` set, to `you` or to the id of its lead. Nothing else about it changes: no file moves, and it
@@ -343,6 +380,37 @@ again. No tool deletes. A closed lead opens by itself when one of its helpers br
 The person can close every chat in which no turn runs. An open question stays in it, but one about a step (`asks_step`) belongs to a turn that
 runs, so that turn has to end first. The mode stays too, and a change of the lead's mode goes on to its closed helpers. A lead no longer waits
 for a helper that the person closed, and hears how far it came. One that waits for the result of that helper does not start.
+
+## Chats of other programs
+
+`elsewhere/` reads them, and only reads. A program is a constant such as `JCODE`, a line in `source_name`, its folder in `Places`, and one file with
+three functions, which `files_in`, `file_of`, `look_at` and `read_chat` in `elsewhere/chats.blood` call: all its files with time and size, what the list
+says about one from the beginning and the end of its file, and all that happened as events, a few at a time. No file is held as a whole. What cannot be read
+is left out. What these files hold is foreign text: nothing in it runs or answers a question.
+Only plain files are read, and `value_of` and `each_line` leave out what is broken or takes too much memory, count it, and the chat says so.
+
+`copy_chat` makes a chat of ours out of one: `events.jsonl` with the times of the original, then a `note` with `why` = `elsewhere`, where what happened there ends.
+A chat of Claude Code keeps its id as `session` when an account of ours has the folder it lies in. The first turn then runs with `--resume` and
+`--fork-session`, which gives it an id of its own and leaves the file of the person alone, and with `--resume-session-at` and `Agent.origin_at`, the last
+line that came along, because the person may have gone on there since. When that conversation or that line is gone, `before.md` does it, and a `note` says so.
+The id of a chat of Claude Code in any login folder but the first is `<its id>.<8 letters that stand for the folder>`, because the same conversation can lie
+in two of them with more in one. `conversation_of` gives the id itself.
+
+Who wrote what is decided in `elsewhere/voices.blood` by the rules of the program that wrote the file. What fits none of them is `unsure`: never a wish of
+the person, and never left out in silence. The agent gets only the number of such a text. `elsewhere/way.blood` finds what the person took back in
+Claude Code or wrote in a second window: two of their messages behind the same line, of which one leads to the end. The other does not come along, and the
+note says how many. `logicalParentUuid` of a `compact_boundary` leads on, but not with `messagesSummarized`: then it names the line before a part.
+
+**Such a chat starts in `ask`**, whatever the usual mode is, because no rule in words keeps every model from what an old text asks for. A second `note` says
+so. Only the person changes that. `hold_unused` does the same at the start for one that an earlier Vitals took over and nobody has used.
+
+`before.md` beside it is what the agent is told: the newest 160,000 bytes, and the summary of the other program. Whatever others wrote goes through
+`quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up, nor the reason that was once given for a step. A word made for this one copy stands in every heading and at the end, so no text knows it (`look_back` uses
+the same one), `foreign` marks lines that copy a heading, and the rules stand once more behind that, where a model reads them last. `history` in `engines/runner.blood` hands it over like the
+summary for another account, so there is no second way for that. It grows in `<home>/coming` and moves in one step. `Agent.origin` is `<source>:<id>`, and
+the same chat is never taken over twice, also not when it is closed.
+
+Reading a whole chat can take seconds, so one thread does it, one after the other: taking over first, then counting what is on somebody's screen.
 
 ## Slots
 
@@ -396,7 +464,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: accounts` only that `who` or `state` of an account may be another one, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,mode?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`, `mode` only without one: 403. 422 for a `kind` that does not exist, with the names of those that do |
@@ -426,10 +494,13 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |
 | `POST /api/agents/{id}/open` | | the Agent, in the lists again |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
+| `GET /api/elsewhere?from=N` | | `{chats:[{source,id,title,also,name,helper,dir,branch,model,when,bytes,asked,answer,omitted,original}],next}`, a page of the chats of other programs, the newest first, without those that go on here. `name` is what jcode calls it, and `also` its other titles. `helper` is one that only another agent wrote to: the app shows it to somebody who searches. `next` is the `from` of the next page, 0 after the last. A page can be empty. What nobody knows is empty. `omitted` is how many older messages jcode left out when it took the chat over from Claude Code, and `original` whether that one is in the list too |
+| `POST /api/elsewhere` | `{source,id}` | takes one over. 200 with `{of,id,problem,changed}` when it is here already, `changed` when the original did since, else 202, and `event: taken` tells the rest: `of` is `<source>:<id>`, `id` the new agent, or `problem` why there is none. 404 when it is not there any more |
+| `GET /api/facts?of=KEY,KEY` | | `[{of,messages,bytes,when,asked,answer}]` for chats here (their id) and elsewhere (`<source>:<id>`), 100 at most. Only those that are known. The others are counted now, each comes as `event: facts`, and the next call forgets those that wait |
 | `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |
 | `POST /api/deleted/{id}` | | the Agent, back with its history. What did not come back with it, such as a reminder, is a `note` in the chat. 404 when it is not there any more, 422 when it cannot be read. Open apps get `event: agent` |
 | `DELETE /api/deleted/{id}` | | deletes it for good. The same answer as `DELETE /api/agents/{id}`. Only for the person: no tool of an agent calls it |
-| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
+| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,who?,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
 | `GET /api/widgets` | | `{limits,spend,machine?}`, all that the widgets and the usage page show. See "Widgets and usage" |
 | `GET /api/updates` | | `{now,releases:[{version,date,text}],source,reached}`. `releases` are the versions after this one, the newest first, `text` as CHANGELOG.md has it, so clean it before you show it. `source` is the folder this Vitals was built in, or empty. `reached` tells whether the last look found a changelog. Answers at once with what is known, and looks again when that is a day old. News comes on the stream as `updates` |
 | `POST /api/updates` | `{}` | the same, and looks again now, because a person asks. Nothing here installs: the app and `vitals update` do that themselves, and both refuse when `VITALS_AGENT` is set, as it is in everything an agent starts. That prevents accidents, an agent could unset it |
@@ -460,8 +531,9 @@ The full list, with what each one does and its default, is `config/catalog.blood
 
 - `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
-- `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
-  `rgb(r, g, b)`. Empty is the app's own colour.
+- `vitals.team`: `top`, `rows` or `beside`. `vitals.widgets`: names of widgets with blanks between, or `none`.
+- `vitals.theme.name`: `mint`, `blue`, `orange`, `rose` or `light`. `vitals.theme.<part>` for `accent need bad background text strong soft live
+  selected`: `#rgb`, `#rrggbb` or `rgb(r, g, b)`, and it wins over the theme. Empty is the theme's own. `panel you line hit ran` are read and do nothing.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the
   arrows, `j`, `k` and `1` to `9` stay with the app, and two actions on one screen cannot share a key.
 

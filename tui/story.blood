@@ -1,6 +1,6 @@
 /// One agent's conversation: turns its events into items in order, without losing or doubling any. Messages it has not read
-/// yet wait apart. Its open question is in question.blood, what a tool call shows in work.blood, what is folded away in
-/// fold.blood, how an item looks in lines.blood.
+/// yet wait apart. Its open question is in question.blood, the end of a turn in turn.blood, what a tool call shows in work.blood, what
+/// is folded away in fold.blood, how an item looks in lines.blood.
 namespace vitals.tui
 
 /// What the daemon puts before a message that its agent reads after the turn.
@@ -169,12 +169,14 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     if e.kind == "setup" { return s.add_setup(e) }
     if e.kind == "answer" {
         if s.question() is .Some(i) { s.items[i].why = if e.ok { "yes" } else { "no" } }
+        s.row_down()
         s.end_question()
         s.answer_step(e.ok)
         // A bare no says nothing that the question does not show now.
         if !e.ok && std.text.ascii_lower_str(e.text).trim() != "no" {
-            s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call: WITH_NO.clone(), text: "You said: ${clean(e.text, true)}" })
-            s.items[s.items.len() - 1].gap = false
+            let i = s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call: WITH_NO.clone(), text: "You said: ${clean(e.text, true)}" })
+            s.items[i].gap = false
+            s.row_down()
         }
         // The step runs now, and that can take long.
         if s.pulse is .Some(p) {
@@ -250,36 +252,9 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.dir = e.detail.clone()
     }
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
-    s.push(Item { pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts })
+    // How long a turn without any work took is only of use to who points at its time.
+    let _ = s.push(Item { hidden: kind is .Ended && text.is_empty(), pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts, count: if e.kind == "changed" { s.counts_of(output) } else { "" } })
     if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
-}
-
-/// What the turn took and used, as words. Steps that never got a result will not get one any more.
-priv fn Story.end_turn(mut s: Story, ts: u64) -> str {
-    for i in s.first_waiting()..s.items.len() {
-        if s.items[i].kind is .Step && s.items[i].state is .Running {
-            s.items[i].state = .Unknown
-            // It ran as long as nobody was asked about it.
-            if s.pulse is .Some(p) && !s.items[i].wants_yes && ink_of_tool(s.items[i].name) is .Run { s.items[p].tally.ran += 1 }
-            s.touch(i)
-        }
-    }
-    if s.pulse is .Some(p) { s.items[p].tally.asks = .None }
-    let facts: Vec<str> = []
-    // The pulse says how long it took, when there is one.
-    if !s.rest(ts) && s.asked > 0 { facts.push(span(since(s.asked, ts))) }
-    if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
-    s.asked = 0
-    std.text.join(facts, "   ")
-}
-
-/// Where the current turn starts.
-fn Story.first_waiting(s: Story) -> u64 {
-    loop (i: u64 = s.items.len()) {
-        if i == 0 { break 0 }
-        if s.items[i - 1].kind is .Asked { break i }
-        continue(i - 1)
-    }
 }
 
 /// What the chat runs on now. Only the newest such line stays, because the ones before it say nothing any more.
@@ -297,7 +272,7 @@ priv fn Story.add_setup(mut s: Story, e: vitals.core.Event) {
         continue(i - 1)
     }
     let (model, effort) = (if now.model.is_empty() { "default model" } else { now.model.clone() }, if now.effort.is_empty() { "default effort" } else { now.effort.clone() })
-    s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call, text: clean(if named { "Now called ${now.name}" } else { "Now: ${now.mode}, $model, $effort" }, false) })
+    let _ = s.push(Item { kind: .Note, seq: e.seq, ts: e.ts, call, text: clean(if named { "Now called ${now.name}" } else { "Now: ${now.mode}, $model, $effort" }, false) })
 }
 
 priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {
@@ -313,10 +288,9 @@ priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {
     }
     let quiet = step.quiet
     if !quiet { s.count(e, w.name, on) }
-    let run = if s.items.is_empty() { false } else { !s.items[s.items.len() - 1].file.is_empty() }
-    if reads && !on.is_empty() && !run { s.push(Item { kind: .Fold, seq: e.seq, ts: e.ts, name: w.name.clone() }) }
-    s.push(move step)
-    let at = s.items.len() - 1
+    let run = if s.tip() is .Some(i) { !s.items[i].file.is_empty() } else { false }
+    if reads && !on.is_empty() && !run { let _ = s.push(Item { kind: .Fold, seq: e.seq, ts: e.ts, name: w.name.clone() }) }
+    let at = s.push(move step)
     if quiet { s.items[at].hidden = true }
     s.fold_reads(at)
 }
@@ -341,14 +315,13 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
 
 /// Adds to the answer being written. The full answer replaces it.
 priv fn Story.add_piece(mut s: Story, e: vitals.core.Event) {
-    let at = s.items.len()
-    if at == 0 || !(s.items[at - 1].kind is .Live) {
+    let live: Option<u64> = if s.tip() is .Some(i) && s.items[i].kind is .Live { .Some(i) } else { .None }
+    let at = live ?? {
         s.fold_remark()
         s.now("Writing")
-        s.push(Item { kind: .Live, seq: e.seq, ts: e.ts, text: if s.cut { "… " } else { "" } })
+        let new = s.push(Item { kind: .Live, seq: e.seq, ts: e.ts, text: if s.cut { "… " } else { "" } })
         s.cut = false
-    } else {
-        at -= 1
+        new
     }
     s.items[at].text.push(clean(e.text, true))
     s.touch(at)
@@ -356,15 +329,44 @@ priv fn Story.add_piece(mut s: Story, e: vitals.core.Event) {
 }
 
 fn Story.end_live(mut s: Story) {
-    let n = s.items.len()
-    if n > 0 && s.items[n - 1].kind is .Live {
-        let live = s.items.pop() ?? return
-        if live.starts { s.spoke = false }
-        s.touch(n - 1)
-    }
+    let at = s.tip() ?? return
+    if !(s.items[at].kind is .Live) { return }
+    if s.items[at].starts { s.spoke = false }
+    let _ = try s.items.remove(at)
+    if s.pulse is .Some(p) && p > at { s.pulse = .Some(p - 1) }
+    s.touch(at)
 }
 
-fn Story.push(mut s: Story, move item: Item) {
+/// The newest item, but for the row of the turn that goes on, which stays below all it is about.
+fn Story.tip(s: Story) -> Option<u64> {
+    let n = s.items.len() - if s.pulse is .Some(p) && p + 1 == s.items.len() { 1 } else { 0 }
+    if n == 0 { .None } else { .Some(n - 1) }
+}
+
+/// Puts the row of the turn that goes on below everything again.
+priv fn Story.row_down(mut s: Story) {
+    let p = s.pulse ?? return
+    s.touch(p)
+    let row = s.items.remove(p) ?? return
+    s.items.push(move row)
+    s.pulse = .Some(s.items.len() - 1)
+}
+
+/// Adds an item and returns its place. Words and work go before the row of their turn. What a turn came to, and a question, go after it.
+fn Story.push(mut s: Story, move item: Item) -> u64 {
+    if item.kind is .Note | .Warning && s.question() is .Some(q) {
+        // An open question stays the last thing to read.
+        item.gap = q == 0 || !(s.items[q - 1].kind is .Note | .Warning | .Told)
+        s.touch(q)
+        if s.pulse is .Some(p) && p >= q { s.pulse = .Some(p + 1) }
+        let _ = try s.items.insert(q, move item)
+        return q
+    }
+    let row: Option<Item> = .None
+    if (item.kind is .Say | .Live | .Wrote || item.is_work()) && s.pulse is .Some(p) {
+        s.touch(p)
+        row = .Some(s.items.remove(p) ?? return 0)
+    }
     s.touch(s.items.len())
     // Calls stand together, and so does what a turn led to.
     let before: Kind = if s.items.is_empty() { .Asked } else { s.items[s.items.len() - 1].kind }
@@ -384,8 +386,14 @@ fn Story.push(mut s: Story, move item: Item) {
         }
         _ => {}
     }
-    if item.is_work() && s.pulse is .Some(p) { item.shut = !s.items[p].open }
+    if row is .Some(x) && item.is_work() { item.shut = !x.open }
     s.items.push(move item)
+    let at = s.items.len() - 1
+    if row is .Some(x) {
+        s.items.push(x.clone())
+        s.pulse = .Some(at + 1)
+    }
+    at
 }
 
 fn Story.touch(mut s: Story, at: u64) { s.changed = std.num.min<u64>(s.changed, at) }

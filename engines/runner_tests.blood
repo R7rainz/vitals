@@ -43,3 +43,27 @@ test "nothing changes when no work was done, and very long work is cut to the ne
         assert many.contains("number 399")
     }
 }
+
+test "an agent that takes a chat over from another program is told what was written down then, and what came after it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        std.sys.Fs.make_dir_all(vitals.core.agent_dir(home, "a1"))?
+        let lines = ""
+        for e in [
+            vitals.core.Event { seq: 1, agent: "a1", kind: "user", text: "Fix the till" }
+            vitals.core.Event { seq: 2, agent: "a1", kind: "note", why: vitals.core.ELSEWHERE, text: "This chat goes on here" }
+            vitals.core.Event { seq: 3, agent: "a1", kind: "user", text: "And the docs" }
+            vitals.core.Event { seq: 4, agent: "a1", kind: "say", text: "Both are done" }
+        ] { lines.push("${std.json.encode(e)}\n") }
+        std.sys.Fs.write("${vitals.core.agent_dir(home, "a1")}/events.jsonl", std.bytes.of_str(lines))?
+        let turn = Turn { home: home.clone(), handoff: "", before: 3, ..a_turn() }
+        // Without the file the events are all there is.
+        assert history(turn).contains("Fix the till")
+        std.sys.Fs.write(vitals.core.before_file(home, "a1"), std.bytes.of_str("It began in jcode"))?
+        assert history(turn) == "It began in jcode"
+        let later = history(Turn { before: 5, ..turn.clone() })
+        assert later.starts_with("It began in jcode") && later.contains("And the docs") && later.contains("Both are done") && !later.contains("Fix the till")
+    }
+}

@@ -12,23 +12,20 @@ pub struct Notify {
     pub helpers: bool = false
 }
 
-/// The colours of the terminal app, one for each meaning. An empty one keeps the app's own.
+/// The colours of the terminal app: a ready theme by its name, see themes.blood, and the person's own, which win over it. An empty
+/// one keeps the theme's.
 @derive(std.Json)
 pub struct Theme {
+    pub name: str = ""
     pub accent: str = ""
     pub background: str = ""
-    pub panel: str = ""
-    pub you: str = ""
     pub selected: str = ""
     pub text: str = ""
     pub strong: str = ""
     pub soft: str = ""
-    pub line: str = ""
     pub live: str = ""
     pub bad: str = ""
     pub need: str = ""
-    pub hit: str = ""
-    pub ran: str = ""
 }
 
 /// What `GET /api/config` answers. An empty `model` or `effort` means the account's default.
@@ -47,10 +44,10 @@ pub struct Settings {
     pub hints: bool = true
     /// Whether the app shows the steps of a turn `open` or `closed` behind its pulse.
     pub work: str = "closed"
-    /// Which numbers stand at the top of the app, as names with blanks between. Empty is the usual choice, `none` is none.
+    /// Which numbers stand under the list of agents, as names with blanks between. Empty is the usual choice, `none` is none.
     pub widgets: str = ""
-    /// Where the helpers of the open chat show: `beside` it, or as `rows` above the message line.
-    pub team: str = "beside"
+    /// Where the helpers of the open chat show: at the `top`, as `rows` above the message line, or `beside` it.
+    pub team: str = "top"
     /// Whether helpers get a pane of the terminal: `auto`, `ask` or `off`, and how many at once beside their lead.
     pub panes: str = "off"
     pub panes_most: u64 = 2
@@ -142,20 +139,18 @@ priv fn theme_of(value: lua.Value) -> Theme fails { Wrong } {
     for e in table_of(value, "vitals.theme must stay a table, such as vitals.theme.accent = \"#0a7\"")? {
         let name = key_of(e, "vitals.theme")?
         match name {
+            "name" => out.name = theme_name(e.value)?
             "accent" => out.accent = colour(e.value, "vitals.theme.accent")?
             "background" => out.background = colour(e.value, "vitals.theme.background")?
-            "panel" => out.panel = colour(e.value, "vitals.theme.panel")?
-            "you" => out.you = colour(e.value, "vitals.theme.you")?
             "selected" => out.selected = colour(e.value, "vitals.theme.selected")?
             "text" => out.text = colour(e.value, "vitals.theme.text")?
             "strong" => out.strong = colour(e.value, "vitals.theme.strong")?
             "soft" => out.soft = colour(e.value, "vitals.theme.soft")?
-            "line" => out.line = colour(e.value, "vitals.theme.line")?
             "live" => out.live = colour(e.value, "vitals.theme.live")?
             "bad" => out.bad = colour(e.value, "vitals.theme.bad")?
             "need" => out.need = colour(e.value, "vitals.theme.need")?
-            "hit" => out.hit = colour(e.value, "vitals.theme.hit")?
-            "ran" => out.ran = colour(e.value, "vitals.theme.ran")?
+            // Nothing has these colours any more. A file that still names them stays good.
+            "panel" | "you" | "line" | "hit" | "ran" => { let _ = colour(e.value, "vitals.theme.$name")? }
             _ => fail unknown("vitals.theme.$name")
         }
     }
@@ -237,11 +232,19 @@ priv fn widget_words(value: lua.Value) -> str fails { Wrong } {
     std.text.join(out, " ")
 }
 
+priv fn theme_name(value: lua.Value) -> str fails { Wrong } {
+    let word = std.text.ascii_lower_str(text_of(value) ?? "?")
+    let known = [t.name.clone() for t in themes()]
+    if !word.is_empty() && !known.contains(word) { fail Wrong { why: "vitals.theme.name must be one of ${std.text.join(known, ", ")}" } }
+    word
+}
+
 priv fn team_name(value: lua.Value) -> str fails { Wrong } {
     match text_of(value) ?? "?" {
-        "beside" | "" => "beside"
+        "top" | "" => "top"
+        "beside" => "beside"
         "rows" => "rows"
-        _ => fail Wrong { why: "vitals.team must be \"beside\" or \"rows\"" }
+        _ => fail Wrong { why: "vitals.team must be \"top\", \"rows\" or \"beside\"" }
     }
 }
 

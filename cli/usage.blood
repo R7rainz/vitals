@@ -8,6 +8,8 @@ priv fn usage(at: vitals.tools.Caller) -> u8 needs { http.Client, std.sys.Host, 
     try {
         reach(at)?
         let w = std.json.decode<vitals.daemon.Widgets>(vitals.tools.get(at, "/api/widgets")?) ?? return no("Vitals answered in an unknown form. Is it another version?")
+        // An agent can run this too, and what it prints is kept in its chat.
+        for i in 0..w.limits.len() { w.limits[i].who = "" }
         for l in vitals.tui.plain_lines(vitals.tui.usage_lines(w, vitals.core.now_ms(), PAGE)) { say(l) }
         0
     } catch { vitals.tools.DaemonError { message, .. } => no(message) }

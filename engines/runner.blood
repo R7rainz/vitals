@@ -62,19 +62,27 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
             kind: "status", text: "Starting with ${account.shown()}", account: account.id.clone(),
         })
         let before = std.sync.Shared.with_mutex(done, { d => d.clone() })
-        let moved = turn.session_account != account.id && take_over(turn, account, known)
+        let copy = if turn.session_account == account.id { "" } else { take_over(turn, account, known) }
         let attempt = turn.clone()
-        if moved { attempt.session_account = account.id.clone() }
+        if !copy.is_empty() {
+            attempt.session_account = account.id.clone()
+            attempt.theirs = turn.theirs && copy == turn.session
+            attempt.session = copy.clone()
+        }
         let ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account) }
         let after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         // The other account may not go on with it, or Claude Code has cleaned it away. Then a summary has to do.
-        if ending is .Failed(why) && after.steps.len() == before.steps.len() && (moved || why.contains(NO_CONVERSATION)) {
+        if ending is .Failed(why) && after.steps.len() == before.steps.len() && (!copy.is_empty() || is_gone(why)) {
             attempt.session = ""
+            emit(vitals.core.Event.of("note", "Claude Code cannot go on with this conversation, so the agent works from a record of it and can look up the rest"))
             ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account) }
             after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         }
+        if !copy.is_empty() && copy != turn.session && after.session != copy { drop_copy(login_folder(account), copy) }
         // One that began here and has done nothing yet holds less than the one before it.
-        if !after.session.is_empty() && (after.session == turn.session || after.steps.len() > before.steps.len()) {
+        if !after.session.is_empty() && (after.session == attempt.session || after.steps.len() > before.steps.len()) {
+            turn.theirs = false
+            turn.held_at = ""
             turn.session = after.session.clone()
             turn.session_account = account.id.clone()
             told = after.steps.len()
@@ -102,10 +110,10 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
     0
 }
 
-/// Whether the account can go on with the conversation of another one, which then is in its folder.
-priv fn take_over(turn: Turn, account: vitals.accounts.Account, known: Vec<vitals.accounts.Account>) -> bool needs { std.sys.Fs, std.sys.Env } {
-    let owner = known.find({ a => a.id == turn.session_account }) ?? return false
-    if turn.session.is_empty() || owner.kind != "claude" || account.kind != "claude" { return false }
+/// The id under which the account can go on with the conversation of another one. Empty when it cannot.
+priv fn take_over(turn: Turn, account: vitals.accounts.Account, known: Vec<vitals.accounts.Account>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Random } {
+    let owner = known.find({ a => a.id == turn.session_account }) ?? return ""
+    if turn.session.is_empty() || owner.kind != "claude" || account.kind != "claude" { return "" }
     copy_conversation(login_folder(owner), login_folder(account), turn.session)
 }
 
@@ -189,20 +197,32 @@ priv fn told_about(turn: Turn, account: str, steps: Vec<str>, told: u64) -> Turn
     next
 }
 
-/// Read only when an account needs it, because a long history takes a while.
+/// Read only when an account needs it, because a long history takes a while. What happened in another program before the chat came here was
+/// written down then.
 pub fn history(turn: Turn) -> str needs { std.sys.Fs } {
     if turn.before == 0 { return turn.handoff.clone() }
-    summary_of(vitals.core.kept_events(turn.home, turn.agent, std.u64.MAX, { e =>
-        if e.seq >= turn.before { return .None }
-        match e.kind {
-            "user" | "message" | "say" | "changed" => .Some(e.clone())
-            // Whoever carries it out has to know it.
-            "need" => if e.why == vitals.core.PLAN { .Some(e.clone()) } else { .None }
-            // Its input can be a whole file.
-            "tool" => .Some(vitals.core.Event { kind: "tool", text: e.text.clone(), why: e.why.clone() })
-            _ => .None
+    let newest: Vec<vitals.core.Event> = []
+    let elsewhere = ""
+    let _ = try vitals.core.walk_back(turn.home, turn.agent, { e =>
+        if e.seq >= turn.before { return true }
+        if e.kind == "note" && e.why == vitals.core.ELSEWHERE {
+            elsewhere = std.sys.Fs.read_text(vitals.core.before_file(turn.home, turn.agent)) ?? ""
+            // Without that file the events are all there is.
+            return elsewhere.is_empty()
         }
-    }) ?? [])
+        match e.kind {
+            "user" | "message" | "say" | "changed" => newest.push(e.clone())
+            // Whoever carries it out has to know it.
+            "need" => if e.why == vitals.core.PLAN { newest.push(e.clone()) }
+            // Its input can be a whole file.
+            "tool" => newest.push(vitals.core.Event { kind: "tool", text: e.text.clone(), why: e.why.clone() })
+            _ => {}
+        }
+        true
+    })
+    newest.reverse()
+    let since = summary_of(newest)
+    if elsewhere.is_empty() || since.is_empty() { "$elsewhere$since" } else { "$elsewhere\n\n# What happened since it came here\n\n$since" }
 }
 
 priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {

@@ -6,10 +6,15 @@ namespace vitals.engines
 /// Told to every agent. Kept short: it is sent with every request.
 const HOUSE_RULES: str = """
 You run inside Vitals, a terminal where the person talks to you directly and sees your real commands, diffs and output.
-So do not retell what a tool call already shows. Parts of the work that are truly independent can go to helpers with
-start_helper: say what each is for, then end your turn. You are woken with their results. If only the person can
+So do not retell what a tool call already shows. TEAM If only the person can
 decide something, use ask_person and end your turn.
 """
+
+/// What stands for `TEAM` in there. A helper cannot start any, and has no tool for it.
+const LEADS: str = "Parts of the work that are truly independent can go to helpers with\nstart_helper: say what each is for, then end your turn. You are woken with their results."
+const HELPS: str = "You are a helper: the agent that gave you this work gets your last message. If the work should be split, say so there."
+
+fn house_rules(helper: bool) -> str { HOUSE_RULES.trim().replace("TEAM", if helper { HELPS } else { LEADS }) }
 
 /// The only built-in tools an agent gets. The other 17 cost 14,500 tokens per request. Several could not even work here:
 /// a turn ends its process, so a wake-up or a schedule set inside it never comes. Helpers, web pages and skills are ours.
@@ -69,12 +74,15 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
     if !turn.session.is_empty() && turn.session_account == account {
         args.push("--resume")
         args.push(turn.session.clone())
+        if turn.theirs { args.push("--fork-session") }
+        // The person may have gone on with it there since, which the chat here does not show.
+        if !turn.held_at.is_empty() { args.push("--resume-session-at"); args.push(turn.held_at.clone()) }
     }
     args
 }
 
 /// What the agent is told besides the prompt. `notes` are those of the project, which come last.
-pub fn rules_text(turn: Turn, notes: str) -> str { std.text.join([s.trim() for s in [HOUSE_RULES.clone(), turn.role.clone(), notes.clone()] if !s.is_empty()], "\n\n") }
+pub fn rules_text(turn: Turn, notes: str, helper: bool = false) -> str { std.text.join([s.trim() for s in [house_rules(helper), turn.role.clone(), notes.clone()] if !s.is_empty()], "\n\n") }
 
 /// Turns one output line into events. Unknown lines give none: the format grows over time.
 pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
@@ -147,7 +155,7 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
 }
 
 /// A tool result is either plain text or a list of text blocks.
-priv fn result_text(block: std.json.Value) -> str {
+pub fn result_text(block: std.json.Value) -> str {
     let .Some(content) = block.get_view("content") else { return "" }
     if content.as_str() is .Some(s) { return s.clone() }
     let parts: Vec<str> = []
@@ -227,8 +235,10 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     read.ending = .Some(if bad { classify(read.fault, number_at(v, "api_error_status"), why) } else { Ending.Done })
 }
 
-/// How Claude Code says that the conversation is not in its folder.
-const NO_CONVERSATION: str = "No conversation found"
+/// How Claude Code says that the conversation is not in its folder, or not the message in it from where it goes on.
+const GONE: Vec<str> = ["No conversation found", "No message found with message.uuid"]
+
+fn is_gone(why: str) -> bool { GONE.any({ s => why.contains(s) }) }
 
 /// How its messages about the login and about limits begin, where it gives no code. From code.claude.com/docs/en/errors.
 /// Only the beginning counts: further on, a message can quote anything, such as the name of a file.

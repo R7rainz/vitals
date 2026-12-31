@@ -11,6 +11,13 @@ that lets an agent say yes in the person's name, or that runs a command nobody a
 **What is known and meant to be so:** an agent works with your rights in your folders. Vitals is not a sandbox. An agent with a shell can
 read the key in `~/.vitals` and then do what you can do. See [Safety](README.md#safety).
 
+## What was checked for 0.1.1
+
+Chats from jcode and Claude Code hold text that is not yours, such as a web page an agent once read. We attacked that part three times.
+Before the repairs, a real Haiku tried to delete a file because an old page said so. Now a record of an old chat marks which words are
+yours with a word that no page can know, and such a chat starts in `ask`, so it changes no file and runs no command without your yes. In
+the same conversation of Claude Code there are no such marks, and only `ask` protects you. Other models than Haiku were hardly tried.
+
 ## What was checked before 0.1.0
 
 We attacked Vitals ourselves in December 2026, on a Mac, with Claude Code 2.1.358. Nobody from outside has checked it yet. Every hole

@@ -48,9 +48,11 @@ priv fn scoped(status: str, kind: str, own: str) -> str {
 }
 
 test "a conversation that is gone is told apart from other failures" {
-    let read = ClaudeRead { account: "main" }
-    let _ = translate(mut read, r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 77"]}"#)
-    assert read.ending is .Some(.Failed(why)) && why.contains(NO_CONVERSATION)
+    for (said, gone) in [("No conversation found with session ID: 77", true), ("No message found with message.uuid of: 77", true), ("Something else", false)] {
+        let read = ClaudeRead { account: "main" }
+        let _ = translate(mut read, "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"errors\":[\"$said\"]}")
+        assert read.ending is .Some(.Failed(why)) && is_gone(why) == gone
+    }
 }
 
 test "a limit of one model stops only that model" {
@@ -128,8 +130,15 @@ test "only the account that owns a conversation resumes it" {
 
 test "the instructions of a kind come after the house rules" {
     let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", role: "Change nothing." }
-    assert rules_text(turn, "Notes") == "${HOUSE_RULES.trim()}\n\nChange nothing.\n\nNotes"
-    assert rules_text(Turn { role: "", ..turn.clone() }, "") == HOUSE_RULES.trim()
+    assert rules_text(turn, "Notes") == "${house_rules(false)}\n\nChange nothing.\n\nNotes"
+    assert rules_text(Turn { role: "", ..turn.clone() }, "") == house_rules(false)
+}
+
+test "only an agent that can start helpers is told to" {
+    let turn = Turn { agent: "a", dir: "/", prompt: "go", home: "/", role: "Change nothing." }
+    let (mine, its) = (rules_text(turn, ""), rules_text(turn, "", true))
+    assert mine.contains("start_helper") && !its.contains("start_helper") && its.contains("You are a helper") && its.ends_with("Change nothing.")
+    for text in [mine, its] { assert !text.contains("TEAM") && text.contains("ask_person") }
 }
 
 test "a chat that only plans gets no shell and no editor, and is told how to hand over its plan" {
@@ -140,7 +149,7 @@ test "a chat that only plans gets no shell and no editor, and is told how to han
     let auto = Turn { mode: "auto", ..turn.clone() }
     assert std.text.join(claude_args(auto, "one", "{}", true, "/r"), " ").contains("--tools Bash,Read,Edit,Write,WebSearch --permission-mode auto") && prompt_for(auto, "one") == "add a button"
     // The instructions stay the same, or the whole conversation would have to be paid for again.
-    assert rules_text(turn, "").contains(HOUSE_RULES)
+    assert rules_text(turn, "") == rules_text(auto, "")
 }
 
 /// The settings files that Claude Code gets in a turn with this mode.
@@ -232,4 +241,16 @@ test "the hook asks for room for its own agent, and does not get the key" {
     let _ = std.json.Value.parse(hook)?
     assert hook.contains("\"http://127.0.0.1:7717/room/a1/${vitals.core.room_pass("the-key", "a1")}\"")
     assert !hook.contains("the-key")
+}
+
+test "a conversation of the person goes on under an id of its own, and only that one" {
+    let turn = Turn { agent: "a", dir: "/", home: "/", prompt: "x", session: "s1", session_account: "one", theirs: true }
+    assert claude_args(turn, "one", "", false, "/r").contains("--fork-session") && !claude_args(turn, "one", "", false, "/r").contains("--resume-session-at")
+    let held = Turn { held_at: "m9", ..turn.clone() }
+    assert std.text.join(claude_args(held, "one", "", false, "/r"), " ").ends_with("--resume s1 --fork-session --resume-session-at m9")
+    // A copy of it in the folder of another login.
+    assert std.text.join(claude_args(Turn { theirs: false, ..held.clone() }, "one", "", false, "/r"), " ").ends_with("--resume s1 --resume-session-at m9")
+    // From then on it is ours. Without going on there is nothing to fork.
+    assert !claude_args(Turn { theirs: false, ..turn.clone() }, "one", "", false, "/r").contains("--fork-session")
+    assert !claude_args(turn, "two", "", false, "/r").contains("--fork-session")
 }

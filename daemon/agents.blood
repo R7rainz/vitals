@@ -82,7 +82,7 @@ fn follow_lead(a: vitals.core.Agent) needs { vitals.core.Hub, Queue, Notices, ht
     for h in below(a.id) { change_mode(h, vitals.core.stricter(h.mode, most))? }
 }
 
-priv fn change_mode(a: vitals.core.Agent, mode: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+fn change_mode(a: vitals.core.Agent, mode: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     if a.mode == mode { return }
     let now = vitals.core.Setup { name: a.name.clone(), model: a.model.clone(), effort: a.effort.clone(), mode: mode.clone() }
     must_save(vitals.core.Event { kind: "setup", agent: a.id.clone(), text: "From its next turn on it ${vitals.core.mode_about(mode)}", detail: std.json.encode(now) })?
@@ -247,10 +247,11 @@ pub fn stop_agent(agent: vitals.core.Agent, by: str) needs { Schedule, vitals.co
     // The lead goes first, so a helper that ends now does not wake it.
     if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
     for h in helpers { vitals.core.Hub.ask_stop(h.id) }
-    // Its thread may be busy for a while: with another agent, or with a slow disk. Nothing has started, so say it now.
+    // Its thread may be busy for a while: with another agent, or with a slow disk. When nothing has started, say it now. The state alone
+    // cannot tell: it is `queued` until the first word of the runner is read, and a command may run by then.
     let family: Vec<vitals.core.Agent> = [agent.clone()]
     family.append_cloned(helpers)
-    for a in family { if a.after.is_empty() && (a.state == "queued" || a.paused) { say_stopped(a.id) } }
+    for a in family { if a.after.is_empty() && (a.state == "queued" || a.paused) && !Queue.has_begun(a.id) { say_stopped(a.id) } }
     // The planner may have let one go on just before that, and its new turn forgot the first stop.
     for a in family { if a.paused { vitals.core.Hub.ask_stop(a.id) } }
     call_off_waiting(family, "Stopped before it started")

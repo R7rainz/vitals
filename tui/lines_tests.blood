@@ -11,10 +11,10 @@ test "markdown marks become styles" {
     assert lines[1].pieces[1] == Piece { text: "bold", ink: .Strong }
 }
 
-test "code stands on its own ground, with strings, numbers and comments in colour" {
+test "code stands further in, with strings, numbers and comments in colour" {
     let lines = formatted("Run:\n```\nlet n = 42 // \"why\"\n\nsay('it is', x1)\nhttps://a.b/c don't\n```\nDone", 60, 0)
-    assert text_of(lines) == "Run:\nlet n = 42 // \"why\"\n\nsay('it is', x1)\nhttps://a.b/c don't\nDone"
-    for i in 0..lines.len() { assert (lines[i].ground is .Code) == (i > 0 && i < 5) }
+    assert text_of(lines) == "Run:\n  let n = 42 // \"why\"\n  \n  say('it is', x1)\n  https://a.b/c don't\nDone"
+    for i in 0..lines.len() { assert (lines[i].block == 1) == (i > 0 && i < 5) }
     assert lines[1].pieces == [Piece { text: "let n = " }, Piece { text: "42", ink: .Code }, Piece { text: " " }, Piece { text: "// \"why\"", ink: .Soft }]
     assert lines[3].pieces[1] == Piece { text: "'it is'", ink: .Live } && lines[4].pieces == [Piece { text: "https://a.b/c don't" }]
 }
@@ -40,48 +40,60 @@ test "no line is wider than asked" {
 
 test "a call that failed shows what went wrong, and unfolds to all it was given" {
     let item = Item { kind: .Step, name: "Bash", text: "npm test", input: "{\"command\":\"npm test\"}", output: "Exit code 1\nno tests", state: .Failed, took: 2000 }
-    assert text_of(lines_of(item, Name {}, Look {}, 52)) == " FAILED    npm test${std.text.repeat(" ", 31)}2s\n           Exit code 1\n           no tests"
+    assert text_of(lines_of(item, "", Look {}, 52)) == "failed    npm test${std.text.repeat(" ", 32)}2s\n          Exit code 1\n          no tests"
     item.open = true
-    assert text_of(lines_of(item, Name {}, Look {}, 52)) == " FAILED    npm test${std.text.repeat(" ", 31)}2s\n           command\n             npm test\n           Exit code 1\n           no tests"
+    assert text_of(lines_of(item, "", Look {}, 52)) == "failed    npm test${std.text.repeat(" ", 32)}2s\n          command\n            npm test\n          Exit code 1\n          no tests"
     // It never ran, so it did not fail either.
-    assert text_of(lines_of(Item { why: "refused", open: false, ..item }, Name {}, Look {}, 52)).starts_with(" REFUSED   npm test")
+    assert text_of(lines_of(Item { why: "refused", open: false, ..item }, "", Look {}, 52)).starts_with("refused   npm test")
 }
 
 test "a command says what it is for, then itself, and gives way first" {
     let item = Item { kind: .Step, name: "Bash", about: "Runs the tests", text: "npm test -- --watch=false", state: .Ok, took: 2000 }
-    let line = lines_of(item, Name {}, Look {}, 60)[0]
-    assert join_text(line.pieces) == " RAN       Runs the tests   npm test -- --watch=false     2s"
-    assert line.pieces[2] == Piece { text: "Runs the tests" } && line.pieces[3].ink is .Soft
-    let cut = lines_of(item, Name {}, Look {}, 36)[0]
-    assert join_text(cut.pieces).starts_with(" RAN       Runs the tests   npm") && cut.whole.ends_with("--watch=false")
+    let line = lines_of(item, "", Look {}, 60)[0]
+    assert join_text(line.pieces) == "ran       Runs the tests   npm test -- --watch=false      2s"
+    assert line.pieces[1] == Piece { text: "Runs the tests", ink: .Quiet } && line.pieces[2].ink is .Soft
+    let cut = lines_of(item, "", Look {}, 36)[0]
+    assert join_text(cut.pieces).starts_with("ran       Runs the tests   npm") && cut.whole.ends_with("--watch=false")
     item.state = .Running
-    assert join_text(lines_of(item, Name {}, Look {}, 60)[0].pieces).starts_with(" RUNS ")
-    assert join_text(lines_of(Item { kind: .Step, name: "make_a_chart", text: "sales", state: .Ok }, Name {}, Look {}, 60)[0].pieces) == " USED      make a chart  sales"
+    assert join_text(lines_of(item, "", Look {}, 60)[0].pieces).starts_with("runs ")
+    assert join_text(lines_of(Item { kind: .Step, name: "make_a_chart", text: "sales", state: .Ok }, "", Look {}, 60)[0].pieces) == "used      make a chart  sales"
 }
 
 test "the end of a turn is one row for each result" {
     let check = Item { kind: .Note, name: "check", text: "Proved: `npm test` passed", output: "9 passed" }
-    assert text_of(lines_of(check, Name {}, Look {}, 60)) == " PROVED    npm test passed  ▸"
+    assert text_of(lines_of(check, "", Look {}, 60)) == "proved    npm test passed  ▸"
     let failed = Item { kind: .Warning, name: "check", text: "Not proved: `npm test` failed", output: "1 failed", open: true }
-    assert text_of(lines_of(failed, Name {}, Look {}, 60)) == " FAILED    npm test failed  ▾\n           1 failed"
+    assert text_of(lines_of(failed, "", Look {}, 60)) == "failed    npm test failed  ▾\n          1 failed"
     let files = Item { kind: .Note, text: "2 files changed", output: "changed  a.txt\nnew      b.txt", can_undo: true }
-    assert text_of(lines_of(files, Name {}, Look {}, 60)) == " CHANGED   a.txt   new b.txt"
-    assert text_of(lines_of(files, Name {}, Look {}, 20)) == " CHANGED   a.txt…"
+    // The files, and at the right edge how many lines are new and gone.
+    assert text_of(lines_of(files, "", Look {}, 60)).lines()[0].trim_end() == "a.txt" && text_of(lines_of(files, "", Look {}, 60)).lines()[1].trim_end() == "new b.txt"
+    let counts = Item { count: "+14 -2\n+3", output: "changed  a/long/way/down/to/a.txt\nnew      b.txt", ..files.clone() }
+    assert text_of(lines_of(counts, "", Look {}, 40)) == "a/long/way/down/to/a.txt          +14 -2\nnew b.txt                             +3"
+    // Of a long path the end says most, and no row is wider than asked.
+    assert join_text(lines_of(counts, "", Look {}, 20)[0].pieces).ends_with("to/a.txt  +14 -2")
+    for w in 10u64..60 { for l in lines_of(counts, "", Look {}, w) { assert join_text(l.pieces).str_width() <= w } }
+    // Many files fold after the first few.
+    let many = Item { output: std.text.repeat("changed  a.txt\n", 9).trim().clone(), ..files.clone() }
+    assert lines_of(many, "", Look {}, 60).len() == 6 && text_of(lines_of(many, "", Look {}, 60)).ends_with("▸ 4 more files")
+    assert lines_of(Item { open: true, ..many.clone() }, "", Look {}, 60).len() == 10
 }
 
 test "a message from another agent says whose it is" {
     let item = Item { kind: .Asked, why: "a7", text: "Fix the login\nand test it" }
-    assert text_of(lines_of(item, Name { text: "Shop" }, Look {}, 60)) == "Shop\nFix the login\nand test it"
+    assert text_of(lines_of(item, "Shop", Look {}, 60)) == "Shop\nFix the login\nand test it"
     item.why = "you"
-    let mine = lines_of(item, Name {}, Look {}, 60)
-    assert text_of(mine) == "Fix the login\nand test it"
-    for l in mine { assert l.ground is .You }
-    assert text_of(lines_of(item, Name {}, Look { tight: true }, 60)) == "Fix the login\nand test it"
+    let mine = lines_of(item, "", Look {}, 60)
+    // Where there is room a blank row goes after it, and another one before it.
+    assert text_of(mine) == "Fix the login\nand test it\n"
+    assert text_of(lines_of(Item { gap: true, ..item.clone() }, "", Look {}, 60)) == "\n\nFix the login\nand test it\n"
+    for l in mine { assert l.pieces.is_empty() || l.pieces[0].ink is .You }
+    for l in lines_of(Item { why: "a7", ..item.clone() }, "Shop", Look {}, 60) { assert !(l.pieces[0].ink is .You) }
+    assert text_of(lines_of(item, "", Look { tight: true }, 60)) == "Fix the login\nand test it"
 }
 
 test "every line of a call fits, however narrow" {
     let item = Item { kind: .Step, name: "a_tool_with_a_very_long_name", text: "some/long/path/to/a/file.txt", count: "+12 -3", diff: "+a long line that has to wrap\n-another", state: .Ok, took: 61_000 }
-    for w in [58u64, 38, 30] { for l in lines_of(item, Name {}, Look {}, w) { assert l.indent + join_text(l.pieces).str_width() <= w } }
+    for w in [58u64, 38, 30] { for l in lines_of(item, "", Look {}, w) { assert l.indent + join_text(l.pieces).str_width() <= w } }
 }
 
 test "what a yes acts on is shown to the letter, at any width" {
@@ -89,7 +101,7 @@ test "what a yes acts on is shown to the letter, at any width" {
     let s = Story.new("a", 0)
     let _ = s.fill([vitals.core.Event { seq: 1, agent: "a", kind: "need", detail: "{}", text: "Save it?\n$command\nWhen: daily 09:00" }])
     for width in [24u64, 40, 80, 100] {
-        let lines = lines_of(s.items[0], Name {}, Look {}, width)
+        let lines = lines_of(s.items[0], "", Look {}, width)
         let whole: Vec<str> = []
         for l in lines {
             assert l.indent + join_text(l.pieces).str_width() <= width
@@ -105,7 +117,7 @@ test "what a yes acts on is shown to the letter, at any width" {
     // A question that only the agent reads the answer of stays Markdown.
     let free = Story.new("a", 0)
     let _ = free.fill([vitals.core.Event { seq: 1, agent: "a", kind: "need", text: "Is `a` **right**?" }])
-    assert text_of(lines_of(free.items[0], Name {}, Look {}, 60)).contains("Is a right?")
+    assert text_of(lines_of(free.items[0], "", Look {}, 60)).contains("Is a right?")
 }
 
 test "only the words in front of an address are its link" {

@@ -1,0 +1,50 @@
+/// Whose limits are known. A limit belongs to a login, and somebody else can log in to the same folder at any time. `health.json` keeps the
+/// login as a keyed hash, so nothing here tells an address. This only reads what Claude Code notes. It never asks Claude Code.
+namespace vitals.accounts
+
+/// Who was logged in to an account at one moment.
+pub struct Holder {
+    id: str
+    dir: str
+    path: str
+    /// Empty when nobody is, or when Claude Code does not note it.
+    seal: str
+}
+
+priv fn seal_at(home: str, path: str) -> str needs { std.sys.Fs } {
+    let (mark, key) = (profile_mark(path).trim(), (std.sys.Fs.read_text("$home/key") ?? "").trim())
+    if mark.is_empty() || key.is_empty() { "" } else { vitals.core.login_seal(key, mark) }
+}
+
+/// Who is logged in where now, and whether limits were forgotten because they belong to somebody else. So are those of nobody knows whom: a
+/// login that is used up says so again at its next turn, but one that is not would wait for days.
+pub fn settle(home: str, vars: Vec<(str, str)>) -> (Vec<Holder>, bool) needs { std.sys.Fs } {
+    let all: Vec<Holder> = []
+    for a in load(home) ?? [] {
+        if a.kind != "claude" { continue }
+        let path = profile_path(a.config_dir, vars)
+        all.push(Holder { id: a.id.clone(), dir: a.config_dir.clone(), seal: seal_at(home, path), path })
+    }
+    let forgot = forget_others(home, all) ?? false
+    (all, forgot)
+}
+
+priv fn forget_others(home: str, now: Vec<Holder>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.with_lock("$home/accounts.lock", .Exclusive) {
+        let health = load_health(home)
+        let before = health.len()
+        health.retain({ h => !now.any({ x => x.id == h.id && !x.seal.is_empty() && x.seal != h.holder }) })
+        if health.len() < before { save_health(home, health)? }
+        health.len() < before
+    }?
+}
+
+/// Remembers what an event of a turn says that began with `began`. When another login is there by now, nothing is learned about that one.
+/// Safe to call with every event.
+pub fn note_since(home: str, e: vitals.core.Event, now: u64, began: Vec<Holder>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if e.kind != "account" && e.kind != "limit" { return }
+    let .Some(was) = began.find({ x => x.id == e.account }) else { return note(home, e, now, "")? }
+    if !(load(home) ?? []).any({ a => a.id == was.id && a.config_dir == was.dir }) { return }
+    let is = seal_at(home, was.path)
+    if is.is_empty() || is == was.seal { note(home, e, now, was.seal)? }
+}

@@ -1,12 +1,12 @@
-/// Your agents: every agent on one screen, with its newest steps as bars, what it does now and what it needs. It is the agent
+/// Your agents: every agent on one screen, with a beat for its newest steps, what it does now and what it needs. It is the agent
 /// list on the whole window, so cursor, order and keys are the same, with a message line for the lit one. Draws from the agents'
 /// records alone and reads no history.
 namespace vitals.tui
 
-/// The narrowest and the widest picture of an agent's steps.
+/// The narrowest and the widest heartbeat of an agent.
 const LEAST_BARS: u64 = 12
-const MOST_WIDE: u64 = 56
-/// Below this width there is no room for bars and folders.
+const MOST_WIDE: u64 = 24
+/// Below this width there is no room for beats and folders.
 const HAS_BARS: u64 = 72
 /// For the state or the time at the right edge.
 const RIGHT: u64 = 12
@@ -82,7 +82,7 @@ fn App.offer_people(a: App, typed: str) -> Vec<Offer> {
     let rows: Vec<Offer> = []
     for r in a.rows {
         let x = a.agents[r.at]
-        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
+        let (word, doing) = sentence(x, a.helpers_of(x.id), a.known_at())
         let name = clean(x.name, false)
         rows.push(Offer { group: "Write to", text: name.clone(), about: "$word $doing".trim().clone(), run: .Light { id: x.id.clone() }, fill: "@$name ", now: x.id == a.cursor })
     }
@@ -125,10 +125,11 @@ fn App.agent_rows(a: App) -> u64 {
     if n * 3 <= a.talk_rows() { 3 } else if n * 2 <= a.talk_rows() { 2 } else { 1 }
 }
 
-/// What stands before a row: the cursor, or the number that jumps there.
-fn App.mark_of(a: App, row: u64, here: bool) -> Piece {
-    let margin = a.margin()
-    if here { Piece { text: pad(a.look.cursor, margin), ink: .Mark } } else { Piece { text: pad(if row < 9 && margin > 1 { "${row + 1}" } else { "" }, margin), ink: .Soft } }
+/// What stands before a row in `width` cells: the cursor, or while the keys are here the number that jumps there.
+fn App.mark_of(a: App, row: u64, here: bool, width: u64) -> Piece {
+    let keys = a.pane is .List
+    let sign = if here && keys { a.look.cursor.clone() } else if keys && row < 9 && width > 1 { "${row + 1}" } else { "" }
+    Piece { text: "${pad_left(sign, std.num.max<u64>(width, 2) - 1)}${if width > 1 { " " } else { "" }}", ink: if here { .Mark } else { .Soft } }
 }
 
 /// The last part of a folder's path, by which people know their projects.
@@ -141,40 +142,38 @@ priv fn last_part(dir: str) -> str {
 fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let (width, margin, tall) = (a.width, a.margin(), a.agent_rows())
     let room = width - 2 * margin
-    let bars = if width < HAS_BARS || tall == 1 { 0 } else { std.num.clamp<u64>(room * 2 / 5, LEAST_BARS, MOST_WIDE) }
+    let beats = if width < HAS_BARS { 0 } else { std.num.clamp<u64>(room / 5, LEAST_BARS, MOST_WIDE) }
     let place = if width < HAS_BARS { 0 } else { std.num.min<u64>(room / 8, 18) }
     // Name and what it does share what is left.
-    let words = std.u64.saturating_sub(room, 3 + bars + place + RIGHT + if bars > 0 { 5 } else { 0 })
+    let words = std.u64.saturating_sub(room, beats + place + RIGHT + if beats > 0 { 5 } else { 0 })
     v.col(width: wide(width), height: wide(a.talk_rows()), clip: true) { mut v =>
         for r in a.top..std.num.min<u64>(a.rows.len(), a.top + a.list_rows()) {
-            let x = a.agents[a.rows[r].at]
-            let (here, asks) = (x.id == a.cursor, x.state == "needs_you")
-            let ground: Ground = if here { .Lit } else if asks { .Ask } else { .None }
-            let said = row_words(x, a.helpers_of(x.id), a.now)
-            let deep = std.text.repeat("  ", a.rows[r].depth)
-            let name = "$deep${clean(x.name, false)}"
-            let (high, low) = trace(x.beats, bars, true, x.state == "working", since(x.beat_from, a.now))
-            let sign = Piece { text: "${a.sign_of(x)}  ", ink: if asks { .Ask } else { ink_of(state_of(x)) } }
-            let mark = a.mark_of(r, here)
-            let gap = Piece { text: if bars > 0 { "  " } else { "" }, ink: .Soft }
-            let side = if asks { Piece { text: pad_left("ASKS YOU", RIGHT), ink: .Ask } } else if x.state == "failed" { Piece { text: pad_left("FAILED", RIGHT), ink: .Bad } } else { Piece { text: pad_left(time_of(x, a.now), RIGHT), ink: if x.state == "working" { .Live } else { .Soft } } }
-            let folder = if bars > 0 { "   ${pad(last_part(x.dir), place)}" } else { pad(last_part(x.dir), place) }
-            let ink: Ink = if x.is_busy() || asks || here { .Strong } else { .Text }
+            let row = a.rows[r]
+            let x = a.agents[row.at]
+            let here = x.id == a.cursor
+            let said = row_words(x, a.helpers_of(x.id), a.known_at())
+            let deep = std.text.repeat("  ", std.num.min<u64>(row.depth, MAX_DEPTH))
+            let name = "$deep${clean(x.name, false)}${if row.folded > 0 { "  +${row.folded}" } else { "" }}"
+            let ink: Ink = if here { .Strong } else { a.name_ink(x) }
+            let quiet: Ink = if x.state == "needs_you" { .Need } else if x.state == "failed" { .Bad } else if here { .Text } else if x.is_busy() { .Quiet } else { .Soft }
+            let end: Vec<Piece> = [Piece { text: if beats > 0 { "  " } else { "" } }]
+            if beats > 0 { end.append_move(if x.state == "working" && a.lost_at == 0 { heart(x.beats, beats, SMALL, 1, since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", beats) }] }) }
+            let side = a.side_of(x, row.asks)
+            end.push(Piece { text: if beats > 0 { "   ${pad(last_part(project_dir(x)), place)}" } else { "" }, ink: .Soft })
+            end.push(Piece { text: pad_left(if side.ink is .Soft { time_of(x, a.known_at()) } else { side.text }, RIGHT), ink: side.ink })
+            let first: Vec<Piece> = [a.mark_of(r, here, margin)]
             if tall == 1 {
                 let names = std.num.min<u64>(words / 2, 30)
-                a.line_on(mut v, t, width, ground, [mark, sign, Piece { text: pad(name, names), ink }, Piece { text: "  ${pad(said, std.u64.saturating_sub(words, names + 2))}", ink: .Soft }, Piece { text: folder, ink: .Soft }, side])
+                first.push(Piece { text: pad(name, names), ink })
+                first.push(Piece { text: "  ${pad(said, std.u64.saturating_sub(words, names + 2))}", ink: quiet })
+            } else { first.push(Piece { text: pad(name, words), ink }) }
+            first.append_move(move end)
+            a.line(mut v, t, width, false, first)
+            v.on_click(Msg.Click { on: .Agent { row: r } })
+            if tall > 1 {
+                a.line(mut v, t, width, false, [Piece { text: "${a.edge()}${ui.tokens.fit("$deep$said", room, .Right)}", ink: quiet }])
                 v.on_click(Msg.Click { on: .Agent { row: r } })
-                continue
             }
-            let first: Vec<Piece> = [mark, sign, Piece { text: pad(name, words), ink }, gap.clone()]
-            first.append_move(move high)
-            first.append_move([Piece { text: folder, ink: .Soft }, side])
-            a.line_on(mut v, t, width, ground, first)
-            v.on_click(Msg.Click { on: .Agent { row: r } })
-            let second: Vec<Piece> = [Piece { text: std.text.repeat(" ", margin + 3) }, Piece { text: pad("$deep$said", words), ink: if asks { .Ask } else if x.state == "failed" { .Bad } else { .Soft } }, gap]
-            second.append_move(move low)
-            a.line_on(mut v, t, width, ground, second)
-            v.on_click(Msg.Click { on: .Agent { row: r } })
             if tall == 3 { a.line(mut v, t, width, false, []) }
         }
     }

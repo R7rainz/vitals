@@ -40,7 +40,7 @@ class Daemon(unittest.TestCase):
         self.proc.wait()
 
     def start(self, umask=-1):
-        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home)}
+        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home), "JCODE_HOME": f"{self.home}/jcode", "CLAUDE_CONFIG_DIR": f"{self.home}/usual"}  # never the real chats of whoever runs this
         with open(f"{self.home}/log", "a") as log:
             self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
         for _ in range(600):
@@ -156,7 +156,7 @@ esac
         self.assertRegex(listed.splitlines()[0], r"^ask .*Which colour do you want\?$")  # who asks is on top
 
         used = run("usage").stdout
-        self.assertRegex(used, r"(?m)^LIMITS\n  one +works$")
+        self.assertRegex(used, r"(?m)^Limits\n  one +works$")
         self.assertRegex(used, r"(?m)^  everything +\d+ +\d+$")
         self.assertIn("step say", used)
 
@@ -1213,26 +1213,43 @@ print(json.dumps({"type": "result", "is_error": False, "result": "Done"}))
 
     def two_logins(self):
         """Vitals with a Claude Code that has the logins `main` and `work`. What each does is in files in its folder: `limit`
-        (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin."""
+        (`start` or `middle`, then a time), `out` for no login, `stranger` for one that refuses a conversation it did not begin, `who`
+        for the address that is logged in, `hangs` for no answer about that, `busy` for work that goes on while it is there. A third word in
+        `limit` is the address it is for. It notes each question about it in `questions`."""
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
             f.write("""#!/usr/bin/env python3
-import json, os, sys, uuid
-d, args, prompt = os.environ["CLAUDE_CONFIG_DIR"], sys.argv[1:], sys.stdin.read()
+import json, os, sys, time, uuid
+d, args = os.environ["CLAUDE_CONFIG_DIR"], sys.argv[1:]
 has = lambda name: open(f"{d}/{name}").read() if os.path.exists(f"{d}/{name}") else ""
+if args == ["auth", "status"]:
+    with open(f"{d}/questions", "a") as f: f.write("x")
+    if has("hangs"): time.sleep(600)
+    who = has("who")
+    print(json.dumps({"loggedIn": True, "email": who, "orgId": "o1", "orgName": "Shop"} if who else {"loggedIn": False}))
+    sys.exit(0 if who else 1)
+prompt = sys.stdin.read()
 def out(**v): print(json.dumps(v), flush=True)
 def bad(**v): out(type="result", is_error=True, **v); sys.exit(1)
 old = args[args.index("--resume") + 1] if "--resume" in args else ""
-id, folder = old or str(uuid.uuid4()), f"{d}/projects/-tmp"
+fork = "--fork-session" in args
+id, folder = old if old and not fork else str(uuid.uuid4()), f"{d}/projects/-tmp"
 os.makedirs(folder, exist_ok=True)
 with open(f"{d}/asked", "a") as f: f.write(json.dumps([old, prompt]) + "\\n")
-if old and not os.path.exists(f"{folder}/{id}.jsonl"): bad(errors=[f"No conversation found with session ID: {old}"])
+if old and not os.path.exists(f"{folder}/{old}.jsonl"): bad(errors=[f"No conversation found with session ID: {old}"])
 if old and has("stranger"): bad(result="API Error: 400 This conversation cannot be continued")
+at = args[args.index("--resume-session-at") + 1] if "--resume-session-at" in args else ""
+if fork or at:
+    kept = open(f"{folder}/{old}.jsonl").read()
+    if at not in kept: bad(errors=[f"No message found with message.uuid of: {at}"])
+    open(f"{folder}/{id}.jsonl", "w").write(kept[:kept.index("\\n", kept.index(at)) + 1] if at else kept)
 with open(f"{folder}/{id}.jsonl", "a") as f: f.write(json.dumps(prompt) + "\\n")
 out(type="system", subtype="init", session_id=id, model="claude-opus-5-6")
 if has("out"): bad(result="Not logged in. Please run /login")
-if has("limit"):
-    when, until = has("limit").split()
+who = has("who")
+while has("busy"): time.sleep(0.05)
+if has("limit") and has("limit").split()[2:] in ([], [who]):
+    when, until = has("limit").split()[:2]
     if when == "middle": out(type="assistant", message={"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/tmp/plan.txt"}}]})
     out(type="rate_limit_event", rate_limit_info={"status": "rejected", "resetsAt": int(until), "rateLimitType": "five_hour", "unifiedWindows": {"five_hour": {"utilization": 1, "resetsAt": int(until), "status": "rejected"}}})
     bad(result="You've hit your limit")
@@ -1299,24 +1316,137 @@ out(type="result", is_error=False, result="Done")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Build it"})
         self.assertTrue(self.until(lambda: self.agent(id)["state"] == "idle" and self.agent(id)["turns"] == 2))
         a = self.agent(id)
-        self.assertEqual((a["session"], a["session_account"]), (first["session"], "work"))
+        # The copy has an id of its own, so that nothing in the folder of the other login can be written over.
         session, prompt = self.asked("work")[0]
-        self.assertEqual(session, first["session"])
+        self.assertEqual((a["session"], a["session_account"]), (session, "work"))
+        self.assertNotEqual(session, first["session"])
         # The conversation has the request and the step. Only one short line is new.
         self.assertNotIn("Build it", prompt)
         self.assertNotIn("plan.txt", prompt)
         self.assertEqual(self.asked("main")[1], [first["session"], "Build it"])
-        for login in ("main", "work"):
-            self.assertTrue(os.path.exists(f"{self.home}/{login}/projects/-tmp/{first['session']}.jsonl"))
+        for login, one in (("main", first["session"]), ("work", session)):
+            self.assertEqual(os.listdir(f"{self.home}/{login}/projects/-tmp"), [f"{one}.jsonl"])
         lines = [e["text"] for e in self.events(id, "account")]
         self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r"^Goes on with work, because main is used up until \d+ ... \d\d:\d\d$")
+        self.assertRegex(lines[0], r"^Goes on with the login work, because the login main is used up until \d+ ... \d\d:\d\d$")
         # It stays there also when the first one is free again, because its conversation is cached there. A new chat does not.
         self.put("main/limit", "")
         self.call("POST", "/api/accounts", {"id": "main", "kind": "claude", "config_dir": f"{self.home}/main"})
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Now the cart"})
-        self.assertTrue(self.until(lambda: self.asked("work")[-1] == [first["session"], "Now the cart"]))
+        self.assertTrue(self.until(lambda: self.asked("work")[-1] == [session, "Now the cart"]))
         self.assertEqual(self.wait(self.new("Something else"), "idle")["session_account"], "main")
+
+    def log_in(self, login, address):
+        """As `claude auth login` in another terminal does it, and with no address as `claude auth logout`."""
+        self.put(f"{login}/who", address)
+        self.put(f"{login}/.claude.json", json.dumps({"numStartups": 7, **({"oauthAccount": {"emailAddress": address, "organizationUuid": "o1"}} if address else {})}))
+
+    def questions(self, login):
+        return len(self.read(f"{self.home}/{login}/questions")) if os.path.exists(f"{self.home}/{login}/questions") else 0
+
+    def test_the_app_gets_the_address_of_each_login_and_nobody_else_does(self):
+        self.two_logins()
+        heard = []
+        stream = urllib.request.urlopen(urllib.request.Request(URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}))
+        threading.Thread(target=lambda: heard.extend(iter(stream.readline, b"")), daemon=True).start()
+        self.log_in("main", "one@example.com"), self.log_in("work", "two@example.com")
+        limits = lambda: self.call("GET", "/api/widgets")[1]["limits"]
+        who = lambda: [a.get("who") for a in limits()]
+        # A turn without an app asks nobody.
+        id = self.new("Plan the shop")
+        self.wait(id, "idle")
+        self.assertEqual(self.questions("main"), 0)
+        self.assertTrue(self.until(lambda: who() == ["one@example.com", "two@example.com"]), limits())
+        self.assertEqual([a["who"] for a in self.call("GET", "/api/accounts")[1]], ["one@example.com", "two@example.com"])
+        # Many agents and many looks are no reason to ask again and again.
+        before = self.questions("main")
+        for agent in [self.new(f"Paint room {n}") for n in range(12)]:
+            self.wait(agent, "idle")
+            limits()
+        self.assertEqual(self.questions("main"), before)
+
+        self.put("main/limit", f"middle {int(time.time()) + 90 * 86400}")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Build it"})
+        self.assertTrue(self.until(lambda: self.agent(id)["state"] == "idle" and self.agent(id)["turns"] == 2))
+        self.assertEqual((self.agent(id)["account"], limits()[0]["state"]), ("work", "limit"))
+        # Somebody else logs in outside Vitals. The used up limit was not theirs.
+        self.log_in("main", "three@example.com")
+        self.assertTrue(self.until(lambda: who() == ["three@example.com", "two@example.com"], 10), limits())
+        self.assertEqual((limits()[0]["state"], limits()[0]["windows"]), ("ready", []))
+        self.log_in("main", "")
+        self.assertTrue(self.until(lambda: who() == [None, "two@example.com"], 10), limits())
+        self.assertEqual(self.call("GET", "/api/accounts")[1][0]["state"], "login")
+        # Without that sign the list of accounts still finds out.
+        self.put("work/who", "four@example.com")
+        self.assertTrue(self.until(lambda: self.call("GET", "/api/accounts")[1][1].get("who") == "four@example.com", 15))
+
+        port = ("--port", str(PORT))
+        said = [b"".join(heard).decode(), json.dumps(self.call("GET", "/api/state")), *(self.vitals(*words)[1] for words in (("usage", *port), ("list", *port), ("accounts",)))]
+        said += [json.dumps(self.tool(id, name, {})) for name in ("list_agents", "change_setting")]
+        said += [json.dumps(self.call("GET", "/api/widgets", headers={"Authorization": "Bearer wrong"})), json.dumps(self.call("GET", "/api/search?q=example.com"))]
+        self.assertIn("event: accounts", said[0])
+        self.assertIn("Limits", said[2])
+        read = 0
+        for folder, _, files in os.walk(self.home):
+            for name in files:
+                if name not in ("who", ".claude.json"):
+                    with open(f"{folder}/{name}", errors="replace") as f:
+                        said.append(f.read())
+                    read += 1
+        self.assertGreater(read, 30)
+        for text in said:
+            self.assertNotIn("@example.com", text)
+
+    def test_a_limit_stays_with_the_login_that_used_it_up(self):
+        fake = self.two_logins()
+        self.call("DELETE", "/api/accounts/work")
+        week = int(time.time()) + 7 * 86400
+        state = lambda: [a["state"] for a in self.call("GET", "/api/accounts")[1]]
+        self.log_in("main", "one@example.com"), self.put("main/limit", f"start {week} one@example.com"), self.put("main/busy", "yes")
+        # One login is used up while a turn runs that began with it, and somebody else is logged in by then.
+        late = self.new("Plan the shop")
+        self.assertTrue(self.until(lambda: self.asked("main")))
+        self.log_in("main", "two@example.com"), self.put("main/busy", "")
+        self.wait(late, "idle")
+        self.assertEqual((len(self.asked("main")), state()), (2, ["ready"]))
+        # The new one is used up as well. That is still so after a restart, and nobody tries it again.
+        self.put("main/limit", f"start {week} two@example.com")
+        waits = self.new("Paint it")
+        self.assertTrue(self.until(lambda: self.agent(waits)["resumes"] == week * 1000))
+        self.again(fake)
+        self.assertEqual(state(), ["limit"])
+        time.sleep(1)
+        self.assertEqual((self.agent(waits)["resumes"], len(self.asked("main"))), (week * 1000, 3))
+        health = self.read(f"{self.home}/health.json")
+        self.assertNotIn("example.com", health)
+        self.assertNotIn(hashlib.sha256(b"two@example.com o1").hexdigest(), health)
+        # A third one logs in while Vitals is closed. The work goes on by itself, also when no app looks.
+        self.proc.terminate(), self.proc.wait(20)
+        self.log_in("main", "three@example.com")
+        self.again(fake)
+        self.wait(waits, "idle")
+        self.assertEqual(state(), ["ready"])
+
+    def test_a_claude_code_that_hangs_holds_up_nobody(self):
+        self.two_logins()
+        self.put("main/hangs", "yes"), self.log_in("main", "one@example.com")
+        began = time.time()
+        self.assertNotIn("who", self.call("GET", "/api/widgets")[1]["limits"][0])
+        self.assertTrue(self.until(lambda: self.questions("main")))
+        self.wait(self.new("Plan the shop"), "idle")
+        self.assertNotIn("who", self.call("GET", "/api/accounts")[1][0])
+        self.assertLess(time.time() - began, 15)
+        # The address of another login goes as soon as its file names somebody else, though nobody answers who that is.
+        self.put("main/hangs", ""), self.log_in("work", "two@example.com")
+        self.assertTrue(self.until(lambda: self.call("GET", "/api/accounts")[1][1].get("who") == "two@example.com", 30))
+        self.put("work/hangs", "yes"), self.log_in("work", "three@example.com")
+        self.assertTrue(self.until(lambda: "who" not in self.call("GET", "/api/widgets")[1]["limits"][1], 5))
+        asks = running("fake-claude auth status", self.proc.pid)
+        self.assertTrue(asks)
+        began = time.time()
+        self.proc.terminate(), self.proc.wait(20)
+        self.assertLess(time.time() - began, 5)
+        self.assertEqual(alive(asks), [])
 
     def test_a_login_that_cannot_take_the_conversation_gets_a_summary(self):
         self.two_logins()
@@ -1328,6 +1458,8 @@ out(type="result", is_error=False, result="Done")
         self.assertTrue(self.until(lambda: self.agent(id)["state"] == "idle" and self.agent(id)["turns"] == 2), self.agent(id)["doing"])
         resumed, fresh = self.asked("work")
         self.assertTrue(resumed[0])
+        # The copy that it did not take is gone again.
+        self.assertEqual(os.listdir(f"{self.home}/work/projects/-tmp"), [f"{self.agent(id)['session']}.jsonl"])
         self.assertEqual(fresh[0], "")
         for part in ("Plan the shop, and never touch the logo", "Done by main", "plan.txt", "Build it"):
             self.assertIn(part, fresh[1])
@@ -1356,7 +1488,7 @@ out(type="result", is_error=False, result="Done")
         self.call("POST", "/api/accounts", {"id": "work", "kind": "claude", "config_dir": f"{self.home}/work"})
         for id in ids[:2]:
             self.wait(id, "idle")
-            self.assertTrue(self.events(id, "user")[-1]["text"].startswith("Goes on with work"))
+            self.assertTrue(self.events(id, "user")[-1]["text"].startswith("Goes on with the login work"))
             self.assertEqual(self.events(id, "say")[-1]["text"], "Done by work")
         prompt = next(p for _, p in self.asked("work") if "In blue" in p)
         self.assertIn("Paint room 0", prompt)
@@ -1428,6 +1560,113 @@ out(type="result", is_error=False, result="Done")
         ids = [self.new("slow step") for _ in range(20)]
         for id in ids:
             self.wait(id, "idle")
+
+    def test_a_chat_of_another_program_goes_on_here(self):
+        os.makedirs(f"{self.home}/jcode/sessions"), os.makedirs(f"{self.home}/shop")
+        text = lambda role, words: {"role": role, "content": [{"type": "text", "text": words}], "timestamp": "2026-12-01T10:00:00Z"}
+        for id, dir in (("s1", f"{self.home}/shop"), ("s2", f"{self.home}/gone")):
+            with open(f"{self.home}/jcode/sessions/{id}.json", "w") as f:
+                json.dump({"id": id, "title": f"The till {id}", "messages": [text("user", "Fix the till"), text("assistant", "It is fixed.")], "working_dir": dir}, f)
+        with open(f"{self.home}/jcode/sessions/broken.json", "w") as f:
+            f.write('{"id":"broken","messages":[{"role":"us')
+        read = lambda: {name: (os.stat(f"{self.home}/jcode/sessions/{name}").st_mtime_ns, open(f"{self.home}/jcode/sessions/{name}").read()) for name in sorted(os.listdir(f"{self.home}/jcode/sessions"))}
+        before = read()
+        status, page = self.call("GET", "/api/elsewhere")
+        self.assertEqual((status, page["next"], sorted(c["title"] for c in page["chats"])), (200, 0, ["The till s1", "The till s2"]))
+        self.until(lambda: [f["messages"] for f in self.call("GET", "/api/facts?of=jcode:s1,jcode:s2")[1]] == [2, 2])
+        here = lambda id: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"jcode:{id}"), None)
+        for id in ("s1", "s2"):
+            self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "jcode", "id": id})[0], 202)
+            self.until(lambda: here(id))
+        self.assertEqual(self.call("GET", "/api/elsewhere")[1]["chats"], [])
+        a = here("s1")
+        self.assertEqual((a["name"], a["state"], a["turns"]), ("The till s1", "idle", 1))
+        self.assertEqual([e["kind"] for e in self.call("GET", f"/api/agents/{a['id']}/events?after=0")[1]], ["user", "say", "done", "note", "note"])
+        # It may do nothing by itself, whatever the usual mode is, and says so.
+        self.assertEqual((a["mode"], "starts in ask" in self.events(a["id"], "note")[1]["text"]), ("ask", True))
+        self.assertIn("is gone", self.events(here("s2")["id"], "note")[0]["text"])
+        # Once more opens the one that is here.
+        self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "jcode", "id": "s1"}), (200, {"of": "jcode:s1", "id": a["id"], "problem": "", "changed": False}))
+        self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "jcode", "id": "../../accounts"})[0], 404)
+        ok, found = self.tool(a["id"], "look_back", {"words": "till"})
+        self.assertRegex(found, r"\n\n1\. The person wrote \(\w+\):\n\| Fix the till$")
+        self.assertTrue(ok)
+        self.proc.kill(), self.proc.wait(), self.start()
+        self.call("POST", f"/api/agents/{a['id']}/prompt", {"text": "step"})
+        self.until(lambda: here("s1")["turns"] == 2 and here("s1")["state"] == "idle")
+        self.assertEqual(read(), before)
+
+    def test_a_chat_of_claude_code_goes_on_as_the_same_conversation(self):
+        self.two_logins()
+        id, folder, shop = "0a1b2c3d-1111-4222-8333-444455556666", f"{self.home}/work/projects/-tmp", f"{self.home}/shop"
+        os.makedirs(folder), os.makedirs(shop)
+        line = lambda who, words: json.dumps({"type": who, "entrypoint": "cli", "cwd": shop, "timestamp": "2026-12-01T10:00:00Z", "uuid": f"line {words}", "message": {"role": who, "content": words}}) + "\n"
+        whole = line("user", "Fix the till") + line("assistant", "It is fixed.")
+        self.put(f"work/projects/-tmp/{id}.jsonl", whole)
+        rows = self.call("GET", "/api/elsewhere")[1]["chats"]
+        self.assertEqual([(c["source"], c["title"], c["answer"]) for c in rows], [("claude", "Fix the till", "It is fixed.")])
+        self.assertEqual(self.call("POST", "/api/elsewhere", {"source": "claude", "id": rows[0]["id"]})[0], 202)
+        here = lambda: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"claude:{rows[0]['id']}"), None)
+        self.until(here)
+        # The person goes on with it in Claude Code first. The chat here does not show that, so its agent may not know it either.
+        original = whole + line("user", "Only said there")
+        self.put(f"work/projects/-tmp/{id}.jsonl", original)
+        said = []
+        for turns, words in ((2, "And now?"), (3, "And then?")):
+            said.append(here()["session"])
+            self.call("POST", f"/api/agents/{here()['id']}/prompt", {"text": words})
+            self.until(lambda: here()["turns"] == turns and here()["state"] == "idle")
+        # The login that has it goes on with it, first with the original and then with one of its own.
+        self.assertEqual((self.asked("work"), self.asked("main"), said[0]), ([[id, "And now?"], [said[1], "And then?"]], [], id))
+        self.assertNotEqual(said[1], id)
+        self.assertEqual(self.read(f"{folder}/{id}.jsonl"), original)
+        ours = self.read(f"{folder}/{said[1]}.jsonl")
+        self.assertTrue(ours.startswith(whole) and "Only said there" not in ours)
+        self.assertEqual([e for e in self.events(here()["id"], "note") if "works from a record" in e["text"]], [])
+        # One that is cleaned away there goes on from the record, and the chat says so.
+        other = id.replace("0a1b", "ffff")
+        self.put(f"work/projects/-tmp/{other}.jsonl", whole)
+        self.call("POST", "/api/elsewhere", {"source": "claude", "id": rows[0]["id"].replace(id, other)})
+        there = lambda: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin", "").startswith(f"claude:{other}")), None)
+        self.until(there)
+        os.remove(f"{folder}/{other}.jsonl")
+        self.call("POST", f"/api/agents/{there()['id']}/prompt", {"text": "And now?"})
+        self.until(lambda: there()["turns"] == 2 and there()["state"] == "idle")
+        self.assertEqual(len([e for e in self.events(there()["id"], "note") if "works from a record" in e["text"]]), 1)
+        self.assertIn("The record of an older chat", self.asked("work")[-1][1])
+
+    def test_a_chat_that_lies_in_two_logins_is_never_written_over(self):
+        self.two_logins()
+        id, shop = "0a1b2c3d-1111-4222-8333-444455556666", f"{self.home}/shop"
+        os.makedirs(shop)
+        line = lambda who, words: json.dumps({"type": who, "entrypoint": "cli", "cwd": shop, "timestamp": "2026-12-01T10:00:00Z", "uuid": f"line {words}", "message": {"role": who, "content": words}}) + "\n"
+        short = line("user", "Fix the till") + line("assistant", "It is fixed.")
+        whole = {"main": short, "work": short + line("user", "And the logo") + line("assistant", "The logo too.")}
+        for login, text in whole.items():
+            os.makedirs(f"{self.home}/{login}/projects/-tmp")
+            self.put(f"{login}/projects/-tmp/{id}.jsonl", text)
+        rows = {c["answer"]: c["id"] for c in self.call("GET", "/api/elsewhere")[1]["chats"]}
+        self.assertEqual(sorted(rows), ["It is fixed.", "The logo too."])
+        # Each row brings its own.
+        said = {}
+        for answer, row in rows.items():
+            self.call("POST", "/api/elsewhere", {"source": "claude", "id": row})
+            here = lambda: next((a for a in self.call("GET", "/api/state")[1]["agents"] if a.get("origin") == f"claude:{row}"), None)
+            self.until(here)
+            said[answer] = here()["id"]
+            self.assertEqual([e["text"] for e in self.events(said[answer], "say")][-1], answer)
+        self.assertEqual((self.agent(said["It is fixed."])["session_account"], self.agent(said["The logo too."])["session_account"]), ("main", "work"))
+        # The first login is used up, so the shorter one goes on in the folder where the longer one lies.
+        self.put("main/limit", f"start {int(time.time()) + 90 * 86400}")
+        self.call("POST", f"/api/agents/{said['It is fixed.']}/prompt", {"text": "Go on"})
+        self.assertTrue(self.until(lambda: self.agent(said["It is fixed."])["state"] == "idle"))
+        ours = self.agent(said["It is fixed."])["session"]
+        self.assertEqual(self.agent(said["It is fixed."])["session_account"], "work")
+        for login, text in whole.items():
+            self.assertEqual(self.read(f"{self.home}/{login}/projects/-tmp/{id}.jsonl"), text)
+        self.assertNotEqual(ours, id)
+        self.assertTrue(self.read(f"{self.home}/work/projects/-tmp/{ours}.jsonl").startswith(short))
+        self.assertNotIn("And the logo", self.read(f"{self.home}/work/projects/-tmp/{ours}.jsonl"))
 
     def test_a_restart_keeps_history_and_marks_cut_off_turns(self):
         done, cut = self.new("step"), self.new("slow slow slow slow slow slow")
@@ -2081,7 +2320,7 @@ exit 1
         self.assertTrue(written.endswith('vitals.theme.accent = "#ff69b4"\nvitals.keys.next = "l"\n'), written)
         ok, listed = self.tool(lead, "change_setting", {})
         self.assertIn("keys.next = l (default ])", listed)
-        self.assertIn("theme.bad = the default, #FF5D6C", listed)
+        self.assertIn("theme.bad = the default, #F45249", listed)
         self.assertIn("needs a value", self.tool(lead, "change_setting", {"name": "keys.next"})[1])
 
         for name, value, why in (("keys.reply", "a", "vitals.keys.answer and vitals.keys.reply"),
@@ -2332,6 +2571,11 @@ exit 1
 
     def closed(self, id):
         return self.agent(id).get("closed", "")
+
+    def test_a_helper_can_say_how_far_it_is(self):
+        one = self.helper(self.new("step"), "step")
+        self.assertEqual(self.tool(one, "show_progress", {"tasks": ["Read", "Mend"], "done": 1}), (True, "Shown"))
+        self.assertFalse(self.tool(one, "show_progress", {"tasks": ["Read"], "done": 2})[0])
 
     def test_a_lead_closes_its_finished_helpers_and_they_keep_everything(self):
         lead = self.wait(self.new("step"), "idle")["id"]

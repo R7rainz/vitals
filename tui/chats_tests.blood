@@ -1,0 +1,322 @@
+namespace vitals.tui
+
+fn other(id: str, title: str, dir: str, when: u64) -> vitals.elsewhere.Chat {
+    vitals.elsewhere.Chat { source: "jcode", id: id.clone(), title: title.clone(), dir: dir.clone(), branch: "till", model: "claude-opus-5-6", when, bytes: 117_400_000, asked: "And the docs?", answer: "They are done." }
+}
+
+fn comes(mut a: App, chats: Vec<vitals.elsewhere.Chat>, next: u64) { let _ = a.on_msg(.Answer { call: .Elsewhere { from: 0 }, text: std.json.encode(vitals.daemon.Page { chats: chats.clone(), next }) }) }
+
+fn rows_now(a: App) -> str { if a.picker is .Some(p) { std.text.join([p.all[i].key.clone() for i in p.shown], " ") } else { "closed" } }
+
+fn held_now(a: App) -> str { if a.picker is .Some(p) && p.held() is .Some(c) { c.key.clone() } else { "" } }
+
+/// Agents `a` and `b` worked in the folder of the window, `c` somewhere else.
+priv fn at_home(width: u64) -> App {
+    let app = ready(width)
+    for x in mut app.agents {
+        x.dir = if x.id == "c" { "/work" } else { "/Users/me/work" }
+        x.updated = if x.id == "a" { 5000 } else if x.id == "b" { 3000 } else { 9000 }
+    }
+    app
+}
+
+test "one list holds all chats: this folder first, then the rest, each with the last used on top, and closed ones at the end" {
+    let app = at_home(80)
+    let c = app.agents.swap_remove(app.find("c") ?? 0) ?? some_agent("c", "idle")
+    app.closed = [vitals.core.Agent { closed: "you", ..c }]
+    app.open_picker(.Agents)
+    assert rows_now(app) == "a b c" && app.calls.contains(Call.Elsewhere { from: 0 })
+    comes(mut app, [other("s1", "One", "/Users/me/work", 4000), other("s2", "Two", "/else", 8000)], 40)
+    assert rows_now(app) == "a jcode:s1 b jcode:s2 c" && app.calls.contains(Call.Elsewhere { from: 40 })
+    // One that was used in between comes twice, and is there once.
+    comes(mut app, [other("s1", "One", "/Users/me/work", 4000)], 0)
+    assert rows_now(app) == "a jcode:s1 b jcode:s2 c" && !app.abroad.loads
+}
+
+test "chats that come later do not move the one under the cursor away" {
+    let app = at_home(80)
+    app.open_picker(.Agents)
+    comes(mut app, [other("s1", "One", "/Users/me/work", 6000)], 40)
+    // Nobody has moved yet: what is newer shows above it.
+    assert held_now(app) == "a" && app.picker is .Some(p) && p.at == 1 && p.first(10) == 0
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    let held = held_now(app)
+    comes(mut app, [other("n$i", "New $i", "/Users/me/work", 7000 + i) for i in 0..5], 0)
+    assert held_now(app) == held && app.picker is .Some(q) && q.at == 7 && q.first(10) == 5
+}
+
+test "where it is narrow the least useful columns go first" {
+    let all = columns_in(113, true)
+    assert all == Columns {} && all.title(113) >= 24
+    // What a window of 80 columns leaves.
+    let narrow = columns_in(71, true)
+    assert narrow.size == 0 && narrow.branch > 0 && narrow.title(71) >= 24
+    // Nobody misses an empty one.
+    assert columns_in(71, false).size > 0 && columns_in(71, false).branch == 0
+    assert columns_in(45, true).from == 0
+}
+
+test "a row says where a chat comes from and how large it is, and the one under the cursor what was said last" {
+    let app = at_home(120)
+    app.open_picker(.Agents)
+    comes(mut app, [other("s1", "Round the till", "/Users/me/shop", 8000)], 0)
+    let _ = app.on_msg(frame("facts", std.json.encode(vitals.daemon.Facts { of: "jcode:s1", messages: 5724, when: 8000 })))
+    press(mut app, "round")
+    let text = picture(mut app, 120, false)
+    for part in ["Round the till", "jcode", "till", "5,724", "117.4 MB", "And the docs?", "They are done.", "In ~/shop, opus 5.6"] { assert text.contains(part) }
+    for width in [80u16, 100] { assert picture(mut app, width, false).contains("5,724") }
+    app.open_picker(.Agents)
+    comes(mut app, [other("s1", "Round the till", "/Users/me/shop", 8000)], 0)
+    let whole = picture(mut app, 80, false)
+    assert whole.contains("This folder") && whole.contains("Other folders") && whole.contains("Vitals")
+}
+
+test "numbers are asked for once for what is on the screen, and again when it changed" {
+    let app = at_home(80)
+    app.open_picker(.Closed)
+    app.picker = .None
+    app.calls.clear()
+    app.open_picker(.Agents)
+    let first = [c.clone() for c in app.calls if c is .Facts { .. }]
+    assert first == [Call.Facts { of: ["a", "b", "c"] }]
+    app.calls.clear()
+    let _ = app.on_msg(.Answer { call: first[0].clone(), text: "[${std.json.encode(vitals.daemon.Facts { of: "b", messages: 2, when: 3000 })}]" })
+    let _ = app.on_key(terminal.KEY_DOWN, 0)
+    assert app.calls.is_empty()
+    comes(mut app, [other("s1", "One", "/else", 8000)], 0)
+    assert app.calls == [Call.Facts { of: ["a", "c", "jcode:s1"] }]
+}
+
+test "Enter brings a chat of another program here and opens it, or says why not" {
+    for problem in ["", "This chat is not there any more"] {
+        let app = at_home(80)
+        app.go("a")
+        app.open_picker(.Agents)
+        comes(mut app, [other("s1", "Round the till", "/else", 8000)], 0)
+        press(mut app, "round")
+        let _ = app.on_key(terminal.KEY_ENTER, 0)
+        assert app.picker is .None && app.calls.contains(Call.TakeOver { source: "jcode", id: "s1" }) && app.note.contains("from jcode")
+        let _ = app.on_msg(.Answer { call: .TakeOver { source: "jcode", id: "s1" }, text: "{\"of\":\"jcode:s1\"}" })
+        assert app.cursor == "a"
+        let new = vitals.core.Agent { origin: "jcode:s1", ..some_agent("new", "idle") }
+        let taken = vitals.daemon.Taken { of: "jcode:s1", id: if problem.is_empty() { "new" } else { "" }, problem: problem.clone() }
+        let news: Vec<Signal> = [.Frame { name: "taken", data: std.json.encode(taken) }]
+        if problem.is_empty() { news.insert(0, .Frame { name: "agent", data: std.json.encode(new) }) ?? () }
+        let _ = app.on_msg(.News { items: news })
+        assert app.cursor == if problem.is_empty() { "new" } else { "a" } && app.note == problem
+    }
+}
+
+priv fn arrives(mut a: App) { let _ = a.on_msg(.News { items: [.Frame { name: "agent", data: std.json.encode(some_agent("new", "idle")) }, .Frame { name: "taken", data: "{\"of\":\"jcode:s1\",\"id\":\"new\"}" }] }) }
+
+test "what is typed while a chat comes goes there with the person, and an older draft stays" {
+    for (draft, typed) in [("", ""), ("", "half a message"), ("An old thought", ""), ("An old thought", " and more")] {
+        let app = at_home(80)
+        app.go("a")
+        app.write()
+        app.load_box()
+        app.put_in_box(draft)
+        app.take_over("jcode:s1")
+        press(mut app, typed)
+        arrives(mut app)
+        assert app.cursor == "new" && app.is_writing() && app.box.text() == typed && app.unsent("a") == draft && app.note.is_empty()
+    }
+}
+
+test "a chat that comes does not take the screen when the person went on to another one or changed an older draft" {
+    for elsewhere in [true, false] {
+        let app = at_home(80)
+        app.go("a")
+        app.write()
+        app.load_box()
+        app.put_in_box("An old thought")
+        app.take_over("jcode:s1")
+        if elsewhere { app.go("b") } else { app.put_in_box("A new one") }
+        arrives(mut app)
+        assert app.cursor == if elsewhere { "b" } else { "a" } && app.note.contains("is here") && app.unsent("a") == if elsewhere { "An old thought" } else { "A new one" }
+    }
+}
+
+/// What was sent, and to whom.
+priv fn sent_to(a: App) -> str {
+    let out: Vec<str> = []
+    for c in a.calls { if message_of(c) is .Some((id, text)) { out.push("$id: $text") } }
+    std.text.join(out, ", ")
+}
+
+test "nothing reaches the chat that is being left, and what was typed waits in the one that opens" {
+    for text in ["yes", "2", "go on and delete it", "/close"] {
+        let app = with_question(4)
+        app.now += PAUSE_MS
+        app.write()
+        app.take_over("jcode:s1")
+        app.calls.clear()
+        press(mut app, text)
+        enter(mut app)
+        assert app.note.contains("Nothing was done yet") && app.box.text() == text
+        enter(mut app)
+        assert sent_to(app).is_empty() && !app.calls.any({ c => c is .Close { .. } }) && app.outbox.is_empty() && app.find("b") is .Some(_)
+        arrives(mut app)
+        assert app.cursor == "new" && app.box.text() == text && app.unsent("b").is_empty()
+        app.calls.clear()
+        enter(mut app)
+        assert app.find("b") is .Some(_) && if text == "/close" { app.calls.contains(Call.Close { id: "new", only: false }) } else { sent_to(app) == "new: $text" }
+    }
+    // Begun before it is here and ended after.
+    let app = with_question(4)
+    app.now += PAUSE_MS
+    app.write()
+    app.take_over("jcode:s1")
+    press(mut app, "ye")
+    arrives(mut app)
+    press(mut app, "s")
+    app.calls.clear()
+    enter(mut app)
+    assert sent_to(app) == "new: yes"
+}
+
+test "no key acts on the chat that is being left, wherever the letters went before" {
+    let k = App {}.look.keys
+    let letters: Vec<u32> = ['y', 'w', 'x', 's', 'u', '2', k.close, k.stop, k.delete, k.undo, k.review, k.check, k.go_on, k.go_on_all, k.quit, k.new, k.next, k.previous, k.last, k.agent, k.split, k.pane, k.start_again]
+    for writes in [true, false] {
+        for code in letters {
+            let app = with_question(4)
+            app.writing = writes
+            app.take_over("jcode:s1")
+            app.calls.clear()
+            // Esc on the way there makes keys of the letters again.
+            for esc in [false, true] {
+                if esc { let _ = app.on_key(terminal.KEY_ESCAPE, 0) }
+                assert !(app.on_key(code, 0) is .Quit)
+                assert app.calls.is_empty() && app.outbox.is_empty() && app.cursor == "b" && app.confirm is .None && app.form is .None && !app.split
+                assert if esc { app.note.contains("Nothing was done yet") } else { app.box.text() == std.text.from_scalar(code) }
+            }
+            arrives(mut app)
+            assert app.cursor == "new" && app.is_writing() && app.box.text() == std.text.from_scalar(code)
+        }
+    }
+    // Those that work while a message is typed.
+    let others: Vec<(u32, u8)> = [(terminal.KEY_TAB, terminal.MOD_SHIFT), (terminal.KEY_TAB, 0), ('v', terminal.MOD_CTRL), ('2', terminal.MOD_CTRL), ('2', terminal.MOD_ALT)]
+    for (code, mods) in others {
+        let app = with_question(4)
+        app.take_over("jcode:s1")
+        app.calls.clear()
+        let before = app.mode_of("b")
+        let _ = app.on_key(code, mods)
+        assert app.calls.is_empty() && app.cursor == "b" && app.mode_of("b") == before && app.note.contains("Nothing was done yet")
+        arrives(mut app)
+        // Here it works again.
+        let mode = app.mode_of("new")
+        let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+        assert app.mode_of("new") != mode && app.mode_of("b") == before
+    }
+}
+
+test "when the other chat does not come, an answer begun before waits a moment and then counts" {
+    for text in ["yes", "2"] {
+        for refused in [true, false] {
+            let app = with_question(4)
+            app.now += PAUSE_MS
+            app.write()
+            app.take_over("jcode:s1")
+            press(mut app, text)
+            let _ = app.on_msg(if refused { .Refused { call: .TakeOver { source: "jcode", id: "s1" }, why: "No" } } else { .News { items: [.Frame { name: "taken", data: "{\"of\":\"jcode:s1\",\"problem\":\"No\"}" }] } })
+            app.calls.clear()
+            enter(mut app)
+            assert app.calls.is_empty() && app.note.contains("still in the chat from before") && app.box.text() == text
+            app.now += PAUSE_MS
+            enter(mut app)
+            assert sent_to(app) == "b: $text"
+        }
+    }
+}
+
+/// The app as `start` opens it, without a chat of ours, after the others have come.
+priv fn started(start: Start, chats: Vec<vitals.elsewhere.Chat>) -> App {
+    let app = App { here: "/work", opening: true, start: start.clone() }
+    app.fit(80, 24, 10_000)
+    let _ = app.on_msg(online([]))
+    comes(mut app, chats, 0)
+    app
+}
+
+test "vitals continue and vitals resume with a name find the chats of other programs, when there is none of ours" {
+    let chats: Vec<vitals.elsewhere.Chat> = [other("s1", "Till one", "/else", 9000), other("s2", "Till two", "/work", 8000), other("s3", "Docs", "/work", 7000)]
+    assert started(.Newest, chats).calls.contains(Call.TakeOver { source: "jcode", id: "s2" })
+    assert started(.Newest, chats.slice(0, 1)).note.contains("no chat in this folder")
+    assert started(.Named { word: "docs" }, chats).calls.contains(Call.TakeOver { source: "jcode", id: "s3" })
+    let several = started(.Named { word: "till" }, chats)
+    assert rows_now(several).contains("s1") && rows_now(several).contains("s2") && !several.calls.any({ c => c is .TakeOver { .. } })
+    let none = started(.Named { word: "zebra" }, chats)
+    assert none.picker is .None && none.note.contains("no chat called \"zebra\"")
+    assert rows_now(started(.Choose, chats)) == "jcode:s2 jcode:s3 jcode:s1"
+    // One of ours wins, and nothing is looked for elsewhere.
+    let ours = at_home(80)
+    assert ours.enter_called("Agent a") && ours.cursor == "a" && ours.calls.all({ c => !(c is .Elsewhere { .. }) })
+}
+
+test "the first screen offers to go on with a chat, only when this folder has one" {
+    for (dir, offers) in [("/work", true), ("/else", false)] {
+        let app = started(.Last, [other("s1", "Round the till", dir, 8000)])
+        app.welcome_came("ready")
+        let all = app.firsts()
+        assert (all[all.len() - 1].does is .Resume) == offers && picture(mut app, 80, false).contains("Go on with a chat") == offers
+    }
+}
+
+test "undo says that it does not reach what another program did" {
+    let app = at_home(80)
+    app.go("a")
+    app.skills_here = true
+    assert app.obey("/undo") && app.note == "/undo has nothing to do here yet"
+    app.agents[app.find("a") ?? 0].origin = "jcode:s1"
+    app.skills_here = true
+    assert app.obey("/undo") && app.note == "/undo has nothing to do here yet. What was done in jcode stays"
+}
+
+test "helpers of other programs only show to somebody who searches, and are found by the name jcode gave them" {
+    let app = at_home(100)
+    let owl = vitals.elsewhere.Chat { name: "owl", helper: true, ..other("s1", "Round the till", "/Users/me/work", 6000) }
+    app.open_picker(.Agents)
+    comes(mut app, [owl.clone()], 0)
+    assert !rows_now(app).contains("s1") && picture(mut app, 100, false).contains("3 chats")
+    press(mut app, "owl")
+    assert rows_now(app) == "jcode:s1" && picture(mut app, 100, false).contains("a helper in jcode owl")
+    assert started(.Newest, [vitals.elsewhere.Chat { dir: "/work", ..owl.clone() }]).note.contains("no chat in this folder")
+    let both: Vec<vitals.elsewhere.Chat> = [owl.clone(), vitals.elsewhere.Chat { name: "fox", ..other("s2", "Round the bill", "/else", 5000) }]
+    // One of a person wins.
+    for (word, id) in [("Round the", "s2"), ("OWL", "s1"), ("fox", "s2")] { assert started(.Named { word: word.clone() }, both).calls.contains(Call.TakeOver { source: "jcode", id: id.clone() }) }
+}
+
+test "a chat that jcode shortened says so in its row, also beside one of the same name" {
+    let a = App { user_home: "/Users/me", here: "/work" }
+    let c = vitals.elsewhere.Chat { omitted: 1832, original: true, ..other("s1", "Plan the launch of the shop in spring", "/work", 5) }
+    let row = a.row_of_other(c)
+    assert row.title.starts_with("Plan the launch") && row.title.ends_with(" (newest part)") && row.words == "1,832 older messages are only in the one from Claude"
+    a.abroad.titles.insert(c.title.clone(), 2)
+    a.abroad.facts.insert("jcode:s1", vitals.daemon.Facts { of: "jcode:s1", messages: 18, asked: "Which day is best?" })
+    let row = a.row_of_other(c)
+    assert row.title.ends_with(" (newest part): Which day is best?") && row.asked == "Which day is best?" && row.messages == 18
+    assert a.row_of_other(vitals.elsewhere.Chat { original: false, ..c.clone() }).words.ends_with("older messages are missing")
+}
+
+test "the last words have the person's colour only when they are certainly theirs" {
+    let a = App { user_home: "/Users/me" }
+    let c = other("s1", "Till", "/work", 5)
+    assert glimpse_of(a.row_of_other(c), 60)[0].ink is .Quiet
+    assert glimpse_of(a.row_of_other(vitals.elsewhere.Chat { theirs: true, ..c.clone() }), 60)[0].ink is .You
+    // What was counted knows better than the first look.
+    a.abroad.facts.insert("jcode:s1", vitals.daemon.Facts { of: "jcode:s1", asked: "Go on", theirs: false })
+    assert glimpse_of(a.row_of_other(vitals.elsewhere.Chat { theirs: true, ..c.clone() }), 60)[0].ink is .Quiet
+}
+
+test "the list leaves the last row with its keys in sight, however many chats there are" {
+    for (width, height) in [(120u16, 36u16), (80, 24), (60, 16), (40, 10)] {
+        let app = at_home(width.to_u64())
+        app.open_picker(.Agents)
+        comes(mut app, [other("s$i", "Chat number $i", "/Users/me/work", 8000 + i) for i in 0..60], 0)
+        for _ in 0..30 { let _ = app.on_key(terminal.KEY_UP, 0) }
+        let text = picture_of(mut app, width, height)
+        assert text.contains("Enter open") && text.contains("Chat number") && app.picker is .Some(p) && p.held() is .Some(c) && app.row_called(c.key) is .Some(r) && r.title.starts_with("Chat number") && text.contains(r.title)
+    }
+}

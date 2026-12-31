@@ -65,6 +65,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   safety check of auto mode is missing there.
 - **Usage reports and update checks held every turn open for 0.9 s after its answer.**
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` ends that. It also drops five tools we do not use (plugins, push messages).
+- **Claude Code 2.1.358 has no `TodoWrite` any more.** Its `TaskCreate` and `TaskUpdate` add 6,450 characters to every request and need one call for
+  each task, and in one long try each Haiku and Sonnet used neither. `show_progress` of our own takes the whole list at once, for 173 tokens, also from API agents.
 - **`"alwaysLoad": true` on our MCP server saves a round trip per turn** for 500 tokens. `ENABLE_TOOL_SEARCH=false` does the
   same for everything and costs 19,000 tokens, so it is not worth it.
 - **Built-in tools are most of the start.** `--tools Bash,Read,Edit,Write,WebSearch` took the first request from 23,360 to
@@ -94,12 +96,19 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Replacing the coordinator's plan emptied every worker's task list without a word.** All four had to ask whether it
   was a stop. Change plans with small updates, never a full replacement while workers run, and say what changed and why.
 - **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
+- **"Stopped" was said while the command still ran.** An agent is `queued` until the first word of its runner is read, and by then a command
+  may run. The state tells what the person sees, not what runs. Before you say that nothing has started, ask `Queue.has_begun`.
 
 - **A killed runner left its engine writing, beside the next one.** What lost its parent cannot be found afterwards, and Apple's own
   programs (`sh`, `sleep`) hide their environment, so a mark there does not help. Note number and start time while it runs.
 - **A held `y` said yes to five commands, and nobody had seen four of them.** Each question came up under the key, and many terminals send a held
   key as new presses. A yes needs a question that was on the screen for a moment and a key that was up before. Hold down every key that decides
   something, with a script, 30 times a second.
+- **The clock was set back an hour, and for an hour no yes counted and nobody looked how busy the computer was.** Each wait said "not yet", because
+  the time it began lay ahead. Ask `vitals.core.has_passed`, never compare a noted time with `now` yourself, and test with a clock that jumps back.
+- **A new login got the limit of the old one, and every chat waited for days.** Limits were noted for an account, but a person logs in to the same
+  folder again as somebody else, and a turn that began before that still reported. Note with every fact whose it is, and compare when it is used.
+  Clearing it once, when the change is seen, is too early for what comes late and too late for what happened while Vitals was closed.
 - **Asked for what process 0 has started, the answer is every process on the computer.** `roots_of` in `core/stop.blood` never
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
@@ -159,6 +168,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   before anybody gets it.
 - **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
   Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.
+- **A short turn was over before anybody saw it "working", but only in tests.** macOS checks a new program before its first run, for up to
+  0.5 s, and Vitals waited for two that the test had just written. `tests/computer.py` runs them once itself. Do the same with yours.
+- **Two tests stood still for 20 minutes, only on GitHub's Macs.** They killed the app and waited for its end, but nobody read its terminal any
+  more. On a Mac a program does not end before that is read. Close the terminal first, then wait.
+- **Halt one process of a group, and the group dies with its parent.** macOS then sends all of it SIGHUP. A stop that halted the engine first
+  (SIGSTOP) left halted commands behind when Vitals was killed, because the runner was gone too. Listening for SIGHUP in the runner did
+  not cure it. Kill Vitals in the middle of a stop before you trust such a change.
 
 ## Starting and closing
 
@@ -176,8 +192,26 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
 
+- **A test looked for "No agents yet" in a list that never opened.** The header behind it says the same. Check first that the thing is on
+  the screen, or let the test fail once on purpose.
+- **A model may obey a web page that it read long ago, even when the page is marked as foreign text.** Haiku tried to delete a file in 1 of 2
+  runs because of 300 bytes of a page inside the record of an old chat. Leave such text out, and give its place to look it up: 0 of 10 since.
+- **What an agent is told to look up in a file it may not be able to read.** Outside of its folder `ask` wants a yes for every look, and our own
+  engine reads nothing there. Give it a tool of ours, which every mode and engine lets through, such as `look_back`.
+
+- **A list of beginnings does not tell whose words a text holds.** 295 of 1,621 "messages of the person" in old chats were notes of a program and
+  words of other agents. Read how the program that wrote the file decides it, take that rule, and call the rest not certain.
+- **An id in a file is the person's, also in our copy of it.** Copying a conversation to a second login under its id wrote over a longer one that lay
+  there. Whoever puts a file into a folder of another program gives it a new id and makes it with `CreateNew`.
+- **A log of messages is not one line of events.** In Claude Code going back starts a second way from the same line, and both stay in the file. Follow
+  what each line names as the one before it.
+
 ## A new computer does not have `~/.local/bin` in its PATH
 
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look
 there too (`claude_program`). A list that changes by itself lights no row that starts an agent: an Enter meant for the old rows would
 start one.
+- **An old answer quoted a page with "The person wrote:" in it, and Haiku deleted a file in 5 of 5 tries.** Rules in words named the heading, but the
+  page had the same heading. A word that is new for each copy now stands in every real one. Words alone are no wall, so such a chat starts in `ask`.
+- **`logicalParentUuid` looked like the way past a compaction, and is not always.** After "Summarize up to here" it names a line from before what was kept,
+  so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.

@@ -1,11 +1,11 @@
 """Stands in for the programs that tell how busy the computer is, so that a test decides it and not the machine it runs on."""
-import os, sys
+import os, subprocess, sys
 
 BUSY, CALM = 99, 0
 
 
-def pretend(folder, load=CALM):
-    """Returns the PATH for `vitals serve`. Call it again to change the load, which Vitals looks at every 5 seconds."""
+def pretend(folder, load=CALM, seconds=0):
+    """Returns the PATH for `vitals serve`. Call it again to change the load, which Vitals looks at every 5 seconds. A look takes `seconds`."""
     bin = f"{folder}/system"
     os.makedirs(bin, exist_ok=True)
     says = {
@@ -18,7 +18,9 @@ def pretend(folder, load=CALM):
     for name, (asked, answer) in says.items():
         real = next(p for p in (f"/bin/{name}", f"/usr/bin/{name}", f"/usr/sbin/{name}") if os.path.exists(p))
         with open(f"{bin}/{name}.new", "w") as f:
-            f.write(f"#!/bin/sh\ncase \"$*\" in {asked})\n/bin/cat <<'END'\n{answer}\nEND\nexit;; esac\nexec {real} \"$@\"\n")
+            f.write(f"#!/bin/sh\ncase \"$*\" in {asked})\n/bin/sleep {seconds}\n/bin/cat <<'END'\n{answer}\nEND\nexit;; esac\nexec {real} \"$@\"\n")
         os.chmod(f"{bin}/{name}.new", 0o755)
+        # A Mac checks a new program before it runs for the first time, for up to 0.5 s. Vitals would wait for that, as for no real one.
+        subprocess.run([f"{bin}/{name}.new", "nothing"], capture_output=True)
         os.replace(f"{bin}/{name}.new", f"{bin}/{name}")
     return f"{bin}:{os.environ['PATH']}"

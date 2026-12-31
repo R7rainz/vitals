@@ -89,6 +89,7 @@ turn had already run tools, the next account is told what was done, so work is n
 | `insight/` | statistics, prompt check, habit suggestions |
 | `tui/` | the terminal app, the main interface |
 | `panes/` | which terminal the app runs in, and the words that open a pane there. Draws nothing |
+| `elsewhere/` | reads the chats of other programs, one file per program, and makes a chat of ours out of one. Never writes to theirs |
 | `skills/` | instructions an agent loads when a task needs them |
 | `cli/` | command line entry points |
 | `config/` | reads `vitals.lua` |
@@ -99,9 +100,10 @@ Dependencies point one way: `cli` and `daemon` may use everything, `engines` and
 
 ## The helpers of the open chat
 
-`tui/team.blood` decides who is in it, who is in the light and what the keys do. `tui/score.blood` turns timelines into bars and knows nothing
-of the screen. The timelines are the `columns` that `/split` uses too, with the lead's as the first. Each one is loaded once, only for a
-helper that has a row, and then follows the live stream. `Agent.beats` is not used here, because it has no moments.
+`tui/team.blood` decides who is in it, who is in the light and what the keys do, `tui/helpers.blood` draws the rows. What a helper does and how far
+it is comes from its record. What it said at the end comes from its timeline, one of the `columns` that `/split` uses too, with the lead's as the
+first. Each one is loaded once, only for a helper that has a row, and then follows the live stream. `tui/pulse.blood` turns the newest steps of an
+agent (`Agent.beats`) into the heartbeat and knows nothing of the screen.
 
 ## Panes
 

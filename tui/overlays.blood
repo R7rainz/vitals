@@ -3,12 +3,15 @@ namespace vitals.tui
 
 /// Rows for choices in the finder.
 pub fn App.picker_rows(a: App) -> u64 {
+    let .Some(p) = a.picker else { return 3 }
     // The chat has to stay in sight above the list of its messages.
-    let part: u64 = if a.picker is .Some(p) && p.seek is .Messages { 45 } else { 68 }
+    if p.lists_chats() { return a.chat_rows() }
+    let part: u64 = if p.seek is .Messages { 45 } else { 68 }
     std.num.max<u64>(std.u64.saturating_sub(a.height * part / 100, 4), 3)
 }
 
 fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
+    if p.lists_chats() { return a.draw_chats(mut v, t, p) }
     let width = if a.width < 120 { a.width } else { a.width * 78 / 100 }
     let inner = width - 4
     let rows = a.picker_rows()
@@ -22,7 +25,7 @@ fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
         ])
         a.draw_line_input(mut v, t, "> ", p.input, inner)
         if p.shown.is_empty() { a.line(mut v, t, inner, false, [Piece { text: "  ${a.why_empty(p)}", ink: .Soft }]) }
-        let top = std.u64.saturating_sub(p.at + 1, rows)
+        let top = p.first(rows)
         for i in top..std.num.min<u64>(top + rows, p.shown.len()) {
             let c = p.all[p.shown[i]]
             let here = i == p.at
@@ -53,14 +56,18 @@ fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
     }
 }
 
-priv fn App.why_empty(a: App, p: Picker) -> str {
+fn App.why_empty(a: App, p: Picker) -> str {
     let typed = p.input.text().trim().len()
     if p.seek is .Histories && typed < LEAST { return "Type words that an agent wrote, was asked or did" }
     if p.seek is .Histories && !a.searching.is_empty() { return "Searching..." }
     if p.seek is .Deleted { return if typed > 0 { "Nothing fits" } else { "A chat you delete comes here. It stays until you delete it for good" } }
     if p.seek is .Closed && typed == 0 { return "A chat you close comes here, with everything in it" }
-    if typed > 0 { "Nothing fits" } else if p.seek is .Folders { "No agent has worked in a folder yet" } else { "No agents yet" }
+    if p.seek is .Agents && a.abroad.loads { return "Looking for chats of other programs..." }
+    if typed > 0 { "Nothing fits" } else if p.seek is .Folders { "No agent has worked in a folder yet" } else { "No chats yet" }
 }
+
+/// Those have columns, see chats.blood.
+fn Picker.lists_chats(p: Picker) -> bool { p.seek is .Agents | .Closed }
 
 /// One line to type in, with the caret where the terminal shows its own.
 fn App.draw_line_input(a: App, mut v: tui.View<Msg>, t: tui.Theme, sign: str, input: tui.TextInputState, width: u64) {
@@ -75,10 +82,10 @@ fn App.draw_line_input(a: App, mut v: tui.View<Msg>, t: tui.Theme, sign: str, in
 }
 
 fn App.draw_typing(a: App, mut v: tui.View<Msg>, t: tui.Theme, q: tui.TextInputState) {
-    let up = 2
-    v.overlay("search", anchor: .Absolute, offset_x: a.box_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, up).to_i16(),
-        width: wide(a.box_width()), height: .fixed(1), background: t.selected, backdrop: false) { mut v =>
-        a.draw_line_input(mut v, t, " Search: ", q, a.box_width())
+    // Where one writes otherwise.
+    v.overlay("search", anchor: .Absolute, offset_x: a.box_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, a.box_low()).to_i16(),
+        width: wide(a.box_width()), height: wide(a.text_rows()), background: t.overlay, backdrop: false) { mut v =>
+        a.draw_line_input(mut v, t, "${std.text.repeat(" ", a.margin())}Search: ", q, a.box_width() - a.margin())
     }
 }
 

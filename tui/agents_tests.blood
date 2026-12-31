@@ -21,6 +21,11 @@ test "the overview takes the window, and Enter goes to the chat" {
     let _ = app.on_key('g', terminal.MOD_CTRL)
     app.fit(120, 40, 10_000)
     assert app.agent_rows() == 1 && app.list_rows() == app.talk_rows()
+    // A copy of its own lies in a folder with a number for a name.
+    app.agents[0].dir = "/data/copies/a1f006"
+    app.agents[0].project = "/work/shop"
+    let shown = picture_of(mut app, 120, 40)
+    assert shown.contains("shop") && !shown.contains("a1f006")
 }
 
 /// The overview over `a` (works), `b` (asks question 7) and `c`, with `b` lit.
@@ -36,7 +41,7 @@ fn over() -> App {
 
 test "what is typed on the overview goes to the lit agent, and the line says who that is" {
     let app = over()
-    assert app.cursor == "b" && picture_of(mut app, 120, 40).contains("Agent b  Your answer")
+    assert app.cursor == "b" && picture_of(mut app, 120, 40).contains("Agent b   Your answer")
     press(mut app, "blue")
     enter(mut app)
     assert app.calls == [Call.Prompt { id: "b", text: "blue", question: 7, mode: "auto" }] && app.is_overview() && app.box.input.is_empty()
@@ -44,7 +49,7 @@ test "what is typed on the overview goes to the lit agent, and the line says who
     // A text stays with the agent it was typed for.
     press(mut app, "half")
     let _ = app.on_key(terminal.KEY_DOWN, 0)
-    assert app.cursor == "a" && picture_of(mut app, 120, 40).contains("Agent a  What next?")
+    assert app.cursor == "a" && picture_of(mut app, 120, 40).contains("Agent a   What next?")
     press(mut app, "go on")
     enter(mut app)
     assert app.calls == [Call.Prompt { id: "a", text: "go on", question: 0, mode: "auto" }] && app.unsent("b") == "half"
@@ -70,7 +75,7 @@ test "a yes to a question that is not all in sight opens the chat, with the yes 
 test "above the first agent nothing is lit, and a message starts a new chat without leaving the overview" {
     let app = over()
     let _ = app.on_key(terminal.KEY_UP, 0)
-    assert app.cursor.is_empty() && picture_of(mut app, 120, 40).contains("New chat  What should be done in /p?")
+    assert app.cursor.is_empty() && picture_of(mut app, 120, 40).contains("New chat   What should be done in /p?")
     let _ = app.on_key(terminal.KEY_UP, 0)
     press(mut app, "build it")
     enter(mut app)

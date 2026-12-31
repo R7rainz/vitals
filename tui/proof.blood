@@ -19,7 +19,7 @@ pub fn App.undo(mut a: App) {
         a.start_reading()
         return a.say("Press ${key_name(a.look.keys.undo)} again to undo its last change", false)
     }
-    let at = a.reader.change() ?? return a.say("There are no changed files to undo here", false)
+    let at = a.reader.change() ?? return a.say("There are no changed files to undo here${a.but_elsewhere()}", false)
     a.pane = .Story
     a.reader.picked = .Some(at)
     let i = a.reader.story.items[at]
@@ -109,4 +109,11 @@ pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
         .Some(.Tmux { install }) => .Some(tmux_question(install, width))
         _ => .None
     }
+}
+
+/// The end of a sentence that there is nothing to undo: what another program did before the chat came here stays as it is.
+fn App.but_elsewhere(a: App) -> str {
+    let i = a.find(a.cursor) ?? return ""
+    let at = a.agents[i].origin.split_once(":") ?? return ""
+    ". What was done in ${vitals.elsewhere.source_name(at.before)} stays"
 }

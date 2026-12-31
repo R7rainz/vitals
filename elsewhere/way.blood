@@ -1,0 +1,94 @@
+/// What the person took back in Claude Code, by going back to an earlier message or by writing one anew, or wrote in a second window. Nothing says so in
+/// the file. But each line names the one before it, so then two messages of the person stand behind the same line, and only one of them leads to the end.
+namespace vitals.elsewhere
+
+const PERSON: u8 = 1
+const OTHERS: u8 = 2
+/// A command that the person gave to Claude Code itself. It is no message, but going back can end with one.
+const TYPED: u8 = 3
+
+/// The lines of a chat in their order: which one it is, which one it names as the one before, and who speaks in it, 0 for nobody. In those of `rooms`
+/// Claude Code made room.
+struct Way { ids: Vec<u64> = [], before: Vec<u64> = [], voices: Vec<u8> = [], rooms: Set<u64> = Set.new() }
+
+fn Way.add(mut w: Way, id: str, before: str, voice: u8) {
+    w.ids.push(number_of(id))
+    w.before.push(number_of(before))
+    w.voices.push(voice)
+}
+
+/// 64 bits of an id of Claude Code. The ids of a long chat would take many MB as text. 0 for none.
+fn number_of(id: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..std.num.min<u64>(id.len(), 18) {
+        let b = id.byte(i)
+        if b == '-' { continue }
+        n = (n << 4) | (if b >= 'a' { b - 'a' + 10 } else { b & 15 }).to_u64() & 15
+    }
+    n
+}
+
+/// The last line before `i` with this id. They stand close together.
+priv fn Way.find_before(w: Way, i: u64, id: u64) -> Option<u64> {
+    let at = i
+    while at > 0 {
+        at -= 1
+        if w.ids[at] == id { return .Some(at) }
+    }
+    .None
+}
+
+/// What does not lead to the end: its lines, and how many messages of the person are among them. `windows` counts those that they certainly wrote in a
+/// second window on the same chat, because both went on at the same time. Two windows one after the other look as if the person had gone back, so of the
+/// ones in `back` nobody can tell. `unclear` is whether the file does not say where the chat went on after it made room.
+struct Beside { lines: Set<u64> = Set.new(), back: u64 = 0, windows: u64 = 0, unclear: bool = false }
+
+/// Who spoke, and in which line.
+@derive(Copy)
+struct Spoke { who: u8 = 0, at: u64 = 0 }
+
+fn Spoke.is_theirs(s: Spoke) -> bool { s.who == PERSON || s.who == TYPED }
+
+/// Where a line beside the way belongs to. `may` is where the person may have gone back, and from their message `root` on it is `gone`.
+/// `instead` is the line on the way that they wrote behind the same one.
+@derive(Copy)
+struct Branch { may: bool = false, gone: bool = false, root: u64 = 0, instead: u64 = 0 }
+
+/// The lines that count no more. Only what is certain: steps that ran at once and news of programs lie beside the way too.
+fn Way.beside(w: Way) -> Beside {
+    let n = w.ids.len()
+    // Who spoke next on the way to the end, for each line on it.
+    let next: Vec<Option<Spoke>> = [.None for _ in 0..n]
+    let (i, spoke, first) = (n, Spoke {}, Spoke {})
+    let out = Beside {}
+    while i > 0 {
+        let at = i - 1
+        next[at] = .Some(spoke)
+        if w.voices[at] != 0 { spoke = Spoke { who: w.voices[at], at } }
+        if w.before[at] == 0 { first = spoke; break }
+        // When the line is not there, Claude Code made room here. What stands before that was not taken back.
+        i = if w.find_before(at, w.before[at]) is .Some(x) { x + 1 } else {
+            if at > 0 && w.rooms.contains(at) { out.unclear = true }
+            at
+        }
+    }
+    let branches: Vec<Branch> = [Branch {} for _ in 0..n]
+    let theirs: Map<u64, u64> = Map.new()
+    let late: Set<u64> = Set.new()
+    for i in 0..n {
+        if next[i] is .Some(_) { continue }
+        let b = if w.before[i] == 0 { Branch { may: first.is_theirs(), instead: first.at } }
+            else if w.find_before(i, w.before[i]) is .Some(x) { if next[x] is .Some(s) { Branch { may: s.is_theirs(), instead: s.at } } else { branches[x] } }
+            else if i > 0 { branches[i - 1] } else { Branch {} }
+        if b.may && w.voices[i] == PERSON { b = Branch { gone: true, root: i, instead: b.instead } } else if w.voices[i] == OTHERS { b.may = false }
+        branches[i] = b
+        if !b.gone { continue }
+        let _ = out.lines.insert(w.ids[i])
+        if w.voices[i] != PERSON { continue }
+        theirs.insert(b.root, (theirs.get_cloned(b.root) ?? 0) + 1)
+        // Who has gone back does not write there again.
+        if i > b.instead { let _ = late.insert(b.root) }
+    }
+    for (root, count) in theirs.entries() { if late.contains(root) { out.windows += count } else { out.back += count } }
+    out
+}

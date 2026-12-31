@@ -10,6 +10,10 @@ pub struct Turn {
     pub accounts: Vec<str> = []
     pub session: str = ""
     pub session_account: str = ""
+    /// Whether `session` is still the person's own in Claude Code. It goes on under another id then, and nothing is written into it.
+    pub theirs: bool = false
+    /// The line of `session` after which it goes on, empty for its end.
+    pub held_at: str = ""
     /// The agent's events numbered below this are what happened before the prompt.
     pub before: u64 = 0
     /// Those in words, for an account that has not seen them. The runner fills it in when it needs to.
@@ -49,6 +53,9 @@ pub fn emit(e: vitals.core.Event) needs { std.sys.Stdio } {
     line.push("\n")
     let _ = try std.sys.Stdio.write_out(line)
 }
+
+/// Whether `clip` took something away.
+pub fn is_clipped(text: str) -> bool { text.ends_with(" more bytes") && text.contains("\n... ") }
 
 /// `text` cut to `max` bytes on a character boundary, saying how much was left out.
 pub fn clip(text: str, max: u64) -> str {

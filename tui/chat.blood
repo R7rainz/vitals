@@ -134,7 +134,8 @@ priv fn App.recall(mut a: App, up: bool) {
 fn App.send(mut a: App) {
     let text = a.box.text()
     if a.is_overview() && text.starts_with("@") { return a.write_to(text[1..].clone()) }
-    if a.obey(text) { return }
+    // It stays in the box and goes along to the chat that opens.
+    if a.holds_back() || a.obey(text) { return }
     text = text.trim()
     if text.is_empty() {
         if a.needs_login() { a.login_again() } else if a.rows_unread() > 0 && !a.has_read_question() && !a.is_lit() {
@@ -191,7 +192,7 @@ fn App.has_read_question(mut a: App) -> bool {
     if a.enlarge_question(i) { return false }
     let (seq, top, tall) = (a.reader.story.items[i].seq, a.reader.heights.top(i), a.reader.heights.height(i))
     let from = a.reader.heights.visible_range(a.reader.page, 0).offset_y
-    let began = top < from + a.reader.page && (from <= top || a.read_from_start == seq)
+    let began = top < from + a.reader.page && from < top + tall && (from <= top || a.read_from_start == seq)
     if began && from + a.reader.page >= top + tall { return true }
     let step = std.num.max<i64>(a.reader.page - 1, 1)
     let parts = (std.num.max<i64>(tall - a.reader.page, 0) + step - 1) / step + 1
@@ -263,7 +264,7 @@ fn App.message_done(mut a: App, call: Call, taken: bool) -> bool {
 /// Ctrl+C stops the turn. Without one it empties the box, and closes the app only when pressed twice.
 fn App.interrupt(mut a: App) -> tui.Action {
     if a.confirm is .Some(_) || a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_) { return a.on_key(terminal.KEY_ESCAPE, 0) }
-    if a.pressed_at > 0 && since(a.pressed_at, a.now) < AGAIN_MS { return .Quit }
+    if a.pressed_at > 0 && !vitals.core.has_passed(a.pressed_at, a.now, AGAIN_MS) { return .Quit }
     // On the overview it is about the app: `s` stops the lit agent, and asks first.
     let works = a.has_box() && !a.is_overview() && (if a.find(a.cursor) is .Some(i) { a.agents[i].is_running() || a.helpers_of(a.cursor).0 > 0 } else { false })
     if works {

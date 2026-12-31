@@ -23,10 +23,11 @@ test "a turn reads as request, calls, answer and end" {
     let usage = vitals.core.Event { tokens_in: 1000, tokens_out: 500, ..ev(6, "usage", "") }
     let good = s.fill([ev(1, "user", "Fix it"), ev(2, "session", "x"), step, result, ev(5, "say", "Done."), usage, ev(7, "done", "")])
     assert good
-    assert shown(s) == "Asked: Fix it | Step: a.txt | Say: Done. | Ended: "
+    assert shown(s) == "Asked: Fix it | Step: a.txt | Say: Done."
     let read = s.items[place_of(s, "a.txt")]
     assert read.state is .Failed && read.output == "gone" && read.took == 1000 && read.name == "read_file"
-    assert s.items[s.items.len() - 1].why == "1.5k tokens"
+    // What it used stands with the row of the turn, for those who open it.
+    assert s.items[pulse_in(s)].why == "1.5k tokens"
 }
 
 test "live pieces grow one answer, and the full answer replaces them" {
@@ -62,7 +63,7 @@ test "events are never lost and never doubled" {
 test "a finished turn that asked something waits for the answer" {
     let s = Story.new("a1", 0)
     let _ = s.fill([ev(1, "user", "Go"), ev(2, "need", "Which one?"), ev(3, "done", "")])
-    assert shown(s) == "Asked: Go | Question: Which one? | Ended: "
+    assert shown(s) == "Asked: Go | Question: Which one?"
 }
 
 test "text from an agent cannot steer the terminal" {
@@ -78,9 +79,9 @@ test "changed files and a check are one line that unfolds, and can be found" {
     let _ = s.fill([ev(1, "user", "Fix it"), changed, check])
     assert shown(s) == "Asked: Fix it | Note: 1 file changed | Warning: Not proved: `npm test` failed"
     assert s.fits(2, "login.ts") && s.fits(3, "tests failed")
-    let closed = lines_of(s.items[3], Name { text: "opus" }, Look {}, 60).len()
+    let closed = lines_of(s.items[3], "opus", Look {}, 60).len()
     s.toggle(3)
-    assert closed == 1 && lines_of(s.items[3], Name { text: "opus" }, Look {}, 60).len() == 2
+    assert closed == 1 && lines_of(s.items[3], "opus", Look {}, 60).len() == 2
 }
 
 fn call_of(seq: u64, tool: str, call: str, input: str) -> vitals.core.Event {
@@ -126,10 +127,24 @@ test "a question shows by itself, and the call that asked it only when it failed
         let _ = s.fill([ev(1, "user", "Go"), start.clone(), call_of(3, "mcp__vitals__ask_person", "", "{}"), ev(4, "need", "Which **one**?"), result_of(5, "mcp__vitals__ask_person", good)])
         assert shown(s) == if good { "Asked: Go | Question: Which **one**?" } else { "Asked: Go | Step:  | Question: Which **one**?" }
         let at = place_of(s, "Which **one**?")
-        assert text_of(lines_of(s.items[at], Name { text: "opus" }, Look {}, 60)) == "\n? Which one?" && s.items[at].state is .Running
+        assert text_of(lines_of(s.items[at], "opus", Look {}, 60)) == "\nWhich one?" && s.items[at].state is .Running
         let _ = s.fill([ev(6, "user", "This")])
         assert s.items[at].state is .Ok
     }
+}
+
+test "what a turn led to stands before the question it ended with" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), ev(2, "need", "Which one?"), vitals.core.Event { detail: "M\ta.txt", ..ev(3, "changed", "1 file changed") }, vitals.core.Event { ok: false, ..ev(4, "check", "Not proved: `npm test` failed") }, ev(5, "done", "Finished")])
+    assert shown(s) == "Asked: Go | Note: 1 file changed | Warning: Not proved: `npm test` failed | Question: Which one?"
+    assert [i.gap for i in s.items if i.kind is .Note | .Warning] == [true, false] && s.question() is .Some(_)
+    // Once it has its answer, what comes later stands below again.
+    let _ = s.fill([ev(6, "user", "This"), vitals.core.Event { detail: "M\tb.txt", ..ev(7, "changed", "1 file changed") }])
+    assert shown(s).ends_with("Question: Which one? | Asked: This | Note: 1 file changed")
+    // Alone in the chat it is no trouble either.
+    let first = Story.new("a1", 0)
+    let _ = first.fill([ev(1, "need", "Which one?"), ev(2, "changed", "1 file changed")])
+    assert shown(first) == "Note: 1 file changed | Question: Which one?"
 }
 
 test "a message for a working agent waits apart until its turn starts, and a stop drops only those of other agents" {
@@ -162,7 +177,7 @@ test "what came while no account was free is read with the next thing it is told
 
 fn looks(s: Story) -> str {
     let out: Vec<Line> = []
-    for i in s.items { out.append_move(lines_of(i, Name { text: "opus" }, Look {}, 60)) }
+    for i in s.items { out.append_move(lines_of(i, "opus", Look {}, 60)) }
     text_of(out)
 }
 
@@ -175,9 +190,10 @@ test "a conversation looks like one" {
         call_of(7, "Bash", "", "{\"command\":\"npm test\"}"), vitals.core.Event { detail: "1\n2\n3\n4\n5\n6\n7", ..result_of(9, "Bash", true) }
         ev(10, "say", "Done."), vitals.core.Event { tokens_in: 200_000, tokens_out: 36_000, ..ev(11, "usage", "") }, ev(29, "done", "Finished"),
     ])
-    assert looks(s) == "\nFix the readme\n\n\n\nDone.\n\n${std.text.repeat(" ", 49)}236k tokens"
+    assert looks(s) == "\n\nFix the readme\n\n\nDone.\n\n"
+    assert s.items[pulse_in(s)].why == "236k tokens"
     s.show_work(true)
-    assert looks(s) == "\nFix the readme\n\n\n\nI'll look at it first.\n\n READ      README.md\n CHANGED   README.md${std.text.repeat(" ", 35)}+1 -1\n            a\n           -b\n           +c\n RAN       npm test${std.text.repeat(" ", 39)}2s\n           1\n           2\n           3\n           4\n           ▸ 3 more lines\n\nDone.\n\n${std.text.repeat(" ", 49)}236k tokens"
+    assert looks(s) == "\n\nFix the readme\n\n\nI'll look at it first.\n\nread      README.md\nchanged   README.md${std.text.repeat(" ", 36)}+1 -1\n           a\n          -b\n          +c\nran       npm test${std.text.repeat(" ", 40)}2s\n          1\n          2\n          3\n          4\n          ▸ 3 more lines\n\nDone.\n\n"
 }
 
 test "with an answer the agent has read what others sent meanwhile, and only that" {
@@ -233,7 +249,7 @@ test "a question that waited for a yes says so when nothing was done" {
     for (events, those) in cases {
         let s = Story.new("a", 0)
         assert s.fill(events)
-        assert [i.seq for i in s.items if text_of(lines_of(i, Name {}, Look {}, 40)).contains("Nothing was changed")] == those
+        assert [i.seq for i in s.items if text_of(lines_of(i, "", Look {}, 40)).contains("Nothing was changed")] == those
     }
 }
 
@@ -251,10 +267,12 @@ test "a step the person was asked about goes on in the same turn, and a no says 
 /// What stands beside the bars of the newest turn, and the tags of its steps once they are open.
 priv fn steps_told(s: Story) -> str {
     let out: Vec<str> = []
+    let head = ""
     for i in s.items {
-        if i.kind is .Pulse { out = ["${std.text.join([w.text.clone() for w in words_of(i.tally)], ", ")}${if i.beats.any({ b => b.state is .Failed }) { ", red" } else { "" }}"] }
-        if i.kind is .Step { out.push(std.text.join(join_text(lines_of(Item { shut: false, gap: false, took: 0, ..i.clone() }, Name {}, Look {}, 60)[0].pieces).split(" ").filter { w => !w.is_empty() }, " ")) }
+        if i.kind is .Pulse { head = "${std.text.join([w.text.clone() for w in words_of(i.tally)], ", ")}${if i.beats.any({ b => b.state is .Failed }) { ", red" } else { "" }}" }
+        if i.kind is .Step { out.push(std.text.join(join_text(lines_of(Item { shut: false, gap: false, took: 0, ..i.clone() }, "", Look {}, 60)[0].pieces).split(" ").filter { w => !w.is_empty() }, " ")) }
     }
+    out.insert(0, head) ?? ()
     std.text.join(out, " | ")
 }
 
@@ -269,29 +287,29 @@ test "a step that waits for a yes did not run yet, and a no is no failure" {
     let s = Story.new("a", 0)
     // Two at once, asked about one after the other.
     let _ = s.fill([ev(1, "user", "Go"), does(2, "c1", "make"), does(3, "c2", "rm x"), asks_about(4, "make")])
-    assert steps_told(s) == "asks for 1 command | ASKS make | RUNS rm x"
+    assert steps_told(s) == "asks for 1 command | asks make | runs rm x"
     let _ = s.fill([vitals.core.Event { call: "4", ..ev(5, "answer", "yes") }])
-    assert steps_told(s) == " | RUNS make | RUNS rm x"
+    assert steps_told(s) == " | runs make | runs rm x"
     let _ = s.fill([vitals.core.Event { call: "c1", tool: "Bash", ..ev(6, "result", "") }, asks_about(7, "rm x")])
-    assert steps_told(s) == "ran 1 command, asks for 1 command | RAN make | ASKS rm x"
+    assert steps_told(s) == "ran 1 command, asks for 1 command | ran make | asks rm x"
     let no = vitals.core.Event { call: "c2", tool: "Bash", ok: false, why: vitals.core.REFUSED, detail: "${vitals.core.SAID_NO}. Do not", ..ev(9, "result", "") }
     let _ = s.fill([vitals.core.Event { call: "7", ok: false, ..ev(8, "answer", "no") }, no.clone()])
-    assert steps_told(s) == "ran 1 command, you said no | RAN make | REFUSED rm x"
-    for i in s.items { if i.is_no() { assert !lines_of(Item { shut: false, took: 3000, ..i.clone() }, Name {}, Look {}, 60)[0].pieces.any({ p => p.ink is .Bad }) } }
+    assert steps_told(s) == "ran 1 command, you said no | ran make | refused rm x"
+    for i in s.items { if i.is_no() { assert !lines_of(Item { shut: false, took: 3000, ..i.clone() }, "", Look {}, 60)[0].pieces.any({ p => p.ink is .Bad }) } }
     // What Claude Code holds back by itself, and what broke, did go wrong.
     let _ = s.fill([does(10, "c3", "ls"), vitals.core.Event { call: "c3", seq: 11, detail: "Too risky", ..no.clone() }])
-    assert steps_told(s).ends_with("RAN make | REFUSED rm x | REFUSED ls") && steps_told(s).starts_with("ran 1 command, you said no, 1 failed, red | ")
+    assert steps_told(s).ends_with("ran make | refused rm x | refused ls") && steps_told(s).starts_with("ran 1 command, you said no, 1 failed, red | ")
     // One that nobody answered did not run. One that was cut off did.
     let _ = s.fill([does(12, "c4", "one"), does(13, "c5", "two"), asks_about(14, "two"), ev(15, "stopped", "Stopped")])
-    assert steps_told(s).starts_with("ran 2 commands, ") && steps_told(s).ends_with("RAN one | ASKED two") && !steps_told(s).contains("asks for")
+    assert steps_told(s).starts_with("ran 2 commands, ") && steps_told(s).ends_with("ran one | asked two") && !steps_told(s).contains("asks for")
 }
 
-priv fn rows(s: Story) -> str { std.text.join([text_of(lines_of(Item { gap: false, ..i.clone() }, Name {}, Look {}, 60)) for i in s.items if i.kind is .Question | .Note], "\n") }
+priv fn rows(s: Story) -> str { std.text.join([text_of(lines_of(Item { gap: false, ..i.clone() }, "", Look {}, 60)) for i in s.items if i.kind is .Question | .Note], "\n") }
 
 test "an answered question is one row, with all of it behind that" {
     let s = Story.new("a", 0)
     let _ = s.fill([ev(1, "user", "Go"), does(2, "c1", "git push"), asks_about(3, "git push")])
-    assert rows(s).starts_with("? Run this command?\n") && !s.items[s.question() ?? 0].is_answered()
+    assert rows(s).starts_with("Run this command?\n") && !s.items[s.question() ?? 0].is_answered()
     let _ = s.fill([vitals.core.Event { call: "3", ..ev(4, "answer", "yes") }])
     assert rows(s) == "▸ You said yes: git push"
     let _ = s.fill([does(5, "c2", "rm x"), asks_about(6, "rm x"), vitals.core.Event { call: "6", ok: false, ..ev(7, "answer", "keep it") }])
@@ -301,16 +319,16 @@ test "an answered question is one row, with all of it behind that" {
     let _ = s.fill([vitals.core.Event { tool: "Edit", call: "c3", detail: "{\"file_path\":\"a.txt\"}", ..ev(8, "tool", "") }, vitals.core.Event { why: "step", detail: std.json.encode(Wanted { tool: "Edit", input: "{\"file_path\":\"a.txt\"}" }), ..ev(9, "need", "Change this file?") }])
     assert s.items[s.items.len() - 1].gap
     let _ = s.fill([vitals.core.Event { call: "9", ..ev(10, "answer", "yes") }])
-    assert rows(s).ends_with("\n▸ You said yes: change a.txt") && !s.items[s.items.len() - 1].gap
+    assert rows(s).ends_with("\n▸ You said yes: change a.txt") && [i.gap for i in s.items if i.kind is .Question] == [true, false, false]
     // The search finds what is behind it, and the person can open it.
-    let at: u64 = 3
+    let at: u64 = 2
     assert s.items[at].kind is .Question && s.has(at, "let it") == (false, true)
     s.toggle(at)
-    assert rows(s).starts_with("▾ Run this command?\n  \n  Command: git push\n") && s.has(at, "let it") == (true, false)
+    assert rows(s).starts_with("Run this command?\n\nCommand: git push\n") && s.has(at, "let it") == (true, false)
     // Without a step the question itself says what it was, and a question for words stays as it is.
     let t = Story.new("a", 0)
     let _ = t.fill([wish(1), sent(2, "user", "you", "yes"), wish(3), sent(4, "user", "you", "Later"), ev(5, "need", "Which colour?"), sent(6, "user", "you", "Red")])
-    assert rows(t) == "▸ You said yes: Change this setting? notify.need: false → t…\n▸ You did not say yes: Change this setting? notify.need: fa…\n  Nothing was changed\n? Which colour?"
+    assert rows(t) == "▸ You said yes: Change this setting? notify.need: false → t…\n▸ You did not say yes: Change this setting? notify.need: fa…\nNothing was changed\nWhich colour?"
     let p = Story.new("a", 0)
     let _ = p.fill([vitals.core.Event { why: vitals.core.PLAN, detail: "{}", ..ev(1, "need", "Carry out this plan?\n\n# Steps\n\n1. One\n\nAnswer yes to carry it out.") }, sent(2, "user", "you", "yes")])
     assert rows(p) == "▸ You said yes: Carry out this plan?"

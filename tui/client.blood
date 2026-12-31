@@ -23,6 +23,10 @@ pub enum Call {
     /// The newest `limit` events below number `before`.
     Part { id: str, before: u64, limit: u64 }
     Search { words: str }
+    /// A page of the chats of other programs, more about chats on the screen, and taking one over. See abroad.blood.
+    Elsewhere { from: u64 }
+    Facts { of: Vec<str> }
+    TakeOver { source: str, id: str }
     Create { body: str }
     /// `question` is the one it answers, 0 for none. `mode` is the one the person saw.
     Prompt { id: str, text: str, question: u64, mode: str }
@@ -121,7 +125,7 @@ pub enum Msg {
 
 /// What can be clicked.
 @derive(Copy, std.Eq, std.Show)
-pub enum Target { Agent { row: u64 }, Score { at: u64 }, Item { column: u64, at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Model, Effort, Mode, Offer { at: u64 }, First { at: u64 }, Key { code: u32 } }
+pub enum Target { Agent { row: u64 }, Score { at: u64 }, Item { column: u64, at: u64 }, Account { at: u64 }, Field { at: u64 }, Choice { at: u64 }, Asking, Box, Model, Effort, Mode, Offer { at: u64 }, First { at: u64 }, List, Key { code: u32 } }
 
 @derive(std.Json)
 struct Ask {
@@ -232,6 +236,13 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
             std.url.encode_component(mut path, words)
             vitals.tools.get(at, path)?
         }
+        .Elsewhere { from } => vitals.tools.get(at, "/api/elsewhere?from=$from")?
+        .Facts { of } => {
+            let path = "/api/facts?of="
+            std.url.encode_component(mut path, std.text.join(of, ","))
+            vitals.tools.get(at, path)?
+        }
+        .TakeOver { source, id } => vitals.tools.post(at, "/api/elsewhere", std.json.encode(vitals.daemon.Wanted { source: source.clone(), id: id.clone() }))?
         .Create { body } => vitals.tools.post(at, "/api/agents", body)?
         .Prompt { id, text, question, mode } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone(), question: if question > 0 { .Some(question) } else { .None }, mode: mode.clone() }))?
         .Stop { id } => vitals.tools.post(at, "/api/agents/$id/stop", "{}")?

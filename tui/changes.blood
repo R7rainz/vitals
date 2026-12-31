@@ -1,4 +1,4 @@
-/// Changed lines: code in its colours on a faint green or red ground, and the words that differ lit. Pure.
+/// Changed lines: new ones in the colour of what is alive, old ones in red, and the words that differ bold. Pure.
 namespace vitals.tui
 
 /// How far below the last pair a new line may stand and still be what an old line became.
@@ -7,8 +7,8 @@ const NEAR: u64 = 8
 const MOST_LETTERS: u64 = 4000
 const MOST_PAIRS: u64 = 40_000
 
-/// `diff` has a sign before each line. Only the first `most` lines get colours, the others are only counted.
-fn changed_lines(diff: str, language: u64, width: u64, indent: u64, most: u64, mut out: Vec<Line>) {
+/// `diff` has a sign before each line. Only the first `most` lines are compared, the others are only counted.
+fn changed_lines(diff: str, width: u64, indent: u64, most: u64, mut out: Vec<Line>) {
     let lines = diff.lines()
     let first = out.len()
     let i: u64 = 0
@@ -20,7 +20,7 @@ fn changed_lines(diff: str, language: u64, width: u64, indent: u64, most: u64, m
         while i < lines.len() && lines[i].starts_with("+") { i += 1 }
         if i == old {
             i += 1
-            changed_line(lines[old], [], language, width, indent, mut out)
+            changed_line(lines[old], [], width, indent, mut out)
             continue
         }
         let lit: Vec<Vec<bool>> = [[] for _ in old..i]
@@ -34,33 +34,23 @@ fn changed_lines(diff: str, language: u64, width: u64, indent: u64, most: u64, m
                 break
             }
         }
-        for k in old..i { if out.len() - first >= most { wrap([Piece { text: lines[k].clone() }], width, indent, indent + 1, mut out) } else { changed_line(lines[k], lit[k - old], language, width, indent, mut out) } }
+        for k in old..i { if out.len() - first >= most { wrap([Piece { text: lines[k].clone() }], width, indent, indent + 1, mut out) } else { changed_line(lines[k], lit[k - old], width, indent, mut out) } }
     }
 }
 
 /// One of them. `lit` says for each byte whether it is lit, or is empty.
-fn changed_line(line: str, lit: Vec<bool>, language: u64, width: u64, indent: u64, mut out: Vec<Line>) {
-    let (ink, ground): (Ink, Ground) = if line.starts_with("+") { (.Live, .Plus) } else if line.starts_with("-") { (.Bad, .Minus) } else { (.Soft, .None) }
-    let pieces: Vec<Piece> = []
-    if ground is .None { pieces.push(Piece { text: line.clone(), ink }) } else {
-        pieces.push(Piece { text: line[0..1].clone(), ink })
-        let at: u64 = 1
-        let code = Code { tongue: language }
-        for p in code.line(line[1..].clone()) {
-            let from: u64 = 0
-            while from < p.text.len() {
-                let on = is_lit(lit, at + from)
-                let to = from + 1
-                while to < p.text.len() && is_lit(lit, at + to) == on { to += 1 }
-                pieces.push(Piece { text: p.text[from..to].clone(), ink: if !on { p.ink } else if ground is .Plus { .New } else { .Gone } })
-                from = to
-            }
-            at += p.text.len()
-        }
+fn changed_line(line: str, lit: Vec<bool>, width: u64, indent: u64, mut out: Vec<Line>) {
+    let (sign, ink, word): (Ink, Ink, Ink) = if line.starts_with("+") { (.Live, .Live, .New) } else if line.starts_with("-") { (.Bad, .Soft, .Gone) } else { (.Soft, .Soft, .Soft) }
+    let pieces: Vec<Piece> = [Piece { text: line[0..std.num.min<u64>(line.len(), 1)].clone(), ink: sign }]
+    let from: u64 = 1
+    while from < line.len() {
+        let on = is_lit(lit, from)
+        let to = from + 1
+        while to < line.len() && is_lit(lit, to) == on { to += 1 }
+        pieces.push(Piece { text: line[from..to].clone(), ink: if on { word } else { ink } })
+        from = to
     }
-    let start = out.len()
     wrap(pieces, width, indent, indent + 1, mut out)
-    for i in start..out.len() { out[i].ground = ground }
 }
 
 priv fn is_lit(lit: Vec<bool>, i: u64) -> bool { i < lit.len() && lit[i] }

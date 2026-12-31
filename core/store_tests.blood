@@ -80,7 +80,7 @@ priv fn mixed(seed: u64, count: u64) -> Vec<Event> {
     for i in 1..=count {
         n = (n * 1_103_515_245 + 12_345) % 2_147_483_648
         let (word, ok, long) = ("Word $i", n % 3 > 0, "é".repeat(if n / 512 % 9 == 0 { 40_000 } else { 9 }))
-        let e = match n / 65_536 % 23 {
+        let e = match n / 65_536 % 24 {
             0 => Event { why: if ok { "you" } else { "b1" }, ..Event.of("user", word) }
             1 => Event { account: "main", ..Event.of("user", "Goes on with main") }
             2 | 3 | 4 => Event { tool: if ok { "Bash" } else { "Edit" }, detail: long, ..Event.of("tool", word) }
@@ -99,11 +99,23 @@ priv fn mixed(seed: u64, count: u64) -> Vec<Event> {
             19 => Event { why: if ok { "" } else { "cut_off" }, ..Event.of("stopped", word) }
             20 => Event.of(if ok { "done" } else { "error" }, word)
             21 => Event { ok, call: "${i - 1}", ..Event.of("answer", word) }
+            22 => Event { tool: SHOW_PROGRESS, detail: "{\"tasks\":[\"One\",\"Two\",\"Three\"],\"done\":${n % 5}}", ..Event.of("tool", word) }
             _ => Event.of("status", word)
         }
         out.push(Event { seq: i, ts: i * 1_000 + n % 1_000, agent: "a1", ..e })
     }
     out
+}
+
+test "a helper is one that an agent started" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        save_agent(home, Agent { id: "a1", name: "Lead", dir: "/" })?
+        save_agent(home, Agent { id: "b1", name: "Tests", dir: "/", parent: "a1" })?
+        assert [is_helper(home, id) for id in ["a1", "b1", "gone"]] == [false, true, false]
+    }
 }
 
 test "after a crash the record is what every event says, wherever it was saved last" {
