@@ -98,3 +98,10 @@ test("a No counts, and words are taken for neither a yes nor a no", () => {
     assert.equal(h.ask.other[1].tag, "read")
   }
 })
+
+test("without movement a new team is there at once, and an answer leads to the end", () => {
+  const w = change(change(begin(TEAM), { do: "again", team: OWN }), { do: "show", team: OWN }), k = OWN.findIndex((h) => h.ask)
+  assert.equal(w.team, OWN); assert.ok(w.live.every((l) => l.state === "works" || l.state === "asks"))
+  const { at, state, log } = change(change(w, { do: "answer", k, option: 1 }), { do: "finish", k }).live[k]
+  assert.deepEqual([at, state], [OWN[k].steps.length, "done"]); assert.equal(log.at(-1).what, OWN[k].steps.at(-1).what)
+})

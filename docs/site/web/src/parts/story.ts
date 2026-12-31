@@ -63,7 +63,7 @@ export const OWN: Helper[] = [
 /// `soon` is a helper that the lead has not started yet. `other` is the step it takes after a no or your words, in place of the one after a yes.
 export type Live = { at: number; state: "soon" | "works" | "asks" | "done"; log: Entry[]; other?: Step }
 type World = { team: Helper[]; live: Live[]; next: number }
-type Act = { do: "step"; k: number } | { do: "come"; k: number } | { do: "answer"; k: number; option: number; text?: string } | { do: "write"; k: number; text: string } | { do: "again"; team: Helper[] }
+type Act = { do: "step"; k: number } | { do: "come"; k: number } | { do: "answer"; k: number; option: number; text?: string } | { do: "write"; k: number; text: string } | { do: "again"; team: Helper[] } | { do: "show"; team: Helper[] } | { do: "finish"; k: number }
 /// How much of a helper's work is done, for its string.
 export const share = (h: Helper, at: number) => (h.steps.length ? at / h.steps.length : 1)
 
@@ -77,6 +77,8 @@ export function begin(team: Helper[]): World {
 }
 export function change(w: World, a: Act): World {
   if (a.do === "again") return { team: a.team, next: w.next, live: a.team.map((_, k) => ({ at: 0, state: k === LEAD ? "works" : "soon", log: [] })) }
+  if (a.do === "show") return begin(a.team)
+  if (a.do === "finish") return w.live[a.k].state === "done" ? w : change(change(w, { do: "step", k: a.k }), a)
   const live = [...w.live], l = live[a.k], h = w.team[a.k]
   let next = w.next
   const log = (...more: ({ you: string } | { says: string } | ReturnType<typeof entry>)[]) => [...l.log, ...more.map((m) => ({ id: next++, ...m }) as Entry)].slice(-12)
@@ -100,13 +102,15 @@ export function useStory(moves: boolean, held: () => boolean, on: Told) {
   const [world, act] = useReducer(change, TEAM, begin), calls = useRef(on), now = useRef(world), last = useRef<number[]>([]), due = useRef<Due[]>([]), over = useRef(0)
   calls.current = on; now.current = world
   const again = useCallback((team: Helper[]) => {
+    // Without movement nothing comes later, so the team is there at once, in the middle of its work.
+    if (!moves) return act({ do: "show", team })
     const at = performance.now()
     over.current = 0; due.current = []
     act({ do: "again", team }); calls.current.again()
     // The task runs into the V first. Then the lead starts one helper after the other.
     last.current = team.map((h, k) => at + 2600 + k * 450 - h.pace)
     team.forEach((_, k) => k !== LEAD && due.current.push({ at: at + 1900 + k * 420, act: { do: "come", k } }))
-  }, [])
+  }, [moves])
   useEffect(() => {
     if (!moves) return
     const start = performance.now()
@@ -138,7 +142,7 @@ export function useStory(moves: boolean, held: () => boolean, on: Told) {
     }, 125)
     return () => clearInterval(t)
   }, [moves, held, again])
-  const answer = useCallback((k: number, option: number, text?: string) => { last.current[k] = performance.now() - now.current.team[k].pace + 2200; calls.current.answered(k); act({ do: "answer", k, option, text }) }, [])
+  const answer = useCallback((k: number, option: number, text?: string) => { last.current[k] = performance.now() - now.current.team[k].pace + 2200; calls.current.answered(k); act({ do: "answer", k, option, text }); if (!moves) act({ do: "finish", k }) }, [moves])
   const write = useCallback((k: number, text: string) => act({ do: "write", k, text }), [])
   return { ...world, answer, write, again }
 }

@@ -1,6 +1,6 @@
 /// The first screen: you say it once. The task runs along the line into the V, and from there one string leads to each helper, which stands in
 /// space with its own words. One of them asks, and can be answered there.
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CornerDownLeft } from "lucide-react"
 import { hero } from "@/content"
 import { Answer, Branch, doing, Dots, far, Line, Question, useHold } from "@/parts/agent"
@@ -21,6 +21,8 @@ export function Hero({ scene, back }: { scene: Scene; back: { current: () => voi
   // They leave before the lines come past them.
   const [form, means] = useMemo(() => [scene.hang({ stop: STOP.team }), scene.hang({ stop: STOP.team })], [scene.hang]) // eslint-disable-line react-hooks/exhaustive-deps
   back.current = () => team.forEach((h, k) => space.current?.set(k, { done: share(h, live[k].at), flat: live[k].state === "asks" ? 1 : 0, out: live[k].state === "soon" ? 0 : 1 }))
+  // Without movement no beat tells the lines what happened, so they follow the panels.
+  useEffect(() => { if (scene.still) back.current() })
   return (
     <section className="hero">
       <Header />
