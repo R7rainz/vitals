@@ -54,7 +54,7 @@ test "no line of a run in which all went well has red, or yellow without a warni
         // mocha, eslint, tsc, gradle, make and git
         "    ✔ throws an error", "  5 passing (8ms)", "Found 0 errors. Watching for file changes.", "BUILD SUCCESSFUL in 2s", "TotalTest > shows errors PASSED", "make: Nothing to be done for `all'.", "Everything up-to-date", "nothing to commit, working tree clean"
         // Only words
-        "The page says how an error is shown", "Errors are shown in red", "Failed requests are tried again", "Note: errors are logged", "Prints each error", "LOG_LEVEL=ERROR", "It locks after 3 failed logins", "for err != nil", "error handling ... ok"
+        "The page says how an error is shown", "Errors are shown in red", "Failed requests are tried again", "Note: errors are logged", "Prints each error", "LOG_LEVEL=ERROR", "error count: 0", "Error count = 0", "failed tests: 0", "warnings found: 0", "0% failed", "100% tests passed, 0 tests failed out of 5", "It locks after 3 failed logins", "for err != nil", "error handling ... ok"
     ] { if went(line).contains("Bad") || went(line).contains("Warn") { wrong.push("$line => ${went(line)}") } }
     assert std.text.join(wrong, "\n") == ""
 }
@@ -63,7 +63,7 @@ test "no line of a run in which something failed is green, or has green for none
     let wrong: Vec<str> = []
     for line in [
         "not ok 1 - rounds the price", "success: false", "ok: false", "Build was not successful", "Passed: 0", "0/5 passed", "0 passed", "# pass 0", "0 of 5 passed", "not ok 3 - says ok", "✖ says ok", "FAILED tests/test_a.py::test_ok - assert 1 == 2"
-        "FAIL src/ok.test.js", "ok = false", "No tests passed", "The arguments that are passed", "Press ok to go on", "Passed arguments are checked", "passed: none"
+        "FAIL src/ok.test.js", "ok = false", "No tests passed", "The arguments that are passed", "Press ok to go on", "Passed arguments are checked", "passed: none", "80% tests passed", "0% passed", "80% passed", "passed tests: 0"
     ] { if went(line).contains("Good") { wrong.push("$line => ${went(line)}") } }
     assert std.text.join(wrong, "\n") == ""
 }
@@ -78,10 +78,11 @@ test "what tools say about how it went has its colour" {
         ("--- FAIL: TestRounds (0.00s)", "Bad:--- Bad:FAIL Bad:: TestRounds ( Bad:0.00s Bad:)"), ("FAIL\tshop\t0.139s", "Bad:FAIL Bad:shop Bad:0.139s"), ("ok  \tshop\t0.348s", "Good:ok"), ("test price ... ok", "Good:ok"), ("test price ... FAILED", "Bad:test price ... Bad:FAILED")
         ("test result: FAILED. 4 passed; 1 failed; 0 ignored", "Bad:test result: Bad:FAILED Bad:. Good:4 Good:passed Bad:; Bad:1 Bad:failed Bad:; Bad:0 Bad:ignored"), ("error[E0308]: mismatched types", "Bad:error Bad:[E0308]: mismatched types"), ("thread 'main' panicked at src/a.rs:3:5:", "Bad:thread Bad:'main' Bad:panicked Bad:at Bad:: Bad:3 Bad:: Bad:5 Bad::")
         ("  1 failing", "Bad:1 Bad:failing"), ("  4 passing (8ms)", "Good:4 Good:passing"), ("  12:5  error  'x' is never used  no-unused-vars", "Bad:12 Bad:: Bad:5 Bad:error Bad:'x' Bad:is never used  no-unused-vars"), ("  12:5  warning  too long", "Warn:12 Warn:: Warn:5 Warn:warning Warn:too long")
-        ("✖ 3 problems (2 errors, 1 warning)", "Bad:✖ Bad:3 Bad:problems ( Bad:2 Bad:errors, Bad:1 Bad:warning)"), ("✖ 1 problem (0 errors, 1 warning)", "Warn:1 Warn:warning"), ("a.ts(3,5): error TS2322: no", "Bad:( Bad:3 Bad:, Bad:5 Bad:): Bad:error Bad:TS2322: no"), ("Found 1 error in a.ts:3", "Bad:1 Bad:error")
+        ("✖ 3 problems (2 errors, 1 warning)", "Bad:✖ Bad:3 Bad:problems ( Bad:2 Bad:errors, Bad:1 Bad:warning)"), ("✖ 1 problem (0 errors, 1 warning)", "Warn:1 Warn:warning"), ("bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.", "Bad:( Bad:1 Bad:, Bad:14 Bad:): Bad:error Bad:TS2322: Type Bad:'string' Bad:is not assignable to type Bad:'number' Bad:."), ("Found 2 errors in the same file, starting at: bad.ts:1", "Bad:2 Bad:errors"), ("error TS5081: Cannot find a file", "Bad:error Bad:TS5081: Cannot find a file")
+        ("bad.ts:1:14 - error TS2322: Type", "Bad:: Bad:1 Bad:: Bad:14 Bad:- Bad:error Bad:TS2322: Type"), ("a.ts(3,5): error TS2322: no", "Bad:( Bad:3 Bad:, Bad:5 Bad:): Bad:error Bad:TS2322: no"), ("Found 1 error in a.ts:3", "Bad:1 Bad:error")
         ("BUILD FAILED in 2s", "Bad:BUILD Bad:FAILED Bad:in Bad:2s"), ("5 tests completed, 1 failed", "Bad:1 Bad:failed"), ("> Task :test FAILED", "Bad:> Task :test Bad:FAILED"), ("BUILD SUCCESSFUL in 2s", "Good:SUCCESSFUL"), ("make: *** [bad] Error 1", "Bad:make: *** [bad] Bad:Error Bad:1")
         ("fatal: No configured push destination.", "Bad:fatal Bad:: No configured push destination."), ("error: pathspec 'nothing' did not match any file(s) known to git", "Bad:error Bad:: pathspec Bad:'nothing' Bad:did not match any file(s) known to git"), ("npm error code 1", "Bad:npm Bad:error Bad:code Bad:1"), ("Build failed", "Bad:Build Bad:failed"), ("Command failed with exit code 1.", "Bad:Command Bad:failed Bad:with exit code Bad:1 Bad:.")
-        ("Tests run: 5, Failures: 2, Errors: 0, Skipped: 0", "Bad:Failures Bad:2"), ("Failed:  1, Passed:  4", "Bad:Failed Bad:1 Good:Passed Good:4"), ("3/5 failed", "Bad:3 Bad:5 Bad:failed"), ("5 tests passed, 0 tests failed.", "Good:5 Good:passed"), ("warnings: 2", "Warn:warnings Warn:2"), ("success: true", "Good:success"), ("AssertionError: 0 != 1", "Bad:AssertionError Bad:: Bad:0 Bad:!= Bad:1"), ("All 4 tests passed", "Good:passed")
+        ("Tests run: 5, Failures: 2, Errors: 0, Skipped: 0", "Bad:Failures Bad:2"), ("Failed:  1, Passed:  4", "Bad:Failed Bad:1 Good:Passed Good:4"), ("3/5 failed", "Bad:3 Bad:5 Bad:failed"), ("5 tests passed, 0 tests failed.", "Good:5 Good:passed"), ("warnings: 2", "Warn:warnings Warn:2"), ("80% tests passed, 1 tests failed out of 5", "Bad:1 Bad:failed"), ("100% tests passed, 0 tests failed out of 5", "Good:100% Good:passed"), ("20% failed", "Bad:20% Bad:failed"), ("error reading the file: 0 bytes", "Bad:error Bad:reading the file: Bad:0 Bad:bytes"), ("success: true", "Good:success"), ("AssertionError: 0 != 1", "Bad:AssertionError Bad:: Bad:0 Bad:!= Bad:1"), ("All 4 tests passed", "Good:passed")
     ] { if went(line) != inks { wrong.push("$line => ${went(line)}") } }
     assert wrong == []
 }

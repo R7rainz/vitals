@@ -2,8 +2,12 @@
 /// alone is not enough: a number, its place in the line or how it is written has to say the same, and in doubt nothing gets a colour.
 namespace vitals.tui
 
+/// A line of more words and numbers is no result, and looking at each of its words would take long.
+const MOST_JUDGED: u64 = 200
+
 /// Gives the words and numbers in `parts` that say it their ink, and returns that of the whole line, `Ink.Text` when it has none.
 fn judged(line: str, mut parts: Vec<Part>) -> Ink {
+    if parts.len() > MOST_JUDGED { return .Text }
     let whole: Ink = .Text
     // The line begins with its result. What follows is the name of a test or a message.
     let decided = false
@@ -53,13 +57,15 @@ fn judged(line: str, mut parts: Vec<Part>) -> Ink {
         let closes = value is .Some(v) && ends_clause(line, parts[v].end)
         // `failures: 0`, `errors: none`, `ok: false`. But `error: no such file` is one.
         if value is .Some(v) && !is_name && is_none(line, parts[v]) && (closes || !one && parts[v].ink is .Num) { none = true }
-        if none {
+        if none || !is_name && is_label_of_none(line, parts, i) {
             if ink is .Bad { none_wrong = true }
             continue
         }
         // `3 failed`, `3/5 failed`, `3 tests failed`
         let near = i > 0 && parts[i - 1].ink is .Num && all_blank(line, parts[i - 1].end, x.from) && !(parts[i - 1].from > 0 && line.byte(parts[i - 1].from - 1) == '/' && !(i > 1 && parts[i - 2].ink is .Num && parts[i - 2].end + 1 == parts[i - 1].from))
         let far = k < i && i - k <= 3 && parts[k].ink is .Num && all_blank(line, clause, parts[k].from) && all_blank(line, parts[k].end, parts[k + 1].from)
+        // `80% tests passed` is no good news.
+        if ink is .Good && (near && is_share(line, parts[i - 1]) || far && is_share(line, parts[k])) { continue }
         let named = value is .Some(v) && parts[v].ink is .Num && closes && !is_name && !is_after(line, x.from, "]*")
         if (near || far) && ends_clause(line, x.end) || named {
             if ink is .Bad { some_wrong = true }
@@ -139,8 +145,20 @@ priv fn is_in_name(line: str, x: Part) -> bool {
 /// A word or a number that says there is none of it.
 priv fn is_none(line: str, x: Part) -> bool {
     let word = std.text.ascii_lower_str(line[x.from..x.end].clone())
-    if x.ink is .Num { return word.replace("0", "").is_empty() }
+    if x.ink is .Num { return word.replace("0", "") is "" | "%" && !word.starts_with("%") }
     (x.ink is .Text | .Word) && word is "no" | "none" | "not" | "never" | "nothing" | "without" | "zero" | "neither" | "cannot" | "false" | "null" | "nil" | "didn" | "doesn" | "don" | "isn" | "wasn" | "hasn"
+}
+
+/// A part of all, and not all of it.
+priv fn is_share(line: str, x: Part) -> bool { line[x.from..x.end].ends_with("%") && !(line[x.from..x.end] is "100%") }
+
+/// Whether word `i` begins the name of a number that is 0: `error count: 0`, `failed tests = 0`.
+priv fn is_label_of_none(line: str, parts: Vec<Part>, i: u64) -> bool {
+    for k in i + 1..std.num.min<u64>(i + 4, parts.len()) {
+        if parts[k].ink is .Num { return k > i + 1 && is_none(line, parts[k]) && is_after(line, parts[k].from, ":=") && ends_clause(line, parts[k].end) }
+        if !(parts[k].ink is .Text) || !all_blank(line, parts[k - 1].end, parts[k].from) { return false }
+    }
+    false
 }
 
 /// Where what belongs to the word at `at` begins: behind the last sign that parts a sentence.
@@ -161,7 +179,7 @@ priv fn ends_clause(line: str, end: u64) -> bool {
     if i >= line.len() || line.byte(i) is ',' | ';' | '|' | '(' | ')' | ']' | '=' | '!' { return true }
     if line.byte(i) is '.' | ':' { return i + 1 >= line.len() || line.byte(i + 1) == ' ' }
     if i == end { return false }
-    for word in ["in ", "of ", "generated", "found", "during ", "emitted", "detected"] { if line[i..].starts_with(word) { return true } }
+    for word in ["in ", "of ", "out of ", "generated", "found", "during ", "emitted", "detected"] { if line[i..].starts_with(word) { return true } }
     false
 }
 
