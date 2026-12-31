@@ -25,7 +25,7 @@ pub enum Confirm {
     Update { version: str }
     Check { id: str, project: str, command: str }
     /// `seen` is the fingerprint of the settings that the question is about.
-    Trust { id: str, project: str, seen: str }
+    Trust { id: str, project: str, seen: str, servers: bool }
     /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
     Undo { id: str, seq: u64, what: str, why: str }
 }
@@ -131,6 +131,10 @@ pub struct App {
     pub models: Vec<vitals.accounts.ModelView> = []
     pub known_accounts: Vec<vitals.accounts.AccountView> = []
     pub automations: Vec<vitals.automations.Automation> = []
+    /// See servers.blood. `.None` until they came for the folder `servers_of`, asked at `servers_at`.
+    pub servers: Option<Vec<vitals.daemon.ServerView>> = .None
+    pub servers_of: str = ""
+    pub servers_at: u64 = 0
     /// The first minute, and the tips that were given. See welcome.blood.
     pub welcome: Welcome = Welcome {}
     pub told: Vec<str> = []
@@ -628,6 +632,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say("${first_words(clean(x.name, false), 40)} is ${if x.enabled { "on" } else { "off" }}", false)
             a.calls.push(.Automations)
         }
+        .Servers { .. } | .SwitchServer { .. } => a.servers_came(text)
         .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
         .Updates | .LookForUpdate => a.updates_came(text, false)
         .Install => a.installed(text)
@@ -688,7 +693,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         return
     }
     if call is .Elsewhere { .. } { return a.no_others() }
-    if call is .Facts { .. } | .Models | .Automations | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    if call is .Facts { .. } | .Models | .Automations | .Servers { .. } | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
     // While the line is cut it is asked for again.
     if call is .TakeOver { .. } && a.link is .Online { a.end_taking() }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }

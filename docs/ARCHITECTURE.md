@@ -35,6 +35,7 @@ flowchart LR
 | 7 | The daemon listens on 127.0.0.1 only and needs a token | It can run commands on this machine |
 | 8 | Appearance and behaviour are set in `vitals.lua` | Blood ships a sandboxed Lua, so a config file cannot touch the system |
 | 9 | The text of an answer is kept as the agent wrote it, and only drawn in another way | A new width, theme or look applies to old chats too, and copying gives back the original |
+| 10 | Agents find the tools of the person's MCP servers through three of ours, and one small process of ours (`vitals keep`) for each running server is the only one that reads its passwords | Handing three servers with 20 tools each to Claude Code made each turn start 1.3 s later (0.5 to 1.8 s) with twice the text, and one that never answers held it up for 30 s. Measured on 2026-12-31 with stand-ins |
 
 ## From an answer to the screen
 
@@ -113,6 +114,7 @@ turn had already run tools, the next account is told what was done, so work is n
 | `accounts/` | account list, order and health |
 | `engines/` | turn a prompt into events. One file per backend |
 | `tools/` | what an agent can do: files, shell, web, browser, other agents |
+| `servers/` | the person's MCP servers: reads their lists, speaks with a server and keeps it running for the agents. Never writes the lists |
 | `daemon/` | HTTP API, live stream, process supervision, save points and undo, the project's check, reviews |
 | `insight/` | statistics, prompt check, habit suggestions |
 | `tui/` | the terminal app, the main interface |

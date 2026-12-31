@@ -1,0 +1,192 @@
+/// `vitals keep`: keeps one server for the agents that use it. The daemon starts it when an agent first needs the server, and tells it a
+/// password through stdin. It is the only one that knows the server's secrets. It ends with the daemon, whose end of stdin closes then, or
+/// after some minutes without a call. While nothing is going on it sleeps.
+///
+/// Agents' tools talk to it on a port of 127.0.0.1: one connection for each call, one line of JSON there and one or two back. A connection
+/// that closes early is a call that was stopped, unless the tool said before that it comes back for the answer.
+namespace vitals.servers
+
+/// Without a call for this long it ends. The next call starts it again.
+const IDLE_MS: u64 = 600_000
+/// How often it looks after a server that has nothing to do: one that asks something then, or writes a lot, waits for no longer.
+const SLEEP_NS: u64 = 30_000_000_000
+/// It stays awake for this long until its last word has left. A server that never reads takes it no longer than that.
+const SENDS_MS: u64 = 3_000
+/// While calls run, an answer wakes it at once, and new calls and stops are seen after this.
+const LOOK_NS: u64 = 20_000_000
+/// A server may put its things away for this long when it is ended.
+const GRACE_NS: u64 = 1_500_000_000
+const MOST_CALLS: u64 = 64
+/// One that failed waits this long for whoever wanted it, to say why.
+const TELL_MS: u64 = 10_000
+
+/// What a tool wants. Without a tool's name it is the list, which is saved when the answer comes, or with `again` the answer to the call
+/// of this number that was left before.
+@derive(std.Json)
+pub struct Want {
+    pub pass: str
+    pub tool: str = ""
+    pub input: str = "{}"
+    pub reads: bool = false
+    pub again: u64 = 0
+}
+
+/// The line before the answer, with the number of the call: from here on it may have been done.
+pub const TAKEN: str = "taken "
+/// The tool goes now, and comes back for the answer.
+pub const LATER: str = "later"
+
+priv struct Conn {
+    fd: i32
+    heard: std.bytes.Bytes = std.bytes.Bytes.new()
+    says: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The call it waits for, or 0.
+    ticket: u64 = 0
+    lists: bool = false
+    /// The tool has gone and comes back. There is no connection meanwhile.
+    left: bool = false
+    /// Close it once it has all of `says`.
+    over: bool = false
+    dead: bool = false
+    /// The call that it came back for, until it has it.
+    again: u64 = 0
+    /// Somebody came back for this one.
+    taken_back: bool = false
+}
+
+/// `keep <home> <lists> <dir> <id>`
+pub fn keep(home: str, lists: str, dir: str, id: str, version: str) -> u8 needs { std.sys.Host } {
+    let heard = std.bytes.Bytes.new()
+    while !(heard.to_str() ?? "").contains("\n") { if (std.sys.Stdio.read_in(mut heard) ?? 0) == 0 { return 1 } }
+    let pass = (heard.to_str() ?? "").trim().clone()
+    if pass.is_empty() { return 1 }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {}) catch { _ => return 1 }
+    let ready = try { std.sys.Net.set_nonblocking(listener, true)?; std.sys.Net.local_port(listener)? }
+    let raw = std.os.into_raw(move listener)
+    defer vitals.tools.close_fd(raw)
+    let .Ok(port) = ready else { return 1 }
+    std.sys.Stdio.write_out("$port\n") catch { _ => return 1 }
+    let c = begin(home, lists, dir, id, version)
+    let conns: Vec<Conn> = []
+    serve(raw, pass, mut c, mut conns, home, id)
+    for k in conns { if !k.left { vitals.tools.close_fd(k.fd) } }
+    (move c).close(GRACE_NS)
+    0
+}
+
+priv fn begin(home: str, lists: str, dir: str, id: str, version: str) -> Client needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let wish = wish_of(home, lists, dir, id) ?? return Client.broken("It was changed or switched off just now", version)
+    let vars = std.sys.Env.vars()
+    let full = wish.filled(vars) catch { Unset { name } => return Client.broken("Its settings need $name, which is not set where Vitals was started", version) }
+    Client.open(full, dir, vars, version, vitals.core.now_ms()) catch {
+        std.sys.IoError { kind, .. } => Client.broken(if kind is .NotFound { "Its program was not found" } else { "Its program could not be started ($kind)" }, version)
+    }
+}
+
+priv fn serve(listener: i32, pass: str, mut c: Client, mut conns: Vec<Conn>, home: str, id: str) needs { std.sys.Host } {
+    let poll = std.sys.Poll.open() catch { _ => return }
+    defer std.sys.Poll.close(mut poll) ?? ()
+    std.sys.Poll.register(mut poll, listener, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { _ => return }
+    std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable)) catch { _ => return }
+    let events: Vec<std.sys.PollEvent> = []
+    let (used, asked) = (vitals.core.now_ms(), false)
+    loop {
+        let now = vitals.core.now_ms()
+        let busy = conns.any({ k => !(k.left && k.over) }) || c.stage is .Greets | .Lists
+        let dead = c.stage is .Dead
+        let sends = !busy && now < used + SENDS_MS && c.wire.is_sending()
+        if busy { used = now } else if (dead && asked) || now > used + (if dead { TELL_MS } else { IDLE_MS }) { return }
+        let _ = std.sys.Poll.wait(mut poll, mut events, .Some(if busy || sends { 0 } else if dead { 1_000_000_000 } else { SLEEP_NS })) catch { _ => return }
+        // Nobody writes here any more, so this is its end.
+        if events.any({ e => e.token.raw == 2 }) { return }
+        if events.any({ e => e.token.raw == 1 }) {
+            accept(listener, mut conns)
+            asked = true
+        }
+        for k in mut conns { if !k.over && !k.dead && !k.left { k.read(pass, mut c, now) } }
+        come_back(mut conns)
+        for (ticket, r) in c.step(if busy || sends { LOOK_NS } else { 0 }, now) { for k in mut conns { if k.ticket == ticket { k.end(r) } } }
+        if c.fresh {
+            keep_known(home, id, if c.stage is .Dead { Known { problem: c.known.problem.clone(), ..known(home, id) ?? Known {} } } else { c.known.clone() })
+            c.fresh = false
+        }
+        if c.stage is .Ready | .Dead { for k in mut conns { if k.lists && !k.over { k.end(if c.stage is .Ready { Reply { ok: true } } else { Reply.bad(c.known.problem) }) } } }
+        for k in mut conns {
+            if k.left { continue }
+            if !vitals.tools.write_ready(k.fd, mut k.says) { k.dead = true }
+            if k.over && k.says.is_empty() { k.dead = true }
+            if !k.dead { continue }
+            if k.ticket > 0 && !k.over { c.give_up(k.ticket) }
+            vitals.tools.close_fd(k.fd)
+        }
+        conns.retain({ k => !k.dead })
+    }
+}
+
+priv fn accept(listener: i32, mut conns: Vec<Conn>) needs { std.sys.Net } {
+    let l = std.os.from_raw(listener)
+    loop {
+        let next = try std.sys.Net.accept_nonblocking(l)
+        let .Ok(fd) = move next else { break }
+        let ready = try std.sys.Net.set_nonblocking(fd, true)
+        let raw = std.os.into_raw(move fd)
+        if ready is .Err(_) || conns.len() >= MOST_CALLS { vitals.tools.close_fd(raw) } else { conns.push(Conn { fd: raw }) }
+    }
+    let _ = std.os.into_raw(move l)
+}
+
+/// Takes what the tool says: its wish, and later only that it is gone.
+priv fn Conn.read(mut k: Conn, pass: str, mut c: Client, now: u64) needs { std.sys.Net } {
+    let gone = false
+    loop {
+        let got = vitals.tools.read_ready(k.fd, mut k.heard)
+        if got is .None || k.heard.len() > MAX_MESSAGE { gone = true }
+        if gone || got is .Some(0) { break }
+    }
+    for line in vitals.core.take_lines(mut k.heard, MAX_MESSAGE) {
+        if k.ticket > 0 {
+            if line != LATER { continue }
+            vitals.tools.close_fd(k.fd)
+            k.left = true
+            return
+        }
+        let want = std.json.decode<Want>(line) ?? Want { pass: "" }
+        if !std.crypto.ct_eq(std.bytes.of_str(want.pass), std.bytes.of_str(pass)) { gone = true }
+        if gone || k.lists { break }
+        if want.again > 0 { k.again = want.again } else if want.tool.is_empty() { k.lists = true } else {
+            k.ticket = c.call(want.tool, want.input, want.reads, now)
+            k.says.push_str("$TAKEN${k.ticket}\n")
+        }
+    }
+    if gone { k.dead = true }
+}
+
+/// Gives those who came back the calls that they had left.
+priv fn come_back(mut conns: Vec<Conn>) {
+    for i in 0..conns.len() {
+        let number = conns[i].again
+        if number == 0 || conns[i].dead { continue }
+        conns[i].again = 0
+        let old: Option<u64> = .None
+        for j in 0..conns.len() { if conns[j].left && conns[j].ticket == number { old = .Some(j) } }
+        let .Some(j) = old else {
+            conns[i].end(Reply.bad("There is no such call any more. Its answer was given before, or the server has ended since"))
+            continue
+        }
+        conns[i].ticket = number
+        conns[i].over = conns[j].over
+        conns[i].says.push_str("$TAKEN$number\n")
+        // What was said to the one who left begins with a line that is sent anew.
+        let said = vitals.core.take_lines(mut conns[j].says, std.u64.MAX)
+        for line in said { if !line.starts_with(TAKEN) { conns[i].says.push_str("$line\n") } }
+        conns[j].ticket = 0
+        conns[j].over = true
+        conns[j].taken_back = true
+    }
+    conns.retain({ k => !k.taken_back })
+}
+
+priv fn Conn.end(mut k: Conn, r: Reply) {
+    k.says.push_str("${std.json.encode(r)}\n")
+    k.over = true
+}

@@ -13,6 +13,7 @@ Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITE
 - [Teams of agents](#teams-of-agents)
 - [Things that run later](#things-that-run-later)
 - [Check, review, undo](#check-review-undo)
+- [Your MCP servers](#your-mcp-servers)
 - [Accounts](#accounts)
 - [In scripts](#in-scripts)
 
@@ -617,6 +618,33 @@ runs it. When it fails, the agent gets the output and tries again, up to 3 times
 `/undo` takes back the files that a message changed. It never touches your branch or what you staged, and it stops when somebody changed the
 same file since. It needs a Git project. It cannot take back what a command did elsewhere, or files that Git ignores.
 
+## Your MCP servers
+
+An MCP server gives agents tools for something outside your project, such as your tickets, your database or your calendar. Agents in Vitals
+can use those that you have set up for Claude Code. You need to do nothing for it: ask for what you want, and the agent looks whether one of
+them can do it.
+
+Vitals reads the same lists as Claude Code: yours from `claude mcp add`, and those of a project from its `.mcp.json`. It has none of its
+own. To add one, use `claude mcp add` in a terminal. The next message knows it.
+
+**`/servers`** shows them all: which one runs, for whom, how many tools it has, and why one does not work. Enter switches one off or on, only
+in Vitals. `/mcp` is the same.
+
+- **Nothing starts before an agent needs it.** Servers do not make Vitals or your first answer slower. One ends when no agent has called it for
+  10 minutes, when its agent is stopped, and when Vitals ends.
+- **In `auto`** an agent uses tools that only read by itself. Claude Code's safety check looks at every other call, as it does with a command.
+  With an API key there is no such check, so the agent then calls every tool by itself. **In `plan`** it gets only tools that change nothing.
+  **In `ask`** you say yes to each call, and see the server, the tool and all that it is given.
+- **Whether a tool changes nothing is what its server says.** Vitals cannot check that. Switch a server off when you do not trust it.
+- **The servers of a project** run only after your `/trust`, and are off again when its `.mcp.json` changes.
+- **Passwords** in the settings of a server reach only that server. They are taken out of what it answers.
+- **A server that can change things runs once for each agent**, so that no agent works in the page or the account that another one opened. One that
+  only reads is shared by the agents in a folder.
+- **Long answers** come in parts of 30,000 letters, and the agent reads on when it needs to. Of pictures it sees 4 at once, with Claude Code only.
+
+Not there yet: servers that want a login in the browser, those with an address of the kind `sse` or `ws`, and those that make their password with a
+program (`headersHelper`). `/servers` says so beside them. Servers that come with a plugin of Claude Code are not in the list.
+
 ## Accounts
 
 Vitals works with your Claude Code logins and with API keys, also of services that speak the OpenAI format. When an account reaches its limit
@@ -729,7 +757,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
-| `/trust` | Lets the project's own Claude settings (not in `ask`) and Git filters run. `/trust off` takes it back |
+| `/trust` | Lets the project's own Claude settings (not in `ask`), MCP servers and Git filters run. `/trust off` takes it back |
 | `/close` | [Takes this chat off the list](#close-a-chat). `/close helpers` only its finished helpers |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
@@ -749,6 +777,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/widgets` | Which numbers stand under the list. Enter switches one on or off |
 | `/suggestions` | What Vitals would change, from how you use it. `/tips` is the same |
 | `/account` | Your logins and keys |
+| `/servers` | [Your MCP servers](#your-mcp-servers): which run, and one off or on. `/mcp` is the same |
 | `/login work` | Logs that account in again, or adds a new one with this name. Alone it shows the logins you have |
 | `/update` | What is new in Vitals, and installing it |
 | `/changelog` | What changed in this version and before |
@@ -1004,6 +1033,9 @@ stays good.
   While they are off, its hooks and permissions do not count, and
   Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself. The other notes for agents,
   such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
+- A project can bring MCP servers too, in `.mcp.json`. They can be programs, so agents get them only after the same yes with `/trust`, then in every
+  mode. In `ask` each call still asks you, but looking for a tool can start them. When that file is another one, they are off at once, and Vitals
+  asks again.
 - Your own Claude Code settings, in `~/.claude/settings.json`, do not count in Vitals, in any mode: neither what they allow nor their hooks.
   Settings that a company sets for Claude Code do count, in every mode. By its documentation they stand above ours,
   so a hook in them could answer in your place, also in `ask`. We have not tried that.

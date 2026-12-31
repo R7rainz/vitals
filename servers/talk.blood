@@ -1,0 +1,147 @@
+/// The words of the Model Context Protocol, as a client says and hears them. Pure: it opens nothing and starts nothing.
+/// Whatever a server says is foreign text, so everything here gives an answer to any line and never fails on one.
+namespace vitals.servers
+
+/// Every server that speaks a newer one still knows this, and says which one it takes.
+const PROTOCOL: str = "2025-11-25"
+
+/// Tools of one server that are kept, and bytes of the text and of the form of one. A form that is longer cannot be cut, so it is left out.
+const MOST_TOOLS: u64 = 500
+const MAX_ABOUT: u64 = 4_000
+const MAX_FORM: u64 = 20_000
+/// Of what a server tells about itself.
+const MAX_HINT: u64 = 1_500
+
+@derive(std.Json)
+pub struct ToolText {
+    pub name: str
+    pub about: str = ""
+    /// JSON Schema of its input, as text. Empty when it was too long to keep.
+    pub form: str = ""
+    /// The server says that it changes nothing.
+    pub reads: bool = false
+}
+
+@derive(std.Json)
+pub struct Picture { pub kind: str, pub data: str }
+
+/// What a tool brought, or why it did not.
+@derive(std.Json)
+pub struct Reply {
+    pub ok: bool
+    pub text: str = ""
+    @std.Json(omit_empty: true) pub pictures: Vec<Picture> = []
+    /// Nothing was done, because the server had ended before. A new one can do it.
+    pub gone: bool = false
+}
+
+fn Reply.bad(text: str) -> Reply { Reply { ok: false, text: text.clone() } }
+
+enum Word {
+    Answer { id: u64, result: std.json.Value }
+    Fault { id: u64, why: str }
+    /// It wants something from us. `id` is as it came, in JSON.
+    Asks { id: str, method: str }
+    /// `about` is the call that it tells something about, or 0.
+    Tells { method: str, about: u64 }
+    Nonsense
+}
+
+fn heard_word(line: str) -> Word {
+    let v = std.json.Value.parse(line) ?? return .Nonsense
+    let method = text_at(v, "method")
+    if v.get_view("id") is .Some(id) && !id.is_null() {
+        if !method.is_empty() { return .Asks { id: id.encode(), method } }
+        // Ours are numbers. Some servers send them back as text.
+        let number = id.as_u64() ?? std.num.parse_u64(id.as_str() ?? "") ?? return .Nonsense
+        if v.get_view("result") is .Some(r) { return .Answer { id: number, result: r.to_owned() } }
+        if v.get_view("error") is .Some(e) { return .Fault { id: number, why: text_at(e, "message") } }
+        return .Nonsense
+    }
+    if method.is_empty() { return .Nonsense }
+    let about = if v.get_view("params") is .Some(p) && p.get_view("progressToken") is .Some(t) { t.as_u64() ?? 0 } else { 0 }
+    .Tells { method, about }
+}
+
+/// `params` is JSON.
+fn request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}" }
+
+fn notice(method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}" }
+
+/// It hears which folder the work is in when it asks for it. Nothing else can be asked of us.
+fn hello(version: str) -> str { "{\"protocolVersion\":\"$PROTOCOL\",\"capabilities\":{\"roots\":{}},\"clientInfo\":{\"name\":\"vitals\",\"version\":${std.json.encode(version)}}}" }
+
+/// With the number of the call, so that a long one can show that it goes on.
+fn call_params(id: u64, tool: str, input: str) -> str { "{\"name\":${std.json.encode(tool)},\"arguments\":$input,\"_meta\":{\"progressToken\":$id}}" }
+
+/// What we say when it asks for something.
+fn answer_to(id: str, method: str, dir: str) -> str {
+    match method {
+        "ping" => "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}"
+        "roots/list" => "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"roots\":[{\"uri\":${std.json.encode(address_of(dir))}}]}}"
+        _ => "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"Vitals does not do this\"}}"
+    }
+}
+
+/// The address of a folder.
+priv fn address_of(dir: str) -> str {
+    let out = "file://"
+    for part in dir.split("/") { if !part.is_empty() { out.push("/"); std.url.encode_component(mut out, part) } }
+    out
+}
+
+/// The tools of one page of its list, and where the next page begins. Empty when there is none.
+fn tools_of(result: std.json.Value) -> (Vec<ToolText>, str) {
+    let out: Vec<ToolText> = []
+    if result.get_view("tools") is .Some(all) {
+        for i in 0..std.num.min<u64>(all.len(), MOST_TOOLS) {
+            let .Some(t) = all.at_view(i) else { continue }
+            let name = text_at(t, "name")
+            if !is_plain_name(name) { continue }
+            let form = if t.get_view("inputSchema") is .Some(s) { s.encode() } else { "{}" }
+            out.push(ToolText {
+                name, about: vitals.engines.clip(text_at(t, "description"), MAX_ABOUT), form: if form.len() > MAX_FORM { "" } else { form }
+                // One that says both is not to be believed.
+                reads: says(t, "readOnlyHint") && !says(t, "destructiveHint")
+            })
+        }
+    }
+    (out, text_at(result, "nextCursor"))
+}
+
+/// What a tool says about itself in its notes.
+priv fn says(tool: std.json.Value, key: str) -> bool { tool.get_view("annotations") is .Some(a) && a.get_view(key) is .Some(x) && x.as_bool() == .Some(true) }
+
+/// Names go into the texts for the agent and into questions to the person, so nothing may stand in one that looks like more than a name.
+fn is_plain_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '/') { return false }
+    }
+    true
+}
+
+fn reply_of(result: std.json.Value) -> Reply {
+    let (parts, pictures): (Vec<str>, Vec<Picture>) = ([], [])
+    if result.get_view("content") is .Some(all) {
+        for i in 0..all.len() {
+            let .Some(p) = all.at_view(i) else { continue }
+            match text_at(p, "type") {
+                "text" => parts.push(text_at(p, "text"))
+                "image" => pictures.push(Picture { kind: text_at(p, "mimeType"), data: text_at(p, "data") })
+                "resource_link" => parts.push("${text_at(p, "name")}: ${text_at(p, "uri")}")
+                "resource" => if p.get_view("resource") is .Some(r) {
+                    let text = text_at(r, "text")
+                    parts.push(if text.is_empty() { "[${text_at(r, "uri")} is no text]" } else { text })
+                }
+                kind => parts.push("[Something that is no text: $kind]")
+            }
+        }
+    }
+    // The same once more, for programs. Only some servers leave the text out.
+    if parts.is_empty() && pictures.is_empty() && result.get_view("structuredContent") is .Some(s) { parts.push(s.encode()) }
+    Reply { ok: !(result.get_view("isError") is .Some(e) && e.as_bool() == .Some(true)), text: std.text.join(parts, "\n"), pictures }
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }

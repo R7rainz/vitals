@@ -96,7 +96,8 @@ Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane
 `stop_helper`, and no word of them in their instructions), `settings` (lane E:
 `change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
 `automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone), `progress` (`show_progress`, only for helpers,
-see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program). They are joined in
+see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program), `servers` (see
+[The person's MCP servers](#the-persons-mcp-servers)). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
@@ -343,6 +344,34 @@ the turn.
   and a chat that comes back from the deleted ones can be read, but gets its copy only with the next prompt after the yes. It holds for all of
   them, because a clone or a pull does not write those settings.
 - While it is `open`, a `note` says so once in each chat, with the fingerprint as `detail`. It holds nothing up. Helpers do not say it.
+- The same yes counts for the project's `.mcp.json`, in every mode. That file is part of the fingerprint, and `servers` says that there is one.
+
+## The person's MCP servers
+
+The lists are Claude Code's own: its file (`profile_path` in `accounts/`) with the servers of the person, everywhere and for one folder, and the
+project's `.mcp.json`. `servers/list.blood` reads them and never writes them. What is switched off here is in `<home>/servers.json`.
+
+```mermaid
+flowchart LR
+  A[tool of an agent] -->|which way?| D[Daemon]
+  D -->|starts, password on stdin| K[Keeper: vitals keep]
+  A -->|one connection for each call| K
+  K -->|stdin and stdout| P[server: a program]
+  K -->|curl| W[server: an address]
+```
+
+- **Agents get three tools and not all of all servers:** `find_tool` searches what is saved about the tools, `read_with_tool` calls those that change
+  nothing by the server's own word (`readOnlyHint`), `use_tool` calls any. Without a server there are none of the three. `plan` has the first two. In
+  `ask` each call asks first. In `auto` `use_tool` is not on Claude Code's list of allowed tools, so its safety check judges it.
+- **Nothing starts before a tool needs it.** `<home>/servers/<id>.json` keeps the tools of the last time and the last problem. The `id` is a seal over the
+  settings of a server, so other settings are another server.
+- **One keeper for each server that runs**, started by the daemon and ended with it: its stdin closes then. It ends its server after 10 minutes without a
+  call, and when no agent that is still there has used it. Agents in one folder share it only when each tool says that it changes nothing.
+- **Only the keeper reads `env` and `headers`.** They go to a program as its environment and to `curl` through stdin. What a server says is cleaned of
+  them before anybody gets it. The daemon and the tools know a server by its name and `id`.
+- **A keeper speaks one line of JSON for each call** on a port of 127.0.0.1, with a password that the daemon made for it. `taken N` comes back first: from
+  then on it may have been done and is never sent a second time by us. A connection that closes is a call that was stopped, unless the tool said
+  `later`. Then `read_with_tool` with `rest: "cN"` picks up the answer.
 
 ## Answering a question
 
@@ -509,7 +538,10 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
-| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed}`, see "A project's own Claude settings" |
+| `GET /api/servers?dir=FOLDER` | | `[{name,from,is_program,why_not,runs,users:[name],tools?,problem}]`, the MCP servers for agents in that folder. `from` is `you`, `here` or `project`. `why_not` is empty when it counts, else `off`, `trust`, `other` for one whose name is taken, or a sentence |
+| `POST /api/servers` | `{dir,from,name,on}` | the same list. Off ends it at once |
+| `POST /api/agents/{id}/server` | `{id,lists?,bad?}`, only from a tool of an agent at work | `{port,pass,why}`, the way to the keeper of that server, which starts if need be. `port` 0 without a `why`: ask again in a moment. `bad` is the `pass` of a way that led nowhere |
+| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed,servers}`, see "A project's own Claude settings" |
 | `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
 | `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |

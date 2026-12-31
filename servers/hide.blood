@@ -1,0 +1,58 @@
+/// Takes the secrets of a server's settings out of whatever it says. A server may repeat them in an answer, in an error or in what it
+/// writes beside. Everything that leaves its keeper goes through here.
+namespace vitals.servers
+
+/// Shorter values, such as `true` or `8080`, are no secrets, and hiding them would garble normal text.
+const SHORTEST: u64 = 8
+
+/// What stands between the parts of a value.
+const SIGNS: Vec<u8> = [' ', ':', '@', '/', '?', '&', '=', ',', ';', '"']
+
+/// A secret and its name in the settings.
+struct Secret { name: str, value: str }
+
+/// The values of `env` and `headers`, filled in or not, that could be secrets. The longest first, because one may be a part of another.
+fn secrets_of(w: Wish) -> Vec<Secret> {
+    let out: Vec<Secret> = []
+    let all = w.env.entries()
+    all.append_move(w.headers.entries())
+    // An address can carry a password too.
+    if w.url.contains("?") || w.url.contains("@") { all.push(("address", w.url.clone())) }
+    for (name, value) in all {
+        add(mut out, name, value)
+        // `Bearer abc`, an address with a name and password in it, and `?key=abc`: also the part that matters alone.
+        let parts: Vec<str> = []
+        let from: u64 = 0
+        for i in 0..value.len() {
+            if !SIGNS.contains(value.byte(i)) { continue }
+            parts.push(value[from..i].clone())
+            from = i + 1
+        }
+        if from > 0 { parts.push(value[from..value.len()].clone()) }
+        if !is_place(value) { for p in parts { if has_digit(p) || value.contains("@") || value.starts_with("Bearer ") || value.starts_with("Basic ") { add(mut out, name, p) } } }
+    }
+    out.sort_by({ a, b => b.value.len().cmp(a.value.len()) })
+    out
+}
+
+priv fn add(mut out: Vec<Secret>, name: str, value: str) {
+    if value.len() < SHORTEST || is_place(value) || out.any({ s => s.value == value }) { return }
+    out.push(Secret { name: name.clone(), value: value.clone() })
+}
+
+/// A file or an address without a password in it. Answers are full of those, and an agent needs them.
+priv fn is_place(value: str) -> bool {
+    if value.starts_with("/") || value.starts_with("~/") || value.starts_with("./") { return true }
+    (value.starts_with("http://") || value.starts_with("https://")) && !value.contains("@") && !value.contains("?")
+}
+
+priv fn has_digit(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) >= '0' && text.byte(i) <= '9' { return true } }
+    false
+}
+
+fn without(text: str, secrets: Vec<Secret>) -> str {
+    let out = text.clone()
+    for s in secrets { if out.contains(s.value) { out = out.replace(s.value, "[${s.name} hidden]") } }
+    out
+}

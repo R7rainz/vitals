@@ -1,0 +1,53 @@
+namespace vitals.tools
+
+priv fn tool_of(name: str, about: str) -> (str, vitals.servers.ToolText) { ("shop", vitals.servers.ToolText { name: name.clone(), about: about.clone() }) }
+
+test "a search gives the tools that hold the words, the name first" {
+    let all: Vec<(str, vitals.servers.ToolText)> = [tool_of("list_orders", "All orders"), tool_of("cancel", "Cancels an order for good"), tool_of("weather", "Rain or sun")]
+    let found: Vec<str> = [t.name.clone() for (_, t) in best_tools(all, "Order")]
+    assert found == ["list_orders", "cancel"]
+    assert best_tools(all, "music").is_empty() && best_tools(all, "").is_empty()
+    assert [t.name.clone() for (_, t) in best_tools(all, "cancel, orders")] == ["cancel", "list_orders"]
+}
+
+test "a long answer is given in parts, and nothing between them is lost" {
+    let text = "é".repeat(40_000)
+    let first = cut_answer(text, 0, "77")
+    assert first.contains("read_with_tool with {\"rest\":\"77\",\"from\":30000} goes on") && !cut_answer(text, 60_000, "77").contains("goes on")
+    assert cut_answer(text, 0, "").contains("could not be kept")
+}
+
+test "the tools for servers are there only when somebody has servers, and plan gets no use_tool" {
+    assert !shared_tools([], [], "auto").any({ t => t.name == "find_tool" })
+    let names = [t.name.clone() for t in shared_tools([], [], "auto", false, false, ["shop (3 tools)"])]
+    for n in ["find_tool", "read_with_tool", "use_tool"] { assert names.contains(n) }
+    let plan = [t.name.clone() for t in shared_tools([], [], "plan", false, false, ["shop"])]
+    assert plan.contains("find_tool") && plan.contains("read_with_tool") && !plan.contains("use_tool")
+    assert barred("use_tool", "{}", Caller { agent: "a", home: "/", port: 0, mode: "plan" }) is .Some(_)
+    // All that Claude Code may call without a check. One that is missing here would be refused.
+    let free = names_without_use()
+    assert !free.contains("use_tool")
+    for helper in [false, true] { for t in shared_tools([], [], "auto", helper, true, ["shop"]) { assert t.name == "use_tool" || free.contains(t.name) } }
+}
+
+test "ask asks for every call, and no number of an old call gets around it" {
+    assert calls_server("use_tool", "{}") && calls_server("read_with_tool", "{\"server\":\"a\",\"tool\":\"b\"}")
+    assert !calls_server("find_tool", "{}") && !calls_server("read_with_tool", "{\"server\":\"a\",\"rest\":\"c3\"}")
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        std.sys.write_text("$home/key", "k")?
+        std.sys.write_text("$home/lists", "{\"mcpServers\":{\"shop\":{\"command\":\"/none\"}}}")?
+        let caller = Caller { agent: "a", home: home.clone(), port: 1, mode: "ask", lists: "$home/lists" }
+        let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
+        provide { http.DnsLookup, http.ClientFetch(local) } {
+            for rest in ["c0", "c", "cx"] {
+                let out = run_servers("read_with_tool", "{\"server\":\"shop\",\"tool\":\"buy\",\"rest\":\"$rest\"}", home, caller)
+                assert out is .Some(o) && !o.ok && o.text == "There is no call $rest"
+            }
+            assert run_servers("read_with_tool", "{\"rest\":\"../key\"}", home, caller) is .Some(o) && !o.ok && !o.text.contains("\nk")
+            assert run_servers("use_tool", "{\"server\":\"other\",\"tool\":\"x\",\"input\":{}}", home, caller) is .Some(o) && o.text.contains("There are: shop")
+        }
+    }
+}

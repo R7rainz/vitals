@@ -52,7 +52,7 @@ pub fn App.trust_came(mut a: App, id: str, off: bool, answer: str) {
     if off { return a.calls.push(.SetTrust { id: id.clone(), trust: false, seen: t.seen.clone() }) }
     if t.on { return a.say("This project is trusted. /trust off takes it back", false) }
     a.quiet_since = a.now
-    a.confirm = .Some(.Trust { id: id.clone(), project: clean(short_dir(t.project, a.user_home), false), seen: t.seen.clone() })
+    a.confirm = .Some(.Trust { id: id.clone(), project: clean(short_dir(t.project, a.user_home), false), seen: t.seen.clone(), servers: t.servers })
 }
 
 /// Whether keys go to a form, a search or a question right now.
@@ -97,12 +97,13 @@ pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
             wrap([Piece { text: command.clone(), ink: .Mark }], width, 2, 2, mut lines)
             .Some(("Save this command?", lines, "save it"))
         }
-        .Some(.Trust { project, .. }) => {
+        .Some(.Trust { project, servers, .. }) => {
+            if servers { wrap([Piece { text: "Its ${vitals.core.OWN_SERVERS} names MCP servers. Agents can use them after your yes, and those that are programs then run on this computer with your rights. /servers lists them." }], width, 0, 0, mut lines) }
             wrap([Piece { text: "Its ${vitals.core.OWN_SETTINGS} can run commands on this computer with your rights, and send your Claude login to another address. File filters in its own Git settings run a program when an agent gets its own copy. Say yes only when you know who made this project." }], width, 0, 0, mut lines)
             lines.push(Line {})
             wrap([Piece { text: project.clone(), ink: .Strong }], width, 2, 2, mut lines)
             lines.push(Line {})
-            wrap([Piece { text: "Vitals asks again when the Claude settings are other ones at the start of a turn. It does not look at the scripts they start, at the filters again, or at changes during a turn.", ink: .Soft }], width, 0, 0, mut lines)
+            wrap([Piece { text: "Vitals asks again when the Claude settings or the servers are other ones at the start of a turn. It does not look at the scripts they start, at the filters again, or at changes during a turn.", ink: .Soft }], width, 0, 0, mut lines)
             .Some(("Trust this project?", lines, "trust it"))
         }
         .Some(.Tmux { install }) => .Some(tmux_question(install, width))

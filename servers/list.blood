@@ -1,0 +1,168 @@
+/// Which MCP servers the person has set up for Claude Code, as they count for agents in one folder. It reads Claude Code's own lists and
+/// never writes them. A `Wish` holds secrets (`env`, `headers`): it is made only by `wish_of`, for the one process that talks to the server.
+/// Everything else gets a `Server`, which has none.
+namespace vitals.servers
+
+/// Claude Code's own file can hold years of chats of its own.
+const MAX_LIST: u64 = 64 * 1024 * 1024
+
+/// Where a server is set up. The first two are the person's own.
+pub const YOU: str = "you"
+pub const HERE: str = "here"
+pub const PROJECT: str = "project"
+
+/// How a server is set up. What Claude Code knows besides is left out.
+@derive(std.Json)
+pub struct Wish {
+    pub r#type: str = ""
+    pub command: str = ""
+    pub args: Vec<str> = []
+    pub env: Map<str, str> = Map.new()
+    pub url: str = ""
+    pub headers: Map<str, str> = Map.new()
+    pub headersHelper: str = ""
+    /// Milliseconds that one call may take.
+    pub timeout: u64 = 0
+}
+
+pub struct Server {
+    pub name: str
+    pub from: str
+    /// Stands for the server with exactly these settings. Nobody can tell a secret from it.
+    pub id: str
+    /// Whether it is a program on this computer. Otherwise it is an address.
+    pub is_program: bool
+    /// `off`, `trust` when the project is not trusted, `other` when one of the same name counts instead, or a sentence. Empty: it counts.
+    pub why_not: str = ""
+}
+
+@derive(std.Json)
+priv struct Lists {
+    mcpServers: Map<str, std.json.Value> = Map.new()
+    projects: Map<str, Folder> = Map.new()
+}
+
+@derive(std.Json)
+priv struct Folder {
+    mcpServers: Map<str, std.json.Value> = Map.new()
+    /// Switched off in Claude Code, of the person's own and of the project's.
+    disabledMcpServers: Vec<str> = []
+    disabledMcpjsonServers: Vec<str> = []
+}
+
+/// What the person switched off here, each as `from name`, with the project behind it when it is not theirs everywhere.
+@derive(std.Json)
+priv struct Off { off: Vec<str> = [] }
+
+/// Which lists count where, and what is in them.
+priv struct Found { name: str, from: str, value: std.json.Value, off: bool }
+
+/// All servers for agents in `dir`, by name. `lists` is Claude Code's own file, see `vitals.accounts.profile_path`.
+pub fn servers_in(home: str, lists: str, dir: str) -> Vec<Server> needs { std.sys.Fs } {
+    let (_, project) = vitals.core.project_at(dir)
+    let trusted = vitals.core.trust_of(home, dir).on
+    let key = (std.sys.Fs.read_text("$home/key") ?? "").trim().clone()
+    let off = off_list(home)
+    let out: Vec<Server> = []
+    for f in found_in(lists, dir, project) {
+        let wish = try std.json.decode<Wish>(f.value.encode())
+        let why = if f.off || off.contains(mark_of(f.from, f.name, project)) { "off" } else if f.from == PROJECT && !trusted { "trust" } else if wish is .Ok(w) { w.problem() } else { "Its settings cannot be read" }
+        // The first of a name that could count does. What is off makes no room for another one.
+        let why = if why != "trust" && out.any({ s => s.name == f.name && s.why_not != "trust" }) { "other" } else { why }
+        out.push(Server {
+            name: f.name.clone(), from: f.from.clone(), id: vitals.core.server_seal(key, "${f.from} $project ${f.name} ${f.value.encode()}")
+            is_program: wish is .Ok(w) && w.url.is_empty(), why_not: why
+        })
+    }
+    out.sort_by({ a, b => a.name.cmp(b.name) })
+    out
+}
+
+/// Those that count.
+pub fn usable(all: Vec<Server>) -> Vec<Server> { all.filter { s => s.why_not.is_empty() } }
+
+/// The settings of a server with its secrets. `.None` when it is another one by now, or does not count any more.
+fn wish_of(home: str, lists: str, dir: str, id: str) -> Option<Wish> needs { std.sys.Fs } {
+    let now = usable(servers_in(home, lists, dir)).find({ s => s.id == id }) ?? return .None
+    let (_, project) = vitals.core.project_at(dir)
+    let f = found_in(lists, dir, project).find({ f => f.name == now.name && f.from == now.from }) ?? return .None
+    (try std.json.decode<Wish>(f.value.encode())).ok()
+}
+
+/// Switches one off or on again. It counts for its project, and one that is the person's own everywhere for all.
+pub fn switch(home: str, dir: str, from: str, name: str, on: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (_, project) = vitals.core.project_at(dir)
+    let mark = mark_of(from, name, project)
+    let all = off_list(home).filter { m => m != mark }
+    if !on { all.push(mark) }
+    std.sys.Fs.write_atomic("$home/servers.json", std.json.encode(Off { off: all }))?
+}
+
+priv fn off_list(home: str) -> Vec<str> needs { std.sys.Fs } { (std.json.decode<Off>(std.sys.Fs.read_text("$home/servers.json") ?? "{}") ?? Off {}).off.clone() }
+
+priv fn mark_of(from: str, name: str, project: str) -> str { if from == YOU { "$from $name" } else { "$from $name $project" } }
+
+/// In the order in which Claude Code lets them count: set up for this folder, by the project, everywhere. A copy that `git worktree` made
+/// has the lists of its original.
+priv fn found_in(lists: str, dir: str, project: str) -> Vec<Found> needs { std.sys.Fs } {
+    let own = std.json.decode<Lists>(text_in(lists)) ?? Lists {}
+    let (top, _) = vitals.core.project_at(dir)
+    let out: Vec<Found> = []
+    let (off, refused): (Vec<str>, Vec<str>) = ([], [])
+    let places: Vec<str> = []
+    for p in [dir.clone(), std.sys.Fs.resolve(dir) ?? dir.clone(), top, project.clone()] { if !places.contains(p) { places.push(p.clone()) } }
+    for p in places {
+        let .Some(f) = own.projects.get_view(p) else { continue }
+        off.append_cloned(f.disabledMcpServers)
+        refused.append_cloned(f.disabledMcpjsonServers)
+        take(mut out, f.mcpServers, HERE)
+    }
+    if vitals.core.servers_file(dir) is .Some(file) { take(mut out, (std.json.decode<Lists>(text_in(file)) ?? Lists {}).mcpServers, PROJECT) }
+    take(mut out, own.mcpServers, YOU)
+    for f in mut out { f.off = (if f.from == PROJECT { refused.contains(f.name) } else { false }) || off.contains(f.name) }
+    out
+}
+
+priv fn take(mut out: Vec<Found>, all: Map<str, std.json.Value>, from: str) {
+    for (name, value) in all.entries() { if !out.any({ f => f.name == name && f.from == from }) { out.push(Found { name: name.clone(), from: from.clone(), value: value.clone(), off: false }) } }
+}
+
+priv fn text_in(file: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_regular_bounded(file, MAX_LIST) ?? return "{}").to_str() ?? "{}" }
+
+/// Why Vitals cannot use it, or nothing.
+fn Wish.problem(w: Wish) -> str {
+    if w.r#type is "sse" | "ws" { return "Its kind of address (${w.r#type}) is an old one that Vitals does not speak. Ask whoever runs it for one of the kind http" }
+    if !w.headersHelper.is_empty() { return "A program gives its headers (headersHelper), and Vitals does not start that yet" }
+    if w.command.is_empty() && w.url.is_empty() { return "It has neither a command nor an address" }
+    if !w.url.is_empty() && !w.url.starts_with("https://") && !w.url.starts_with("http://") { return "Its address must begin with https://" }
+    ""
+}
+
+/// A name in the settings that this computer does not know. It is no secret, its value would be.
+@derive(std.Show)
+struct Unset { name: str }
+
+/// The same with `$${NAME}` and `$${NAME:-instead}` filled in from `vars`, as Claude Code does it.
+fn Wish.filled(w: Wish, vars: Vec<(str, str)>) -> Wish fails { Unset } {
+    let (env, headers): (Map<str, str>, Map<str, str>) = (Map.new(), Map.new())
+    for (k, v) in w.env.entries() { env.insert(k.clone(), filled(v, vars)?) }
+    for (k, v) in w.headers.entries() { headers.insert(k.clone(), filled(v, vars)?) }
+    let args: Vec<str> = []
+    for a in w.args { args.push(filled(a, vars)?) }
+    Wish { command: filled(w.command, vars)?, args, env, url: filled(w.url, vars)?, headers, ..w.clone() }
+}
+
+fn filled(text: str, vars: Vec<(str, str)>) -> str fails { Unset } {
+    let out = ""
+    let from: u64 = 0
+    while (try text.find_from("$${", from)) is .Ok(at) {
+        let end = text.find_from("}", at) ?? break
+        let word = text[at + 2..end].clone()
+        let (name, instead) = if (try word.split_once(":-")) is .Ok(p) { (p.before.clone(), Option<str>.Some(p.after.clone())) } else { (word.clone(), Option<str>.None) }
+        out.push(text[from..at])
+        out.push(if vars.find({ v => v.0 == name }) is .Some(v) { v.1.clone() } else { instead ?? fail Unset { name } })
+        from = end + 1
+    }
+    out.push(text[from..text.len()])
+    out
+}

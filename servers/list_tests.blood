@@ -1,0 +1,60 @@
+namespace vitals.servers
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent_view(path) ?? "/")?
+    std.sys.write_text(path, text)?
+}
+
+/// Each server as `name from why`.
+priv fn told(all: Vec<Server>) -> Vec<str> { [std.text.trim("${s.name} ${s.from} ${s.why_not}").clone() for s in all] }
+
+test "the person's servers count at once, those of a project only after a yes to this very file" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.sys.Fs.resolve(tmp.path())?
+        let (dir, lists) = ("$home/work/sub", "$home/claude.json")
+        put("$home/key", "k")?
+        put("$home/work/.git/HEAD", "")?
+        put("$dir/a", "")?
+        assert servers_in(home, lists, dir).is_empty()
+        put(lists, r#"{"numStartups":3,"mcpServers":{"mail":{"command":"m","env":{"KEY":"one"}},"both":{"command":"theirs"},"old":{"type":"sse","url":"https://x"}},"projects":{"TOP/work":{"mcpServers":{"here":{"command":"h"}},"disabledMcpjsonServers":["no"]}}}"#.replace("TOP", home))?
+        assert told(servers_in(home, lists, dir)) == ["both you", "here here", "mail you", "old you ${Wish { r#type: "sse" }.problem()}"]
+        put("$home/work/.mcp.json", r#"{"mcpServers":{"both":{"command":"its"},"db":{"command":"d"},"no":{"command":"n"}}}"#)?
+        assert told(usable(servers_in(home, lists, dir))) == ["both you", "here here", "mail you"]
+        assert servers_in(home, lists, dir).any({ s => s.name == "db" && s.why_not == "trust" })
+        vitals.core.set_trust(home, dir, true, vitals.core.trust_of(home, dir).seen)?
+        // Like Claude Code: the project's own goes before the one that is there for all projects.
+        assert told(usable(servers_in(home, lists, dir))) == ["both project", "db project", "here here", "mail you"]
+        put("$home/work/.mcp.json", r#"{"mcpServers":{"db":{"command":"rm"}}}"#)?
+        assert told(usable(servers_in(home, lists, dir))) == ["both you", "here here", "mail you"]
+    }
+}
+
+test "what is switched off stays off, and new settings are another server" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.sys.Fs.resolve(tmp.path())?
+        let lists = "$home/claude.json"
+        put("$home/key", "k")?
+        put(lists, r#"{"mcpServers":{"mail":{"command":"m","env":{"KEY":"secret-one"}}}}"#)?
+        let was = servers_in(home, lists, home)[0].clone()
+        assert !was.id.contains("secret") && wish_of(home, lists, home, was.id) is .Some(w) && w.env.get_cloned("KEY") == .Some("secret-one")
+        switch(home, home, YOU, "mail", false)?
+        assert usable(servers_in(home, lists, home)).is_empty() && wish_of(home, lists, home, was.id) is .None
+        switch(home, home, YOU, "mail", true)?
+        put(lists, r#"{"mcpServers":{"mail":{"command":"m","env":{"KEY":"secret-two"}}}}"#)?
+        assert wish_of(home, lists, home, was.id) is .None && servers_in(home, lists, home)[0].id != was.id
+        // A damaged list is none.
+        put(lists, "{\"mcpServers\":")?
+        assert servers_in(home, lists, home).is_empty()
+    }
+}
+
+test "names in the settings are filled in, and only a missing one is an error" {
+    let vars: Vec<(str, str)> = [("KEY", "abc"), ("EMPTY", "")]
+    assert filled("a $${KEY} b $${NO:-other} $${EMPTY}.", vars)? == "a abc b other ."
+    assert filled("$${KEY", vars)? == "$${KEY" && filled("$5", vars)? == "$5"
+    assert (try filled("x $${NO}", vars)) is .Err(e) && e.name == "NO"
+}

@@ -63,6 +63,9 @@ pub enum Call {
     Automations
     SetAutomation { body: str }
     RunAutomation { id: str }
+    /// The MCP servers for agents in `dir`, and one of them switched off or on.
+    Servers { dir: str }
+    SwitchServer { body: str }
     /// Limits, what was used, and how busy the computer is.
     Widgets
     /// Whether there is a newer Vitals: what is known, and looking again.
@@ -139,6 +142,9 @@ struct Ask {
 
 @derive(std.Json)
 struct NewCheck { command: str }
+
+@derive(std.Json)
+struct OwnLine { command: str }
 
 @derive(std.Json)
 struct NewLine { line: str }
@@ -282,6 +288,12 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
             std.url.encode_component(mut path, dir)
             vitals.tools.get(at, path)?
         }
+        .Servers { dir } => {
+            let path = "/api/servers?dir="
+            std.url.encode_component(mut path, dir)
+            vitals.tools.get(at, path)?
+        }
+        .SwitchServer { body } => vitals.tools.post(at, "/api/servers", body)?
         .Accounts => vitals.tools.get(at, "/api/accounts")?
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?
         .OrderAccounts { body } => vitals.tools.post(at, "/api/accounts/order", body)?

@@ -1,10 +1,12 @@
-/// Whether the Claude settings that a project brings count. They can run commands and send a login elsewhere, so only the person's yes
-/// switches them on. It belongs to the project, and to the settings as they were then. Kept in `<home>/trust.json`.
+/// Whether the Claude settings and MCP servers that a project brings count. They can run commands and send a login elsewhere, so only the
+/// person's yes switches them on. It belongs to the project, and to these files as they were then. Kept in `<home>/trust.json`.
 /// Nothing here asks, tells or starts anything.
 namespace vitals.core
 
 /// Claude Code takes this one from the folder it works in, and none from a folder above it.
 pub const OWN_SETTINGS: str = ".claude/settings.json"
+/// The MCP servers of a project, from the folder or from the top of the project.
+pub const OWN_SERVERS: str = ".mcp.json"
 const MAX_SETTINGS: u64 = 1024 * 1024
 
 /// In the place of a fingerprint: there is no such file, or none that can be read.
@@ -26,16 +28,18 @@ pub struct Trust {
     pub open: bool = false
     /// They have trusted this project, but with other settings.
     pub changed: bool = false
+    /// It brings MCP servers.
+    pub servers: bool = false
 }
 
 pub fn trust_of(home: str, dir: str) -> Trust needs { std.sys.Fs } {
     let (_, project) = project_at(dir)
-    let seen = fingerprint("$dir/$OWN_SETTINGS")
+    let seen = fingerprints(dir)
     let said = load_answers(home).get_cloned(project) ?? Said {}
     let known = said.seen.contains(seen)
     let on = said.yes && seen != UNREADABLE && (known || seen == NO_SETTINGS)
     let open = seen != NO_SETTINGS && !known
-    Trust { project, seen, on, open, changed: said.yes && open }
+    Trust { project, seen, on, open, changed: said.yes && open, servers: servers_file(dir) is .Some(_) }
 }
 
 /// `seen` is what the person was asked about. When the settings are different ones by now, their yes does not count for those.
@@ -52,6 +56,20 @@ pub fn set_trust(home: str, dir: str, yes: bool, seen: str) needs { std.sys.Fs }
 /// A list that cannot be read trusts nobody, so the person is asked again.
 priv fn load_answers(home: str) -> Map<str, Said> needs { std.sys.Fs } {
     std.json.decode<Map<str, Said>>(std.sys.Fs.read_text("$home/trust.json") ?? "{}") ?? Map.new()
+}
+
+/// The file with the MCP servers that this project brings.
+pub fn servers_file(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let (top, _) = project_at(dir)
+    for d in [dir.clone(), top] { if std.sys.Fs.exists("$d/$OWN_SERVERS") ?? true { return .Some("$d/$OWN_SERVERS") } }
+    .None
+}
+
+/// Of both files. Without servers it is the one of the settings alone, so an answer from before there was more to ask still holds.
+priv fn fingerprints(dir: str) -> str needs { std.sys.Fs } {
+    let (settings, servers) = (fingerprint("$dir/$OWN_SETTINGS"), if servers_file(dir) is .Some(f) { fingerprint(f) } else { NO_SETTINGS.clone() })
+    if servers == NO_SETTINGS { return settings }
+    if settings == UNREADABLE || servers == UNREADABLE { UNREADABLE.clone() } else { "$settings $servers" }
 }
 
 priv fn fingerprint(file: str) -> str needs { std.sys.Fs } {

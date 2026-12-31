@@ -21,6 +21,8 @@ pub enum Run {
     Tip { id: str, accept: bool }
     Login { id: str }
     Widget { name: str }
+    /// An MCP server, on or off.
+    Server { from: str, name: str, on: bool }
     /// Lights that agent on the overview, so what is typed goes there.
     Light { id: str }
 }
@@ -161,6 +163,7 @@ fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
         .Tip => a.offer_tips(line, typed)
         .Login => a.offer_logins(line, typed)
         .Widget => a.offer_widgets(line, typed)
+        .Server => a.offer_servers(line, typed)
     }
 }
 
@@ -396,6 +399,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
         .Write { text } => return a.write_line(text, in_box)
         // The list stays, for the next one.
         .Widget { name } => return a.switch_widget(name)
+        .Server { from, name, on } => return a.switch_server(from, name, on)
         .Line { text } => {
             if in_box {
                 a.put_in_box(text)
@@ -440,7 +444,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
                 _ => Call.SetAutomation { body: std.json.encode(Switch { id: id.clone(), enabled: what == "on" }) }
             })
         }
-        .Write { .. } | .Line { .. } | .Widget { .. } => {}
+        .Write { .. } | .Line { .. } | .Widget { .. } | .Server { .. } => {}
     }
 }
 
