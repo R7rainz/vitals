@@ -29,6 +29,11 @@ test "a turn is at what the engine said last, and a step that runs counts for mo
     assert a.phase == "" && a.state == "idle"
 }
 
+test "between two steps nothing says that the turn ends" {
+    let (_, all) = went([Event.phase("asks"), Event.phase("calls", "edit_file"), Event { kind: "usage" }, Event { kind: "tool", tool: "edit_file" }, Event { kind: "usage" }, Event { kind: "result" }, Event.of("delta", "Done"), Event { kind: "usage" }])
+    assert all == "asks calls calls runs runs asks writes ends"
+}
+
 test "nobody thinks while there is no answer, and each try says which one it is" {
     let (a, all) = went([Event.phase("asks"), Event.retry(0, 500, 1, 10), Event.retry(529, 8000, 2, 10), Event.phase("asks"), Event.phase("shortens")])
     assert all == "asks retries retries asks shortens" && a.phase_from == 5000

@@ -20,11 +20,14 @@ fn phase_shown(x: vitals.core.Agent, now: u64) -> str {
     if since(x.heard, now) > QUIET_MS + rest { "quiet" } else { x.phase.clone() }
 }
 
+/// Nearly always there is a place at once. Only who still has none after a moment waits for one.
+fn is_new(x: vitals.core.Agent, now: u64) -> bool { x.state == "queued" && x.doing == vitals.core.NO_SLOT && since(x.updated, now) < LONG_MS }
+
 /// The same in words, and what comes after them when they have to be cut. `step` names the step that runs.
 fn words_now(x: vitals.core.Agent, step: str, now: u64) -> (str, str) {
     if x.held { return ("Waiting $TOO_BUSY", "") }
     // Before it has a place to work in, the daemon says what it waits for.
-    if x.state == "queued" { return (first_words(clean(x.doing, false), 200), "") }
+    if x.state == "queued" { return (if is_new(x, now) { "Sent" } else { first_words(clean(x.doing, false), 200) }, "") }
     match phase_shown(x, now) {
         "silent" => return ("No sign of life", " for ${span(since(x.updated, now))}")
         "quiet" => return ("Quiet", " for ${span(since(x.heard, now))}, still running")

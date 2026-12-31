@@ -87,7 +87,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 | It says | True, because | The sign |
 |---|---|---|
 | Starting Vitals | The app has no connection yet. After 5 s it says in red what to do | A light goes down the left arm |
-| Waits for main, free again at 15:40 | `paused`, or it is in the queue. The words are the daemon's | One dot, at the start |
+| Sent | The daemon has saved the message, and gives it a place. After a second it says what it waits for | One dot, at the start |
+| Waits for main, free again at 15:40 | `paused`, or it is in the queue. The words are the daemon's | The same |
 | Waiting while the computer is busy | `busy` holds it | The same |
 | Starting | `status` with an account: the engine starts | A light goes down the left arm |
 | Waiting for the model | The engine sent the request (`requesting`), or every step has its result | The left arm is there, its lowest dot blinks |
