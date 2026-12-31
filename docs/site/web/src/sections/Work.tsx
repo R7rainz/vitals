@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { modes, proof } from "@/content"
 import { useScenes } from "@/lib/play"
-import { App, Beat, Row } from "@/parts/app"
+import { App, Beat, Doing, Row } from "@/parts/app"
 import { STEPS } from "@/parts/steps"
 import { Said, Text, Title } from "@/parts/text"
 import { placed, Slab } from "@/scene/slab"
@@ -42,38 +42,41 @@ export function Proof({ scene }: { scene: Scene }) {
 }
 
 /// The same message in each mode, scene by scene. The words are those of the app. All three read and search freely, and what they may do after that
-/// is the difference. Ask has its second question when plan has its yes, so that only one of them is warm at a time.
+/// is the difference. Ask has its second question when plan has its yes, so that only one of them is warm at a time. The wave rolls while one works,
+/// and is gone when it asks or has answered.
 const Looked = () => <><Row className="mt-4" word="read">package.json</Row><Row word="found" end="in 2 files">build</Row></>
-const Yes = () => <Row look="you" className="mt-5">yes</Row>
-const SCENES: Record<string, { times: number[]; rest: number; asks: number; mode: (scene: number) => string; draw: (scene: number) => ReactNode }> = {
+const Question = ({ children, asks }: { children: ReactNode; asks: string }) => <><Row className="mt-5" look="need">{asks}</Row>{children}</>
+const GONE = <Row className="mt-5">The folder is gone, and Git leaves out the next one.</Row>
+/// `asks`: the scenes in which it waits for the person, who types the yes in the last of them.
+const SCENES: Record<string, { times: number[]; rest: number; asks: number[]; before: number; mode: (scene: number) => string; draw: (scene: number) => ReactNode }> = {
   auto: {
-    times: [1400, 1100, 1500], rest: 3, asks: -1, mode: () => "auto",
-    draw: (s) => <><Looked />{s > 0 && <Row word="ran">rm -r build</Row>}{s > 1 && <Row word="changed" end="+1 -0">.gitignore</Row>}{s > 2 && <Row className="mt-5">The folder is gone, and Git leaves out the next one.</Row>}</>,
+    times: [1600, 1300, 1700], rest: 3, asks: [], before: 2, mode: () => "auto",
+    draw: (s) => <><Looked />{s > 0 && <Row word="ran">rm -r build</Row>}{s > 1 && <Row word="changed" end="+1 -0">.gitignore</Row>}{s > 2 ? GONE : <Doing>{["Writing a command", "Writing a change", "Writing"][s]}</Doing>}</>,
   },
   plan: {
-    times: [900, 4200, 900, 1500], rest: 4, asks: 1, mode: (s) => (s > 2 ? "auto" : "plan"),
-    draw: (s) => <><Looked />{s === 0 ? null : s < 3 ? (
-      <><Row className="mt-5" look="need">Carry out this plan?</Row><Row className="mt-3">1. Remove the folder build</Row><Row>2. Name it in .gitignore</Row>{s > 1 ? <Yes /> : <Row className="mt-3" look="soft">Answer yes to carry it out in auto, or say what to change.</Row>}</>
-    ) : <><Row className="mt-5" look="soft">You said yes: Carry out this plan?</Row><Row className="mt-5" word="ran">rm -r build</Row><Row word="changed" end="+1 -0">.gitignore</Row>{s > 3 && <Row className="mt-5">Both are done.</Row>}</>}</>,
+    times: [1300, 4000, 900, 1100, 1200, 1500], rest: 6, asks: [1, 2], before: 2, mode: (s) => (s > 2 ? "auto" : "plan"),
+    draw: (s) => <><Looked />{s === 0 ? <Doing>Thinking</Doing> : s < 3 ? (
+      <Question asks="Carry out this plan?"><Row className="mt-3">1. Remove the folder build</Row><Row>2. Name it in .gitignore</Row><Row className="mt-3" look="soft">Answer yes to carry it out in auto, or say what to change.</Row></Question>
+    ) : <><Row className="mt-5" look="soft">You said yes: Carry out this plan?</Row>{s > 3 && <Row word="ran">rm -r build</Row>}{s > 4 && <Row word="changed" end="+1 -0">.gitignore</Row>}{s > 5 ? <Row className="mt-5">Both are done.</Row> : <Doing>{["Starting", "Writing a change", "Writing"][s - 3]}</Doing>}</>}</>,
   },
   ask: {
-    times: [5600, 5200, 900, 1500], rest: 1, asks: 1, mode: () => "ask",
-    draw: (s) => <><Row className="mt-4" word="found" end="in 2 files">build</Row><Row className="mt-5" look="soft">You said yes: change .gitignore</Row><Row word="changed" end="+1 -0">.gitignore</Row>{s === 0 ? null : s < 3 ? (
-      <><Row className="mt-5" look="need">Run this command?</Row><Row className="mt-3">Command: rm -r build</Row>{s > 1 ? <Yes /> : <Row className="mt-3" look="soft">Answer yes to let it, or say what to do instead.</Row>}</>
-    ) : <><Row className="mt-5" look="soft">You said yes: rm -r build</Row><Row word="ran">rm -r build</Row>{s > 3 && <Row className="mt-5">The folder is gone, and Git leaves out the next one.</Row>}</>}</>,
+    times: [6300, 4600, 900, 1300, 1500], rest: 1, asks: [1, 2], before: 2, mode: () => "ask",
+    draw: (s) => <><Row className="mt-4" word="found" end="in 2 files">build</Row><Row className="mt-5" look="soft">You said yes: change .gitignore</Row><Row word="changed" end="+1 -0">.gitignore</Row>{s === 0 ? <Doing>Writing a command</Doing> : s < 3 ? (
+      <Question asks="Run this command?"><Row className="mt-3">Command: rm -r build</Row><Row className="mt-3" look="soft">Answer yes to let it, or say what to do instead.</Row></Question>
+    ) : <><Row className="mt-5" look="soft">You said yes: rm -r build</Row>{s > 3 && <Row word="ran">rm -r build</Row>}{s > 4 ? GONE : <Doing>{["Remove the old build", "Writing"][s - 3]}</Doing>}</>}</>,
   },
 }
 
 function Mode({ name, text }: { name: string; text: string }) {
-  const ref = useRef<HTMLDivElement>(null), m = SCENES[name], [scene] = useScenes(ref, m.times, m.rest), asks = scene === m.asks
+  const ref = useRef<HTMLDivElement>(null), m = SCENES[name], [scene] = useScenes(ref, m.times, m.rest), asks = m.asks.includes(scene), typed = scene === m.asks[1], done = Math.max(0, scene - (m.asks[1] ?? -1) - 1)
   return (
     <li>
       <App ref={ref} className="flex h-[424px] flex-col p-5 md:p-6">
         <Row look="you" end="12:20">Remove the old build folder.</Row>
         {m.draw(scene)}
         <div className="mt-auto pt-4">
-          <Row look="soft">{asks ? "Answer" : "Write to"} Build folder</Row>
-          <Beat className="mt-0.5" asks={asks} beats={[8, 23, 33, 46].slice(0, scene + 1)} />
+          <Row look={typed ? "strong" : "soft"}>{typed ? "yes" : `${asks ? "Answer" : "Write to"} Build folder`}</Row>
+          <Beat className="mt-0.5" asks={asks} steps={scene === m.times.length ? 0 : m.before + done} />
           <p className="mt-2 flex gap-6 text-(--soft)"><span className="text-(--you)">{m.mode(scene)}</span><span>opus 5.6</span><span>shop</span><span>main</span></p>
         </div>
       </App>

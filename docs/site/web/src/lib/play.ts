@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type RefObject } from "react"
 export const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches
 
 /// Calls `draw` for each picture while the element is in sight and the tab is open. With less movement it draws only when something changed.
-export function useFrames(ref: RefObject<HTMLElement | null>, draw: (now: number, dt: number) => void) {
+export function useFrames(ref: RefObject<Element | null>, draw: (now: number, dt: number) => void) {
   const latest = useRef(draw)
   latest.current = draw
   useEffect(() => { if (still()) latest.current(performance.now(), 1e4) })

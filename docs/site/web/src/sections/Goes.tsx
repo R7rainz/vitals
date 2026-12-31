@@ -4,7 +4,7 @@ import { cn } from "cn"
 import { computer, old, on, themes } from "@/content"
 import { BLUE, MINT, SILVER, WHITE } from "@/lib/colors"
 import { useScenes } from "@/lib/play"
-import { App, Beat, Row, Share } from "@/parts/app"
+import { App, Beat, Row, Share, Wave } from "@/parts/app"
 import { Said, Small, Text, Title } from "@/parts/text"
 import { placeOf, Timeline, type Track } from "@/parts/timeline"
 
@@ -110,16 +110,16 @@ function Themes() {
       <Text className="mt-5">{themes.text}</Text>
       <div className="mt-10">
         <App theme={t} className="p-5 md:p-7">
-          <Row look="strong" end="1 asks you" endLook="need">Card payment</Row>
+          <p className="flex items-center gap-[1.5ch] whitespace-nowrap"><b className="font-semibold text-(--strong)">Card payment</b><Wave /><span className="text-(--soft) max-sm:hidden">Waiting for 2 of 3 helpers</span><b className="ml-auto font-semibold text-(--asks)">1 asks you</b></p>
           <div className="mt-4 grid grid-cols-[7.4em_minmax(0,1fr)_auto] items-center gap-x-3">
-            <span className="font-semibold text-(--strong)">Tests</span><span className="truncate font-semibold text-(--asks)">May I change two old tests?</span><span className="text-right text-(--asks)">asks you</span>
-            <span className="font-semibold text-(--strong)">Page</span><span className="flex items-center gap-3 text-(--soft)"><Share of={4} done={3} className="text-(--you) max-sm:hidden" />3 of 4</span><span className="text-right text-(--soft)">3m</span>
+            <span className="font-semibold text-(--asks)">Tests</span><span className="truncate font-semibold text-(--asks)">May I change two old tests?</span><span className="text-right text-(--asks)">asks you</span>
+            <span className="font-semibold text-(--strong)">Page</span><span className="flex items-center gap-3 text-(--soft)"><Wave /><Share of={4} done={3} className="text-(--you) max-sm:hidden" />3 of 4</span><span className="text-right text-(--soft)">3m</span>
             <span className="text-(--soft)">Translations</span><span className="text-(--soft)">Both are in</span><span className="text-right text-(--soft)">done</span>
           </div>
           <Row className="mt-6" look="you" end="12:03">Build the card payment, and split the work.</Row>
           <Row className="mt-4">Three parts can go at the same time.</Row>
           <Row className="mt-2" look="soft" end="38s">Read 12 files, started 3 helpers</Row>
-          <Beat count={96} beats={[10, 31, 44, 62, 80]} className="mt-6" />
+          <Beat count={120} steps={5} className="mt-6" />
         </App>
         <div role="group" aria-label="Themes" className="mt-7 flex justify-between gap-1 sm:justify-start sm:gap-2">
           {themes.all.map((x, i) => (

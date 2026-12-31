@@ -1,7 +1,9 @@
-/// Pieces of the terminal app as it looks since 0.1.1: black, words and space, and one heartbeat. They show what it writes, and do nothing.
-import type { CSSProperties, ReactNode, Ref } from "react"
+/// Pieces of the terminal app as docs/LOOK.md describes it: words and space, one heartbeat and one wave. They show what it writes, and do nothing.
+import { useRef, type CSSProperties, type ReactNode, type Ref } from "react"
 import { cn } from "cn"
 import { themes } from "@/content"
+import { still, useFrames } from "@/lib/play"
+import { FRAME, ROLL, wave } from "@/lib/wave"
 
 const USUAL = themes.all.find((t) => t.name === "mint")!
 /// The ground of the app in one of its themes. Whatever stands in it takes its colours from these variables.
@@ -24,13 +26,36 @@ export const Row = ({ word, end, look = "text", endLook = "soft", className, chi
   </p>
 )
 
-/// The heartbeat under the text field, dot for dot as the app draws it: two dots up, then one down. It is flat and warm while the agent waits for you.
-export const Beat = ({ count = 60, beats = [], asks, className }: { count?: number; beats?: number[]; asks?: boolean; className?: string }) => (
+/// Rolls while an agent works, and only in sight. Who waits or has answered has none.
+export function Wave() {
+  const ref = useRef<SVGSVGElement>(null), shown = useRef(0)
+  useFrames(ref, (now) => {
+    const frame = still() ? 0 : Math.floor(now / FRAME), dots = ref.current?.children
+    // A last picture may be asked for when its row has just gone.
+    if (!dots || frame === shown.current) return
+    shown.current = frame
+    wave(((frame * FRAME) % ROLL) / ROLL).forEach((light, i) => dots[i].setAttribute("opacity", String(light)))
+  })
+  return (
+    <svg ref={ref} viewBox="0 0 48 24" className="inline-block h-auto w-[4ch] shrink-0 text-(--you)" fill="currentColor" aria-hidden="true">
+      {wave(0).map((light, i) => <circle key={i} cx={3 + (i >> 2) * 6} cy={3 + (i % 4) * 6} r="1.8" opacity={light} />)}
+    </svg>
+  )
+}
+/// The last row of a chat while its agent works: what it does now.
+export const Doing = ({ children }: { children: ReactNode }) => <p className="mt-5 flex items-center gap-[1ch]"><Wave />{children}</p>
+
+/// The heartbeat under the text field, dot for dot as the app draws it: two dots up, then one down, for each step of an agent that works. The
+/// newest `steps` stand 12 cells apart, up to the right edge. It is flat and warm while the agent waits for you, and flat and dark when it has answered.
+export const Beat = ({ count = 80, steps = 0, asks, className }: { count?: number; steps?: number; asks?: boolean; className?: string }) => {
+  const rests = !asks && !steps, beats = asks ? [] : Array.from({ length: steps }, (_, i) => count - 16 - i * 24).filter((b) => b >= 0)
+  return (
   <svg viewBox={`0 0 ${count * 6} 24`} className={cn("block h-auto w-full", asks ? "text-(--asks)" : "text-(--you)", className)} fill="currentColor" aria-hidden="true">
-    {Array.from({ length: count }, (_, i) => <circle key={i} cx={3 + i * 6} cy={15} r="1.7" opacity={asks ? 1 : 0.3 + (0.7 * i) / count} />)}
-    {!asks && beats.flatMap((b) => [[0, 3], [0, 9], [1, 9], [1, 21], [2, 21]].map(([x, y]) => <circle key={`${b}-${x}-${y}`} cx={3 + (b + x) * 6} cy={y} r="1.7" opacity={0.3 + (0.7 * b) / count} />))}
+    {Array.from({ length: count }, (_, i) => <circle key={i} cx={3 + i * 6} cy={15} r="1.7" opacity={asks ? 1 : rests ? 0.33 : 0.3 + (0.7 * i) / count} />)}
+    {beats.flatMap((b) => [[0, 3], [0, 9], [1, 9], [1, 21], [2, 21]].map(([x, y]) => <circle key={`${b}-${x}-${y}`} cx={3 + (b + x) * 6} cy={y} r="1.7" opacity={0.3 + (0.7 * b) / count} />))}
   </svg>
-)
+  )
+}
 
 /// How far a helper is, by its own list of tasks.
 export const Share = ({ of, done, className }: { of: number; done: number; className?: string }) => (
