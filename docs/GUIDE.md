@@ -377,7 +377,7 @@ starts at once although 8 agents work.
 
 ### See all of them
 
-**Ctrl+L** opens the list at the left, and closes it again. Helpers stand under the agent that started them. Whoever works has a small moving V, and
+**Ctrl+L** opens the list at the left, and closes it again. Helpers stand under the agent that started them. Whoever works has a small wave that rolls, and
 whoever asks you something is on top and says so.
 
 ```text
@@ -533,7 +533,7 @@ own.
 ### Watch the helpers and talk to them
 
 While helpers work, they stand under the name of the chat that started them, and stay there while you scroll. Each row has the name, how far it is, what
-it does now, and for how long. How far comes from the helper's own list of tasks. The V before it moves while it works.
+it does now, and for how long. How far comes from the helper's own list of tasks. The wave before it rolls while it works.
 
 - **Tab** goes to them, first to one that asks you, and back to the chat. The arrows go to the next one. What you type goes to that helper, and its name stands in the text field.
 - **Enter** in the empty line, or a click on a row, opens its chat.
