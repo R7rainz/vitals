@@ -376,6 +376,7 @@ It counts from your next message. `/agent` sets both for all new chats. `/model`
 <details><summary>More about pictures and long texts</summary>
 
 - You can also paste the path of a file. Ctrl+V takes a picture you copied, such as a screenshot (on a Mac). It shows as `[picture shop.png]`, and the agent gets the path and opens it. Vitals keeps pictures you paste in `pictures` in its data folder.
+- Any file can be dropped on the window. Pasting its path does the same.
 - Pictures show in the chat itself: those you send, those an agent made or read, and those it puts into an answer with `![caption](path)`. Click one to open it. This needs a terminal that can draw pictures, such as Rex, Ghostty or kitty. In others, in tmux and over ssh, you see its name and size.
 - A long text you paste shows as `[pasted 312 lines]` and is sent whole. Press Backspace to take it out, or move onto it and press Enter to see all of it.
 
