@@ -11,6 +11,8 @@ const CUT: str = "interrupt"
 const READS_BY_ITSELF_MS: u64 = 500
 /// How long a step may go on that cannot be moved. Claude Code names a command only about 3 seconds after its start.
 const STEP_ENDS_MS: u64 = 5_000
+/// It takes a request within milliseconds. One that says nothing to it for so long hangs, and is ended like one that cannot be cut off.
+const TAKES_IT_MS: u64 = 2_000
 /// How long it may take to let itself be cut off, and then to say that it has read the message.
 const CUT_TAKES_MS: u64 = 10_000
 
@@ -30,7 +32,7 @@ enum Nudge { Wait, Move, Cut, GiveUp }
 /// `cuts` is whether the person pressed for it.
 fn Rush.next(mut r: Rush, read: ClaudeRead, cuts: bool, now: u64) -> Nudge {
     // While it sums up a long conversation, a cut would only make it begin with that again.
-    if r.gave_up || !read.begun || read.sums_up { return .Wait }
+    if r.gave_up || read.sums_up { return .Wait }
     let new = read.commands.filter { id => !r.moved.contains(id) }
     if !r.cut && !new.is_empty() && read.no_to != MOVE {
         r.moved.append_cloned(new)
@@ -42,11 +44,10 @@ fn Rush.next(mut r: Rush, read: ClaudeRead, cuts: bool, now: u64) -> Nudge {
     if !r.cut && read.asks && read.open.len() > read.commands.len() { return .Wait }
     if r.at == 0 { r.at = now }
     let quiet = std.u64.saturating_sub(now, r.at)
-    if r.cut {
-        if read.no_to != CUT && quiet < CUT_TAKES_MS { return .Wait }
-        r.gave_up = true
-        return .GiveUp
-    }
+    // Before it has begun there is nothing to cut off, and in one that hangs from its start there never will be.
+    let hangs = if !read.begun { quiet >= STEP_ENDS_MS } else { r.cut && (read.no_to == CUT || quiet >= (if read.yes_to == CUT { CUT_TAKES_MS } else { TAKES_IT_MS })) }
+    if hangs { r.gave_up = true; return .GiveUp }
+    if r.cut || !read.begun { return .Wait }
     let enough: u64 = if r.was_cut { CUT_TAKES_MS } else if !read.open.is_empty() { STEP_ENDS_MS } else if read.writes { 0 } else { READS_BY_ITSELF_MS }
     if quiet < enough { return .Wait }
     r.cut = true

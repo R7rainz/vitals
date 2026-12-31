@@ -30,9 +30,12 @@ test "what it thinks is cut off when the person presses for it, and another step
     // Not for the message alone.
     assert r.next(thinks, false, 100) is .Wait && r.next(thinks, false, 90_000) is .Wait
     r = Rush {}
-    assert r.next(thinks, true, 1000) is .Wait && r.next(thinks, true, 1499) is .Wait && r.next(thinks, true, 1500) is .Cut && r.next(thinks, true, 9000) is .Wait
-    // It does not react.
-    assert r.next(thinks, true, 11_500) is .GiveUp && r.next(thinks, true, 60_000) is .Wait
+    assert r.next(thinks, true, 1000) is .Wait && r.next(thinks, true, 1499) is .Wait && r.next(thinks, true, 1500) is .Cut && r.next(thinks, true, 3499) is .Wait
+    // It hangs. One that has taken it may need longer to end what it does.
+    let slow = r.clone()
+    assert r.next(thinks, true, 3500) is .GiveUp && r.next(thinks, true, 60_000) is .Wait
+    let _ = translate(mut thinks, r#"{"type":"control_response","response":{"subtype":"success","request_id":"interrupt"}}"#)
+    assert slow.next(thinks, true, 3500) is .Wait && slow.next(thinks, true, 11_499) is .Wait && slow.next(thinks, true, 11_500) is .GiveUp
     // In the middle of a reply it reads nothing by itself, so there is nothing to wait for. Then the message comes next, and once is enough.
     let (writes, w) = (at_work([r#"{"type":"stream_event","event":{"type":"message_start"}}"#]), Rush {})
     assert w.next(writes, false, 900) is .Wait && w.next(writes, true, 1000) is .Cut
@@ -54,8 +57,10 @@ test "a step that may wait for the person's yes is not cut off, and one that has
 }
 
 test "nothing is asked for before it works or while it sums up, and one that does not know the words is not waited for" {
-    let r = Rush {}
-    assert r.next(ClaudeRead { account: "a" }, true, 90_000) is .Wait
+    let (r, h) = (Rush {}, Rush {})
+    // It hangs from its start.
+    let begins = ClaudeRead { account: "a" }
+    assert h.next(begins, false, 80_000) is .Wait && h.next(begins, true, 90_000) is .Wait && h.next(begins, true, 94_999) is .Wait && h.next(begins, true, 95_000) is .GiveUp
     let read = at_work([r#"{"type":"system","subtype":"status","status":"compacting"}"#])
     assert r.next(read, true, 100_000) is .Wait
     let _ = translate(mut read, r#"{"type":"system","subtype":"status","status":null}"#)

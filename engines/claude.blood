@@ -71,8 +71,9 @@ pub struct ClaudeRead {
     pub writes: bool = false
     /// It makes room in a conversation that got too long.
     pub sums_up: bool = false
-    /// The request from claude_now.blood that it does not know.
+    /// The request from claude_now.blood that it does not know, and the newest one that it has taken.
     pub no_to: str = ""
+    pub yes_to: str = ""
     /// The last end was only a cut that we asked for, or that a person did.
     pub was_cut: bool = false
 }
@@ -185,7 +186,9 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         } else { read_blocks(mut read, v, mut out) }
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
-        "control_response" => if v.get_view("response") is .Some(r) && text_at(r, "subtype") == "error" { read.no_to = text_at(r, "request_id") }
+        "control_response" => if v.get_view("response") is .Some(r) {
+            if text_at(r, "subtype") == "error" { read.no_to = text_at(r, "request_id") } else { read.yes_to = text_at(r, "request_id") }
+        }
         _ => {}
     }
     out
@@ -319,6 +322,7 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     read.open = []
     read.commands = []
     read.writes = false
+    read.yes_to = ""
     read.was_cut = text_at(v, "subtype") == "error_during_execution"
     if v.get_view("usage") is .Some(u) {
         let total = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
