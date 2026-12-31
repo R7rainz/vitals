@@ -128,6 +128,9 @@ priv fn hints_that_fit(hints: Vec<Hint>, width: u64, menu: u32) -> Vec<Hint> {
 /// Most keys in sight besides the one that shows all.
 const FEW: u64 = 5
 
+/// What Enter does with a line that begins with `!`.
+const IN_SHELL: str = "run in your shell"
+
 /// The few keys that matter most right now. All of them are in the menu.
 pub fn App.hints(a: App) -> Vec<Hint> {
     let k = a.look.keys
@@ -165,11 +168,12 @@ pub fn App.hints(a: App) -> Vec<Hint> {
     let rows = a.offered()
     if !rows.is_empty() { return [hint("Enter", terminal.KEY_ENTER, match rows[a.lit_offer(rows)].run { .Write { .. } => "go on", .File { .. } => "pick", _ => "run" }), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
     if a.is_overview() && a.is_writing() {
-        out.push(hint("Enter", terminal.KEY_ENTER, if !a.box.input.is_empty() { "send" } else if a.fresh { "new chat" } else { "open" }))
+        out.push(hint("Enter", terminal.KEY_ENTER, if a.runs_box() { IN_SHELL } else if !a.box.input.is_empty() { "send" } else if a.fresh { "new chat" } else { "open" }))
         return [out[0].clone(), hint("↑↓", 0, "choose"), hint("@", '@', "write to"), hint("Esc", terminal.KEY_ESCAPE, "stop, undo, delete")]
     }
     if a.is_lit() && a.accounts is .None { return a.team_hints() }
     if a.is_writing() {
+        if a.runs_box() { out.push(hint("Enter", terminal.KEY_ENTER, IN_SHELL)) }
         // The first one always has room, and that row of bars beside the chat is new to people.
         if a.has_team() { out.push(hint("Tab", terminal.KEY_TAB, "helpers")) }
         out.push(hint("/", '/', "commands"))

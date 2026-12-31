@@ -8,7 +8,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 - Agents can use your MCP servers, those you have set up for Claude Code. Ask for what you want, and the agent finds the tool for it. A server starts only when it is needed. `/servers` shows them all and switches one off or on. Those of a project need your `/trust` first.
 - `@` in a message finds files and folders of the project while you type: `look at @appbl`. Enter puts the name in, Tab looks into a folder. What Git ignores is left out.
-- `!git status` runs a command yourself, at once, in the folder of the chat. You see what it prints, and the agent knows it with your next message. `Ctrl+C` ends it.
+- `!git status` runs a command yourself, at once, in the folder of the chat. You see what it prints, and the agent knows it with your next message. `Ctrl+C` ends it. It is one line with no blank after the `!`, and the last row says so before you press Enter. An error that you paste stays a message.
 - `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
 - A small wave rolls while an agent works, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.

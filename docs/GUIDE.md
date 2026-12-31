@@ -377,6 +377,8 @@ name into your message. Tab on a folder shows what is in it. Without letters you
 **`!git status`** runs at once in the folder of the chat, without a question, in every mode and also while the agent works. It is your command and
 runs with your rights. You see what it prints while it runs, and the agent gets the command and its output with your next message.
 
+- **It is one line that begins with `!`, with no blank after that.** As long as Enter would run it, the last row says `run in your shell`.
+  Everything else is a message, such as an error you paste that begins with `! Undefined` or has more than one line.
 - **Ctrl+C ends it.** The agent goes on. A second Ctrl+C stops the agent, as always. A command also ends when you stop or close the chat, and when
   Vitals ends.
 - Up brings it back, to run it again.

@@ -140,8 +140,9 @@ fn App.send(mut a: App) {
     if a.is_overview() && text.starts_with("@") { return a.write_to(text[1..].clone()) }
     // It stays in the box and goes along to the chat that opens.
     if a.holds_back() || a.obey(text) { return }
-    text = text.trim()
-    if text.is_empty() {
+    // What keeps a text with a `!` from being a command goes along, so that it is none later either.
+    if own_command(text) is .Some(_) || own_command(text.trim()) is .None { text = text.trim() }
+    if text.trim().is_empty() {
         if a.needs_login() { a.login_again() } else if a.rows_unread() > 0 && !a.has_read_question() && !a.is_lit() {
             // The row over the box says how much is left.
             a.note = ""
@@ -246,8 +247,16 @@ fn App.send_waiting(mut a: App) {
     }
 }
 
-/// What the person runs with `!`. See daemon/own_commands.blood.
-fn own_command(text: str) -> Option<str> { if text.starts_with("!") { .Some(text[1..].trim().clone()) } else { .None } }
+/// What the person runs with `!`, see daemon/own_commands.blood. It is one line and begins with that, and no blank follows. So text of a
+/// program that somebody pastes, such as `! Undefined control sequence`, is a message.
+fn own_command(text: str) -> Option<str> {
+    let line = std.text.strip_prefix(text, "!") ?? return .None
+    if line.contains("\n") || line.trim_start() != line { return .None }
+    .Some(line.trim().clone())
+}
+
+/// Whether Enter runs what stands in the box.
+fn App.runs_box(a: App) -> bool { a.box.input.text().starts_with("!") && own_command(a.box.text()) is .Some(_) }
 
 /// `(agent, message)` of a call that carries one.
 fn message_of(call: Call) -> Option<(str, str)> {
