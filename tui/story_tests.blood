@@ -344,3 +344,14 @@ test "waiting for the computer is no line of the talk, and does not start the cl
     let _ = s.fill([ev(3, "status", "Starting")])
     assert s.pulse is .Some(p) && s.items[p].began > 0
 }
+
+test "a message that was read in the middle of a turn stands there, and waits no longer" {
+    let s = Story.new("a1", 0)
+    let theirs = vitals.core.Event { why: "a2", ..ev(2, "message", "${WAITS}Use cents") }
+    let mine = vitals.core.Event { why: "you", ..ev(3, "message", "${WAITS}And the docs") }
+    let _ = s.fill([ev(1, "user", "Go"), theirs, mine, vitals.core.Event { why: "a2", ..ev(4, "read", "Use cents") }, ev(5, "say", "Cents it is")])
+    assert s.waiting == [Waiting { text: "And the docs", from: "you" }]
+    let read = s.items.find_index({ i => i.kind is .Wrote && i.text == "Use cents" && i.why == "a2" })
+    let said = s.items.find_index({ i => i.kind is .Say })
+    assert read is .Some(r) && said is .Some(x) && r < x && s.pulse is .Some(p) && s.items[p].state is .Running
+}

@@ -101,6 +101,7 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
             }
             "tool" => steps.push("- ${e.text}${if e.why.is_empty() { "" } else { " (${vitals.engines.clip(e.why, 200)})" }}")
             "say" => steps.push("- You said: ${vitals.engines.clip(e.text, 600)}")
+            "read" => steps.push("- You read this from the agent ${e.why}, not from the person: ${vitals.engines.clip(vitals.core.told(e.text, e.detail), 2_000)}")
             "check" => if !e.ok { steps.push("- Then the project's check failed. Fix the cause in the work, not the check:\n${vitals.engines.clip(e.detail, 2_000)}") }
             // Finished before the cut. Only the unread messages are left to do.
             "done" => {
@@ -169,7 +170,7 @@ priv fn mail_part(e: vitals.core.Event, mut works: bool) -> Option<vitals.core.E
         works = true
         return .Some(vitals.core.Event { kind: "session", seq: e.seq })
     }
-    if !(e.kind is "user" | "message" | "need" | "paused" | "done" | "stopped" | "error") { return .None }
+    if !(e.kind is "user" | "message" | "read" | "need" | "paused" | "done" | "stopped" | "error") { return .None }
     works = false
     .Some(e.clone())
 }
@@ -253,6 +254,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         match e.kind {
             "need" => asks = !pauses
             "message" => if e.mail() is .Some(text) { m.waiting.push((vitals.core.told(text, e.detail), e.why.clone(), e.mode.clone())) }
+            "read" => for i in 0..m.waiting.len() { if m.waiting[i].0 == vitals.core.told(e.text, e.detail) && m.waiting[i].1 == e.why { let _ = try m.waiting.remove(i); break } }
             "stopped" => {
                 if m.cut { m.left.append_move(std.mem.take(mut m.waiting)) } else {
                     // As `Queue.forget` does.

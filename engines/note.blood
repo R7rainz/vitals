@@ -1,0 +1,30 @@
+/// A message of another agent that reaches a turn while it runs. The daemon writes it to the runner's stdin after the turn, one JSON object per
+/// line. The engine reads it between two steps and says so with a `read` event. One that it does not get to stays with the daemon.
+namespace vitals.engines
+
+@derive(std.Json)
+pub struct Note { pub id: u64, pub text: str }
+
+/// What the agent reads. Claude Code introduces it as a message of the user, so it has to say itself that it is not.
+pub fn note_text(who: str, text: str) -> str {
+    "[Vitals: this is not from the person. The agent $who wrote to you while you work. Take it into account and go on with your work. Answer with message_agent only if it needs one.]\n\n$text"
+}
+
+/// The notes of one turn that no engine has read yet. Another account that takes over in the middle of the turn gets them too.
+pub struct Notebook { unread: Vec<Note> = [] }
+
+/// Those that are not among `passed`.
+fn Notebook.new_since(b: Notebook, passed: Vec<u64>) -> Vec<Note> { b.unread.filter { n => !passed.contains(n.id) } }
+
+/// The event that says so. It carries the words for an account that takes over, see `note_of`. The daemon goes by the number alone.
+fn Notebook.read(mut b: Notebook, id: u64) -> vitals.core.Event {
+    let text = if b.unread.find({ n => n.id == id }) is .Some(n) { n.text.clone() } else { "" }
+    b.unread.retain({ n => n.id != id })
+    vitals.core.Event { kind: "read", call: "$id", text }
+}
+
+const OURS: str = "00000000-0000-4000-8000-"
+
+/// Its number as Claude Code wants it, and back. 0 for one that is not ours.
+fn note_uuid(id: u64) -> str { "$OURS${std.text.repeat("0", std.u64.saturating_sub(12, "$id".len()))}$id" }
+fn note_id(uuid: str) -> u64 { if uuid.starts_with(OURS) { std.num.parse_u64(uuid[OURS.len()..uuid.len()].clone()) ?? 0 } else { 0 } }

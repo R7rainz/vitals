@@ -891,7 +891,7 @@ esac
         with open(fake, "w") as f:
             f.write(f"""#!{sys.executable}
 import json, subprocess, sys
-args, prompt = sys.argv[1:], sys.stdin.read()
+args, prompt = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"]
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
 after = lambda word: args[args.index(word) + 1]
 server = json.loads(after("--mcp-config"))["mcpServers"]["vitals"]
@@ -1085,6 +1085,32 @@ if "hold" in prompt: __import__("time").sleep(600)
         self.call("POST", f"/api/agents/{holds}/stop")
         self.wait(waits, "idle")
 
+    def test_agents_write_to_each_other_while_both_work(self):
+        """One that works reads it between two of its steps, in the turn that runs. One that it does not get to gets a turn of its own."""
+        runs = self.claude_that("""
+if prompt.startswith("listen"):
+    note = json.loads(sys.stdin.readline())
+    print(json.dumps({"type": "user", "isReplay": True, "uuid": note["uuid"], "message": note["message"]}), flush=True)
+    seen["note"] = note["message"]["content"]
+if prompt.startswith("tell"):
+    for id in prompt.split()[1:]: ask(3, "tools/call", {"name": "message_agent", "arguments": {"agent": id, "text": "Use cents"}})
+if prompt.startswith("deaf"): __import__("time").sleep(3)
+""")
+        lead = self.new("go")
+        self.wait(lead, "idle")
+        listens, deaf = self.helper(lead, "listen"), self.helper(lead, "deaf")
+        self.wait(listens, "working"), self.wait(deaf, "working")
+        teller = self.helper(lead, f"tell {listens} {deaf}")
+        self.wait(listens, "idle"), self.wait(teller, "idle")
+        self.assertTrue(self.until(lambda: self.agent(deaf)["turns"] == 2 and self.agent(deaf)["state"] == "idle"))
+        note = next(r["note"] for r in runs() if "note" in r)
+        self.assertTrue(note.startswith("[Vitals: this is not from the person. The agent tell (" + teller), note)
+        self.assertTrue(note.endswith("Use cents"), note)
+        self.assertEqual((self.agent(listens)["turns"], self.kinds(listens).count("message"), self.kinds(listens).count("read")), (1, 1, 1))
+        self.assertEqual((self.kinds(deaf).count("read"), [e["text"] for e in self.events(deaf, "user")]), (0, ["deaf", "Use cents"]))
+        # A turn in which another agent had a say may not change settings in the person's name.
+        self.assertTrue(self.agent(listens)["mixed"])
+
     def test_a_stop_takes_the_open_step_along(self):
         runs = self.claude_that("""
 ask(3, "tools/call", {"name": "allow_step", "arguments": {"tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "t"}})
@@ -1100,7 +1126,7 @@ ask(3, "tools/call", {"name": "allow_step", "arguments": {"tool_name": "Bash", "
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
             f.write("""#!/bin/sh
-cat > /dev/null
+read -r prompt
 bad=false; text="It worked"
 case " $* " in *" --model "*) bad=true; text="There's an issue with the selected model (x). It may not exist.";; esac
 echo "{\\"type\\":\\"assistant\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"$text\\"}]}}"
@@ -1130,7 +1156,7 @@ echo "{\\"type\\":\\"result\\",\\"is_error\\":$bad,\\"result\\":\\"$text\\"}"
 import json, os, sys
 args = sys.argv[1:]
 if args[0] == "auth": sys.exit(1)
-sys.stdin.read()
+sys.stdin.readline()
 after = lambda name: args[args.index(name) + 1]
 asked = {"settings": after("--setting-sources"), "rules": open(after("--append-system-prompt-file")).read(), "resumes": "--resume" in args}
 with open(os.environ["CLAUDE_CONFIG_DIR"] + "-asked", "a") as f: f.write(json.dumps(asked) + "\\n")
@@ -1228,7 +1254,7 @@ if args == ["auth", "status"]:
     who = has("who")
     print(json.dumps({"loggedIn": True, "email": who, "orgId": "o1", "orgName": "Shop"} if who else {"loggedIn": False}))
     sys.exit(0 if who else 1)
-prompt = sys.stdin.read()
+prompt = json.loads(sys.stdin.readline())["message"]["content"]
 def out(**v): print(json.dumps(v), flush=True)
 def bad(**v): out(type="result", is_error=True, **v); sys.exit(1)
 old = args[args.index("--resume") + 1] if "--resume" in args else ""
@@ -1925,7 +1951,7 @@ out(type="result", is_error=False, result="Done")
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
             f.write(f"""#!/bin/sh
-cat > /dev/null
+read -r prompt
 cd {repo}
 sh -c "trap '' TERM; echo up > up; sleep 4; echo late > late" &
 wait
@@ -1997,7 +2023,7 @@ echo '{"type":"result","is_error":false,"result":"It worked"}'
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
             f.write("""#!/bin/sh
-cat > /dev/null
+read -r prompt
 i=0; while [ $i -lt 4000 ]; do echo "a warning that nobody needs, one of very many of them" >&2; i=$((i+1)); done
 echo "Error: no space left on device" >&2
 exit 1

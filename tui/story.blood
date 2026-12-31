@@ -167,6 +167,14 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         }
     }
     if e.kind == "setup" { return s.add_setup(e) }
+    if e.kind == "read" {
+        // It was read in the middle of the turn, so it stands there.
+        let text = clean(e.text, true)
+        if s.waiting.find_index({ w => w.from == e.why && w.text == text }) is .Some(i) { let _ = try s.waiting.remove(i) }
+        s.end_live()
+        let _ = s.push(Item { kind: .Wrote, seq: e.seq, ts: e.ts, text, why: e.why.clone() })
+        return
+    }
     if e.kind == "answer" {
         if s.question() is .Some(i) { s.items[i].why = if e.ok { "yes" } else { "no" } }
         s.row_down()

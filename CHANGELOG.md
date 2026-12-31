@@ -19,6 +19,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll.
+- Agents of a team can talk while they work. A message is read after the current step, not only after the whole turn.
 
 ## 0.1.1 (2026-12-31)
 

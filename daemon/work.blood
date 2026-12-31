@@ -381,6 +381,7 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
                 return (RunnerEnd.Stopped, stuck)
             }
             look_if_due()
+            if turn.check.is_empty() { pass_notes(mut child, turn) }
             if vitals.core.now_ms() >= next_look {
                 let seen = vitals.core.look(runner, now.seen)
                 if seen != now.seen {
@@ -398,6 +399,12 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
             if got is .Ok(n) && n == 0 { break }
             for line in vitals.core.take_lines(mut pending, MAX_LINE) {
                 let e = vitals.core.Event.from_line(line) ?? continue
+                if e.kind == "read" {
+                    // After a Stop, or when the chat was deleted, it is no longer there.
+                    let was = Queue.was_read(turn.agent, std.num.parse_u64(e.call) ?? 0) ?? continue
+                    publish(vitals.core.Event { kind: "read", agent: turn.agent.clone(), text: was.prompt.clone(), detail: was.note.clone(), why: was.from.clone(), mode: was.mode.clone() })
+                    continue
+                }
                 if e.kind == "tool" {
                     pause = FIRST_LOOK_MS
                     next_look = std.num.min(next_look, vitals.core.now_ms() + pause)
@@ -425,6 +432,17 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
     if ended is .Some(e) && e.kind != "error" { forget_running(home, now.agent) } else { stuck = end_running(home, now, runner) }
     let exit = child.wait()?
     (if ended is .Some(e) { RunnerEnd.Clean(e.clone()) } else { RunnerEnd.Crashed(exit_text(exit)) }, stuck)
+}
+
+/// Hands the runner what other agents have written to this one since. Not while it asks the person something: then that waits for the answer.
+priv fn pass_notes(mut child: std.sys.IoChild, turn: vitals.engines.Turn) needs { Queue, vitals.core.Hub } {
+    let asks = if vitals.core.Hub.find(turn.agent) is .Some(a) { a.is_asking() } else { true }
+    while !asks && Queue.next_note(turn.agent, turn.mode) is .Some(job) {
+        let who = if vitals.core.Hub.find(job.from) is .Some(a) { "${a.name} (${a.id})" } else { job.from.clone() }
+        let note = vitals.engines.Note { id: job.note_id, text: vitals.engines.note_text(who, vitals.core.told(job.prompt, job.note)) }
+        // A runner that is ending does not take it. Then it stays in the line and gets a turn of its own.
+        let _: Option<()> = (try child.write_all("${std.json.encode(note)}\n")).ok()
+    }
 }
 
 priv fn exit_text(e: std.sys.Exit) -> str {

@@ -52,6 +52,10 @@ pub struct ClaudeRead {
     pub tools: Map<str, str> = Map.new()
     /// The calls that Claude Code did not let through. Their results only say that something went wrong.
     pub refused: Vec<str> = []
+    /// How often it has said that it is done. A message that came during its last answer makes it go on, and then it says so again.
+    pub results: u64 = 0
+    /// What the last one said it had cost so far, in dollars. Each counts from the start of the process.
+    pub cost: f64 = 0.0
 }
 
 /// Without the first part a command that only looks would run without a question, and without the last one a command would start in the
@@ -66,7 +70,7 @@ const ASK_ALWAYS: str = r#"{"permissions":{"ask":["Bash","Edit","Write"]},"sandb
 pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rules: str) -> Vec<str> {
     let (reads, asks) = (vitals.core.only_reads(turn.mode), turn.mode == vitals.core.ASK)
     let args: Vec<str> = [
-        "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--input-format", "stream-json", "--replay-user-messages",
         "--strict-mcp-config", "--setting-sources", if trusted { "project" } else { "" }, "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
         "--permission-mode", if reads { "plan" } else if asks { "manual" } else { "auto" }, "--append-system-prompt-file", rules.clone(),
     ]
@@ -123,7 +127,11 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
             read.fault = text_at(v, "error")
             read_blocks(mut read, v, mut out)
         }
-        "user" => read_blocks(mut read, v, mut out)
+        // Our own messages come back when it reads them.
+        "user" => if v.get_view("isReplay") is .Some(r) && r.as_bool() == .Some(true) {
+            let id = note_id(text_at(v, "uuid"))
+            if id > 0 { out.push(vitals.core.Event { kind: "read", call: "$id" }) }
+        } else { read_blocks(mut read, v, mut out) }
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
         _ => {}
@@ -228,8 +236,11 @@ priv fn is_at_limit(v: std.json.Value) -> bool { if v.get_view("at_limit") is .S
 priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
 
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
+    read.results += 1
     if v.get_view("usage") is .Some(u) {
-        let cost = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
+        let total = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
+        let cost = if total > read.cost { total - read.cost } else { 0.0 }
+        read.cost = total
         let cached = count_at(u, "cache_read_input_tokens")
         out.push(vitals.core.Event {
             kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },

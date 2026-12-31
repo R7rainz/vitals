@@ -22,6 +22,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
+| `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. Only one from another agent. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
 | `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
 | `note` | something the person should know. Changes nothing | `text` |
@@ -41,6 +42,14 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 `vitals runner` reads one line with a JSON object on stdin, then prints one event per line on stdout and exits.
 Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
+
+After that line it takes notes, one `{"id","text"}` per line, at any time. They are what other agents write to this one meanwhile. The engine reads
+each between two steps, or before the turn ends, and the runner says so with a `read` event. A note that comes too late is not read and no error:
+the daemon keeps the message in the line until `read`, and otherwise starts a turn with it. The daemon passes on only messages of other agents, never
+one that allows less than the turn (`Event.mode`), and none while the agent asks the person something. What the person writes, reminders and the
+results of helpers still wait for the end of the turn.
+
+Claude Code gets the prompt and the notes as `--input-format stream-json`. With `--replay-user-messages` it sends each back when it has read it.
 While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,
 a failure or a killed Vitals, `daemon/leftovers.blood` ends those before anything else starts in that folder.
 Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no text: the daemon knows what the agent waits for. Anything else, and the daemon records an `error`.
@@ -197,7 +206,8 @@ app that opens gets a `notice` about it. A damaged `accounts.json` stays where i
 - A daily time that a change of summer time leaves out runs as much later as the clock jumped. One that comes twice runs once.
 - Runs wait for a free slot like any other turn. A run that was cut off does not go on by itself.
 - When its chat is deleted, an automation switches itself off and a reminder is removed, also for when the chat comes back. Stopping an agent removes its reminders.
-- An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper. Each time it
+- An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), only while no other agent
+  had a say in it (`Agent.mixed`), and never as a helper. Each time it
   saves, changes or deletes one, the person has to say yes first, because a web page could have talked it into that. The answer to
   the agent is then 202 with `{question}`. Only switching one off, with nothing else, needs no yes, and `note` says which chat did.
 - The question shows the name, the time, the place, the command and the prompt in full, with the old text where it changes: one row

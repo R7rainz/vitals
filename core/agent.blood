@@ -38,7 +38,9 @@ pub struct Agent {
     pub asked_by: str = ""
     /// How many of its turns were already reported to its parent.
     pub reported: u64 = 0
-    /// Turns in a row that agents asked for, with no word from the person.
+    /// Whether it read a message of another agent in this turn. Then not all that it wants is what the person asked for.
+    pub mixed: bool = false
+    /// Turns in a row that agents asked for, and messages of theirs that it read meanwhile, with no word from the person.
     pub unattended: u64 = 0
     /// Helpers it waits for before it starts.
     pub after: Vec<str> = []
@@ -155,6 +157,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.turns += 1
             a.turn_started = e.ts
             a.turn_mode = stricter(a.mode, e.mode)
+            a.mixed = false
             // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
             // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
             let continues = a.state == "needs_you" || a.cut_off || was_paused || e.why.starts_with("reminder:")
@@ -196,6 +199,11 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             }
         }
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
+        "read" => {
+            a.mixed = true
+            // Two agents that write to each other within their turns never end by themselves.
+            a.unattended += 1
+        }
         "result" => {
             let fine = e.ok || is_no(e.why, e.detail)
             if !fine { a.failed_steps += 1 }

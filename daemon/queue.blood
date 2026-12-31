@@ -15,6 +15,8 @@ pub struct Job {
     pub undo: u64 = 0
     /// So far it was only shown as a message. The `user` event is still to come when its turn starts.
     pub late: bool = false
+    /// Its number once the turn that runs was told of it, see `next_note`.
+    pub note_id: u64 = 0
 }
 
 pub shareable service Queue {
@@ -38,6 +40,11 @@ pub shareable service Queue {
     fn give_way(job: Job) -> bool;
     /// The same for `job` of others that follows in the same chat, when one turn more than the slots runs. It waits for a slot.
     fn give_back(job: Job) -> bool;
+    /// A message of another agent that waits for `agent` and that the turn running there has not been told of. It stays in the line until
+    /// `was_read`, so one that the turn does not get to gets a turn of its own. Not one that allows less than `mode`, that of the turn.
+    fn next_note(agent: str, mode: str) -> Option<Job>;
+    /// The turn has read it. `.None` when it has left the line meanwhile.
+    fn was_read(agent: str, note_id: u64) -> Option<Job>;
     /// The same for the commands that decide about automations. They have a line of their own, so that they never hold up
     /// what the person asked for.
     fn take_command() -> Option<Job>;
@@ -73,6 +80,8 @@ struct QueueState {
     ready: Vec<Job> = []
     running: u64 = 0
     /// Whose turn has a thread and waits for the person. They are not in `running`, and each is taken out and put back only once.
+    /// The number of the newest note.
+    notes: u64 = 0
     asking: Set<str> = []
     slots: u64 = std.u64.MAX
     busy: Set<str> = []
@@ -109,6 +118,21 @@ fn QueueState.goes_on(mut s: QueueState, agent: str) { if s.asking.remove(agent)
 
 fn QueueState.give_way(mut s: QueueState, job: Job) -> bool { !s.is_yours(job) && s.ready.any({ j => s.is_yours(j) }) && s.put_back(job) }
 fn QueueState.give_back(mut s: QueueState, job: Job) -> bool { !s.is_yours(job) && s.running > s.slots && s.put_back(job) }
+
+fn QueueState.next_note(mut s: QueueState, agent: str, mode: str) -> Option<Job> {
+    let .Some(i) = s.waiting.find_index({ w => w.agent == agent && w.note_id == 0 && w.undo == 0 && is_agent(w.from) && vitals.core.stricter(mode, w.mode) == mode }) else { return .None }
+    s.notes += 1
+    s.waiting[i].note_id = s.notes
+    .Some(s.waiting[i].clone())
+}
+
+fn QueueState.was_read(mut s: QueueState, agent: str, note_id: u64) -> Option<Job> {
+    let .Some(i) = s.waiting.find_index({ w => w.agent == agent && w.note_id == note_id && note_id > 0 }) else { return .None }
+    (try s.waiting.remove(i)).ok()
+}
+
+/// Whether a message comes from another agent, and not from the person or from Vitals itself, such as a reminder or the results of helpers.
+priv fn is_agent(from: str) -> bool { from != "you" && from != "helpers" && !from.contains(":") }
 
 /// Not while Vitals closes: nobody would take it any more.
 priv fn QueueState.put_back(mut s: QueueState, job: Job) -> bool {
@@ -152,6 +176,8 @@ pub layer Queue.Live: Queue {
     fn is_yours(job: Job) -> bool { std.sync.Shared.with_mutex(state, { s => s.is_yours(job) }) }
     fn give_way(job: Job) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.give_way(job) }) }
     fn give_back(job: Job) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.give_back(job) }) }
+    fn next_note(agent: str, mode: str) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.next_note(agent, mode) }) }
+    fn was_read(agent: str, note_id: u64) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.was_read(agent, note_id) }) }
     fn take_command() -> Option<Job> { (try commands.recv()).ok() }
 
     fn finish(agent: str) -> Option<Job> {

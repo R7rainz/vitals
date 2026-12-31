@@ -228,3 +228,15 @@ test "one that waits for the computer says so until it goes on, and only while i
     a.apply(at(1500, 6, "stopped", "Stopped"))
     assert !a.held && !a.takes(waits)
 }
+
+test "a message read in the middle makes the turn no longer the person's alone, until their next one" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(Event { kind: "user", why: "you" })
+    assert !a.mixed && a.unattended == 0
+    a.apply(Event { kind: "read", why: "a2" })
+    a.apply(Event { kind: "read", why: "a2" })
+    // It counts like a turn, so two agents cannot keep each other going without end.
+    assert a.mixed && a.unattended == 2 && a.asked_by == "you"
+    a.apply(Event { kind: "user", why: "you" })
+    assert !a.mixed && a.unattended == 0
+}

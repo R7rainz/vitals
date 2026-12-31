@@ -26,6 +26,36 @@ test "each kind of Claude Code line becomes the right event" {
     assert read.ending is .Some(.Done)
 }
 
+test "a message is read when it comes back under our number, and the second end counts only what was new" {
+    let read = ClaudeRead { account: "main" }
+    let back = r#"{"type":"user","isReplay":true,"uuid":"UUID","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#
+    let ours = translate(mut read, back.replace("UUID", note_uuid(7)))
+    assert ours.len() == 1 && ours[0].kind == "read" && ours[0].call == "7"
+    // The prompt comes back as well, under a number of its own.
+    assert translate(mut read, back.replace("UUID", "28159e0e-0000-4000-8000-000000000007")).is_empty()
+    assert note_uuid(7).len() == 36 && note_id(note_uuid(123_456)) == 123_456 && note_id("") == 0
+    let first = translate(mut read, END)
+    let second = translate(mut read, END.replace("0.001", "0.0015"))
+    assert first[0].cost_micros == 1000 && second[0].cost_micros == 500 && read.results == 2
+}
+
+test "a message is one line for Claude Code, whatever is in it" {
+    let line = input_line("a\n\"b\"", note_uuid(1))
+    let v = std.json.Value.parse(line)?
+    assert line.ends_with("\n") && line.split("\n").len() == 2 && text_at(v, "uuid") == note_uuid(1)
+    assert v.get_view("message") is .Some(m) && text_at(m, "content") == "a\n\"b\""
+    assert !input_line("a", "").contains("uuid")
+    assert note_text("Tests (a2)", "Done").contains("not from the person") && note_text("Tests (a2)", "Done").ends_with("Done")
+}
+
+test "a note is kept for the account that takes over until it is read" {
+    let b = Notebook { unread: [Note { id: 1, text: "one" }, Note { id: 2, text: "two" }] }
+    assert b.new_since([]).len() == 2 && b.new_since([1]).len() == 1
+    let e = b.read(1)
+    assert e.kind == "read" && e.call == "1" && e.text == "one" && b.new_since([]).len() == 1
+    assert note_of(e).contains("one")
+}
+
 test "a step that Claude Code refused is told apart from one that failed" {
     let read = ClaudeRead { account: "main" }
     let _ = translate(mut read, TOOL)

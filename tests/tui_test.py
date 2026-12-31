@@ -476,12 +476,13 @@ class Tui(unittest.TestCase):
     def test_an_answer_before_the_turn_has_ended_stays_as_written_and_the_agent_hears_what_it_did(self):
         fake, read, busy = (f"{self.home}/{name}" for name in ("fake-claude", "read", "busy"))
         with open(fake, "w") as f:  # Claude Code that keeps what it was sent, and works as long as the file `busy` is there
-            f.write(f"""#!/bin/sh
-[ "$1" = auth ] && exit 1
-cat > '{read}'
-while [ -e '{busy}' ]; do sleep 0.1; done
-echo '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Understood"}}]}}}}'
-echo '{{"type":"result","is_error":false,"result":"Understood"}}'
+            f.write(f"""#!{sys.executable}
+import json, os, sys, time
+if sys.argv[1] == "auth": sys.exit(1)
+with open({read!r}, "w") as f: f.write(json.loads(sys.stdin.readline())["message"]["content"])
+while os.path.exists({busy!r}): time.sleep(0.1)
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "Understood"}}]}}}}))
+print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}))
 """)
         os.chmod(fake, 0o755)
         with open(f"{self.home}/data/accounts.json", "w") as f:

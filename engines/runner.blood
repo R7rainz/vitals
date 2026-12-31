@@ -13,9 +13,11 @@ pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     // Whether the daemon is gone.
     let alone = std.sync.Shared.new_mutex<bool>(false)
     defer std.sync.Shared.release_mutex(move alone)
+    let mail = std.sync.Shared.new_mutex<Notebook>(Notebook {})
+    defer std.sync.Shared.release_mutex(move mail)
     scope {
-        let watch = fork { end_with_daemon(alone) }
-        let status = run_accounts(turn, alone)
+        let watch = fork { hear_daemon(alone, mail) }
+        let status = run_accounts(turn, alone, mail)
         // The engine may have ended because the watch asked it to. What ignored that is still being stopped, so leaving
         // now would let it work on, beside the engine that takes over.
         if !std.sync.Shared.with_mutex(alone, { a => a.clone() }) { std.sys.Process.exit(status) }
@@ -24,17 +26,22 @@ pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     0
 }
 
-/// Waits until the daemon's end of stdin closes. Then nobody can see or stop this turn any more, so everything it
+/// Takes the notes that come after the turn, until the daemon's end of stdin closes. Then nobody can see or stop this turn any more, so everything it
 /// started has to end with it. A quiet engine would otherwise work on for minutes, beside its own replacement.
-priv fn end_with_daemon(alone: std.sync.Shared<std.sync.Mutex<bool>>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn hear_daemon(alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let rest = std.bytes.Bytes.new()
-    while (std.sys.Stdio.read_in(mut rest) ?? 0) > 0 { rest.clear() }
+    while (std.sys.Stdio.read_in(mut rest) ?? 0) > 0 {
+        for line in vitals.core.take_lines(mut rest, MAX_LINE) {
+            let note = std.json.decode<Note>(line) ?? continue
+            std.sync.Shared.with_mutex(mail, { mut b => b.unread.push(note.clone()) })
+        }
+    }
     std.sync.Shared.with_mutex(alone, { mut a => a = true })
     vitals.core.stop_below(std.sys.Process.pid().to_u64())
     std.sys.Process.exit(3)
 }
 
-priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -> u8 needs { std.sys.Host } {
+priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> u8 needs { std.sys.Host } {
     if !turn.check.is_empty() {
         emit(check_event(turn))
         return 0
@@ -69,13 +76,13 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
             attempt.theirs = turn.theirs && copy == turn.session
             attempt.session = copy.clone()
         }
-        let ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account) }
+        let ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account, mail) }
         let after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         // The other account may not go on with it, or Claude Code has cleaned it away. Then a summary has to do.
         if ending is .Failed(why) && after.steps.len() == before.steps.len() && (!copy.is_empty() || is_gone(why)) {
             attempt.session = ""
             emit(vitals.core.Event.of("note", "Claude Code cannot go on with this conversation, so the agent works from a record of it and can look up the rest"))
-            ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account) }
+            ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account, mail) }
             after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         }
         if !copy.is_empty() && copy != turn.session && after.session != copy { drop_copy(login_folder(account), copy) }
@@ -169,6 +176,7 @@ priv fn note_of(e: vitals.core.Event) -> str {
         "tool" => "Step: ${e.text} ${clip(e.detail, 300)}"
         "result" => "${if e.ok { "It worked" } else { "It failed" }}: ${clip(e.detail, 300)}"
         "say" => "Said: ${clip(e.text, 600)}"
+        "read" => "Read this message: ${clip(e.text, 2_000)}"
         _ => ""
     }
 }
@@ -231,10 +239,10 @@ priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std
     std.json.decode<Turn>(line.to_str()?)?
 }
 
-priv fn run_engine(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
+priv fn run_engine(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host } {
     match account.kind {
-        "claude" => run_claude(turn, account)
-        "api" => run_api(turn, account)
+        "claude" => run_claude(turn, account, mail)
+        "api" => run_api(turn, account, mail)
         "test" => run_test(turn, account)
         _ => Ending.Failed("Account ${account.id} has an unknown kind: ${account.kind}")
     }

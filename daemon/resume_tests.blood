@@ -230,3 +230,12 @@ test "what a yes did reaches the agent with it, once, also after a cut or on ano
     events.push(ended(CUT_OFF))
     assert resume_prompt(events).contains(both)
 }
+
+test "what was read in the middle of a turn is not unread, and after a cut the agent hears that it read it" {
+    let read = vitals.core.Event { kind: "read", text: "Use cents", why: "a2" }
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Use cents", "a2"), waits("Use cents", "a3"), waits("Milk", "you"), past("tool", "Editing a"), read]
+    assert unread(events) == ["Use cents", "Milk"] && sort_mail(events).waiting[0].1 == "a3"
+    events.push(ended(CUT_OFF))
+    let told = resume_prompt(events)
+    assert told.contains("- You read this from the agent a2, not from the person: Use cents") && told.contains("Paint") && told.contains("Milk")
+}

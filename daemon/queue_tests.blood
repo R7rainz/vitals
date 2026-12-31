@@ -224,3 +224,21 @@ test "a turn never allows more than the person saw when they wrote, and neither 
         }
     }
 }
+
+test "a turn that runs is told of what other agents write, once each, and of nothing that asks for more care" {
+    let s = QueueState { waiting: [
+        sent("a", "you"), sent("a", "helpers"), sent("a", "reminder:m1"), sent("a", "automation:m2"), sent("b", "a2"),
+        Job { mode: "ask", ..sent("a", "a2") }, Job { mode: "plan", ..sent("a", "a2") }, Job { mode: "auto", ..sent("a", "a3") }, sent("a", "a4"),
+    ] }
+    assert s.next_note("a", "auto") is .Some(j) && j.from == "a3" && j.note_id == 1
+    assert s.next_note("a", "auto") is .Some(j) && j.from == "a4" && j.note_id == 2
+    assert s.next_note("a", "auto") is .None
+    // Until it is read it stays, and would get a turn of its own.
+    assert s.waiting.len() == 9
+    assert s.was_read("a", 2) is .Some(j) && j.from == "a4" && s.waiting.len() == 8
+    // Not twice, not for another agent, and never one that nobody was told of.
+    assert s.was_read("a", 2) is .None && s.was_read("b", 1) is .None && s.was_read("a", 0) is .None && s.was_read("b", 0) is .None && s.waiting.len() == 8
+    // A turn that asks may read what comes from one that asks, and from `auto`, which allows it nothing more.
+    assert s.next_note("a", "ask") is .Some(j) && j.mode == "ask" && s.next_note("a", "ask") is .None
+    assert s.next_note("a", "plan") is .Some(j) && j.mode == "plan" && s.next_note("a", "plan") is .None
+}
