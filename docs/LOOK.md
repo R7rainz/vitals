@@ -107,7 +107,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 | Making the conversation shorter | The engine says so (`compacting`) | Rolls |
 | Checking the work with `make test` | `status` without an account. The words are the daemon's | Rolls |
 | Finishing | `usage` came: the model is through, and what changed is looked at | Rolls |
-| Waiting for 3 of 4 helpers | Its turn is over and theirs are not. It stands in the top row | Rolls |
+| Waiting for 3 of 4 helpers | Its turn is over and theirs are not. It stands in the top row | Rolls while one of them works. Flat when all of them only wait, for the person, an account or a place |
 
 - **It rolls while work goes on, and is a flat, dark line where nothing does for now**: in a wait for a place or for the next try, and when the engine
   says nothing. So the form tells the two apart, also without colour and in a still picture. What exactly goes on is in the words, never in the wave.
@@ -117,8 +117,10 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 - **A picture comes every 70 ms** (`FRAME_MS`), and only while a wave rolls in sight (`App.is_moving`). When another window or pane has the keys, which many
   terminals tell, one comes every 140 ms: it is often still in sight there, and a wave that stands still looks as if the agent hangs. At rest nothing is drawn. `vitals.motion = false` keeps it still.
 - **The same wave stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
-- Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where the chat has 72 cells or more.
+- Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where all
+  of it fits. The hint goes first, then the reason is cut, and when the next try comes always stays.
 - **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`.
+- **Beside an older Vitals** that goes on after an update, no silence is claimed: its records have no `heard`, so nobody waits for signs of life (`App.follow`).
 - A question has no wave. The question itself is the last thing in the chat, in its own colour.
 
 ## The heartbeat

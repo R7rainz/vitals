@@ -185,3 +185,30 @@ test "in every place, however narrow, each phase says how it begins, and the row
         }
     }
 }
+
+test "an older Vitals that sends no signs of life is never said to give none" {
+    for (heard, silent) in [(0u64, false), (9000, true)] {
+        let app = ready(120)
+        app.go("a")
+        app.agents[app.find("a") ?? 0].heard = heard
+        has_said(mut app, [ev(1, "user", "Fix the price")])
+        // It sends the text as it comes, and no `phase`.
+        live(mut app, vitals.core.Event { ts: 20_000, ..vitals.core.Event.of("delta", "Now I write") })
+        app.fit(120, 24, 95_000)
+        let t = tui.TestApp.new<Msg>(120, 24)
+        t.draw { mut v => app.draw(mut v) }
+        assert t.text().contains("No sign of life") == silent && app.is_moving() == !silent
+    }
+}
+
+test "when the next try comes stays in any width, the hint goes first and then the reason is cut" {
+    let item = Item { kind: .Pulse, ts: 1000, beats: [Beat { seq: 1, ink: .Run, from: 1000 }], tally: Tally { ran: 3, changed: 2, failed: 1 } }
+    let (whole, hint) = ("No answer from the model. Next try in 6s, 2 of 10", ". Ctrl+C stops it and 5 helpers")
+    for width in 1u64..140 {
+        let text = join_text(pulse_row(item, true, "No answer from the model", 66_000, width, ". Next try in 6s, 2 of 10", wave("retries", 0, wave_in(width), true, false), hint).pieces)
+        assert text.str_width() <= width
+        if width >= 50 { assert text.contains("Next try in 6s, 2 of 10") }
+        if width >= 72 { assert text.contains(whole) }
+        assert !text.contains("Ctrl") || text.contains("$whole$hint")
+    }
+}
