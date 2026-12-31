@@ -22,6 +22,8 @@ pub struct Agent {
     pub phase: str = ""
     pub phase_from: u64 = 0
     pub phase_of: str = ""
+    /// When its engine last said something. 0 when an older Vitals keeps the record.
+    pub heard: u64 = 0
     /// The kind of agent it was started as, empty for none.
     pub kind: str = ""
     /// The model the person picked. Empty means the account decides.
@@ -141,6 +143,7 @@ fn Event.for_record(e: Event) -> Event {
 /// Folds one event into the record.
 pub fn Agent.apply(mut a: Agent, e: Event) {
     a.updated = e.ts
+    if !(e.is_life() && e.why == QUIET) { a.heard = e.ts }
     a.turn_phase(e)
     if e.is_saved() { a.last_seq = e.seq }
     if !e.account.is_empty() { a.account = e.account.clone() }

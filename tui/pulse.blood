@@ -179,11 +179,27 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
         let x = a.agents[k]
         // Without Vitals nobody here knows what goes on.
         let (doing, more) = if a.lost_at > 0 { ("Not known while Vitals is away", " ${span(since(a.lost_at, a.now))}") } else { words_now(x, item.text, now) }
-        // Who waits for nothing may want to end it.
-        if width >= HAS_WAY_OUT && a.lost_at == 0 && phase_shown(x, now) is "retries" | "silent" { more.push(". Ctrl+C stops it") }
+        // Who waits for nothing may want to end it. And nobody should end helpers without knowing it.
+        let others = a.stopped_with(x.id)
+        if width >= HAS_WAY_OUT && a.lost_at == 0 && (others > 0 || phase_shown(x, now) is "retries" | "quiet" | "silent") { more.push(". Ctrl+C stops it${if others > 0 { " and ${plural(others, "helper")}" } else { "" }}") }
         out.push(pulse_row(item, true, doing, now, width, more, if a.lost_at > 0 { [] } else { a.moving_sign(x) }))
     }
     out
+}
+
+/// How many helpers, and helpers of those, a stop of `id` ends too. See `stop_agent` in daemon/agents.blood.
+fn App.stopped_with(a: App, id: str) -> u64 {
+    let n: u64 = 0
+    for h in a.agents {
+        if !h.is_running() && !h.paused { continue }
+        let up = h.parent.clone()
+        for _ in 0..a.agents.len() {
+            if up == id { n += 1 }
+            if up == id || up.is_empty() { break }
+            up = if a.find(up) is .Some(k) { a.agents[k].parent.clone() } else { "" }
+        }
+    }
+    n
 }
 
 /// From here on there is room for the key that stops it.

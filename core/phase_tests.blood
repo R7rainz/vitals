@@ -20,9 +20,11 @@ test "a turn is at what the engine said last, and a step that runs counts for mo
     ])
     assert all == " starts asks asks thinks thinks calls runs runs runs runs asks writes writes writes ends"
     assert a.phase_from == 16_000 && went([Event.phase("asks"), Event.of("delta", "Do"), Event.of("delta", "ne")]).0.phase_from == 2000
-    // Any other word of the engine changes nothing, but it was heard.
-    a.apply(Event { ts: 16_500, ..Event.alive() })
-    assert a.phase == "ends" && a.phase_from == 16_000 && a.updated == 16_500
+    // Any other word of the engine changes nothing, but it was heard. That it is only there is not the same.
+    a.apply(Event { ts: 16_500, ..Event.alive(true) })
+    assert a.phase == "ends" && a.phase_from == 16_000 && a.updated == 16_500 && a.heard == 16_500
+    a.apply(Event { ts: 16_700, ..Event.alive(false) })
+    assert a.phase == "ends" && a.updated == 16_700 && a.heard == 16_500
     a.apply(Event { seq: 17, ts: 17_000, ..Event.of("done", "Finished") })
     assert a.phase == "" && a.state == "idle"
 }

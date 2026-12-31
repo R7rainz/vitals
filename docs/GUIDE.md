@@ -228,8 +228,9 @@ While an agent works, the last row of the chat says what happens now: that it st
 long. The V of dots before it moves with that: its left arm is what goes to the model, its right arm what comes back. It also stands beside every agent at
 work in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
 
-When the model does not answer, it says so and when the next try comes. When nothing at all is heard for a minute, the V goes dark, and the row says "No sign
-of life" and since when. Ctrl+C stops the turn, and you can send your message again.
+When the model does not answer, it says so and when the next try comes. When it says nothing for two minutes and
+is still there, the row says "Quiet for 2m 5s, still running". Only when nobody can tell any more whether it lives, the V goes dark and the row says "No sign of
+life". Ctrl+C stops the turn, and you can send your message again. It also stops the helpers at work, and the row says how many.
 
 Questions and failures always stand open. If you would rather see every step all the time: `/settings work open`.
 

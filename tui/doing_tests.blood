@@ -1,6 +1,6 @@
 namespace vitals.tui
 
-priv fn in_phase(phase: str, of: str = "") -> vitals.core.Agent { vitals.core.Agent { phase: phase.clone(), phase_of: of.clone(), phase_from: 1000, updated: 1000, ..some_agent("a", "working") } }
+priv fn in_phase(phase: str, of: str = "") -> vitals.core.Agent { vitals.core.Agent { phase: phase.clone(), phase_of: of.clone(), phase_from: 1000, updated: 1000, heard: 1000, ..some_agent("a", "working") } }
 
 priv fn now_said(x: vitals.core.Agent, now: u64) -> str {
     let (words, more) = words_now(x, "Runs the tests", now)
@@ -85,6 +85,27 @@ test "a chat at rest asks for no pictures, and one that works says so at the top
     assert picture(mut app, 80, false).lines().any({ l => l.contains("Agent a   ⠑⢄⡠⠊  Thinking 6s") }) && app.is_moving()
 }
 
+/// How it looks ten minutes later, when the runner said until then that the engine is there.
+priv fn after_ten_minutes(x: vitals.core.Agent) -> (str, str) { (now_said(vitals.core.Agent { updated: 598_000, ..x.clone() }, 601_000), phase_shown(vitals.core.Agent { updated: 598_000, ..x.clone() }, 601_000)) }
+
+test "healthy work that is quiet for long is never called without a sign of life" {
+    // A command without output, and the check of the project.
+    assert after_ten_minutes(in_phase("runs")) == ("Runs the tests 10m 0s", "runs") && now_said(in_phase("runs"), 601_000) == "Runs the tests 10m 0s"
+    assert now_said(in_phase("checks"), 601_000) == "Doing a 10m 0s" && now_said(in_phase("ends"), 601_000) == "Finishing 10m 0s"
+    // Thinking that says something, and thinking that does not while the process is there.
+    assert after_ten_minutes(vitals.core.Agent { heard: 590_000, ..in_phase("thinks") }) == ("Thinking 10m 0s", "thinks")
+    assert after_ten_minutes(in_phase("thinks")) == ("Quiet for 10m 0s, still running", "quiet")
+    // The wait before the next try, however long.
+    let limit = vitals.core.Event.retry(429, 900_000, 3, 10).detail
+    assert after_ten_minutes(in_phase("retries", limit)) == ("Too many requests at once. Next try in 5m 0s, 3 of 10", "retries")
+    // Waiting for a yes, for helpers and for an account is no work at all.
+    for state in ["needs_you", "idle", "queued"] { assert !(phase_shown(vitals.core.Agent { phase: "", ..some_agent("a", state) }, 601_000) is "quiet" | "silent") }
+    // Not even the runner says something any more.
+    assert now_said(in_phase("thinks"), 91_000) == "No sign of life for 1m 30s" && phase_shown(in_phase("thinks"), 91_000) == "silent"
+    // An older Vitals does not tell, so nothing is claimed.
+    assert now_said(vitals.core.Agent { heard: 0, ..in_phase("thinks") }, 601_000) == "Thinking 10m 0s"
+}
+
 test "one without a sign of life does not look as if it worked, and says how to end it" {
     let app = ready(120)
     app.go("a")
@@ -94,6 +115,7 @@ test "one without a sign of life does not look as if it worked, and says how to 
     app.agents[k].phase = "thinks"
     app.agents[k].phase_from = 5000
     app.agents[k].updated = 5000
+    app.agents[k].heard = 5000
     let t = tui.TestApp.new<Msg>(160, 24)
     for (now, words, moves) in [(60_000u64, "Thinking 55s", true), (75_000, "No sign of life for 1m 10s. Ctrl+C stops it", false)] {
         app.fit(160, 24, now)
@@ -101,14 +123,24 @@ test "one without a sign of life does not look as if it worked, and says how to 
         assert t.text().contains(words) && app.is_moving() == moves
     }
     // The engine says anything, and it goes on.
-    live(mut app, vitals.core.Event { ts: 76_000, ..vitals.core.Event.alive() })
+    live(mut app, vitals.core.Event { ts: 76_000, ..vitals.core.Event.alive(true) })
     app.fit(160, 24, 77_000)
     t.draw { mut v => app.draw(mut v) }
-    assert t.text().contains("Thinking 1m 12s") && app.is_moving()
+    assert t.text().contains("Thinking 1m 12s") && !t.text().contains("Ctrl+C stops") && app.is_moving()
     let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
     app.fit(160, 24, 80_000)
     t.draw { mut v => app.draw(mut v) }
     assert t.text().contains("Not known while Vitals is away 3s") && !t.text().contains("Thinking") && !app.is_moving()
+}
+
+test "who can end helpers with a key is told so, also those of helpers, and while only they work" {
+    let deep = vitals.core.Agent { parent: "h1", ..helper("h3", "working", 4000) }
+    let app = leading([helper("h1", "working", 2000), helper("h2", "idle", 3000), deep], 120, 40)
+    app.agents[app.find("a") ?? 0].state = "working"
+    assert app.stopped_with("a") == 2 && app.stopped_with("h1") == 1 && app.stopped_with("h2") == 0
+    app.agents[app.find("a") ?? 0].state = "idle"
+    let _ = picture_of(mut app, 120, 40)
+    assert app.news_of(app.agents[app.find("a") ?? 0]) == "Waiting for 1 of 2 helpers. Ctrl+C stops them"
 }
 
 test "the list hears what agents are at whose chat is closed" {

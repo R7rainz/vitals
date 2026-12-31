@@ -95,7 +95,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 | Writing | Words for the person come in | Light runs up the right arm and out |
 | Writing a command, a change, the next step | The stream began a call of that tool | The same |
 | The agent's words for a step | `tool` came and its `result` did not. Of several it is one that still runs | A beat goes through all of it |
-| No sign of life for 1m 5s | The engine said nothing at all for a minute (`SILENT_MS`). While a model thinks it does so every few seconds, and the runner tells (`Event.alive`). A step may be quiet for hours, so it is not meant | Dark, and still |
+| Quiet for 2m 5s, still running | The engine said nothing for two minutes (`QUIET_MS`), and the runner looked: its process is there. Never while a step runs, which may be quiet for hours, or while a wait goes on that was told before | A slow glow at the point, nothing else |
+| No sign of life for 1m 5s | Not even the runner tells any more that the process is there. It does so every 5 s (`Event.alive`) | Dark, and still |
 | Not known while Vitals is away 12s | The app lost the daemon | None |
 | No answer from the model. Next try in 6s, 2 of 10 | `api_retry`, or our own engine tries again | The left arm is broken, and still |
 | Making the conversation shorter | The engine says so (`compacting`) | A beat goes through all of it |
@@ -109,7 +110,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
   terminals tell, it moves with the clock, once a second. At rest nothing is drawn.
 - `vitals.motion = false` keeps it still. In a place under 50 cells it stands closer, and where its words would have no room it goes first.
 - **The same sign stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
-- Who waits for nothing hears how to end it: without a sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where the chat has 72 cells or more.
+- Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where the chat has 72 cells or more.
+- **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`.
 - A question has no sign. The question itself is the last thing in the chat, in its own colour.
 
 ## The heartbeat

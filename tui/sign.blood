@@ -55,7 +55,9 @@ fn dot_light(phase: str, ms: u64, i: u64, back: f64 = 0.0) -> f64 {
         "helps" => if left { 0.6 } else if up + 1.0 <= back * 4.0 { 0.8 } else if up <= back * 4.0 { 0.9 * swell(ms, 2200) } else { 0.0 }
         // What was sent is there, faint, and nothing is on the right.
         "retries" => if left && i != 2 { 0.5 + 0.2 * swell(ms, 3000) } else { 0.0 }
-        // Nothing is heard, so nothing is lit.
+        // Only a glow at the point: it is there, and says nothing.
+        "quiet" => if i == HALF - 1 || i == HALF { 0.2 + 0.7 * swell(ms, 3000) } else { 0.0 }
+        // Nobody knows whether it lives, so nothing is lit.
         "silent" => 0.0
         // All of it.
         _ => 0.8
@@ -127,11 +129,11 @@ fn App.is_moving(a: App) -> bool {
 }
 
 /// Whether its sign in a list moves.
-priv fn App.pulses(a: App, x: vitals.core.Agent) -> bool { x.state == "working" && !is_silent(x, a.now) }
+priv fn App.pulses(a: App, x: vitals.core.Agent) -> bool { x.state == "working" && phase_shown(x, a.now) != "silent" }
 
 priv fn App.moves_in(a: App, r: Reader, column: u64) -> bool {
     if !r.is_open() || r.story.is_past || a.page_in(column) == 0 { return false }
     let p = r.story.pulse ?? return false
     let range = r.heights.visible_range(r.page, 0)
-    p >= range.first && p < range.end && !r.story.items[p].hidden && r.story.items[p].state is .Running && a.find(r.story.id) is .Some(k) && a.agents[k].is_busy() && !is_silent(a.agents[k], a.now)
+    p >= range.first && p < range.end && !r.story.items[p].hidden && r.story.items[p].state is .Running && a.find(r.story.id) is .Some(k) && a.agents[k].is_busy() && phase_shown(a.agents[k], a.now) != "silent"
 }

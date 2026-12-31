@@ -46,8 +46,14 @@ priv fn send_request(q: Request, mut reply: Reply) -> Answer needs { std.sys.Fs,
     let pending = std.bytes.Bytes.new()
     let (held, told) = ("", 0u64)
     loop {
-        let got = child.read_stdout_some(mut pending) ?? 0
-        if got > 0 { note_alive(mut told) }
+        let got = match try child.read_stdout_within(mut pending, LOOK_NS) {
+            .Ok(n) => n
+            .Err(e) => if e.kind is std.sys.IoKind.TimedOut {
+                note_life(mut child, false, mut told)
+                continue
+            } else { 0 }
+        }
+        if got > 0 { note_life(mut child, true, mut told) }
         let lines = vitals.core.take_lines(mut pending, MAX_LINE)
         // An error page often ends without a line break.
         if got == 0 && !pending.is_empty() { lines.push(pending.to_str() ?? "") }

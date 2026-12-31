@@ -5,18 +5,19 @@ namespace vitals.tui
 /// From here on it says for how long.
 const LONG_MS: u64 = 1000
 
-/// A turn whose engine said nothing at all for so long may be stuck. While the model thinks it says something every few seconds.
+/// An engine that said nothing for so long is called quiet, though its process is there. Most say something every few seconds while they think.
+const QUIET_MS: u64 = 120_000
+/// The runner tells every 5 seconds that the process is there. Without that for so long, nobody knows.
 const SILENT_MS: u64 = 60_000
-const SILENT: str = "silent"
 
-/// What the turn of `x` is at, for its sign.
-fn phase_shown(x: vitals.core.Agent, now: u64) -> str { if x.held || x.state == "queued" { NO_PLACE.clone() } else if is_silent(x, now) { SILENT.clone() } else { x.phase.clone() } }
-
-/// A step or a check may run for hours without a word, so that is not one.
-fn is_silent(x: vitals.core.Agent, now: u64) -> bool {
-    if x.state != "working" || x.phase is "runs" | "checks" { return false }
+/// What the turn of `x` is at, for its sign. `quiet` and `silent` stand for a phase in which the engine should say something.
+fn phase_shown(x: vitals.core.Agent, now: u64) -> str {
+    if x.held || x.state == "queued" { return NO_PLACE.clone() }
+    // A step or a check may take hours without a word, and what comes before and after the engine is work of Vitals itself.
+    if x.state != "working" || !(x.phase is "starts" | "asks" | "thinks" | "writes" | "calls" | "retries" | "shortens") || x.heard == 0 { return x.phase.clone() }
+    if since(x.updated, now) > SILENT_MS { return "silent" }
     let rest = if x.phase == "retries" { (std.json.decode<vitals.core.Retry>(x.phase_of) ?? vitals.core.Retry {}).wait } else { 0 }
-    since(x.updated, now) > SILENT_MS + rest
+    if since(x.heard, now) > QUIET_MS + rest { "quiet" } else { x.phase.clone() }
 }
 
 /// The same in words, and what comes after them when they have to be cut. `step` names the step that runs.
@@ -24,7 +25,11 @@ fn words_now(x: vitals.core.Agent, step: str, now: u64) -> (str, str) {
     if x.held { return ("Waiting $TOO_BUSY", "") }
     // Before it has a place to work in, the daemon says what it waits for.
     if x.state == "queued" { return (first_words(clean(x.doing, false), 200), "") }
-    if is_silent(x, now) { return ("No sign of life", " for ${span(since(x.updated, now))}") }
+    match phase_shown(x, now) {
+        "silent" => return ("No sign of life", " for ${span(since(x.updated, now))}")
+        "quiet" => return ("Quiet", " for ${span(since(x.heard, now))}, still running")
+        _ => {}
+    }
     let ms = since(x.phase_from, now)
     let long = if ms >= LONG_MS { " ${span(ms)}" } else { "" }
     match x.phase {
