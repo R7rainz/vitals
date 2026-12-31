@@ -1,0 +1,101 @@
+/// All words of the page below its opening. Each is a fact from README.md, docs/GUIDE.md, docs/STATUS.md or CHANGELOG.md: change it there
+/// first. How they are drawn is in sections/. Text between ` is a command or a key.
+export const SOURCE = "https://github.com/R7rainz/vitals"
+
+export const split = {
+  title: ["Say it once.", "They split the work."],
+  text: "Write `/team` in front of a task. One agent leads: it plans the parts, starts helpers for them and checks the result. Whoever needs you turns pink, and the others go on.",
+  again: "Write a task of your own on the line, or take one of these.",
+  facts: [
+    ["A branch of its own", "Two agents in one folder could overwrite each other. So a helper can work on a Git branch of its own."],
+    ["Open any of them", "Every helper is a chat. Read its commands and changes, and write to it in the middle of its work."],
+    ["Lead and helpers, no deeper", "Up to 8 helpers of one lead work at once, and none of them starts helpers. Stop the lead, and they stop too."],
+  ],
+}
+
+export const film = {
+  title: "The same in your terminal.",
+  text: "The helpers stand at the top, each with what it does now and how far it is. `Tab` goes to the one that asks. You say yes, and all of them go on.",
+  note: "This is the real app. The agents in it follow a script, so that the recording is short.",
+  alt: "One message is typed, and the agent starts four helpers. They stand at the top with what they do and how far they are, such as 2 of 5. One asks in pink whether it may change two old tests, gets a yes, and all go on.",
+}
+
+export const proof = {
+  title: "“Done” is only the agent’s word.",
+  text: "Each column here is one step of its work, higher when it took longer. In the app `Ctrl+O` lists them all: the command, the lines that changed and what came out.",
+  tools: [
+    ["/check", "Vitals runs the command that proves work in your project, such as npm test, after each turn with changes. Failed work goes back to the agent, up to 3 times."],
+    ["/review", "A second agent, which did not do the work, reads the changes and looks for faults."],
+    ["/undo", "Takes back the files a message changed. Your branch and what you staged stay as they are. It needs a Git project, and it cannot take back what a command did elsewhere."],
+  ],
+}
+
+export const modes = {
+  title: "You say how much it may do.",
+  text: "`Shift+Tab` changes the mode of a chat. No agent has a tool for that.",
+  all: [
+    { name: "auto", text: "Works by itself, with your rights. New chats start like this until you choose another mode." },
+    { name: "plan", text: "Reads, searches and thinks, and changes nothing. Your yes to its plan starts the work." },
+    { name: "ask", text: "Waits for your yes before each file it changes and each command it runs. Right for a live server, and too many questions for an hour of work." },
+  ],
+}
+
+export const on = {
+  title: "The work goes on.",
+  all: [
+    ["You close the app", "Agents keep working. The chat is there when you come back."],
+    ["An account reaches its limit", "The next one in your order takes over, a Claude Code login or an API key. When all are used up, the work waits and goes on by itself as soon as one is free."],
+    ["The computer stops", "Every step is on the disk when it happens. One key lets a cut-off agent go on from the last finished one."],
+    ["You need it in 20 minutes", "`/remind 20m check whether the build passed`"],
+    ["You need it every morning", "`/automate every weekday at 9 look at new issues and sort them`"],
+  ],
+  note: "The last two need Vitals to be running. It keeps running when you close the app.",
+}
+
+export const old = {
+  title: "Your old chats come along.",
+  text: "`/resume` shows your chats from jcode and Claude Code beside your own. Press Enter on one: Vitals makes a copy with its history, and you write the next message. The original stays as it is.",
+  note: "The copy starts in ask, because text in an old chat could give orders. When a part of it is missing, the chat says so.",
+}
+
+export const computer = {
+  title: "Your own programs go first.",
+  text: "While the computer is busy, the agents take turns. Up to 8 of them work at once, and the others wait for a place. One that is done is a file on the disk without a process. A Mac with its lid open stays awake while an agent works.",
+}
+
+/// The colours are those of config/themes.blood.
+export const themes = {
+  title: "Five looks, or your own.",
+  text: "`/settings theme.name` shows each of them on the whole app while you choose. You can set single colours too, or tell an agent: “take the rose theme”.",
+  all: [
+    { name: "mint", accent: "#83E8C3", need: "#FF8BAA", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
+    { name: "blue", accent: "#7FC5FF", need: "#FF8BAA", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
+    { name: "orange", accent: "#FFA657", need: "#FF86C8", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
+    { name: "rose", accent: "#FFB3CB", need: "#FFA04D", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
+    { name: "light", accent: "#006C4D", need: "#B30863", background: "#FFFFFF", text: "#24272B", strong: "#000000", soft: "#656970" },
+  ],
+}
+
+export const early = {
+  title: "Vitals is early.",
+  text: "It was made with the help of AI agents. Expect faults, and keep your work in Git. An agent works with your rights, in your folders. Vitals is not a sandbox, so use one for code you do not trust.",
+  open: "Not proven yet",
+  list: [
+    "Linux by hand. The tests pass there, but nobody has used it.",
+    "Plan and ask in long work. We tried each of them once, on small tasks.",
+    "API keys with a real provider. They work with a made-up one.",
+    "The move from one real Claude Code login to another.",
+    "Automations through a whole night.",
+    "Its safety, by somebody from outside.",
+  ],
+  links: [["What works, and how it was checked", SOURCE + "/blob/main/docs/STATUS.md"], ["What we attacked, and what we did not", SOURCE + "/blob/main/SECURITY.md"]],
+}
+
+export const start = {
+  title: "Open a project and type vitals.",
+  text: "This line checks the download and puts two programs into `~/.local/bin`, nothing else. The first start says whether you are logged in, and helps when you are not.",
+  need: "You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer, such as Ubuntu 22.04. Also Git, and Claude Code with a login or an API key.",
+  guide: "Read the guide",
+}
+
+export const foot = [["Guide", "guide/"], ["Source", SOURCE], ["Open an issue", SOURCE + "/issues"], ["Licences of others", "third-party-notices.txt"]]
