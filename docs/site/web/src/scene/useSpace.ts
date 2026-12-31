@@ -25,6 +25,8 @@ export function useSpace() {
 
   useLayoutEffect(() => {
     const s = new Space(box.current!, canvas.current!, TEAM.map((h, k) => ({ hue: HUES[k], free: h.list === false, shown: { done: share(h, h.begin), flat: h.ask ? 1 : 0, out: 1 } })), still), page = document.documentElement, c = canvas.current!
+    // Somebody writes in a panel already: the V does not open then, because a panel that goes takes the cursor and the next letters with it.
+    if ([...box.current!.querySelectorAll<HTMLInputElement>(".field input")].some((f) => f.value || f === document.activeElement)) delete page.dataset.opens
     space.current = s; s.opens = "opens" in page.dataset && !still
     let gone = false
     const opened = () => { s.opens = false; delete page.dataset.opens; s.wake() }
