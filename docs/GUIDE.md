@@ -952,8 +952,8 @@ ones the longest. `/usage` has all of them at any time.
 |---|---|
 | `mint` | White on black, with a soft green. The usual one |
 | `blue` | The same with a light blue |
-| `orange` | The same with a warm orange |
-| `rose` | The same with a pale rose, and orange for what waits for you |
+| `orange` | The same with a warm orange, and blue for what waits for you |
+| `rose` | The same with a pale rose |
 | `light` | Black on white, with a dark green |
 
 You can also set single colours. They win over the theme. Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
@@ -961,7 +961,7 @@ You can also set single colours. They win over the theme. Write them as `#RRGGBB
 | Setting | What it colours | In `mint` |
 |---|---|---|
 | `theme.accent` | Your own words, marks, and what is alive or changed | `#83E8C3` |
-| `theme.need` | Everything that waits for you | `#FF8BAA` |
+| `theme.need` | Everything that waits for you | `#FFB066` |
 | `theme.bad` | Failures | `#F45249` |
 | `theme.background` | The ground of the app | `#000000` |
 | `theme.text` | Ordinary text | `#E3E5E7` |
