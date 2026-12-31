@@ -56,6 +56,10 @@ current turn: ` may be read earlier. The daemon passes on (`may_join` in `daemon
   command, not a yes that Vitals acted on, and nothing that they wrote after a message that has to wait. What they ran with `!` comes along
 - what another agent writes, when its `Event.mode` allows no less than the turn. The agent is told that this is not from the person
 
+Between the end of a turn and the `user` event of the message that waited for it lie some milliseconds. When Vitals is killed there, the chat is at rest
+and nothing would ever read that message. So `Agent.unread` counts what waits, and the next start offers to go on with it, as after any other cut
+(`mark_cut_off`). Too high a count only costs a look into the history.
+
 Nothing is passed on while the agent asks the person something. Reminders and the results of helpers still wait for the end of the turn. A Stop ends
 Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
 again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
