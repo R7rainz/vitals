@@ -60,7 +60,8 @@ test "a job for a busy agent waits, and the commands of automations have a line 
 
 test "a turn that waits for the person gives its slot away once and takes one again once, however it ends" {
     let s = QueueState { slots: 1, ready: [sent("a", "lead"), sent("b", "lead"), sent("c", "lead")] }
-    // One in the line has no thread yet, "x" has no turn at all, and one of the person has no slot to give.
+    for a in ["a", "b", "c"] { let _ = s.busy.insert(a.clone()) }
+    // One in the line has no thread yet, and "x" has no turn at all.
     assert !s.asks_person("b") && !s.asks_person("x")
     assert s.next() is .Some(j) && j.agent == "a" && s.next() is .None
     assert s.asks_person("a") && !s.asks_person("a") && s.counted.is_empty()
