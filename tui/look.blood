@@ -29,6 +29,8 @@ pub enum Ink {
     Rule, Slant
     /// The person's own words in a chat. A line in the accent stands beside them.
     Said
+    /// A heading of an answer.
+    Head
 }
 
 /// The bars of a pulse, from the lowest.
@@ -49,6 +51,9 @@ pub struct Look {
     /// Everything that needs the person.
     pub need: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFFB066)
     pub bad: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xF45249)
+    /// In what agents write: headings, links and words of a language, and then names and numbers in code.
+    pub cool: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x7FB8FF)
+    pub warm: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xE8C4A0)
     /// Ground of text selected with the mouse. Made from the accent, unless the person set one.
     pub selected: Option<ui.tokens.PackedColor> = .None
     /// The terminal has dots for the heartbeat. Else it is drawn with lines.
@@ -201,7 +206,7 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
             .Text | .Quiet | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } | .Past | .Word | .Called | .Beat { .. } => tui.Style {}
             .Soft | .Faint | .Rule => tui.Style { dim: true }
             .Slant => tui.Style { italic: true }
-            .Strong | .Bad | .Need | .Ask | .Mark | .You | .Said | .Code => tui.Style { bold: true }
+            .Strong | .Bad | .Need | .Ask | .Mark | .You | .Said | .Head | .Code => tui.Style { bold: true }
             .Link | .New | .Gone => tui.Style { underline: true }
             .Hit => tui.Style { underline: true, bold: true }
         }
@@ -217,14 +222,15 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
         .Ask => tui.Style { foreground: l.need, bold: true }
         .Mark | .You => tui.Style { foreground: l.mark, bold: true }
         .Hit => tui.Style { foreground: l.strong, bold: true, underline: true }
-        .Link => tui.Style { foreground: l.text, underline: true }
+        .Link => tui.Style { foreground: l.cool, underline: true }
+        .Head => tui.Style { foreground: l.cool, bold: true }
         .Faint => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, FAINT) }
         .Beat { n } => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, n) }
         .Read | .Run | .Search | .Team | .Past => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, PAST) }
         .New => tui.Style { foreground: l.live, bold: true }
         .Shown { id } => tui.Style { foreground: ui.tokens.PackedColor.hex(id) }
-        .Code => tui.Style { foreground: ui.tokens.PackedColor.tint(l.text, l.mark, CALM) }
-        .Word => tui.Style { foreground: ui.tokens.PackedColor.tint(l.soft, l.mark, CALM) }
+        .Code => tui.Style { foreground: l.warm }
+        .Word => tui.Style { foreground: l.cool }
         .Called | .Said => tui.Style { foreground: l.strong }
         .Rule => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.soft, RULE) }
         .Slant => tui.Style { foreground: l.text, italic: true }
@@ -242,11 +248,12 @@ pub fn Look.of(s: vitals.config.Settings, seen: Seen = Seen {}) -> (Look, str) {
     // Who picked nothing gets the theme that suits the terminal.
     let bright = seen.ground is .Some(g) && is_bright(g)
     let picked = s.theme != (vitals.config.Theme {})
-    let _ = l.wear(vitals.config.theme_called(if bright && !picked { "light" } else { s.theme.name }))
+    let theme = vitals.config.theme_called(if bright && !picked { "light" } else { s.theme.name })
+    let _ = l.wear(theme)
     let suits = seen.ground is .None && !is_bright(l.ground) || seen.ground is .Some(_) && bright == is_bright(l.ground)
     // A theme picked for another ground than this one brings its own, because its words could not be read here.
-    l.paints = own is .Some(_) || !suits
-    if own is .Some(c) { l.ground = c } else if suits && seen.ground is .Some(g) { l.ground = g }
+    l.paints = own is .Some(_) || !suits || !theme.is_ours()
+    if own is .Some(c) { l.ground = c } else if !l.paints && seen.ground is .Some(g) { l.ground = g }
     if !l.paints && seen.text is .Some(c) && is_calm(c) && contrast_of(c, l.ground) >= CLEAR { l.text = c }
     l.text = readable(l.text, l.ground)
     l.soft = readable(l.soft, l.ground)
@@ -254,6 +261,8 @@ pub fn Look.of(s: vitals.config.Settings, seen: Seen = Seen {}) -> (Look, str) {
     l.live = l.mark
     l.need = readable(l.need, l.ground)
     l.bad = readable(l.bad, l.ground)
+    l.cool = readable(l.cool, l.ground)
+    l.warm = readable(l.warm, l.ground)
     let wrong = l.wear(s.theme)
     // An accent of the person's own may be too near to it.
     if s.theme.need.is_empty() {
@@ -319,6 +328,7 @@ priv fn Look.wear(mut l: Look, t: vitals.config.Theme) -> str {
     for (name, value) in [
         ("accent", t.accent.clone()), ("background", t.background.clone()), ("text", t.text.clone()), ("strong", t.strong.clone()), ("soft", t.soft.clone())
         ("selected", t.selected.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone())
+        ("cool", t.cool.clone()), ("warm", t.warm.clone())
     ] {
         if value.is_empty() { continue }
         let c = colour_of(value) ?? {
@@ -337,6 +347,8 @@ priv fn Look.wear(mut l: Look, t: vitals.config.Theme) -> str {
             "selected" => l.selected = .Some(c)
             "live" => l.live = c
             "bad" => l.bad = c
+            "cool" => l.cool = c
+            "warm" => l.warm = c
             _ => l.need = c
         }
     }

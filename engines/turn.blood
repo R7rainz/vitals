@@ -58,12 +58,23 @@ pub fn emit(e: vitals.core.Event) needs { std.sys.Stdio } {
 const ALIVE_NS: u64 = 5_000_000_000
 
 /// To be called each time the runner has looked for output of the engine. `spoke` is whether there was any, also when nothing else is made of
-/// it. Without any the process has to be there. `last` is when something was told before.
-pub fn note_life(mut child: std.sys.IoChild, spoke: bool, mut last: u64) needs { std.sys.Stdio, std.sys.Clock } {
+/// it. Without any the process has to be there.
+pub fn note_life(mut child: std.sys.IoChild, spoke: bool, mut told: Told) needs { std.sys.Stdio, std.sys.Clock } {
     let now = std.sys.Clock.now()
-    if now - last < ALIVE_NS || !spoke && !((try child.try_wait()) is .Ok(.None)) { return }
-    last = now
+    if !told.is_due(spoke, now) || !spoke && !((try child.try_wait()) is .Ok(.None)) { return }
     emit(vitals.core.Event.alive(spoke))
+}
+
+/// When a runner told last that its engine said something, and when that it was only there.
+@derive(std.Default)
+pub struct Told { spoke: u64 = 0, was_there: u64 = 0 }
+
+/// Whether it is time to tell it again, and keeps that it was. A word counts for more: that it is there never delays that it spoke.
+fn Told.is_due(mut t: Told, spoke: bool, now: u64) -> bool {
+    let last = if spoke { t.spoke } else { std.num.max<u64>(t.spoke, t.was_there) }
+    if now - last < ALIVE_NS { return false }
+    if spoke { t.spoke = now } else { t.was_there = now }
+    true
 }
 
 /// Whether `clip` took something away.

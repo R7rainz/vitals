@@ -8,6 +8,8 @@ const BAR: str = "│"
 const OWN: str = "┃"
 /// How far on the end of leant words is looked for, so a text with many open marks is not searched to its end for each of them.
 const SLANT_BYTES: u64 = 300
+/// Longer lines of text are hard to follow back to the left. Tables and code take all the room there is.
+const READ: u64 = 96
 
 /// Markdown as lines: headings, lists, tables, code, bold and links. `pictures` go under the line that has their path. For `counting`
 /// code stays without colours.
@@ -21,6 +23,7 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
     let blank = true
     // What follows code or a quote begins on a row of its own.
     let apart = false
+    let read = std.num.min<u64>(width, indent + READ)
     let i: u64 = 0
     while i < lines.len() {
         let line = lines[i]
@@ -57,22 +60,24 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
         if apart { gap_after(mut out) }
         apart = false
         if starts_table(bare, if i < lines.len() { lines[i].trim() } else { "" }, i == lines.len()) {
+            gap_after(mut out)
             let from = i - 1
             while i < lines.len() && in_table(lines[i], bare.starts_with("|")) { i += 1 }
             Table.read(lines[from..i]).draw(width, indent, mut out)
+            apart = true
             continue
         }
         let level = heading(bare)
         if level > 0 {
             gap_after(mut out)
             let from = out.len()
-            wrap([Piece { text: unmarked(bare[level..].trim()), ink: .Strong }], width, indent, indent, mut out)
+            wrap([Piece { text: unmarked(bare[level..].trim()), ink: .Head }], read, indent, indent, mut out)
             // The parts of an answer. What is below them is only bold.
             if level < 3 && out.len() == from + 1 { out[from].ruled = true }
             continue
         }
         if is_break(bare) {
-            out.push(ruled(width, indent))
+            out.push(ruled(read, indent))
             continue
         }
         if bare.starts_with(">") {
@@ -91,9 +96,9 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
         let (mark, rest) = bullet(bare)
         let deep = indent + std.num.min<u64>(line.len() - line.trim_start().len(), 8)
         let pieces = inline(rest)
-        if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: .Soft }) ?? () }
+        if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: if mark == "✓ " { .Live } else { .Soft } }) ?? () }
         let from = out.len()
-        wrap(pieces, width, deep, deep + mark.str_width(), mut out)
+        wrap(pieces, read, deep, deep + mark.str_width(), mut out)
         out[from].own = deep - indent
         for (path, shown) in pictures {
             if !bare.contains("![") || !bare.contains("]($path)") { continue }
@@ -131,7 +136,12 @@ fn ruled(width: u64, indent: u64) -> Line { Line { indent, mute: true, pieces: [
 /// A line of a quote without its marks. A quote in a quote counts as one.
 priv fn quoted_part(line: str) -> str {
     let at: u64 = 0
-    while at < line.len() && (line.byte(at) == '>' || line.byte(at) == ' ' && at + 1 < line.len() && line.byte(at + 1) == '>') { at += 1 }
+    let seen: u64 = 0
+    // All marks at once, however far apart: one left over would be a quote in a quote, and thousands of them too deep to draw.
+    while seen < line.len() && (line.byte(seen) == '>' || line.byte(seen) == ' ' || line.byte(seen) == '\t') {
+        seen += 1
+        if line.byte(seen - 1) == '>' { at = seen }
+    }
     if at < line.len() && line.byte(at) == ' ' { at += 1 }
     line[at..].clone()
 }
@@ -161,12 +171,12 @@ priv fn next(text: str, what: str, at: u64, mut seen: u64) -> u64 {
 
 priv fn is_word(b: u8) -> bool { b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= 128 }
 
-/// Where the words end that begin after the one `*` or `_` at `at`, if they do. `2 * 3`, `*.ts`, `a_b_c` and a mark alone are ordinary text.
+/// Where the words end that begin after the one `*` or `_` at `at`, if they do. `2 * 3`, `*.ts`, `a_b_c`, `rm *tmp *log` and a mark alone are ordinary text.
 priv fn slant_end(text: str, at: u64) -> Option<u64> {
     let mark = text.byte(at)
     if at > 0 && (is_word(text.byte(at - 1)) || text.byte(at - 1) == mark) || at + 1 >= text.len() || !is_word(text.byte(at + 1)) { return .None }
     for i in at + 1..std.num.min<u64>(text.len(), at + SLANT_BYTES) {
-        if text.byte(i) == '`' { return .None }
+        if text.byte(i) == '`' || text.byte(i) == mark && text.byte(i - 1) == ' ' { return .None }
         if text.byte(i) == mark && text.byte(i - 1) != ' ' && (i + 1 == text.len() || !is_word(text.byte(i + 1)) && text.byte(i + 1) != mark) { return .Some(i) }
     }
     .None

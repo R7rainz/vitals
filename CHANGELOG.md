@@ -4,11 +4,20 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-- Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
+### New
+
+- `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
-- While helpers work, the chat says that Ctrl+C stops them too, and how many.
 - A small V of dots moves while an agent works: what goes to the model runs down its left side, what comes back runs up its right side. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
+- While helpers work, the chat says that Ctrl+C stops them too, and how many.
+- `Ctrl+H`, `J`, `K` and `L` go left to the list, down to the message box, up to the chat and right again, as between windows in Vim. `Ctrl+K` no longer deletes the rest of a line.
+
+### Changed
+
+- Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
+- Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
+- Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - What waits for you is a warm orange instead of pink. In the `orange` theme, and beside an orange accent of your own, it is blue.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll.
 

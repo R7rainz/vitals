@@ -740,6 +740,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/deleted` | [Bring back a chat you deleted](#delete-a-chat-and-bring-it-back), or delete it for good |
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
+| `/theme gruvbox` | Ready colours. Without a name, the whole app shows each one while you choose |
 | `/usage` | Limits, tokens, money, and this computer. `/cost` and `/stats` are the same |
 | `/widgets` | Which numbers stand under the list. Enter switches one on or off |
 | `/suggestions` | What Vitals would change, from how you use it. `/tips` is the same |
@@ -806,7 +807,8 @@ names.
 | `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
 | `Ctrl+C` | Stops the agent. When it does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
-| `Ctrl+L` | Opens and closes the list of agents |
+| `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |
+| `Ctrl+H` `Ctrl+J` `Ctrl+K` `Ctrl+L` | Left to the list, down to the message box, up to the chat, right again, as between windows in Vim. While you type, `Ctrl+J` stays a new line |
 | `Ctrl+G` | All agents on one screen, with what each one does |
 | `Ctrl+F` | Finds a chat |
 | `Ctrl+1` to `Ctrl+9` | The agent with that number. `Alt` and the number does the same |
@@ -955,7 +957,7 @@ ones the longest. `/usage` has all of them at any time.
 
 ### Colours
 
-`/settings theme.name` has five ready looks. Go through them with the arrows, and the whole app shows the one you are on. Enter keeps it.
+Type `/theme`. Go through the list with the arrows, and the whole app shows the one you are on. Enter keeps it, Esc leaves all as it was.
 
 | Theme | What it is |
 |---|---|
@@ -964,13 +966,16 @@ ones the longest. `/usage` has all of them at any time.
 | `orange` | The same with a warm orange, and blue for what waits for you |
 | `rose` | The same with a pale rose |
 | `light` | Black with a dark green. It comes by itself in a terminal with a light ground |
+| `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa`, `solarized` | The dark ones you may know from your editor, each on its own background |
 
 You can also set single colours. They win over the theme. Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 
 | Setting | What it colours | In `mint` |
 |---|---|---|
 | `theme.accent` | Your own words, marks, and what is alive or changed | `#83E8C3` |
-| `theme.need` | Everything that waits for you. Blue when your accent is orange | `#FFB066` |
+| `theme.need` | Everything that waits for you. Another colour when your accent is too near to it | `#FFB066` |
+| `theme.cool` | Headings, links, and the words of a language in code | `#7FB8FF` |
+| `theme.warm` | Names and numbers in code | `#E8C4A0` |
 | `theme.bad` | Failures | `#F45249` |
 | `theme.background` | A ground that Vitals paints over the one of your terminal | none, your terminal shows |
 | `theme.text` | Ordinary text | `#E3E5E7` |
