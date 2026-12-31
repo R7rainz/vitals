@@ -439,7 +439,7 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
     try {
         let shown = if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? }
         if ask.from.is_empty() && answered(agent, ask.text, ask.question, shown)? { return current(agent.id) }
-        send(agent.id, ask.text, ask.from, if ask.from.is_empty() { told_own(vitals.core.Hub.home(), agent.id) } else { "" }, shown)?
+        if ask.from.is_empty() { send_yours(agent.id, ask.text, "", shown)? } else { send(agent.id, ask.text, ask.from, "", shown)? }
         if agent.paused && ask.from.is_empty() {
             // Whatever they write, they are here, and may have fixed a login without telling Vitals.
             vitals.accounts.try_logins_again(vitals.core.Hub.home()) ?? ()

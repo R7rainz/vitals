@@ -1,6 +1,6 @@
 """What the person does by hand in a chat: `!` runs a command, `@` names a file, `/servers` shows the MCP servers. With the real ./vitals, over
 HTTP and in a pretend terminal. Usage: ./build.sh && python3 tests/own_commands_test.py"""
-import json, os, signal, subprocess, unittest
+import json, os, signal, subprocess, time, unittest
 
 import daemon_test, tui_test
 from tui_test import ENTER
@@ -9,7 +9,7 @@ DAEMON, APP = vars(daemon_test.Daemon), vars(tui_test.Tui)
 
 
 class Commands(unittest.TestCase):
-    for name in ("setUp", "tearDown", "start", "shell", "call", "agent", "until", "wait"):
+    for name in ("setUp", "tearDown", "start", "shell", "call", "agent", "until", "wait", "claude_that", "read", "put", "HEARS"):
         locals()[name] = DAEMON[name]
 
     def new(self, **more):
@@ -44,6 +44,52 @@ class Commands(unittest.TestCase):
         self.assertTrue("(exit status 3)" in first["detail"] and "42" not in first["detail"], first)
         self.assertTrue("$ echo $((40 + 2))\n42\n(exit status 0)" in second["detail"] and "exit status 3" not in second["detail"], second)
         self.assertNotIn("detail", self.events(id, "user")[-1])
+
+    def test_the_next_message_still_reaches_the_turn_that_runs(self):
+        runs = self.claude_that(self.HEARS + """
+if prompt == "listen": hear(), hear(), hear()
+if prompt == "deaf": sys.stdout.flush(), until("go")
+""")
+        tell = lambda text: self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": text})[0], 200)
+        id = self.new(prompt="listen")
+        self.wait(id, "working")
+        self.run_own(id, "echo hi"), self.run_own(id, "echo ready; sleep 60")
+        self.ran(id)
+        time.sleep(1.5)  # until it is known what the second one printed so far
+        tell("Use cents"), tell("And round up")
+        time.sleep(1)
+        self.call("DELETE", f"/api/agents/{id}/run")
+        self.ran(id, 2)
+        tell("Stop there")
+        self.wait(id, "idle")
+        self.assertEqual(([e["text"] for e in self.events(id, "read")], self.agent(id)["turns"]), (["Use cents", "And round up", "Stop there"], 1))
+        first, second, third = runs()[0]["notes"]
+        self.assertTrue(first.startswith("Use cents\n\n[Vitals: ") and first.endswith("$ echo hi\nhi\n(exit status 0)\n\n$ echo ready; sleep 60\nready\n(still running)"), first)
+        # It says nothing twice, and of one that goes on only what is new.
+        self.assertEqual(second, "And round up")
+        self.assertTrue(third.endswith("$ echo ready; sleep 60\nready\n(stopped)") and "echo hi" not in third, third)
+
+        # A turn that does not get to the message leaves it to the next one, also when Vitals was killed meanwhile. What ran after it was
+        # written comes with the message after it.
+        for killed in (False, True):
+            self.put("cfg-go", "")
+            id = self.new(prompt="deaf")
+            self.wait(id, "working")
+            self.run_own(id, "echo one"), self.ran(id)
+            tell("Use cents")
+            self.run_own(id, "echo two"), self.ran(id, 2)
+            if killed:
+                self.proc.kill(), self.proc.wait(20)
+                self.claude_that(self.HEARS)
+                self.assertEqual(self.call("POST", f"/api/agents/{id}/continue")[0], 200)
+            self.put("cfg-go", "yes")
+            self.assertTrue(self.until(lambda: self.agent(id)["turns"] == 2 and self.agent(id)["state"] == "idle"))
+            tell("Thanks")
+            self.assertTrue(self.until(lambda: self.agent(id)["turns"] == 3 and self.agent(id)["state"] == "idle"))
+            tell("Bye")
+            self.assertTrue(self.until(lambda: self.agent(id)["turns"] == 4 and self.agent(id)["state"] == "idle"))
+            told = [(run["prompt"].count("$ echo one\none"), run["prompt"].count("$ echo two\ntwo")) for run in runs()[-3:]]
+            self.assertEqual(told, [(1, 0), (0, 1), (0, 0)], runs()[-3:])
 
     def test_it_ends_with_ctrl_c_a_stop_and_vitals(self):
         id = self.new(prompt="slow " * 100)

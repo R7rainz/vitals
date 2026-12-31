@@ -21,6 +21,22 @@ test "the agent reads once what the person ran, oldest first, and long output on
             let _ = vitals.core.Hub.record(ran(job, "so far", vitals.core.GOING, true))?
             assert told_own(home, "a") == ""
             assert OwnCommands.start("a", home, "sleep 9") && told_own(home, "a").contains("sleep 9\n(no output)\n(still running)")
+            // One that goes on is not said again until it printed something, or ended.
+            OwnCommands.was_told("a", told_own(home, "a"))
+            assert told_own(home, "a") == ""
+            OwnCommands.has_said(OwnCommands.going("a")[0].number, "ready")
+            assert told_own(home, "a").ends_with("$$ sleep 9\nready\n(still running)")
+            OwnCommands.is_over(OwnCommands.going("a")[0].number)
+            // None of these brought the last one along: a message from before it, a yes that starts no turn, and a going on.
+            let _ = vitals.core.Hub.record(ran(job, "late", "", true))?
+            for e in [
+                vitals.core.Event { kind: "user", agent: "a", why: "you", text: "go", call: "3" }, vitals.core.Event { kind: "done", agent: "a" },
+                vitals.core.Event { kind: "user", agent: "a", why: "you", text: "yes" }, vitals.core.Event { kind: "done", agent: "a", why: "yes" },
+                vitals.core.Event { kind: "user", agent: "a", why: "you", text: vitals.core.GO_ON.clone() }, vitals.core.Event { kind: "read", agent: "a", why: "you", text: "go" },
+            ] {
+                let _ = vitals.core.Hub.record(e)?
+            }
+            assert told_own(home, "a").ends_with("$$ make\nlate\n(exit status 0)")
         }
     }
 }
