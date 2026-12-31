@@ -56,6 +56,14 @@ priv fn entered(text: str) -> str {
 }
 
 test "only a line that begins with ! and a word is a command, and the last row says so as long as it is one" {
+    let app = App { here: "/p", fresh: true, pane: .Story, writing: true, link: .Online }
+    app.load_box()
+    // Also for somebody who has put the keys away.
+    app.settings.hints = false
+    app.put_in_box("!git status")
+    assert picture(mut app, 80, false).contains(IN_SHELL)
+    app.put_in_box("! git status")
+    assert !picture(mut app, 80, false).contains(IN_SHELL)
     assert entered("!git status ") == "true !git status" && entered("!!") == "true !!" && entered("!") == "true "
     // What a program printed, and somebody pastes here, is a message. It stays one when it waits, or comes back into the box.
     for text in ["! Undefined control sequence.", " ! [rejected] main -> main", " !ls", "!\tls", "!ls\n!rm x", "!ls\n", "say !ls"] {

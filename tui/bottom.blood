@@ -35,7 +35,8 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     // can put them away for good, but not those of something that opened.
     let opened = a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_)
     let wanted = a.settings.hints && (!a.is_writing() || a.used.is_empty() || a.is_overview() || a.is_lit() || !a.offered().is_empty())
-    let hints: Vec<Hint> = if opened || wanted { a.hints() } else { [] }
+    // That a line runs in the shell is no help for beginners: nobody may do that without knowing it.
+    let hints: Vec<Hint> = if opened || wanted { a.hints() } else if a.runs_box() { [hint("Enter", terminal.KEY_ENTER, IN_SHELL)] } else { [] }
     // What the next message goes to says nothing about what has opened, and its keys need the room.
     let facts = a.has_box() && !opened
     let numbers = if facts && hints.is_empty() { a.foot_numbers(width / 2) } else { [] }
