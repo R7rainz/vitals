@@ -24,7 +24,7 @@ pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
         }
     }
     if done.is_empty() { return }
-    let parts: Vec<str> = ["Your helpers are done. Check their results, then continue or report to the person."]
+    let parts: Vec<str> = ["Your helpers are done. Check their results, then continue or report to the person.${still_open(vitals.core.Hub.all().filter({ a => a.parent == id && a.asked_by == id && a.is_pending() }))}"]
     for h in done { parts.push("## ${h.name} (${h.id}): ${outcome(h)}\n${last_answer(h)}") }
     send(id, std.text.join(parts, "\n\n"), "helpers") catch {
         No { message, .. } => {
@@ -33,6 +33,9 @@ pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
         }
     }
 }
+
+/// Names the helpers with other work, so that nobody takes that for done or does it again.
+priv fn still_open(others: Vec<vitals.core.Agent>) -> str { if others.is_empty() { "" } else { " Not done yet, and you are woken again for it: ${std.text.join([a.name.clone() for a in others], ", ")}." } }
 
 /// One that cannot start can be what another waits for, so this looks again until nothing changes.
 priv fn start_waiting(lead: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {

@@ -412,6 +412,20 @@ esac
         for part in ("Test answer", "failed: The test asked for a failure", "slow step"):
             self.assertIn(part, report[0]["text"])
 
+    def test_a_quick_helper_does_not_wait_for_a_slow_one_of_another_turn(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        slow = self.helper(lead, "slow slow slow slow slow slow")
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
+        self.until(lambda: self.agent(lead)["turns"] == 2)
+        quick = self.helper(lead, "step")
+        self.until(lambda: self.agent(lead)["turns"] == 3)
+        self.assertEqual(self.agent(slow)["state"], "working")
+        self.until(lambda: self.agent(lead)["turns"] == 4)
+        self.wait(lead, "idle")
+        first, second = [e["text"] for e in self.events(lead, "user") if e["why"] == "helpers"]
+        self.assertTrue(quick in first and slow not in first and "Not done yet, and you are woken again for it: slow." in first, first)
+        self.assertTrue(slow in second and quick not in second and "Not done yet" not in second, second)
+
     def test_a_lead_hears_of_the_good_helper_when_the_other_is_deleted(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         helper = lambda prompt: self.call("POST", "/api/agents", {"name": prompt, "dir": "/tmp", "prompt": prompt, "parent": lead})[1]["id"]

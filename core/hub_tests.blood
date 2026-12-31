@@ -22,6 +22,33 @@ test "a parent hears once, after its last helper is done" {
     }
 }
 
+test "a parent hears of what one turn asked for together, and does not wait for the work of another turn" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { Hub.Live(tmp.path(), []) } {
+            Hub.add(Agent { id: "lead", name: "Lead", dir: "/" })?
+            // The slow one comes from the first turn, two quick ones from the second.
+            for (id, why) in [("slow", "you"), ("one", "you"), ("two", "")] {
+                if !why.is_empty() { let _ = Hub.record(Event { kind: "user", agent: "lead", why: why.clone() })? }
+                Hub.add(Agent { id: id.clone(), name: id.clone(), dir: "/", parent: "lead" })?
+                let _ = Hub.record(Event { kind: "user", agent: id.clone(), why: "lead" })?
+            }
+            let _ = Hub.record(Event { kind: "done", agent: "one" })?
+            assert Hub.collect("lead")?.is_empty()
+            let _ = Hub.record(Event { kind: "done", agent: "two" })?
+            assert [a.id.clone() for a in Hub.collect("lead")?] == ["one", "two"] && Hub.collect("lead")?.is_empty()
+            // A new piece for one that has finished belongs to the turn that asks for it.
+            let _ = Hub.record(Event { kind: "user", agent: "lead", why: "helpers" })?
+            let _ = Hub.record(Event { kind: "user", agent: "one", why: "lead" })?
+            let _ = Hub.record(Event { kind: "done", agent: "slow" })?
+            assert [a.id.clone() for a in Hub.collect("lead")?] == ["slow"]
+            let _ = Hub.record(Event { kind: "done", agent: "one" })?
+            assert [a.id.clone() for a in Hub.collect("lead")?] == ["one"] && Hub.collect("lead")?.is_empty()
+        }
+    }
+}
+
 test "the hub numbers events, folds them into the agent and survives a restart" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

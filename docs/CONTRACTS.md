@@ -78,7 +78,8 @@ What the person writes (`yours`) is read as soon as the engine can, and never co
   the message, and gets the result later. Claude Code does this itself when it is sent the `control_request` `background_tasks`, which is Ctrl+B in
   its own window. For our own engine see `engines/api_behind.blood`. There, calls of the same reply that had not started do not run, and say so,
   and the commands in the background go on while another tool works or waits for a yes.
-- `person_text` in `engines/note.blood` puts words around it: do what the message asks, then go on with the work, unless it says otherwise.
+- `person_text` in `engines/note.blood` puts words around it: do what the message asks, then go on with the work, unless it says otherwise. An agent
+  that has `start_helper` in this turn is first told to give separate work of more than one step to a helper at once.
 - Ctrl+C while it waits sends `{"id","now":true}`. Then the engine also cuts off what the model thinks or writes (`interrupt` for Claude Code). The
   turn goes on, so there is no `stopped`. An engine that cannot do it says so with `read` and `ok` = false. Then the turn ends with `stopped` and
   `why` = `next`, and the next one gets the message in the same words. It is also how a message goes on that may not join the turn at all.
@@ -471,6 +472,15 @@ with the last sender as `why`. A restart of Vitals changes none of this.
 
 The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear, or
 `vitals.agents.*`, because later agents get it as an instruction. One question can hold all parts of a kind.
+
+## When a lead hears of its helpers
+
+An agent decides by itself what it gives to helpers. The words for that are `LEADS` in `engines/claude.blood`, for both engines, and how to brief one is in
+the schema of `start_helper`. Claude Code's own agent tool is not in `--tools`, so there is one way only.
+
+A lead is woken once for all that one turn of it asked for, when nothing of that is left to do. `Agent.asked_in` is that turn, by `Agent.turns` of the lead.
+What another turn asked for holds nothing up, and is named in the report as not done yet. So a lead can be `idle` with an answer while helpers still work.
+Each finished turn of a helper is reported once (`Hub.collect`).
 
 ## Helpers that wait for others
 
