@@ -44,6 +44,13 @@ test "what a process had read when it was ended is known, also when the message 
             let line = std.json.encode(vitals.core.Event { kind: "read", call: "1" })
             let read: Vec<str> = []
             assert end_runner(runner_that_said(line)?, mut read).is_empty() && read == ["1"]
+            // What goes on in a new process has the limit of the old one, and that of the chat by now, whichever is stricter.
+            for (old, now, both) in [("ask", "auto", "ask"), ("auto", "ask", "ask"), ("ask", "plan", "plan"), ("plan", "auto", "plan")] {
+                let id = "$old$now"
+                vitals.core.Hub.add(vitals.core.Agent { id: id.clone(), name: "A", dir: "/tmp", mode: now.clone() })?
+                let job = go_on_anew(id, Runner { setup: "$old  high true", ..runner_that_said("")? }, "It ended")
+                assert vitals.core.stricter(now, job.mode) == both && vitals.core.Hub.find(id) is .Some(a) && a.turn_mode == both
+            }
             // The other one still stands there, so it leaves it and is shown as read.
             let none: Vec<str> = []
             assert end_runner(runner_that_said(line.replace("\"1\"", "\"2\""))?, mut none).is_empty() && none.is_empty() && !Queue.has_mail("a")
