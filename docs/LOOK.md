@@ -79,7 +79,8 @@ the dots for it the heartbeat is drawn with lines.
   window says it in the box.
 - **A yes counts only for what was on the screen for `PAUSE_MS`**, and never from a key that is held down (`App.takes_yes`). A key that decides
   something at once, without a question, looks at `App.held` too.
-- **The last row** says what the next message goes to: mode, model, effort, folder, branch. At its right stand the keys, until the person has used a
+- **The last row** says what the next message goes to: mode, model, effort, folder, branch. While a turn runs on in another mode it says both, such as
+  `auto, then plan` (`Agent.runs_in`). At its right stand the keys, until the person has used a
   command and writes. Then, with the list closed, the numbers stand there.
 
 ## What goes on now
