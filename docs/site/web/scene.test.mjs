@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { runnerImport } from "vite"
 
 const load = async (path) => (await runnerImport(fileURLToPath(new URL("src/" + path, import.meta.url)), { configFile: false, resolve: { alias: { "@": fileURLToPath(new URL("src", import.meta.url)) } } })).module
-const { Space, WARM } = await load("space/space.ts"), { DRAWN, NAMES, STOP, corner } = await load("scene/stops.ts"), { TEAM, share } = await load("parts/story.ts"), { lens, plate } = await load("space/lens.ts")
+const { Space, WARM } = await load("space/space.ts"), { DRAWN, NAMES, STOP, corner } = await load("scene/stops.ts"), { TEAM, later, share } = await load("parts/story.ts"), { lens, plate } = await load("space/lens.ts")
 
 /// The page as large as its drawings, with the scene in it.
 function page(kind) {
@@ -79,3 +79,9 @@ for (const kind of ["wide", "narrow"]) {
     }
   })
 }
+
+test("a helper that was called comes while somebody writes, and all else waits", () => {
+  const due = [{ at: 100, act: { do: "come", k: 0 } }, { at: 100, act: { do: "step", k: 2 } }]
+  assert.deepEqual(later(due, 125, false).map((d) => d.at), [100, 225])
+  assert.deepEqual(later(due, 125, true).map((d) => d.at), [225, 225])
+})

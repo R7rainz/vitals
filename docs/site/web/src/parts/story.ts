@@ -83,10 +83,15 @@ function change(w: World, a: Act): World {
   return { ...w, live, next }
 }
 
+type Due = { at: number; act: Act }
+/// What is planned after `gap` ms in which the page kept still. A helper that was called comes all the same: that changes nothing under
+/// anybody's hands, and otherwise words left in a field would keep it away for good. Only when nobody could look, `away`, it waits too.
+export const later = (due: Due[], gap: number, away: boolean) => due.map((d) => (away || d.act.do !== "come" ? { ...d, at: d.at + gap } : d))
+
 type Told = { step: (k: number, done: number, asks: boolean) => void; answered: (k: number) => void; again: () => void; come: (k: number) => void }
-/// `held` says whether the visitor is busy in a field. Then nobody takes a step and nothing on the page changes.
+/// `held` says whether the visitor is busy in a field. Then nobody takes a step, and no word on the page changes.
 export function useStory(moves: boolean, held: () => boolean, on: Told) {
-  const [world, act] = useReducer(change, TEAM, begin), calls = useRef(on), now = useRef(world), last = useRef<number[]>([]), due = useRef<{ at: number; act: Act }[]>([]), over = useRef(0)
+  const [world, act] = useReducer(change, TEAM, begin), calls = useRef(on), now = useRef(world), last = useRef<number[]>([]), due = useRef<Due[]>([]), over = useRef(0)
   calls.current = on; now.current = world
   const again = useCallback((team: Helper[]) => {
     const at = performance.now()
@@ -103,14 +108,15 @@ export function useStory(moves: boolean, held: () => boolean, on: Told) {
     last.current = TEAM.map((h, k) => start - h.pace + 1500 + [0, 0, 0, 2600, 1300][k])
     let asked = start, before = start
     const t = setInterval(() => {
-      const at = performance.now(), gap = at - before
+      const at = performance.now(), gap = at - before, away = document.hidden || gap > 1000, still = away || held()
       before = at
       // The time in which nobody could look does not count, also when the computer slept or the browser held the page back. Otherwise all of
       // them would catch up at once, and take a step twice.
-      if (document.hidden || held() || gap > 1000) { last.current = last.current.map((x) => x + gap); for (const d of due.current) d.at += gap; asked += gap; over.current += over.current ? gap : 0; return }
+      if (still) { last.current = last.current.map((x) => x + gap); due.current = later(due.current, gap, away); asked += gap; over.current += over.current ? gap : 0 }
       // The words change when the beat arrives, and never while somebody types.
       for (const d of due.current.filter((x) => at >= x.at)) { act(d.act); if (d.act.do === "come") calls.current.come(d.act.k) }
       due.current = due.current.filter((x) => at < x.at)
+      if (still) return
       const { live, team } = now.current, waits = live.findIndex((l) => l.state === "asks")
       live.forEach((l, k) => {
         if (k === LEAD || l.state !== "works" || at - last.current[k] < team[k].pace) return
