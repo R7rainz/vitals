@@ -22,6 +22,10 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll.
 
+### Repaired
+
+- A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
+
 ## 0.1.1 (2026-12-31)
 
 A new look, and your chats from jcode and Claude Code.
