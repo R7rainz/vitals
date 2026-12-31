@@ -170,8 +170,8 @@ fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
             let n = before + at
             let blank = l.pieces.is_empty()
             let lit = !blank && (picked || here && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold | .Pulse))
-            let said = if blank { "" } else { time.clone() }
-            if !blank { time = "" }
+            let said = if blank || l.mute { "" } else { time.clone() }
+            if !blank && !l.mute { time = "" }
             if skip > 0 {
                 skip -= 1
                 continue
@@ -186,7 +186,7 @@ fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
             let at_sign = std.u64.saturating_sub(margin, 2)
             let gap = margin - at_sign - 1 + l.indent
             if l.bar is .Some(x) && x < l.indent {
-                pieces.insert(0, Piece { text: "$BAR${std.text.repeat(" ", l.indent - x - 1)}", ink: .Rule }) ?? ()
+                pieces.insert(0, Piece { text: "$BAR${std.text.repeat(" ", l.indent - x - 1)}", ink: a.look.dimmed(l.bar_ink, t) }) ?? ()
                 gap -= l.indent - x
             }
             // As far as the text below it goes.
@@ -198,6 +198,14 @@ fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
         }
     }
 }
+
+/// `ink` for a thin line: some of its colour, so it stays behind the words.
+priv fn Look.dimmed(l: Look, ink: Ink, t: tui.Theme) -> Ink {
+    if t.depth is .Mono || ink is .Rule { return ink }
+    .Shown { id: ui.tokens.PackedColor.tint(l.ground, l.pen(ink, t).foreground, DIMMED).raw() & 0xFFFFFF }
+}
+
+const DIMMED: u8 = 140
 
 /// Stands beside what the person wrote.
 fn own_sign(t: tui.Theme) -> str { if t.depth is .Mono { ">" } else { OWN } }

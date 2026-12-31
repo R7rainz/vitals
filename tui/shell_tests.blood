@@ -1,0 +1,16 @@
+namespace vitals.tui
+
+priv fn parts_of(command: str) -> str {
+    let row = commanded(command, .Quiet)
+    assert join_text(row) == command
+    std.text.join(["${match p.ink { .Func => "program", .Soft => "option", .Str => "text", .Path => "file", .Link => "address", _ => "other" }}:${p.text}" for p in row if !(p.ink is .Quiet)], " ")
+}
+
+test "a command shows its programs, options, texts and files" {
+    assert parts_of("npm test -- --watch=false") == "program:npm option:-- option:--watch=false"
+    assert parts_of("cd web && CI=1 npm run build | tail -5; ls") == "program:cd program:npm program:tail option:-5 program:ls"
+    assert parts_of("grep -rn \"a b\" src/price.py 2>&1 | wc") == "program:grep option:-rn text:\"a b\" file:src/price.py program:wc"
+    assert parts_of("sudo -E apt install jq") == "program:sudo option:-E program:apt"
+    assert parts_of("curl https://a.b/c 'shop/a.json' # look") == "program:curl address:https://a.b/c file:'shop/a.json' option:# look"
+    assert parts_of("echo it\\ is \"not closed") == "program:echo text:\"not closed" && parts_of("") == ""
+}

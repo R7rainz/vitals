@@ -3,6 +3,8 @@ import os, subprocess, sys
 
 BUSY, CALM = 99, 0
 
+os.environ["VITALS_NOTIFY"] = "off"  # no test may show the person a notification
+
 
 def pretend(folder, load=CALM, seconds=0):
     """Returns the PATH for `vitals serve`. Call it again to change what the computer says. A look takes `seconds`. A busy one is also hot and
