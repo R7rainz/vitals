@@ -144,9 +144,9 @@ pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
 
 priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
     // These can come while it still waits. The first of any other kind says that it runs.
-    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused" | "closed" | "opened" | "busy") { s.items[p].began = e.ts }
+    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused" | "closed" | "opened" | "busy" | "behind") { s.items[p].began = e.ts }
     match e.kind {
-        "limit" | "session" | "opened" | "busy" => {}
+        "limit" | "session" | "opened" | "busy" | "behind" => {}
         "tool" => s.add_step(e)
         "think" => s.add_thought(e)
         "result" => s.end_step(e)
@@ -228,11 +228,11 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         _ => if e.ok { .Note } else { .Warning }
     }
     let why = e.why.clone()
-    if kind is .Asked {
+    if kind is .Asked || e.kind == "woke" {
         s.rest(0)
         s.asked = e.ts
         s.tokens = 0
-        s.end_question()
+        if kind is .Asked { s.end_question() } else { s.spoke = false }
     }
     // It waits for the person now. Another step sets the clock going again.
     if kind is .Question && s.pulse is .Some(p) {
@@ -262,7 +262,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
     // How long a turn without any work took is only of use to who points at its time.
     let _ = s.push(Item { hidden: kind is .Ended && text.is_empty(), pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts, count: if e.kind == "changed" { s.counts_of(output) } else { "" } })
-    if e.kind == "user" { s.start_pulse(e.seq, e.ts) }
+    if e.kind is "user" | "woke" { s.start_pulse(e.seq, e.ts) }
 }
 
 /// What the chat runs on now. Only the newest such line stays, because the ones before it say nothing any more.

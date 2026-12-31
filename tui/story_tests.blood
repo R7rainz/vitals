@@ -364,3 +364,15 @@ test "an undo says when it takes back the work of more than one message" {
     let texts = [s.change_text(i) for i in 0..s.items.len() if s.items[i].can_undo]
     assert texts == ["1 file changed", "1 file changed by 2 messages together"]
 }
+
+test "an answer ends its turn although a command still runs, and what follows by itself has a time of its own" {
+    let s = Story.new("a1", 0)
+    let answered = vitals.core.Event { why: vitals.core.ANSWERED, ..ev(4, "done", vitals.core.behind_text(1, "Watch the CI run")) }
+    let _ = s.fill([ev(1, "user", "Go"), ev(2, "behind", "Watch the CI run"), ev(3, "say", "Done"), answered])
+    assert shown(s) == "Asked: Go | Say: Done | Ended: Answered. A command still runs in the background: Watch the CI run"
+    assert !s.items.any({ i => i.kind is .Pulse && i.state is .Running })
+    let _ = s.fill([ev(5, "woke", "It ended")])
+    assert s.pulse is .Some(p) && s.items[p].state is .Running && !s.items[p].hidden && s.asked == 5000
+    let _ = s.fill([ev(6, "say", "Green"), ev(7, "done", "Finished")])
+    assert shown(s).contains("Note: It ended | Say: Green") && !s.items.any({ i => i.kind is .Pulse && i.state is .Running })
+}

@@ -1221,6 +1221,154 @@ if "deaf" in prompt: hear()
             run = runs()[-1]
             self.assertEqual((run["prompt"].count("Use cents"), run.get("notes")), (1, None) if prompt == "hear" else (0, ["Use cents"]), run["prompt"])
 
+    # A stand-in for Claude Code that answers while a command it started still runs, as the real one does: it stays, takes the next message
+    # at once, and goes on by itself when the command ends.
+    BEHIND = HEARS + """
+import queue, threading
+open(folder + "-starts", "a").write(f"{os.getpid()} {after('--effort') if '--effort' in args else '-'}\\n")
+came = queue.Queue()
+def listen():
+    for line in sys.stdin: came.put(json.loads(line))
+    came.put(None)
+say = lambda **v: print(json.dumps(v), flush=True)
+begin = lambda: say(type="system", subtype="init", session_id="11111111-2222-4333-8444-555555555555")
+def answer(text):
+    say(type="assistant", message={"content": [{"type": "text", "text": text}]})
+    say(type="result", is_error=False, result=text, usage={"input_tokens": 10, "output_tokens": 5})
+def behind(*names): say(type="system", subtype="background_tasks_changed", tasks=[{"task_id": n, "description": n, "start_time": i + 1} for i, n in enumerate(names)])
+def stay():
+    threading.Thread(target=listen, daemon=True).start()
+    command = subprocess.Popen(["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    open(folder + "-command", "w").write(str(command.pid))
+    behind("Watch the CI run")
+    answer("The answer to " + prompt)
+    closed = False
+    while command or not closed:
+        if command and (os.path.exists(folder + "-ends") or os.path.exists(folder + "-ends-quietly")):
+            command.kill(), command.wait()
+            command = None
+            behind()
+            if os.path.exists(folder + "-ends"):
+                say(type="system", subtype="task_notification", summary='Background command "Watch the CI run" completed (exit code 0)')
+                begin(), answer("It is green")
+        try: note = came.get(timeout=0.02)
+        except queue.Empty: continue
+        closed = note is None
+        if closed: continue
+        if os.path.exists(folder + "-dies"): os.remove(folder + "-dies"), os.kill(os.getpid(), signal.SIGKILL)
+        text = note["message"]["content"]
+        begin(), say(type="user", isReplay=True, uuid=note["uuid"], message=note["message"])
+        if "write" in text: open("written.txt", "w").write(text)
+        answer("The answer to " + text)
+    p.kill(), sys.exit(0)
+"""
+
+    def lives(self, pid):
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except ProcessLookupError:
+            return False
+
+    def starts(self):
+        return [line.split() for line in self.read(f"{self.home}/cfg-starts").splitlines()]
+
+    def test_a_message_does_not_wait_for_a_command_in_the_background(self):
+        self.claude_that(self.BEHIND + "stay()")
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 1\n")
+        self.again(f"{self.home}/fake-claude")
+        repo, _ = self.project()
+        chat = self.call("POST", "/api/agents", {"dir": repo, "prompt": "go"})[1]["id"]
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        a = self.agent(chat)
+        self.assertEqual((a["state"], a["doing"], a["behind"], a["behind_what"]), ("working", "Answered. A command still runs in the background: Watch the CI run", 1, "Watch the CI run"))
+        worked = a["worked_ms"]
+        # It takes no slot, so helpers of another chat work, though there is only one.
+        lead = self.new("go")
+        others = [self.helper(lead, "go") for _ in range(2)]
+        self.assertTrue(self.until(lambda: all(self.agent(id)["answered"] for id in [lead, *others])))
+        for text, more in (("write it down", {}), ("Use cents", {"from": lead})):
+            turns = self.agent(chat)["turns"]
+            self.answer(chat, text, **more)
+            self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == turns + 1 and self.agent(chat)["answered"], seconds=10), text)
+        # The same process, with a turn of its own for each: its request, what it used, what it changed and its end.
+        self.assertEqual([s[0] for s in self.starts()].count(self.starts()[0][0]), 1)
+        self.assertTrue(self.lives(self.starts()[0][0]))
+        self.assertEqual(self.said(chat), [("user", "go"), ("user", "write it down")])
+        kinds = [k for k in self.kinds(chat) if k in ("user", "read", "say", "usage", "changed", "done")]
+        self.assertEqual(kinds, ["user", "say", "usage", "done", "user", "say", "usage", "changed", "done", "user", "say", "usage", "done"])
+        self.assertEqual([e["text"] for e in self.events(chat, "say")][1:], ["The answer to write it down", "The answer to Use cents"])
+        self.assertLess(self.agent(chat)["worked_ms"] - worked, 5000)
+        # The command ends. It goes on by itself, and then the process is gone.
+        self.put("cfg-ends", "yes")
+        self.wait(chat, "idle", seconds=10)
+        self.assertEqual([e["text"] for e in self.events(chat, "woke")], ['Background command "Watch the CI run" completed (exit code 0)'])
+        self.assertEqual((self.events(chat, "say")[-1]["text"], self.agent(chat)["turns"], self.agent(chat)["behind"]), ("It is green", 3, 0))
+        self.assertTrue(self.until(lambda: not self.lives(self.starts()[0][0]), seconds=5))
+        # What the second message changed can be taken back.
+        self.assertTrue(self.until(lambda: not any(a["state"] == "working" for a in self.call("GET", "/api/state")[1]["agents"])))
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}/undo", {"seq": self.events(chat, "changed")[0]["seq"], "sure": True})[0], 200)
+        self.assertTrue(self.until(lambda: not os.path.exists(f"{repo}/written.txt")))
+
+    def test_only_the_person_ends_a_command_in_the_background(self):
+        self.claude_that(self.BEHIND + "stay()")
+        chat, other = self.new("go"), self.new("go")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"] and self.agent(other)["answered"]))
+        self.call("POST", f"/api/agents/{other}/stop")
+        self.wait(other, "stopped", seconds=10)
+        self.assertEqual(self.agent(other)["doing"], "Stopped the command in the background: Watch the CI run")
+        chat = self.new("go")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        command, (pid, _) = self.read(f"{self.home}/cfg-command"), self.starts()[-1]
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"effort": "low"})[0], 200)
+        self.answer(chat, "Use dots", **{"from": other})
+        time.sleep(1)
+        self.assertEqual((self.agent(chat)["turns"], self.lives(pid), self.lives(command)), (1, True, True))
+        self.answer(chat, "Use cents")
+        said = lambda: sorted(e["text"] for e in self.events(chat, "say"))
+        self.assertTrue(self.until(lambda: len(said()) == 3 and self.agent(chat)["answered"]))
+        self.assertEqual((self.lives(pid), self.lives(command), self.starts()[-1][1]), (False, False, "low"))
+        self.assertIn("What you set for this chat before your message ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
+        # Each of them once, the other agent's in the turn of the person's.
+        self.assertEqual((said(), [e["text"] for e in self.events(chat, "user") + self.events(chat, "read")]), (sorted(["The answer to go", "The answer to Use cents", said()[2]]), ["go", "Use cents", "Use dots"]))
+        self.assertTrue(said()[2].endswith("Use dots"), said())
+
+    def test_a_message_goes_to_a_new_process_when_the_one_behind_an_answer_dies_before_it_reads_it(self):
+        runs = self.claude_that(self.BEHIND + """
+if prompt == "go": stay()
+""")
+        chat = self.new("go")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        command = self.read(f"{self.home}/cfg-command")
+        self.put("cfg-dies", "yes")
+        self.answer(chat, "Use cents")
+        self.wait(chat, "idle")
+        self.assertEqual((self.said(chat), [r["prompt"] for r in runs()], len(self.starts())), ([("user", "go"), ("user", "Use cents")], ["Use cents"], 2))
+        self.assertEqual((self.agent(chat)["turns"], self.agent(chat)["behind"], self.kinds(chat).count("error"), self.lives(command)), (2, 0, 0, False))
+        self.assertIn("The end of Claude Code ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
+
+    def test_no_process_stays_behind_an_answer(self):
+        self.claude_that(self.BEHIND + "stay()")
+        # The command ends, and Claude Code does not go on.
+        chat = self.new("go")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        self.put("cfg-ends-quietly", "yes")
+        self.wait(chat, "idle", seconds=30)
+        self.assertEqual((self.agent(chat)["doing"], self.lives(self.starts()[-1][0])), ("The command in the background ended: Watch the CI run", False))
+        self.put("cfg-ends-quietly", "")
+        # Vitals closes, or is killed.
+        for end in (self.proc.terminate, lambda: self.proc.kill()):
+            chat = self.new("go")
+            self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+            left = [self.starts()[-1][0], self.read(f"{self.home}/cfg-command")]
+            end(), self.proc.wait(20)
+            self.assertTrue(self.until(lambda: not any(map(self.lives, left)), seconds=10))
+            self.again(f"{self.home}/fake-claude")
+            a = self.agent(chat)
+            self.assertEqual((a["state"], a["cut_off"], a["answered"]), ("idle", False, False), a["doing"])
+            self.assertIn("the command in the background: Watch the CI run", a["doing"])
+
     def test_a_yes_that_was_written_before_a_question_does_not_answer_it(self):
         runs = self.claude_that(self.HEARS + """
 until("go")

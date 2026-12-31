@@ -286,3 +286,25 @@ test "a conversation of the person goes on under an id of its own, and only that
     assert !claude_args(Turn { theirs: false, ..turn.clone() }, "one", "", false, "/r").contains("--fork-session")
     assert !claude_args(turn, "two", "", false, "/r").contains("--fork-session")
 }
+
+test "it says which commands run in the background, and what ended when it goes on by itself" {
+    let read = ClaudeRead { account: "a" }
+    let tasks = translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"description":"Watch the CI run","start_time":20},{"description":"Serve","start_time":10}]}"#)
+    assert tasks.len() == 1 && tasks[0].kind == "behind" && tasks[0].call == "2" && tasks[0].text == "Watch the CI run" && tasks[0].detail == "20" && read.behind == 2
+    let _ = translate(mut read, r#"{"type":"system","subtype":"task_notification","summary":"Background command \"Serve\" completed"}"#)
+    assert translate(mut read, INIT)[0].text == "Background command \"Serve\" completed" && translate(mut read, INIT)[0].text.is_empty()
+    let none = translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#)
+    assert none[0].call == "0" && none[0].text.is_empty() && read.behind == 0
+    // Nothing that comes there stops the reading.
+    assert translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":"?"}"#).len() < 2
+    assert translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed"}"#).is_empty()
+}
+
+test "a message that comes twice under its number is read once" {
+    let b = Notebook {}
+    for id in [1u64, 2, 1] { b.add(Note { id, text: "x" }) }
+    assert b.new_since([]).len() == 2
+    let _ = b.read(1)
+    b.add(Note { id: 1, text: "x" })
+    assert [n.id for n in b.new_since([])] == [2]
+}

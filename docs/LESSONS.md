@@ -82,6 +82,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   as a hook cost each command 23 ms, a tool of an MCP server 10 ms. The wait does not count against the command's own time, the
   project's hooks still run, and any failure lets the command run. An MCP tool that answers without text refuses it.
 
+- **An answered turn stayed open for an hour, and the person's messages waited.** With a command in the background Claude Code says `result` and lives on
+  until that ends. Keep its stdin open then: it takes the next message at once. `result` is the end of the answer, never the end of the process.
 - **A runner said "no valid turn on stdin" when a message waited already.** It read until the input ended with a line break, and by then the message stood
   behind the turn. Whatever reads lines from a pipe has to split at the first one and keep the rest.
 

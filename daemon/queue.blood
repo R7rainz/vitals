@@ -56,6 +56,12 @@ pub shareable service Queue {
     fn finish_asking(agent: str, lead: str) -> Option<Job>;
     /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`.
     fn finish_paused(agent: str);
+    /// Whether something waits for the agent.
+    fn has_mail(agent: str) -> bool;
+    /// The next message for `a`, which has answered and whose engine runs on as `setup`, see `runs_as`. `rest` is that of `a` now without
+    /// the mode. The person's comes in any case. One of others only when the engine can take it as it is, else it waits: only the person may
+    /// end a command that runs in the background.
+    fn next_behind(a: vitals.core.Agent, setup: str, rest: str) -> Option<Job>;
     /// Whether the agent has a turn running or handed over.
     fn is_busy(agent: str) -> bool;
     /// From here on, until `ended`, something of its turn may run, so only the thread of the turn can say that it stopped. `setup` is what the
@@ -81,9 +87,9 @@ pub shareable service Queue {
 struct QueueState {
     ready: Vec<Job> = []
     running: u64 = 0
-    /// Whose turn has a thread and waits for the person. They are not in `running`, and each is taken out and put back only once.
     /// The newest `Job.note_id`.
     notes: u64 = 0
+    /// Whose turn has a thread and waits for the person. They are not in `running`, and each is taken out and put back only once.
     asking: Set<str> = []
     slots: u64 = std.u64.MAX
     busy: Set<str> = []
@@ -149,6 +155,15 @@ priv fn may_join(w: Job, mode: str, yours: bool) -> bool {
 fn QueueState.was_read(mut s: QueueState, agent: str, note_id: u64) -> Option<Job> {
     let .Some(i) = s.waiting.find_index({ w => w.agent == agent && w.note_id == note_id && note_id > 0 }) else { return .None }
     (try s.waiting.remove(i)).ok()
+}
+
+fn QueueState.next_behind(mut s: QueueState, a: vitals.core.Agent, setup: str, rest: str) -> Option<Job> {
+    let asks = a.is_asking()
+    let at = s.waiting.find_index { w => w.agent == a.id && (w.from == "you" || ((!asks || w.from == a.parent) && with_mode(vitals.core.stricter(a.mode, w.mode), rest) == setup)) }
+    let next = if at is .Some(i) { (try s.waiting.remove(i)).ok() } else { Option<Job>.None }
+    // As in `finish_asking`: it comes with the answer.
+    if asks { s.waiting = s.waiting.filter { w => w.agent != a.id || w.from == "you" } }
+    next
 }
 
 /// Whether a message comes from another agent, and not from the person or from Vitals itself, such as a reminder or the results of helpers.
@@ -232,6 +247,8 @@ pub layer Queue.Live: Queue {
         })
     }
 
+    fn has_mail(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.waiting.any({ w => w.agent == agent }) }) }
+    fn next_behind(a: vitals.core.Agent, setup: str, rest: str) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.next_behind(a, setup, rest) }) }
     fn is_busy(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.busy.contains(agent) }) }
     fn begins(agent: str, setup: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.begun.insert(agent.clone(), setup.clone()) }) }
     fn ended(agent: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.begun.remove(agent) }) }

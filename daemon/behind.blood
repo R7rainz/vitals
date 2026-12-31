@@ -1,0 +1,166 @@
+/// The runner of an agent, and what becomes of it when the agent has answered while a command of it still runs in the background. Then the
+/// runner stays, takes the next message into the same process, and hears when the command ends. Does not run turns: see work.blood.
+namespace vitals.daemon
+
+/// Where the numbers of prompts begin that never stood in the line, see `Job.note_id`. They have 12 digits at most, see `note_uuid`.
+const OWN_NOTES: u64 = 900_000_000_000
+
+/// `held` in the functions here and in work.blood is a list because only that can be empty and filled again. It has one at most.
+struct Runner {
+    child: std.sys.IoChild
+    awake: Option<std.sys.IoChild>
+    now: Running
+    /// What it was started with, see `runs_as`, and who was logged in then.
+    setup: str
+    began: Vec<vitals.accounts.Holder>
+    pending: std.bytes.Bytes
+    /// Read from it and not dealt with.
+    lines: Vec<str> = []
+    /// Messages it was handed.
+    passed: Vec<u64> = []
+    pause: u64
+    next_look: u64
+}
+
+fn start_runner(turn: vitals.engines.Turn, setup: str, began: Vec<vitals.accounts.Holder>) -> Runner
+    needs { vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
+{
+    // The mark is in everything the agent starts.
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args = ["${vitals.updates.AGENT_MARK}=1", vitals.core.own_program()?, "runner"]
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = std.sys.Stream.Inherit
+    let child = std.sys.spawn_io(gentle(cmd, vitals.core.Hub.home()), options)?
+    let awake = keep_awake(vitals.core.Hub.home(), child.pid().to_u64())
+    // Its stdin stays open. When it closes, because this program died, the runner ends itself and its engine. One that takes nothing has ended.
+    let _: Option<()> = (try child.write_all("${std.json.encode(turn)}\n")).ok()
+    Runner {
+        child, awake, now: Running { agent: turn.agent.clone(), dir: turn.dir.clone() }, setup: setup.clone(), began: began.clone(),
+        pending: std.bytes.Bytes.new(), pause: FIRST_LOOK_MS, next_look: vitals.core.now_ms() + FIRST_LOOK_MS,
+    }
+}
+
+fn Runner.look_if_due(mut r: Runner) needs { vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if vitals.core.now_ms() < r.next_look { return }
+    let seen = vitals.core.look(r.child.pid().to_u64(), r.now.seen)
+    if seen != r.now.seen {
+        r.now.seen = seen
+        keep_running(vitals.core.Hub.home(), r.now)
+    }
+    r.pause = std.num.min(r.pause * 2, LAST_LOOK_MS)
+    r.next_look = vitals.core.now_ms() + r.pause
+}
+
+/// Waits a moment for more of what it says. `false` when nothing will come any more.
+fn Runner.read_more(mut r: Runner, wait_ns: u64) -> bool {
+    match try r.child.read_stdout_within(mut r.pending, wait_ns) {
+        .Ok(n) => {
+            r.lines.append_move(vitals.core.take_lines(mut r.pending, MAX_LINE))
+            n > 0
+        }
+        .Err(e) => e.kind is std.sys.IoKind.TimedOut
+    }
+}
+
+/// Ends it with everything it started. Returns a sentence about what could not be ended, or nothing.
+fn end_runner(move r: Runner) -> str
+    needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+{
+    let stuck = end_running(vitals.core.Hub.home(), r.now, r.child.pid().to_u64())
+    // What it had read by then may not come a second time.
+    loop {
+        let had = r.pending.len()
+        if !r.read_more(LAST_WORD_NS) || r.pending.len() == had { break }
+    }
+    for line in r.lines { if (try vitals.core.Event.from_line(line)) is .Ok(e) && e.kind == "read" { heard(r.now.agent, e) } }
+    let Runner { child, awake, .. } = move r
+    let_sleep(move awake)
+    child.abort()
+    stuck
+}
+
+/// What counts for a whole process of an engine. A message that wants anything else of this may not go into it.
+fn runs_as(a: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys.Fs } {
+    let home = vitals.core.Hub.home()
+    let settings = vitals.config.load(home)
+    with_mode(a.mode, "${picked(a.model, settings.model)} ${picked(a.effort, settings.effort)} ${vitals.core.trust_of(home, a.dir).on}")
+}
+
+fn with_mode(mode: str, rest: str) -> str { "$mode $rest" }
+
+/// Says which command in the background is gone with its process, and why.
+fn tell_behind_ended(id: str, why: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let .Some(a) = vitals.core.Hub.find(id) else { return }
+    if a.behind == 0 { return }
+    tell(id, "note", "$why ended the command in the background: ${a.behind_what}")
+    publish(vitals.core.Event { kind: "behind", agent: id.clone(), call: "0" })
+}
+
+/// The next job of an agent that has answered while a command still runs: a message, which does not wait for that command, or the agent's own
+/// going on once it has ended. The runner stays in `held` for it. In every other case it is over, and this is `next_job`.
+/// shortcut: each keeps a thread, so about 30 of them at once hold up new turns, upgrade when threads follow the need.
+fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
+    needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+{
+    let r = held.pop_linear() ?? return next_job(id)
+    let now = vitals.core.Hub.find(id)
+    let what = if now is .Some(a) { a.behind_what.clone() } else { "" }
+    if !(now is .Some(a) && a.answered) {
+        // The turn that was to go into it never began, for example because no account is free.
+        let stuck = end_runner(move r)
+        if now is .Some(_) { tell(id, "note", "That also ended the command in the background: $what${if stuck.is_empty() { "" } else { ". $stuck" }}") }
+        return next_job(id)
+    }
+    // Waiting takes no slot.
+    Queue.asks_person(id)
+    defer Queue.goes_on(id)
+    r.next_look = 0
+    // The project's check had the same place on disk.
+    keep_running(vitals.core.Hub.home(), r.now)
+    let said = ""
+    loop {
+        // In this order, see `run_job`.
+        let asked = vitals.core.Hub.take_stop(id)
+        if Queue.is_closed() || asked {
+            let stuck = end_runner(move r)
+            let more = if stuck.is_empty() { "" } else { ". $stuck" }
+            if Queue.is_closed() {
+                publish(vitals.core.Event { kind: "done", agent: id.clone(), why: vitals.core.OVER, text: "Vitals closed, which ended the command in the background: $what$more" })
+            } else {
+                tell(id, "stopped", "Stopped the command in the background: $what$more")
+                Queue.forget(id)
+            }
+            return next_job(id)
+        }
+        if Queue.has_mail(id) && vitals.core.Hub.find(id) is .Some(a) {
+            if Queue.next_behind(a, r.setup, runs_as(a)[a.mode.len() + 1..].clone()) is .Some(job) {
+                held.push_linear(move r)
+                return .Some(job)
+            }
+        }
+        let over = false
+        while !over && r.lines.get_cloned(0) is .Some(line) {
+            let e = vitals.core.Event.from_line(line) ?? vitals.core.Event.of("", "")
+            if e.kind is "session" | "say" | "think" | "tool" | "delta" {
+                publish(vitals.core.Event { kind: "woke", agent: id.clone(), text: if e.text.is_empty() || e.kind != "session" { "Goes on after its command in the background" } else { e.text.clone() } })
+                held.push_linear(move r)
+                return .Some(Job { agent: id.clone(), prompt: "", from: ITSELF })
+            }
+            let _ = try r.lines.remove(0)
+            if e.kind == "behind" && !e.text.is_empty() { what = e.text.clone() }
+            if e.kind is "done" | "error" | "paused" {
+                over = true
+                said = if e.kind == "done" { "The command in the background ended" } else { "${if e.text.is_empty() { "Claude Code ended unexpectedly" } else { e.text.clone() }}. With it ended the command in the background" }
+            } else if !e.kind.is_empty() { take_in(id, move e, r.began) }
+        }
+        r.look_if_due()
+        if over || !r.read_more(POLL_NS) { break }
+    }
+    if said.is_empty() { said = "Claude Code ended unexpectedly, and with it the command in the background" }
+    let stuck = end_runner(move r)
+    publish(vitals.core.Event { kind: "done", agent: id.clone(), why: vitals.core.OVER, text: "$said: $what${if stuck.is_empty() { "" } else { ". $stuck" }}" })
+    next_job(id)
+}
+
+/// Who sends an agent on by itself, in `Job.from`.
+const ITSELF: str = "itself"

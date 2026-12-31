@@ -135,9 +135,9 @@ priv fn agents_loop(port: u64, user: str, vars: Vec<(str, str)>, slots: u64, ser
 {
     scope {
         // One more than the slots, for a message of the person that finds none free. See `QueueState.next`. And as many again as slots:
-        // a turn that waits for the person keeps its thread, and a whole team may ask at once.
+        // a turn that waits for the person keeps its thread, and a whole team may ask at once. So does a command behind an answer.
         Queue.limit(slots)
-        let threads = 2 * slots + 1
+        let threads = std.num.max(2 * slots + 1, 32)
         let workers = fork { let _ = std.tasks.for_n_bounded(threads, threads) { _ => work_loop(port, user, vars) } }
         let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(port) } }
         let planner = fork { schedule_loop(user, vars) }

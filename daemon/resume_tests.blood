@@ -263,3 +263,8 @@ test "a message read just before a crash is told again, and after a step or a st
     assert told_after([past("tool", "Editing b"), crash]) == "Go on"
     assert told_after([past("stopped", "Stopped")]) == "Go on" && told_after([past("done", "Finished")]) == "Go on"
 }
+
+test "one that went on by itself after its command hears of that after a cut" {
+    let told = resume_prompt([vitals.core.Event.of(kind, text) for (kind, text) in [("user", "Watch it"), ("done", ""), ("woke", "Background command \"CI\" completed"), ("tool", "Reads the log")]])
+    assert told.contains("Background command \"CI\" completed. You had started it in the background") && told.contains("- Reads the log") && !told.contains("Watch it")
+}

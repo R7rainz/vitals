@@ -34,6 +34,11 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             if waiting.is_empty() { tell(a.id, "error", how) } else { cut_off(a.id, "$how Your last message is kept, and it can go on with that.") }
             continue
         }
+        // It had answered, so there is nothing to go on with. A message that came in that moment is.
+        if a.answered && a.is_busy() && waiting.is_empty() {
+            publish(vitals.core.Event { kind: "done", agent: a.id.clone(), why: vitals.core.OVER, text: "Vitals stopped, and with it the command in the background: ${a.behind_what}" })
+            continue
+        }
         // An answer that nobody read closes a question. What other agents sent waits on.
         if !a.is_busy() && !a.asks_step && !(a.state == "needs_you" && sort_mail(events).waiting.any({ w => !must_wait(a, w.1) })) { continue }
         cut_off(a.id, "Cut off when Vitals or the computer stopped. It can go on from here.")
@@ -106,6 +111,7 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
                 steps.push("- You read this from the agent ${e.why}, not from the person: ${vitals.engines.clip(vitals.core.told(e.text, e.detail), 2_000)}")
             }
             "check" => if !e.ok { steps.push("- Then the project's check failed. Fix the cause in the work, not the check:\n${vitals.engines.clip(e.detail, 2_000)}") }
+            "woke" => request = "${e.text}. You had started it in the background, and you went on with what you wanted it for."
             // Finished before the cut. Only the unread messages are left to do.
             "done" => {
                 request = ""

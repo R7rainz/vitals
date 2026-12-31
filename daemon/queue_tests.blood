@@ -275,3 +275,24 @@ test "the answer to a question that Vitals acted on never joins a turn" {
     s.begun.insert("a", "x")
     assert s.next_note("a", "auto", "x", []) is .None
 }
+
+priv fn behind(mut s: QueueState, rest: str) -> str {
+    let a = vitals.core.Agent { parent: "lead", ..in_mode("a", "auto") }
+    if s.next_behind(a, "auto m high true", rest) is .Some(j) { j.from.clone() } else { "" }
+}
+
+test "behind an answer the person's message comes next in any case, and one of others only when the engine can take it" {
+    let a = vitals.core.Agent { parent: "lead", ..in_mode("a", "auto") }
+    let line = QueueState { waiting: [sent("b", "you"), Job { mode: "ask", ..sent("a", "a2") }, Job { mode: "auto", ..sent("a", "a3") }, sent("a", "helpers"), say("one")] }
+    let s = QueueState { waiting: line.waiting.clone() }
+    assert behind(mut s, "m high true") == "a3" && behind(mut s, "m high true") == "helpers" && behind(mut s, "m high true") == "you" && behind(mut s, "m high true") == ""
+    // What waits for the command stays in the line, and so does the message for another agent.
+    assert s.waiting.len() == 2
+    // Another model is set now. Only the person may end the command for that.
+    let t = QueueState { waiting: line.waiting.clone() }
+    assert behind(mut t, "n high true") == "you" && behind(mut t, "n high true") == "" && t.waiting.len() == 4
+    // It asks the person something, so what others wrote comes with the answer.
+    let q = vitals.core.Agent { state: "needs_you", ..a.clone() }
+    let u = QueueState { waiting: line.waiting.clone() }
+    assert u.next_behind(q, "auto m high true", "m high true") is .Some(j) && j.from == "you" && u.waiting.len() == 1
+}
