@@ -882,8 +882,13 @@ esac
         helper = lambda **more: self.call("POST", "/api/agents", {"name": "h", "dir": "/tmp", "prompt": "step", "parent": lead, **more})
         first = helper()[1]["id"]
         self.wait(first, "idle")
+        busy = helper(name="painter", prompt="slow slow slow slow slow slow")[1]["id"]
+        self.wait(busy, "working")
+        notes = lambda: [e["text"] for e in self.events(lead, "note") if "at work" in e["text"]]
         self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "plan"})[1]["mode"], "plan")
         self.assertEqual(self.events(lead, "setup")[-1]["text"], "From its next turn on it reads and shows you a plan, and changes nothing")
+        # Only of the one that can still do more. The other is at rest.
+        self.assertEqual((notes(), mode(busy), self.agent(busy)["turn_mode"]), (["Still at work as before, until their turn ends: painter (auto)"], "plan", "auto"))
         self.assertEqual((mode(first), helper()[1]["mode"]), ("plan", "plan"))
         self.assertEqual((helper(mode="auto")[0], self.call("POST", f"/api/agents/{lead}", {"mode": "yolo"})[0]), (403, 400))
         # Another change leaves it as it is.
@@ -891,6 +896,7 @@ esac
         # The setting is for new chats only.
         self.assertEqual(self.call("POST", "/api/config", {"line": 'vitals.mode = "plan"'})[1]["mode"], "plan")
         self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "auto"})[1]["mode"], "auto")
+        self.assertEqual(len(notes()), 1)
         fresh = self.new("step")
         self.assertEqual((mode(fresh), mode(lead), mode(first)), ("plan", "auto", "auto"))
 

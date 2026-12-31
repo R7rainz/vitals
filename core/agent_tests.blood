@@ -4,6 +4,18 @@ priv fn at(ts: u64, seq: u64, kind: str, text: str) -> Event {
     Event { kind: kind.clone(), text: text.clone(), ts, seq }
 }
 
+test "a turn that has begun ends in its mode, and nothing else does more than was picked" {
+    let a = Agent { id: "a", name: "A", dir: "/", turn_mode: AUTO }
+    for (state, phase, answered, picked, runs) in [
+        ("working", "", false, "plan", "auto"), ("queued", "prepares", false, "plan", "auto"), ("queued", "", false, "plan", "plan"), ("working", "", true, "plan", "plan"),
+        ("idle", "", false, "ask", "ask"), ("stopped", "", false, "plan", "plan"),
+    ] { assert Agent { state: state.clone(), phase: phase.clone(), answered, ..a.clone() }.runs_in(picked) == runs }
+    // What the person wrote in `plan` gets no more when they pick `auto` before it begins.
+    assert Agent { state: "queued", turn_mode: "plan", ..a.clone() }.runs_in(AUTO) == "plan" && Agent { state: "needs_you", asks_step: true, ..a.clone() }.runs_in(ASK) == AUTO
+    // An older Vitals did not write it.
+    assert Agent { state: "working", turn_mode: "", ..a.clone() }.runs_in("plan") == "plan"
+}
+
 test "a turn moves an agent from queued to working to idle and adds up its time" {
     let a = Agent { id: "a", name: "A", dir: "/" }
     a.apply(at(1000, 1, "user", "hi"))

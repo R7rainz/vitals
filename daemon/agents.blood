@@ -147,7 +147,13 @@ pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { vitals.core.Hub, 
     must_save(vitals.core.Event { kind: "setup", agent: agent.id.clone(), why: "you", text: std.text.join(said, ". "), detail: std.json.encode(now) })?
     if now.mode == agent.mode { return }
     // Its helpers go along, or they would still change files for a chat that only plans.
-    for h in below(agent.id) { change_mode(h, now.mode)? }
+    let more: Vec<str> = []
+    for h in below(agent.id) {
+        change_mode(h, now.mode)?
+        let runs = h.runs_in(now.mode)
+        if vitals.core.stricter(runs, now.mode) != runs { more.push("${h.name} ($runs)") }
+    }
+    if !more.is_empty() { tell(agent.id, "note", "Still at work as before, until their turn ends: ${std.text.join(more, ", ")}") }
 }
 
 /// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
