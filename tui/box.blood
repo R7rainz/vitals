@@ -33,8 +33,8 @@ fn App.text_rows(a: App) -> u64 { std.num.min<u64>(laid_out(a.box.shown().0, 0, 
 
 priv fn App.unread_rows(a: App) -> u64 { std.num.min<u64>(a.unread().len(), WAITING_ROWS) }
 
-/// The whole box: the helpers, what waits, the text on its heartbeat, and a blank row above and below.
-pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.unread_rows() + (if a.is_roomy() { 1 } else { 0 }) + a.box_low() - a.foot_rows() } }
+/// The whole box: the helpers, what waits, its upper edge, the text on its heartbeat, and a blank row above and below.
+pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.unread_rows() + (if a.is_roomy() { 1 } else { 0 }) + (if a.has_lines() { 1 } else { 0 }) + a.box_low() - a.foot_rows() } }
 
 /// Rows from the first one of the text down to the end of the window.
 fn App.box_low(a: App) -> u64 { a.text_rows() + (if a.has_heart() { 1 } else { 0 }) + (if a.is_tall() { 1 } else { 0 }) + a.foot_rows() }
@@ -70,8 +70,9 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let ink = a.look.pen(if text.is_empty() || !on { .Quiet } else if a.runs_box() { .Run } else if a.is_command(text) { .Func } else { .Text }, t)
     // What to write stands behind the caret until there is something.
     let shown = if text.is_empty() { "${if on { " " } else { "" }}${a.invitation(inner)}" } else { std.text.join(lines[from..from + rows].to_vec(), "\n") }
+    if a.has_lines() { a.line(mut v, t, width, false, [a.box_top(width)]) }
     v.row(width: wide(width), height: wide(rows)) { mut v =>
-        v.spacer(wide(a.margin()), .fixed(1))
+        a.box_side(mut v, t, rows, true)
         if !to.is_empty() { a.line(mut v, t, to.str_width(), false, [Piece { text: to, ink: .Strong }]) }
         if on {
             let ghost = if rows == 1 { a.ghost() } else { "" }
@@ -80,11 +81,12 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
                 cursor_col: col.to_u32(), cursor_row: (row - from).to_u32(), scroll_y: 0, multiline: rows > 1)
             if taken < inner { a.line(mut v, t, inner - taken, false, [Piece { text: ui.tokens.fit(ghost, inner - taken, .Right), ink: .Soft }]) }
         } else { v.text(shown, foreground: ink.foreground, width: wide(inner), height: wide(rows)) }
+        a.box_side(mut v, t, rows, false)
     }
     v.on_click(Msg.Click { on: .Box })
     if a.has_heart() {
-        let parts: Vec<Piece> = [Piece { text: a.edge() }]
-        parts.append_move(a.heartbeat(width - 2 * a.margin()))
+        let parts: Vec<Piece> = if a.has_lines() { a.box_foot(width) } else { [Piece { text: a.edge() }] }
+        if !a.has_lines() { parts.append_move(a.heartbeat(width - 2 * a.margin())) }
         a.line(mut v, t, width, false, parts)
         v.on_click(Msg.Click { on: .Box })
     }
@@ -107,25 +109,27 @@ fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let all = a.offered()
     let typed = if a.asked.is_empty() { "" } else { a.asked[(a.asked.find_from(" ", 0) ?? 0) + 1..].clone() }
     if all.is_empty() && a.asked.is_empty() { return }
-    let air: u64 = if a.is_roomy() { 1 } else { 0 }
+    // An edge takes the place of the blank rows, and stands in line with the message box.
+    let lines_on = a.has_lines()
+    let air: u64 = if a.is_roomy() && !lines_on { 1 } else { 0 }
     let at = a.lit_offer(all)
     let most = std.num.min<u64>(if a.height < 24 { OFFER_FEW } else { OFFER_ROWS }, std.num.max<u64>(a.talk_rows(), 6) - 3)
     let few = std.num.min<u64>(all.len(), most)
     let top = std.num.min<u64>(std.u64.saturating_sub(at + 1, few), all.len() - few)
     let longest: u64 = 0
     for o in all { longest = std.num.max<u64>(longest, o.text.str_width()) }
-    let width = a.box_width()
-    let margin = a.margin()
+    let (margin, after) = if lines_on { (2u64, 0u64) } else { (a.margin(), a.margin()) }
+    let width = a.box_width() - if lines_on { 2 * a.margin() } else { 0 }
     let is_names = !all.is_empty() && all[0].text.starts_with("/")
     let names = std.num.min<u64>(longest, if is_names { NAMES } else { width / 2 })
     // The commands say their group at the right end, so no row is lost. What one can take has it as a title.
-    let room = std.u64.saturating_sub(width, names + 3 + 2 * margin)
+    let room = std.u64.saturating_sub(width, names + 3 + margin + after)
     let lines: Vec<(Vec<Piece>, Option<u64>)> = []
     let edge = std.text.repeat(" ", margin)
     for i in top..top + few {
         let o = all[i]
         let first = !o.group.is_empty() && (i == top || all[i - 1].group != o.group)
-        if first && !is_names { lines.push(([Piece { text: "$edge${ui.tokens.fit(o.group, width - 2 * margin, .Right)}", ink: .Below }], .None)) }
+        if first && !is_names && !(lines_on && i == top) { lines.push(([Piece { text: "$edge${ui.tokens.fit(o.group, width - margin - after, .Right)}", ink: .Below }], .None)) }
         let here = i == at
         let name = ui.tokens.fit(o.text, names, .Right)
         let end = if name == o.text { name.len() } else { std.u64.saturating_sub(name.len(), "…".len()) }
@@ -142,7 +146,10 @@ fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if top + few < all.len() { lines.push(([Piece { text: "$edge+${all.len() - top - few} more", ink: .Soft }], .None)) }
     let rows = lines.len()
     // The text field keeps its caret.
-    v.overlay("offer", anchor: .Absolute, offset_x: a.box_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, a.box_low() + rows + 2 * air).to_i16(), width: wide(width), height: wide(rows + 2 * air), background: t.overlay, backdrop: false, trap_focus: false) { mut v =>
+    let title: Vec<Piece> = if all.is_empty() { [] } else if is_names { [Piece { text: "Commands", ink: .Below }] } else if all[top].group.is_empty() { [] } else { [Piece { text: all[top].group.clone(), ink: .Below }] }
+    let (tall, left) = if lines_on { (rows + 2, a.box_left() + a.margin() - 2) } else { (rows + 2 * air, a.box_left()) }
+    let low = a.box_low() + tall + if lines_on { 1 } else { 0 }
+    a.window(mut v, t, "offer", (left, std.u64.saturating_sub(a.height, low)), (if lines_on { width + 4 } else { width }, tall), title, .Rule, .xy(0, 0), false) { mut v =>
         if air > 0 { a.line(mut v, t, width, false, []) }
         for (parts, target) in lines {
             a.line(mut v, t, width, target == .Some(at), parts)

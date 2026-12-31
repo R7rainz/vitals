@@ -108,7 +108,10 @@ priv fn packed(groups: Vec<Group>, most: u64) -> Vec<Vec<Cell>> {
     }
 }
 
-priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>((a.width - a.margin() + 1) / CELL, 1)) }
+priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>(a.menu_room() / CELL, 1)) }
+
+/// Cells for the columns. An edge stands in line with the message box.
+priv fn App.menu_room(a: App) -> u64 { if a.has_lines() { a.width - 2 * a.margin() } else { a.width - a.margin() + 1 } }
 
 /// `(rows on the screen, rows in all)`
 fn App.menu_size(a: App) -> (u64, u64) {
@@ -138,13 +141,16 @@ fn App.draw_menu(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let columns = a.menu_columns()
     let (seen, rows) = a.menu_size()
     let top = std.num.min<u64>(a.menu_top, rows - seen)
-    let width = std.num.min<u64>((a.width - a.margin() + 1) / columns.len(), 40)
+    let width = std.num.min<u64>(a.menu_room() / columns.len(), 40)
+    let lines = a.has_lines()
+    let before = if lines { a.margin() - 2 } else { 0 }
+    let tall = seen + a.menu_air()
     // Above the bottom line.
-    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - a.foot_rows() - a.menu_air()).to_i16(), width: wide(a.width), height: wide(seen + a.menu_air()), background: t.overlay, backdrop: false) { mut v =>
-        if a.is_roomy() { a.line(mut v, t, a.width, false, []) }
+    a.window(mut v, t, "menu", (before, a.height - a.foot_rows() - tall), (a.width - 2 * before, tall), [Piece { text: "Keys", ink: .Below }], .Rule, .xy(0, 0), true) { mut v =>
+        if a.is_roomy() && !lines { a.line(mut v, t, a.width, false, []) }
         for r in top..top + seen {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>
-                v.spacer(wide(a.margin() - 1), .fixed(1))
+                if !lines { v.spacer(wide(a.margin() - 1), .fixed(1)) }
                 for c in columns {
                     let parts: Vec<Piece> = []
                     let code: u32 = 0

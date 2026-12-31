@@ -9,8 +9,8 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    nothing else has a timer. No reading of a history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
    item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
    `Story.touch`.
-2. **The terminal, words, space.** No panels, bands, boxes or tags in capitals. A thin line stands only where it shows what belongs together: in an
-   answer (see [Answers](#answers)) and beside the person's own words. Nothing has a ground of its own but what is chosen or
+2. **The terminal, words, space, and thin lines.** A thin line parts what does not belong together, see [Lines](#lines). None is double or thick, and there
+   are no bands or tags in capitals. Nothing has a ground of its own but what is chosen or
    selected. Everywhere else the terminal shows, with its colour, its picture or what shines through it. Rank comes from three steps, white and
    bold, normal, soft, and from blank rows.
 3. **Every colour means one thing.** The accent is the line beside the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
@@ -38,6 +38,17 @@ the dots for it the heartbeat is drawn with lines.
 - On a light ground the `light` theme comes by itself. Who picked a theme keeps it: one for the other kind of ground paints its own, and so does
   `theme.background`. Only then does the caret get a colour.
 
+## Lines
+
+All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
+
+- **One line** goes down between the list and the chat, one across under the head of the chat, and one over the numbers at the foot of the list.
+- **The message box** has an edge all around: in the accent while the person writes in it, and in the colour of a question while the agent asks. Its
+  lower edge is the heartbeat.
+- **What opens** (commands, keys, pickers, forms, questions) has an edge with its title in it (`App.window`). A question has the colour of one.
+- **They cost one row** of the chat, the upper edge of the message box. All others stand in cells that are blank without them, so no text gets narrower.
+- **A window under 80 columns or 24 rows has none** (`App.has_lines`).
+
 ## A chat
 
 ```
@@ -56,8 +67,9 @@ the dots for it the heartbeat is drawn with lines.
       Read 12 files, started 4 helpers                                                       38s
 
 
-      |Write to Card payment
-      ⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣧⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤
+    ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+    │ |Write to Card payment                                                                       │
+    ╰⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣧⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤╯
 
       auto   opus 5.6   shop   main                        / commands    Ctrl+L agents    Ctrl+O work
 ```

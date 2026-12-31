@@ -76,20 +76,24 @@ fn App.draw_fresh(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
 /// Rows over the agents in the list beside a chat.
 fn App.list_top(a: App) -> u64 { if !a.is_roomy() { 1 } else { a.air_above() + 2 } }
 
+/// Its cells beside a chat, and where its text starts. A line at its end takes one from the blank ones before the text, never from a name.
+fn App.panel_cells(a: App) -> (u64, u64) { if a.has_lines() { (a.panel() - 1, LIST_AT - 1) } else { (a.panel(), LIST_AT) } }
+
 /// The list beside a chat: its title, the agents, and the numbers in line with the last row of the app.
 fn App.draw_panel(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    let edge = std.text.repeat(" ", LIST_AT)
-    for _ in 0..a.air_above() { a.line(mut v, t, a.panel(), false, []) }
+    let (width, at) = a.panel_cells()
+    let edge = std.text.repeat(" ", at)
+    for _ in 0..a.air_above() { a.line(mut v, t, width, false, []) }
     // Where people meet it, it says how to open and close it.
-    a.line(mut v, t, a.panel(), false, [Piece { text: "${edge}Agents", ink: .Head }, Piece { text: pad_left("Ctrl+L", a.panel() - 1 - LIST_AT - "Agents".len()), ink: .Soft }])
+    a.line(mut v, t, width, false, [Piece { text: "${edge}Agents", ink: .Head }, Piece { text: pad_left("Ctrl+L", width - 1 - at - "Agents".len()), ink: .Soft }])
     v.on_click(Msg.Click { on: .List })
-    if a.is_roomy() { a.line(mut v, t, a.panel(), false, []) }
-    v.col(width: wide(a.panel()), height: wide(a.list_rows()), clip: true) { mut v => a.draw_list(mut v, t) }
-    if !a.list_foot().is_empty() { a.line(mut v, t, a.panel(), false, []) }
+    if a.is_roomy() { a.line(mut v, t, width, false, []) }
+    v.col(width: wide(width), height: wide(a.list_rows()), clip: true) { mut v => a.draw_list(mut v, t) }
+    if !a.list_foot().is_empty() { a.line(mut v, t, width, false, if a.has_lines() { [Piece { text: "$edge${std.text.repeat("─", width - at - 1)}", ink: .Rule }] } else { [] }) }
     for w in a.list_foot() {
         let parts: Vec<Piece> = [Piece { text: edge.clone() }]
-        parts.append_move(w.pieces(a.panel() - 1 - LIST_AT))
-        a.line(mut v, t, a.panel(), false, parts)
+        parts.append_move(w.pieces(width - 1 - at))
+        a.line(mut v, t, width, false, parts)
     }
 }
 
@@ -100,8 +104,8 @@ priv fn App.is_at_rest(a: App, r: u64) -> bool { a.rows[r].depth == 0 && !a.rows
 /// One line for each agent: the sign of its state, its name, the branch of its own copy, a wave while it works, and how long. Helpers stand
 /// further in under their lead. What it does stands there too where the list has the whole window.
 fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    let (width, beside, listed) = (a.list_width(), a.has_both(), a.list_rows())
-    let from = if beside { LIST_AT } else { std.num.max<u64>(a.margin(), 2) }
+    let (beside, listed) = (a.has_both(), a.list_rows())
+    let (width, from) = if beside { a.panel_cells() } else { (a.list_width(), std.num.max<u64>(a.margin(), 2)) }
     let room = std.u64.saturating_sub(width, from + if beside { 1 } else { a.margin() })
     let longest: u64 = 0
     for r in a.rows { longest = std.num.max<u64>(longest, a.agents[r.at].name.str_width() + 2 * r.depth) }
@@ -286,9 +290,10 @@ fn App.draw_form(a: App, mut v: tui.View<Msg>, t: tui.Theme, f: Form) {
     let (height, airy) = form_height(f, a.height)
     let left = (a.width - width) / 2
     let top = std.u64.saturating_sub(a.height, height) / 2
-    v.overlay("form", anchor: .Absolute, offset_x: left.to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height),
-        background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
-        a.line(mut v, t, inner, false, [Piece { text: f.title.clone(), ink: .Strong }])
+    // With an edge its title stands there.
+    let lines = a.has_lines()
+    a.window(mut v, t, "form", (left, top), (width, height - if lines { 1 } else { 0 }), [Piece { text: f.title.clone(), ink: .Head }], .Live, .xy(2, 1), true) { mut v =>
+        if !lines { a.line(mut v, t, inner, false, [Piece { text: f.title.clone(), ink: .Head }]) }
         for i in 0..f.fields.len() {
             if airy { a.line(mut v, t, inner, false, []) }
             a.draw_field(mut v, t, f, i, inner)

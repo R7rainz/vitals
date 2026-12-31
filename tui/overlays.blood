@@ -17,12 +17,16 @@ fn App.draw_picker(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
     let rows = a.picker_rows()
     let query = p.input.text()
     let low = p.seek is .Messages
-    v.overlay("picker", anchor: if low { .Absolute } else { .Center }, offset_x: if low { ((a.width - width) / 2).to_i16() } else { 0 }, offset_y: if low { std.u64.saturating_sub(a.height, rows + 5).to_i16() } else { 0 }, width: wide(width), height: wide(rows + 4), background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
-        let count = if p.seek is .Histories { plural(p.shown.len(), "hit") } else { "${p.shown.len()} of ${p.all.len()}" }
-        a.line(mut v, t, inner, false, [
+    let count = if p.seek is .Histories { plural(p.shown.len(), "hit") } else { "${p.shown.len()} of ${p.all.len()}" }
+    // With an edge its title stands there.
+    let lines = a.has_lines()
+    let tall = rows + if lines { 3 } else { 4 }
+    let top = if low { std.u64.saturating_sub(a.height, tall + 1) } else { std.u64.saturating_sub(a.height, tall) / 2 }
+    a.window(mut v, t, "picker", ((a.width - width) / 2, top), (width, tall), [Piece { text: "${p.title}  ", ink: .Head }, Piece { text: count.clone(), ink: .Soft }], .Live, .xy(2, 1), true) { mut v =>
+        if !lines { a.line(mut v, t, inner, false, [
             Piece { text: pad(p.title, std.u64.saturating_sub(inner, count.str_width())), ink: .Head }
-            Piece { text: count, ink: .Soft }
-        ])
+            Piece { text: count.clone(), ink: .Soft }
+        ]) }
         a.draw_line_input(mut v, t, "> ", p.input, inner)
         if p.shown.is_empty() { a.line(mut v, t, inner, false, [Piece { text: "  ${a.why_empty(p)}", ink: .Soft }]) }
         let top = p.first(rows)
@@ -84,9 +88,9 @@ fn App.draw_line_input(a: App, mut v: tui.View<Msg>, t: tui.Theme, sign: str, in
 
 fn App.draw_typing(a: App, mut v: tui.View<Msg>, t: tui.Theme, q: tui.TextInputState) {
     // Where one writes otherwise.
-    v.overlay("search", anchor: .Absolute, offset_x: a.box_left().to_i16(), offset_y: std.u64.saturating_sub(a.height, a.box_low()).to_i16(),
-        width: wide(a.box_width()), height: wide(a.text_rows()), background: t.overlay, backdrop: false) { mut v =>
-        a.draw_line_input(mut v, t, "${std.text.repeat(" ", a.margin())}Search: ", q, a.box_width() - a.margin())
+    v.overlay("search", anchor: .Absolute, offset_x: (a.box_left() + a.margin()).to_i16(), offset_y: std.u64.saturating_sub(a.height, a.box_low()).to_i16(),
+        width: wide(a.box_width() - 2 * a.margin()), height: wide(a.text_rows()), background: t.overlay, backdrop: false) { mut v =>
+        a.draw_line_input(mut v, t, "Search: ", q, a.box_width() - 2 * a.margin())
     }
 }
 
@@ -97,8 +101,10 @@ fn App.draw_question(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     if a.is_cut() { return }
     if a.long_question(inner) is .Some(q) {
         let (title, lines, yes) = q
-        v.overlay("question", anchor: .Center, width: wide(width), height: wide(lines.len() + QUESTION), background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
-            a.line(mut v, t, inner, false, [Piece { text: title, ink: .Head }])
+        let edged = a.has_lines()
+        let tall = lines.len() + QUESTION - if edged { 1 } else { 0 }
+        a.window(mut v, t, "question", ((a.width - width) / 2, std.u64.saturating_sub(a.height, tall) / 2), (width, tall), [Piece { text: title.clone(), ink: .Ask }], .Need, .xy(2, 1), true) { mut v =>
+            if !edged { a.line(mut v, t, inner, false, [Piece { text: title.clone(), ink: .Ask }]) }
             a.line(mut v, t, inner, false, [])
             for l in lines {
                 let parts: Vec<Piece> = [Piece { text: std.text.repeat(" ", l.indent) }]
