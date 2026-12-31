@@ -45,6 +45,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - In a narrow window you can read what a helper asks you. The question takes the empty places in its row now.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
+- A message that waited for the next turn is kept when Vitals is killed or the computer goes down right as the turn before it ends. The chat offers to go on with it. Before, it stood there as waiting and was never read.
 
 ## 0.1.1 (2026-12-31)
 

@@ -16,6 +16,18 @@ test "a turn that has begun ends in its mode, and nothing else does more than wa
     assert Agent { state: "working", turn_mode: "", ..a.clone() }.runs_in("plan") == "plan"
 }
 
+test "a message counts as unread until a turn has read it or began with it, and never too few do" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    for (kind, call, left) in [
+        ("user", "", 0u64), ("message", "", 1), ("message", "", 2), ("read", "1", 1), ("done", "", 1), ("user", "2", 0), ("read", "9", 0), ("message", "", 1), ("done", "", 1), ("user", "", 0),
+        // What waits behind a question may come with the answer, or have a turn of its own after it.
+        ("need", "", 0), ("message", "", 1), ("user", "", 1), ("done", "", 1), ("user", "", 0),
+    ] {
+        a.apply(Event { kind: kind.clone(), call: call.clone() })
+        assert a.unread == left
+    }
+}
+
 test "a turn moves an agent from queued to working to idle and adds up its time" {
     let a = Agent { id: "a", name: "A", dir: "/" }
     a.apply(at(1000, 1, "user", "hi"))
