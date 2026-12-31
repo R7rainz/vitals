@@ -80,7 +80,7 @@ Type what you want done and press Enter. The agent works in this folder. It chan
 - While an agent works, Vitals waits until it is done, as long as the app stays open. Then the app opens again in the same chat, with what you had typed. If the download fails, your version goes on and Vitals says why.
 - `/changelog` shows what changed in your version and before.
 - In a terminal, `vitals update` does the same and `vitals update --check` only looks. There, Vitals is not restarted while an agent works: run `vitals restart` when it is done.
-- Windows that are open meanwhile become the new version by themselves, in the same chat and with what you had typed. One in which something is open, such as a list or a form, waits until you close that, and so does one that shows several chats. If the new version does not start, the window goes on with the old one and says so.
+- Windows that are open meanwhile become the new version by themselves, in the same chat and with what you had typed. One in which something is open, such as a list or a form, waits until you close that. So does one that shows several chats, or where you read further up. If the new version does not start, the window goes on with the old one and says so.
 - Did you build Vitals from source? Then `/update` shows what is new and the line that updates it: `git pull && ./build.sh && ./vitals restart` in the folder of Vitals.
 
 </details>
