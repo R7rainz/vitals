@@ -93,6 +93,8 @@ pub struct Story {
     pub changed: u64 = 0
     /// Whether the work of a turn starts open.
     pub work_open: bool = false
+    /// The calls of the person's own commands that run now. See own.blood.
+    pub own: Vec<str> = []
     /// The pulse of the turn that goes on, and the files it looked at and changed.
     pulse: Option<u64> = .None
     looked: Vec<str> = []
@@ -115,7 +117,7 @@ pub fn Story.take(mut s: Story, e: vitals.core.Event) -> Taken {
     if !e.is_saved() {
         if e.seq > s.last || !s.loaded { return .Missing }
         if e.seq < s.last { return .Known }
-        s.add_piece(e)
+        if e.kind == "ran" { s.show_own(e) } else { s.add_piece(e) }
         return .Added
     }
     if e.seq <= s.last { return .Known }
@@ -144,12 +146,13 @@ pub fn Story.fill(mut s: Story, events: Vec<vitals.core.Event>) -> bool {
 
 priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
     // These can come while it still waits. The first of any other kind says that it runs.
-    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused" | "closed" | "opened" | "busy" | "behind") { s.items[p].began = e.ts }
+    if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused" | "closed" | "opened" | "busy" | "behind" | "ran") { s.items[p].began = e.ts }
     match e.kind {
         "limit" | "session" | "opened" | "busy" | "behind" => {}
         "tool" => s.add_step(e)
         "think" => s.add_thought(e)
         "result" => s.end_step(e)
+        "ran" => s.show_own(e)
         "usage" => s.tokens = std.u64.saturating_add(s.tokens, std.u64.saturating_add(e.tokens_in, e.tokens_out))
         _ => s.add_block(e)
     }
@@ -369,7 +372,7 @@ fn Story.push(mut s: Story, move item: Item) -> u64 {
         return q
     }
     let row: Option<Item> = .None
-    if (item.kind is .Say | .Live | .Wrote || item.is_work()) && s.pulse is .Some(p) {
+    if (item.kind is .Say | .Live | .Wrote || item.is_work() || item.name == OWN_LINE) && s.pulse is .Some(p) {
         s.touch(p)
         row = .Some(s.items.remove(p) ?? return 0)
     }

@@ -87,3 +87,20 @@ test "one enormous line does not flood the answer" {
         assert file_tool(dir, "search_files", r#"{"pattern":"needle"}"#).len() < 31_000
     }
 }
+
+test "a list of files leaves out what Git ignores" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        assert paths_below(dir)? == ""
+        for file in ["src/a.txt", "node_modules/b.txt", ".git/config", "top.txt"] {
+            std.sys.Fs.make_dir_all(std.path.parent("$dir/$file") ?? dir)?
+            std.sys.write_text("$dir/$file", "node_modules\n")?
+        }
+        std.sys.write_text("$dir/.gitignore", "node_modules\n")?
+        let all = std.text.lines(paths_below(dir)?)
+        all.sort()
+        assert all == [".gitignore", "src/a.txt", "top.txt"]
+    }
+}

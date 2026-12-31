@@ -65,7 +65,7 @@ const YES: Vec<str> = ["yes", "yes.", "y", "ok"]
 /// Does what the person was asked about, when `text` is a yes to it. `question` is the number of the question they saw, 0 when
 /// they named none, and `shown` the mode. `false` when this is an ordinary prompt.
 pub fn answered(chat: vitals.core.Agent, text: str, question: u64, shown: str = "") -> bool
-    needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No }
+    needs { OwnCommands, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No }
 {
     if question > 0 && question != chat.question { fail No { status: 409, message: "That question is no longer open. Look at what ${chat.name} asks now, then answer again" } }
     if chat.asks_step {
@@ -86,7 +86,7 @@ pub fn answered(chat: vitals.core.Agent, text: str, question: u64, shown: str = 
         let mode = vitals.core.AUTO.clone()
         for m in [now.mode.clone(), shown.clone()] { if !vitals.core.only_reads(m) { mode = vitals.core.stricter(mode, m) } }
         set_up(now, NewSetup { mode: .Some(mode.clone()) })?
-        send(chat.id, text, "", "The chat is in $mode now. Carry out your plan.")?
+        send_yours(chat.id, text, "The chat is in $mode now. Carry out your plan.", "")?
         return true
     }
     // What they saw is what they get.
@@ -95,7 +95,7 @@ pub fn answered(chat: vitals.core.Agent, text: str, question: u64, shown: str = 
     settle(chat)
     // Its turn still runs, and was told that nothing has changed yet. After a bare yes it would ask for the same again.
     if occupied(chat) {
-        send(chat.id, text, "", "Vitals has already done it: $said", shown)?
+        send_yours(chat.id, text, "Vitals has already done it: $said", shown)?
         return true
     }
     publish(vitals.core.Event { kind: "user", agent: chat.id.clone(), text: text.clone(), why: "you" })

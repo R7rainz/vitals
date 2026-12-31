@@ -41,8 +41,12 @@ pub fn Event.of(kind: str, text: str) -> Event {
     Event { kind: kind.clone(), text: text.clone() }
 }
 
-/// `delta` and `phase` events are only for whoever watches. The full `say` that follows the first is what gets saved.
-pub fn Event.is_saved(e: Event) -> bool { !(e.kind is "delta" | "phase") }
+/// `delta` and `phase` events are only for whoever watches, and so is what a command of the person printed so far. The full `say` or `ran` that
+/// follows them is what gets saved.
+pub fn Event.is_saved(e: Event) -> bool { !(e.kind is "delta" | "phase") && !(e.kind == "ran" && e.why == GOING) }
+
+/// The `why` of a `ran` for a command that still runs.
+pub const GOING: str = "going"
 
 /// Whether a `user` event only lets work go on that was cut off, or that waited for an account, which it then names.
 pub fn is_go_on(e: Event) -> bool { e.kind == "user" && (e.text == GO_ON || !e.account.is_empty()) }

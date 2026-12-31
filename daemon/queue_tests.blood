@@ -270,10 +270,12 @@ test "what the person writes joins the turn that runs, in its order and only whi
     }
 }
 
-test "the answer to a question that Vitals acted on never joins a turn" {
-    let s = QueueState { waiting: [Job { note: "Vitals has already done it", note_id: 1, mode: "auto", ..sent("a", "you") }] }
-    s.begun.insert("a", "x")
-    assert s.next_note("a", "auto", "x", []) is .None
+test "the answer to a question that Vitals acted on never joins a turn, and a message with only what the person ran does" {
+    for (note, ran, joins) in [("Vitals has already done it", "", false), ("Vitals has already done it\n\nran: ls", "ran: ls", false), ("ran: ls", "ran: ls", true)] {
+        let s = QueueState { waiting: [Job { note: note.clone(), ran: ran.clone(), note_id: 1, mode: "auto", ..sent("a", "you") }] }
+        s.begun.insert("a", "x")
+        assert s.next_note("a", "auto", "x", []).is_some() == joins
+    }
 }
 
 priv fn behind(mut s: QueueState, rest: str) -> str {
