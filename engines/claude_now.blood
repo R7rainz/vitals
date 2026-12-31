@@ -33,7 +33,7 @@ enum Nudge { Wait, Move, Cut, GiveUp }
 fn Rush.next(mut r: Rush, read: ClaudeRead, cuts: bool, now: u64) -> Nudge {
     // While it sums up a long conversation, a cut would only make it begin with that again.
     if r.gave_up || read.sums_up { return .Wait }
-    let new = read.commands.filter { id => !r.moved.contains(id) }
+    let new = [c.0.clone() for c in read.commands if !r.moved.contains(c.0)]
     if !r.cut && !new.is_empty() && read.no_to != MOVE {
         r.moved.append_cloned(new)
         r.at = now
@@ -41,7 +41,7 @@ fn Rush.next(mut r: Rush, read: ClaudeRead, cuts: bool, now: u64) -> Nudge {
     }
     if !cuts && !r.cut { return .Wait }
     // A cut would take the step away that the person is just asked about, and their yes would do nothing. A command that was started has its yes.
-    if !r.cut && read.asks && read.open.len() > read.commands.len() { return .Wait }
+    if !r.cut && read.asks && read.open.any({ id => !read.commands.any({ c => c.1 == id }) }) { return .Wait }
     if r.at == 0 { r.at = now }
     let quiet = std.u64.saturating_sub(now, r.at)
     // Before it has begun there is nothing to cut off, and in one that hangs from its start there never will be.
