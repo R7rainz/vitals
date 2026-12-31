@@ -9,11 +9,13 @@ const QUIET_NUMBERS_MS: u64 = 60_000
 /// A limit is red from here on, the computer a little later.
 const LIMIT_HIGH: f64 = 0.8
 const HIGH: f64 = 0.9
+/// A conversation is red from here on: soon its agent has to forget something.
+const FULL: f64 = 0.85
 /// Most cells of an address. The part before the `@` tells most, so the end is cut.
 const ADDRESS: u64 = 32
 
-/// Rows for them when the person picked none: whose login it is, and two limits.
-const USUAL_ROWS: u64 = 3
+/// Rows of one of them when the person picked none, such as two limits.
+const USUAL_EACH: u64 = 2
 
 pub struct Widget {
     pub name: str
@@ -74,6 +76,15 @@ fn App.widget(a: App, name: str) -> Vec<Widget> {
             let n = std.u64.saturating_add(x.tokens_in, x.tokens_out)
             if n == 0 { return [] }
             [Widget { name: name.clone(), label: "tokens", value: short(n), words: "${short(n)} tokens" }]
+        }
+        "context" => {
+            if !a.shows_chat() { return [] }
+            let x = a.agents[a.find(a.reader.story.id) ?? return []]
+            if x.size == 0 { return [] }
+            // Nobody said how much its model takes, and a guess would be worse than none.
+            if x.window == 0 { return [Widget { name: name.clone(), label: "context", value: short(x.size), words: "${short(x.size)} tokens in this conversation" }] }
+            let w = share(name, "context", "", x.size.to_f64() / x.window.to_f64(), FULL)
+            [Widget { value: "${w.value} full", words: "${w.value} full", more: if w.ink is .Bad { "/compact" } else { "" }, ..w }]
         }
         "account" => {
             let x = a.account_now() ?? return []
@@ -190,8 +201,13 @@ fn Widget.row(w: Widget) -> str { "${if w.label.is_empty() { "" } else { "${w.la
 /// What stands under the list, one row each. In a low window the agents need the room.
 fn App.list_foot(a: App) -> Vec<Widget> {
     if !a.is_roomy() { return [] }
+    let usual = a.settings.widgets.is_empty()
     let out: Vec<Widget> = []
-    for name in a.widgets_on() { for w in a.widget(name) { out.push(w.clone()) } }
-    out.truncate(if a.settings.widgets.is_empty() { USUAL_ROWS } else { a.height / 4 })
+    for name in a.widgets_on() {
+        let rows = a.widget(name)
+        if usual { rows.truncate(USUAL_EACH) }
+        out.append_move(move rows)
+    }
+    if !usual { out.truncate(a.height / 4) }
     out
 }

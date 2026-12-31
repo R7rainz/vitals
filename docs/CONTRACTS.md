@@ -16,7 +16,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
 | `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters, `why` = `refused` when Claude Code did not let it through |
-| `usage` | tokens and cost of this turn alone. One that was stopped before its end has none | token fields, `account`, `model`, `detail` = `paid` when an API key is charged |
+| `usage` | tokens and cost of this turn alone. One that was stopped before its end has none | token fields, `account`, `model`, `detail` = `paid` when an API key is charged. `size` and `window`, see "How full a conversation is" |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with the login work-2, because the login main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
@@ -179,6 +179,17 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 - When an account does not have the model of a kind, its usual one is used, and a `note` says so. It is never a failure. A model
   that the caller names is checked as always.
 - `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
+
+## How full a conversation is
+
+`Event.size` is how many tokens a conversation has now, `Event.window` how many its model takes. `Agent.size` and `Agent.window` keep the newest.
+
+- **`size` is that of the newest request with its answer, never the sum of a turn.** A turn asks many times and sends everything each time, so `tokens_in`
+  says nothing about how full it is. It comes on `usage`, on the `phase` `asks` before the next request of a Claude Code turn, and on the `done` or
+  `note` with `why` = `shortened`, where it is the size of the short one.
+- **`window` is only ever what somebody said:** Claude Code in the totals of the model that answered, a service in its list of models, which is asked for
+  once per chat and model (`engines/window.blood`). 0 is unknown, and then the app shows the tokens without a share. Another model makes it unknown again.
+- `Turn.counted` and `Turn.window` carry to the next runner what is known, so it does not ask again.
 
 ## Shortening a conversation
 

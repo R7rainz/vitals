@@ -287,11 +287,12 @@ vitals.widgets = "account limits tokens"
 | `limits` | how much of each limit of that account is used: `5h limit  64%`, and from 80% on until when |
 | `spend` | today's cost over all agents. With a subscription nothing is charged for it, so it is `today, worth`, and `today` with an API key |
 | `tokens` | what this chat has used |
+| `context` | how full the conversation of this chat is: `context  62% full`. From 85% on it is red and names `/compact`. When nobody says how much the model takes, only the tokens: `context  124k` |
 | `computer`, `vitals`, `load` | the processor of the whole computer, the memory of Vitals itself, and that of the agents with all they started |
 
-- They stand at the foot of the list, one row each, three at most until the person picks some. With the list closed they stand in the last row, and
+- They stand at the foot of the list, one row each, two limits at most until the person picks some. With the list closed they stand in the last row, and
   where that is too narrow the last one stays the longest. An address loses its end first, and never what stands before the `@`. Who asks is always at the top instead.
 - A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown. `/usage` has all the numbers.
-- A number is red from 90% on, limits from 80%.
+- A number is red from 90% on, a conversation from 85%, limits from 80%.
 - What a widget needs is asked for only while it is on, at most every 15 s, and only when something is drawn anyway. There is no timer.
 - The names and what they show are in `config/catalog.blood`. An unknown one is refused with the list of those there are.

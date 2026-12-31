@@ -82,6 +82,9 @@ pub struct ClaudeRead {
     /// The request from claude_now.blood that it does not know, and the newest one that it has taken.
     pub no_to: str = ""
     pub yes_to: str = ""
+    /// The tokens of the newest request, and with those of its answer.
+    pub asked: u64 = 0
+    pub size: u64 = 0
     /// The last end was only a cut that we asked for, or that a person did.
     pub was_cut: bool = false
 }
@@ -166,14 +169,15 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                 "compact_boundary" => {
                     let (before, after): (u64, u64) = if v.get_view("compact_metadata") is .Some(m) { (count_at(m, "pre_tokens"), count_at(m, "post_tokens")) } else { (0, 0) }
                     read.shortened = shortened_text(before, after)
-                    if !read.shortens { out.push(vitals.core.Event { kind: "note", why: vitals.core.SHORTENED, text: read.shortened.clone() }) }
+                    read.size = after
+                    if !read.shortens { out.push(vitals.core.Event { kind: "note", why: vitals.core.SHORTENED, text: read.shortened.clone(), size: after }) }
                 }
                 "api_retry" => out.push(vitals.core.Event.retry(number_at(v, "error_status"), number_at(v, "retry_delay_ms"), number_at(v, "attempt"), number_at(v, "max_retries")))
                 // It says so as it sends the request.
                 "status" => {
                     read.sums_up = text_at(v, "status") == "compacting"
                     match text_at(v, "status") {
-                        "requesting" => out.push(vitals.core.Event.phase("asks"))
+                        "requesting" => out.push(vitals.core.Event { size: read.size, ..vitals.core.Event.phase("asks") })
                         "compacting" => out.push(vitals.core.Event.phase("shortens"))
                         _ => read.said = text_at(v, "compact_error")
                     }
@@ -184,7 +188,14 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         "stream_event" => {
             let .Some(ev) = v.get_view("event") else { return out }
             match text_at(ev, "type") {
-                "message_start" => read.writes = true
+                "message_start" => {
+                    read.writes = true
+                    if ev.get_view("message") is .Some(m) && m.get_view("usage") is .Some(u) {
+                        read.asked = asked_in(u)
+                        read.size = read.asked
+                    }
+                }
+                "message_delta" => if ev.get_view("usage") is .Some(u) && read.asked > 0 { read.size = read.asked + count_at(u, "output_tokens") }
                 "message_stop" => read.writes = false
                 _ => {}
             }
@@ -344,6 +355,14 @@ priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .So
 /// Dollars, as millionths of one.
 fn micros_at(v: std.json.Value, key: str) -> u64 { std.num.min((share_at(v, key) * 1_000_000.0 + 0.5).to_u64(), MAX_COUNT) }
 
+/// All that was sent, also what the provider still had.
+priv fn asked_in(usage: std.json.Value) -> u64 { count_at(usage, "input_tokens") + count_at(usage, "cache_creation_input_tokens") + count_at(usage, "cache_read_input_tokens") }
+
+/// How many tokens `model` takes, by the totals. Others stand there too, which Claude Code uses on the side. 0 when it does not say.
+priv fn window_in(v: std.json.Value, model: str) -> u64 {
+    if v.get_view("modelUsage") is .Some(all) && all.get_view(model) is .Some(own) { count_at(own, "contextWindow") } else { 0 }
+}
+
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     read.results += 1
     read.ended = ""
@@ -356,12 +375,10 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
         let total = spent_at(v, "total_cost_usd")
         let now = total.since(read.counted)
         read.counted = total
-        let cached = count_at(u, "cache_read_input_tokens")
         let used = vitals.core.Event {
             kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },
-            tokens_in: count_at(u, "input_tokens") + count_at(u, "cache_creation_input_tokens") + cached,
-            tokens_out: count_at(u, "output_tokens"), tokens_cached: cached,
-            cost_micros: now.cost,
+            tokens_in: asked_in(u), tokens_out: count_at(u, "output_tokens"), tokens_cached: count_at(u, "cache_read_input_tokens"),
+            cost_micros: now.cost, size: read.size, window: window_in(v, read.model),
         }
         if !read.shortens { out.push(used) } else if with_tokens(used, now) is .Some(e) {
             read.told_use = true

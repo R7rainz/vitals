@@ -6,6 +6,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### New
 
+- You see how full the conversation is: `context  62% full` under the list of agents, or in the last row. From 85% on it is red and offers `/compact`. When nobody says how much a model takes, it shows the tokens alone. If you picked your own numbers, `/widgets context` adds it.
 - Agents can use your MCP servers, those you have set up for Claude Code. Ask for what you want, and the agent finds the tool for it. A server starts only when it is needed. `/servers` shows them all and switches one off or on. Those of a project need your `/trust` first, and the question shows what each of them would start.
 - `@` in a message finds files and folders of the project while you type: `look at @appbl`. Enter puts the name in, Tab looks into a folder. What Git ignores is left out.
 - `!git status` runs a command yourself, at once, in the folder of the chat. You see what it prints, and the agent knows it with your next message. `Ctrl+C` ends it. It is one line with no blank after the `!`, and the last row says so before you press Enter. An error that you paste stays a message.
