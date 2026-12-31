@@ -966,7 +966,7 @@ You can also set single colours. They win over the theme. Write them as `#RRGGBB
 | Setting | What it colours | In `mint` |
 |---|---|---|
 | `theme.accent` | Your own words, marks, and what is alive or changed | `#83E8C3` |
-| `theme.need` | Everything that waits for you | `#FFB066` |
+| `theme.need` | Everything that waits for you. Blue when your accent is orange | `#FFB066` |
 | `theme.bad` | Failures | `#F45249` |
 | `theme.background` | A ground that Vitals paints over the one of your terminal | none, your terminal shows |
 | `theme.text` | Ordinary text | `#E3E5E7` |

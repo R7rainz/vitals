@@ -22,6 +22,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 8. **Plain words.** What a command is for comes before the command.
 
 Every colour is a setting or made from settings. Text has a contrast of at least 4.5 to 1, and what needs the person has another hue than the accent.
+When somebody sets an accent too near to it, it takes the one of another theme (`Look.of`), unless they set that too.
 `tui/look_tests.blood` works both out for each theme on many grounds. Without colour bold, dim and underline take over, and without
 the dots for it the heartbeat is drawn with lines.
 

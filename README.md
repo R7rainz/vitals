@@ -16,7 +16,7 @@ circles, and you no longer know which tab was which.
 **Vitals keeps a pulse on all of them.** Talk to an agent in your terminal, let it lead a team, and look up at any moment to see who
 works, who is done and who needs you.
 
-<img src="docs/media/demo.gif" width="100%" alt="One message is typed, and the agent starts four helpers. They stand at the top with what they do and how far they are, such as 2 of 5. One asks in pink whether it may change two old tests, gets a yes, and all go on.">
+<img src="docs/media/demo.gif" width="100%" alt="One message is typed, and the agent starts four helpers. They stand at the top with what they do and how far they are, such as 2 of 5. One asks in orange whether it may change two old tests, gets a yes, and all go on.">
 
 <sub>The real app. The agents follow a script here, so that the recording is short.</sub>
 
