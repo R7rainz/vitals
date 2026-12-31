@@ -187,11 +187,11 @@ missing before you send it.
 |---|---|
 | Send a message | Enter |
 | Start a new line | Alt+Enter, or `\` at the end of the line and then Enter |
-| Say more while it works | Type and send. Your message waits and starts right after the turn |
+| Say more while it works | Type and send. It reads your message after its current step, does what you ask, and goes on where it was. A command that runs goes on in the background meanwhile |
 | Name a file | [`@` and some letters](#name-a-file-of-the-project) |
 | Run a command yourself | [`!` and the command](#run-a-command-yourself) |
 | Stop it | Ctrl+C. What it did so far stays |
-| Send a message now, also while it thinks for long | Send it, then Ctrl+C once. That ends the turn, and your message starts. The helpers go on |
+| Have it read your message now, also while it thinks for long | Send it, then Ctrl+C once. Only what it thinks at that moment is cut off. Then it goes on with its work, and so do the helpers |
 | See what it did | Ctrl+O, or click the row that sums it up. The same closes it |
 | Go on with work that stopped halfway | `/continue` |
 | Close Vitals | Ctrl+C twice, or `/quit`. Agents keep working, and the chat is there when you come back |
@@ -287,7 +287,8 @@ plan. Whatever else you write is what you want changed in it.
   goes around its tools.
 
 In `ask` the question shows the command, or the file and the text that changes. Answer `yes`, or press Esc and then `y`, and the same turn goes
-on. Anything else is a no: that step does not run, and the agent reads what you wrote.
+on. Anything else is a no: that step does not run, and the agent reads what you wrote. A message from before the question is read after your
+answer, also when you press Ctrl+C.
 
 A long text is cut in the question, and it says so. Ctrl+O shows the step above with more of it, up to about 32,000 characters. Of a change that is
 longer it shows nothing. Say no to that one and ask for smaller steps.
@@ -866,7 +867,7 @@ names.
 | `Up` | Brings back your messages and commands, one by one |
 | `Shift+Tab` | The next mode: `auto`, `plan`, `ask` |
 | `Tab` | Completes a command, or goes into a folder after `@`. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
-| `Ctrl+C` | Ends [your own command](#run-a-command-yourself) when one runs. Else stops the agent. If your next message is already waiting, only this turn ends and your message starts. The helpers go on. When the agent does not work, empties the box. Twice closes the app |
+| `Ctrl+C` | Ends [your own command](#run-a-command-yourself) when one runs. Else stops the agent and its helpers. If a message of yours is waiting, it reads that now instead, and goes on with its work. When the agent does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |
 | `Ctrl+H` `Ctrl+J` `Ctrl+K` `Ctrl+L` | Left to the list, down to the message box, up to the chat, right again, as between windows in Vim. While you type, `Ctrl+J` stays a new line |

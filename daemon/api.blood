@@ -64,6 +64,7 @@ const R_SERVER_SWITCH: u32 = 61
 const R_SERVER_NEED: u32 = 62
 const R_RUN: u32 = 63
 const R_RUN_END: u32 = 64
+const R_WAITS: u32 = 65
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -77,6 +78,10 @@ struct InsightAnswer { accept: bool }
 /// `kept` is the folder of its own copy, when that still holds something that exists nowhere else.
 @derive(std.Json)
 struct Deleted { @std.Json(omit_empty: true) kept: str }
+
+/// Whether the turn that runs would read something of the person's between two steps, so that a tool which only waits ends its wait.
+@derive(std.Json)
+pub struct PersonWaits { pub person: bool = false }
 
 /// What a Ctrl+C in a chat did, where it was not the usual stop. `spares` is for how long another one stops nothing, in milliseconds.
 @derive(std.Json)
@@ -154,6 +159,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/agents/{id}/plan", R_PLAN)?
     b.add(.Post, "/api/agents/{id}/step", R_STEP)?
     b.add(.Get, "/api/agents/{id}/step", R_STEP_ANSWER)?
+    b.add(.Get, "/api/agents/{id}/waits", R_WAITS)?
     b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
     b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
     b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
@@ -261,7 +267,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
         R_ELSEWHERE | R_TAKE_OVER | R_FACTS => elsewhere(meta.route_id, req, places)
         R_SERVERS | R_SERVER_SWITCH => servers_view(req, lists, meta.route_id == R_SERVER_SWITCH)
         R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
-        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
+        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_WAITS | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
@@ -293,6 +299,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                 }
                 R_CLOSE_CHAT => close_chat(req, agent)
                 R_OPEN_CHAT => open_chat(agent)
+                R_WAITS => http.Response.json(200, PersonWaits { person: person_waits(agent) })
                 R_CHECK | R_CHECK_SET => check(meta.route_id, req, agent)
                 R_TRUST | R_TRUST_SET => {
                     let done = trust(meta.route_id, req, agent, lists)
@@ -496,17 +503,15 @@ priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent, lists: st
     }
 }
 
-/// Ctrl+C in a chat. When the person's own message waits there, only the turn makes room for it.
+/// Ctrl+C in a chat. When the person's own message waits there, it only says that the agent reads it at once, and nothing ends. A step that
+/// waits for their yes comes before that.
 priv fn stop_turn(agent: vitals.core.Agent) -> http.Response
     needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
 {
     let helpers = below(agent.id).filter({ h => occupied(h) }).len()
     let all = "stops the agent${if helpers == 0 { "" } else if helpers == 1 { " and 1 helper" } else { " and $helpers helpers" }}"
     match Queue.pressed(agent.id, vitals.core.now_ms()) {
-        .Ends => {
-            vitals.core.Hub.ask_stop(agent.id)
-            http.Response.json(200, TurnStop { note: "Ends this turn and starts your message", spares: SPARED_MS })
-        }
+        .Now => http.Response.json(200, TurnStop { note: if agent.asks_step { "It reads your message after your answer to its question" } else { "It reads your message now, then goes on with its work" }, spares: SPARED_MS })
         .Reads => http.Response.json(200, TurnStop { note: "Your message is just being read. Ctrl+C again $all", spares: READS_MS })
         .Nothing => http.Response.json(200, TurnStop { note: "Your message has started. Ctrl+C again $all" })
         .Stops => {

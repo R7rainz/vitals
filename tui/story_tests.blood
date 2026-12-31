@@ -147,7 +147,7 @@ test "what a turn led to stands before the question it ended with" {
     assert shown(first) == "Note: 1 file changed | Question: Which one?"
 }
 
-test "a message for a working agent waits apart until its turn starts, and a stop drops only those of other agents" {
+test "a message for a working agent waits apart until its turn starts, and after a stop those of other agents come with that turn" {
     let s = Story.new("a1", 0)
     let later = vitals.core.Event { why: "you", ..ev(2, "message", "${WAITS}And the docs") }
     let theirs = vitals.core.Event { why: "a2", ..ev(3, "message", "${WAITS}And hurry") }
@@ -160,6 +160,12 @@ test "a message for a working agent waits apart until its turn starts, and a sto
     assert s.waiting == [Waiting { text: "And the docs", from: "you" }]
     let _ = s.fill([ev(6, "user", "And the docs")])
     assert s.waiting.is_empty() && shown(s).ends_with("Asked: And the docs")
+    // Without a message of the person's they stay in sight until the next one, also one that came just after the stop. A reminder is gone.
+    let t = Story.new("a1", 0)
+    let _ = t.fill([ev(1, "user", "Go"), vitals.core.Event { why: "wake:1", ..ev(2, "message", "${WAITS}Look again") }, ev(3, "stopped", "Stopped"), vitals.core.Event { why: "helpers", ..ev(4, "message", "${WAITS}Done") }])
+    assert t.waits_long && t.waiting == [Waiting { text: "Done", from: "helpers" }]
+    let _ = t.fill([ev(5, "user", "Next")])
+    assert !t.waits_long && t.waiting.is_empty()
 }
 
 test "what came while no account was free is read with the next thing it is told, whatever that says" {
@@ -171,7 +177,7 @@ test "what came while no account was free is read with the next thing it is told
         assert s.waits_long && s.waiting.len() == 2
         if stopped {
             let _ = s.fill([ev(5, "stopped", "Stopped")])
-            assert s.waits_long && s.waiting == [Waiting { text: "And the docs", from: "you" }]
+            assert s.waits_long && s.waiting.len() == 2
         }
         let _ = s.fill([ev(if stopped { 6 } else { 5 }, "user", "Goes on with main")])
         assert !s.waits_long && s.waiting.is_empty()

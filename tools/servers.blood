@@ -169,22 +169,13 @@ priv fn ask_servers(caller: Caller, servers: Vec<vitals.servers.Server>, want: v
         if all.all({ a => a.reply is .Some(_) }) || (limit_ms is .Some(ms) && past > ms) { break }
         if limit_ms is .None && past > QUICK_MS && past > looked + 1_000 {
             looked = past
-            if person_writes(caller) { for i in 0..all.len() { if all[i].taken > 0 && all[i].reply is .None { all[i].leave(servers[i].name) } } }
+            if person_waits(caller) { for i in 0..all.len() { if all[i].taken > 0 && all[i].reply is .None { all[i].leave(servers[i].name) } } }
         }
         // Soon at first, and at most 50 ms late for what takes long.
         std.sys.Clock.sleep(std.time.millis(std.num.clamp<u64>(past / 20, 1, 50).to_i64()))
     }
     for a in all { if a.fd >= 0 { close_fd(a.fd) } }
     [a.reply.clone() for a in all]
-}
-
-@derive(std.Json, Copy)
-priv struct PersonWaits { person: bool = false }
-
-/// Whether the person wrote something that this turn reads as soon as the tool is done.
-priv fn person_writes(caller: Caller) -> bool needs { http.Client, std.sys.Random, std.sys.Fs } {
-    let told = get(caller, "/api/agents/${caller.agent}/waits") catch { _ => return false }
-    (std.json.decode<PersonWaits>(told) ?? PersonWaits {}).person
 }
 
 /// Lets the call go on without anybody who waits for it.

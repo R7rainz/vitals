@@ -68,17 +68,37 @@ test "a pane runs the app on that agent, with the same data" {
     assert command_for(opener("/data"), "a-1", false)[1] == "VITALS_PANE=kept Terminal.Rex block:1"
 }
 
+test "after a pane in which no Vitals started only the person gets another one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}"
+        // Its program is not there, so whoever asks it hears that.
+        let o = Opener { place: Place { terminal: .Kitty, at: "none" }, lost: "a-1", ..opener(home) }
+        for (most, asks) in [(2u64, false), (0, true)] {
+            let r = try open(mut o, "b-2", most)
+            assert r is .Err(e) && e.why.contains("could not be run") == asks
+        }
+        // It only took long to start.
+        let .Some(lock) = hold(home, "a-1", "auto Terminal.Kitty none", "2") else { fail std.Malformed { at: 0 } }
+        defer std.sys.Fs.Lock.release(move lock)
+        let r = try open(mut o, "b-2", 2)
+        assert r is .Err(e) && e.why.contains("could not be run") && o.lost.is_empty()
+    }
+}
+
 test "an agent has one pane at a time, for as long as the app in it runs" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
         let home = "${tmp.path()}"
         assert open_now(home).is_empty()
+        let o = opener(home)
         {
             let .Some(lock) = hold(home, "a-1", "auto Terminal.Rex block:1", "block:2") else { fail std.Malformed { at: 0 } }
             defer std.sys.Fs.Lock.release(move lock)
             assert open_now(home) == [Open { agent: "a-1", opener: "Terminal.Rex block:1", at: "block:2" }]
-            assert open(opener(home), "a-1", 0)? is .Here && open(opener(home), "b-2", 1)? is .Full
+            assert open(mut o, "a-1", 0)? is .Here && open(mut o, "b-2", 1)? is .Full
             match hold(home, "a-1", "kept Terminal.Rex block:1", "block:3") {
                 .Some(second) => {
                     std.sys.Fs.Lock.release(move second)

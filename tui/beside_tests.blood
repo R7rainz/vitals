@@ -93,6 +93,14 @@ test "a terminal that opens no pane by itself is asked again later, more and mor
     assert asked_for(mut app) == "two 2"
 }
 
+test "the word that a helper has no pane goes when one opens" {
+    let app = beside_app(rex(), [pane_helper("one", "working")])
+    let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 2 }, why: "rex did not open a pane" })
+    assert app.note.contains("without a pane")
+    let _ = app.on_msg(.Answer { call: .OpenPane { id: "one", most: 2 }, text: "new" })
+    assert app.note.is_empty()
+}
+
 test "after a night with the lid shut the first key has panes asked for again" {
     // Who typed until now was there when it was refused.
     for (typed_at, asks) in [(10_000u64, "one 2"), (29_900_000, "")] {

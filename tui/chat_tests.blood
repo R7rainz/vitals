@@ -178,10 +178,14 @@ test "Ctrl+C stops the turn, and leaves alone what waits and what is typed" {
     has_said(mut app, [wait].to_vec())
     assert picture(mut app, 80, false).contains("next: And the docs")
     press(mut app, "ialso")
-    assert picture(mut app, 120, false).contains("Ctrl+C send it now")
+    assert picture(mut app, 120, false).contains("Ctrl+C read it now")
     app.calls.clear()
     assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
     assert app.calls == [Call.StopTurn { id: "a" }] && app.box.input.text() == "also" && picture(mut app, 80, false).contains("next: And the docs")
+    // Before a step waits for the person's yes, nothing is read, and the key ends nothing either.
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { asks_step: true, question: 1, doing: "Run this command?", ..some_agent("a", "needs_you") })))
+    let shown = picture(mut app, 120, false)
+    assert shown.contains("after your answer: And the docs") && !shown.contains("Ctrl+C read it now") && !shown.contains("Ctrl+C stop")
 }
 
 test "a hasty second Ctrl+C after one that made room for a message neither closes the app nor empties the box" {
@@ -189,8 +193,8 @@ test "a hasty second Ctrl+C after one that made room for a message neither close
     app.go("a")
     press(mut app, "ialso")
     assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
-    let _ = app.on_msg(.Answer { call: .StopTurn { id: "a" }, text: r#"{"note":"Ends this turn and starts your message","spares":3000}"# })
-    assert app.note == "Ends this turn and starts your message"
+    let _ = app.on_msg(.Answer { call: .StopTurn { id: "a" }, text: r#"{"note":"It reads your message now, then goes on with its work","spares":3000}"# })
+    assert app.note == "It reads your message now, then goes on with its work"
     // The message is answered already, so nothing works here any more.
     let _ = app.on_msg(frame("agent", std.json.encode(some_agent("a", "idle"))))
     app.calls.clear()
