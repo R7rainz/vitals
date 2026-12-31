@@ -1,8 +1,7 @@
 /// The question before a step of a chat in ask mode, and its answer. Unlike every other question it belongs to a turn that still
 /// runs and goes on with the answer. A turn that ends takes its question along: nobody could do the step any more.
-/// While it waits it takes no slot and no place in `room.blood`, so others go on.
-/// shortcut: it still holds a thread and keeps the Mac awake. With more open questions than slots, each further one takes a place after
-/// all. Park such a turn without a thread when that happens to somebody.
+/// While it waits it takes no slot, so others go on.
+/// shortcut: it still holds a thread and keeps the Mac awake. Park such a turn when many questions stay open for long.
 namespace vitals.daemon
 
 @derive(std.Json)
@@ -16,13 +15,12 @@ const MAX_FILE_TEXT: u64 = 1500
 /// Larger files are not read just to count something in them.
 const MAX_FILE: u64 = 10 * 1024 * 1024
 
-pub fn ask_step(chat: vitals.core.Agent, step: NextStep) -> Asked needs { Room, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+pub fn ask_step(chat: vitals.core.Agent, step: NextStep) -> Asked needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     if chat.asks_step { fail No { status: 409, message: "Another step waits for the person" } }
     if chat.state == "needs_you" { fail No { status: 403, message: "You have asked the person something. End your turn now, their answer comes as your next prompt" } }
     if !chat.is_busy() { fail No { status: 403, message: "This turn is over, so the step did not run" } }
     must_save(vitals.core.Event { kind: "need", agent: chat.id.clone(), why: vitals.core.STEP, text: step_question(step, chat.dir)?, detail: std.json.encode(step) })?
     Queue.asks_person(chat.id)
-    Room.turn_ended(chat.id)
     let now = vitals.core.Hub.find(chat.id) ?? return Asked { question: 0 }
     // The answer, or the end of the turn, may have come in between, and then nobody else takes this back.
     if !now.asks_step { Queue.goes_on(chat.id) }

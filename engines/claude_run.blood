@@ -48,12 +48,6 @@ pub fn run_claude(turn: Turn, account: vitals.accounts.Account, mail: std.sync.S
 priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, rules: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command(claude_program(std.sys.Env.vars()))
     cmd.args = claude_args(turn, account.id, mcp_config(turn, vitals.accounts.profile_path("", std.sys.Env.vars())), trusted, rules)
-    let key = std.sys.Fs.read_text("${turn.home}/key") ?? ""
-    // A place that is taken before the question would stay taken until the person answers. So `allow_step` asks for it after a yes.
-    if !key.is_empty() && turn.mode != vitals.core.ASK {
-        cmd.args.push("--settings")
-        cmd.args.push(room_hook(turn, key.trim()))
-    }
     cmd.cwd = turn.dir.clone()
     cmd.env = .Some(claude_env(std.sys.Env.vars(), account.config_dir))
     let options = std.sys.SpawnOptions.piped()
@@ -81,13 +75,6 @@ priv fn mcp_config(turn: Turn, lists: str) -> str needs { std.sys.Process } {
     let args = std.json.encode<Vec<str>>(["mcp", turn.agent.clone(), turn.home.clone(), "${turn.port}", turn.mode.clone(), lists.clone()])
     // Claude Code gives up on a tool that takes too long, and the person may answer only tomorrow. A server of theirs may work for an hour.
     "{\"mcpServers\":{\"vitals\":{\"command\":${std.json.encode(program)},\"args\":$args,\"alwaysLoad\":true,\"timeout\":$A_WEEK_MS}}}"
-}
-
-/// Settings that make Claude Code ask the daemon before each command. The answer comes when there is room for it, and any other
-/// end lets the command run. It starts no program, which would cost every command 20 ms, and gets no key: see `room_pass`.
-fn room_hook(turn: Turn, key: str) -> str {
-    let url = std.json.encode("http://127.0.0.1:${turn.port}/room/${turn.agent}/${vitals.core.room_pass(key, turn.agent)}")
-    "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"http\",\"url\":$url,\"timeout\":600}]}]}}"
 }
 
 /// The prompt, led by what already happened when this account does not know the conversation.

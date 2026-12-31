@@ -19,6 +19,9 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Changed
 
+- Agents no longer wait because the computer is busy. All of them work at the same time, however many commands run, and still behind your own programs. Before, a busy or warm computer held each command for up to 4 minutes.
+- What you send starts at once, always. It no longer needs a free slot, so `slots` counts only what agents and automations start.
+- When memory is almost full, one line says so, with the program that takes most and how much your agents take. Nothing is held back.
 - Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. Only a terminal that does not tell its colours gets a painted ground, as before. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
 - `vitals resume`, `vitals --resume` and `/resume` show the chats of the folder you are in, also those from jcode and Claude Code. `Tab` shows all folders.
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.

@@ -150,10 +150,6 @@ priv struct CheckInput { command: str, timeout: u64 }
 
 priv fn check_event(turn: Turn) -> vitals.core.Event needs { std.sys.Host } {
     let command = turn.check.clone()
-    // Tests and builds are the heaviest of all.
-    if !vitals.tools.wait_for_room(vitals.tools.Caller { agent: turn.agent.clone(), home: turn.home.clone(), port: turn.port }, "check", command) {
-        return vitals.core.Event { kind: "error", ok: false, text: "Vitals closed before the check could start" }
-    }
     let input = std.json.encode(CheckInput { command: command.clone(), timeout: turn.check_seconds })
     let out = vitals.tools.run_shell("run_command", input, turn.dir) ?? vitals.tools.ToolOutput.bad("The check could not be started")
     // The end of the output is where test programs say what failed.
