@@ -393,11 +393,15 @@ flowchart LR
 - **One keeper for each server that runs**, started by the daemon and ended with it: its stdin closes then. It ends its server after 10 minutes
   without a call, and when no agent that is still there has used it. It writes `rests` or `works` whenever that changes: of more than 6 that rest,
   the daemon ends the one that did so for the longest time. Agents in one folder share it only when each tool says that it changes nothing.
-- **Before a yes the person sees what a project's server would start,** in the question and in `/servers`. The value behind a name with `key`, `token`,
-  `secret`, `password` or `auth` in it, a password in an address and all of `env` and `headers` show as `[hidden]`. A value with a sign that a shell
-  acts on is shown all the same, so that no command can hide there.
+- **Before a yes the person sees what a project's server would start,** in the question and in `/servers`. Rules in `servers/hide.blood`, showing in
+  `servers/shown.blood`. An **argument** is what runs, so the doubt goes to showing it: only the value behind a name with `key`, `token`, `secret`,
+  `password` or `auth` and a password in an address show as `[hidden]`, and never one with a sign that a shell acts on, one that can name a package or
+  a file, or code behind an option such as `-e`. For a **variable or header** the doubt goes to hiding it: it reads `[hidden, 24 letters]` unless its name says what
+  runs (`STEERS`, `PLACES`: `NODE_OPTIONS`, `PATH`), it only names a value of this computer (`${TOKEN}`), or it is harmless and its name says nothing of
+  a secret (`SECRET_PARTS`). Of an address in it the host stays in sight.
 - **Only the keeper uses `env` and `headers`.** They go to a program as its environment and to `curl` through stdin. What a server says is cleaned of
-  them before anybody gets it. The daemon and the tools know a server by its name and `id`.
+  what the question hides before anybody gets it, by the same function, and what the question shows stays readable. The daemon and the tools know a
+  server by its name and `id`.
 - **A keeper speaks one line of JSON for each call** on a port of 127.0.0.1, with a password that the daemon made for it. `taken N` comes back first: from
   then on it may have been done and is never sent a second time by us. A connection that closes is a call that was stopped, unless the tool said
   `later`. Then `read_with_tool` with `rest: "cN"` picks up the answer.
