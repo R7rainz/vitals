@@ -50,7 +50,11 @@ test "one that waits for the computer says so, whatever it does and however long
 
 test "a silent agent says how long it has been silent" {
     let a = vitals.core.Agent { id: "a", name: "A", dir: "/", state: "working", doing: "Runs tests", updated: 1 }
-    assert sentence(a, (0, 0), 90_001) == ("Working", "Runs tests (no news for 1m 30s)")
+    let thinks = vitals.core.Agent { phase: "thinks", phase_from: 1, heard: 1, ..a.clone() }
+    assert sentence(thinks, (0, 0), 90_001) == ("Working", "No sign of life for 1m 30s") && sentence(a, (0, 0), 90_001) == ("Working", "Runs tests")
+    // Thinking tells every few seconds that it goes on, a long command may say nothing.
+    assert row_words(vitals.core.Agent { updated: 85_000, heard: 85_000, ..thinks }, (0, 0), 90_001) == "Thinking 1m 30s"
+    assert row_words(vitals.core.Agent { phase: "runs", phase_from: 1, ..a }, (0, 0), 90_001) == "Runs tests 1m 30s"
 }
 
 test "the person's own folder is written short" {
@@ -67,4 +71,11 @@ test "a tab is shown as blanks and copied as a tab, and what moves the cursor is
     assert !shown.contains("\t") && !shown.contains("\u{1b}") && shown.lines()[1].str_width() >= 8
     assert with_tabs(shown).starts_with("if x:\n\ty = ")
     assert clean("a\tb", false) == "a b"
+}
+
+test "one that has answered does not say that it works, however long its command runs" {
+    let a = vitals.core.Agent { id: "a", name: "A", dir: "/", state: "working", answered: true, behind: 1, behind_what: "Watch the CI run", updated: 1 }
+    assert sentence(a, (0, 0), 3_600_000) == ("Answered", "A command still runs in the background: Watch the CI run") && state_of(a) == "idle"
+    a.behind = 2
+    assert sentence(a, (0, 0), 0) == ("Answered", "2 commands still run in the background: Watch the CI run")
 }

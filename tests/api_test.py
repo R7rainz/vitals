@@ -383,6 +383,30 @@ class Api(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(self.running(f"sleep {re.escape(mark)}"), [])
 
+    def test_a_message_of_another_agent_is_read_between_two_steps_and_before_the_end(self):
+        self.accounts("first")
+        waits = ("run_command", {"command": f"while [ ! -e {self.dir}/go ]; do sleep 0.1; done; echo ran", "description": "Wait"})
+        Model.script = {"first": [anthropic("I am the other one"), anthropic(waits), anthropic("Nearly done", pause=3), anthropic("Now with cents")]}
+        other = self.start()
+        self.wait(other, "idle")
+        id = self.start()
+        kinds = lambda: [e["kind"] for e in self.events(id)]
+        self.until(lambda: "tool" in kinds())
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Use cents", "from": other})
+        time.sleep(1)
+        open(f"{self.dir}/go", "w").close()
+        self.until(lambda: len(Model.seen) == 3)
+        asked = Model.seen[2]["body"]["messages"]
+        self.assertEqual([m["role"] for m in asked], ["user", "assistant", "user", "user"])
+        self.assertIn("tool_result", json.dumps(asked[2]))
+        self.assertTrue(asked[3]["content"].startswith("[Vitals: this is not from the person."), asked[3])
+        self.assertTrue(asked[3]["content"].endswith("Use cents"), asked[3])
+        # While the last answer comes.
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "And no commas", "from": other})
+        self.wait(id, "idle")
+        self.assertTrue(Model.seen[3]["body"]["messages"][-1]["content"].endswith("And no commas"))
+        self.assertEqual((len(Model.seen), kinds().count("user"), kinds().count("read")), (4, 1, 2))
+
     def test_commands_take_turns_while_the_computer_is_busy(self):
         """Two agents want to run something heavy, and there is room for one. The other goes on when the first one crashes."""
         computer.pretend(self.home, computer.BUSY)

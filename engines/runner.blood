@@ -4,7 +4,8 @@ namespace vitals.engines
 
 /// Runs the turn described on stdin. Returns the process exit status.
 pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
-    let turn = read_turn() ?? {
+    let rest = std.bytes.Bytes.new()
+    let turn = read_turn(mut rest) ?? {
         std.sys.Stdio.eprintln("vitals runner: no valid turn on stdin")
         return 2
     }
@@ -13,9 +14,11 @@ pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     // Whether the daemon is gone.
     let alone = std.sync.Shared.new_mutex<bool>(false)
     defer std.sync.Shared.release_mutex(move alone)
+    let mail = std.sync.Shared.new_mutex<Notebook>(Notebook {})
+    defer std.sync.Shared.release_mutex(move mail)
     scope {
-        let watch = fork { end_with_daemon(alone) }
-        let status = run_accounts(turn, alone)
+        let watch = fork { hear_daemon(rest, alone, mail) }
+        let status = run_accounts(turn, alone, mail)
         // The engine may have ended because the watch asked it to. What ignored that is still being stopped, so leaving
         // now would let it work on, beside the engine that takes over.
         if !std.sync.Shared.with_mutex(alone, { a => a.clone() }) { std.sys.Process.exit(status) }
@@ -24,17 +27,23 @@ pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     0
 }
 
-/// Waits until the daemon's end of stdin closes. Then nobody can see or stop this turn any more, so everything it
+/// Takes the notes that come after the turn, `came` first, until the daemon's end of stdin closes. Then nobody can see or stop this turn any more, so everything it
 /// started has to end with it. A quiet engine would otherwise work on for minutes, beside its own replacement.
-priv fn end_with_daemon(alone: std.sync.Shared<std.sync.Mutex<bool>>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    let rest = std.bytes.Bytes.new()
-    while (std.sys.Stdio.read_in(mut rest) ?? 0) > 0 { rest.clear() }
+priv fn hear_daemon(came: std.bytes.Bytes, alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let rest = came.clone()
+    loop {
+        for line in vitals.core.take_lines(mut rest, MAX_LINE) {
+            let note = std.json.decode<Note>(line) ?? continue
+            std.sync.Shared.with_mutex(mail, { mut b => b.add(note) })
+        }
+        if (std.sys.Stdio.read_in(mut rest) ?? 0) == 0 { break }
+    }
     std.sync.Shared.with_mutex(alone, { mut a => a = true })
     vitals.core.stop_below(std.sys.Process.pid().to_u64())
     std.sys.Process.exit(3)
 }
 
-priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -> u8 needs { std.sys.Host } {
+priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> u8 needs { std.sys.Host } {
     if !turn.check.is_empty() {
         emit(check_event(turn))
         return 0
@@ -53,11 +62,9 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
     let turn = turn.clone()
     // How many of the steps the conversation has seen.
     let told: u64 = 0
-    let accounts: Vec<vitals.accounts.Account> = []
-    for id in turn.accounts { if known.find({ a => a.id == id }) is .Some(a) { accounts.push(a.clone()) } }
-    for i in 0..accounts.len() {
+    let left = named(turn.accounts, known)
+    while (try left.remove(0)) is .Ok(account) {
         if std.sync.Shared.with_mutex(alone, { a => a.clone() }) { return 3 }
-        let account = accounts[i].clone()
         emit(vitals.core.Event {
             kind: "status", text: "Starting with ${account.shown()}", account: account.id.clone(),
         })
@@ -69,23 +76,34 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
             attempt.theirs = turn.theirs && copy == turn.session
             attempt.session = copy.clone()
         }
-        let ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account) }
+        let ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.since(), told), account, mail) }
         let after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         // The other account may not go on with it, or Claude Code has cleaned it away. Then a summary has to do.
         if ending is .Failed(why) && after.steps.len() == before.steps.len() && (!copy.is_empty() || is_gone(why)) {
             attempt.session = ""
             emit(vitals.core.Event.of("note", "Claude Code cannot go on with this conversation, so the agent works from a record of it and can look up the rest"))
-            ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.steps, told), account) }
+            ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.since(), told), account, mail) }
             after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         }
         if !copy.is_empty() && copy != turn.session && after.session != copy { drop_copy(login_folder(account), copy) }
+        // It has answered since it began, so another account goes on with the newest request.
+        if (ending is .AccountDown { .. }) && std.sync.Shared.with_mutex(mail, { mut b => b.take_request() }) is .Some((next, read)) {
+            if read is .Some(e) {
+                emit(e)
+                after.from = after.steps.len()
+                std.sync.Shared.with_mutex(done, { mut d => d.from = after.from })
+            }
+            turn = next.clone()
+            known = vitals.accounts.load(turn.home) ?? known.clone()
+            left = named(turn.accounts, known).filter { a => a.id != account.id }
+        }
         // One that began here and has done nothing yet holds less than the one before it.
         if !after.session.is_empty() && (after.session == attempt.session || after.steps.len() > before.steps.len()) {
             turn.theirs = false
             turn.held_at = ""
             turn.session = after.session.clone()
             turn.session_account = account.id.clone()
-            told = after.steps.len()
+            told = after.since().len()
         }
         match ending {
             .Done => {
@@ -98,7 +116,7 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
             }
             .AccountDown { reason, until, window } => emit(vitals.core.Event {
                 kind: "account", ok: false, account: account.id.clone(),
-                text: if i + 1 < accounts.len() { vitals.accounts.switch_text(accounts[i + 1], account, reason, until, if window.is_empty() { "" } else { turn.model.clone() }, vitals.core.now_ms()) } else {
+                text: if left.get_cloned(0) is .Some(next) { vitals.accounts.switch_text(next, account, reason, until, if window.is_empty() { "" } else { turn.model.clone() }, vitals.core.now_ms()) } else {
                     vitals.accounts.down_text(account, reason, until, if window.is_empty() { "" } else { turn.model.clone() }, vitals.core.now_ms())
                 },
                 detail: "{\"reason\":\"$reason\",\"until\":$until,\"window\":${std.json.encode(window)},\"model\":${std.json.encode(if turn.model.is_empty() { after.model.clone() } else { turn.model.clone() })}}",
@@ -108,6 +126,12 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>) -
     // Only the daemon knows when it can go on.
     emit(vitals.core.Event.of("paused", ""))
     0
+}
+
+priv fn named(ids: Vec<str>, known: Vec<vitals.accounts.Account>) -> Vec<vitals.accounts.Account> {
+    let out: Vec<vitals.accounts.Account> = []
+    for id in ids { if known.find({ a => a.id == id }) is .Some(a) { out.push(a.clone()) } }
+    out
 }
 
 /// The id under which the account can go on with the conversation of another one. Empty when it cannot.
@@ -139,13 +163,17 @@ priv fn check_event(turn: Turn) -> vitals.core.Event needs { std.sys.Host } {
 /// Most lines handed over. The newest matter most.
 const MAX_NOTES: u64 = 300
 
-/// What the engines of this turn have done so far.
-priv struct Heard {
+/// What the engines of this runner have done so far.
+struct Heard {
     steps: Vec<str> = []
+    /// The first of them that belongs to the newest request.
+    from: u64 = 0
     /// The newest conversation.
     session: str = ""
     model: str = ""
 }
+
+fn Heard.since(h: Heard) -> Vec<str> { h.steps.slice(h.from, h.steps.len()) }
 
 /// Everything an engine does passes through stdout as events, so listening there needs no help from any engine.
 priv layer Overhear(done: std.sync.Shared<std.sync.Mutex<Heard>>): std.sys.Stdio needs { std.sys.Stdio } {
@@ -153,6 +181,7 @@ priv layer Overhear(done: std.sync.Shared<std.sync.Mutex<Heard>>): std.sys.Stdio
         let line = std.bytes.to_str(bytes) ?? ""
         let e = vitals.core.Event.from_line(line) ?? vitals.core.Event.of("", "")
         let note = note_of(e)
+        if e.kind == "read" && e.why == REQUEST { std.sync.Shared.with_mutex(done, { mut d => d.from = d.steps.len() }) }
         if !note.is_empty() { std.sync.Shared.with_mutex(done, { mut d => d.steps.push(note.clone()) }) }
         if e.kind == "session" { std.sync.Shared.with_mutex(done, { mut d =>
             d.session = e.detail.clone()
@@ -163,12 +192,18 @@ priv layer Overhear(done: std.sync.Shared<std.sync.Mutex<Heard>>): std.sys.Stdio
     ..
 }
 
+/// Starts the line about a message that was read in the middle of the turn.
+const READ: str = "Read this message: "
+
 /// One line about a finished piece of work, or empty for events that are not work.
 priv fn note_of(e: vitals.core.Event) -> str {
     match e.kind {
         "tool" => "Step: ${e.text} ${clip(e.detail, 300)}"
         "result" => "${if e.ok { "It worked" } else { "It failed" }}: ${clip(e.detail, 300)}"
         "say" => "Said: ${clip(e.text, 600)}"
+        "read" => if e.why == REQUEST { "" } else { "$READ${e.text}" }
+        // It goes on by itself then.
+        "session" => if e.text.is_empty() { "" } else { "After that answer this ended in the background: ${e.text}" }
         _ => ""
     }
 }
@@ -188,7 +223,10 @@ priv fn told_about(turn: Turn, account: str, steps: Vec<str>, told: u64) -> Turn
         return next
     }
     let from = if steps.len() > MAX_NOTES { steps.len() - MAX_NOTES } else { 0 }
-    let new = "Done just now for this request, by another account:\n${std.text.join(steps.slice(from, steps.len()), "\n")}"
+    // A message can change what is asked for, however long ago it was.
+    let kept = steps.slice(0, from).filter { s => s.starts_with(READ) }
+    kept.append_move(steps.slice(from, steps.len()))
+    let new = "Done just now for this request, by another account:\n${std.text.join(kept, "\n")}"
     if knows {
         next.prompt = "$new\n\nDo not repeat finished steps. The request:\n${turn.prompt}"
     } else {
@@ -225,16 +263,24 @@ pub fn history(turn: Turn) -> str needs { std.sys.Fs } {
     if elsewhere.is_empty() || since.is_empty() { "$elsewhere$since" } else { "$elsewhere\n\n# What happened since it came here\n\n$since" }
 }
 
-priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let line = std.bytes.Bytes.new()
-    while line.is_empty() || line.byte(line.len() - 1) != '\n' { if std.sys.Stdio.read_in(mut line)? == 0 { break } }
-    std.json.decode<Turn>(line.to_str()?)?
+/// The first line. A note can come right behind it, and stays in `rest`.
+fn read_turn(mut rest: std.bytes.Bytes) -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    loop {
+        let data = rest.view_of()
+        for i in 0..data.len() {
+            if data[i] != '\n' { continue }
+            let turn = std.json.decode<Turn>(std.bytes.to_str(data[0..i])?)?
+            rest.consume(i + 1)
+            return turn
+        }
+        if std.sys.Stdio.read_in(mut rest)? == 0 { return std.json.decode<Turn>(rest.to_str()?)? }
+    }
 }
 
-priv fn run_engine(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
+priv fn run_engine(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host } {
     match account.kind {
-        "claude" => run_claude(turn, account)
-        "api" => run_api(turn, account)
+        "claude" => run_claude(turn, account, mail)
+        "api" => run_api(turn, account, mail)
         "test" => run_test(turn, account)
         _ => Ending.Failed("Account ${account.id} has an unknown kind: ${account.kind}")
     }

@@ -29,6 +29,8 @@ pub shareable service Hub {
     fn take_ready(parent: str) -> Vec<(Agent, str)>;
     /// The parent knows how this helper ended, so `collect` does not repeat it.
     fn heard(id: str);
+    /// Could not be told what `collect` returned, so it comes again.
+    fn not_told(helpers: Vec<Agent>);
     /// Asks a running turn to stop. The runner's reader notices within a moment.
     fn ask_stop(id: str);
     /// Whether a stop was asked for. Reading it clears it.
@@ -161,6 +163,17 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             a.reported = a.turns
             s.agents.insert(id.clone(), a.clone())
             save_agent(home, a) ?? ()
+        })
+    }
+
+    fn not_told(helpers: Vec<Agent>) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            for h in helpers {
+                let a = s.agents.get_cloned(h.id) ?? continue
+                a.reported = std.num.min(a.reported, h.turns - 1)
+                s.agents.insert(a.id.clone(), a.clone())
+                save_agent(home, a) ?? ()
+            }
         })
     }
 

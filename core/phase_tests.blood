@@ -1,0 +1,54 @@
+namespace vitals.core
+
+/// An agent after `events`, one second apart, and the phases it went through.
+priv fn went(events: Vec<Event>) -> (Agent, str) {
+    let a = Agent { id: "a", name: "A", dir: "/", state: "working" }
+    let out: Vec<str> = []
+    for i in 0..events.len() {
+        a.apply(Event { seq: i + 1, ts: (i + 1) * 1000, ..events[i].clone() })
+        out.push(a.phase.clone())
+    }
+    (a, std.text.join(out, " "))
+}
+
+test "a turn is at what the engine said last, and a step that runs counts for more" {
+    let start = Event { kind: "status", text: "Starting with main", account: "main" }
+    let (tool, result) = (Event { kind: "tool", tool: "Bash", text: "Runs the tests" }, Event { kind: "result" })
+    let (a, all) = went([
+        Event.of("user", "Go"), start, Event { kind: "session", detail: "s" }, Event.phase("asks"), Event.phase("thinks"), Event.of("think", "Hm"), Event.phase("calls", "Bash")
+        tool.clone(), tool.clone(), Event.phase("calls", "Bash"), result.clone(), result.clone(), Event.of("delta", "Do"), Event.of("delta", "ne"), Event.of("say", "Done"), Event { kind: "usage", tokens_in: 1 }
+    ])
+    assert all == " starts asks asks thinks thinks calls runs runs runs runs asks writes writes writes ends"
+    assert a.phase_from == 16_000 && went([Event.phase("asks"), Event.of("delta", "Do"), Event.of("delta", "ne")]).0.phase_from == 2000
+    // Any other word of the engine changes nothing, but it was heard. That it is only there is not the same.
+    a.apply(Event { ts: 16_500, ..Event.alive(true) })
+    assert a.phase == "ends" && a.phase_from == 16_000 && a.updated == 16_500 && a.heard == 16_500
+    a.apply(Event { ts: 16_700, ..Event.alive(false) })
+    assert a.phase == "ends" && a.updated == 16_700 && a.heard == 16_500
+    a.apply(Event { seq: 17, ts: 17_000, ..Event.of("done", "Finished") })
+    assert a.phase == "" && a.state == "idle"
+}
+
+test "between two steps nothing says that the turn ends" {
+    let (_, all) = went([Event.phase("asks"), Event.phase("calls", "edit_file"), Event { kind: "usage" }, Event { kind: "tool", tool: "edit_file" }, Event { kind: "usage" }, Event { kind: "result" }, Event.of("delta", "Done"), Event { kind: "usage" }])
+    assert all == "asks calls calls runs runs asks writes ends"
+}
+
+test "nobody thinks while there is no answer, and each try says which one it is" {
+    let (a, all) = went([Event.phase("asks"), Event.retry(0, 500, 1, 10), Event.retry(529, 8000, 2, 10), Event.phase("asks"), Event.phase("shortens")])
+    assert all == "asks retries retries asks shortens" && a.phase_from == 5000
+    let (b, _) = went([Event.retry(0, 500, 1, 10), Event.retry(529, 8000, 2, 10)])
+    assert b.phase_from == 2000 && std.json.decode<Retry>(b.phase_of)? == Retry { why: "busy", wait: 8000, number: 2, most: 10 }
+    for (status, why) in [(0u64, "silent"), (429, "limit"), (503, "busy"), (500, "trouble")] { assert Event.retry(status, 1, 1, 1).detail.contains("\"why\":\"$why\"") }
+}
+
+test "a question, a stop and a new prompt end what the turn was at, a yes goes on with the step" {
+    for kind in ["need", "stopped", "error", "paused", "done", "user"] {
+        let (a, _) = went([Event.phase("thinks"), Event.of(kind, "x")])
+        assert a.phase == "" && a.phase_of == ""
+    }
+    let (_, all) = went([Event { kind: "tool", tool: "Bash" }, Event { kind: "need", why: STEP, text: "May I?" }, Event { kind: "answer", ok: true }])
+    assert all == "runs  runs"
+    let (_, checks) = went([Event { kind: "usage" }, Event.of("status", "Checking the work with `make test`")])
+    assert checks == "ends checks"
+}

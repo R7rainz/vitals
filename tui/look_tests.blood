@@ -27,6 +27,18 @@ test "the accent is for what is alive too, and a colour of the person wins over 
     assert none.mark == Look {}.mark
 }
 
+test "an accent of the person's own never looks like what needs them, unless they want it" {
+    for name in ["", "blue", "orange", "rose", "light"] {
+        for accent in ["#FFA657", "#FFB066", "#7FC5FF", "#A06000"] {
+            let theme = vitals.config.Theme { name: name.clone(), accent: accent.clone() }
+            let (l, _) = Look.of(vitals.config.Settings { theme: theme.clone() })
+            assert apart(l.need, l.mark) >= UNLIKE && contrast_of(l.need, l.ground) >= 4.5
+            let (same, _) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { need: accent.clone(), ..theme } })
+            assert same.need == same.mark
+        }
+    }
+}
+
 test "the key to close a chat gives way to one the person picked" {
     for (name, there) in [("review", 0u32), ("close", 'w')] {
         let set: Map<str, str> = Map.new()
@@ -48,16 +60,6 @@ test "every key and colour in the list of settings has its place here" {
             assert [key_name(c) for c in Keys {}.all()].contains(key_name(vitals.config.key_code(k.default)))
         }
     }
-}
-
-/// How much `a` and `b` differ in their share of red, green and blue, whatever their brightness.
-priv fn apart(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> u64 {
-    let far: u64 = 0
-    for s in [16u32, 8, 0] {
-        let (x, y) = ((a.raw() >> s & 255).to_i64(), (b.raw() >> s & 255).to_i64())
-        far = std.num.max<u64>(far, if x > y { (x - y).to_u64() } else { (y - x).to_u64() })
-    }
-    far
 }
 
 /// Every text that has to be read.
@@ -85,7 +87,7 @@ test "in every theme and on every ground every text can be read, and what needs 
             let chosen = l.chosen(l.pen(.Text, t), t)
             assert contrast_of(chosen.foreground, chosen.background) >= 4.5
             // On a ground that is not quite dark red gets paler, and so nearer to orange. No state shows by its colour alone.
-            let far: u64 = if at.ground is .None { 60 } else { 45 }
+            let far: u64 = if at.ground is .None { 60 } else { UNLIKE }
             assert apart(l.need, l.mark) >= far && apart(l.need, l.bad) >= far && apart(l.mark, l.bad) >= far
             // They only sort an answer, so they never look like something that needs the person or went wrong.
             for c in [l.cool, l.warm] { assert apart(c, l.need) >= 40 && apart(c, l.bad) >= 40 }
