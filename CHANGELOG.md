@@ -10,7 +10,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Changed
 
-- Answers are easier to read. Tables have bold names and thin lines, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
+- Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll.
 
 ## 0.1.1 (2026-12-31)

@@ -170,7 +170,7 @@ A reader goes over an answer before reading it. So each kind of part has one loo
 |---|---|
 | Heading, first two levels | bold, a thin line goes on to the right edge, a blank row before it |
 | Heading, deeper | bold, a blank row before it |
-| Table | bold names, a thin line under them |
+| Table | bold names, one thin line under them |
 | Code | the name of its language, and a thin line beside all of it |
 | Quote | a thin line beside it, the text as bright as any other |
 | Task in a list | `✓` or `☐` in place of the bullet |
@@ -182,7 +182,8 @@ A reader goes over an answer before reading it. So each kind of part has one loo
 ## Tables
 
 - The names of the columns are bold and stand over their cells: right over numbers, left over text.
-- Rows of one line have nothing between them, so they are easy to compare. As soon as one is taller, a thin line parts all of them.
+- Rows of one line have nothing between them, so they are easy to compare. As soon as one is taller, a blank row parts all of them.
+- One line for each table. More of them make a grid, and then nothing stands out.
 - No lines between columns. They would cost three cells each, and a space of three or four does the same.
 - A long cell goes on inside its column. Columns that need little get all of it, the others share the rest. A column stands left, right or in
   the middle as the table says, and numbers stand right when it says nothing.

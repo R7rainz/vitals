@@ -1,5 +1,5 @@
 /// Tables of Markdown. A cell that is too long goes on inside its column, and where the window is too narrow for columns each row
-/// becomes a few lines of `name: value`. A thin line stands under the names, and between the rows when one of them is taller than a line.
+/// becomes a few lines of `name: value`. One thin line stands under the names. When a row is taller than a line, a blank one parts the rows.
 namespace vitals.tui
 
 /// The blanks between two columns, and where they are short of room.
@@ -200,18 +200,18 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
     }
     for r in 0..drawn.len() {
         // Rows of one line are easy to follow without, and stay close enough to compare.
-        if r == 1 || r > 1 && parted { out.push(ruled(indent + across, indent)) }
+        if r == 1 { out.push(ruled(indent + across, indent)) } else if r > 1 && parted { out.push(Line { mute: true }) }
         for l in drawn[r] { out.push(l.clone()) }
     }
 }
 
-/// Each row under its first cell, as lines of `name: value`, and a thin line between two rows. An empty cell says nothing.
+/// Each row under its first cell, as lines of `name: value`, and a blank line between two rows. An empty cell says nothing.
 priv fn Table.draw_listed(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
     if t.rows.len() == 1 { return wrap([Piece { text: std.text.join([std.text.join([join_text(l) for l in c], " ") for c in t.rows[0]], ", "), ink: .Soft }], width, indent, indent + 2, mut out) }
     // Where even that is too much, the rows stand at the edge.
     let left = if width < indent + 20 { indent } else { indent + 2 }
     for r in 1..t.rows.len() {
-        if r > 1 { out.push(ruled(width, indent)) }
+        if r > 1 { out.push(Line { mute: true }) }
         let title: Vec<Piece> = [Piece { text: std.text.join([join_text(l) for l in t.rows[r][0]], " "), ink: .Strong }]
         let named = !join_text(title).trim().is_empty()
         if named { wrap(title, width, indent, indent, mut out) }
