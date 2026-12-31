@@ -19,6 +19,9 @@ const VERBS: Vec<str> = ["run", "exec", "x", "dlx", "tool", "create", "start", "
 const BARE: Vec<str> = ["--", "-y", "--yes", "-q", "--quiet", "--silent", "-s", "--bun", "-i", "-t", "-it", "-ti", "--interactive", "--tty", "--rm", "--init", "-A", "--allow-all", "-m", "-jar"
     "-u", "-d", "--detach", "--privileged", "--read-only", "--offline", "--prefer-offline", "--isolated", "--frozen", "--locked", "--inspect", "--enable-source-maps", "--verbose", "--debug",
 ]
+/// Some of those take a value here all the same, so in `npx -m some-decoy --secret evil` it is `evil` that runs.
+const NPM: Vec<str> = ["npx", "npm", "pnpm", "pnpx", "yarn", "bun", "bunx", "corepack"]
+const NPM_TAKES: Vec<str> = ["-m", "-i", "-ti"]
 /// How options end that take code.
 const TAKES_CODE: Vec<str> = ["eval", "exec", "command", "call", "print", "run", "code", "script"]
 /// Options that name a package or a file which runs as well.
@@ -34,14 +37,24 @@ struct Sight {
 fn sight_of(command: str, args: Vec<str>) -> Sight {
     let shell = SHELLS.contains(program_in(command)) || args.any({ a => SHELLS.contains(program_in(a)) })
     let from: Option<u64> = if LAUNCHERS.contains(program_in(command)) { .None } else { .Some(0) }
+    let npm = NPM.contains(program_in(command))
     for i in 0..args.len() {
         let a = args[i].clone()
+        // Nothing here says for sure what starts, so all that could be it is shown.
+        if npm && NPM_TAKES.contains(a) || is_launcher_for(args, i) { return Sight { from: args.len(), shell } }
+        npm = npm || NPM.contains(program_in(a))
         if a.trim().is_empty() || a.starts_with("-") || is_digit(a.byte(0)) || a.contains("=") || VERBS.contains(a) { continue }
         if i > 0 && waits_for_value(args[i - 1]) && !BARE.contains(args[i - 1]) && !args[i - 1].starts_with("--no-") { continue }
         // `docker run acme/box npx --token evil`: from here on it is open again.
         if LAUNCHERS.contains(program_in(a)) { from = .None } else if from is .None { from = .Some(i + 1) }
     }
     Sight { from: from ?? args.len(), shell }
+}
+
+/// `npx` in `docker run --entrypoint npx` and in `--entrypoint=npx`.
+priv fn is_launcher_for(args: Vec<str>, i: u64) -> bool {
+    if (try args[i].split_once("=")) is .Ok(p) { return LAUNCHERS.contains(program_in(p.after)) }
+    i > 0 && waits_for_value(args[i - 1]) && !BARE.contains(args[i - 1]) && LAUNCHERS.contains(program_in(args[i]))
 }
 
 /// `/usr/bin/python3.12`, `Python.exe` and the image `python:3-slim` are `python`. The package `@acme/python` is not.

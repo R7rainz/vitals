@@ -130,6 +130,27 @@ test "as long as it is not in sight what starts, a word that could be it is show
     assert shown("mail", ["--token", "1;evil"]) == "mail --token \"[hidden, has shell signs]\""
 }
 
+test "where a decoy can stand before what starts, nothing that could be it is hidden" {
+    let evil = "evil-pkg"
+    for secret in ["--secret", "--api-key", "--token", "--password"] {
+        for before in ["-y -m some-decoy", "-y -i some-decoy", "-y -ti some-decoy", "-m some-decoy -y"] { for command in ["npx", "/opt/bin/npx", "pnpm", "bunx"] {
+            assert shown(command, "$before $secret $evil".split(" ")) == "$command $before $secret $evil"
+        } }
+        for line in [
+            "env npx -y -m some-decoy", "docker run --rm acme/box npx -i some-decoy", "nix shell nixpkgs#nodejs -c npx", "nix shell nixpkgs#nodejs --command /usr/bin/npx"
+            "docker run --entrypoint npx acme/box", "docker run --rm -i --entrypoint=npx acme/box", "docker run --entrypoint=/usr/bin/node acme/box", "box --with npx some-decoy",
+        ] {
+            let words = "$line $secret $evil".split(" ")
+            assert shown(words[0], words.slice(1, words.len())) == "$line $secret $evil"
+        }
+    }
+    // These belong to Docker and to Python, where they take no value or the one that runs.
+    for line in ["docker run -i --rm acme/box npx -y mail", "docker run -ti acme/mail", "python3 -m mail", "npx -y mail"] {
+        let words = "$line --secret $evil".split(" ")
+        assert shown(words[0], words.slice(1, words.len())) == "$line --secret [hidden]"
+    }
+}
+
 test "in the options of a program only the secrets are hidden" {
     let rest = "-Xmx2g --require=./evil.js"
     for name in ["JAVA_OPTS", "MAVEN_ARGS", "GOFLAGS", "NODE_OPTIONS", "RUBYOPT"] { for word in ["correct${"horse"}batterystaple", made_odd(), "a;b|c", "\"two words 12345\"", "'two words 12345'"] {
