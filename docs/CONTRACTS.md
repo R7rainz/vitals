@@ -25,7 +25,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note, and `ok` = false when it was wanted at once and the engine cannot do that |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
 | `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
-| `note` | something the person should know. Changes nothing | `text` |
+| `note` | something the person should know. Changes nothing, but for the two of `/compact`: `why` = `will_shorten` and `shortened` | `text` |
 | `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `why` = `you`, empty when it came from its lead, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
@@ -37,7 +37,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
-| `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `over` when the last of them ended and nothing followed, or was ended |
+| `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `shortened` when it was `/compact` and a summary took the place of the conversation: `text` has the tokens before and after, `call` and `account` name the conversation that counts from then on, empty for a new one, and `Agent.shortened` is true. A `note` with that `why` says that Claude Code did it by itself. `why` = `over` when the last of them ended and nothing followed, or was ended |
 | `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds, `why` = how one ended, when the engine says that before it goes on |
 | `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended, `mode` = the one it goes on with, only when that is in a new process |
 
@@ -132,7 +132,7 @@ Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane
 `stop_helper`, and no word of them in their instructions), `settings` (lane E:
 `change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
 `automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone), `progress` (`show_progress`, only for helpers,
-see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program), `servers` (see
+see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program or whose conversation was shortened, see `can_look_back`), `servers` (see
 [The person's MCP servers](#the-persons-mcp-servers)). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
@@ -179,6 +179,29 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 - When an account does not have the model of a kind, its usual one is used, and a `note` says so. It is never a failure. A model
   that the caller names is checked as always.
 - `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
+
+## Shortening a conversation
+
+`/compact` is a turn of its own with `Turn.shortens`. `daemon/shorten.blood` decides when, `engines/shorten.blood` how. It has no `user` event, so
+no reader of the history takes it for a message, and no message is passed to it.
+
+- **What the turn before it left is as it was.** Each end of a `/compact` has `detail` = `shortened`, and `sort_mail`, `left_open` and `resume_prompt`
+  skip it: a request that was put aside goes on with the next message, and work that was over stays over. No turn is ended for a waiting
+  `/compact`. A message of the person can end one with Ctrl+C, with `why` = `next` as in any turn.
+- **The agent keeps the whole conversation until the `done` with the name of the short one is saved.** That is one event, so a stop or a crash never comes
+  between "it was shortened" and "this one counts now", and nothing is ever written over the whole one. Claude Code gets `/compact` with
+  `--fork-session`, so it works on a copy under a new id. With a key the summary is a file of its own, `api-<account>-<kind>-2.jsonl` and so on, and the turn after that
+  removes the one before.
+- **Only a whole summary counts, and `summary_in` says for both ways what that is.** We ask for a fixed first and last line and take what has both. So no
+  answer, apology, error text or half summary passes, in any language. Claude Code takes whatever the model says and calls it `success`, so we read the
+  summary from its `user` line after the `compact_boundary`.
+- **`/compact` gets no settings of the project,** also when the person trusts it: a command or skill `compact` in there would run in its place, with all
+  tools. The request to the model is the same without them, because the rules of the project are in the conversation.
+- **One that waits is gone when Vitals ends.** `Agent.will_shorten` remembers it from its `note` with `why` = `will_shorten`, and the next start says so.
+- Its own word that all went well is not enough: Claude Code says `success` also when it did nothing.
+- The request for the summary has the same tools and instructions as every turn, so the provider still has most of it in its cache. No tool runs.
+- What it used is in the `usage` event. Claude Code has the tokens only in its totals for the whole conversation, so those from before are taken off. When nobody says what that was, there is no such event, and the text says that it is not known.
+- With a key, a conversation too long to be summed up is let go. The agent then goes on from the record of the chat, as when an account takes over.
 
 ## Modes
 
@@ -556,6 +579,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/agents/{id}/step?question=N` | | `{waits,yes,said}`. `waits` until the person has answered. A question that ended with its turn is a no |
 | `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it. `?only=turn` is Ctrl+C in its chat: when a message of the person waits for it, the agent reads that at once and goes on. Until 3 seconds after that another one does nothing, and neither does one within 1.5 seconds after a message that waited was read | Agent. Its helpers stop too, and its reminders are gone. With `?only=turn`: `{note, spares}`, `note` is what to tell the person when it was not the usual stop |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits or another agent's work: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
+| `POST /api/agents/{id}/compact` | `{wish?}`, what the person wants of the summary | Agent. While it works this waits for the end of the turn, and a `note` says so. 409 with a sentence when there is nothing to shorten or something comes first: a question, a command in the background, work that was cut off. Ends in `done` with `why` = `shortened`, or in `error` or `stopped`, and then the agent has the whole conversation as before |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
 | `POST /api/close` | | `{}`, and Vitals ends as in a normal shutdown. 409 with a sentence while an agent works. `vitals restart` calls it and then starts Vitals again |

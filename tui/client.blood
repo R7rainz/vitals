@@ -88,6 +88,8 @@ pub enum Call {
     /// What there is to know about a picture in the chat.
     Look { key: str, path: str }
     OpenFile { path: str }
+    /// Lets the agent go on from a summary. `wish` is what the person wants of it.
+    Shorten { id: str, wish: str }
     /// The files below `dir` that fit `word`, to name one in a message.
     Files { dir: str, word: str }
     Accounts
@@ -272,6 +274,7 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .OpenAgain { id } => vitals.tools.post(at, "/api/agents/$id/open", "{}")?
         .GoOn { id } => vitals.tools.post(at, "/api/agents/$id/continue", "{}")?
         .GoOnAll => vitals.tools.post(at, "/api/continue", "{}")?
+        .Shorten { id, wish } => vitals.tools.post(at, "/api/agents/$id/compact", "{\"wish\":${std.json.encode(wish)}}")?
         .Undo { id, seq, sure } => vitals.tools.post(at, "/api/agents/$id/undo", if sure { "{\"seq\":$seq,\"sure\":true}" } else { "{\"seq\":$seq}" })?
         .Review { id } => vitals.tools.post(at, "/api/agents/$id/review", "{}")?
         .Check { id } => vitals.tools.get(at, "/api/agents/$id/check")?

@@ -1,0 +1,81 @@
+/// `/compact` in the daemon: when a conversation can be shortened, and what the chat hears when that did not work out. How it is done is in
+/// `engines/shorten.blood`. It is a turn without a message: it changes no file, and nobody is asked anything.
+namespace vitals.daemon
+
+/// What is said when it has to wait.
+const SHORTENS_LATER: str = "Will shorten the conversation after the current turn"
+
+const STILL_KNOWS: str = "The agent still knows the whole conversation"
+
+/// Why it cannot be now, empty when it can.
+fn cannot_shorten(a: vitals.core.Agent) -> str {
+    if a.behind > 0 { return "A command of it still runs in the background: ${a.behind_what}. Wait for it or stop it, then shorten the conversation" }
+    if a.paused { return "It waits for an account. Shorten the conversation when it goes on" }
+    if a.is_asking() { return "It asks you something. Answer that first, then shorten the conversation" }
+    if a.cut_off { return "It was cut off in the middle of its work. Let it go on first, then shorten the conversation" }
+    if a.session.is_empty() { return "There is no conversation to shorten yet" }
+    ""
+}
+
+/// Lines it up. While the agent works it waits like a message.
+fn ask_to_shorten(id: str, wish: str) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No } {
+    if vitals.core.Hub.find(id) is .Some(a) { settle(a) }
+    let .Some(a) = vitals.core.Hub.find(id) else { return }
+    if a.doing == vitals.engines.SHORTENING && a.is_busy() { fail No { status: 409, message: "It is being shortened already" } }
+    let works = occupied(a) && a.behind == 0
+    let why = if works { "" } else { cannot_shorten(a) }
+    if !why.is_empty() { fail No { status: 409, message: why } }
+    if works { publish(vitals.core.Event { kind: "note", agent: id.clone(), why: vitals.core.WILL_SHORTEN, text: SHORTENS_LATER }) } else { tell(id, "status", vitals.engines.SHORTENING) }
+    let _ = Queue.submit(Job { agent: id.clone(), prompt: wish.clone(), from: "you", shortens: true })
+}
+
+/// The last look before it begins, which says it when not. The turn it waited for may have ended with something that comes first.
+fn may_shorten(a: vitals.core.Agent) -> bool needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let why = if Queue.is_closed() { "Vitals closed" } else { cannot_shorten(a) }
+    if why.is_empty() { return true }
+    if a.doing == vitals.engines.SHORTENING { publish(not_shortened(why, a)) } else { note_not_shortened(why, a) }
+    false
+}
+
+fn shorten_chat(a: vitals.core.Agent, wish: str, setup: str, port: u64, vars: Vec<(str, str)>, mut held: Vec<Runner>)
+    needs { Monitor, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+{
+    // Nobody waits for it any more, which its `detail` says.
+    if a.doing != vitals.engines.SHORTENING { publish(vitals.core.Event { kind: "status", agent: a.id.clone(), text: vitals.engines.SHORTENING, detail: vitals.core.SHORTENED }) }
+    let (began, freed) = vitals.accounts.settle(vitals.core.Hub.home(), vars)
+    if freed { Schedule.look() }
+    let turn = vitals.engines.Turn { shortens: true, ..turn_for(a, wish, port, 0) }
+    let end = if turn.accounts.is_empty() { vitals.core.Event.of("paused", "") } else { run_part(turn, began, setup, 0, path_of(vars), mut held) }
+    let e = after_shortening(end, Queue.is_closed(), a)
+    if e.kind == "stopped" && Queue.makes_room(a.id) { e.why = vitals.core.NEXT.clone() }
+    publish(vitals.core.Event { agent: a.id.clone(), detail: vitals.core.SHORTENED, ..e })
+}
+
+/// Whether `e` ends such a turn.
+fn ends_short(e: vitals.core.Event) -> bool { e.kind is "done" | "stopped" | "error" && e.detail == vitals.core.SHORTENED }
+
+/// Whether `e` begins one. While it runs, messages wait as in any turn.
+fn begins_short(e: vitals.core.Event) -> bool { e.kind == "status" && e.text == vitals.engines.SHORTENING }
+
+/// The end of such a turn as the chat of `a` shows it.
+fn after_shortening(end: vitals.core.Event, closed: bool, a: vitals.core.Agent) -> vitals.core.Event {
+    match end.kind {
+        "done" => end.clone()
+        "stopped" if !closed => vitals.core.Event { text: "${end.text}${dot(end.text)} ${still_knows(a)}", ..end.clone() }
+        "stopped" => not_shortened("Vitals closed", a)
+        // Waiting for an account would shorten it at a time when nobody expects it.
+        "paused" => not_shortened("No account that has this conversation is free", a)
+        _ => not_shortened(end.text, a)
+    }
+}
+
+fn not_shortened(why: str, a: vitals.core.Agent) -> vitals.core.Event {
+    vitals.core.Event { agent: a.id.clone(), detail: vitals.core.SHORTENED, ..failed_with("Nothing was shortened. $why${dot(why)} ${still_knows(a)}") }
+}
+
+/// The same for one that never began, beside whatever the chat says about its last turn.
+fn note_not_shortened(why: str, a: vitals.core.Agent) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } { publish(vitals.core.Event { kind: "note", ok: true, ..not_shortened(why, a) }) }
+
+fn still_knows(a: vitals.core.Agent) -> str { if a.shortened { "The agent goes on from its last summary, as before" } else { STILL_KNOWS } }
+
+fn dot(text: str) -> str { if text.ends_with(".") { "" } else { "." } }

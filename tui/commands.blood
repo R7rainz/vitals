@@ -3,9 +3,9 @@
 /// it was typed, because Vitals runs it.
 namespace vitals.tui
 
-/// What follows a name. `Words` have to, `Maybe` can.
+/// What follows a name. `Words` have to, `Maybe` can. `Wish` can too, and Vitals does that one itself.
 @derive(Copy, std.Eq, std.Show)
-pub enum Takes { Nothing, Words, Maybe, Model, Effort, Mode, Account, Setting, Chat, Helper, Pane, Theme, Message, Change, Folder, Automation, Part, Tip, Login, Widget, Closing, Server }
+pub enum Takes { Nothing, Words, Maybe, Wish, Model, Effort, Mode, Account, Setting, Chat, Helper, Pane, Theme, Message, Change, Folder, Automation, Part, Tip, Login, Widget, Closing, Server }
 
 pub struct Command {
     pub name: str
@@ -54,6 +54,7 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: CHAT.clone(), name: "agent", about: "name, model, effort and mode on one screen" }
         Command { group: CHAT.clone(), name: "timeline", about: "go back to one of your messages", takes: .Message }
         Command { group: CHAT.clone(), name: "undo", about: "take back the files a message changed", takes: .Change }
+        Command { group: CHAT.clone(), name: "compact", about: "the agent goes on from a summary, the chat stays", takes: .Wish, example: "keep the numbers and the open questions" }
         Command { group: CHAT.clone(), name: "continue", about: "go on with work that stopped halfway" }
         Command { group: CHAT.clone(), name: "copy", about: "the last answer, its code, or the whole chat", takes: .Part }
         Command { group: CHAT.clone(), name: "check", about: "the command that proves the work is right" }
@@ -85,7 +86,7 @@ priv fn App.can_use(a: App, c: Command) -> bool {
     if c.skill { return a.skills.any({ s => s.name == c.name }) }
     let there = a.find(a.cursor) is .Some(_)
     match c.name {
-        "review" | "copy" | "check" | "trust" | "close" => there
+        "review" | "copy" | "check" | "trust" | "close" | "compact" => there
         "closed" => !a.closed.is_empty()
         "pane" => a.agents.len() > if there { 1 } else { 0 } || !a.beside.place.has_panes()
         "timeline" => there && !a.reader.story.asks.is_empty()
@@ -210,6 +211,7 @@ fn App.obey(mut a: App, text: str) -> bool {
         "changelog" => a.open_page(.Changelog)
         "review" => a.review()
         "continue" => a.carry_on()
+        "compact" => a.calls.push(.Shorten { id: a.cursor.clone(), wish: rest })
         "quit" => a.leaving = true
         "agents" => a.open_overview()
         "deleted" => a.open_deleted()

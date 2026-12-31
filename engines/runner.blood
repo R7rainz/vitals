@@ -70,10 +70,12 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, m
     while (try left.remove(0)) is .Ok(account) {
         if std.sync.Shared.with_mutex(alone, { a => a.clone() }) { return 3 }
         emit(vitals.core.Event {
-            kind: "status", text: "Starting with ${account.shown()}", account: account.id.clone(),
+            kind: "status", text: if turn.shortens { SHORTENING } else { "Starting with ${account.shown()}" }, account: account.id.clone(),
         })
         let before = std.sync.Shared.with_mutex(done, { d => d.clone() })
         let copy = if turn.session_account == account.id { "" } else { take_over(turn, account, known) }
+        // It does not know the conversation, and a record of it for one that starts anew is short as it is.
+        if turn.shortens && turn.session_account != account.id && copy.is_empty() { continue }
         let attempt = turn.clone()
         if !copy.is_empty() {
             attempt.session_account = account.id.clone()
@@ -83,7 +85,7 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, m
         let ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.since(), told), account, mail) }
         let after = std.sync.Shared.with_mutex(done, { d => d.clone() })
         // The other account may not go on with it, or Claude Code has cleaned it away. Then a summary has to do.
-        if ending is .Failed(why) && after.steps.len() == before.steps.len() && (!copy.is_empty() || is_gone(why)) {
+        if ending is .Failed(why) && after.steps.len() == before.steps.len() && (!copy.is_empty() || is_gone(why)) && !turn.shortens {
             attempt.session = ""
             emit(vitals.core.Event.of("note", "Claude Code cannot go on with this conversation, so the agent works from a record of it and can look up the rest"))
             ending = provide { Overhear(done) } { run_engine(told_about(attempt, account.id, before.since(), told), account, mail) }
@@ -112,6 +114,10 @@ priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, m
         match ending {
             .Done => {
                 emit(vitals.core.Event.of("done", "Finished"))
+                return 0
+            }
+            .Shortened(e) => {
+                emit(e)
                 return 0
             }
             .Failed(message) => {
@@ -278,6 +284,10 @@ fn read_turn(mut rest: std.bytes.Bytes) -> Turn needs { std.sys.Stdio } fails { 
 }
 
 priv fn run_engine(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host, std.tasks.Tasks } {
+    if turn.shortens { provide { Shortens } { run_this(turn, account, mail) } } else { run_this(turn, account, mail) }
+}
+
+priv fn run_this(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host, std.tasks.Tasks } {
     match account.kind {
         "claude" => run_claude(turn, account, mail)
         "api" => run_api(turn, account, mail)
