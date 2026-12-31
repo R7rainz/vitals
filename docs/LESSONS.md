@@ -82,6 +82,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   as a hook cost each command 23 ms, a tool of an MCP server 10 ms. The wait does not count against the command's own time, the
   project's hooks still run, and any failure lets the command run. An MCP tool that answers without text refuses it.
 
+- **A runner said "no valid turn on stdin" when a message waited already.** It read until the input ended with a line break, and by then the message stood
+  behind the turn. Whatever reads lines from a pipe has to split at the first one and keep the rest.
+
 ## Prompts for models
 
 - **Follow Claude's own guides, and read the page of the exact model**: platform.claude.com/docs, "Prompting best practices".

@@ -4,7 +4,8 @@ namespace vitals.engines
 
 /// Runs the turn described on stdin. Returns the process exit status.
 pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
-    let turn = read_turn() ?? {
+    let rest = std.bytes.Bytes.new()
+    let turn = read_turn(mut rest) ?? {
         std.sys.Stdio.eprintln("vitals runner: no valid turn on stdin")
         return 2
     }
@@ -16,7 +17,7 @@ pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let mail = std.sync.Shared.new_mutex<Notebook>(Notebook {})
     defer std.sync.Shared.release_mutex(move mail)
     scope {
-        let watch = fork { hear_daemon(alone, mail) }
+        let watch = fork { hear_daemon(rest, alone, mail) }
         let status = run_accounts(turn, alone, mail)
         // The engine may have ended because the watch asked it to. What ignored that is still being stopped, so leaving
         // now would let it work on, beside the engine that takes over.
@@ -26,15 +27,16 @@ pub fn run_turn() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     0
 }
 
-/// Takes the notes that come after the turn, until the daemon's end of stdin closes. Then nobody can see or stop this turn any more, so everything it
+/// Takes the notes that come after the turn, `came` first, until the daemon's end of stdin closes. Then nobody can see or stop this turn any more, so everything it
 /// started has to end with it. A quiet engine would otherwise work on for minutes, beside its own replacement.
-priv fn hear_daemon(alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    let rest = std.bytes.Bytes.new()
-    while (std.sys.Stdio.read_in(mut rest) ?? 0) > 0 {
+priv fn hear_daemon(came: std.bytes.Bytes, alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let rest = came.clone()
+    loop {
         for line in vitals.core.take_lines(mut rest, MAX_LINE) {
             let note = std.json.decode<Note>(line) ?? continue
             std.sync.Shared.with_mutex(mail, { mut b => b.unread.push(note.clone()) })
         }
+        if (std.sys.Stdio.read_in(mut rest) ?? 0) == 0 { break }
     }
     std.sync.Shared.with_mutex(alone, { mut a => a = true })
     vitals.core.stop_below(std.sys.Process.pid().to_u64())
@@ -239,10 +241,18 @@ pub fn history(turn: Turn) -> str needs { std.sys.Fs } {
     if elsewhere.is_empty() || since.is_empty() { "$elsewhere$since" } else { "$elsewhere\n\n# What happened since it came here\n\n$since" }
 }
 
-priv fn read_turn() -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let line = std.bytes.Bytes.new()
-    while line.is_empty() || line.byte(line.len() - 1) != '\n' { if std.sys.Stdio.read_in(mut line)? == 0 { break } }
-    std.json.decode<Turn>(line.to_str()?)?
+/// The first line. A note can come right behind it, and stays in `rest`.
+fn read_turn(mut rest: std.bytes.Bytes) -> Turn needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    loop {
+        let data = rest.view_of()
+        for i in 0..data.len() {
+            if data[i] != '\n' { continue }
+            let turn = std.json.decode<Turn>(std.bytes.to_str(data[0..i])?)?
+            rest.consume(i + 1)
+            return turn
+        }
+        if std.sys.Stdio.read_in(mut rest)? == 0 { return std.json.decode<Turn>(rest.to_str()?)? }
+    }
 }
 
 priv fn run_engine(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host } {
