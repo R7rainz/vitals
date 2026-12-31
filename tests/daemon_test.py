@@ -1077,7 +1077,7 @@ if seen["mode"] == "manual":
 if seen["mode"] == "manual":
     step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
     seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"]
-if "hold" in prompt: __import__("time").sleep(600)
+if prompt == "hold": __import__("time").sleep(600)  # not when its lead hears of it
 """)
         lead, careful = self.new("go"), self.new("go")
         self.wait(lead, "idle"), self.wait(careful, "idle")
