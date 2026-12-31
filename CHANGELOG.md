@@ -13,10 +13,13 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - `@` in a message finds files and folders of the project while you type: `look at @appbl`. Enter puts the name in, Tab looks into a folder. What Git ignores is left out.
 - `!git status` runs a command yourself, at once, in the folder of the chat. You see what it prints, and the agent knows it with your next message. `Ctrl+C` ends it. It is one line with no blank after the `!`, and the last row says so before you press Enter. An error that you paste stays a message.
 - `/compact` makes a long conversation short: the agent goes on from a summary, and each message costs less again. Your chat stays whole on the screen. Say what matters with it: `/compact keep the numbers`. If it goes wrong or you stop it, the agent still knows everything.
-- `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
+- `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvchad`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
 - A small wave rolls while an agent works, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
 - Every colour comes from the theme you picked, also the grey ones and the thin lines.
+- Steps, commands, what they print and changed lines have colours: each kind of step its own, errors red, warnings yellow, files aqua. A thin line stands beside what a command printed, and another one parts each message of yours from what was before.
+- Answers have more colours: headings, lists, files, numbers and links each have their own, and code looks as in your editor, in a thin frame with the name of its language.
+- The theme `gruvchad`, with the colours of the one for Neovim. `theme.green`, `aqua`, `yellow` and `purple` change the new colours in every theme.
 - More colours around the chat, and each means one thing everywhere: every agent has a sign in the colour of its state, and mode, model, folder and branch have one each. Numbers go from green to yellow to red as they fill up, and keys and commands stand out from their words.
 - Thin lines set things apart: the list from the chat, the name of the chat from its text, and a frame around the message box and everything that opens. The frame of the box is in the colour of a question while an agent asks you something. In a small window there are none, so the text keeps its room.
 - While helpers work, the chat says that Ctrl+C stops them too, and how many.
@@ -33,7 +36,6 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. Only a terminal that does not tell its colours gets a painted ground, as before. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
 - `vitals resume`, `vitals --resume` and `/resume` show the chats of the folder you are in, also those from jcode and Claude Code. `Tab` shows all folders.
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
-- Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - What waits for you is a warm orange instead of pink. In the `orange` theme, and beside an orange accent of your own, it is blue.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll. They look the same everywhere: in `/resume`, while they wait over the box, and when you point at their time.

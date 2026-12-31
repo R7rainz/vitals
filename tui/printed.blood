@@ -193,7 +193,7 @@ priv fn part_at(line: str, at: u64, mut endless: str) -> (u64, Ink) {
     if b is '"' | '\'' | '`' { return quoted_at(line, at, mut endless) }
     if (is_letter(line, at) || b is '/' | '.' | '~') && (at == 0 || !is_letter(line, at - 1)) {
         let end = file_end(line, at)
-        if line[at..].starts_with("https://") || line[at..].starts_with("http://") { return (address_end(line, at), .Link) }
+        if address_end(line, at) is .Some(to) { return (to, .Link) }
         if is_file(line[at..end].clone()) && !(at > 0 && line.byte(at - 1) == '<') && !(end < line.len() && line.byte(end) == '(') { return (end, .Path) }
     }
     if !is_letter(line, at) {
@@ -282,9 +282,6 @@ priv fn is_mark(word: str) -> bool {
 
 // Names of files
 
-/// Endings beside those of `TONGUES`.
-const ENDINGS: str = " md txt rst html htm xml svg png jpg jpeg gif webp ico pdf csv log lock cfg conf mod sum vue svelte zig ex exs hs patch sqlite db zip gz tar tgz wasm woff2 mp4 mp3 wav mov "
-
 /// Whether `name` is a file or a folder for sure. `and/or` and `std.text` are none.
 fn is_file(name: str) -> bool {
     // Most words end here.
@@ -305,13 +302,5 @@ priv fn file_end(line: str, at: u64) -> u64 {
     let end = at
     while end < line.len() && (is_letter(line, end) || line.byte(end) is '.' | '/' | '-' | '~' | '+' | '@') { end += 1 }
     while end > at + 1 && line.byte(end - 1) == '.' { end -= 1 }
-    end
-}
-
-/// Where a web address from `at` on ends.
-fn address_end(line: str, at: u64) -> u64 {
-    let end = at
-    while end < line.len() && !(line.byte(end) is ' ' | '"' | '\'' | '`' | '<' | '>' | ')' | ']' | ',') && line.byte(end) < 128 { end += 1 }
-    while end > at + 1 && line.byte(end - 1) is '.' | ':' | ';' { end -= 1 }
     end
 }
