@@ -11,6 +11,8 @@ const HEAR_MS: u64 = 20
 /// How often the windows hear of one that runs. Also without news, for a window that was opened since.
 const SAY_OWN_MS: u64 = 500
 const SAY_AGAIN_MS: u64 = 2_000
+/// The longest that a message waits for a command that the person has ended.
+const ENDS_OWN_MS: u64 = 500
 /// Of what it printed so far.
 const SO_FAR: u64 = 2_000
 /// What is kept of its output, from the start and from the end.
@@ -121,8 +123,9 @@ priv fn look_at_own(mut all: Vec<OwnRun>) needs { OwnCommands, vitals.core.Hub, 
         if all[i].go_on() is .Some(end) {
             let OwnRun { job, child, kept, .. } = all.remove(i) ?? return
             child.abort()
-            OwnCommands.is_over(job.number)
+            // First on record, so that a message which waits for this end finds it.
             publish(ran(job, kept.text(), end, end.is_empty()))
+            OwnCommands.is_over(job.number)
         } else { i += 1 }
     }
 }
@@ -188,7 +191,10 @@ fn run_own(agent: vitals.core.Agent, command: str) needs { OwnCommands, std.sys.
 }
 
 /// Sends what the person wrote, with what they ran before it.
-fn send_yours(id: str, text: str, note: str, shown: str) needs { OwnCommands, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+fn send_yours(id: str, text: str, note: str, shown: str) needs { OwnCommands, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No } {
+    // What they have just ended is gone within moments, and this says how it ended.
+    let until = vitals.core.now_ms() + ENDS_OWN_MS
+    while OwnCommands.going(id).any({ c => c.ends }) && vitals.core.now_ms() < until { std.sys.Clock.sleep(std.time.millis(10)) }
     let report = told_own(vitals.core.Hub.home(), id)
     send(id, text, "", note, shown, report)?
     OwnCommands.was_told(id, report)
@@ -205,7 +211,7 @@ fn told_own(home: str, id: str) -> str needs { OwnCommands, std.sys.Fs } {
         if e.kind is "user" | "done" { alone = e.kind == "done" && e.why == "yes" }
         !told
     }) ?? 0
-    let parts: Vec<str> = [still(c) for c in OwnCommands.going(id).filter({ c => c.told != still(c) })]
+    let parts: Vec<str> = [still(c) for c in OwnCommands.going(id).filter({ c => c.told != still(c) && !newest.any({ e => e.call == "${c.number}" }) })]
     let room = MAX_OWN_TOLD
     for e in newest {
         let fits = e.detail.len() <= room
