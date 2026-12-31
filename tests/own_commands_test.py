@@ -41,7 +41,7 @@ class Commands(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
         self.wait(id, "idle")
         first, second = self.events(id, "user")[0], self.events(id, "message")[0]
-        self.assertTrue("(exit status 3)" in first["detail"] and "42" not in first["detail"], first)
+        self.assertTrue("(exit status 3)" in first["detail"] and "\n42\n" not in first["detail"], first)  # the name of the folder may have a 42
         self.assertTrue("$ echo $((40 + 2))\n42\n(exit status 0)" in second["detail"] and "exit status 3" not in second["detail"], second)
         self.assertNotIn("detail", self.events(id, "user")[-1])
 
