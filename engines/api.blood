@@ -122,11 +122,13 @@ priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex
     let (begun, rests) = (false, false)
     while step < MAX_STEPS {
         beside.look()
-        for (what, out) in std.mem.take(mut beside.ended) {
-            if rests { emit(t.begins(session, "The command in the background ended: $what")) }
-            if rests { step = 0 }
+        let ended = std.mem.take(mut beside.ended)
+        for (what, out) in ended { t.remember([user_line(without_key(ended_text(what, out), t.key))])? }
+        // Only then, because this process may be ended for it, see `go_on_anew` in daemon/behind.blood.
+        if rests && ended.get_cloned(0) is .Some(first) {
+            emit(t.begins(session, "The command in the background ended: ${first.0}"))
+            step = 0
             rests = false
-            t.remember([user_line(without_key(ended_text(what, out), t.key))])?
         }
         for n in std.sync.Shared.with_mutex(mail, { b => b.unread.clone() }) {
             if rests { step = 0 }

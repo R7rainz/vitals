@@ -207,7 +207,7 @@ fn phase_of(block: std.json.Value) -> Option<vitals.core.Event> {
 
 priv fn read_behind(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     let .Some(tasks) = v.get_view("tasks") else { return }
-    let newest: u64 = 0
+    let (newest, had): (u64, u64) = (0, read.behind)
     read.behind = tasks.len()
     for i in 0..tasks.len() {
         let .Some(task) = tasks.at_view(i) else { continue }
@@ -215,7 +215,9 @@ priv fn read_behind(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
         newest = number_at(task, "start_time")
         read.behind_what = clip(text_at(task, "description"), 300)
     }
-    out.push(vitals.core.Event { kind: "behind", call: "${read.behind}", text: if read.behind > 0 { read.behind_what.clone() } else { "" }, detail: "$newest" })
+    // It said how one ended just before this, and goes on with that a moment later.
+    let ended = if read.behind < had { read.ended.clone() } else { "" }
+    out.push(vitals.core.Event { kind: "behind", call: "${read.behind}", text: if read.behind > 0 { read.behind_what.clone() } else { "" }, detail: "$newest", why: ended })
 }
 
 priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {

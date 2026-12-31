@@ -906,7 +906,7 @@ args, told = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"
 # What the person wrote while the agent worked comes with words around it, which only one test is about.
 # What they ran before it stands behind it, with such words of its own.
 def bare(text):
-    while text.startswith("[Vitals: "): text = text.split("]\\n\\n", 1)[1]
+    while text.startswith("[Vitals: "): text = text.partition("]\\n\\n")[2]
     return text
 prompt = bare(told)
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
@@ -1287,21 +1287,22 @@ def answer(text):
     say(type="assistant", message={"content": [{"type": "text", "text": text}]})
     say(type="result", is_error=False, result=text, usage={"input_tokens": 10, "output_tokens": 5})
 def behind(*names): say(type="system", subtype="background_tasks_changed", tasks=[{"task_id": n, "description": n, "start_time": i + 1} for i, n in enumerate(names)])
+left = []  # those that run on when the first one ends
 def stay():
     threading.Thread(target=listen, daemon=True).start()
     command = subprocess.Popen(["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     open(folder + "-command", "w").write(str(command.pid))
-    behind("Watch the CI run")
+    behind("Watch the CI run", *left)
     answer("The answer to " + prompt)
     closed = False
     while command or not closed:
         if command and (os.path.exists(folder + "-ends") or os.path.exists(folder + "-ends-quietly")):
             command.kill(), command.wait()
             command = None
-            behind()
-            if os.path.exists(folder + "-ends"):
-                say(type="system", subtype="task_notification", summary='Background command "Watch the CI run" completed (exit code 0)')
-                begin(), answer("It is green")
+            goes_on = os.path.exists(folder + "-ends")
+            if goes_on: say(type="system", subtype="task_notification", summary='Background command "Watch the CI run" completed (exit code 0)')
+            behind(*left)
+            if goes_on: begin(), answer("It is green")
         try: note = came.get(timeout=0.02)
         except queue.Empty: continue
         closed = note is None
@@ -1361,6 +1362,35 @@ def stay():
         self.assertTrue(self.until(lambda: not any(a["state"] == "working" for a in self.call("GET", "/api/state")[1]["agents"])))
         self.assertEqual(self.call("POST", f"/api/agents/{chat}/undo", {"seq": self.events(chat, "changed")[0]["seq"], "sure": True})[0], 200)
         self.assertTrue(self.until(lambda: not os.path.exists(f"{repo}/written.txt")))
+
+    def test_a_chat_that_may_do_less_by_now_never_goes_on_in_its_old_process(self):
+        """The command runs on after the switch. When it ends the agent goes on by itself, and no model answers sooner than here."""
+        runs = self.claude_that(self.BEHIND.replace("begin(), answer(\"It is green\")", """begin(), time.sleep(0.3), open("late.txt", "w").close(), answer("It is green")""") + """
+seen["told"] = told
+if prompt == "two": left.append("Serve the page")
+if prompt in ("one", "two"): stay()
+""")
+        for setup, prompt in (({"mode": "plan"}, "one"), ({"mode": "ask"}, "two"), ({"effort": "low"}, "one")):
+            with self.subTest(setup):
+                repo, _ = self.project()
+                chat = self.in_project(repo, prompt)
+                self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+                pid = self.starts()[-1][0]
+                self.assertEqual(self.call("POST", f"/api/agents/{chat}", setup)[0], 200)
+                time.sleep(0.5)
+                self.assertEqual((self.lives(pid), self.agent(chat)["answered"]), (True, True))
+                before = len(runs())
+                self.put("cfg-ends", "yes")
+                a = self.wait(chat, "idle", seconds=10)
+                self.put("cfg-ends", "")
+                self.assertEqual((a["turns"], a["behind"], [e["text"] for e in self.events(chat, "woke")]), (1, 0, ['Background command "Watch the CI run" completed (exit code 0)']))
+                if "effort" in setup:
+                    self.assertEqual((os.path.exists(f"{repo}/late.txt"), len(runs())), (True, before))
+                    continue
+                self.assertEqual((os.path.exists(f"{repo}/late.txt"), self.lives(pid), len(runs())), (False, False, before + 1))
+                self.assertEqual(runs()[-1]["mode"], {"plan": "plan", "ask": "manual"}[setup["mode"]])
+                self.assertTrue(runs()[-1]["told"].startswith('[Vitals: this is not from the person. Background command "Watch the CI run" completed (exit code 0). You had started that'), runs()[-1]["told"])
+                self.assertEqual([e["text"] for e in self.events(chat, "note")], ["What you set for this chat ended the command in the background: Serve the page"] if prompt == "two" else [])
 
     def test_only_the_person_ends_a_command_in_the_background(self):
         self.claude_that(self.BEHIND + "stay()")
