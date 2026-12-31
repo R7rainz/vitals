@@ -65,7 +65,7 @@ export const old = {
 
 export const computer = {
   title: "Your own programs go first.",
-  text: "While the computer is busy, the agents take turns. Up to 8 of them work at once, and the others wait for a place. One that is done is a file on the disk without a process. A Mac with its lid open stays awake while an agent works.",
+  text: "When the computer is busy, no agent stops for that. They all go on, behind your own programs. One that is done is a file on the disk without a process. A Mac with its lid open stays awake while an agent works.",
 }
 
 /// A few of config/themes.blood, with the colours from there. A test compares them, and counts all.
@@ -99,7 +99,7 @@ export const early = {
 export const start = {
   title: "Open a project and type vitals.",
   text: "This line checks the download and puts two programs into `~/.local/bin`, nothing else. The first start says whether you are logged in, and helps when you are not.",
-  need: "You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer, such as Ubuntu 22.04. Also Git, and Claude Code with a login or an API key.",
+  need: "You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer, such as Ubuntu 22.04. Also Git, and one of these: Claude Code with a login, or an API key.",
   guide: "Read the guide",
 }
 

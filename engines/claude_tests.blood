@@ -59,6 +59,20 @@ test "a message is read when it comes back under our number, and the second end 
     assert first[0].cost_micros == 1000 && second[0].cost_micros == 500 && read.results == 2
 }
 
+test "a total counts from the start of the conversation, so each turn has only what came on top" {
+    // Seven turns of 150 each, in a process of its own, as Claude Code 2.1.358 says it.
+    let (booked, before): (Vec<u64>, u64) = ([], 0)
+    for n in 1..8u64 {
+        let read = ClaudeRead { account: "main", counted: before }
+        booked.push(translate(mut read, END.replace("0.001", "${n * 150}e-6"))[0].cost_micros)
+        before = read.counted
+    }
+    assert booked == [150, 150, 150, 150, 150, 150, 150] && before == 1050
+    // Less than before: it began to count anew.
+    let read = ClaudeRead { account: "main", counted: 1050 }
+    assert translate(mut read, END.replace("0.001", "0.0002"))[0].cost_micros == 200
+}
+
 test "a message is one line for Claude Code, whatever is in it" {
     let line = input_line("a\n\"b\"", note_uuid(1))
     let v = std.json.Value.parse(line)?
@@ -301,14 +315,6 @@ test "numbers no turn can reach are capped, and an impossible time is no time" {
     let limit = ClaudeRead { account: "main" }
     let _ = translate(mut limit, r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":18446744073709551615}}"#)
     assert limit.ending is .Some(.AccountDown { reason: "limit", until: 0, window: "" })
-}
-
-test "the hook asks for room for its own agent, and does not get the key" {
-    let turn = Turn { agent: "a1", dir: "/", prompt: "go", home: "/", port: 7717 }
-    let hook = room_hook(turn, "the-key")
-    let _ = std.json.Value.parse(hook)?
-    assert hook.contains("\"http://127.0.0.1:7717/room/a1/${vitals.core.room_pass("the-key", "a1")}\"")
-    assert !hook.contains("the-key")
 }
 
 test "a conversation of the person goes on under an id of its own, and only that one" {

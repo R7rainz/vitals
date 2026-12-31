@@ -9,8 +9,6 @@ pub struct Caller {
     pub port: u64
     /// How much the agent may do in this turn, see `core/mode.blood`.
     pub mode: str = "auto"
-    /// The number of the step it runs, for a command that may have to wait for its place. See `room.blood`.
-    pub call: str = ""
     /// Claude Code's own file, in which the person's MCP servers are. Empty for none.
     pub lists: str = ""
 }
@@ -53,8 +51,8 @@ pub fn team_tools(kinds: Vec<vitals.config.Kind>) -> Vec<Tool> {
     [
         Tool {
             name: "start_helper"
-            about: "Start another agent on a part that stands alone. Start all you need, then end your turn: you are woken once, with every result. Never wait or poll."
-            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words"},"task":{"type":"string","description":"Goal, limits and how to check it. It cannot see this chat"},"own_copy":{"type":"boolean","description":"Its own Git branch, when several edit files at once"},"after":{"type":"array","items":{"type":"string"},"description":"Ids of helpers to wait for. It gets their results"},"kind":{"type":"string","description":"KINDS"}},"required":["name","task"]}"#.replace("\"KINDS\"", std.json.encode(choice))
+            about: "Start another agent on a part that stands alone. They all work at the same time. Start all you need, then end your turn: you are woken once, with every result. Never wait or poll."
+            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words"},"task":{"type":"string","description":"Goal, limits and how to check it. It cannot see this chat"},"own_copy":{"type":"boolean","description":"Its own Git branch, when several edit files"},"after":{"type":"array","items":{"type":"string"},"description":"Ids of helpers, only when it needs their results to begin"},"kind":{"type":"string","description":"KINDS"}},"required":["name","task"]}"#.replace("\"KINDS\"", std.json.encode(choice))
         }
         Tool {
             name: "stop_helper"
@@ -104,7 +102,7 @@ priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Clie
     })
     let made = post(caller, "/api/agents", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
     let id = (std.json.decode<vitals.core.Agent>(made) ?? me).id.clone()
-    ToolOutput.good("${want.name} ${if want.after.is_empty() { "started" } else { "waits for its turn" }} with id $id. You will be woken with its result.")
+    ToolOutput.good("${want.name} ${if want.after.is_empty() { "started" } else { "starts when those have finished," }} with id $id. You will be woken with its result.")
 }
 
 priv fn stop_helper(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {

@@ -87,21 +87,17 @@ priv fn until(happened: || -> bool from { happened }) -> bool needs { std.sys.Cl
     false
 }
 
-/// What goes on around the step of `id` while it waits, on a busy computer with a single slot, up to its place in the line.
-priv fn answer_it(home: str, id: str, other: str, now: u64) needs { OwnCommands, Room, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+/// What goes on around the step of `id` while it waits, with a single slot.
+priv fn answer_it(home: str, id: str, other: str) needs { OwnCommands, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     assert until({ => vitals.core.Hub.find(id) is .Some(a) && a.asks_step })
-    // While the person thinks another turn has the slot, another one the place, and another command may start.
+    // While the person thinks another turn has the slot.
     assert Queue.take() is .Some(j) && j.agent == other
-    assert Room.turn_may_start("t2", false, now) && Room.command_may_start("x", "1", 7, now) && !Room.has_command(id)
+    assert !(std.sys.Fs.exists("$home/$id") ?? true)
     let asked = vitals.core.Hub.find(id) ?? vitals.core.Agent { id: "", name: "", dir: "" }
     assert (try answered(asked, "yes", asked.question)) is .Ok(true)
-    // The yes lets it into the line, and no further.
-    assert until({ => vitals.core.Hub.find(id) is .Some(a) && a.held })
-    assert !(std.sys.Fs.exists("$home/$id") ?? true) && !Room.has_command(id)
-    Room.command_ended("x", "1")
 }
 
-test "a question holds up nobody, and its command starts only after the yes and when the computer has room" {
+test "a question holds up nobody, and its command starts only after the yes" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -116,7 +112,7 @@ test "a question holds up nobody, and its command starts only after the yes and 
         match hand.send(server) { .Ok(_) => (), .Err(.Closed(s)) => s.close(), .Err(.Full(s)) => s.close() }
         let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
         provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Monitor.Live, Logins.Live, Keepers.Live, OwnCommands.Live, Others.Live, Addresses.Live, Schedule.Live(home, []), Updates.Live(home, "1", ""), http.SseHub.Memory(http.SseHubConfig {}) } {
-            provide { Room.Live(handle), http.DnsLookup, http.ClientFetch(local) } { scope {
+            provide { http.DnsLookup, http.ClientFetch(local) } { scope {
                 for x in ["a1", "b1", "a2", "b2"] { vitals.core.Hub.add(vitals.core.Agent { id: x.clone(), name: x.clone(), dir: home.clone(), mode: "ask" })? }
                 let web = fork {
                     provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, port, 1, home, vitals.elsewhere.Places {}, "") } {
@@ -128,24 +124,19 @@ test "a question holds up nobody, and its command starts only after the yes and 
                 Queue.limit(1)
                 // Our own tool, and what Claude Code calls before its own.
                 for (id, other, ours) in [("a1", "b1", true), ("a2", "b2", false)] {
-                    let now = vitals.core.now_ms()
-                    assert (try send(id, "Go", "you")) is .Ok(_)
+                    assert (try send(id, "Go", "lead")) is .Ok(_)
                     assert Queue.take() is .Some(j) && j.agent == id
                     assert Queue.submit(Job { agent: other.clone(), prompt: "", from: "lead" })
-                    Room.seen(.Some(Strain { cores: 4, load: 9.0 }), now)
-                    assert Room.turn_may_start(id, true, now) && Room.turn_may_start("t1", false, now) && !Room.turn_may_start("t2", false, now)
                     publish(vitals.core.Event { kind: "status", agent: id.clone(), text: "Starting" })
-                    let caller = vitals.tools.Caller { agent: id.clone(), home: home.clone(), port, mode: "ask", call: "s1" }
+                    let caller = vitals.tools.Caller { agent: id.clone(), home: home.clone(), port, mode: "ask" }
                     let command = "{\"command\":\"touch $home/$id\"}"
-                    let around = fork { answer_it(home, id, other, now) }
+                    let around = fork { answer_it(home, id, other) }
                     let out = if ours { vitals.tools.run_tool("run_command", command, home, [], caller) } else {
                         vitals.tools.run_shared("allow_step", "{\"tool_name\":\"Bash\",\"tool_use_id\":\"s1\",\"input\":$command}", home, [], caller)
                     }
                     around.join_ok()
-                    assert out.ok && Room.has_command(id) && (std.sys.Fs.exists("$home/$id") ?? false) == ours
+                    assert out.ok && (std.sys.Fs.exists("$home/$id") ?? false) == ours
                     assert ours || out.text.starts_with("{\"behavior\":\"allow\"")
-                    Room.command_ended(id, "")
-                    for x in ["t1", "t2"] { Room.turn_ended(x) }
                     for x in [id.clone(), other.clone()] {
                         assert Queue.finish(x) is .None
                         Queue.free(x)

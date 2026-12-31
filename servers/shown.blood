@@ -1,63 +1,95 @@
-/// What a server starts, or which address it opens, for the person who is asked whether that may happen. Values that could be secrets are
-/// left out, but only what looks like one: nothing that a shell would run may hide behind such a name.
+/// What a server starts, or which address it opens, for the person who is asked whether that may happen, and what of it is hidden. An argument is
+/// what runs, so it is shown unless it surely is a secret, and nothing that a shell would run hides behind such a name. A variable or a header is
+/// hidden unless there is a reason to show it, and the person sees that something is there. The answers of the server are cleaned of the same, see
+/// `secrets_of`.
 namespace vitals.servers
 
 const HIDDEN: str = "[hidden]"
-/// Of one server.
+/// Of one server, as long as all its words fit into that. Then the longest are cut first, so that no word is out of sight.
 const MAX_SHOWN: u64 = 1_000
-/// Besides letters and digits. A value with any other sign is shown.
+/// So much is left of a long one in any case.
+const LEAST: u64 = 40
+/// Besides letters and digits. An argument with any other sign is shown.
 const PLAIN: Vec<u8> = ['-', '_', '.', '+', '/', '=', '~', ':', '@', '#', '%', '!', '*', ',', '^']
 
-/// `npx mail --port 80 --token [hidden]  with MAIL_KEY=[hidden]`
+/// `npx mail --port 80 --token [hidden]  with LEVEL=debug, MAIL_KEY=[hidden, 24 letters]`
 fn Wish.shown(w: Wish) -> str {
-    let out = if w.url.is_empty() { one_word(w.command) } else { one_word(shown_address(w.url)) }
-    if w.url.is_empty() { for i in 0..w.args.len() { out.push(" ${one_word(shown_arg(w.args, i))}") } }
+    let words: Vec<str> = [one_word(if w.url.is_empty() { w.command } else { shown_address(w.url) })]
+    if w.url.is_empty() { for i in 0..w.args.len() { words.push(one_word(shown_arg(w.args, i))) } }
     let set = w.env.entries()
     set.append_move(w.headers.entries())
-    let with = [one_word("$name=${if is_reference(value) { value } else { HIDDEN }}") for (name, value) in set]
+    let h = Hider {}
+    let with = [h.setting(name, value) for (name, value) in set]
     with.sort()
-    if !with.is_empty() { out.push("  with ${std.text.join(with, ", ")}") }
-    if out.len() <= MAX_SHOWN { return out }
-    let end = out.floor_char_boundary(MAX_SHOWN)
-    "${out[0..end]}... and ${out.len() - end} more letters"
+    let cap = MAX_SHOWN
+    while cap > LEAST && length(words, cap) + length(with, cap) > MAX_SHOWN { cap = cap * 3 / 4 }
+    let (out, left): (Vec<str>, u64) = ([], MAX_SHOWN)
+    for x in words {
+        // The first ones may take all the room, because what runs should be cut as late as possible.
+        out.push(clipped(x, std.num.max<u64>(cap, left)))
+        left = left.saturating_sub(x.len() + 1)
+    }
+    let line = std.text.join(out, " ")
+    if with.is_empty() { line } else { "$line  with ${std.text.join([clipped(x, cap) for x in with], ", ")}" }
+}
+
+priv fn length(words: Vec<str>, cap: u64) -> u64 {
+    let n: u64 = 0
+    for w in words { n += std.num.min<u64>(w.len(), cap) }
+    n
+}
+
+priv fn clipped(text: str, cap: u64) -> str {
+    let most = std.num.max<u64>(cap, LEAST)
+    if text.len() <= most { return text.clone() }
+    let end = text.floor_char_boundary(most)
+    "${text[0..end]}... and ${text.len() - end} more letters"
 }
 
 /// In quotes when it has blanks or lines in it, so that one of these cannot pass for several.
 fn one_word(text: str) -> str { if text.is_empty() || std.text.split_whitespace(text).len() != 1 || text.contains("\"") || text.trim() != text { std.json.encode(text) } else { text.clone() } }
 
 fn shown_arg(args: Vec<str>, i: u64) -> str {
-    let (_, from) = secret_in(args, i) ?? return shown_address(args[i])
-    let value = args[i][from..args[i].len()].clone()
-    "${args[i][0..from]}${masked(value)}"
+    let arg = args[i].clone()
+    let (name, from) = secret_in(args, i) ?? return shown_address(arg)
+    let value = arg[from..arg.len()].clone()
+    let option = arg.starts_with("-")
+    let has_colon = from > 0 && !arg[0..from].contains("=")
+    // `perl -etoken:evil`: behind an option `name: value` is code, only `-H` takes a header.
+    let is_code = option && has_colon && !arg.starts_with("-H")
+    // `npx --no-auth evil`: this one takes no value.
+    let is_free = name.starts_with("--no-")
+    // `npx --auth evil`: that one may take none. `token:evil` can be a script or an image, and `token=evil.js` a file. A header never runs.
+    let is_header = i > 0 && args[i - 1] is "-H" | "--header"
+    let is_name = can_name(value) && (from == 0 || !option && !is_header && (has_colon || arg.contains(".") || arg.contains("/")))
+    if is_code || is_free || is_name { arg } else { "${arg[0..from]}${masked(value)}" }
 }
 
 /// An address with what it says about who asks left out: `https://[hidden]@host/mcp?key=[hidden]`. Any other text as it is.
-fn shown_address(text: str) -> str {
+fn shown_address(text: str, deep: u64 = 0) -> str {
     let at = (try text.find("://")).ok() ?? return text.clone()
-    let rest = text[at + 3..text.len()].clone()
-    let end: u64 = 0
-    while end < rest.len() && !(rest.byte(end) is '/' | '?' | '#') { end += 1 }
-    let (host, path) = (rest[0..end].clone(), rest[end..rest.len()].clone())
-    let out = text[0..at + 3].clone()
-    if (try host.rfind("@")) is .Ok(i) {
-        let who = host[0..i].clone()
-        out.push("${masked(who)}${host[i..host.len()]}")
-    } else { out.push(host) }
-    let p = path.split_once("?") ?? return "$out$path"
-    let parts: Vec<str> = []
-    for part in p.after.split("&") { parts.push(if (try part.split_once("=")) is .Ok(v) { "${v.before}=${masked(v.after)}" } else { part.clone() }) }
+    let (who, rest) = who_in(text[at + 3..text.len()].clone())
+    let out = "${text[0..at + 3]}${if who.is_empty() { "" } else { "${masked(who[0..who.len() - 1].clone(), deep)}@" }}"
+    let p = rest.split_once("?") ?? return "$out$rest"
+    let parts = [if (try part.split_once("=")) is .Ok(v) { "${v.before}=${masked(v.after, deep)}" } else { part.clone() } for part in p.after.split("&")]
     "$out${p.before}?${std.text.join(parts, "&")}"
 }
 
-/// The value of something that is a secret by its name.
-priv fn masked(value: str) -> str {
-    for scheme in ["Bearer ", "Basic "] { if (try std.text.strip_prefix(value, scheme)) is .Ok(rest) { return "$scheme${masked(rest)}" } }
-    if value.contains("://") { return shown_address(value) }
+/// An address without its `https://`, in who asks and the rest: `me:abc@` and `host/mcp`.
+priv fn who_in(rest: str) -> (str, str) {
+    let end: u64 = 0
+    while end < rest.len() && !(rest.byte(end) is '/' | '?' | '#') { end += 1 }
+    let i = (try rest[0..end].rfind("@")).ok() ?? return ("", rest.clone())
+    (rest[0..i + 1].clone(), rest[i + 1..rest.len()].clone())
+}
+
+/// The value of an argument that is a secret by its name. One value can stand in another, and `deep` keeps a made-up file from going on forever.
+priv fn masked(value: str, deep: u64 = 0) -> str {
+    if deep == 9 { return value.clone() }
+    for scheme in ["Bearer ", "Basic "] { if (try std.text.strip_prefix(value, scheme)) is .Ok(rest) { return "$scheme${masked(rest, deep + 1)}" } }
+    if value.contains("://") { return shown_address(value, deep + 1) }
     // A name says nothing, what stands in for it can.
-    if value.starts_with("$${") && value.ends_with("}") && (try value.find(":-")) is .Ok(i) {
-        let instead = value[i + 2..value.len() - 1].clone()
-        return "${value[0..i + 2]}${masked(instead)}}"
-    }
+    if value.starts_with("$${") && value.ends_with("}") && (try value.find(":-")) is .Ok(i) { return "${value[0..i + 2]}${masked(value[i + 2..value.len() - 1].clone(), deep + 1)}}" }
     if value.is_empty() || is_place(value) { return value.clone() }
     for i in 0..value.len() { if !(is_letter(value.byte(i)) || PLAIN.contains(value.byte(i))) { return value.clone() } }
     HIDDEN.clone()
@@ -71,4 +103,78 @@ priv fn is_reference(value: str) -> bool {
     true
 }
 
-priv fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b >= 0x80 }
+/// Goes through the variables and headers once, for the question and for what is taken out of the answers, so that both are always the same.
+struct Hider {
+    /// Name and value of what is hidden.
+    found: Vec<(str, str)> = []
+    /// What is taken out only as a whole.
+    exact: Vec<Secret> = []
+    /// Who asks in an address, where that is shown.
+    seen: Vec<str> = []
+}
+
+fn Hider.setting(mut h: Hider, name: str, value: str) -> str {
+    if h.reason_to_show(name, value) is .Some(text) { return one_word("$name=$text") }
+    "${one_word(name)}=${h.hide(name, value)}"
+}
+
+/// The value as the person sees it. `.None` when nothing says that it may be seen.
+priv fn Hider.reason_to_show(mut h: Hider, name: str, value: str) -> Option<str> {
+    // It only names what this computer has.
+    if is_reference(value) { return .Some(value.clone()) }
+    // It says what runs, so it is treated like arguments.
+    if ends_in(name, STEERS) {
+        let words = value.split(" ")
+        h.words(words)
+        return .Some(std.text.join([shown_arg(words, i) for i in 0..words.len()], " "))
+    }
+    if has_any(name, SECRET_PARTS) { return .None }
+    if is_harmless(value) || ends_in(name, PLACES) && !value.contains("://") { .Some(value.clone()) } else { h.host(name, value) }
+}
+
+/// The secrets among arguments, also those that are shown because they may run.
+fn Hider.words(mut h: Hider, args: Vec<str>) {
+    for i in 0..args.len() {
+        if secret_in(args, i) is .Some(s) { h.keep(s.0, args[i][s.1..args[i].len()].clone()) } else if args[i].contains("://") && (args[i].contains("?") || args[i].contains("@")) { h.keep("address", args[i]) }
+    }
+}
+fn Hider.keep(mut h: Hider, name: str, value: str) { if !is_place(value) { h.found.push((name.clone(), value.clone())) } }
+
+/// The address in a variable: `postgres://me:[hidden, 6 letters]@localhost/db`. The person should see where it goes, and nothing else of it unless it
+/// is harmless.
+priv fn Hider.host(mut h: Hider, name: str, value: str) -> Option<str> {
+    let p = value.split_once("://") ?? return .None
+    let (who, rest) = who_in(p.after)
+    let end: u64 = 0
+    while end < rest.len() && !(rest.byte(end) is '/' | '?' | '#') { end += 1 }
+    let (host, path) = (rest[0..end].clone(), rest[end..rest.len()].clone())
+    // With an `@` further on, a password with a `/` in it can be what looks like the host.
+    if host.is_empty() || !is_harmless(p.before) || !(is_harmless(host) || is_plain(host) && host.contains(".") && has_only_port(host)) || path.contains("@") { return .None }
+    let out = "${p.before}://"
+    // As a whole it is no secret when only the password in it is hidden, and that one is taken out even if it is short.
+    let whole = !is_harmless(path)
+    if (try who.split_once(":")) is .Ok(w) {
+        if !is_harmless(w.before) { return .None }
+        h.seen.push(w.before.clone())
+        let word = w.after[0..w.after.len() - 1].clone()
+        out.push("${w.before}:${if is_reference(word) { word } else { h.hide(name, word) }}@")
+        if !is_reference(word) { h.exact.push(Secret { value: ":$word@", instead: ":[password hidden]@" }) }
+    } else if who.len() > SHORTEST || !is_harmless(who) {
+        // A longer name than `git@` can be a token.
+        whole = true
+        out.push("${h.hide(name, who[0..who.len() - 1].clone())}@")
+    } else { out.push(who) }
+    if whole { h.exact.push(Secret { value: value.clone(), instead: "[$name hidden]" }) }
+    if is_harmless(path) { return .Some("$out$host$path") }
+    // `?key=abc`
+    for part in path.split("&") { if (try part.split_once("=")) is .Ok(v) { h.found.push((name.clone(), v.after.clone())) } }
+    .Some("$out$host${path[0..1]}${h.hide(name, path[1..path.len()].clone())}")
+}
+
+/// `[hidden, 24 letters]`
+priv fn Hider.hide(mut h: Hider, name: str, value: str) -> str {
+    h.found.push((name.clone(), value.clone()))
+    let n: u64 = 0
+    for _ in value.chars() { n += 1 }
+    "[hidden, ${if n == 1 { "1 letter" } else { "$n letters" }}]"
+}

@@ -77,13 +77,13 @@ export function Old() {
   )
 }
 
-/// Your build in white. While it runs, one agent works at a time, and before and after it all of them.
+/// Your build in white. While it runs, the agents go on beside it. One of them is done before the end, and nothing of it runs any more.
 const TURNS: Track[] = [
   { color: WHITE, beats: [18, 21, 24, 27, 30, 33, 36, 39, 42], off: [[0, 16], [45, 64]] },
-  { color: SILVER, beats: [3, 10, 18, 49, 56] },
-  { color: SILVER, beats: [5, 12, 25, 47, 54, 61], last: MINT },
-  { color: SILVER, beats: [2, 9, 32, 51, 58] },
-  { color: SILVER, beats: [6, 13, 39, 48, 55, 62] },
+  { color: SILVER, beats: [3, 11, 19, 27, 35, 43, 51, 59] },
+  { color: SILVER, beats: [5, 14, 23, 32, 41, 50, 60], last: MINT },
+  { color: SILVER, beats: [2, 9, 16, 24, 31, 38, 46], off: [[49, 64]] },
+  { color: SILVER, beats: [6, 16, 25, 35, 45, 55] },
 ]
 const NAMES = ["Your build", "Page", "Tests", "Receipts", "Search"]
 

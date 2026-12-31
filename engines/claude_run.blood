@@ -5,11 +5,11 @@ namespace vitals.engines
 const MAX_LINE: u64 = 16 * 1024 * 1024
 /// How much of what it wrote as errors is told when it gives no other reason.
 const MAX_SAID: u64 = 600
-/// The longest that its errors wait to be taken while no answer comes, the longest wait for more of them at the end, and how
-/// long they are taken after the end in all.
-const LOOK_NS: u64 = 1_000_000_000
+/// The longest that a message of the daemon and its errors wait to be taken while no answer comes, the longest wait for more of them at
+/// the end, and how long they are taken after the end in all.
+const LOOK_NS: u64 = 200_000_000
 /// When its last command in the background ends it goes on at once. After so many looks without a word it will not.
-const MAX_SILENT: u64 = 10
+const MAX_SILENT: u64 = 50
 const LAST_LOOK_NS: u64 = 200_000_000
 const LAST_LOOKS_NS: u64 = 500_000_000
 
@@ -48,12 +48,6 @@ pub fn run_claude(turn: Turn, account: vitals.accounts.Account, mail: std.sync.S
 priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, rules: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command(claude_program(std.sys.Env.vars()))
     cmd.args = claude_args(turn, account.id, mcp_config(turn, vitals.accounts.profile_path("", std.sys.Env.vars())), trusted, rules)
-    let key = std.sys.Fs.read_text("${turn.home}/key") ?? ""
-    // A place that is taken before the question would stay taken until the person answers. So `allow_step` asks for it after a yes.
-    if !key.is_empty() && turn.mode != vitals.core.ASK {
-        cmd.args.push("--settings")
-        cmd.args.push(room_hook(turn, key.trim()))
-    }
     cmd.cwd = turn.dir.clone()
     cmd.env = .Some(claude_env(std.sys.Env.vars(), account.config_dir))
     let options = std.sys.SpawnOptions.piped()
@@ -64,7 +58,8 @@ priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, ru
     }
     let prompt = prompt_for(turn, account.id)
     let sent = try child.write_all(input_line(prompt, ""))
-    let read = ClaudeRead { account: account.id.clone(), asks: turn.mode == vitals.core.ASK }
+    // While it starts, so nobody waits for this.
+    let read = ClaudeRead { account: account.id.clone(), counted: if turn.goes_on_with(account.id) { cost_before(login_folder(account), turn.session) } else { 0 }, asks: turn.mode == vitals.core.ASK }
     // Also after a prompt that was not taken: what ended so early said why.
     let said = pump_lines(mut child, mut read, mail)
     let _ = child.wait() ?? std.sys.Exit.Code { code: 1 }
@@ -83,19 +78,11 @@ priv fn mcp_config(turn: Turn, lists: str) -> str needs { std.sys.Process } {
     "{\"mcpServers\":{\"vitals\":{\"command\":${std.json.encode(program)},\"args\":$args,\"alwaysLoad\":true,\"timeout\":$A_WEEK_MS}}}"
 }
 
-/// Settings that make Claude Code ask the daemon before each command. The answer comes when there is room for it, and any other
-/// end lets the command run. It starts no program, which would cost every command 20 ms, and gets no key: see `room_pass`.
-fn room_hook(turn: Turn, key: str) -> str {
-    let url = std.json.encode("http://127.0.0.1:${turn.port}/room/${turn.agent}/${vitals.core.room_pass(key, turn.agent)}")
-    "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"http\",\"url\":$url,\"timeout\":600}]}]}}"
-}
-
 /// The prompt, led by what already happened when this account does not know the conversation.
 pub fn prompt_for(turn: Turn, account: str) -> str {
-    let continues = !turn.session.is_empty() && turn.session_account == account
     // With the message and not with the instructions, which must stay the same for the provider's cache.
     let asks = if vitals.core.only_reads(turn.mode) { "${turn.prompt}\n\n$PLAN_NOTE" } else { turn.prompt.clone() }
-    if continues || turn.handoff.is_empty() { return asks }
+    if turn.goes_on_with(account) || turn.handoff.is_empty() { return asks }
     "You are continuing work that was started earlier. What happened so far:\n${turn.handoff}\n\nDo not repeat finished steps. The request now:\n$asks"
 }
 
@@ -193,7 +180,7 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
                         let _ = vitals.core.stop_tree(child.pid().to_u64(), [])
                     }
                     // Another account goes on, or nobody. It must not begin with the next message meanwhile.
-                    if !unread.is_empty() { let _ = try std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM) }
+                    if !unread.is_empty() { std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM) ?? () }
                     child.close_stdin()
                     open = false
                 }

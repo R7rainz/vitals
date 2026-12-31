@@ -39,7 +39,7 @@ You need a Mac with Apple silicon or Linux, `git`, and Claude Code or an API key
 <details><summary>Which systems, and what to do when vitals is not found</summary>
 
 - A Mac needs macOS 15 or newer. Linux needs glibc 2.34 or newer (such as Ubuntu 22.04 or Debian 12), and nobody has used it there by hand yet.
-- Claude Code has to be installed and logged in.
+- You need one of these: Claude Code, installed and logged in, or an API key.
 - The line checks the download and puts two programs into `~/.local/bin`, nothing else.
 - Would you rather build it yourself? [CONTRIBUTING.md](../CONTRIBUTING.md) shows how.
 - If your terminal says `command not found: vitals`, run this, and add the same line to `~/.zshrc` (Bash: `~/.bashrc`), so that new windows know it too:
@@ -59,7 +59,7 @@ vitals
 
 ![Somebody types: Fix the invoice total. Enter sends it. While a small wave rolls, the agent reads the file, changes one line and runs the test. Then it says what was wrong.](media/guide/ask.gif)
 
-Type what you want done and press Enter. The agent works in this folder.
+Type what you want done and press Enter. The agent works in this folder. It changes files and runs commands without asking you, and `Shift+Tab` changes that.
 
 <details><summary>More about your first chat</summary>
 
@@ -300,8 +300,7 @@ A long text is cut in the question, and it says so. Ctrl+O shows the step above 
 **While it waits:**
 
 - **Other agents go on.** It does not count as one of the agents at work, unless more questions are open than `slots` allows agents. Its turn is still running, so the Mac stays awake for it, and Ctrl+C stops it.
-- **After your answer it goes on at once**, also when 8 agents work already. The one place more for your own messages is taken then, so your next message may wait until an agent is done.
-- **After your yes a command may still wait a moment** when the computer is busy, like every other command.
+- **After your answer it goes on at once**, also when 8 agents work already.
 
 </details>
 
@@ -423,7 +422,8 @@ Type `@` and some letters of its name. Enter puts the name into your message.
 <details><summary>More about your own commands</summary>
 
 - It works in every mode, also while the agent works. It is your command and runs with your rights, and you see what it prints while it runs.
-- It is one line that begins with `!`, with no blank after that. As long as Enter would run it, the last row says `run in your shell`. Everything else is a message, such as an error you paste that begins with `! Undefined` or has more than one line.
+- It is one line that begins with `!`, with no blank after that. As long as Enter would run it, the last row says `run in your shell`. Everything else is a message, such as an error you paste that begins with `! Undefined` or has more than one line, and a long text that shows as `[pasted 2400 letters]`.
+- On the screen with all agents, `@Shop !git status` runs it in the folder of that chat.
 - Ctrl+C ends it, and the agent goes on. A second Ctrl+C stops the agent, as always. A command also ends when you stop or close the chat, and when Vitals ends.
 - Up brings it back, to run it again.
 - It runs in your own shell, but without your aliases, and it cannot ask you anything: a program that waits for keys gets none. Each one starts in the folder of the chat, so a `cd` counts only within its own line.
@@ -433,12 +433,13 @@ Type `@` and some letters of its name. Enter puts the name into your message.
 
 ## Many chats at once
 
-Each chat is an agent of its own. 8 work at once, and more wait their turn.
+Each chat is an agent of its own. What you send starts at once, however many agents work.
 
 <details><summary>What many chats cost</summary>
 
 - A chat that is done is a file on disk without a process, so having many open costs little. In `ask`, a chat that waits for your yes keeps its process.
-- The setting for the 8 is `slots`. One place more is only for what you send yourself, so a message of yours starts at once although 8 agents work.
+- Of the agents that other agents and automations start, 8 work at once, and more wait for their turn. The setting is `slots`. What you send yourself takes none of these places.
+- No agent waits because the computer is busy. All of them run behind your own programs.
 
 </details>
 
@@ -716,11 +717,11 @@ Vitals runs it after each turn with changes. Only you can set it. It needs a Git
 
 ![Somebody types /undo and picks the message that changed a file. Vitals asks, y says yes, and the chat says that it is undone.](media/guide/undo.gif)
 
-`/undo` lists your messages that changed files. Enter takes one, and `y` puts its files back as they were. **It cannot take back what a command did elsewhere, or files that Git ignores.**
+`/undo` lists your messages that changed files. Enter takes one, and `y` puts its files back as they were. **It cannot take back what a command did elsewhere, or files that Git ignores.** It needs a Git project.
 
 <details><summary>More about undo</summary>
 
-It never touches your branch or what you staged, and it stops when somebody changed the same file since. When it takes back the work of several messages together, it says so. It needs a Git project.
+It never touches your branch or what you staged, and it stops when somebody changed the same file since. When it takes back the work of several messages together, it says so.
 
 </details>
 
@@ -730,7 +731,11 @@ An MCP server gives agents tools for something outside your project, such as you
 
 ### See them, and switch one off
 
+![Somebody types /servers. The list shows tickets and calendar, which are the person's own, and orders, which comes with the project. The arrow goes to one, Enter switches it off, and the list says so.](media/guide/servers.gif)
+
 `/servers` shows them all. Enter switches one off or on, only in Vitals.
+
+**With an API key an agent in `auto` calls every tool by itself.** The safety check of Claude Code is not there then.
 
 <details><summary>When they run</summary>
 
@@ -745,13 +750,14 @@ An MCP server gives agents tools for something outside your project, such as you
 
 | Mode | What it may do |
 |---|---|
-| `auto` | It uses tools that only read by itself. Claude Code's safety check looks at every other call, as it does with a command. **With an API key there is no such check, so the agent then calls every tool by itself** |
+| `auto` | It uses tools that only read by itself. Claude Code's safety check looks at every other call, as it does with a command. With an API key there is no such check |
 | `plan` | It gets only tools that change nothing |
 | `ask` | You say yes to each call, and see the server, the tool and all that it is given |
 
 - Whether a tool changes nothing is what its server says. Vitals cannot check that. Switch a server off when you do not trust it.
-- The servers of a project run only after your `/trust`, and are off again when its `.mcp.json` changes. The question and `/servers` show what each one would start, or which address it opens. Passwords in it show as `[hidden]`.
-- Passwords in the settings of a server reach only that server. They are taken out of what it answers.
+- The servers of a project run only after your `/trust`, and are off again when its `.mcp.json` changes. The question and `/servers` show what each one would start, or which address it opens, with its settings. Of a very long one you see the beginning.
+- What could be a password shows as `[hidden]`. A variable or header is shown when it says what runs, such as `NODE_OPTIONS`, or when it is harmless, such as `LEVEL=debug`. Any other reads `[hidden, 24 letters]`: when you do not know what that is, look into `.mcp.json` before you say yes. A plain word after `--password` is shown, because it could also be the program that runs.
+- Passwords in the settings of a server reach only that server. They are taken out of what it answers, but for those with fewer than 8 letters, which stand in normal text too often.
 
 </details>
 
@@ -1098,12 +1104,12 @@ vitals.keys.next = "l"
 
 | Setting | What it does | Default |
 |---|---|---|
-| `slots` | How many agents work at once, 1 to 64. After `vitals restart` | 8 |
+| `slots` | How many of the agents that other agents and automations start work at once, 1 to 64. After `vitals restart` | 8 |
 | `model` | The model for new agents | the account's own |
 | `effort` | The effort for new agents | the account's own |
 | `mode` | The mode of new chats: `auto`, `plan` or `ask`. An agent cannot change this one, not even with your yes | auto |
 | `awake` | A Mac does not fall asleep while an agent works. A closed lid still puts it to sleep | true |
-| `calm` | Your own programs go before the agents, and while the computer is busy the agents take turns. No command waits longer than 4 minutes | true |
+| `calm` | Your own programs go before the agents. No agent waits because the computer is busy | true |
 | `updates` | New versions of Vitals: `tell` asks GitHub once a day and says so in the app, `off` asks only when you open `/update` | tell |
 
 ### Screen
@@ -1245,8 +1251,8 @@ A project can bring its own Claude settings, in `.claude/settings.json`. They ca
 | An agent does not find a program that you have | Vitals takes the `PATH` of your login shell, as `.zprofile`, `.zshenv` or `.bash_profile` set it. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal |
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
-| An agent waits "for a free slot" | 8 agents work already, and the one place more for your own messages is taken too. It starts when one is done, yours first. `/settings slots 12` and then `vitals restart` allow more |
-| An agent says "Waiting while the computer is busy" | The computer has too much to do, is short of memory or is hot. Agents then take turns, and nobody waits longer than 4 minutes. Many commands at once also start in turns when it is not busy, even if they only wait, for example for a network: 12 of them that take 20 seconds each were done after about 70 seconds on 4 cores. `/settings calm false` switches it off |
+| An agent waits "for a free slot" | 8 agents already work for other agents or on their own. It starts when one is done. What you send yourself never waits. `/settings slots 12` and then `vitals restart` allow more |
+| Vitals says "Memory is almost full" | The line names what takes most of it. Nothing is stopped or held up. Close what you do not need, or let fewer agents work at once |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
