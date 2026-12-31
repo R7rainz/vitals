@@ -284,7 +284,8 @@ plan. Whatever else you write is what you want changed in it.
   goes around its tools.
 
 In `ask` the question shows the command, or the file and the text that changes. Answer `yes`, or press Esc and then `y`, and the same turn goes
-on. Anything else is a no: that step does not run, and the agent reads what you wrote.
+on. Anything else is a no: that step does not run, and the agent reads what you wrote. A message from before the question is read after your
+answer, also when you press Ctrl+C.
 
 A long text is cut in the question, and it says so. Ctrl+O shows the step above with more of it, up to about 32,000 characters. Of a change that is
 longer it shows nothing. Say no to that one and ask for smaller steps.

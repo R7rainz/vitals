@@ -74,8 +74,14 @@ const LONGEST_HURRY_MS: u64 = 120_000
 fn Runner.hurry(mut r: Runner) needs { Queue, vitals.core.Hub, std.sys.Clock } {
     let (id, now) = (Queue.wanted(r.now.agent), vitals.core.now_ms())
     if id == 0 { return }
-    // A question of its own stays open for as long as the person likes, and the message is no answer to it.
-    let asks = if vitals.core.Hub.find(r.now.agent) is .Some(a) { a.is_asking() } else { false }
+    let a = vitals.core.Hub.find(r.now.agent) ?? return
+    // The step that it asks about stays theirs to answer, for as long as they like. After that the message has its full time.
+    if a.asks_step {
+        if r.hurried_at > 0 { r.hurried_at = now }
+        return
+    }
+    // Nor is the message an answer to a question of its own. It reads nothing while that is open.
+    let asks = a.is_asking()
     if r.passed.contains(id) && !asks && (r.hurried != id || !vitals.core.has_passed(r.hurried_at, now, LONGEST_HURRY_MS)) {
         if r.hurried == id { return }
         r.hurried = id

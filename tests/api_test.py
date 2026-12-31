@@ -439,7 +439,24 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.said(id, "woke")), 1)
         open(f"{self.dir}/more", "w").close()
         self.wait(id, "idle")
-        self.assertEqual((len(Model.seen), json.dumps(Model.seen[4]["body"]["messages"]).count("tests passed"), self.said(id, "stopped", "error")), (5, 1, []))
+        told = [m for m in Model.seen[4]["body"]["messages"] if m["role"] == "user" and "tests passed" in json.dumps(m)]
+        self.assertEqual((len(Model.seen), len(told), self.said(id, "stopped", "error")), (5, 1, []))
+
+    def test_a_ctrl_c_for_a_message_leaves_an_open_step_to_the_person(self):
+        self.accounts("first")
+        lines = anthropic(("run_command", {"command": f"echo ran >> {self.dir}/ran", "description": "Note it"}))
+        Model.script = {"first": [(lines[0], lines[1], lines[2][:1] + [2] + lines[2][1:]), anthropic("In cents then")]}
+        id = self.call("POST", "/api/agents", {"dir": self.dir, "prompt": "Do it", "mode": "ask"})[1]["id"]
+        self.until(lambda: len(Model.seen) == 1)
+        self.write(id, "Use cents")
+        question = self.wait(id, "needs_you")["question"]
+        self.call("POST", f"/api/agents/{id}/stop?only=turn")
+        time.sleep(3)
+        a = self.wait(id, "needs_you")
+        self.assertEqual((a["question"], self.said(id, "read"), os.path.exists(f"{self.dir}/ran")), (question, [], False))
+        self.write(id, "yes", question=question)
+        self.wait(id, "idle")
+        self.assertEqual((open(f"{self.dir}/ran").read(), self.said(id, "read"), self.said(id, "say"), self.said(id, "stopped", "error")), ("ran\n", ["Use cents"], ["In cents then"], []))
 
     def test_only_the_person_moves_a_command_and_a_stop_ends_it_there_too(self):
         self.accounts("first")

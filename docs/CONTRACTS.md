@@ -72,7 +72,8 @@ What the person writes (`yours`) is read as soon as the engine can, and never co
   `why` = `next`, and the next one gets the message in the same words. It is also how a message goes on that may not join the turn at all.
 - A tool of ours that only waits asks `GET /api/agents/{id}/waits` about once a second (`person_waits` in `tools/local_api.blood`). On
   `{"person":true}` it returns early, says how to get the rest, and leaves what it waited for running.
-- What helpers, other agents and reminders send does none of this. An open question to the person stays open.
+- What helpers, other agents and reminders send does none of this.
+- An open question to the person stays open, and nothing is cut off while a step waits for their yes. The message is read after that.
 
 Claude Code gets the prompt and the notes as `--input-format stream-json`. With `--replay-user-messages` it sends each back when it has read it.
 While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,

@@ -473,14 +473,15 @@ priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
     }
 }
 
-/// Ctrl+C in a chat. When the person's own message waits there, it only says that the agent reads it at once, and nothing ends.
+/// Ctrl+C in a chat. When the person's own message waits there, it only says that the agent reads it at once, and nothing ends. A step that
+/// waits for their yes comes before that.
 priv fn stop_turn(agent: vitals.core.Agent) -> http.Response
     needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
 {
     let helpers = below(agent.id).filter({ h => occupied(h) }).len()
     let all = "stops the agent${if helpers == 0 { "" } else if helpers == 1 { " and 1 helper" } else { " and $helpers helpers" }}"
     match Queue.pressed(agent.id, vitals.core.now_ms()) {
-        .Now => http.Response.json(200, TurnStop { note: "It reads your message now, then goes on with its work", spares: SPARED_MS })
+        .Now => http.Response.json(200, TurnStop { note: if agent.asks_step { "It reads your message after your answer to its question" } else { "It reads your message now, then goes on with its work" }, spares: SPARED_MS })
         .Reads => http.Response.json(200, TurnStop { note: "Your message is just being read. Ctrl+C again $all", spares: READS_MS })
         .Nothing => http.Response.json(200, TurnStop { note: "Your message has started. Ctrl+C again $all" })
         .Stops => {

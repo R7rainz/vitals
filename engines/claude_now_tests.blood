@@ -37,6 +37,15 @@ test "what it thinks is cut off when the person presses for it, and another step
     assert s.next(fetches, true, 1000) is .Wait && s.next(fetches, true, 5999) is .Wait && s.next(fetches, true, 6000) is .Cut
 }
 
+test "a step that may wait for the person's yes is not cut off, and one that has it is" {
+    let (read, r) = (at_work([CALLED]), Rush {})
+    read.asks = true
+    assert r.next(read, true, 1000) is .Wait && r.next(read, true, 90_000) is .Wait
+    // It said yes, so the command began.
+    let _ = translate(mut read, STARTED)
+    assert r.next(read, true, 91_000) is .Move && r.next(read, true, 95_000) is .Wait && r.next(read, true, 96_000) is .Cut
+}
+
 test "nothing is asked for before it works or while it sums up, and one that does not know the words is not waited for" {
     let r = Rush {}
     assert r.next(ClaudeRead { account: "a" }, true, 90_000) is .Wait

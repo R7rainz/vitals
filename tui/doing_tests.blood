@@ -61,6 +61,10 @@ test "the open chat follows what the model is at, and its wave rolls on where an
     assert !still.contains("Ctrl+C stops it")
     live(mut app, vitals.core.Event.retry(0, 8000, 2, 10))
     assert picture(mut app, 160, false).contains("No answer from the model. Next try in 7s, 2 of 10. Ctrl+C stops it")
+    // With a message waiting the key only has that read.
+    app.reader.story.waiting = [Waiting { text: "Use cents", from: "you" }]
+    assert !picture(mut app, 160, false).contains("Ctrl+C stops it")
+    app.reader.story.waiting = []
     let narrow = picture(mut app, 120, false)
     assert narrow.contains("Next try in 7s, 2 of 10") && !narrow.contains("Ctrl+C stops it")
     let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })

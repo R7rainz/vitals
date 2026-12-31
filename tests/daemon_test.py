@@ -1549,7 +1549,7 @@ if prompt == "lead": open("work.txt", "a").write("x"), until("go"), open({self.h
         self.assertEqual(self.said(chat), [("user", "first"), ("user", "lead"), ("user", "Use cents")])
         # The check of what the turn before had changed comes after the message, though that changed nothing.
         self.assertTrue(self.until(lambda: self.events(chat, "check") and self.agent(chat)["state"] == "idle"))
-        order = [e["kind"] for e in self.events(chat) if e["kind"] in ("user", "check")]
+        order = [k for k in self.kinds(chat) if k in ("user", "check")]
         self.assertEqual(order[:4], ["user", "user", "user", "check"])
 
     def test_a_ctrl_c_right_after_the_waiting_message_was_read_stops_nothing(self):
@@ -1583,8 +1583,10 @@ if prompt.startswith(("help", "Use")): until("never")
         """The stand-in does and says what Claude Code 2.1.358 did: it moves its command to the background, or lets itself be cut off."""
         runs = self.claude_that(self.BEHIND + """
 how = prompt.split()[-1]
+sys.stdout.flush()
 threading.Thread(target=listen, daemon=True).start()
 if how == "help": until("never")
+if prompt == "Use cents": answer("In cents then"), sys.exit(0)
 if how in ("move", "old"):
     say(type="assistant", message={"content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "npm test"}}]})
     say(type="system", subtype="task_started", task_id="t1", tool_use_id="c1", is_backgrounded=False)
@@ -1650,7 +1652,7 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
                     self.assertEqual([(e["why"], e["text"]) for e in self.events(lead, "stopped")], [("next", "Put aside for your message. The work goes on after it")])
                 self.wait(lead, "idle", seconds=20)
                 self.assertEqual((self.agent(lead)["turns"], self.agent(helper)["state"], self.agent(lead)["failed_steps"]), (2 if how == "old" else 1, "working", 0))
-                self.assertEqual([e["text"] for e in self.events(lead, "say")], {"move": ["In cents then", "It is green"], "old": []}.get(how, ["In cents then"]))
+                self.assertEqual([e["text"] for e in self.events(lead, "say")], ["In cents then", "It is green"][:2 if how == "move" else 1])
                 if how != "old": self.assertEqual(self.events(lead, "stopped") + self.events(lead, "error"), [])
 
     def test_a_hasty_second_ctrl_c_stops_nothing(self):
@@ -1706,26 +1708,42 @@ hear()
         self.wait(chat, "idle")
         self.assertEqual((runs()[0]["answer"], runs()[0]["notes"], self.said(chat)), ("deny", ["yes"], [("user", "go"), ("read", "yes")]))
 
-    def test_a_ctrl_c_for_a_message_answers_no_question(self):
-        runs = self.claude_that(self.HEARS + """
-seen["told"] = told
-if prompt == "go":
-    until("go")
-    step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
-    open(folder + "-answered", "w").write(json.dumps(ask(3, "tools/call", {"name": "allow_step", "arguments": step})))
+    def test_a_ctrl_c_for_a_message_leaves_an_open_step_to_the_person(self):
+        """The step runs once after the yes, and then the message is read. Claude Code would drop the step when it is told to stop meanwhile."""
+        runs = self.claude_that(self.BEHIND + """
+threading.Thread(target=listen, daemon=True).start()
+until("go")
+say(type="assistant", message={"content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "touch x"}}]})
+until("asks")
+step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
+seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"]
+got = []
+while came.qsize() or not any(i["type"] == "user" for i in got): got.append(came.get())
+seen["cut"] = [i["request"] for i in got if i["type"] == "control_request"]
+note = next(i for i in got if i["type"] == "user")
+say(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "t", "content": "done"}]})
+say(type="user", isReplay=True, uuid=note["uuid"], message=note["message"])
 """)
-        chat = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
-        self.assertTrue(self.until(lambda: "session" in self.kinds(chat)))
-        self.answer(chat, "yes")
-        time.sleep(0.5)
-        self.put("cfg-go", "yes")
-        self.wait(chat, "needs_you")
-        time.sleep(0.5)
-        # Nobody can read it while the question is open, so the turn ends for it, and the next one knows that there was work.
-        self.call("POST", f"/api/agents/{chat}/stop?only=turn")
-        self.wait(chat, "idle", seconds=20)
-        self.assertEqual((self.said(chat), os.path.exists(f"{self.home}/cfg-answered"), self.kinds(chat).count("answer")), ([("user", "go"), ("user", "yes")], False, 0))
-        self.assertIn("Then go on with the work you were at", runs()[-1]["told"])
+        for early in (False, True):
+            self.put("cfg-go", ""), self.put("cfg-asks", "")
+            chat = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+            self.wait(chat, "working")
+            self.answer(chat, "Use cents")
+            self.put("cfg-go", "yes")
+            press = lambda: self.call("POST", f"/api/agents/{chat}/stop?only=turn")[1]["note"]
+            # The step is there, and only then its question.
+            self.assertTrue(self.until(lambda: "tool" in self.kinds(chat)))
+            if early: press()
+            self.put("cfg-asks", "yes")
+            question = self.wait(chat, "needs_you")["question"]
+            if not early: self.assertEqual(press(), "It reads your message after your answer to its question")
+            time.sleep(6)
+            a = self.agent(chat)
+            self.assertEqual((a["state"], a["question"], self.said(chat)), ("needs_you", question, [("user", "go")]))
+            self.answer(chat, "yes", question=question)
+            a = self.wait(chat, "idle", seconds=20)
+            self.assertEqual((runs()[-1]["answer"], runs()[-1]["cut"], self.kinds(chat).count("answer"), a["turns"]), ("allow", [], 1, 1))
+            self.assertEqual((self.said(chat), self.events(chat, "stopped") + self.events(chat, "error")), ([("user", "go"), ("read", "Use cents")], []))
 
     def test_a_stop_takes_the_open_step_along(self):
         runs = self.claude_that("""

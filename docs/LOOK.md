@@ -120,7 +120,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 - **The same wave stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
 - Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where all
   of it fits. The hint goes first, then the reason is cut, and when the next try comes always stays.
-- **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`.
+- **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`. Not while a message waits,
+  because the key only has that read then.
 - **Beside an older Vitals** that goes on after an update, no silence is claimed: its records have no `heard`, so nobody waits for signs of life (`App.follow`).
 - A question has no wave. The question itself is the last thing in the chat, in its own colour.
 
