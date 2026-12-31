@@ -25,6 +25,8 @@ pub struct Line {
     pub bar: Option<u64> = .None
     pub bar_ink: Ink = .Rule
     pub ruled: bool = false
+    /// Where the thin line stands that closes a frame at the right, 0 for none. `panes.blood` draws it too.
+    pub edge: u64 = 0
     /// The picture a click on it opens.
     pub opens: str = ""
 }
@@ -48,6 +50,8 @@ const WORD: u64 = 7
 const TIME_ROOM: u64 = 8
 /// Narrower text has no room for that column under the first line.
 const SLIM: u64 = 50
+/// Text as narrow as in a window of less than 80 cells needs its room more than frames.
+const FRAMED: u64 = 68
 
 /// The lines of `item`. `who` is the name behind `item.why`.
 pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
@@ -84,7 +88,7 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
         }
         // Where the part from another program ends. Vitals says it, so it may not look like the words of the agent.
         .Told if item.why == vitals.core.ELSEWHERE => wrap([Piece { text: item.text.clone(), ink: .Soft }], width, 0, 0, mut out)
-        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures], look.counting))
+        .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures], look.counting, !look.tight && width >= FRAMED))
         .Question => {
             let folded = item.is_answered() && !item.open
             let body: Vec<Line> = []

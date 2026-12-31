@@ -232,15 +232,25 @@ A reader goes over an answer before reading it. So each kind of part has one loo
 
 | Part | How it looks |
 |---|---|
-| Heading, first two levels | bold, a thin line goes on to the right edge, a blank row before it |
-| Heading, deeper | bold, a blank row before it |
-| Table | bold names, one thin line under them |
-| Code | the name of its language, and a thin line beside all of it |
-| Quote | a thin line beside it, the text as bright as any other |
-| Task in a list | `✓` or `☐` in place of the bullet |
+| Heading, first level | bold, `Head`, a thin line goes on to the right edge, a blank row before it |
+| Heading, second level | the same, with `Below` |
+| Heading, deeper | bold, `Below`, a blank row before it |
+| Point of a list | its bullet or number has `Num`. Bold words at its start say what it is about, so they have `Below` like a small heading |
+| Task in a list | `✓` in `Good` or `☐` in place of the bullet |
+| Table | a thin frame, the names in `Below` and one thin line under them, numbers in `Num` |
+| Code | a thin frame with the name of its language in the upper edge |
+| Quote | a thin line beside it, the words slanted and as bright as any other |
+| Bold words elsewhere | bold and white, `Strong` |
 | Leant words | slanted, without their marks |
+| `code` in a sentence | `Code`, and `Path` where it can hardly be anything but a file or a folder (`is_path`) |
+| Link | `Link`, also an address that stands alone |
+
+- **Aqua and bold names what follows:** a part, a point, a column. The sentences keep the colour of the text, and they are most of an answer.
 
 - The lines have the ink `Rule`, weaker than soft text. They are `mute`, or drawn by `panes.blood` beside the text, so what is copied never has them.
+- **A frame never takes room from a line.** Code that needs the last two cells keeps them, and then the right side stays open. A table has a frame only where
+  its columns are as wide as without one. Frames of code are as wide as text, so blocks below each other end alike.
+- In a window of less than 80 cells or 30 rows, and in a quote, there are no frames: code has the thin line at its left, and a table the one under its names.
 - A mark that means nothing stays as it was typed: `#12`, `2 * 3`, `*.ts`, `a_b_c`.
 
 ## Tables
@@ -261,7 +271,7 @@ Numbers that people compare are drawn, and the number itself always stands besid
 - **A share is a bar** on a thin flat line: half a row high, so bars below each other stay apart, and fine to half a cell. In the accent, and red from
   90% on. Parts of a week are darker, without the line.
 - **Days are columns**, fine to an eighth of a row: today in the full accent, the days before darker, a day without use a flat line. `/usage` has
-  tokens and money for each of the 7 days, side by side from about 140 columns on, else one under the other.
+  tokens in the accent and money in `Num` for each of the 7 days, side by side from about 140 columns on, else one under the other. Money has no darker days.
 - **Changed lines** keep their sign. New ones are green, gone ones red. The words that differ are bold. Lines are compared word by word,
   and only when at least a third is the same. While heights are measured, and in lines that start folded, nothing gets a colour.
 - **A step** has the colour of its kind on its first word: reading blue, changing green, commands orange, searching aqua, other agents purple, red when it
@@ -271,9 +281,10 @@ Numbers that people compare are drawn, and the number itself always stands besid
   files, as from `cat` or `grep`, never counts as gone wrong. When the program sent colours itself, those are used, each as the nearest one of the
   theme (`tui/tints.blood`). Its codes never reach the terminal. A thin line in the dimmed colour of the step stands beside it, and beside changed
   lines. It takes no room and is never copied.
-- **Code** is calm: words of the language between soft and accent, names of what is called white, text in the accent, comments soft. It goes by the name
-  after the three backticks or the ending of the file. `tui/code.blood` knows twelve families of languages. It looks at words, it does not parse: what
-  it cannot tell stays plain. Without a language only text, numbers and comments have a colour.
+- **Code** has the colours people know from their editor: words of the language `Word`, functions and names of values `Func`, types and tags `Kind`, texts `Str`,
+  numbers and what never changes `Num`, comments soft, and all else plain. In a shell line the command is a function, an option a number and a variable a type.
+  It goes by the name after the three backticks or the ending of the file. `tui/code.blood` knows fourteen families of languages. It looks at words, it does
+  not parse: what it cannot tell stays plain. Without a language only text, numbers and comments have a colour.
 - Without colour lit words are underlined.
 
 ## Pictures
