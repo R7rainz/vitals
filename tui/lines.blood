@@ -23,6 +23,7 @@ pub struct Line {
     /// Where a thin line stands before it, left of `indent`, and whether one goes on after its text. `panes.blood` draws both. They are no
     /// part of `pieces`, so nobody copies them.
     pub bar: Option<u64> = .None
+    pub bar_ink: Ink = .Rule
     pub ruled: bool = false
     /// The picture a click on it opens.
     pub opens: str = ""
@@ -54,7 +55,10 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
     if item.hidden || item.shut { return out }
     if item.gap { out.push(Line {}) }
     let mine = item.kind is .Asked && item.why is "" | "you"
-    if mine && item.gap && !look.tight { out.push(Line {}) }
+    if mine && item.gap && !look.tight {
+        if item.parted { out.push(ruled(width, 0)) }
+        out.push(Line {})
+    }
     match item.kind {
         // What stands in it needs the clock, so `App.pulse_lines` puts it there.
         .Pulse => out.push(Line { mute: true })
@@ -77,8 +81,6 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
             plain(item.said(), if named { .Quiet } else { .Said }, if width < HAS_TIMES { width } else { width - TIME_ROOM }, 0, mut text)
             folded(move text, FOLDED, item.open, 0, mut out)
             item.picture_lines(look, width, 0, mut out)
-            // Each of the person's messages begins something new.
-            if mine && !look.tight { out.push(Line {}) }
         }
         // Where the part from another program ends. Vitals says it, so it may not look like the words of the agent.
         .Told if item.why == vitals.core.ELSEWHERE => wrap([Piece { text: item.text.clone(), ink: .Soft }], width, 0, 0, mut out)
@@ -240,7 +242,9 @@ priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
     if !item.diff.is_empty() {
         let lines: Vec<Line> = []
         changed_lines(item.diff, width, under, if look.counting { 0 } else if item.open { item.diff.len() } else { DIFF + 1 }, mut lines)
+        let from = out.len()
         folded(move lines, DIFF, item.open, under, mut out)
+        beside(mut out, from, under, .Change)
     }
     // What a tool only read is its own business. What a command printed is what happened.
     if item.output.is_empty() || !(item.open || bad || ink_of_tool(item.name) is .Run) { return }
@@ -250,7 +254,9 @@ priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
     let what = Printed.of(if ink_of_tool(item.name) is .Run { item.text } else { "" }, if bad { .Text } else { .Quiet })
     if !(ink_of_tool(item.name) is .Run) { what.copies = !bad }
     printed_lines(item, what, if look.counting { 0 } else if item.open { item.output.len() } else { most + 1 }, width, under, mut lines)
+    let from = out.len()
     folded(move lines, most, item.open, under, mut out)
+    beside(mut out, from, under, if bad { .Bad } else { ink_of_tool(item.name) })
 }
 
 /// What a step worked on, cut to fit: files, what was looked for and where, an address, or a command.
@@ -275,6 +281,15 @@ const IN: str = "  in "
 priv fn marked(row: str) -> Vec<Piece> {
     for (word, ink) in [("new ", Ink.Good), ("deleted ", Ink.Bad)] { if row.starts_with(word) { return [Piece { text: word.clone(), ink }, Piece { text: row[word.len()..].clone(), ink: .Path }] } }
     [Piece { text: row.clone(), ink: .Path }]
+}
+
+/// A thin line beside the rows from `from` on, which stand at `indent`: so what a step printed or changed stands apart from the next step. It
+/// takes the room of two blanks, so no row is shorter for it.
+fn beside(mut lines: Vec<Line>, from: u64, indent: u64, ink: Ink) {
+    for i in from..lines.len() {
+        lines[i].bar = .Some(indent - 2)
+        lines[i].bar_ink = ink
+    }
 }
 
 /// What a command printed, in its own colours if it sent any. Only the first `most` rows get colours, the others are only counted.

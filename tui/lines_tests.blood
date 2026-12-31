@@ -99,6 +99,17 @@ test "each step has the colour of its kind, and what it worked on that of a file
     assert lines_of(Item { state: .Failed, why: vitals.core.REFUSED, output: vitals.core.SAID_NO, ..asks }, "", Look {}, 60)[0].pieces[0].ink is .Soft
 }
 
+test "a thin line stands beside what a step printed or changed, and takes no room" {
+    let item = Item { kind: .Step, name: "Bash", text: "ls", output: std.text.repeat("a\n", 9), state: .Ok }
+    for (one, ink) in [(item.clone(), Ink.Run), (Item { state: .Failed, ..item.clone() }, Ink.Bad), (Item { name: "Edit", diff: "-a\n+b", output: "", ..item.clone() }, Ink.Change)] {
+        for width in [30u64, 90] {
+            let lines = lines_of(one, "", Look {}, width)
+            assert lines[0].bar is .None && lines.len() > 2
+            for l in lines[1..] { assert l.bar == .Some(l.indent - 2) && l.bar_ink == ink }
+        }
+    }
+}
+
 test "output has the colours that its program sent, else ours, and copies as it was" {
     let (output, tints) = untinted("\u{1b}[31mred\u{1b}[0m 1 error\nplain")
     let sent = Item { kind: .Step, name: "Bash", text: "make", output, tints, state: .Ok }
@@ -134,9 +145,12 @@ test "a message from another agent says whose it is" {
     assert text_of(lines_of(item, "Shop", Look {}, 60)) == "Shop\nFix the login\nand test it"
     item.why = "you"
     let mine = lines_of(item, "", Look {}, 60)
-    // Where there is room a blank row goes after it, and another one before it.
-    assert text_of(mine) == "Fix the login\nand test it\n"
-    assert text_of(lines_of(Item { gap: true, ..item.clone() }, "", Look {}, 60)) == "\n\nFix the login\nand test it\n"
+    assert text_of(mine) == "Fix the login\nand test it"
+    // Where there is room another blank row goes before it, and a thin line after something else.
+    assert text_of(lines_of(Item { gap: true, ..item.clone() }, "", Look {}, 60)) == "\n\nFix the login\nand test it"
+    let next = lines_of(Item { gap: true, parted: true, ..item.clone() }, "", Look {}, 60)
+    assert text_of(next) == "\n${std.text.repeat("─", 60)}\n\nFix the login\nand test it" && next[1].mute
+    assert text_of(lines_of(Item { gap: true, parted: true, ..item.clone() }, "", Look { tight: true }, 60)) == "\nFix the login\nand test it"
     for l in mine { assert l.pieces.is_empty() || l.pieces[0].ink is .Said }
     for l in lines_of(Item { why: "a7", ..item.clone() }, "Shop", Look {}, 60) { assert !(l.pieces[0].ink is .Said) }
     assert text_of(lines_of(item, "", Look { tight: true }, 60)) == "Fix the login\nand test it"

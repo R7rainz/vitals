@@ -62,6 +62,8 @@ pub struct Item {
     pub pictures: Vec<Picture> = []
     /// A blank line goes before it.
     pub gap: bool = false
+    /// The person's words after something else, so a thin line parts them.
+    pub parted: bool = false
     /// The first thing the agent says after a message.
     pub starts: bool = false
 }
@@ -395,7 +397,10 @@ fn Story.push(mut s: Story, move item: Item) -> u64 {
     match item.kind {
         .Asked => {
             s.spoke = false
-            if item.why is "" | "you" { s.asks.push(s.items.len()) }
+            if item.why is "" | "you" {
+                item.parted = !s.items.is_empty()
+                s.asks.push(s.items.len())
+            }
         }
         .Say | .Live | .Question => if !s.spoke {
             item.starts = true

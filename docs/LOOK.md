@@ -64,7 +64,8 @@ the dots for it the heartbeat is drawn with lines.
 
 - **The top row** has the name, for a helper its lead before it, what the chat itself does not show, and at the right who asks, unless the list shows
   every one of them. It is all there is above the chat, but for the team.
-- **The person's words** are white beside a line in the accent, with their time at the right and two blank rows on both sides. They are shown as typed,
+- **The person's words** are white beside a line in the accent, with their time at the right and room around them. A thin line parts each of
+  them from the turn before, but not in a low window. They are shown as typed,
   and no answer can draw that line, so nobody else's words can pass for theirs. A task that another agent gave is
   soft, with the name of that one over it.
 - **What a turn did** is one sentence after the words it belongs to: "Read 3 files, changed 1, ran 2 commands", how long at the right. While it runs,
@@ -257,7 +258,8 @@ Numbers that people compare are drawn, and the number itself always stands besid
 - **What a command printed** is mostly quiet (`tui/printed.blood`). A line that says it went wrong is red, a warning yellow, and of what went well only the
   word is green. Files, numbers, texts, JSON, `git diff` and `git status` have their usual colours. It looks at words, so output that only shows
   files, as from `cat` or `grep`, never counts as gone wrong. When the program sent colours itself, those are used, each as the nearest one of the
-  theme (`tui/tints.blood`). Its codes never reach the terminal.
+  theme (`tui/tints.blood`). Its codes never reach the terminal. A thin line in the dimmed colour of the step stands beside it, and beside changed
+  lines. It takes no room and is never copied.
 - **Code** is calm: words of the language between soft and accent, names of what is called white, text in the accent, comments soft. It goes by the name
   after the three backticks or the ending of the file. `tui/code.blood` knows twelve families of languages. It looks at words, it does not parse: what
   it cannot tell stays plain. Without a language only text, numbers and comments have a colour.
