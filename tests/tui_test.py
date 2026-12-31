@@ -800,7 +800,7 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.assertGreater(app.out.rfind("\x1b]112"), app.out.rfind("\x1b]12;"))
 
     def test_the_ground_is_the_terminals_own_and_settings_win(self):
-        app = self.open(env={"COLORTERM": "truecolor"})
+        app = self.open(env={"COLORTERM": "truecolor"}, colours=("000000", "e3e5e7"))
         self.see(app, "No agents yet")
         app.keys("/")
         self.see(app, "/plan")
@@ -814,6 +814,10 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         second = self.open(env={"COLORTERM": "truecolor"})
         self.see(second, "No agents yet")
         self.assertIn("48;2;1;2;3", second.out)
+        os.remove(f"{self.home}/data/vitals.lua")
+        silent = self.open(env={"COLORTERM": "truecolor"})  # it could be white
+        self.see(silent, "No agents yet")
+        self.assertIn("48;2;0;0;0", silent.out)
 
     def test_the_colours_suit_what_the_terminal_says_it_has(self):
         for ground, text, accent, words in (("fdf6e3", "657b83", "38;2;0;108;77", "38;2;36;39;43"), ("1e1e2e", "cdd6f4", "38;2;131;232;195", "38;2;205;214;244")):

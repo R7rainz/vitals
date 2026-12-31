@@ -23,7 +23,7 @@ pub fn App.set_draft(mut a: App, id: str, text: str) {
 /// Whether it is time to write what changed. Runs with every drawing.
 fn App.saves_now(mut a: App) -> bool {
     let gone = a.unsaved.items_view().any({ id => !a.drafts.contains(id) })
-    let wait = if gone { SAVE_GONE } else if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
+    let wait = if gone && !a.save_failed { SAVE_GONE } else if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
     a.by_key = false
     !a.unsaved.is_empty() && vitals.core.has_passed(a.saved_at, a.now, wait)
 }
@@ -38,8 +38,12 @@ pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
     try {
         write_own("$home/drafts.json", std.json.encode(all))?
         a.unsaved.clear()
+        a.save_failed = false
     } catch {
-        std.sys.IoError { kind, .. } => a.say("Unsent messages cannot be saved ($kind)", true)
+        std.sys.IoError { kind, .. } => {
+            a.save_failed = true
+            a.say("Unsent messages cannot be saved ($kind)", true)
+        }
     }
 }
 

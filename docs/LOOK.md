@@ -29,7 +29,8 @@ the dots for it the heartbeat is drawn with lines.
 ## The ground
 
 - The app asks the terminal for the colours of its ground and its text, and waits for the answer with its first picture, at most `ANSWER_MS`. It asks
-  again when the terminal says that it turned light or dark. One that never answers is taken for black.
+  again when the terminal says that it turned light or dark. One that never answers, as inside `screen`, gets the ground of the theme painted: it
+  could be white.
 - Those two are only for the sums: what is mixed with the ground, such as the oldest beat, and how far a colour of a theme has to move to be read
   there (`readable`). Text takes the terminal's own colour when that is calm and stands out enough.
 - On a light ground the `light` theme comes by itself. Who picked a theme keeps it: one for the other kind of ground paints its own, and so does

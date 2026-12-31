@@ -960,21 +960,21 @@ Type `/theme` or `/themes`. Go through the list with the arrows, and the whole a
 | `blue` | The same with a light blue |
 | `orange` | The same with a warm orange, and blue for what waits for you |
 | `rose` | The same with a pale rose |
-| `light` | Black with a dark green. It comes by itself in a terminal with a light ground |
+| `light` | Black with a dark green. It comes by itself in a terminal with a light ground, as long as you set no colours of your own |
 | `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa`, `solarized` | The dark ones you may know from your editor, each on its own background |
 
 You can also set single colours. They win over the theme. Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 
 | Setting | What it colours | In `mint` |
 |---|---|---|
-| `theme.accent` | Your own words, marks, and what is alive or changed | `#83E8C3` |
+| `theme.accent` | The line beside your own words, marks, and what is alive or changed | `#83E8C3` |
 | `theme.need` | Everything that waits for you | `#FFB066` |
 | `theme.cool` | Headings, links, and the words of a language in code | `#7FB8FF` |
-| `theme.warm` | Names and numbers in code | `#E8C4A0` |
+| `theme.warm` | Commands, words in code, and numbers | `#E8C4A0` |
 | `theme.bad` | Failures | `#F45249` |
-| `theme.background` | A ground that Vitals paints over the one of your terminal | none, your terminal shows |
+| `theme.background` | A ground that Vitals paints over the one of your terminal. A terminal that does not tell its colours always gets one | none, your terminal shows |
 | `theme.text` | Ordinary text | `#E3E5E7` |
-| `theme.strong` | Names and other bold text | `#FFFFFF` |
+| `theme.strong` | Your own words, names and other bold text | `#FFFFFF` |
 | `theme.soft` | Quiet text such as times, and what was done | `#7B7D82` |
 | `theme.live` | Agents at work and what they changed, when that should not be the accent | as the accent |
 | `theme.selected` | The ground of text you select | a dark accent |
