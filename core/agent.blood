@@ -126,6 +126,8 @@ pub fn Agent.is_pending(a: Agent) -> bool { a.is_running() || (a.closed.is_empty
 pub fn Agent.takes(a: Agent, e: Event) -> bool {
     if e.kind == "paused" || (e.kind == "need" && e.why == NO_ACCOUNT) { return a.is_busy() || a.paused }
     if e.kind == "user" && !e.account.is_empty() { return a.paused }
+    // Only the person starts a stopped lead again, not a helper that ended at that moment.
+    if e.kind == "user" && e.why == "helpers" && a.state == "stopped" { return is_go_on(e) }
     if e.kind == "closed" { return a.closed.is_empty() && !a.is_running() && (e.why == "you" || a.is_finished()) }
     // One at a time, so a yes is never about a step the person did not see.
     if e.kind == "need" && e.why == STEP { return a.is_busy() }

@@ -32,8 +32,11 @@ pub fn must_save(e: vitals.core.Event) needs { vitals.core.Hub, Notices, http.Ss
             fail No { status: 507, message: "Nothing was done, because this could not be saved: $why" }
         }
     }
-    if !saved { fail No { status: 409, message: "Nothing was done, because this chat was stopped, deleted or given work a moment ago" } }
+    if !saved { fail No { status: NOT_TAKEN, message: "Nothing was done, because this chat was stopped, deleted or given work a moment ago" } }
 }
+
+/// The status of a refusal by `Agent.takes`.
+const NOT_TAKEN: u16 = 409
 
 /// "No space left on device", on a Mac and on Linux.
 const ENOSPC: i32 = 28
@@ -76,8 +79,9 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Addresses
         let held = Vec.new_linear<Runner>()
         loop {
             // It was shown as a message while it waited. Now it starts a turn of its own.
-            while next is .Some(waited) && waited.late && (try must_save(vitals.core.Event { kind: "user", agent: id.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone(), mode: waited.mode.clone() })).is_err() {
-                tell(id, "error", "A message that waited could not be saved, so it was not started. Is the disk full? Make room, then send it again")
+            while next is .Some(waited) && waited.late && (try must_save(vitals.core.Event { kind: "user", agent: id.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone(), mode: waited.mode.clone() })) is .Err(e) {
+                // Not taken is no failure: a report of helpers that came to the line just after a stop had cleared it.
+                if e.status != NOT_TAKEN { tell(id, "error", "A message that waited could not be saved, so it was not started. Is the disk full? Make room, then send it again") }
                 next = next_job(id)
             }
             let .Some(job) = next else {

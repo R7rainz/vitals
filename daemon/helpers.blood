@@ -27,7 +27,10 @@ pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
     let parts: Vec<str> = ["Your helpers are done. Check their results, then continue or report to the person."]
     for h in done { parts.push("## ${h.name} (${h.id}): ${outcome(h)}\n${last_answer(h)}") }
     send(id, std.text.join(parts, "\n\n"), "helpers") catch {
-        No { message, .. } => std.sys.Stdio.eprintln("vitals: $id could not be told that its helpers are done: $message")
+        No { message, .. } => {
+            vitals.core.Hub.not_told(done)
+            std.sys.Stdio.eprintln("vitals: $id could not be told that its helpers are done: $message")
+        }
     }
 }
 
