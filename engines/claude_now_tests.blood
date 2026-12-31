@@ -1,0 +1,101 @@
+namespace vitals.engines
+
+const STARTED: str = r#"{"type":"system","subtype":"task_started","task_id":"t1","tool_use_id":"c1","is_backgrounded":false}"#
+const CALLED: str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"npm test"}}]}}"#
+
+priv fn at_work(lines: Vec<str>) -> ClaudeRead {
+    let read = ClaudeRead { account: "a" }
+    let _ = translate(mut read, r#"{"type":"system","subtype":"init","session_id":"s"}"#)
+    for line in lines { let _ = translate(mut read, line) }
+    read
+}
+
+test "a command that runs goes to the background once Claude Code has named it, and nothing is cut off" {
+    let (read, r) = (at_work([CALLED]), Rush {})
+    assert r.next(read, false, 1000) is .Wait && r.next(read, false, 90_000) is .Wait
+    let _ = translate(mut read, STARTED)
+    assert r.next(read, false, 91_000) is .Move && r.next(read, false, 99_000) is .Wait
+    // The next command of the same answer, which begins right after it.
+    let _ = translate(mut read, r#"{"type":"system","subtype":"task_updated","task_id":"t1","patch":{"is_backgrounded":true}}"#)
+    let _ = translate(mut read, STARTED.replace("t1", "t2"))
+    assert r.next(read, true, 99_000) is .Move
+    // Its result is there, and the message comes with it.
+    let _ = translate(mut read, r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"Moved"}]}}"#)
+    r.goes_on(99_100)
+    assert read.open.is_empty() && r.next(read, true, 99_500) is .Wait
+}
+
+test "what it thinks is cut off when the person presses for it, and another step only when it takes long" {
+    let (thinks, r) = (at_work([]), Rush {})
+    // Not for the message alone.
+    assert r.next(thinks, false, 100) is .Wait && r.next(thinks, false, 90_000) is .Wait
+    r = Rush {}
+    assert r.next(thinks, true, 1000) is .Wait && r.next(thinks, true, 1499) is .Wait && r.next(thinks, true, 1500) is .Cut && r.next(thinks, true, 3499) is .Wait
+    // It hangs. One that has taken it may need longer to end what it does.
+    let slow = r.clone()
+    assert r.next(thinks, true, 3500) is .GiveUp && r.next(thinks, true, 60_000) is .Wait
+    let _ = translate(mut thinks, r#"{"type":"control_response","response":{"subtype":"success","request_id":"interrupt"}}"#)
+    assert slow.next(thinks, true, 3500) is .Wait && slow.next(thinks, true, 11_499) is .Wait && slow.next(thinks, true, 11_500) is .GiveUp
+    // It does not take it, but goes on writing.
+    let busy = Rush { cut: true, at: 1500, heard: 4000 }
+    assert busy.next(at_work([]), true, 5999) is .Wait && busy.next(at_work([]), true, 6000) is .GiveUp
+    // In the middle of a reply it reads nothing by itself, so there is nothing to wait for. Then the message comes next, and once is enough.
+    let (writes, w) = (at_work([r#"{"type":"stream_event","event":{"type":"message_start"}}"#]), Rush {})
+    assert w.next(writes, false, 900) is .Wait && w.next(writes, true, 1000) is .Cut
+    let after = Rush { was_cut: true }
+    assert after.next(at_work([]), true, 1100) is .Wait && after.next(at_work([]), true, 11_099) is .Wait && after.next(at_work([]), true, 11_100) is .Cut
+    let _ = translate(mut writes, r#"{"type":"stream_event","event":{"type":"message_stop"}}"#)
+    assert !writes.writes
+    let (fetches, s) = (at_work([CALLED.replace("Bash", "mcp__vitals__fetch_page")]), Rush {})
+    assert s.next(fetches, true, 1000) is .Wait && s.next(fetches, true, 5999) is .Wait && s.next(fetches, true, 6000) is .Cut
+}
+
+test "a step that may wait for the person's yes is not cut off, and one that has it is" {
+    let (read, r) = (at_work([CALLED]), Rush {})
+    read.asks = true
+    assert r.next(read, true, 1000) is .Wait && r.next(read, true, 90_000) is .Wait
+    // It said yes, so the command began.
+    let _ = translate(mut read, STARTED)
+    let other = Rush {}
+    assert r.next(read, true, 91_000) is .Move && r.next(read, true, 95_000) is .Wait && r.next(read, true, 96_000) is .Cut
+    // Its result is there, though nothing said that the command ended. The next step is not that one, so it still waits for its yes.
+    let _ = translate(mut read, r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"ok"}]}}"#)
+    let _ = translate(mut read, CALLED.replace("c1", "c2"))
+    assert other.next(read, true, 1000) is .Wait && other.next(read, true, 90_000) is .Wait
+}
+
+test "nothing is asked for before it works or while it sums up, and one that does not know the words is not waited for" {
+    let (r, h) = (Rush {}, Rush {})
+    // It hangs from its start.
+    let begins = ClaudeRead { account: "a" }
+    assert h.next(begins, false, 80_000) is .Wait && h.next(begins, true, 90_000) is .Wait && h.next(begins, true, 94_999) is .Wait && h.next(begins, true, 95_000) is .GiveUp
+    let read = at_work([r#"{"type":"system","subtype":"status","status":"compacting"}"#])
+    assert r.next(read, true, 100_000) is .Wait
+    let _ = translate(mut read, r#"{"type":"system","subtype":"status","status":null}"#)
+    assert r.next(read, true, 100_000) is .Wait && r.next(read, true, 100_500) is .Cut
+    let _ = translate(mut read, r#"{"type":"control_response","response":{"subtype":"error","request_id":"interrupt","error":"Unsupported"}}"#)
+    assert r.next(read, true, 100_501) is .GiveUp
+    let (old, s) = (at_work([CALLED, STARTED]), Rush {})
+    assert s.next(old, true, 1000) is .Move
+    let _ = translate(mut old, r#"{"type":"control_response","response":{"subtype":"error","request_id":"background_tasks","error":"Unsupported"}}"#)
+    assert s.next(old, true, 1100) is .Wait && s.next(old, true, 6000) is .Cut
+}
+
+test "what Claude Code writes in the person's name about a cut is not said by the agent" {
+    let read = at_work([])
+    assert translate(mut read, r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#).is_empty()
+    let _ = translate(mut read, r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#)
+    assert read.was_cut
+}
+
+test "a note that is wanted at once is asked for until it was read" {
+    let b = Notebook {}
+    b.add(Note { id: 2, text: "From another agent" })
+    assert b.hurries() == (false, false)
+    b.add(Note { id: 3, text: "Use cents", yours: true })
+    assert b.hurries() == (true, false)
+    b.add(Note { id: 3, text: "", now: true })
+    assert b.hurries() == (true, true) && b.new_since([]).len() == 2
+    let _ = b.read(3)
+    assert b.hurries() == (false, false) && !cannot_read(3).ok
+}

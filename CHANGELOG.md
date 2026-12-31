@@ -21,23 +21,22 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 - Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. Only a terminal that does not tell its colours gets a painted ground, as before. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
 - `vitals resume`, `vitals --resume` and `/resume` show the chats of the folder you are in, also those from jcode and Claude Code. `Tab` shows all folders.
-- While your message waits for a turn, the last row says that `Ctrl+C` sends it now.
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
 - Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - What waits for you is a warm orange instead of pink. In the `orange` theme, and beside an orange accent of your own, it is blue.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll.
 - An agent that has answered takes your next message at once, also while a command of it still runs in the background. It says so then, instead of "thinking". Before, your message waited until that command ended, which could take an hour. The command goes on, unless you changed the mode, the model or the effort.
-- `Ctrl+C` while your own message waits ends only that turn and starts your message. The helpers go on. Pressing it again right away stops nothing, and neither does pressing it just when the agent begins to read your message. Without a message waiting it stops the helpers too, as before.
 - In a project with very many files, a new agent says that the state of the project is being saved, or that it makes its own copy. Before, it said for many seconds that it waited for a free slot.
-- What you write while an agent works is read after its current step, not only after the whole turn. Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
+- What you write while an agent works no longer costs that work. A command that runs goes on in the background, the agent reads your message within a few seconds, does what it asks, and goes on where it was. While it thinks or writes, it finishes that first. `Ctrl+C` makes it read your message at once. Its helpers and its commands go on. Only a Claude Code that does not react any more has to be ended for that, with what runs in it: then the chat says so, the agent hears what was lost, and what it had not begun with it gets once more. Pressing it again right away stops nothing. Without a message waiting it stops the agent and its helpers, as before.
+- Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
 - Agents of a team can talk while they work. A message is read after the current step, not only after the whole turn.
 
 ### Repaired
 
 - `/usage` counts what a chat with a Claude login cost only once. Before, each message was booked with the cost of the whole conversation so far, so a long chat showed several times too much. The tokens were right. What was booked wrongly stays, and is gone from `/usage` after 7 days.
 - When your terminal cannot open a pane for a helper just then, such as with the lid closed, that no longer looks as if the helper had failed. It works on, and Vitals tries again after a minute, then more and more rarely. Before, no helper got a pane any more until you opened Vitals again.
-- An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later.
+- An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later. What its helpers and other agents had told it by then is no longer lost: it reads that with your next message, and until then the chat shows it.
 - In a narrow window you can read what a helper asks you. The question takes the empty places in its row now.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.

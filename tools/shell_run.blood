@@ -1,8 +1,12 @@
-/// Runs a program to its end or its deadline, keeping memory small whatever it prints.
+/// Runs a program to its end or its deadline, in one go or beside other work, keeping memory small whatever it prints.
 namespace vitals.tools
 
 /// How often a program that prints nothing is checked for its end.
-const TICK_NS: u64 = 100_000_000
+pub const TICK_NS: u64 = 100_000_000
+/// How many reads one look makes at most. Something may print on without end.
+const MAX_READS: u64 = 256
+/// How long a program that prints a lot needs to fill the pipe again.
+const REFILL_NS: u64 = 1_000_000
 
 /// Keeps the start and the end of a long output, which is where the useful parts are.
 pub struct Kept {
@@ -50,32 +54,59 @@ priv struct Finished {
     text: str
 }
 
+/// A program that runs. Look at it often, because it stands still when nobody takes what it prints.
+pub struct Running {
+    child: std.sys.IoChild
+    kept: Kept
+    exit: Option<std.sys.Exit> = .None
+    /// It printed its last.
+    closed: bool = false
+    over: bool = false
+    began: u64
+    seconds: u64
+}
+
+priv fn start(cmd: std.sys.Command, options: std.sys.SpawnOptions, seconds: u64, max_head: u64, max_tail: u64) -> Running
+    needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
+{
+    Running { child: std.sys.spawn_io(cmd, options)?, kept: Kept.new(max_head, max_tail), began: std.sys.Clock.now(), seconds }
+}
+
+pub fn Running.is_over(r: Running) -> bool { r.over }
+pub fn Running.ran_ms(r: Running) -> u64 needs { std.sys.Clock } { std.u64.saturating_sub(std.sys.Clock.now(), r.began) / 1_000_000 }
+
+/// Takes what it printed, and waits up to `wait_ns` for more.
+pub fn Running.look(mut r: Running, wait_ns: u64) needs { std.sys.Clock } {
+    if r.over { return }
+    // Its end comes before its limit, because it may have ended long before anybody looked.
+    if r.exit is .None { r.exit = if r.closed { r.child.wait_within(wait_ns) ?? .None } else { r.child.try_wait() ?? .None } }
+    let late = r.ran_ms() >= r.seconds * 1000
+    if r.closed { r.over = late || r.exit is .Some(_); return }
+    // All that is there, and what it prints as soon as there is room again. Else one that prints a lot would stand still until the next look.
+    for n in 0..MAX_READS {
+        let chunk = std.bytes.Bytes.new()
+        match try r.child.read_stdout_within(mut chunk, if n == 0 && !late { wait_ns } else { REFILL_NS }) {
+            .Ok(_) => if chunk.is_empty() { r.closed = true } else { r.kept.push(chunk) }
+            // Silence after the end: a process left in the background still holds the pipe.
+            .Err(e) => r.over = (n == 0 && r.exit is .Some(_)) || !(e.kind is std.sys.IoKind.TimedOut)
+        }
+        if chunk.is_empty() { break }
+    }
+    if late { r.over = true }
+}
+
+/// Ends it, if it has not ended. Afterwards nothing it started in its process group is left.
+fn Running.end(move r: Running) -> Finished needs { std.sys.Process } {
+    let Running { child, kept, exit, .. } = move r
+    child.abort()
+    Finished { exit, text: kept.text() }
+}
+
 /// Runs `cmd` for at most `seconds`, keeping the first `max_head` and the last `max_tail` bytes it prints.
-/// Afterwards nothing it started in its process group is left.
 priv fn run_to_end(cmd: std.sys.Command, options: std.sys.SpawnOptions, seconds: u64, max_head: u64, max_tail: u64) -> Finished
     needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
-    let kept = Kept.new(max_head, max_tail)
-    let child = std.sys.spawn_io(cmd, options)?
-    let end = std.sys.Clock.now() + seconds * 1_000_000_000
-    let exit: Option<std.sys.Exit> = .None
-    let chunk = std.bytes.Bytes.new()
-    while std.sys.Clock.now() < end {
-        if exit is .None { exit = child.try_wait() ?? .None }
-        chunk.clear()
-        let got = try child.read_stdout_within(mut chunk, TICK_NS)
-        if got is .Err(e) {
-            // Silence after the end: a process left in the background still holds the pipe.
-            if e.kind is std.sys.IoKind.TimedOut && exit is .None { continue }
-            break
-        }
-        if chunk.is_empty() {
-            let now = std.sys.Clock.now()
-            if exit is .None && now < end { exit = child.wait_within(end - now) ?? .None }
-            break
-        }
-        kept.push(chunk)
-    }
-    child.abort()
-    Finished { exit, text: kept.text() }
+    let r = start(cmd, options, seconds, max_head, max_tail)?
+    while !r.is_over() { r.look(TICK_NS) }
+    r.end()
 }

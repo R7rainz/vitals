@@ -77,16 +77,22 @@ pub fn all_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.Kind
     for_mode(mode, move all)
 }
 
+/// What the agent gets instead when this tool may not run. Asks the person where the chat wants that.
+pub fn kept_from(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Host } {
+    if barred(name, input, caller) is .Some(no) { return .Some(no) }
+    if asked_no(ASKS.contains(name), name, input, caller) is .Some(no) { return .Some(no) }
+    // Only now, or it would keep its place for as long as the person thinks.
+    if name == "run_command" && !caller.call.is_empty() && !wait_for_room(caller, caller.call, text_field(std.json.Value.parse(input) ?? std.json.Value.Null, "command")) {
+        return .Some(ToolOutput.bad("Vitals closed before this command could start, so it did not run"))
+    }
+    .None
+}
+
 /// Runs any tool, for an agent that works in `dir`.
 pub fn run_tool(name: str, input: str, dir: str, skills: Vec<vitals.skills.Skill>, caller: Caller) -> ToolOutput
     needs { http.Client, std.sys.Host }
 {
-    if barred(name, input, caller) is .Some(no) { return no }
-    if asked_no(ASKS.contains(name), name, input, caller) is .Some(no) { return no }
-    // Only now, or it would keep its place for as long as the person thinks.
-    if name == "run_command" && !caller.call.is_empty() && !wait_for_room(caller, caller.call, text_field(std.json.Value.parse(input) ?? std.json.Value.Null, "command")) {
-        return ToolOutput.bad("Vitals closed before this command could start, so it did not run")
-    }
+    if kept_from(name, input, caller) is .Some(no) { return no }
     if run_files(name, input, dir) is .Some(out) { return out }
     if run_shell(name, input, dir) is .Some(out) { return out }
     run_shared(name, input, dir, skills, caller)

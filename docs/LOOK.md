@@ -123,6 +123,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
   of it fits. The hint goes first, then the reason is cut, and when the next try comes always stays.
 - **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`. What happens is cut for that, down to eight
   letters. Only where not even those fit the hint goes, in a window under about 75 columns.
+  While a message waits it is not there, because the key only has that read then.
 - **What a turn did is counted when it is done**, not when it begins: `Read 1 file` stands there once the file was read.
 - **Beside an older Vitals** that goes on after an update, no silence is claimed: its records have no `heard`, so nobody waits for signs of life (`App.follow`).
 - A question has no wave. The question itself is the last thing in the chat, in its own colour.
