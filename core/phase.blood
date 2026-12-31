@@ -1,6 +1,7 @@
 /// What a turn is at between two events that are saved, by the engine's own word while it happens. The chat shows it, so it never says that
 /// the model thinks while nobody answers. It lives in `phase` events, which nobody saves, so a turn that is over has none.
 ///
+/// - `prepares`: it has its place, and Vitals copies or saves the project before the engine starts. `Agent.doing` says it in words.
 /// - `starts`: the engine starts.
 /// - `asks`: the model was sent everything, and nothing has come back.
 /// - `thinks`: it reasons.
@@ -48,7 +49,7 @@ fn Agent.running(a: Agent) -> u64 { a.beats.split(".").len() - 1 }
 fn Agent.turn_phase(mut a: Agent, e: Event) {
     let (next, of) = match e.kind {
         // The model writes several calls in one go, and the first of them may run by then.
-        "phase" => if e.is_life() || a.running() > 0 { return } else { (e.why.clone(), e.detail.clone()) }
+        "phase" => if e.is_life() || a.running() > 0 || (e.why == "prepares" && a.state != "queued") { return } else { (e.why.clone(), e.detail.clone()) }
         "delta" => ("writes", "")
         "status" => (if e.account.is_empty() { "checks" } else { "starts" }, "")
         // An engine that asks by itself has said more by then.
@@ -61,7 +62,8 @@ fn Agent.turn_phase(mut a: Agent, e: Event) {
         _ => return
     }
     // The newest step or try counts, but waiting for the same thing goes on.
-    if next != a.phase || next == "runs" || next == "retries" { a.phase_from = e.ts }
+    if next != a.phase || next is "runs" | "retries" | "prepares" { a.phase_from = e.ts }
+    if next == "prepares" { a.doing = of.clone() }
     a.phase = next
     a.phase_of = of
 }
