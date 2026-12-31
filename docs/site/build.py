@@ -216,8 +216,10 @@ class Page:
             if info == ["text"]:
                 drawn = f'<div class="scene" id="{at}"><pre>{scene(body)}</pre></div>'
             else:
-                # A line of its own for each, so that one which wraps can hang. An option such as --version never breaks, nor does "| sh".
-                rows = "".join("<span>" + re.sub(r"(?<!\S)(-\S+|\| \S+)", r"<i>\1</i>", esc(row)) + "\n</span>" for row in body.split("\n"))
+                # A line of its own for each, so that one which wraps can hang. An option such as --version never breaks, nor does "| sh",
+                # and an address breaks only after a slash.
+                whole = lambda m: "<wbr>".join(f"<i>{part}</i>" for part in re.findall(r"https?://|[^/]+/?", m.group()))
+                rows = "".join("<span>" + re.sub(r"(?<!\S)(?:-\S+|\| \S+|https?://\S+)", lambda m: whole(m) if m.group().startswith("http") else f"<i>{m.group()}</i>", esc(row)) + "\n</span>" for row in body.split("\n"))
                 drawn = f'<div class="copies" id="{at}"><pre>{rows}</pre></div>'
         s["html"].append(drawn)
 

@@ -1,5 +1,5 @@
 /// The mark, the name, the header and the line that installs Vitals.
-import { useState, useSyncExternalStore } from "react"
+import { Fragment, useState, useSyncExternalStore } from "react"
 import { Check, Copy } from "lucide-react"
 import { cn } from "cn"
 import { depth, dots, line } from "@/lib/beat"
@@ -33,7 +33,8 @@ export function Install({ className, button }: { className?: string; button?: st
   }
   return (
     <div className={cn("flex items-stretch rounded-md font-mono text-[min(12px,3vw)] leading-[1.6] md:text-[13px]", className)}>
-      <code className="min-w-0 self-center px-4 py-3 wrap-anywhere max-md:pr-2 md:py-3.5">{INSTALL.split(/(?<=\w\/)(?=R7)|(?<= )(?=\|)/).map((part, i) => <span key={i} className={cn(i === 2 && "whitespace-nowrap")}>{part}<wbr /></span>)}</code>
+      {/* It breaks only after a slash of the address, or before the address or the pipe. */}
+      <code className="min-w-0 self-center px-4 py-3 max-md:pr-2 md:py-3.5">{INSTALL.split(/(?<=\/)(?!\/)|(?<= )(?=https|\|)/).map((part) => <Fragment key={part}><span className="whitespace-nowrap">{part}</span><wbr /></Fragment>)}</code>
       <button type="button" onClick={copy} aria-label="Copy the install line" className={cn("ml-auto flex w-12 shrink-0 items-center justify-center gap-2 rounded-r-md font-sans text-[15px] font-semibold transition-[filter] hover:brightness-110 active:brightness-95 md:w-24", button)}>
         {said === "Copied" ? <Check className="size-4" /> : <Copy className="size-4" />}<span aria-live="polite" className="max-md:sr-only">{said || "Copy"}</span>
       </button>
