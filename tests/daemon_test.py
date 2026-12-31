@@ -1415,7 +1415,7 @@ if prompt.startswith("help"): print(json.dumps({"type": "assistant", "message": 
         self.wait(lead, "working")
         helpers = [self.helper(lead, f"help {n}") for n in range(2)]
         for id in helpers: self.wait(id, "idle")
-        self.assertTrue(self.until(lambda: "message" in self.kinds(lead)))
+        self.assertTrue(self.until(lambda: "message" in self.kinds(lead) and "session" in self.kinds(lead)))
         other = self.new("other")
         self.wait(other, "idle")
         self.answer(lead, "Use dots", **{"from": other}), self.answer(lead, "Use cents")
@@ -1580,6 +1580,8 @@ if prompt.startswith(("work", "help")): until("never")
 """)
         lead = self.new("work")
         self.wait(lead, "working")
+        # Without a conversation the next turn would get another prompt.
+        self.assertTrue(self.until(lambda: "session" in self.kinds(lead)))
         helper = self.helper(lead, "help")
         self.wait(helper, "working")
         press = lambda: self.call("POST", f"/api/agents/{lead}/stop?only=turn")[1]
