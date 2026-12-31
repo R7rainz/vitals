@@ -647,8 +647,8 @@ The full list, with what each one does and its default, is `config/catalog.blood
 - `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.motion`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.team`: `top`, `rows` or `beside`. `vitals.widgets`: names of widgets with blanks between, or `none`.
-- `vitals.theme.name`: one of those in `config/themes.blood`, such as `mint` or `gruvbox`. `vitals.theme.<part>` for `accent need cool warm bad background text
-  strong soft live selected`: `#rgb`, `#rrggbb` or `rgb(r, g, b)`, and it wins over the theme. Empty is the theme's own. `panel you line hit ran` are read and do nothing.
+- `vitals.theme.name`: one of those in `config/themes.blood`, such as `mint` or `gruvbox`. `vitals.theme.<part>` for `accent need cool warm green aqua yellow
+  purple bad background text strong soft live selected`: `#rgb`, `#rrggbb` or `rgb(r, g, b)`, and it wins over the theme. Empty is the theme's own. `panel you line hit ran` are read and do nothing.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the
   arrows, `j`, `k` and `1` to `9` stay with the app, and two actions on one screen cannot share a key.
 

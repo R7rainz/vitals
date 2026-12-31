@@ -1185,7 +1185,7 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 
 ![Somebody types /theme and goes with the arrow key from mint to blue and orange. The whole app takes the colours of each, and Enter keeps orange.](media/guide/themes.gif)
 
-`/theme` has fourteen ready looks. The arrows show each one on the whole app. Enter keeps it, Esc leaves all as it was.
+`/theme` has fifteen ready looks. The arrows show each one on the whole app. Enter keeps it, Esc leaves all as it was.
 
 | Theme | What it is |
 |---|---|
@@ -1194,7 +1194,7 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 | `orange` | The same with a warm orange, and blue for what waits for you |
 | `rose` | The same with a pale rose |
 | `light` | Black with a dark green. It comes by itself in a terminal with a light ground, as long as you set no colours of your own |
-| `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa`, `solarized` | The dark ones you may know from your editor, each on its own ground |
+| `tokyonight`, `gruvchad`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa`, `solarized` | The dark ones you may know from your editor, each on its own ground |
 
 You can also set single colours. They win over the theme. Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`:
 
@@ -1202,8 +1202,12 @@ You can also set single colours. They win over the theme. Write them as `#RRGGBB
 |---|---|---|
 | `theme.accent` | The line beside your own words, marks, and what is alive or changed | `#83E8C3` |
 | `theme.need` | Everything that waits for you. Another colour when your accent is too near to it | `#FFB066` |
-| `theme.cool` | Headings, links, and the words of a language in code | `#7FB8FF` |
-| `theme.warm` | Commands, words in code, and numbers | `#E8C4A0` |
+| `theme.cool` | What an agent read, links, and functions in code | `#7FB8FF` |
+| `theme.warm` | What it ran, commands, and numbers | `#E8C4A0` |
+| `theme.green` | What it changed, what went well, and texts in code | `#83E8C3` |
+| `theme.aqua` | What it searched, files and folders, and smaller headings | `#7ADCE6` |
+| `theme.yellow` | Headings and warnings | `#F0D68A` |
+| `theme.purple` | Other agents, models, and the words of a language in code | `#B9BEFF` |
 | `theme.bad` | Failures | `#F45249` |
 | `theme.background` | A ground that Vitals paints over the one of your terminal. A terminal that does not tell its colours always gets one | none, your terminal shows |
 | `theme.text` | Ordinary text | `#E3E5E7` |

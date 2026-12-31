@@ -16,8 +16,8 @@ for (const [, inside] of readFileSync(at("../../../config/themes.blood"), "utf8"
 
 test("the looks on the page are those of the app", () => {
   for (const shown of themes.all) for (const [part, color] of Object.entries(shown)) assert.equal(color, made.get(shown.name)?.[part], `${shown.name}: ${part}`)
-  assert.equal(made.size, 14, "the title says fourteen")
-  assert.match(themes.title, /^Fourteen looks/)
+  assert.equal(made.size, 15, "the title says fifteen")
+  assert.match(themes.title, /^Fifteen looks/)
   for (const name of themes.text.match(/also (.*?)\. /)[1].split(/, | and /)) assert.ok(made.has(name), `there is no ${name}`)
 })
 

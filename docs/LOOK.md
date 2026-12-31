@@ -9,13 +9,24 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    nothing else has a timer. No reading of a history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
    item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
    `Story.touch`.
-2. **The terminal, words, space.** No panels, bands, boxes or tags in capitals. A thin line stands only where it shows what belongs together: in an
-   answer (see [Answers](#answers)) and beside the person's own words. Nothing has a ground of its own but what is chosen or
+2. **The terminal, words, space, thin lines.** No panels, bands or tags in capitals. A thin line parts what is not the same: the list from the chat, the
+   head from what follows, one turn from the next. A thin rounded border holds what is one thing: the message box, a menu, a question, a block of code.
+   Never more than two inside each other, and in a small window they go before any text does. Nothing has a ground of its own but what is chosen or
    selected. Everywhere else the terminal shows, with its colour, its picture or what shines through it. Rank comes from three steps, white and
    bold, normal, soft, and from blank rows.
 3. **Every colour means one thing.** The accent is the line beside the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
    has it. Red stays for what went wrong.
-   Two calmer ones only sort what agents write: `cool` for headings, links and the words of a language, `warm` for names and numbers in code. A colour never says something alone: a word, a sign or a number stands with it.
+   Six more only sort what is on the screen, and each sorts the same thing everywhere. A row has two to four of them, and most of the
+   screen stays in the colour of text. A colour never says something alone: a word, a sign or a number stands with it.
+
+   | Colour | On the screen | In code and output |
+   |---|---|---|
+   | `cool` | what an agent read, links | names of functions |
+   | `warm` | what it ran, commands in a text | numbers |
+   | `green` | what it changed, what went well, new lines | texts |
+   | `aqua` | what it searched, files and folders, smaller headings | paths |
+   | `yellow` | headings, a warning that needs nobody | kinds of things |
+   | `purple` | other agents, models | words of the language |
 4. **One heartbeat, one wave.** The line under the text field moves when a step comes. The wave beside the words of a turn rolls while it goes on.
 5. **What the agent says is the brightest text.** What it did is one soft sentence, closed. Nobody has to read a command to follow a chat.
 6. **Words at the left, numbers at the right edge.**
