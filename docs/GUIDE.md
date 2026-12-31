@@ -444,7 +444,7 @@ With every message the agent reads the whole conversation again, so a long one c
 - The summary itself is one request that reads everything once more. The numbers in `/usage` have it.
 - While the agent works, `/compact` waits for the end of the turn. Ctrl+C ends that turn first, and then it starts. When you say `/compact` again with other words before that, the newest words count.
 - A message you send while the summary is written comes right after it. Ctrl+C lets the message go first, and the conversation stays as long as it is.
-- If it goes wrong, or you stop it, the agent still knows the whole conversation, and the chat says why.
+- If it goes wrong, or you stop it, the agent still knows the whole conversation, and the chat says why. With an API key, a conversation that is already too long to sum up goes on from the record of the chat, and the chat says so.
 - Claude Code also does it by itself when a conversation gets too long. The chat says so then.
 - When nobody says how much a model takes, you see only how many tokens the conversation has, such as `context  124k`.
 
