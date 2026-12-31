@@ -73,7 +73,8 @@ pub shareable service Queue {
     fn finish_asking(agent: str, lead: str) -> Option<Job>;
     /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`.
     fn finish_paused(agent: str);
-    /// Somebody pressed Ctrl+C in the chat of `agent`. From the first one on until `SPARED_MS` after `message_begins` more of them do nothing.
+    /// Somebody pressed Ctrl+C in the chat of `agent`. After one that ended a turn more of them do nothing until `SPARED_MS` after
+    /// `message_begins`.
     fn pressed(agent: str, now: u64) -> Press;
     /// The same for `READS_MS` after a message that waited was read, or began a turn of its own.
     fn message_begins(job: Job, now: u64);
@@ -201,8 +202,9 @@ fn QueueState.makes_room(s: QueueState, agent: str) -> bool { s.spared.get_clone
 fn QueueState.spares(s: QueueState, agent: str, now: u64) -> bool { s.spared.get_cloned(agent) is .Some(until) && until != std.u64.MAX && now < until }
 
 fn QueueState.pressed(mut s: QueueState, agent: str, now: u64) -> Press {
-    if s.makes_room(agent) || s.spares(agent, now) { return .Nothing }
+    if s.spares(agent, now) { return .Nothing }
     if s.reads.get_cloned(agent) is .Some(until) && now < until { return .Reads }
+    // Also a second time, so that no press is lost while the turn has not ended.
     if s.has_yours(agent) {
         let _ = s.spared.insert(agent.clone(), std.u64.MAX)
         return .Ends

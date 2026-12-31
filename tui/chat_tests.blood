@@ -196,6 +196,12 @@ test "a hasty second Ctrl+C after one that made room for a message neither close
     app.calls.clear()
     for _ in 0..3 { assert app.on_key('c', terminal.MOD_CTRL) is .Redraw }
     assert app.calls.len() == 3 && app.calls[0] == Call.StopTurn { id: "a" } && app.box.input.text() == "also"
+    // It says nothing about another chat, where the same keys would stop what waits for a reminder.
+    app.go("c")
+    app.calls.clear()
+    let _ = app.on_key('c', terminal.MOD_CTRL)
+    assert !app.calls.contains(Call.StopTurn { id: "c" })
+    app.go("a")
     let _ = app.on_msg(.Answer { call: .StopTurn { id: "a" }, text: r#"{"note":"Your message has started. Ctrl+C again stops the agent and 2 helpers","spares":0}"# })
     assert picture(mut app, 80, false).contains("Your message has started. Ctrl+C again stops the agent and 2 helpers")
     app.now += 3000

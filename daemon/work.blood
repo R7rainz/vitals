@@ -248,7 +248,8 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
         }
         if ending.kind == "done" && stop_asked(agent.id) && !Queue.makes_room(agent.id) { ending = vitals.core.Event.of("stopped", "Stopped") }
         let asks = if vitals.core.Hub.find(agent.id) is .Some(now) { now.is_asking() } else { true }
-        if ending.kind != "done" || asks || command.is_empty() { break }
+        // A message that somebody pressed Ctrl+C for does not wait for the check either.
+        if ending.kind != "done" || asks || command.is_empty() || Queue.makes_room(agent.id) { break }
         // Nothing new since the last check would only end the same way again.
         if unsure.is_empty() && after == last { break }
         tell(agent.id, "status", "$CHECKING`$command`")

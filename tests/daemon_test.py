@@ -1520,6 +1520,33 @@ stay()
         self.assertIn("The end of its login ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
         self.assertEqual(self.read(f"{self.home}/cfg-asked").split(), ["go"])
 
+    def test_a_ctrl_c_for_a_message_between_the_answer_and_the_check_is_not_lost(self):
+        repo, _ = self.project()
+        # The one save after the answer takes long.
+        with open(f"{self.home}/system/git", "w") as f:
+            f.write(f"""#!/bin/sh
+case " $* " in *" --exec-path "*) echo {self.home}/system; exit;; *" write-tree "*) if [ -e {self.home}/slow ]; then mv {self.home}/slow {self.home}/saving; sleep 4; fi;; esac
+exec {shutil.which('git')} "$@"
+""")
+        os.chmod(f"{self.home}/system/git", 0o755)
+        self.claude_that(self.HEARS + f"""
+sys.stdout.flush()
+if prompt == "lead": open("work.txt", "a").write("x"), until("go"), open({self.home!r} + "/slow", "w").close()
+if prompt.startswith("The project's check"): until("never")
+""")
+        chat = self.in_project(repo, "first")
+        self.wait(chat, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}/check", {"command": "false"})[0], 200)
+        self.answer(chat, "lead")
+        self.wait(chat, "working")
+        self.answer(chat, "Use cents")
+        self.put("cfg-go", "yes")
+        self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/saving"), seconds=20))
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}/stop?only=turn")[1]["note"], "Ends this turn and starts your message")
+        self.assertTrue(self.until(lambda: ("user", "Use cents") in self.said(chat) and self.agent(chat)["state"] == "idle", seconds=20))
+        self.assertEqual(self.said(chat), [("user", "first"), ("user", "lead"), ("user", "Use cents")])
+        self.assertEqual([e["text"] for e in self.events(chat, "check") if "Sent back" in e["text"]], [])
+
     def test_a_ctrl_c_right_after_the_waiting_message_was_read_stops_nothing(self):
         self.claude_that(self.HEARS + """
 sys.stdout.flush()
@@ -1540,7 +1567,7 @@ if prompt.startswith(("help", "Use")): until("never")
             self.assertEqual(self.said(lead), [("user", prompt)])
             self.put("cfg-go", "yes")
             self.assertTrue(self.until(lambda: len(self.said(lead)) == 2))
-            self.assertEqual(press(), {"note": "Your message is just being read. s stops the agent and 1 helper", "spares": 1500})
+            self.assertEqual(press(), {"note": "Your message is just being read. Ctrl+C again stops the agent and 1 helper", "spares": 1500})
             time.sleep(1.6)
             self.assertEqual((self.agent(lead)["state"], self.agent(helper)["state"], self.said(lead)), ("working", "working", [("user", prompt), (kind, "Use cents")]))
             self.assertEqual(press(), {"note": "", "spares": 0})
@@ -1557,10 +1584,11 @@ if prompt.startswith(("work", "help")): until("never")
         self.wait(helper, "working")
         press = lambda: self.call("POST", f"/api/agents/{lead}/stop?only=turn")[1]
         self.answer(lead, "work with cents")
-        self.assertEqual(press(), {"note": "Ends this turn and starts your message", "spares": 3000})
+        ends = {"note": "Ends this turn and starts your message", "spares": 3000}
         again = {"note": "Your message has started. Ctrl+C again stops the agent and 1 helper", "spares": 0}
         # While the turn still ends, and after the message has begun.
-        self.assertEqual((press(), press()), (again, again))
+        self.assertEqual(press(), ends)
+        self.assertIn(press(), (ends, again))
         self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "working", seconds=10))
         self.assertEqual(press(), again)
         time.sleep(1)
