@@ -2,6 +2,12 @@
 
 What changed for people who use Vitals, the newest version first. In Vitals: `/changelog`.
 
+## Unreleased
+
+### Changed
+
+- Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
+
 ## 0.1.1 (2026-12-31)
 
 A new look, and your chats from jcode and Claude Code.

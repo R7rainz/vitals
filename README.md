@@ -6,7 +6,7 @@
 [![MIT licence](https://img.shields.io/badge/licence-MIT-83e8c3?labelColor=000)](LICENSE)
 [![written in Blood](https://img.shields.io/badge/written_in-Blood-ff5c6c?labelColor=000)](https://blood-lang.org)
 
-**[Guide](https://r7rainz.github.io/vitals/)** · **[Start](#start)** · **[Contribute](CONTRIBUTING.md)** · **[What works today](docs/STATUS.md)**
+**[Website](https://r7rainz.github.io/vitals/)** · **[Guide](https://r7rainz.github.io/vitals/guide/)** · **[Start](#start)** · **[Contribute](CONTRIBUTING.md)** · **[What works today](docs/STATUS.md)**
 
 </div>
 
@@ -76,7 +76,7 @@ Read this project and tell me in ten lines what it does. Change nothing.
 
 `/` lists every command, and `Ctrl+O` shows every step an agent took. `Ctrl+L` opens the list of your agents. `Ctrl+G` shows what
 each one does, and there `@Checkout page use the blue from the header` writes to the one of that name. Themes, keys, numbers: change
-them with `/settings`, in a Lua file, or just tell an agent what you want. The **[guide](https://r7rainz.github.io/vitals/)** has the rest.
+them with `/settings`, in a Lua file, or just tell an agent what you want. The **[guide](https://r7rainz.github.io/vitals/guide/)** has the rest.
 
 ## How it works
 
@@ -114,4 +114,5 @@ Vitals is open to everybody. Fix a typo, try it on your Linux, or build the thin
 ## Licence
 
 [MIT](LICENSE). Use it, change it, sell it, and keep the notice. Vitals contains parts of [Blood](https://blood-lang.org), which is
-MIT too.
+MIT too. The website uses work of others under licences of their own, such as the parts of React Bits:
+[docs/site/web/THIRD-PARTY-NOTICES.md](docs/site/web/THIRD-PARTY-NOTICES.md).

@@ -50,6 +50,9 @@ New to Blood? So is everybody. `~/.blood/bin/blood guide` explains the language,
    python3 tests/daemon_test.py && python3 tests/tui_test.py && python3 tests/site_test.py
    ```
 
+   The website is in `docs/site/web`. Build and test it there with `npm ci --ignore-scripts && npm run build && npm test`. It lands in
+   `docs/site/public`.
+
 5. Open the pull request. Say what changes for the person using Vitals, and what you did not test.
 
 For people outside the project a maintainer starts the tests, because they run your code. A maintainer reviews and merges.
