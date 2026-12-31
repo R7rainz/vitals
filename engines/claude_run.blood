@@ -56,15 +56,16 @@ priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, ru
     let child = std.sys.spawn_io(cmd, options) catch {
         std.sys.IoError { kind, .. } => return Ending.Failed("Claude Code could not be started ($kind). Install it, or add an API key account.")
     }
-    let prompt = prompt_for(turn, account.id)
-    let sent = try child.write_all(input_line(prompt, ""))
+    let sent = try child.write_all(if turn.shortens { input_line(shorten_command(turn.prompt), "", true) } else { input_line(prompt_for(turn, account.id), "") })
     // While it starts, so nobody waits for this.
-    let read = ClaudeRead { account: account.id.clone(), counted: if turn.goes_on_with(account.id) { cost_before(login_folder(account), turn.session) } else { 0 }, asks: turn.mode == vitals.core.ASK }
+    let before = if turn.goes_on_with(account.id) { spent_before(login_folder(account), turn.session) } else { Spent {} }
+    let read = ClaudeRead { account: account.id.clone(), shortens: turn.shortens, counted: before, asks: turn.mode == vitals.core.ASK }
     // Also after a prompt that was not taken: what ended so early said why.
     let said = pump_lines(mut child, mut read, mail)
     let _ = child.wait() ?? std.sys.Exit.Code { code: 1 }
     let _ = sent
-    std.mem.take(mut read.ending) ?? classify("", 0, last_words(std.bytes.Bytes.into_str_lossy(move said)))
+    let ending = std.mem.take(mut read.ending) ?? classify("", 0, last_words(std.bytes.Bytes.into_str_lossy(move said)))
+    if turn.shortens { ended_short(read, ending, turn.session, login_folder(account)) } else { ending }
 }
 
 const A_WEEK_MS: u64 = 604_800_000
@@ -90,8 +91,8 @@ pub fn prompt_for(turn: Turn, account: str) -> str {
 const PLAN_NOTE: str = "[Vitals: until you finish your answer the chat is in plan mode. You can read and search, but not change a file or run a command, and the tools for that are left out on purpose. Answer a question as usual. If a message asks for work, read what you need and then call offer_plan with the whole plan, instead of writing the plan as your answer or into a file.]"
 
 /// A message as it takes one. It tells the `uuid` back when it reads it. It takes a first word such as `/cost` for a command of its own and
-/// asks no model. Not after a space.
-fn input_line(text: str, uuid: str) -> str { "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":${std.json.encode(if text.starts_with("/") { " $text" } else { text.clone() })}}${if uuid.is_empty() { "" } else { ",\"uuid\":\"$uuid\"" }}}\n" }
+/// asks no model. Not after a space. `obeys` is whether it is to be one.
+fn input_line(text: str, uuid: str, obeys: bool = false) -> str { "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":${std.json.encode(if text.starts_with("/") && !obeys { " $text" } else { text.clone() })}}${if uuid.is_empty() { "" } else { ",\"uuid\":\"$uuid\"" }}}\n" }
 
 /// Reads its answer to the end, and gives back the end of what it wrote as errors. Both at once, because it waits when nobody
 /// takes its errors. Meanwhile it gets the messages that come in, which it reads between two steps. It ends when its stdin closes: with its

@@ -138,3 +138,21 @@ test "after a crash the record is what every event says, wherever it was saved l
         }
     }
 }
+
+test "the lines of a file come last first and whole, also when one is far longer than a piece" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/a"
+        for long in [1u64, BLOCK - 2, BLOCK - 1, BLOCK, BLOCK + 1, 5 * BLOCK + 3] {
+            let lines: Vec<str> = ["first", "a".repeat(long), "b", "c".repeat(long), "last"]
+            std.sys.Fs.write(path, std.bytes.of_str("${std.text.join(lines, "\n")}\n"))?
+            let seen: Vec<str> = []
+            let read = lines_back(path, { line =>
+                seen.insert(0, line.clone()) ?? ()
+                true
+            })?
+            assert seen == lines && read == std.sys.Fs.read_text(path)?.len()
+        }
+    }
+}

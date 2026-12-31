@@ -39,11 +39,20 @@ fn Story.end_turn(mut s: Story, ts: u64) -> str {
     if !shows && s.asked > 0 { facts.push(span(since(s.asked, ts))) }
     if s.tokens > 0 { facts.push("${short(s.tokens)} tokens") }
     s.asked = 0
+    s.tokens = 0
     if shows && row is .Some(p) {
         s.items[p].why = std.text.join(facts, "   ")
         return ""
     }
     std.text.join(facts, "   ")
+}
+
+/// `/compact` is a turn without a message. The pulse shows it while it lasts, and its end says how it went.
+fn Story.start_shortening(mut s: Story, e: vitals.core.Event) {
+    let _ = s.rest(0)
+    s.asked = e.ts
+    s.tokens = 0
+    s.start_pulse(e.seq, e.ts)
 }
 
 /// What an undo of change `at` takes back. Its turn may have read more messages of the person than the one it began with.

@@ -389,6 +389,19 @@ runs with your rights. You see what it prints while it runs, and the agent gets 
   the folder of the chat, so a `cd` counts only within its own line.
 - Of a long output the start and the end are kept, 30,000 letters in all. Up to 8 can run at the same time in one chat.
 
+### Make a long conversation short
+
+With every message the agent reads the whole conversation again, so a long one costs more and is slower. **`/compact`** has it write a summary and
+go on from that. Say what has to be in it when you like: `/compact keep the numbers and the open questions`.
+
+- **Your chat stays whole on the screen.** One line says how many tokens it was and is now, and the agent can look up the rest.
+- The summary itself is one request that reads everything once more. The numbers in `/usage` have it.
+- While the agent works, it waits for the end of the turn. Ctrl+C ends that turn first, and then it starts. When you say `/compact` again
+  with other words before that, the newest words count.
+- A message you send while the summary is written comes right after it. Ctrl+C lets the message go first, and the conversation stays as long as it is.
+- If it goes wrong, or you stop it, the agent still knows the whole conversation, and the chat says why.
+- Claude Code also does it by itself when a conversation gets too long. The chat says so then.
+
 ### Paste
 
 A long text you paste shows as `[pasted 312 lines]` and is sent whole. Press Backspace to take it out, or move onto it and press Enter to
@@ -791,6 +804,7 @@ offers what you meant. What you use often stands on top, and Up brings the last 
 | `/mode plan` | What it may do: `auto`, `plan` or `ask`. Shift+Tab does it too. See [Auto, plan or ask](#auto-plan-or-ask) |
 | `/agent` | Name, model, effort and mode on one screen |
 | `/timeline` | Your messages, to read again or go back to |
+| `/compact keep the numbers` | [Makes a long conversation short](#make-a-long-conversation-short) for the agent. The words after it are up to you |
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |

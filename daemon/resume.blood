@@ -13,6 +13,7 @@ const MAX_STEPS_TOLD: u64 = 60
 pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let home = vitals.core.Hub.home()
     for a in vitals.core.Hub.all() {
+        if a.will_shorten && a.doing != vitals.engines.SHORTENING { note_not_shortened("Vitals ended before it came to that. Send /compact again", a) }
         // It had not started, and still waits for others.
         if !a.after.is_empty() || a.paused { continue }
         let before = turn_start(home, a)
@@ -35,10 +36,10 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             continue
         }
         let waiting = unread(events)
-        if a.is_busy() && a.doing == UNDOING {
-            let how = if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
+        if a.is_busy() && (a.doing == UNDOING || a.doing == vitals.engines.SHORTENING) {
+            let how = if a.doing != UNDOING { not_shortened("Vitals stopped", a).text } else if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
             // With a message waiting it can go on, but only with that: see `resume_prompt`.
-            if waiting.is_empty() { tell(a.id, "error", how) } else { cut_off(a.id, "$how Your last message is kept, and it can go on with that.") }
+            if waiting.is_empty() { publish(vitals.core.Event { agent: a.id.clone(), detail: if a.doing == UNDOING { "" } else { vitals.core.SHORTENED }, ..failed_with(how) }) } else { cut_off(a.id, "$how${dot(how)} Your last message is kept, and it can go on with that.") }
             continue
         }
         // It had answered, so there is nothing to go on with. A message that came in that moment is.
@@ -105,6 +106,7 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
     let why = "You were cut off in the middle of this work, because Vitals or the computer stopped."
     for e in events {
         seen += 1
+        if ends_short(e) { continue }
         match e.kind {
             // Cut off twice: the request is still the first one, and the steps add up.
             "user" => {
@@ -139,8 +141,8 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
                 room = false
             }
             "need" => if e.why == vitals.core.NO_ACCOUNT { why = "You could not go on with this work until now, because no account was free." }
-            // The person wanted it taken back. The old request would redo it.
-            "status" => if e.text == UNDOING {
+            // The person wanted it taken back. The old request would redo it. A conversation is shortened when its work is over, or put aside.
+            "status" => if e.text == UNDOING || begins_short(e) && !room {
                 requests = []
                 steps = []
             }
@@ -214,7 +216,7 @@ priv fn mail_part(e: vitals.core.Event, mut works: str) -> Option<vitals.core.Ev
         works = kind.clone()
         return .Some(vitals.core.Event { kind, seq: e.seq })
     }
-    if !(e.kind is "user" | "message" | "read" | "need" | "paused" | "done" | "stopped" | "error") { return .None }
+    if !(e.kind is "user" | "message" | "read" | "need" | "paused" | "done" | "stopped" | "error") && !begins_short(e) { return .None }
     works = ""
     .Some(e.clone())
 }
@@ -231,13 +233,13 @@ priv fn resume_events(home: str, id: str) -> Vec<vitals.core.Event> needs { std.
             begun = vitals.core.is_go_on(e)
             return .None
         }
-        if edge && e.kind is "stopped" | "error" | "paused" | "done" | "user" {
+        if edge && !ends_short(e) && e.kind is "stopped" | "error" | "paused" | "done" | "user" {
             old = !(e.kind == "stopped" && e.why == vitals.core.NEXT)
             edge = false
         }
         if old { return mail_part(e, mut works) }
-        old = e.kind == "done" || (e.kind == "status" && e.text == UNDOING)
-        if e.kind == "user" && !vitals.core.is_go_on(e) { edge = true }
+        old = (e.kind == "done" && !ends_short(e)) || (e.kind == "status" && e.text == UNDOING)
+        if e.kind == "user" && !vitals.core.is_go_on(e) || begins_short(e) { edge = true }
         match e.kind {
             "result" => .None
             // Its input can be a whole file.
@@ -317,7 +319,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 }
                 let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF || e.kind == "error") && !told.is_empty()
                 if unheard { m.given = move told }
-                room = e.why == vitals.core.NEXT || unheard
+                if !ends_short(e) { room = e.why == vitals.core.NEXT || unheard }
                 m.given.append_cloned(m.left)
                 m.left = std.mem.take(mut m.given)
             }
@@ -326,7 +328,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 m.waiting.append_move(std.mem.take(mut m.held))
                 m.given = []
                 asks = true
-            } else {
+            } else if !ends_short(e) {
                 m.told = []
                 m.asked = []
                 room = false
@@ -335,6 +337,8 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         }
         match e.kind {
             "need" => asks = !pauses
+            // From here on the line takes messages again, as in any turn.
+            "status" => if begins_short(e) { m.stopped = false }
             "message" => if e.mail() is .Some(text) {
                 let mail = (vitals.core.told(text, e.detail), e.why.clone(), e.mode.clone())
                 // One that came to a stopped agent just before its turn was over starts none.

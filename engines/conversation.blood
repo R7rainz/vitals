@@ -25,20 +25,44 @@ priv fn project_of(folder: str, session: str) -> Option<str> needs { std.sys.Fs 
     .None
 }
 
-/// What a conversation has cost before this turn, in millionths of a dollar. Claude Code goes on counting from there when it goes on with it or
-/// with a copy, and writes the new total into the file when it ends. Without such a line it begins with nothing.
-pub fn cost_before(folder: str, session: str) -> u64 needs { std.sys.Fs } {
-    let project = project_of(folder, session) ?? return 0
-    let cost: u64 = 0
+/// What a conversation has used since its start, as Claude Code counts it. `cost` is in millionths of a dollar.
+@derive(std.Eq)
+pub struct Spent { cost: u64 = 0, tokens_in: u64 = 0, tokens_out: u64 = 0, cached: u64 = 0 }
+
+/// From a line that has the totals of each model. Its cost stands behind `key`.
+fn spent_at(v: std.json.Value, key: str) -> Spent {
+    let s = Spent { cost: micros_at(v, key) }
+    if v.get_view("modelUsage") is .Some(.Object { values, .. }) {
+        for i in 0..values.len() {
+            let cached = count_at(values[i], "cacheReadInputTokens")
+            s.cached += cached
+            s.tokens_in += count_at(values[i], "inputTokens") + count_at(values[i], "cacheCreationInputTokens") + cached
+            s.tokens_out += count_at(values[i], "outputTokens")
+        }
+    }
+    s
+}
+
+/// What came since `before`. Less than that means that it began anew.
+fn Spent.since(s: Spent, before: Spent) -> Spent {
+    if s.cost < before.cost || s.tokens_in < before.tokens_in || s.tokens_out < before.tokens_out || s.cached < before.cached { return s.clone() }
+    Spent { cost: s.cost - before.cost, tokens_in: s.tokens_in - before.tokens_in, tokens_out: s.tokens_out - before.tokens_out, cached: s.cached - before.cached }
+}
+
+/// What a conversation has used before this turn. Claude Code goes on counting from there when it goes on with it or with a copy, and writes
+/// the new totals into the file when it ends. Without such a line it begins with nothing.
+pub fn spent_before(folder: str, session: str) -> Spent needs { std.sys.Fs } {
+    let project = project_of(folder, session) ?? return Spent {}
+    let spent = Spent {}
     let _ = try vitals.core.lines_back("$folder/projects/$project/$session.jsonl", { line =>
         // Most lines are long, so only those that can be it are read as JSON.
         if !line.contains("\"cost-state\"") { return true }
         let v = std.json.Value.parse(line) ?? return true
         if text_at(v, "type") != "cost-state" { return true }
-        cost = micros_at(v, "totalCostUSD")
+        spent = spent_at(v, "totalCostUSD")
         false
     })
-    cost
+    spent
 }
 
 const PIECE: u64 = 1024 * 1024

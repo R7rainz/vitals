@@ -50,9 +50,13 @@ test "what a conversation cost before is in its file, wherever that line stands"
             ("far", "${cost("0.0003")}${"$said$step".repeat(20_000)}", 300), ("cut", "${cost("0.0003")}{\"type\":\"cost-st", 300), ("odd", "${cost("0.0003")}${cost("\"x\"")}", 0), ("less", cost("-1"), 0), ("big", cost("1e300"), MAX_COUNT)
         ] {
             std.sys.Fs.write("$dir/$name.jsonl", std.bytes.of_str(text))?
-            assert "$name ${cost_before(folder, name)}" == "$name $micros"
+            assert "$name ${spent_before(folder, name).cost}" == "$name $micros"
         }
-        assert cost_before(folder, "../-my-app/one") == 0 && cost_before(folder, "missing") == 0 && cost_before("$folder/none", "one") == 0
+        for (at, name) in [(folder.clone(), "../-my-app/one"), (folder.clone(), "missing"), ("$folder/none", "one")] { assert spent_before(at, name) == Spent {} }
+        // The tokens of every model in it.
+        let model = "{\"inputTokens\":1000,\"outputTokens\":100,\"cacheReadInputTokens\":7,\"cacheCreationInputTokens\":5}"
+        std.sys.Fs.write("$dir/two.jsonl", std.bytes.of_str("{\"type\":\"cost-state\",\"totalCostUSD\":0.0003,\"modelUsage\":{\"a\":$model,\"b\":$model}}\n"))?
+        assert spent_before(folder, "two") == Spent { cost: 300, tokens_in: 2024, tokens_out: 200, cached: 14 }
     }
 }
 

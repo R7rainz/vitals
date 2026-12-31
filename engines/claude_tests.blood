@@ -61,15 +61,15 @@ test "a message is read when it comes back under our number, and the second end 
 
 test "a total counts from the start of the conversation, so each turn has only what came on top" {
     // Seven turns of 150 each, in a process of its own, as Claude Code 2.1.358 says it.
-    let (booked, before): (Vec<u64>, u64) = ([], 0)
+    let (booked, before): (Vec<u64>, Spent) = ([], Spent {})
     for n in 1..8u64 {
         let read = ClaudeRead { account: "main", counted: before }
         booked.push(translate(mut read, END.replace("0.001", "${n * 150}e-6"))[0].cost_micros)
-        before = read.counted
+        before = read.counted.clone()
     }
-    assert booked == [150, 150, 150, 150, 150, 150, 150] && before == 1050
+    assert booked == [150, 150, 150, 150, 150, 150, 150] && before.cost == 1050
     // Less than before: it began to count anew.
-    let read = ClaudeRead { account: "main", counted: 1050 }
+    let read = ClaudeRead { account: "main", counted: Spent { cost: 1050 } }
     assert translate(mut read, END.replace("0.001", "0.0002"))[0].cost_micros == 200
 }
 

@@ -46,7 +46,7 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`total_cost_usd` and `modelUsage` count from the start of the conversation,** also after `--resume`, `--fork-session` and in a copied file. We
   took them for those of the process, and seven turns were booked fourfold. The total before is the last `cost-state` line of the conversation's
-  file, see `cost_before`. A turn that is killed leaves none. `usage` counts only the turn. Run `tests/real_cost.py` for every new version.
+  file, see `spent_before`. A turn that is killed leaves none. `usage` counts only the turn. Run `tests/real_cost.py` for every new version.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 - **A failed turn has a code: `error` on its `assistant` line, `api_error_status` on `result`.** We looked for words such as
   "authentication" in the sentence instead, and a failure about `docs/authentication.md` stopped every chat.
@@ -242,3 +242,9 @@ start one.
   program, which 20 lines of C show too. What needs much memory for a moment belongs in a short process of its own, as `vitals files` does it.
 - **After any `!` the person's messages no longer reached the turn that ran.** The output went into `Job.note`, and a job with a note never joins a
   turn, a rule made for something else. Before you fill a field that is already there, read everything that decides by it.
+- **`/compact` ended with `success` and had done nothing.** Claude Code ignores it with `--disable-slash-commands`, and says the same in an empty chat. Only
+  a `compact_boundary` line proves it. A text that was added to an empty field then passed for that proof, and a test for "it did nothing" caught it.
+- **`/compact` made "Done." the whole memory of an agent, and in one project it was another command.** Claude Code takes any reply for a summary, and a
+  project's own `compact` comes before its own. Ask for something that only the right answer has, and give a run no more settings than it needs.
+- **A stop in the very moment of a swap made the chat say the opposite of the truth.** The new conversation counted by one event or file, and "it was shortened"
+  came with the next. Whatever has to be true together goes into one event, and nothing is written over what the event before still needs.

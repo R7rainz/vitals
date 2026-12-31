@@ -6,7 +6,7 @@ import http.server, json, os, subprocess, tempfile, threading, time, urllib.requ
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = os.environ.get("VITALS_TEST_PORT", "7803")
 EACH = 150  # millionths of a dollar for the 1000 tokens in and 100 out that each request uses
-slow = []
+slow, asked = [], []
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -15,11 +15,13 @@ class Model(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("content-length") or 0))
+        asks = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+        says = "[begin of summary]\nThey said more, and I said yes to all of it.\n[end of summary]" if "CRITICAL: Respond with TEXT ONLY" in asks else "Done."
+        asked.append(self.path)
         events = [{"type": "message_start", "message": {"id": f"m{time.time_ns()}", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-5-5",
                                                         "stop_reason": None, "usage": {"input_tokens": 1000, "output_tokens": 1}}},
                   {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-                  {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}}, {"type": "content_block_stop", "index": 0},
+                  {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": says}}, {"type": "content_block_stop", "index": 0},
                   {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 100}}, {"type": "message_stop"}]
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
@@ -41,7 +43,7 @@ with open(f"{home}/vitals.lua", "w") as f:  # no banners during tests
 with open(f"{home}/accounts.json", "w") as f:
     json.dump([{"id": "one", "kind": "claude"}], f)
 env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "VITALS"))}
-env.update({"VITALS_HOME": home, "HOME": home, "JCODE_HOME": f"{home}/jcode", "CLAUDE_CONFIG_DIR": f"{home}/claude", "ANTHROPIC_API_KEY": "made-up",
+env.update({"VITALS_HOME": home, "HOME": home, "JCODE_HOME": f"{home}/jcode", "CLAUDE_CONFIG_DIR": f"{home}/claude", "ANTHROPIC_API_KEY": "made-up", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{model.server_address[1]}", "PATH": f"{os.path.expanduser('~/.local/bin')}:{os.environ['PATH']}"})
 
 
@@ -81,8 +83,9 @@ def until(id, happened):
 
 
 def check(what, a, requests):
-    print(f"{'ok ' if a['cost_micros'] == requests * EACH else 'BAD'} {what}: booked {a['cost_micros']}, used {requests * EACH}")
-    return a["cost_micros"] == requests * EACH
+    booked, used = (a["cost_micros"], a["tokens_in"], a["tokens_out"]), (requests * EACH, requests * 1000, requests * 100)
+    print(f"{'ok ' if booked == used else 'BAD'} {what}: booked {booked}, used {used}")
+    return booked == used
 
 
 daemon, fine = start(), []
@@ -102,6 +105,14 @@ try:
     call(f"/api/agents/{id}/stop", {})
     until(id, lambda a: a["state"] == "stopped")
     fine.append(check("one more after a turn that was stopped, which counts nowhere", turn(id), 8))
+    asked.pop()  # that of the stopped turn
+    for what in ("a summary in place of the conversation", "another summary after one more turn"):
+        before = agent(id)["cost_micros"]
+        call(f"/api/agents/{id}/compact", {})
+        a = until(id, lambda a: a["state"] == "idle" and a["cost_micros"] > before)
+        # Claude Code asks a second time for a summary as short as this one.
+        fine.append(check(what, a, len(asked)))
+        turn(id)
     # A conversation that the person had without Vitals.
     talk = ["claude", "-p", "--model", "claude-haiku-5-5", "--output-format", "json"]
     session = json.loads(subprocess.run([*talk, "one"], cwd=f"{home}/work", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout)["session_id"]

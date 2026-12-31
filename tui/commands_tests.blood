@@ -284,3 +284,12 @@ test "a suggestion is taken or refused from the list" {
     app.take_offer(rows[1], true)
     assert app.calls.any({ c => c == Call.TakeTip { id: "model-opus", accept: false } })
 }
+
+test "a chat is shortened with a wish or without one, and nothing is sent to the agent" {
+    for (typed, wish) in [("/compact", ""), ("/compact keep the numbers", "keep the numbers")] {
+        let app = writing_to("a")
+        press(mut app, typed)
+        enter(mut app)
+        assert app.calls == [Call.Shorten { id: "a", wish: wish.clone() }] && app.box.input.is_empty()
+    }
+}
