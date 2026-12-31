@@ -63,6 +63,8 @@ struct Code {
     /// In a style sheet: where the part ends that is being read, and whether that part says what the rules are for.
     pub stop: u64 = 0
     pub selects: bool = false
+    /// Where the first letter of the line stands. Looked up once, because a line can hold thousands of signs that ask for it.
+    pub first: u64 = 0
 }
 
 /// The next line in colour.
@@ -75,6 +77,7 @@ fn Code.line(mut c: Code, line: str) -> Vec<Piece> {
     c.endless = ""
     c.named = .Text
     c.stop = 0
+    c.first = line.len() - line.trim_start().len()
     let start: u64 = 0
     let at: u64 = 0
     if c.tongue == YAML && c.until.is_empty() && lead(line) is .Some(found) {
@@ -135,7 +138,7 @@ priv fn Code.token(mut c: Code, line: str, at: u64, comment: str, one_letter: bo
             if (try line.find_from("]", at)) is .Ok(end) { return (end + 1, .Kind) }
             c.endless.push("#")
         }
-        if b == '#' && c.tongue == C && line[0..at].trim().is_empty() {
+        if b == '#' && c.tongue == C && at == c.first {
             let end = at + 1
             while end < line.len() && in_name(line.byte(end)) { end += 1 }
             return (end, .Word)
