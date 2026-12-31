@@ -8,18 +8,37 @@ namespace vitals.engines
 pub fn copy_conversation(from: str, to: str, session: str) -> str needs { std.sys.Fs, std.sys.Random } {
     if from == to { return session.clone() }
     if !vitals.core.is_safe_id(session) { return "" }
-    // Claude Code makes the folder's name from the project's path. Finding it is safer than making the same one.
-    for project in std.sys.Fs.list("$from/projects") ?? return "" {
-        let file = "$from/projects/${project.name}/$session.jsonl"
-        if !(std.sys.Fs.exists(file) ?? false) { continue }
-        let id = (std.Uuid.v4() ?? return "").text()
-        try {
-            std.sys.Fs.make_dir_all("$to/projects/${project.name}")?
-            copy_new(file, "$to/projects/${project.name}/$id.jsonl")?
-        } catch { std.sys.IoError { .. } => return "" }
-        return id
-    }
-    ""
+    let project = project_of(from, session) ?? return ""
+    let id = (std.Uuid.v4() ?? return "").text()
+    try {
+        std.sys.Fs.make_dir_all("$to/projects/$project")?
+        copy_new("$from/projects/$project/$session.jsonl", "$to/projects/$project/$id.jsonl")?
+    } catch { std.sys.IoError { .. } => return "" }
+    id
+}
+
+/// The folder in `folder`/projects that has this conversation. Claude Code makes its name from the project's path. Finding it is safer than
+/// making the same one.
+priv fn project_of(folder: str, session: str) -> Option<str> needs { std.sys.Fs } {
+    if !vitals.core.is_safe_id(session) { return .None }
+    for project in std.sys.Fs.list("$folder/projects") ?? return .None { if std.sys.Fs.exists("$folder/projects/${project.name}/$session.jsonl") ?? false { return .Some(project.name.clone()) } }
+    .None
+}
+
+/// What a conversation has cost before this turn, in millionths of a dollar. Claude Code goes on counting from there when it goes on with it or
+/// with a copy, and writes the new total into the file when it ends. Without such a line it begins with nothing.
+pub fn cost_before(folder: str, session: str) -> u64 needs { std.sys.Fs } {
+    let project = project_of(folder, session) ?? return 0
+    let cost: u64 = 0
+    let _ = try vitals.core.lines_back("$folder/projects/$project/$session.jsonl", { line =>
+        // Most lines are long, so only those that can be it are read as JSON.
+        if !line.contains("\"cost-state\"") { return true }
+        let v = std.json.Value.parse(line) ?? return true
+        if text_at(v, "type") != "cost-state" { return true }
+        cost = micros_at(v, "totalCostUSD")
+        false
+    })
+    cost
 }
 
 const PIECE: u64 = 1024 * 1024

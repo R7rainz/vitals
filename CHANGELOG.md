@@ -35,6 +35,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Repaired
 
+- `/usage` counts what a chat with a Claude login cost only once. Before, each message was booked with the cost of the whole conversation so far, so a long chat showed several times too much. The tokens were right. What was booked wrongly stays, and is gone from `/usage` after 7 days.
 - An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later.
 - In a narrow window you can read what a helper asks you. The question takes the empty places in its row now.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
