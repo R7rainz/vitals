@@ -33,7 +33,9 @@ const BARS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
 /// The usual colours, those of the first theme in config/themes.blood. docs/LOOK.md says what they mean. Every other colour is made from
 /// these, so it still fits when the person sets a light ground.
 pub struct Look {
+    /// What everything lies on. Mostly the terminal's own ground: then it is only mixed with, and never painted.
     pub ground: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x000000)
+    pub paints: bool = false
     pub text: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xE3E5E7)
     pub strong: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFFFFFF)
     pub soft: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x7B7D82)
@@ -67,6 +69,13 @@ pub struct Look {
     /// No room for a second blank row around what the person said.
     pub tight: bool = false
     pub keys: Keys = Keys {}
+}
+
+/// The colours the terminal says it has. Nothing until it has said so, or when it never does.
+@derive(Copy, std.Eq, std.Show)
+pub struct Seen {
+    pub ground: Option<ui.tokens.PackedColor> = .None
+    pub text: Option<ui.tokens.PackedColor> = .None
 }
 
 /// One key each. Arrows, Enter, Esc, Page Up and Page Down are fixed, and so are 1 to 9.
@@ -163,10 +172,12 @@ pub fn ink_of(state: str) -> Ink {
     }
 }
 
-/// All surfaces have the one ground: things are told apart by space, never by a panel. Without colour the terminal keeps its own.
+/// All surfaces have the one ground: things are told apart by space, never by a panel. Unless it is painted it is the terminal's default, so its
+/// colour, its picture and what shines through it stay in sight.
 pub fn Look.theme(l: Look, depth: std.sys.ColorDepth) -> tui.Theme {
     if depth is .Mono { return tui.Theme.dark(depth) }
-    tui.Theme { base: l.ground, sunken: l.ground, overlay: l.ground, selected: l.ground, border: l.ground, text: tui.InkPen { foreground: l.text }, depth, ..tui.Theme.dark(depth) }
+    let base = if l.paints { l.ground } else { ui.tokens.PackedColor.default() }
+    tui.Theme { base, sunken: base, overlay: base, selected: base, border: base, text: tui.InkPen { foreground: l.text }, depth, ..tui.Theme.dark(depth) }
 }
 
 /// How much of the second colour is in what is made of two, of 255.
@@ -213,10 +224,26 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
 /// `style` for text that is selected.
 pub fn Look.chosen(l: Look, move style: tui.Style, t: tui.Theme) -> tui.Style { if t.depth is .Mono { tui.Style { reverse: true, ..style } } else { tui.Style { foreground: l.strong, background: l.selected ?? ui.tokens.PackedColor.tint(l.ground, l.mark, CHOSEN), ..style } } }
 
-/// The colours and keys the person set, and those of the theme they picked for the rest. Also names the first colour that cannot be read.
-pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
+/// The colours and keys the person set, and those of the theme they picked for the rest, on the ground that the terminal has. Also names the
+/// first colour that cannot be read.
+pub fn Look.of(s: vitals.config.Settings, seen: Seen = Seen {}) -> (Look, str) {
     let l = Look { work_open: s.work == "open" }
-    let _ = l.wear(vitals.config.theme_called(s.theme.name))
+    let own = colour_of(s.theme.background)
+    // Who picked nothing gets the theme that suits the terminal.
+    let bright = seen.ground is .Some(g) && is_bright(g)
+    let picked = s.theme != (vitals.config.Theme {})
+    let _ = l.wear(vitals.config.theme_called(if bright && !picked { "light" } else { s.theme.name }))
+    let suits = seen.ground is .None && !is_bright(l.ground) || seen.ground is .Some(_) && bright == is_bright(l.ground)
+    // A theme picked for another ground than this one brings its own, because its words could not be read here.
+    l.paints = own is .Some(_) || !suits
+    if own is .Some(c) { l.ground = c } else if suits && seen.ground is .Some(g) { l.ground = g }
+    if !l.paints && seen.text is .Some(c) && is_calm(c) && contrast_of(c, l.ground) >= CLEAR { l.text = c }
+    l.text = readable(l.text, l.ground)
+    l.soft = readable(l.soft, l.ground)
+    l.mark = readable(l.mark, l.ground)
+    l.live = l.mark
+    l.need = readable(l.need, l.ground)
+    l.bad = readable(l.bad, l.ground)
     let wrong = l.wear(s.theme)
     for (name, text) in s.keys.entries() {
         let code = vitals.config.key_code(text)
@@ -226,6 +253,35 @@ pub fn Look.of(s: vitals.config.Settings) -> (Look, str) {
         l.keys.set(name, code)
     }
     (l, wrong)
+}
+
+/// The least contrast of a colour with its ground, a little over 4.5, because a mixture of two is darker than both. And that of the brightest
+/// text, which has to stand out from the soft ones.
+const READABLE: f32 = 4.7
+const CLEAR: f32 = 7.0
+
+fn contrast_of(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> f32 { ui.tokens.contrast_ratio(a.raw() & 0xFFFFFF, b.raw() & 0xFFFFFF) }
+
+/// Whether black can be read on it better than white.
+fn is_bright(c: ui.tokens.PackedColor) -> bool { contrast_of(c, BLACK) > contrast_of(c, WHITE) }
+
+const BLACK: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x000000)
+const WHITE: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xFFFFFF)
+
+/// Nearly without a hue, so it cannot be taken for the accent.
+priv fn is_calm(c: ui.tokens.PackedColor) -> bool {
+    let (r, g, b) = (c.raw() >> 16 & 255, c.raw() >> 8 & 255, c.raw() & 255)
+    std.num.max<u32>(r, std.num.max<u32>(g, b)) - std.num.min<u32>(r, std.num.min<u32>(g, b)) <= 64
+}
+
+/// `c`, moved towards white or black as far as it takes to be read on `ground`.
+priv fn readable(c: ui.tokens.PackedColor, ground: ui.tokens.PackedColor) -> ui.tokens.PackedColor {
+    let to = if is_bright(ground) { BLACK } else { WHITE }
+    for n in 0u8..255 {
+        let next = ui.tokens.PackedColor.tint(c, to, n)
+        if contrast_of(next, ground) >= READABLE { return next }
+    }
+    to
 }
 
 /// Takes over the colours that `t` names. The accent is for `live` too, which can have one of its own.

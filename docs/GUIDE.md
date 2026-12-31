@@ -950,11 +950,11 @@ ones the longest. `/usage` has all of them at any time.
 
 | Theme | What it is |
 |---|---|
-| `mint` | White on black, with a soft green. The usual one |
+| `mint` | White on the ground of your terminal, with a soft green. The usual one |
 | `blue` | The same with a light blue |
 | `orange` | The same with a warm orange, and blue for what waits for you |
 | `rose` | The same with a pale rose |
-| `light` | Black on white, with a dark green |
+| `light` | Black with a dark green. It comes by itself in a terminal with a light ground |
 
 You can also set single colours. They win over the theme. Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 
@@ -963,7 +963,7 @@ You can also set single colours. They win over the theme. Write them as `#RRGGBB
 | `theme.accent` | Your own words, marks, and what is alive or changed | `#83E8C3` |
 | `theme.need` | Everything that waits for you | `#FFB066` |
 | `theme.bad` | Failures | `#F45249` |
-| `theme.background` | The ground of the app | `#000000` |
+| `theme.background` | A ground that Vitals paints over the one of your terminal | none, your terminal shows |
 | `theme.text` | Ordinary text | `#E3E5E7` |
 | `theme.strong` | Names and other bold text | `#FFFFFF` |
 | `theme.soft` | Quiet text such as times, and what was done | `#7B7D82` |

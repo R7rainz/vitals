@@ -2,6 +2,10 @@
 
 What changed for people who use Vitals, the newest version first. In Vitals: `/changelog`.
 
+## Unreleased
+
+- Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
+
 ## 0.1.1 (2026-12-31)
 
 A new look, and your chats from jcode and Claude Code.

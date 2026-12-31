@@ -1,6 +1,6 @@
 # How Vitals looks
 
-Quiet, with a heartbeat. Black, words and space, and one line that beats while an agent works.
+Quiet, with a heartbeat. The terminal's own ground, words and space, and one line that beats while an agent works.
 Read this before you change anything in `tui/`. Colours and signs are in `tui/look.blood`, ready themes in `config/themes.blood`, nowhere else.
 
 ## Rules
@@ -9,8 +9,9 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
    item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
    `Story.touch`.
-2. **Black, words, space.** No panels, bands, boxes, borders, lines or tags in capitals. Nothing has a ground of its own but selected text. Rank
-   comes from three steps, white and bold, normal, soft, and from blank rows.
+2. **The terminal, words, space.** No panels, bands, boxes, borders, lines or tags in capitals. Nothing has a ground of its own but what is chosen or
+   selected. Everywhere else the terminal shows, with its colour, its picture or what shines through it. Rank comes from three steps, white and
+   bold, normal, soft, and from blank rows.
 3. **Two colours.** The accent is the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
    has it. Red stays for what went wrong. A colour never says something alone: a word, a sign or a number stands with it.
 4. **One heartbeat.** The line under the text field. It moves when a step comes, never by itself.
@@ -19,9 +20,18 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 7. **Never made up.** What nobody knows is not drawn: no share without a list of tasks, no 0 for an unknown number.
 8. **Plain words.** What a command is for comes before the command.
 
-Every colour is a setting or made from settings, so it also fits a light ground. Text has a contrast of at least 4.5 to 1, and what needs the person
-has another hue than the accent. `tui/look_tests.blood` works both out for each theme. Without colour bold, dim and underline take over, and without
+Every colour is a setting or made from settings. Text has a contrast of at least 4.5 to 1, and what needs the person has another hue than the accent.
+`tui/look_tests.blood` works both out for each theme on many grounds. Without colour bold, dim and underline take over, and without
 the dots for it the heartbeat is drawn with lines.
+
+## The ground
+
+- The app asks the terminal for the colours of its ground and its text, and waits for the answer with its first picture, at most `ANSWER_MS`. It asks
+  again when the terminal says that it turned light or dark. One that never answers is taken for black.
+- Those two are only for the sums: what is mixed with the ground, such as the oldest beat, and how far a colour of a theme has to move to be read
+  there (`readable`). Text takes the terminal's own colour when that is calm and stands out enough.
+- On a light ground the `light` theme comes by itself. Who picked a theme keeps it: one for the other kind of ground paints its own, and so does
+  `theme.background`. Only then does the caret get a colour.
 
 ## A chat
 
@@ -74,7 +84,7 @@ the dots for it the heartbeat is drawn with lines.
 - Flat means rest. Flat in the colour of a question means that it asks. While Vitals is not running nothing beats, and no time goes on
   (`App.known_at`).
 - In lists it is six cells wide and only there while the agent works. Where the beat stands in them changes with every step.
-- The caret is a bar, so it hides nothing of the line, and has the colour of bold text.
+- The caret is a bar, so it hides nothing of the line.
 
 ## The team
 
