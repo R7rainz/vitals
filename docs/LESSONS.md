@@ -170,6 +170,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.
 - **A short turn was over before anybody saw it "working", but only in tests.** macOS checks a new program before its first run, for up to
   0.5 s, and Vitals waited for two that the test had just written. `tests/computer.py` runs them once itself. Do the same with yours.
+- **Two tests stood still for 20 minutes, only on GitHub's Macs.** They killed the app and waited for its end, but nobody read its terminal any
+  more. On a Mac a program does not end before that is read. Close the terminal first, then wait.
 - **Halt one process of a group, and the group dies with its parent.** macOS then sends all of it SIGHUP. A stop that halted the engine first
   (SIGSTOP) left halted commands behind when Vitals was killed, because the runner was gone too. Listening for SIGHUP in the runner did
   not cure it. Kill Vitals in the middle of a stop before you trust such a change.

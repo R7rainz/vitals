@@ -60,12 +60,13 @@ class App:
     def __init__(self, home, width=80, height=24, env=None, caught=False, words=()):
         self.size, self.out = (height, width), ""
         self.before = fresh_terminal()
+        path = computer.pretend(home)  # not in the child, which should do nothing but become the app
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
             as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
-                      {"PATH": computer.pretend(home), "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+                      {"PATH": path, "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
 
     def resize(self, height):
@@ -108,8 +109,9 @@ class App:
     def close(self):
         if self.pid:
             os.kill(self.pid, signal.SIGKILL)
+        os.close(self.fd)  # first: on a Mac a program does not end while what it wrote to its terminal waits for a reader
+        if self.pid:
             os.waitpid(self.pid, 0)
-        os.close(self.fd)
 
 
 class Tui(unittest.TestCase):
