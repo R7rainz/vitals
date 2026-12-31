@@ -95,8 +95,9 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
                 // Helpers that finished between a Stop and this message found nobody to tell.
                 report_helpers(id)
             }
-            // What follows may be the message of another agent, which needs a slot. Not when its engine is there.
-            if follows && held.is_empty_linear() && Queue.give_back(job) { break }
+            // What follows may be the message of another agent, which needs a slot. Not when its engine is there, nor when that only made way for
+            // a new one.
+            if follows && held.is_empty_linear() && job.from != ITSELF && Queue.give_back(job) { break }
             follows = true
             run_job(job, port, user, vars, mut held)
             if Queue.is_closed() {
@@ -190,7 +191,7 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     if !root.is_empty() { prepares(agent.id, "Saving the state of the project first") }
     let before = save_files(home, agent, true, known) catch {
         CopyError { message } => {
-            if !root.is_empty() { unsure = message } else if agent.turns == 1 { tell(agent.id, "note", "Work here cannot be undone or checked: $message") }
+            if !root.is_empty() { unsure = message } else if agent.turns == 1 && job.from != ITSELF { tell(agent.id, "note", "Work here cannot be undone or checked: $message") }
             ""
         }
     }

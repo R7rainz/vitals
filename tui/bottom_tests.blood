@@ -60,7 +60,13 @@ test "the text stands on its heartbeat, with what waits over it" {
     assert app.box_height() == 5 && rows[33].starts_with("      one") && rows[34].starts_with("      two")
     app.outbox.push(Outgoing { id: "a", text: "Later" })
     app.fit(120, 40, 10_000)
-    assert app.box_height() == 6 && picture_of(mut app, 120, 40).split("\n")[32].contains("sending: Later")
+    assert app.box_height() == 6 && picture_of(mut app, 120, 40).split("\n")[32].starts_with("    ┃ sending: Later")
+    // What another agent sent has no such line.
+    app.outbox = []
+    app.reader.story.waiting.push(Waiting { from: "b", text: "Done" })
+    app.fit(120, 40, 10_000)
+    let other = picture_of(mut app, 120, 40).split("\n")[32]
+    assert other.trim_start().starts_with("next, from ") && other.contains(": Done")
     // A very low window gives its row to the text.
     let low = at_work(60, 12, "working")
     assert !picture_of(mut low, 60, 12).contains("⠤")

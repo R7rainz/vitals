@@ -67,7 +67,8 @@ Known limits for now:
   during a stop. In 112 stops with the real Claude Code nothing was left over, in 140 with a stand-in at least 2 commands were.
 - A trusted project whose Claude settings have an `apiKeyHelper` pays with that key, while the app still names the login.
 - Without the search tool `bgrep` beside the program, `@` also lists files that Git ignores. Enter does nothing while its list says `looking`.
-- What stands behind an option such as `--no-auth` shows as `[hidden]` in the question for `/trust`, also when it is no secret.
+- The question for `/trust` and `/servers` show a password that stands as a plain word of its own after an option, such as `--password hunter`, because it
+  could be the program that runs. A plain short word in a variable is shown too when nothing in its name says that it is a secret.
 - A `.claude.json` that is a link is not read. A login in another terminal is then seen only in `/account`, and one made while Vitals was closed or
   during a turn can still get the limit of the one before.
 - With a `.claude.json` of 20 MB Vitals takes 100 MB of memory once it has read it.

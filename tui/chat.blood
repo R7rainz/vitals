@@ -248,15 +248,25 @@ fn App.send_waiting(mut a: App) {
 }
 
 /// What the person runs with `!`, see daemon/own_commands.blood. It is one line and begins with that, and no blank follows. So text of a
-/// program that somebody pastes, such as `! Undefined control sequence`, is a message.
+/// program that somebody pastes, such as `! Undefined control sequence`, is a message. So is what stands as one word in the box when it is
+/// pasted, because nobody sees there what would run.
 fn own_command(text: str) -> Option<str> {
     let line = std.text.strip_prefix(text, "!") ?? return .None
-    if line.contains("\n") || line.trim_start() != line { return .None }
+    if line.contains("\n") || line.trim_start() != line || text.len() > PASTED.1 { return .None }
     .Some(line.trim().clone())
 }
 
-/// Whether Enter runs what stands in the box.
-fn App.runs_box(a: App) -> bool { a.box.input.text().starts_with("!") && own_command(a.box.text()) is .Some(_) }
+/// Whether Enter runs what stands in the box, also in the chat of an agent that is named before it.
+fn App.runs_box(a: App) -> bool {
+    let to = a.is_overview() && a.box.input.text().starts_with("@")
+    if !to && !a.box.input.text().starts_with("!") { return false }
+    let text = a.box.text()
+    if to {
+        let (who, words) = a.named_in(text[1..].clone())
+        return who.len() == 1 && own_command(words) is .Some(_)
+    }
+    own_command(text) is .Some(_)
+}
 
 /// `(agent, message)` of a call that carries one.
 fn message_of(call: Call) -> Option<(str, str)> {

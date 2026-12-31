@@ -38,8 +38,8 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
 | `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `over` when the last of them ended and nothing followed, or was ended |
-| `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds |
-| `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended |
+| `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds, `why` = how one ended, when the engine says that before it goes on |
+| `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended, `mode` = the one it goes on with, only when that is in a new process |
 
 ## Runner
 
@@ -56,9 +56,20 @@ current turn: ` may be read earlier. The daemon passes on (`may_join` in `daemon
   command, not a yes that Vitals acted on, and nothing that they wrote after a message that has to wait. What they ran with `!` comes along
 - what another agent writes, when its `Event.mode` allows no less than the turn. The agent is told that this is not from the person
 
+Between the end of a turn and the `user` event of the message that waited for it lie some milliseconds. When Vitals is killed there, the chat is at rest
+and nothing would ever read that message. So `Agent.unread` counts what waits, and the next start offers to go on with it, as after any other cut
+(`mark_cut_off`). Too high a count only costs a look into the history.
+
 Nothing is passed on while the agent asks the person something. Reminders and the results of helpers still wait for the end of the turn. A Stop ends
 Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
 again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
+
+**After an answer, nothing goes on in a process that may do more than the chat shows.** The person can choose `plan` or `ask`, or trust the project no
+longer, while a command still runs behind the answer. The command runs on. When it ends, `go_on_anew` in `daemon/behind.blood` ends the process and lets
+a new one go on. Claude Code says that a command ended about 10 ms before it asks its model, and is ended then. Our own engine first saves what the
+command printed, and may have sent its request by the time it is ended. The answer to that is thrown away. A step could still start only when a
+model answered before Vitals has read one line and sent a signal. Commands that still run in the background end with the process, and the chat says
+so. A change of model or effort ends nothing. A message of anybody else, also a reminder or the results of helpers, waits until the command has ended.
 
 What the person writes (`yours`) is read as soon as the engine can, and never costs the work that runs:
 
@@ -393,11 +404,15 @@ flowchart LR
 - **One keeper for each server that runs**, started by the daemon and ended with it: its stdin closes then. It ends its server after 10 minutes
   without a call, and when no agent that is still there has used it. It writes `rests` or `works` whenever that changes: of more than 6 that rest,
   the daemon ends the one that did so for the longest time. Agents in one folder share it only when each tool says that it changes nothing.
-- **Before a yes the person sees what a project's server would start,** in the question and in `/servers`. The value behind a name with `key`, `token`,
-  `secret`, `password` or `auth` in it, a password in an address and all of `env` and `headers` show as `[hidden]`. A value with a sign that a shell
-  acts on is shown all the same, so that no command can hide there.
+- **Before a yes the person sees what a project's server would start,** in the question and in `/servers`. Rules in `servers/hide.blood`, showing in
+  `servers/shown.blood`. An **argument** is what runs, so the doubt goes to showing it: only the value behind a name with `key`, `token`, `secret`,
+  `password` or `auth` and a password in an address show as `[hidden]`, and never one with a sign that a shell acts on, one that can name a package or
+  a file, or code behind an option such as `-e`. For a **variable or header** the doubt goes to hiding it: it reads `[hidden, 24 letters]` unless its name says what
+  runs (`STEERS`, `PLACES`: `NODE_OPTIONS`, `PATH`), it only names a value of this computer (`${TOKEN}`), or it is harmless and its name says nothing of
+  a secret (`SECRET_PARTS`). Of an address in it the host stays in sight.
 - **Only the keeper uses `env` and `headers`.** They go to a program as its environment and to `curl` through stdin. What a server says is cleaned of
-  them before anybody gets it. The daemon and the tools know a server by its name and `id`.
+  what the question hides before anybody gets it, by the same function, and what the question shows stays readable. The daemon and the tools know a
+  server by its name and `id`.
 - **A keeper speaks one line of JSON for each call** on a port of 127.0.0.1, with a password that the daemon made for it. `taken N` comes back first: from
   then on it may have been done and is never sent a second time by us. A connection that closes is a call that was stopped, unless the tool said
   `later`. Then `read_with_tool` with `rest: "cN"` picks up the answer.

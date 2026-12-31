@@ -335,8 +335,11 @@ test "it says which commands run in the background, and what ended when it goes 
     assert tasks.len() == 1 && tasks[0].kind == "behind" && tasks[0].call == "2" && tasks[0].text == "Watch the CI run" && tasks[0].detail == "20" && read.behind == 2
     let _ = translate(mut read, r#"{"type":"system","subtype":"task_notification","summary":"Background command \"Serve\" completed"}"#)
     assert translate(mut read, INIT)[0].text == "Background command \"Serve\" completed" && translate(mut read, INIT)[0].text.is_empty()
+    // How one ended is known before it goes on with that. When it began one, or nothing was said, nothing ended.
+    assert tasks[0].why.is_empty()
+    let _ = translate(mut read, r#"{"type":"system","subtype":"task_notification","summary":"CI is green"}"#)
     let none = translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#)
-    assert none[0].call == "0" && none[0].text.is_empty() && read.behind == 0
+    assert none[0].call == "0" && none[0].text.is_empty() && none[0].why == "CI is green" && read.behind == 0
     // Nothing that comes there stops the reading.
     assert translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":"?"}"#).len() < 2
     assert translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed"}"#).is_empty()
