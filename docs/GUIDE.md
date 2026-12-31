@@ -903,6 +903,7 @@ fixed.
 |---|---|---|
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `hints` | The line of keys at the bottom | true |
+| `motion` | The sign beside what an agent does now moves. With `false` it stands still | true |
 | `widgets` | The numbers under the list of agents, in your order. `none` is none | account limits |
 
 ### Helpers

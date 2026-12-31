@@ -1,0 +1,35 @@
+/// What an agent at work is at, in plain words: the one line that says what goes on now. It says only what an event has proved, see
+/// core/phase.blood. After a while it also says for how long, and that nobody answers.
+namespace vitals.tui
+
+/// From here on it says for how long.
+const LONG_MS: u64 = 10_000
+
+/// What the turn of `x` is at, for its sign.
+fn phase_shown(x: vitals.core.Agent) -> str { if x.held || x.state == "queued" { NO_PLACE.clone() } else { x.phase.clone() } }
+
+/// The same in words, and what comes after them when they have to be cut. `step` names the step that runs.
+fn words_now(x: vitals.core.Agent, step: str, now: u64) -> (str, str) {
+    if x.held { return ("Waiting $TOO_BUSY", "") }
+    // Before it has a place to work in, the daemon says what it waits for.
+    if x.state == "queued" { return (first_words(clean(x.doing, false), 200), "") }
+    let ms = since(x.phase_from, now)
+    let long = if ms >= LONG_MS { " for ${span(ms)}" } else { "" }
+    match x.phase {
+        "starts" => ("Starting", long)
+        "asks" => if long.is_empty() { ("Waiting for the model", "") } else { ("No word from the model", long) }
+        "thinks" => ("Thinking", long)
+        "writes" => ("Writing", "")
+        "calls" => (match vitals.core.kind_of_tool(x.phase_of) { "e" => "Writing a change", "x" => "Writing a command", _ => "Writing the next step" }, long)
+        "runs" => (step.clone(), long)
+        "retries" => {
+            let r = std.json.decode<vitals.core.Retry>(x.phase_of) ?? vitals.core.Retry {}
+            let why = match r.why { "silent" => "No answer from the model", "busy" => "The model has too much to do", "limit" => "Too many requests at once", _ => "The model has trouble" }
+            let left = std.u64.saturating_sub(r.wait, ms)
+            (why, "${if left < 1000 { ". Trying again" } else { ". Next try in ${span(left)}" }}${if r.most > 0 { ", ${r.number} of ${r.most}" } else { "" }}")
+        }
+        "shortens" => ("Making the conversation shorter", long)
+        "ends" => ("Finishing", long)
+        _ => (first_words(clean(x.doing, false), 200), "")
+    }
+}

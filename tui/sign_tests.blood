@@ -1,0 +1,38 @@
+namespace vitals.tui
+
+const PHASES: Vec<str> = [NO_PLACE, "starts", "asks", "thinks", "writes", "runs", "retries", "ends"]
+
+/// All pictures of one phase, one after the other.
+priv fn film(phase: str, dots: bool, plain: bool) -> Vec<str> { [join_text(sign(phase, n * FRAME_MS, dots, plain)) for n in 0u64..80] }
+
+test "the sign always takes the same room, and its V is whole where faint dots can be seen" {
+    for phase in PHASES { for (dots, plain) in [(true, false), (true, true), (false, true), (false, false)] {
+        for text in film(phase, dots, plain) { assert text.str_width() == SIGN && (plain || !dots || text == "⠑⢄⡠⠊") }
+    } }
+}
+
+test "without colour the shape still tells the phases apart" {
+    let all: Vec<str> = []
+    for phase in PHASES {
+        let one: Vec<str> = []
+        for text in film(phase, true, true) { if !one.contains(text) { one.push(text.clone()) } }
+        one.sort()
+        let key = std.text.join(one, " ")
+        assert !all.contains(key)
+        all.push(key)
+    }
+    // Only what goes in is on the left, and only what the model does moves the right.
+    for phase in [NO_PLACE, "starts", "asks", "retries"] { for text in film(phase, true, true) { assert text.ends_with("⠀⠀") } }
+    for phase in ["thinks", "writes"] { for text in film(phase, true, true) { assert text.starts_with("⠑⢄") } }
+}
+
+test "one picture is close to the next one, so nothing flickers" {
+    for phase in PHASES {
+        for n in 0u64..80 {
+            for i in 0..DOTS {
+                let (a, b) = (dot_light(phase, n * FRAME_MS, i), dot_light(phase, (n + 1) * FRAME_MS, i))
+                assert a >= 0.0 && a <= 1.0 && (b - a < 0.8)
+            }
+        }
+    }
+}

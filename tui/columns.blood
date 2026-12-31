@@ -234,6 +234,9 @@ fn App.follow(mut a: App, data: str) -> bool {
     if !known { return false }
     let e = std.json.decode<vitals.core.Event>(data) ?? return false
     let i = a.column_of(e.agent) ?? return false
+    // Saved ones come again with the whole record.
+    if !e.is_saved() && a.find(e.agent) is .Some(k) { a.agents[k].apply(e) }
+    if e.kind == "phase" { return true }
     let back = a.focus
     a.turn_to(i)
     let taken = a.reader.story.take(e)

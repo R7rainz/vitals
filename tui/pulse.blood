@@ -126,8 +126,8 @@ pub fn words_of(t: Tally) -> Vec<Piece> {
 }
 
 /// The row of a turn in `width` cells: what it came to, as one sentence, with the time at the right edge. While it runs, `doing` comes
-/// first. With its steps in sight it also says what it used.
-pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64) -> Line {
+/// first, after its sign, and `more` of that is never cut. With its steps in sight it also says what it used.
+pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64, more: str = "", mark: Vec<Piece> = []) -> Line {
     let time = if live { span(since(item.ts, now)) } else if item.took > 0 { span(item.took) } else { "" }
     // Without its start nobody knows how long it took.
     if item.ts == 0 { time = "" }
@@ -136,8 +136,16 @@ pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64) -> Li
     let used: u64 = 0
     let room = std.u64.saturating_sub(width, time.str_width() + 2)
     if live {
-        let text = ui.tokens.fit(doing, room, .Right)
-        used = text.str_width()
+        let gap: u64 = if width < SLIM { 1 } else { 2 }
+        if !mark.is_empty() && room > SIGN + gap + LEAST_WORDS {
+            pieces = mark.clone()
+            pieces.push(Piece { text: std.text.repeat(" ", gap) })
+            used = SIGN + gap
+        }
+        let text = "${ui.tokens.fit(doing, std.u64.saturating_sub(room - used, more.str_width()), .Right)}$more"
+        // In a very narrow place the time beside it says enough.
+        if used + text.str_width() > room { text = ui.tokens.fit(doing, room - used, .Right) }
+        used += text.str_width()
         pieces.push(Piece { text, ink: .Quiet })
     }
     let words = words_of(item.tally)
@@ -169,11 +177,17 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     out.truncate(out.len() - 1)
     let agent = a.find(r.story.id)
     let live = item.state is .Running && !r.story.is_past && agent is .Some(k) && a.agents[k].is_busy()
-    // Before it has a place to work in, the daemon says what it waits for.
-    let doing = if live && agent is .Some(k) && a.agents[k].held { "Waiting $TOO_BUSY" } else if agent is .Some(k) && a.agents[k].state == "queued" { first_words(clean(a.agents[k].doing, false), 200) } else { item.text.clone() }
-    out.push(pulse_row(item, live, doing, a.known_at(), width))
+    let (now, k) = (a.known_at(), agent ?? 0)
+    if !live { out.push(pulse_row(item, false, "", now, width)) } else {
+        let x = a.agents[k]
+        let (doing, more) = words_now(x, item.text, now)
+        out.push(pulse_row(item, true, doing, now, width, more, a.moving_sign(x)))
+    }
     out
 }
+
+/// Letters that have room beside the sign, or there is none.
+const LEAST_WORDS: u64 = 8
 
 /// Opens the work of the newest turn, or closes it again.
 fn App.toggle_work(mut a: App) {

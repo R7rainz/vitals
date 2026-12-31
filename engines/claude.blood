@@ -100,13 +100,25 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                     account: read.account.clone(), model: text_at(v, "model"),
                 })
             }
-            if text_at(v, "subtype") == "permission_denied" { read.refused.push(text_at(v, "tool_use_id")) }
+            match text_at(v, "subtype") {
+                "permission_denied" => read.refused.push(text_at(v, "tool_use_id"))
+                "api_retry" => out.push(vitals.core.Event.retry(number_at(v, "error_status"), number_at(v, "retry_delay_ms"), number_at(v, "attempt"), number_at(v, "max_retries")))
+                // It says so as it sends the request.
+                "status" => match text_at(v, "status") {
+                    "requesting" => out.push(vitals.core.Event.phase("asks"))
+                    "compacting" => out.push(vitals.core.Event.phase("shortens"))
+                    _ => {}
+                }
+                _ => {}
+            }
         }
         "stream_event" => {
-            if v.get_view("event") is .Some(ev) && ev.get_view("delta") is .Some(d) {
+            let .Some(ev) = v.get_view("event") else { return out }
+            if ev.get_view("delta") is .Some(d) {
                 let piece = text_at(d, "text")
                 if !piece.is_empty() { out.push(vitals.core.Event.of("delta", piece)) }
             }
+            if ev.get_view("content_block") is .Some(b) && phase_of(b) is .Some(e) { out.push(e.clone()) }
         }
         "assistant" => {
             read.fault = text_at(v, "error")
@@ -118,6 +130,15 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         _ => {}
     }
     out
+}
+
+/// What the model is at once this part of its answer begins. A text says so itself, piece by piece.
+fn phase_of(block: std.json.Value) -> Option<vitals.core.Event> {
+    match text_at(block, "type") {
+        "thinking" | "redacted_thinking" => .Some(vitals.core.Event.phase("thinks"))
+        "tool_use" => .Some(vitals.core.Event.phase("calls", text_at(block, "name")))
+        _ => .None
+    }
 }
 
 priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {

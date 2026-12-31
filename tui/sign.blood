@@ -1,0 +1,98 @@
+/// The moving sign of a chat: the dotted V. Its left arm is what goes to the model, its right arm what comes back. So the shape alone says
+/// what the turn is at, also without colour and when nothing moves. Only draws: what a turn is at comes from `Agent.phase`, the words beside
+/// the sign are in doing.blood.
+namespace vitals.tui
+
+/// Between two pictures of it. Everything else on the screen stays as it is.
+pub const FRAME_MS: u64 = 100
+/// Cells it takes.
+pub const SIGN: u64 = 4
+/// Dots of the V from its upper left end to its upper right one, two in each cell. The lower four are around its point.
+const DOTS: u64 = 8
+const HALF: u64 = 4
+/// What a dot in each half of a cell is worth in a sign of dots, for each cell of the V.
+const V: [(u32, u32); 4] = [(0x01, 0x10), (0x04, 0x80), (0x40, 0x20), (0x02, 0x08)]
+/// How much of its colour an unlit dot has, of 255.
+const UNLIT: f64 = 70.0
+/// A lit dot, for a terminal that can only show it or not.
+const LIT: f64 = 0.5
+/// Waits for a place to work in. The engine has not even started.
+pub const NO_PLACE: str = "waits"
+
+/// The sign for `phase`, which began `ms` ago. `plain` is for a terminal with few colours or none: there an unlit dot is left out.
+pub fn sign(phase: str, ms: u64, dots: bool, plain: bool) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let lit = [dot_light(phase, ms, i) for i in 0..DOTS]
+    for c in 0..SIGN {
+        let (a, b) = (lit[2 * c], lit[2 * c + 1])
+        let (left, right) = (!plain || a >= LIT, !plain || b >= LIT)
+        let cell = if dots { std.text.from_scalar(0x2800 + (if left { V[c].0 } else { 0 }) + (if right { V[c].1 } else { 0 })) } else if a >= LIT && b >= LIT { ":" } else if a >= LIT || b >= LIT { "." } else { " " }
+        add_bar(mut out, cell, .Beat { n: (UNLIT + (255.0 - UNLIT) * std.num.max<f64>(a, b)).to_u8() })
+    }
+    out
+}
+
+/// How bright dot `i` is, from 0 to 1.
+fn dot_light(phase: str, ms: u64, i: u64) -> f64 {
+    let left = i < HALF
+    // How far a dot is from the point of the V on its own side.
+    let up = (if left { HALF - 1 - i } else { i - HALF }).to_f64()
+    match phase {
+        // One dot, before the way down.
+        "waits" => if i == 0 { 0.4 + 0.6 * swell(ms, 2600) } else { 0.0 }
+        // It goes down the left arm, again and again.
+        "starts" => if left { passing(at_of(ms, 1400, 8.0), i.to_f64()) } else { 0.0 }
+        // It is down there. The point waits.
+        "asks" => if left { if i == 3 { 0.5 + 0.5 * swell(ms, 1800) } else { 0.6 } } else { 0.0 }
+        // Something rises on the right, sinks again, and comes higher.
+        "thinks" => if left { 0.6 } else { std.num.clamp<f64>(swell(ms, 2600) * 4.4 - up, 0.0, 1.0) }
+        // It runs up and out on the right.
+        "writes" | "calls" => if left { 0.6 } else { flowing(at_of(ms, 800, 5.0), up) }
+        // A beat goes through all of it, as through the line under the message.
+        "runs" | "shortens" => passing(at_of(ms, 1600, 12.0), i.to_f64())
+        // What was sent is there, faint, and nothing is on the right.
+        "retries" => if left && i != 2 { 0.5 + 0.2 * swell(ms, 3000) } else { 0.0 }
+        // All of it.
+        _ => 0.8
+    }
+}
+
+/// From 0 to 1 and back in `every` ms, slow at both ends.
+fn swell(ms: u64, every: u64) -> f64 {
+    let t = (ms % every).to_f64() / every.to_f64()
+    let x = if t < 0.5 { 2.0 * t } else { 2.0 - 2.0 * t }
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Where something is that moves over `way` dots in `every` ms. It comes from before the first one, so none lights up at once.
+fn at_of(ms: u64, every: u64, way: f64) -> f64 { (ms % every).to_f64() / every.to_f64() * way - 1.0 }
+
+/// The same when one follows the other, five dots apart.
+fn flowing(at: f64, i: f64) -> f64 { std.num.max<f64>(passing(at, i), passing(at + 5.0, i)) }
+
+/// How bright it makes dot `i` as it goes by at `at`: up at once, and slowly down behind it.
+fn passing(at: f64, i: f64) -> f64 {
+    let past = at - i
+    if past < 0.0 { std.num.max<f64>(1.0 + past, 0.0) } else { std.num.max<f64>(1.0 - past / 3.5, 0.0) }
+}
+
+/// The sign of an agent at work.
+fn App.moving_sign(a: App, x: vitals.core.Agent) -> Vec<Piece> { sign(phase_shown(x), if a.settings.motion { since(x.phase_from, a.now) } else { STILL_MS }, a.look.dots, a.look.plain) }
+
+/// The moment of each phase that says most, for who wants less movement.
+const STILL_MS: u64 = 900
+
+/// Whether a sign moves on the screen, so another picture is wanted soon. Who looks at another window gets one with the clock only.
+fn App.is_moving(a: App) -> bool {
+    if !a.settings.motion || a.away || a.lost_at > 0 || a.page is .Some(_) || a.accounts is .Some(_) || a.shows_list() && (a.overview || !a.has_both()) { return false }
+    if a.moves_in(a.reader, a.focus) { return true }
+    for i in 0..a.columns.len() { if i != a.focus && a.moves_in(a.columns[i], i) { return true } }
+    false
+}
+
+priv fn App.moves_in(a: App, r: Reader, column: u64) -> bool {
+    if !r.is_open() || r.story.is_past || a.page_in(column) == 0 { return false }
+    let p = r.story.pulse ?? return false
+    let range = r.heights.visible_range(r.page, 0)
+    p >= range.first && p < range.end && !r.story.items[p].hidden && r.story.items[p].state is .Running && a.find(r.story.id) is .Some(k) && a.agents[k].is_busy()
+}

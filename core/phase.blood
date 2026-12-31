@@ -1,0 +1,57 @@
+/// What a turn is at between two events that are saved, by the engine's own word while it happens. The chat shows it, so it never says that
+/// the model thinks while nobody answers. It lives in `phase` events, which nobody saves, so a turn that is over has none.
+///
+/// - `starts`: the engine starts.
+/// - `asks`: the model was sent everything, and nothing has come back.
+/// - `thinks`: it reasons.
+/// - `writes`: it writes to the person.
+/// - `calls`: it writes what a tool shall do. `phase_of` is the name of that tool.
+/// - `runs`: a step runs, and the model waits for it.
+/// - `retries`: the last try brought nothing, so there is another one. `phase_of` is a `Retry` as JSON.
+/// - `shortens`: the engine makes a long conversation shorter.
+/// - `ends`: the model is through, and what changed is being looked at.
+namespace vitals.core
+
+/// Why there is another try, in how many milliseconds from `phase_from` on, and which one of how many it is.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Retry {
+    /// `silent` when no answer came at all, `busy`, `limit`, or `trouble` for anything else.
+    pub why: str = "trouble"
+    pub wait: u64 = 0
+    pub number: u64 = 0
+    pub most: u64 = 0
+}
+
+/// The turn is at `phase` now, which is about `of`.
+pub fn Event.phase(phase: str, of: str = "") -> Event { Event { kind: "phase", why: phase.clone(), detail: of.clone() } }
+
+/// The last try came to nothing, with this HTTP status or 0 for no answer. The next one comes in `wait_ms`.
+pub fn Event.retry(status: u64, wait_ms: u64, number: u64, most: u64) -> Event {
+    let why = match status { 0 => "silent", 429 => "limit", 503 | 529 => "busy", _ => "trouble" }
+    Event.phase("retries", std.json.encode(Retry { why, wait: wait_ms, number, most }))
+}
+
+/// Steps that have begun and not ended.
+fn Agent.running(a: Agent) -> u64 { a.beats.split(".").len() - 1 }
+
+/// Has to run before the event changes anything else.
+fn Agent.turn_phase(mut a: Agent, e: Event) {
+    let (next, of) = match e.kind {
+        // The model writes several calls in one go, and the first of them may run by then.
+        "phase" => if a.running() > 0 { return } else { (e.why.clone(), e.detail.clone()) }
+        "delta" => ("writes", "")
+        // Any other one says in words what goes on.
+        "status" => (if e.account.is_empty() { "" } else { "starts" }, "")
+        // An engine that asks by itself has said more by then.
+        "session" => if a.phase == "starts" { ("asks", "") } else { return }
+        "tool" | "answer" => ("runs", "")
+        "result" => if a.running() > 1 { return } else { ("asks", "") }
+        "usage" => ("ends", "")
+        "user" | "need" | "paused" | "error" | "stopped" | "done" => ("", "")
+        _ => return
+    }
+    // The newest step or try counts, but waiting for the same thing goes on.
+    if next != a.phase || next == "runs" || next == "retries" { a.phase_from = e.ts }
+    a.phase = next
+    a.phase_of = of
+}

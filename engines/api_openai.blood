@@ -26,14 +26,18 @@ priv fn read_openai(mut r: Reply, v: std.json.Value) -> Vec<vitals.core.Event> {
     let .Some(choice) = choices.at_view(0) else { return out }
     if choice.get_view("delta") is .Some(d) {
         let thought = text_at(d, "reasoning_content")
-        if !thought.is_empty() { grow(mut r, "thinking", thought) }
+        if !thought.is_empty() && grow(mut r, "thinking", thought) { out.push(vitals.core.Event.phase("thinks")) }
         let text = text_at(d, "content")
         if !text.is_empty() {
-            grow(mut r, "text", text)
+            let _ = grow(mut r, "text", text)
             out.push(vitals.core.Event.of("delta", text))
         }
         if d.get_view("tool_calls") is .Some(calls) {
-            for i in 0..calls.len() { if calls.at_view(i) is .Some(c) { read_call(mut r, c) } }
+            for i in 0..calls.len() {
+                let .Some(c) = calls.at_view(i) else { continue }
+                read_call(mut r, c)
+                if c.get_view("function") is .Some(f) && !text_at(f, "name").is_empty() { out.push(vitals.core.Event.phase("calls", text_at(f, "name"))) }
+            }
         }
     }
     let why = text_at(choice, "finish_reason")
@@ -49,14 +53,15 @@ priv fn read_openai(mut r: Reply, v: std.json.Value) -> Vec<vitals.core.Event> {
     out
 }
 
-/// Adds to the last block when it is of this kind, or starts one.
-priv fn grow(mut r: Reply, kind: str, text: str) {
+/// Adds to the last block when it is of this kind, or starts one. Returns whether it did.
+priv fn grow(mut r: Reply, kind: str, text: str) -> bool {
     let n = r.blocks.len()
     if n > 0 && r.blocks[n - 1].kind == kind {
         r.blocks[n - 1].text.push(text)
-    } else {
-        r.blocks.push(Block { kind: kind.clone(), text: text.clone() })
+        return false
     }
+    r.blocks.push(Block { kind: kind.clone(), text: text.clone() })
+    true
 }
 
 /// The first piece of a call has its id and name, later pieces only more of the input.

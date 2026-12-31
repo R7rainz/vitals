@@ -164,6 +164,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
     let tries: u64 = 1
     loop {
         let reply = Reply { openai: t.openai }
+        emit(vitals.core.Event.phase("asks"))
         let answer = send_request(request_for(t), mut reply)?
         answer.problem = without_key(answer.problem, t.key)
         reply.error = without_key(reply.error, t.key)
@@ -178,6 +179,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
             .Good => return reply
             .Again { seconds, why } => {
                 emit(vitals.core.Event.of("status", "$why, trying again in $seconds seconds"))
+                emit(vitals.core.Event.retry(answer.status, seconds * 1000, tries, MAX_TRIES - 1))
                 std.sys.Clock.sleep(std.time.Duration { ns: (seconds * 1_000_000_000).to_i64() })
                 tries += 1
             }

@@ -18,6 +18,10 @@ pub struct Agent {
     pub state: str = "idle"
     /// What it is doing right now, as one plain sentence.
     pub doing: str = ""
+    /// What its turn is at, since when, and what that is about. Empty when nobody knows. See phase.blood.
+    pub phase: str = ""
+    pub phase_from: u64 = 0
+    pub phase_of: str = ""
     /// The kind of agent it was started as, empty for none.
     pub kind: str = ""
     /// The model the person picked. Empty means the account decides.
@@ -137,6 +141,7 @@ fn Event.for_record(e: Event) -> Event {
 /// Folds one event into the record.
 pub fn Agent.apply(mut a: Agent, e: Event) {
     a.updated = e.ts
+    a.turn_phase(e)
     if e.is_saved() { a.last_seq = e.seq }
     if !e.account.is_empty() { a.account = e.account.clone() }
     if !e.model.is_empty() { a.ran_on = e.model.clone() }

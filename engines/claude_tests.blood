@@ -26,6 +26,26 @@ test "each kind of Claude Code line becomes the right event" {
     assert read.ending is .Some(.Done)
 }
 
+test "what the model is at comes from the stream, and a request that is tried again says why" {
+    let read = ClaudeRead { account: "main" }
+    let seen: Vec<str> = []
+    for line in [
+        r#"{"type":"system","subtype":"status","status":"requesting"}"#
+        r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1200,"error_status":null,"error":"unknown"}"#
+        r#"{"type":"system","subtype":"api_retry","attempt":3,"max_retries":10,"retry_delay_ms":2500,"error_status":529,"error":"overloaded"}"#
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"m"}}}"#
+        r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}"#
+        r#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}}"#
+        r#"{"type":"stream_event","event":{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"Bash","input":{}}}}"#
+        r#"{"type":"system","subtype":"status","status":"compacting"}"#
+        r#"{"type":"system","subtype":"status","status":null}"#
+    ] { for e in translate(mut read, line) { seen.push("${e.kind} ${e.why} ${e.detail}") } }
+    assert seen == [
+        "phase asks ", r#"phase retries {"why":"silent","wait":1200,"number":2,"most":10}"#, r#"phase retries {"why":"busy","wait":2500,"number":3,"most":10}"#
+        "phase thinks ", "phase calls Bash", "phase shortens "
+    ]
+}
+
 test "a step that Claude Code refused is told apart from one that failed" {
     let read = ClaudeRead { account: "main" }
     let _ = translate(mut read, TOOL)
