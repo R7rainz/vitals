@@ -12,14 +12,16 @@ const SLANT_BYTES: u64 = 300
 const READ: u64 = 96
 
 /// Markdown as lines: headings, lists, tables, code, bold and links. `pictures` go under the line that has their path. For `counting`
-/// code stays without colours.
-pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Line>)> = [], counting: bool = false) -> Vec<Line> {
+/// code stays without colours. `framed` puts code and tables into thin frames.
+pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Line>)> = [], counting: bool = false, framed: bool = false) -> Vec<Line> {
     let out: Vec<Line> = []
     let lines = text.lines()
     let code = false
     let inside = Code {}
     let changes = false
     let block: u64 = 0
+    // Where the lines of this block begin.
+    let first: u64 = 0
     let blank = true
     // What follows code or a quote begins on a row of its own.
     let apart = false
@@ -32,12 +34,14 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
         if bare.starts_with("```") {
             code = !code
             apart = !code
+            if !code && framed { close_frame(mut out, first, read, width, counting) }
             if code {
                 block += 1
                 let name = std.text.split(bare.replace("`", "").trim(), " ")[0].clone()
                 changes = name is "diff" | "patch"
                 inside = Code { tongue: tongue_of(name) }
-                if !name.is_empty() { out.push(Line { indent: indent + 2, mute: true, bar: .Some(indent), block, pieces: [Piece { text: ui.tokens.fit(name, std.num.max<u64>(std.u64.saturating_sub(width, indent + 2), 1), .Right), ink: .Soft }] }) }
+                first = out.len()
+                if framed { out.push(Line { indent, mute: true, block, pieces: [Piece { text: name, ink: .Soft }] }) } else if !name.is_empty() { out.push(Line { indent: indent + 2, mute: true, bar: .Some(indent), block, pieces: [Piece { text: ui.tokens.fit(name, std.num.max<u64>(std.u64.saturating_sub(width, indent + 2), 1), .Right), ink: .Soft }] }) }
             }
             continue
         }
@@ -64,7 +68,7 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
             gap_after(mut out)
             let from = i - 1
             while i < lines.len() && in_table(lines[i], bare.starts_with("|")) { i += 1 }
-            Table.read(lines[from..i]).draw(width, indent, mut out)
+            Table.read(lines[from..i]).draw(width, indent, framed, mut out)
             apart = true
             continue
         }
@@ -116,8 +120,38 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
             blank = true
         }
     }
+    if code && framed { close_frame(mut out, first, read, width, counting) }
     while out.len() > 0 && out[out.len() - 1].pieces.is_empty() { let _ = out.pop() ?? break }
     out
+}
+
+/// A thin frame around the lines of a block from `first` on, which has only the name of its language so far and becomes the upper edge. As wide as text,
+/// so blocks below each other end alike, and wider for longer lines. It takes no room from any: with a line that needs all of it the right side stays open.
+priv fn close_frame(mut out: Vec<Line>, first: u64, read: u64, width: u64, counting: bool) {
+    let (indent, block, name) = (out[first].indent, out[first].block, join_text(out[first].pieces))
+    let edge = read
+    let open = false
+    if !counting {
+        for i in first + 1..out.len() {
+            // A blank and the line itself.
+            let end = out[i].indent + 2
+            for p in out[i].pieces { end += p.text.str_width() }
+            edge = std.num.max<u64>(edge, end)
+        }
+        if edge > width {
+            edge = width
+            open = true
+        }
+        if !open { for i in first + 1..out.len() { out[i].edge = edge - 1 } }
+    }
+    let across = std.u64.saturating_sub(edge, indent + 2)
+    let shown = if name.is_empty() { "" } else { " ${ui.tokens.fit(name, std.num.max<u64>(std.u64.saturating_sub(across, 4), 1), .Right)} " }
+    out[first].pieces = [
+        Piece { text: if shown.is_empty() { "╭" } else { "╭─" }, ink: .Rule }
+        Piece { text: shown.clone(), ink: .Soft }
+        Piece { text: "${std.text.repeat("─", std.u64.saturating_sub(across, shown.str_width() + if shown.is_empty() { 0 } else { 1 }))}${if open { "─" } else { "╮" }}", ink: .Rule }
+    ]
+    out.push(Line { indent, mute: true, block, pieces: [Piece { text: "╰${std.text.repeat("─", across)}${if open { "─" } else { "╯" }}", ink: .Rule }] })
 }
 
 /// A blank row, unless there is one. It is ours, so it is not copied.

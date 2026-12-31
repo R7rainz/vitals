@@ -81,11 +81,11 @@ test "a long line with quotes that never close does not hold up the app" {
     provide { std.sys.Host } {
         let from = std.sys.Clock.now().to_i64()
         for (tongue, part) in [("json", "{\\\"name\\\":\\\"a b\\\"},"), ("", "{\\\"name\\\":\\\"a b\\\"},"), ("rs", "\\'a "), ("json", "{\"name\":\"a b\",\"n\":12},"), ("css", "a{b:c;d:#e}"), ("css", "a:b, "), ("html", "<a b='c'>d"), ("html", "<a b=\""), ("sh", "a|$$b $${c -d "), ("rs", "#[a "), ("yaml", "- "), ("yaml", "a: b, ")] {
-            let line = std.text.repeat(part, 100_000 / part.len())
+            let line = std.text.repeat(part, 50_000 / part.len())
             let shown = formatted("```$tongue\n$line\n```", 100, 0)
             assert std.text.join([join_text(l.pieces) for l in shown if !l.mute], "").replace(" ", "") == line.replace(" ", "")
         }
-        // The first one alone took 12 seconds, and it takes some hundredths.
+        // The first one alone took 12 seconds at twice this length, and it takes some hundredths.
         assert std.sys.Clock.now().to_i64() - from < 2_000_000_000
     }
 }

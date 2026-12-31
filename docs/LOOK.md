@@ -225,8 +225,8 @@ A reader goes over an answer before reading it. So each kind of part has one loo
 | Heading, deeper | bold, `Below`, a blank row before it |
 | Point of a list | its bullet or number has `Num`. Bold words at its start say what it is about, so they have `Below` like a small heading |
 | Task in a list | `✓` in `Good` or `☐` in place of the bullet |
-| Table | the names in `Below` and one thin line under them, numbers in `Num` |
-| Code | the name of its language, and a thin line beside all of it |
+| Table | a thin frame, the names in `Below` and one thin line under them, numbers in `Num` |
+| Code | a thin frame with the name of its language in the upper edge |
 | Quote | a thin line beside it, the words slanted and as bright as any other |
 | Bold words elsewhere | bold and white, `Strong` |
 | Leant words | slanted, without their marks |
@@ -236,6 +236,9 @@ A reader goes over an answer before reading it. So each kind of part has one loo
 - **Aqua and bold names what follows:** a part, a point, a column. The sentences keep the colour of the text, and they are most of an answer.
 
 - The lines have the ink `Rule`, weaker than soft text. They are `mute`, or drawn by `panes.blood` beside the text, so what is copied never has them.
+- **A frame never takes room from a line.** Code that needs the last two cells keeps them, and then the right side stays open. A table has a frame only where
+  its columns are as wide as without one. Frames of code are as wide as text, so blocks below each other end alike.
+- In a window of less than 80 cells or 30 rows, and in a quote, there are no frames: code has the thin line at its left, and a table the one under its names.
 - A mark that means nothing stays as it was typed: `#12`, `2 * 3`, `*.ts`, `a_b_c`.
 
 ## Tables

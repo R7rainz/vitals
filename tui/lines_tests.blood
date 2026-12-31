@@ -192,3 +192,23 @@ test "only what can hardly be anything else is a file or a folder" {
     for path in ["tui/app.blood", "price.py", "price.py:42", "a.rs:4:2", "b.ts#L12", "~/shop", "./run", "../x", "web/", "/usr/bin/git", "*.ts", "Makefile", "pages/[id].tsx", "Cargo.toml", "REPORT.PDF"] { assert is_path(path) }
     for other in ["", "/", "/compact", "fix/total", "and/or", "self.value", "total()", "a b.py", "https://a.b/c.html", "--file=a.py", "-x.py", "1.5", ".then", "v0.1.2", "a.py:b", "x = y.py"] { assert !is_path(other) }
 }
+
+priv fn in_frames(text: str, width: u64) -> Vec<Line> { formatted(text, width, 0, [], false, true) }
+
+test "code has a thin frame with its language in the upper edge, which takes no room from a line and is not copied" {
+    let lines = in_frames("```sh\nls\n\n```\nDone", 20)
+    assert text_of(lines) == "╭─ sh ${rule(13)}╮\n  ls\n  \n╰${rule(18)}╯\n\nDone"
+    assert [l.mute for l in lines] == [true, false, false, true, true, false] && [l.edge for l in lines] == [0u64, 19, 19, 0, 0, 0] && [l.block for l in lines] == [1u64, 1, 1, 1, 0, 0]
+    assert text_of(in_frames("```\nls", 8)) == "╭${rule(6)}╮\n  ls\n╰${rule(6)}╯"
+    // 16 cells for the text are all there, with a frame or without one. The right side stays open then.
+    for n in 12u64..18 {
+        let text = "```\n${std.text.repeat("x", n)}\n```"
+        let (bare, framed) = (formatted(text, 18, 0), in_frames(text, 18))
+        assert framed.len() == bare.len() + 2 && framed[1].pieces == bare[0].pieces && (framed[1].edge > 0) == (n < 15) && join_text(framed[0].pieces).ends_with("╮") == (n < 15)
+        assert formatted(text, 18, 0, [], true, true).len() == framed.len()
+    }
+    // A line that is broken anyway may leave the room for it.
+    assert in_frames("```\nxxxxxxxxxx xxxxxxxxxx\n```", 18)[2].edge == 17
+    // One in a quote has the line of the quote, and no second frame in it.
+    assert in_frames("> ```sh\n> ls\n> ```", 40) == formatted("> ```sh\n> ls\n> ```", 40, 0)
+}

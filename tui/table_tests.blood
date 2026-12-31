@@ -73,3 +73,12 @@ test "a table of thousands of columns does not hold up the app" {
         assert std.sys.Clock.now().to_i64() - from < 2_000_000_000
     }
 }
+
+test "a table has a thin frame where no cell loses room for it, and nothing of the frame is copied" {
+    let text = "| a | bb |\n|---|---|\n| ccc | d |"
+    let lines = formatted(text, 40, 0, [], false, true)
+    assert text_of(lines) == "╭${rule(11)}╮\n  a      bb\n├${rule(11)}┤\n  ccc    d\n╰${rule(11)}╯"
+    for i in 0..lines.len() { assert lines[i].mute == (i % 2 == 0) && (i % 2 == 0 || lines[i].bar == .Some(0u64) && lines[i].edge == 12) }
+    assert formatted(text, 13, 0, [], false, true).len() == 5
+    for width in [12u64, 9, 6] { assert formatted(text, width, 0, [], false, true) == formatted(text, width, 0) }
+}
