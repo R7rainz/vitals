@@ -16,6 +16,7 @@ const AWAY_MS: u64 = 600_000
 pub struct Beside {
     pub place: vitals.panes.Place = vitals.panes.Place {}
     pub setup: vitals.panes.Setup = vitals.panes.Setup {}
+    pub vars: Map<str, str> = Map.new()
     /// Not empty when this app runs in a pane that Vitals opened, see `vitals.panes.MARK`.
     pub mark: str = ""
     /// The person did something in this pane, so it is theirs now.
@@ -41,7 +42,7 @@ pub fn Beside.here() -> Beside needs { std.sys.Env, std.sys.Fs } {
     for (name, value) in std.sys.Env.vars() { vars.insert(name.clone(), value.clone()) }
     let place = vitals.panes.place_in(vars)
     let setup = if place.has_panes() { vitals.panes.Setup {} } else { vitals.panes.setup_here() }
-    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "" }
+    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "", vars }
 }
 
 /// Opens a chat in a pane because the person asked for it.
@@ -165,6 +166,7 @@ fn keep_panes(o: vitals.panes.Opener, calls: std.sync.Channel<Call>, move inbox:
     loop {
         let call = calls.recv() ?? return
         let msg = try {
+            if call is .Raise { vitals.panes.to_front(opener) }
             let text = if call is .OpenPane { id, most } {
                 match vitals.panes.open(mut opener, id, most)? { .New => "new", .Here => "here", .Full => "full" }
             } else { "" }

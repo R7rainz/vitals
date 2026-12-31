@@ -1,0 +1,74 @@
+/// The windows of the app that are open: what each shows, whether the person looks at it, and when they last used it. So a click on a
+/// notification brings one of them to the front, and nobody hears of what is before their eyes. Kept in memory only: a window tells
+/// again whenever it connects, and one whose stream has ended counts no more.
+namespace vitals.daemon
+
+/// What an app says about itself.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Window {
+    /// The chats in sight, the one in use first.
+    pub agents: Vec<str> = []
+    /// The person is in it, as far as its terminal tells.
+    pub front: bool = false
+    /// It runs in a pane that was opened for one chat, and does not go to another one.
+    pub pane: bool = false
+    /// When the person last did something in it, in Unix milliseconds.
+    pub used: u64 = 0
+}
+
+pub shareable service Apps {
+    fn tell(id: str, w: Window);
+    fn forget(id: str);
+    fn all() -> Vec<(str, Window)>;
+}
+
+priv struct OpenApps { all: Vec<(str, Window)> = [] }
+
+pub layer Apps.Live: Apps {
+    let state: std.sync.Shared<std.sync.Mutex<OpenApps>> = no_apps()
+
+    fn tell(id: str, w: Window) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.all = s.all.filter { x => x.0 != id }
+            s.all.push((id.clone(), w.clone()))
+        })
+    }
+    fn forget(id: str) { std.sync.Shared.with_mutex(state, { mut s => s.all = s.all.filter { x => x.0 != id } }) }
+    fn all() -> Vec<(str, Window)> { std.sync.Shared.with_mutex(state, { s => s.all.clone() }) }
+}
+
+priv fn no_apps() -> std.sync.Shared<std.sync.Mutex<OpenApps>> { std.sync.Shared.new_mutex(OpenApps {}) }
+
+/// Where a stream listens beside what goes to all: under the name of its app, or among those of an older version, which have none.
+fn line_of(app: str) -> str { if vitals.core.is_safe_id(app) { "app:$app" } else { "older apps" } }
+
+/// The apps that can go to `agent`, the best first: one that shows it already, then the one used last.
+fn best_for(apps: Vec<(str, Window)>, agent: str) -> Vec<str> {
+    let able = apps.filter { x => !x.1.pane || x.1.agents.contains(agent) }
+    able.sort_by({ a, b =>
+        let (one, two) = (a.1.agents.contains(agent), b.1.agents.contains(agent))
+        if one != two { if one { std.Ordering.Less } else { std.Ordering.Greater } } else { b.1.used.cmp(a.1.used) }
+    })
+    [x.0.clone() for x in able]
+}
+
+/// Sends one app to `agent`, and it brings its window to the front. Answers how many were told: apps of an older version cannot do that, so
+/// all of them go there. 0 when none is open.
+fn show_in_one(agent: str) -> u64 needs { Apps, http.SseHub } {
+    for id in best_for(Apps.all(), agent) {
+        if http.SseHub.publish(line_of(id), http.SseFrame { event: "front", data: agent.clone() }) > 0 { return 1 }
+        Apps.forget(id)
+    }
+    http.SseHub.publish(line_of(""), http.SseFrame { event: "show", data: agent.clone() })
+}
+
+/// Whether the person has this chat before their eyes.
+fn is_watched(agent: str) -> bool needs { Apps, http.SseHub } {
+    Apps.all().any({ x => x.1.front && x.1.agents.contains(agent) && http.SseHub.subscriber_count(line_of(x.0)) > 0 })
+}
+
+/// An app says where it is.
+fn heard_app(id: str, w: Window) needs { Apps, http.SseHub } {
+    for x in Apps.all() { if http.SseHub.subscriber_count(line_of(x.0)) == 0 { Apps.forget(x.0) } }
+    Apps.tell(id, w)
+}
