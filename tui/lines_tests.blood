@@ -21,17 +21,23 @@ test "a quote has a line before it, which is not copied, and may hold a list and
     assert text_of(lines) == "Told:\n  Be kind\n  • one\n    sh\n    ls\n\nDone"
     for i in 0..lines.len() { assert (lines[i].bar == .Some(0u64)) == (i > 0 && i < 5) && lines[i].block == 0 }
     // Thousands of marks are one quote, not a quote in a quote in a quote.
-    assert text_of(formatted("${std.text.repeat(">", 5000)} x", 40, 0)) == "  x"
+    for marks in [">", "> ", ">  ", ">\t "] { assert text_of(formatted("${std.text.repeat(marks, 20_000)}x", 40, 0)).trim() == "x" }
 }
 
 test "tasks say whether they are done, and leant words lose their marks" {
     assert text_of(formatted("- [x] built\n- [ ] tried\n* [X] read", 40, 0)) == "✓ built\n☐ tried\n✓ read"
     let lines = formatted("So *very* good, and _really so_.", 60, 0)
     assert text_of(lines) == "So very good, and really so." && lines[0].pieces[1] == Piece { text: "very", ink: .Slant }
-    for plain in ["2 * 3 * 4", "*.ts and *.js", "a_b_c and __init__", "https://a.b/_x_y", "5*3*2", "* alone", "_open"] {
+    for plain in ["2 * 3 * 4", "*.ts and *.js", "a_b_c and __init__", "https://a.b/_x_y", "5*3*2", "* alone", "_open", "run rm *tmp *log now"] {
         let shown = text_of(formatted(plain, 60, 0))
         assert shown == plain.replace("* alone", "• alone")
     }
+    assert text_of(formatted("run rm *tmp *log* now", 60, 0)) == "run rm *tmp log now"
+}
+
+test "a copied list is Markdown again, also its tasks, and what an agent wrote with such a sign stays" {
+    let lines = formatted("- one\n- [x] built\n- [ ] tried\n✓ all fine", 40, 0)
+    assert [part_of(l, 0, 40) for l in lines] == ["- one", "- [x] built", "- [ ] tried", "✓ all fine"]
 }
 
 test "code stands further in, with strings, numbers and comments in colour" {
