@@ -461,7 +461,7 @@ class Api(unittest.TestCase):
     def test_a_command_goes_on_behind_a_question_and_its_end_is_told_as_it_was(self):
         """It prints more than a pipe holds while the agent waits for a yes, and its limit has passed when that comes."""
         self.accounts("first")
-        build = ("run_command", {"command": f"sleep 4; head -c 300000 /dev/zero | tr '\\0' x; echo; echo build passed; touch {self.dir}/built", "description": "Build", "timeout": 8})
+        build = ("run_command", {"command": f"sleep 4; head -c 3000000 /dev/zero | tr '\\0' x; echo; echo build passed; touch {self.dir}/built", "description": "Build", "timeout": 8})
         note = ("run_command", {"command": f"touch {self.dir}/noted", "description": "Note it"})
         Model.script = {"first": [anthropic(build), anthropic(note), anthropic("Done")]}
         id = self.call("POST", "/api/agents", {"dir": self.dir, "prompt": "Do it", "mode": "ask"})[1]["id"]

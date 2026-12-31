@@ -231,3 +231,5 @@ start one.
   so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.
 - **A test failed about once in three full runs and never alone.** The stray `s` in the failed screen was the clue: the first letter of a sent message was
   still on disk as a draft, and a second window took it for new writing. Read every letter of a failed screen before you blame the load.
+- **A shorter wait for an engine that hangs lost a whole request.** It was ended before it had read anything, and the next turn only got the new message,
+  while the chat said that the work goes on. Before you end something sooner, ask what it had been given, and hand that on until somebody has used it.

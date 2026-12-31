@@ -12,7 +12,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `phase` | what the turn is at until the next event. Shown live, never saved, about two for each request to a model | `why` = `prepares` (the turn has its place, and Vitals copies or saves the project before the engine starts. It counts only while the agent is `queued`, and `doing` becomes its `detail`), `asks` (sent, no word yet), `thinks`, `writes`, `calls` (writes what a tool shall do), `retries`, `shortens`, `alive` (the engine said something, and nothing changed) or `quiet` (it said nothing, and its process is there). One of the last two comes every 5 s. `detail` = the words for `prepares`, the tool for `calls`, `{"why":"silent\|busy\|limit\|trouble","wait":<ms>,"number":2,"most":10}` for `retries`. `core/phase.blood` adds what other events prove: `starts`, `writes`, `runs`, `checks`, `ends` |
-| `say` | the full answer text | `text` |
+| `say` | the full answer text | `text`. `ok` = false when it broke off because its turn had to end for a message of the person |
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
 | `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters, `why` = `refused` when Claude Code did not let it through |
@@ -36,7 +36,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What surely is another agent's work in the same folder is left out: a new file that still is as that one wrote it, and everything this one did not name when it ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
-| `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
+| `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
 | `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `over` when the last of them ended and nothing followed, or was ended |
 | `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds |
 | `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended |
@@ -76,8 +76,14 @@ What the person writes (`yours`) is read as soon as the engine can, and never co
 - What helpers, other agents and reminders send does none of this.
 - An open question to the person stays open, and nothing is cut off while a step waits for their yes. The message is read after that. So with a
   message waiting, Ctrl+C at such a question never stops the turn, however often. An answer, or `vitals stop`, does.
-- A Claude Code that says nothing to `interrupt` for 2 seconds hangs, and is ended for the message. One that began a step with a question in the
-  same milliseconds in which `interrupt` left drops that step. The question then stays until the turn ends, and a yes runs nothing.
+- A Claude Code that prints nothing at all for 2 seconds after `interrupt` hangs, and is ended for the message. So is one that has not begun
+  5 seconds after Ctrl+C. The real one (2.1.358) begins within 0.6 seconds, also with a conversation of 20 MB, and takes an `interrupt` within
+  0.2. With 20 busy programs beside it that was 2.2 and 0.1.
+- The turn after one that was ended is told what ended with it (`lost_text` in `daemon/put_aside.blood`). When that turn had done and said
+  nothing, nobody knows whether its request was read. Then the next turn is told all of it again before the new message, and so on until one
+  does something: said twice is better than lost. The same goes for a turn that was cut off.
+- An `interrupt` that left in the same milliseconds in which Claude Code began a step with a question drops that step. The question then
+  stays until the turn ends, and a yes runs nothing.
 
 Claude Code gets the prompt and the notes as `--input-format stream-json`. With `--replay-user-messages` it sends each back when it has read it.
 While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,

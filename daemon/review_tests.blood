@@ -26,6 +26,11 @@ test "an agent hears once that its work was taken back" {
         review_event("done", "Undone: 1 file changed", ""), review_event("user", "Try again", ""),
     ]
     assert with_undo_note("Try again", events).contains("took back changes to the files (1 file changed)")
+    // That turn never began, so the one after it hears it.
+    let hung = events.clone()
+    hung.push(review_event("stopped", "", ""))
+    hung.push(review_event("user", "In cents", ""))
+    assert with_undo_note("In cents", hung).contains("(1 file changed)")
     events.push(review_event("done", "Finished", ""))
     events.push(review_event("user", "More", ""))
     assert with_undo_note("More", events) == "More"

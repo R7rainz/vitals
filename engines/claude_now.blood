@@ -19,6 +19,8 @@ const CUT_TAKES_MS: u64 = 10_000
 struct Rush {
     /// When it began, or something last changed. 0 before.
     at: u64 = 0
+    /// When it last said anything at all. One that goes on writing does not hang, however long it takes to be cut off.
+    heard: u64 = 0
     moved: Vec<str> = []
     /// It was told to stop what it does, and has not said yet that it did.
     cut: bool = false
@@ -43,7 +45,7 @@ fn Rush.next(mut r: Rush, read: ClaudeRead, cuts: bool, now: u64) -> Nudge {
     // A cut would take the step away that the person is just asked about, and their yes would do nothing. A command that was started has its yes.
     if !r.cut && read.asks && read.open.any({ id => !read.commands.any({ c => c.1 == id }) }) { return .Wait }
     if r.at == 0 { r.at = now }
-    let quiet = std.u64.saturating_sub(now, r.at)
+    let quiet = std.u64.saturating_sub(now, if r.cut { std.num.max(r.at, r.heard) } else { r.at })
     // Before it has begun there is nothing to cut off, and in one that hangs from its start there never will be.
     let hangs = if !read.begun { quiet >= STEP_ENDS_MS } else { r.cut && (read.no_to == CUT || quiet >= (if read.yes_to == CUT { CUT_TAKES_MS } else { TAKES_IT_MS })) }
     if hangs { r.gave_up = true; return .GiveUp }

@@ -904,7 +904,7 @@ esac
 import json, subprocess, sys
 args, told = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"]
 # What the person wrote while the agent worked comes with words around it, which only one test is about.
-bare = lambda text: text.split("]\\n\\n", 1)[1] if text.startswith("[Vitals: the person wrote this while you work") else text
+bare = lambda text: text.rsplit("]\\n\\n", 1)[1] if text.startswith("[Vitals: ") else text
 prompt = bare(told)
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
 after = lambda word: args[args.index(word) + 1]
@@ -1410,15 +1410,14 @@ if prompt.startswith("help"): until("never")
 
     def test_a_stop_for_the_persons_next_message_keeps_what_others_sent(self):
         runs = self.claude_that(self.HEARS + """
-sys.stdout.flush()
-if prompt == "lead": until("never")
+if prompt == "lead": print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "On it"}]}}), flush=True), until("never")
 if prompt.startswith("help"): print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Result of " + prompt}]}}), flush=True)
 """)
         lead = self.new("lead")
         self.wait(lead, "working")
         helpers = [self.helper(lead, f"help {n}") for n in range(2)]
         for id in helpers: self.wait(id, "idle")
-        self.assertTrue(self.until(lambda: "message" in self.kinds(lead) and "session" in self.kinds(lead)))
+        self.assertTrue(self.until(lambda: "message" in self.kinds(lead) and "say" in self.kinds(lead)))
         other = self.new("other")
         self.wait(other, "idle")
         self.answer(lead, "Use dots", **{"from": other}), self.answer(lead, "Use cents")
@@ -1677,15 +1676,82 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
                 self.assertEqual([e["text"] for e in self.events(lead, "say")], ["In cents then", "It is green"][:2 if how == "move" else 1])
                 if how != "old": self.assertEqual(self.events(lead, "stopped") + self.events(lead, "error"), [])
 
+    def test_a_request_that_claude_never_began_with_goes_along_with_the_next_ones(self):
+        """It hangs before its first line, twice, and once more after a restart of Vitals."""
+        self.claude_that(self.HEARS)
+        fake = f"{self.home}/fake-claude"
+        body = self.read(fake)
+        slow = 'open({0!r}, "a").write(json.dumps(told) + "\\n")\nimport os, time\nif told.startswith("BIG") or os.path.exists({1!r}): time.sleep(600)\n'.format(f"{self.home}/told", f"{self.home}/hangs")
+        with open(fake, "w") as f: f.write(body.replace("# What the person wrote", slow + "# What the person wrote", 1))
+        told = lambda: [json.loads(line) for line in self.read(f"{self.home}/told").splitlines()]
+        chat = self.new("Hello")
+        self.wait(chat, "idle")
+        self.answer(chat, "BIG TASK")
+        self.assertTrue(self.until(lambda: len(told()) == 2))
+        self.put("hangs", "yes")
+        for i, words in enumerate(("Use cents", "Use dots")):
+            time.sleep(3.5 * i)  # so soon after the last one Ctrl+C does nothing
+            self.answer(chat, words)
+            self.call("POST", f"/api/agents/{chat}/stop?only=turn")
+            self.assertTrue(self.until(lambda: len(told()) == 3 + i, seconds=15))
+        earlier = "You may not have read these earlier messages yet. Do what the person asks in them as well, unless it is done or a newer one takes it back:\n\n"
+        self.assertEqual(told()[2:], [f"{earlier}BIG TASK\n\nThe newest message:\nUse cents", f"{earlier}BIG TASK\n\nUse cents\n\nThe newest message:\nUse dots"])
+        self.proc.kill(), self.proc.wait(20)
+        os.remove(f"{self.home}/hangs")
+        os.environ["VITALS_CLAUDE"] = fake
+        try: self.start()
+        finally: del os.environ["VITALS_CLAUDE"]
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}/continue")[0], 200)
+        self.wait(chat, "idle")
+        last = told()[-1]
+        self.assertTrue(last.index("BIG TASK") < last.index("Use cents") < last.index("Use dots"), last)
+        self.assertEqual([last.count(words) for words in ("BIG TASK", "Use cents", "Use dots")], [1, 1, 1], last)
+
+    def test_what_was_lost_when_claude_had_to_be_ended_is_told_to_the_next_turn(self):
+        """One that goes on writing is not ended. One that says nothing any more is, and the next turn hears what that ended."""
+        runs = self.claude_that(self.BEHIND + """
+how = prompt.split()[-1]
+sys.stdout.flush()
+threading.Thread(target=listen, daemon=True).start()
+seen["told"] = told
+if how == "cents": answer("In cents then"), open(folder + "-seen", "w").write(json.dumps(seen)), sys.exit(0)
+piece = lambda text: say(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}})
+if how == "hangs":
+    behind("Watch the CI run")
+    say(type="assistant", message={"content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "npm test"}}]})
+say(type="stream_event", event={"type": "message_start"}), piece("The lamp "), piece("went out")
+note = came.get()
+while came.get()["type"] != "control_request": pass
+if how == "hangs": until("never")
+for i in range(8): time.sleep(0.5), piece(" and on")
+answer("The lamp went out and on")
+say(type="user", isReplay=True, uuid=note["uuid"], message=note["message"]), begin(), answer("In cents then"), sys.exit(0)
+""")
+        for how in ("writes", "hangs"):
+            chat = self.new("work " + how)
+            self.assertTrue(self.until(lambda: self.agent(chat)["state"] == "working" and "session" in self.kinds(chat)))
+            time.sleep(1)
+            self.answer(chat, "Use cents")
+            self.call("POST", f"/api/agents/{chat}/stop?only=turn")
+            self.assertTrue(self.until(lambda: "In cents then" in [e["text"] for e in self.events(chat, "say")], seconds=20))
+            says, stops = [e["text"] for e in self.events(chat, "say")], [e["text"] for e in self.events(chat, "stopped")]
+            if how == "writes":
+                self.assertEqual((says, stops), (["The lamp went out and on", "In cents then"], []))
+                continue
+            self.assertEqual((says, len(stops)), (["The lamp went out", "In cents then"], 1))
+            self.assertTrue(stops[0].startswith("Put aside for your message") and "Watch the CI run" in stops[0], stops)
+            told = json.loads(self.read(f"{self.home}/cfg-seen"))["told"]
+            for part in ("npm test", "Watch the CI run", "The lamp went out", "Then go on with the work you were at"): self.assertIn(part, told)
+
     def test_a_hasty_second_ctrl_c_stops_nothing(self):
         self.claude_that(self.HEARS + """
-sys.stdout.flush()
+print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "On it"}]}}), flush=True)
 if prompt.startswith(("work", "help")): until("never")
 """)
         lead = self.new("work")
         self.wait(lead, "working")
-        # Without a conversation the next turn would get another prompt.
-        self.assertTrue(self.until(lambda: "session" in self.kinds(lead)))
+        # Before it has said or done anything the next turn would get this prompt too.
+        self.assertTrue(self.until(lambda: "say" in self.kinds(lead)))
         helper = self.helper(lead, "help")
         self.wait(helper, "working")
         press = lambda: self.call("POST", f"/api/agents/{lead}/stop?only=turn")[1]
