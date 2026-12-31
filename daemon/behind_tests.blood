@@ -14,6 +14,14 @@ test "a login counts as gone once it was removed or switched off" {
     }
 }
 
+test "a process may do more than is set by now only after a stricter mode, or when the project is trusted no longer" {
+    for (was, now, more) in [
+        ("auto  high true", "auto  high true", false), ("auto  high true", "plan  high true", true), ("auto  high true", "ask  high true", true), ("ask   false", "plan   false", true),
+        ("plan   false", "auto   false", false), ("plan   false", "ask   false", false), ("auto opus low true", "auto haiku high true", false),
+        ("auto   true", "auto   false", true), ("auto   false", "auto   true", false),
+    ] { assert may_more(was, now) == more }
+}
+
 /// A runner that has said `line` and works on.
 priv fn runner_that_said(line: str) -> Runner needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let cmd = std.sys.command("/bin/sh")
@@ -36,6 +44,13 @@ test "what a process had read when it was ended is known, also when the message 
             let line = std.json.encode(vitals.core.Event { kind: "read", call: "1" })
             let read: Vec<str> = []
             assert end_runner(runner_that_said(line)?, mut read).is_empty() && read == ["1"]
+            // What goes on in a new process has the limit of the old one, and that of the chat by now, whichever is stricter.
+            for (old, now, both) in [("ask", "auto", "ask"), ("auto", "ask", "ask"), ("ask", "plan", "plan"), ("plan", "auto", "plan")] {
+                let id = "$old$now"
+                vitals.core.Hub.add(vitals.core.Agent { id: id.clone(), name: "A", dir: "/tmp", mode: now.clone() })?
+                let job = go_on_anew(id, Runner { setup: "$old  high true", ..runner_that_said("")? }, "It ended")
+                assert vitals.core.stricter(now, job.mode) == both && vitals.core.Hub.find(id) is .Some(a) && a.turn_mode == both
+            }
             // The other one still stands there, so it leaves it and is shown as read.
             let none: Vec<str> = []
             assert end_runner(runner_that_said(line.replace("\"1\"", "\"2\""))?, mut none).is_empty() && none.is_empty() && !Queue.has_mail("a")

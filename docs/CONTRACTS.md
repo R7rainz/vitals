@@ -38,8 +38,8 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
 | `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `over` when the last of them ended and nothing followed, or was ended |
-| `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds |
-| `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended |
+| `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds, `why` = how one ended, when the engine says that before it goes on |
+| `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended, `mode` = the one it goes on with, only when that is in a new process |
 
 ## Runner
 
@@ -56,9 +56,20 @@ current turn: ` may be read earlier. The daemon passes on (`may_join` in `daemon
   command, not a yes that Vitals acted on, and nothing that they wrote after a message that has to wait. What they ran with `!` comes along
 - what another agent writes, when its `Event.mode` allows no less than the turn. The agent is told that this is not from the person
 
+Between the end of a turn and the `user` event of the message that waited for it lie some milliseconds. When Vitals is killed there, the chat is at rest
+and nothing would ever read that message. So `Agent.unread` counts what waits, and the next start offers to go on with it, as after any other cut
+(`mark_cut_off`). Too high a count only costs a look into the history.
+
 Nothing is passed on while the agent asks the person something. Reminders and the results of helpers still wait for the end of the turn. A Stop ends
 Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
 again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
+
+**After an answer, nothing goes on in a process that may do more than the chat shows.** The person can choose `plan` or `ask`, or trust the project no
+longer, while a command still runs behind the answer. The command runs on. When it ends, `go_on_anew` in `daemon/behind.blood` ends the process and lets
+a new one go on. Claude Code says that a command ended about 10 ms before it asks its model, and is ended then. Our own engine first saves what the
+command printed, and may have sent its request by the time it is ended. The answer to that is thrown away. A step could still start only when a
+model answered before Vitals has read one line and sent a signal. Commands that still run in the background end with the process, and the chat says
+so. A change of model or effort ends nothing. A message of anybody else, also a reminder or the results of helpers, waits until the command has ended.
 
 What the person writes (`yours`) is read as soon as the engine can, and never costs the work that runs:
 
