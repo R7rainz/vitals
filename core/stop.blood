@@ -6,6 +6,8 @@ const SIGTERM: i32 = 15
 const SIGKILL: i32 = 9
 /// Time to finish politely before being killed.
 const GRACE_MS: u64 = 1200
+/// Most end within a few milliseconds.
+const LOOK_NS: u64 = 20_000_000
 /// How often to look again for what was started meanwhile.
 const ROUNDS: u64 = 5
 
@@ -54,32 +56,36 @@ priv fn stop_family(root: u64, with_root: bool, seen: Vec<Seen>) -> Vec<Seen> ne
         let roots = roots_of(rows, root, seen)
         let all = family(rows, roots, mut groups, me)
         if with_root { all.append_move(move roots) }
-        left = [Seen { pid, start: if rows.find({ r => r.pid == pid }) is .Some(r) { r.start.clone() } else { "" } } for pid in all if is_running(pid)]
+        left = [Seen { pid, start: if rows.find({ r => r.pid == pid }) is .Some(r) { r.start.clone() } else { "" } } for pid in running(all)]
         if left.is_empty() { return left }
         end_all([s.pid for s in left])
     }
-    left.filter { s => is_running(s.pid) }
+    let still = running([s.pid for s in left])
+    left.filter { s => still.contains(s.pid) }
 }
 
 priv fn end_all(all: Vec<u64>) needs { std.sys.Process, std.sys.Clock } {
     for pid in all { let _ = try std.sys.Process.kill(pid, SIGTERM) }
-    // By the clock, because each look asks `ps`, which takes long on a busy computer.
-    let from = std.sys.Clock.now()
-    while std.sys.Clock.now() - from < GRACE_MS * 1_000_000 && all.any({ pid => is_running(pid) }) {
-        std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+    // By the clock: on a busy computer each look takes far longer than the pause between two.
+    let end = std.sys.Clock.now() + GRACE_MS * 1_000_000
+    let left = running(all)
+    while !left.is_empty() && std.sys.Clock.now() < end {
+        std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS.to_i64() })
+        left = running(left)
     }
-    for pid in all { if is_running(pid) { let _ = try std.sys.Process.kill(pid, SIGKILL) } }
+    for pid in left { let _ = try std.sys.Process.kill(pid, SIGKILL) }
 }
 
-/// Signal 0 only asks whether the process exists. A finished child that its parent has not collected yet still does, so
-/// `ps` has to say whether it is one of those (`Z`). In doubt it runs: a refusal means that it belongs to somebody else.
-priv fn is_running(pid: u64) -> bool needs { std.sys.Process } {
-    if (try std.sys.Process.kill(pid, 0)) is .Err(e) && e.code == std.os.ESRCH { return false }
+/// Which of `all` run. Signal 0 only asks whether a process exists. A finished child that its parent has not collected yet still does, so
+/// `ps` has to say which are those (`Z`), once for all of them. In doubt they run: a refusal means that one belongs to somebody else.
+priv fn running(all: Vec<u64>) -> Vec<u64> needs { std.sys.Process } {
+    let there = all.filter { pid => !((try std.sys.Process.kill(pid, 0)) is .Err(e) && e.code == std.os.ESRCH) }
+    if there.is_empty() { return there }
     let cmd = std.sys.command("ps")
-    cmd.args = ["-o", "stat=", "-p", "$pid"]
-    let out = std.sys.Process.run_status(cmd) catch { _ => return true }
-    let state = out.stdout.trim()
-    !state.is_empty() && !state.starts_with("Z")
+    cmd.args = ["-o", "pid=,stat=", "-p", std.text.join(["$pid" for pid in there], ",")]
+    let out = std.sys.Process.run_status(cmd) catch { _ => return there }
+    let rows = [std.text.split_whitespace(line) for line in out.stdout.lines()]
+    there.filter { pid => rows.any({ w => w.len() == 2 && w[0] == "$pid" && !w[1].starts_with("Z") }) }
 }
 
 /// Empty when `ps` cannot be asked.

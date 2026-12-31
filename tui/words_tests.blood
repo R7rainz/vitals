@@ -25,6 +25,7 @@ test "one that waits counts from when it began to, not from a turn that never wa
     let now: u64 = 1_798_600_000_000
     let asked = vitals.core.Agent { id: "a", name: "A", dir: "/", state: "queued", doing: "Waiting for a free slot", created: now - 90_000, updated: now - 5000, turn_started: now - 8000 }
     assert brief(asked, now) == "8s" && time_of(asked, now) == "8s" && sentence(asked, (0, 0), now) == ("Waiting", "for a free slot")
+    assert row_words(vitals.core.Agent { doing: vitals.core.STARTING, ..asked.clone() }, (0, 0), now) == "Starting"
     // For other helpers, new or after a turn of long ago, and for an account.
     for began in [0u64, now - 7_200_000] {
         let held = vitals.core.Agent { doing: "Waits for Page and Tests", after: ["b", "c"], turn_started: began, ..asked.clone() }
@@ -38,14 +39,6 @@ test "one that waits counts from when it began to, not from a turn that never wa
     assert row_words(paused, (0, 0), now) == "Waiting for work, free again at 15:40"
     assert row_words(vitals.core.Agent { state: "working", doing: "Runs tests", updated: now, ..asked.clone() }, (0, 0), now) == "Runs tests"
     assert row_words(vitals.core.Agent { state: "stopped", doing: "Stopped", ..asked.clone() }, (0, 0), now) == "Stopped"
-}
-
-test "one that waits for the computer says so, whatever it does and however long" {
-    for state in ["queued", "working"] {
-        let a = vitals.core.Agent { id: "a", name: "A", dir: "/", state: state.clone(), doing: "Runs tests", held: true, updated: 1 }
-        assert sentence(a, (0, 0), 90_001) == ("Waiting", TOO_BUSY) && row_words(a, (0, 0), 90_001) == "Waiting while the computer is busy"
-        assert state_of(a) == "queued"
-    }
 }
 
 test "a silent agent says how long it has been silent" {

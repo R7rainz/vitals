@@ -1,49 +1,49 @@
 namespace vitals.daemon
 
-test "what the person waits for is taken first, and a turn that waits for the computer makes room for it" {
-    provide { Queue.Live } {
-        for a in ["a", "b", "c"] { assert Queue.submit(Job { agent: a.clone(), prompt: a.clone(), from: "lead" }) }
-        let .Some(held) = Queue.take() else { assert false; return }
-        assert held.agent == "a" && !Queue.is_yours(held) && !Queue.give_way(held)
-        // The person writes to one that is in the line already, so its turn counts as theirs.
-        assert !Queue.submit(Job { agent: "c", prompt: "mine", from: "you" })
-        assert Queue.give_way(Job { late: true, ..held.clone() }) && Queue.is_busy("a")
-        assert Queue.take() is .Some(j) && j.agent == "c" && Queue.is_yours(j) && !Queue.give_way(j)
-        assert Queue.take() is .Some(j) && j.agent == "a" && !j.late
-        assert Queue.take() is .Some(j) && j.agent == "b"
-        // While Vitals closes nothing goes back into the line.
-        assert Queue.submit(Job { agent: "d", prompt: "", from: "you" })
-        Queue.close()
-        assert !Queue.give_way(held) && Queue.take() is .Some(j) && j.agent == "d"
-        assert Queue.take() is .None
-    }
-}
-
 priv fn sent(agent: str, from: str) -> Job { Job { agent: agent.clone(), prompt: "", from: from.clone() } }
 
-test "one place more is only for the person, and only when no slot is free" {
-    let s = QueueState { slots: 2, ready: [sent("a", "lead"), sent("b", "lead"), sent("c", "lead"), sent("mine", "you")] }
-    // A slot is free, so the person's first chat takes one and leaves only one for the others.
-    assert s.next() is .Some(j) && j.agent == "mine"
+test "what the person sends starts at once, however many turns run, and takes no slot" {
+    let s = QueueState { slots: 2, ready: [sent("a", "lead"), sent("b", "lead"), sent("c", "lead")] }
     assert s.next() is .Some(j) && j.agent == "a"
-    assert s.next() is .None && s.running == 2
-    s.ready.push(sent("mine too", "you"))
-    s.ready.push(sent("my third", "you"))
-    assert s.next() is .Some(j) && j.agent == "mine too"
-    assert s.next() is .None && s.running == 3
-    // A turn of others that follows waits for a slot again. One of the person goes on.
-    assert !s.give_back(sent("mine too", "you")) && s.give_back(sent("more", "lead"))
-    s.running -= 1
-    assert s.next() is .Some(j) && j.agent == "my third"
-    s.running -= 1
-    assert !s.give_back(sent("a", "lead")) && s.next() is .None
-    s.running -= 1
-    assert s.next() is .Some(j) && j.agent == "more"
-    // While Vitals closes every one is taken, to be told that it did not start. Nothing goes back.
-    s.closed = true
-    assert s.next() is .Some(j) && j.agent == "b" && !s.give_back(j)
-    assert s.next() is .Some(j) && j.agent == "c"
+    assert s.next() is .Some(j) && j.agent == "b"
     assert s.next() is .None
+    for i in 0..50u64 { s.ready.push(sent("mine $i", "you")) }
+    for i in 0..50u64 { assert s.next() is .Some(j) && j.agent == "mine $i" }
+    assert s.next() is .None && s.counted.len() == 2
+    // They write to one that is in the line already, so its turn counts as theirs.
+    s.waiting.push(sent("c", "you"))
+    assert s.next() is .Some(j) && j.agent == "c" && s.counted.len() == 2
+}
+
+test "what others send to a chat of the person waits for a slot, and what follows from the person leaves one" {
+    let s = QueueState { slots: 1, ready: [sent("a", "lead"), sent("mine", "you")] }
+    assert s.next() is .Some(j) && j.agent == "mine"
+    assert !s.give_back(sent("mine", "lead")) && s.counted.len() == 1 && s.next() is .None
+    // Its next turn from others keeps that slot. One of the person needs none.
+    assert !s.give_back(sent("mine", "lead")) && !s.give_back(sent("mine", "you")) && s.counted.is_empty()
+    assert s.next() is .Some(j) && j.agent == "a"
+    assert s.give_back(sent("mine", "lead")) && s.next() is .None
+    s.free("a")
+    assert s.next() is .Some(j) && j.agent == "mine"
+    // While Vitals closes every one is taken, to be told that it did not start. Nothing goes back.
+    s.ready.push(sent("b", "lead"))
+    s.closed = true
+    assert s.next() is .Some(j) && j.agent == "b" && !s.give_back(j) && s.next() is .None
+}
+
+test "another thread is asked for when the last one that waited has got a job" {
+    provide { Queue.Live, std.tasks.PoolTasks } {
+        assert Queue.submit(sent("a", "you")) && Queue.take() is .Some(_) && Queue.needs_thread()
+        scope {
+            let asked = fork { Queue.needs_thread() }
+            let next = fork { Queue.take() }
+            let sent_it = Queue.submit(sent("b", "you"))
+            let (got, heard) = (next.join_ok(), asked.join_ok())
+            assert got is .Some(_) && sent_it && heard
+        }
+        Queue.close()
+        assert !Queue.needs_thread() && Queue.take() is .None && !Queue.needs_thread()
+    }
 }
 
 test "a job for a busy agent waits, and the commands of automations have a line of their own" {
@@ -58,27 +58,25 @@ test "a job for a busy agent waits, and the commands of automations have a line 
     }
 }
 
-test "a turn that waits for the person is taken out of the count once and put back once, however it ends" {
+test "a turn that waits for the person gives its slot away once and takes one again once, however it ends" {
     let s = QueueState { slots: 1, ready: [sent("a", "lead"), sent("b", "lead"), sent("c", "lead")] }
     for a in ["a", "b", "c"] { let _ = s.busy.insert(a.clone()) }
     // One in the line has no thread yet, and "x" has no turn at all.
-    assert !s.asks_person("b") && !s.asks_person("x") && s.running == 0
+    assert !s.asks_person("b") && !s.asks_person("x")
     assert s.next() is .Some(j) && j.agent == "a" && s.next() is .None
-    assert s.asks_person("a") && !s.asks_person("a") && s.running == 0
+    assert s.asks_person("a") && !s.asks_person("a") && s.counted.is_empty()
     assert s.next() is .Some(j) && j.agent == "b" && s.next() is .None
-    // It goes on without a slot. That uses the place more, so the person's next message waits for the end of one turn.
+    // It goes on without waiting for a slot.
     s.goes_on("a")
     s.goes_on("a")
-    assert s.running == 2
-    s.ready.push(sent("mine", "you"))
-    assert s.next() is .None
+    assert s.counted.len() == 2
     // One ends as usual, the other while it asks. Neither leaves anything behind.
     s.free("a")
-    assert s.running == 1 && s.asks_person("b") && s.running == 0
+    assert s.counted.len() == 1 && s.asks_person("b") && s.counted.is_empty()
     s.free("b")
     s.goes_on("b")
-    assert s.running == 0 && s.asking.is_empty()
-    assert s.next() is .Some(j) && j.agent == "mine" && s.next() is .None && s.running == 1
+    assert s.counted.is_empty() && s.asking.is_empty()
+    assert s.next() is .Some(j) && j.agent == "c" && s.next() is .None
 }
 
 test "a thread that waits for work hears of a question" {
@@ -375,17 +373,3 @@ test "a message that was pressed for and is read in the turn ends nothing, and m
     assert s.wanted("a") == 0 && s.pressed("a", 4999) is .Nothing && s.pressed("a", 5000) is .Now && s.wanted("a") == 8
 }
 
-test "another thread is asked for when the last one that waited has got a job" {
-    provide { Queue.Live, std.tasks.PoolTasks } {
-        assert Queue.submit(sent("a", "you")) && Queue.take() is .Some(_) && Queue.needs_thread()
-        scope {
-            let asked = fork { Queue.needs_thread() }
-            let next = fork { Queue.take() }
-            let sent_it = Queue.submit(sent("b", "you"))
-            let (got, heard) = (next.join_ok(), asked.join_ok())
-            assert got is .Some(_) && sent_it && heard
-        }
-        Queue.close()
-        assert !Queue.needs_thread() && Queue.take() is .None && !Queue.needs_thread()
-    }
-}

@@ -20,7 +20,6 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with the login work-2, because the login main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
-| `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
 | `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note, and `ok` = false when it was wanted at once and the engine cannot do that |
@@ -494,44 +493,22 @@ Reading a whole chat can take seconds, so one thread does it, one after the othe
 
 ## Slots
 
-At most `vitals.slots` turns run at once, the others wait in one line. What the person sent goes first in it, and when no slot is free, one
-turn more may run for that. So one message of theirs starts at once also when all slots are taken by turns of agents. What agents,
-helpers, reminders and automations send never gets that place. When an agent had a turn from others in the line and the person writes to it, both run there, in
-their order. The thread for it always waits, which costs about 0.05 MB.
+At most `vitals.slots` turns of agents run at once, the others wait in one line. That is for what agents, helpers, reminders and automations
+send. **What the person sent starts at once and takes no slot**, however many turns run. A turn counts as the person's also when a message of
+theirs waits behind it: when an agent had a turn from others in the line and the person writes to it, both run at once, in their order.
 
 A turn in `ask` that waits for the person's yes takes no slot. With the answer it goes on at once, also when all slots are taken, so then more
-turns than the slots run. That uses up the one turn more: the person's next message waits until no more turns run than there are slots.
-Such a turn keeps its thread. Another one starts whenever none is left to wait for work.
+turns than the slots run. Such a turn keeps its thread, and so does a command behind an answer. There is always one thread more than those, which costs about 0.07 MB.
 
 ## While the computer is busy
 
-So that many agents do not choke it. `vitals.calm = false` switches all of this off.
+**No turn and no command ever waits because the computer is busy, hot or short of memory.** The system shares out the processor, and Vitals
+does two things beside it:
 
 - **Lower priority.** A runner, and all it starts, runs with `nice` 10. So the person's own programs and Vitals itself go first.
-- **Busy** is a load of more than 1.5 for each core, less than 10% of the memory free, or a Mac that says it is hot. Calm again is a load
-  below 1, 15% free and no heat. The load is the higher one of the last minute's average and of this moment, which Vitals works out from
-  two averages. When fewer than half of the cores are wanted at this moment, the average does not count: it remembers a crowd for
-  minutes after it has gone. Vitals looks every 5 seconds, and only while a turn runs.
-- **Commands** then take turns, oldest first: one for every 4 cores, and always one. The project's check is such a command too. One that
-  runs already is left alone.
-- **Many at once.** A look notices a command only after it has begun, and a team begins together. So also while it is calm, only one
-  command for every 2 cores may have begun in the last 10 seconds, and always two. Older ones do not count, so a command that runs for
-  hours holds up nobody.
-- **Quick commands never wait**, such as `ls`, `grep` or `git status`. `QUICK` in `daemon/calm.blood` lists them.
-- **Turns** then wait as well, but 2 always go on. What the person sent starts at once, and only its commands take turns. When memory is
-  short it waits too, before what agents sent. A turn that waits gives its slot to what the person sent and goes back to the head of the line
-  for slots. A turn counts as the person's also when a message of theirs waits behind it.
-- Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
-  ended it. A command that Claude Code puts in the background gives its place back at once.
-
-A command asks with `POST /room/<agent>/<pass>` and `{"tool_use_id","tool_input":{"command"}}`, and **the end of the answer means that it may start**. While it has
-to wait, only the head of the answer comes. After any failure it starts too, but not when Vitals has
-ended: closing stops all runners before it lets go of these answers, and ours look whether Vitals still answers. Only a command of
-Claude Code may start when Vitals is killed. `<pass>` is `room_pass` in `core/home.blood`: it lets one
-agent's commands stand in the line and nothing more, because Claude Code gets it in its arguments, where others can read it.
-Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`. In `ask` both do it only after the
-person's yes, and Claude Code then through `allow_step` instead of the hook. A turn that waits for that yes has no
-place here, and takes none again when it goes on.
+  `vitals.calm = false` switches that off.
+- **One line when memory runs out**, below 10% free: what takes most of it, and how much all agents take. It is `event: notice`, holds up
+  nothing, and comes again only after 25% was free. Vitals looks every 10 seconds, and only while a turn runs.
 
 ## HTTP API
 
@@ -600,7 +577,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 
 A secret is only ever sent in, never returned.
 
-`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts", `Agent.held` in "While the computer is busy".
+`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts".
 
 `Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be listed, or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the

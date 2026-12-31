@@ -31,9 +31,15 @@ fn linux_machine(text: str, me: u64, at: u64) -> Machine {
     }
 }
 
-priv fn kilobytes(text: str, name: str) -> u64 {
+fn kilobytes(text: str, name: str) -> u64 {
     for l in text.lines() { if l.starts_with(name) { return std.num.parse_u64(std.text.split_whitespace(l).get_cloned(1) ?? "") ?? 0 } }
     0
+}
+
+/// `text` is the page size and then /proc/<number>/stat of every process.
+fn linux_tasks(text: str) -> Vec<Task> {
+    let page = std.num.parse_u64(text.split("\n").get_cloned(0) ?? "") ?? 0
+    [Task { memory: t.memory * page, ..t.clone() } for t in count_of(text).tasks]
 }
 
 priv fn count_of(text: str) -> Count {

@@ -92,7 +92,6 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 | Starting Vitals | The app has no connection yet. After 5 s it says in red what to do | Rolls |
 | Sent | The daemon has saved the message, and gives it a place. After a second it says what it waits for | Flat |
 | Waits for main, free again at 15:40 | `paused`, or it is in the queue. The words are the daemon's | Flat |
-| Waiting while the computer is busy | `busy` holds it | Flat |
 | Starting | It has its place (`prepares`), or `status` with an account: the engine starts | Rolls |
 | Saving the state of the project first 14s, Making its own copy of the project first | `prepares` goes on for more than a second. The words are the daemon's. With very many files that takes long | Rolls |
 | Waiting for the model | The engine sent the request (`requesting`), or every step has its result | Rolls |
