@@ -141,7 +141,7 @@ fn App.draw_login(a: App, mut v: tui.View<Msg>, t: tui.Theme, l: Login) {
     let width = a.main_width()
     let inner = width - 2 * a.margin()
     let waits = l.view.state == "waiting"
-    let head: Vec<Line> = [Line { pieces: [Piece { text: if l.id.is_empty() { "A new login" } else if l.view.is_new { "A new login: ${clean(l.id, false)}" } else { "Log in to ${clean(l.id, false)} again" }, ink: .Strong }] }]
+    let head: Vec<Line> = [Line { pieces: [Piece { text: if l.id.is_empty() { "A new login" } else if l.view.is_new { "A new login: ${clean(l.id, false)}" } else { "Log in to ${clean(l.id, false)} again" }, ink: .Head }] }]
     wrap([Piece { text: clean(l.view.text, false), ink: if l.view.state == "failed" { .Bad } else { .Text } }], inner, 0, 0, mut head)
     if !l.problem.is_empty() { wrap([Piece { text: clean(l.problem, false), ink: .Bad }], inner, 0, 0, mut head) }
     // Two blank rows around it, one before the link and one after, the line for the code and the last row of the app.
@@ -157,10 +157,14 @@ fn App.draw_login(a: App, mut v: tui.View<Msg>, t: tui.Theme, l: Login) {
             link.push("… c copies all of it")
         }
     }
+    // With an edge its title stands there.
+    let lines = a.has_lines()
+    let title: Vec<Piece> = if lines { (head.remove(0) ?? Line {}).pieces } else { [] }
     let rows = std.num.min<u64>(head.len() + link.len() + air + if waits { 2 } else { 0 }, a.height - a.foot_rows())
-    let edge = std.text.repeat(" ", a.margin())
-    v.overlay("login", anchor: .Absolute, offset_x: a.body_left().to_i16(), offset_y: (a.height - a.foot_rows() - rows).to_i16(), width: wide(width), height: wide(rows), background: t.overlay, backdrop: false) { mut v =>
-        if air > 0 { a.line(mut v, t, width, false, []) }
+    let edge = if lines { "" } else { a.edge() }
+    let before = if lines { a.margin() - 2 } else { 0 }
+    a.window(mut v, t, "login", (a.body_left() + before, a.height - a.foot_rows() - rows), (width - 2 * before, rows), title, .Live, .xy(0, 0), true) { mut v =>
+        if air > 0 && !lines { a.line(mut v, t, width, false, []) }
         for x in head {
             let parts: Vec<Piece> = [Piece { text: edge.clone() }]
             for p in x.pieces { parts.push(p.clone()) }
@@ -169,8 +173,8 @@ fn App.draw_login(a: App, mut v: tui.View<Msg>, t: tui.Theme, l: Login) {
         for x in link { a.line(mut v, t, width, false, [Piece { text: "$edge$x", ink: .Link }]) }
         if waits {
             a.line(mut v, t, width, false, [])
-            a.draw_line_input(mut v, t, "$edge$CODE", l.code, width - a.margin())
+            a.draw_line_input(mut v, t, "$edge$CODE", l.code, if lines { inner } else { width - a.margin() })
         }
-        if air > 0 { a.line(mut v, t, width, false, []) }
+        if air > 0 && !lines { a.line(mut v, t, width, false, []) }
     }
 }

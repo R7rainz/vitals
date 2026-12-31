@@ -1,0 +1,62 @@
+/// The thin lines that set things apart: when there are any, the one across, the edges of the message box, and the frame of what opens over
+/// the screen. Only draws. What they cost is in docs/LOOK.md.
+namespace vitals.tui
+
+/// The smallest window with lines. A smaller one needs the room for text.
+const LINES_WIDE: u64 = 80
+const LINES_HIGH: u64 = 24
+
+fn App.has_lines(a: App) -> bool { a.width >= LINES_WIDE && a.height >= LINES_HIGH }
+
+/// The blank cells before a line. It begins two before the text, as the message box does.
+priv fn App.before_line(a: App) -> u64 { std.u64.saturating_sub(a.margin(), 2) }
+
+/// A line across a part of `width` cells.
+fn App.rule(a: App, width: u64) -> Piece {
+    let before = a.before_line()
+    Piece { text: "${std.text.repeat(" ", before)}${std.text.repeat("─", std.u64.saturating_sub(width, 2 * before))}", ink: .Rule }
+}
+
+/// The message box has the colour of a question while the agent asks, and the accent while the person writes in it.
+fn App.box_ink(a: App) -> Ink {
+    let asks = if a.fresh && !a.is_overview() { false } else if a.addressed() is .Some(i) { a.agents[i].state == "needs_you" } else { false }
+    if asks { .Need } else if a.is_writing() { .Live } else { .Rule }
+}
+
+/// Its upper edge.
+fn App.box_top(a: App, width: u64) -> Piece {
+    let before = a.before_line()
+    Piece { text: "${std.text.repeat(" ", before)}╭${std.text.repeat("─", std.u64.saturating_sub(width, 2 * before + 2))}╮", ink: a.box_ink() }
+}
+
+/// Its lower edge is the heartbeat, between two corners.
+fn App.box_foot(a: App, width: u64) -> Vec<Piece> {
+    let before = a.before_line()
+    let parts: Vec<Piece> = [Piece { text: "${std.text.repeat(" ", before)}╰", ink: a.box_ink() }]
+    parts.append_move(a.heartbeat(std.u64.saturating_sub(width, 2 * before + 2)))
+    parts.push(Piece { text: "╯", ink: a.box_ink() })
+    parts
+}
+
+/// One of its sides beside `rows` of text, as wide as the margin.
+fn App.box_side(a: App, mut v: tui.View<Msg>, t: tui.Theme, rows: u64, left: bool) {
+    if !a.has_lines() { return v.spacer(wide(a.margin()), .fixed(1)) }
+    let text = if left { "${std.text.repeat(" ", a.before_line())}│ " } else { " │" }
+    v.col(width: wide(if left { a.margin() } else { 2 }), height: wide(rows)) { mut v =>
+        for _ in 0..rows { a.line(mut v, t, text.str_width(), false, [Piece { text: text.clone(), ink: a.box_ink() }]) }
+    }
+}
+
+/// Something over the screen, `size` cells wide and high with its edge. That is a line with `title` in it, or `bare` blank cells.
+@inline
+fn App.window(a: App, mut v: tui.View<Msg>, t: tui.Theme, key: str, at: (u64, u64), size: (u64, u64), title: Vec<Piece>, ink: Ink, bare: tui.Insets, traps: bool, body: (mut tui.View<Msg>) -> ()) {
+    let lines = a.has_lines()
+    v.overlay(key, anchor: .Absolute, offset_x: at.0.to_i16(), offset_y: at.1.to_i16(), width: wide(size.0), height: wide(size.1), background: t.overlay,
+        border: if lines { .Rounded } else { .None }, border_color: a.look.pen(ink, t).foreground, padding: if lines { .xy(1, 0) } else { bare }, backdrop: false, trap_focus: traps) { mut v => body(mut v) }
+    if !lines || title.is_empty() { return }
+    let parts = fit_pieces(title, std.u64.saturating_sub(size.0, 6))
+    parts.insert(0, Piece { text: " " }) ?? ()
+    parts.push(Piece { text: " " })
+    let long = join_text(parts).str_width()
+    v.overlay("$key title", anchor: .Absolute, offset_x: (at.0 + 2).to_i16(), offset_y: at.1.to_i16(), width: wide(long), height: .fixed(1), background: t.overlay, backdrop: false, trap_focus: false) { mut v => a.line(mut v, t, long, false, parts) }
+}

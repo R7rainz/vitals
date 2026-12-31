@@ -11,6 +11,8 @@ const LIMIT_HIGH: f64 = 0.8
 const HIGH: f64 = 0.9
 /// A conversation is red from here on: soon its agent has to forget something.
 const FULL: f64 = 0.85
+/// So much before that it is yellow.
+const WARNS_BEFORE: f64 = 0.3
 /// Most cells of an address. The part before the `@` tells most, so the end is cut.
 const ADDRESS: u64 = 32
 
@@ -45,9 +47,12 @@ fn App.widgets_need_numbers(a: App) -> bool { a.widgets_on().any({ w => w is "ac
 
 priv fn count(name: str, words: str, n: u64, ink: Ink) -> Vec<Widget> { if n == 0 { [] } else { [Widget { name: name.clone(), label: words.clone(), value: "$n", words: "$n $words", ink }] } }
 
+/// How full something is, as a colour. The number stands with it.
+fn ink_of_share(x: f64, high: f64) -> Ink { if x >= high { .Bad } else if x >= high - WARNS_BEFORE { .Warn } else { .Good } }
+
 priv fn share(name: str, label: str, words: str, x: f64, high: f64) -> Widget {
     let n = (x * 100.0).round().to_u64()
-    Widget { name: name.clone(), label: label.clone(), value: "$n%", words: "$words $n%", ink: if x >= high { .Bad } else { .Soft } }
+    Widget { name: name.clone(), label: label.clone(), value: "$n%", words: "$words $n%", ink: ink_of_share(x, high) }
 }
 
 priv fn memory(name: str, words: str, bytes: u64) -> Widget {
@@ -66,8 +71,8 @@ fn App.widget(a: App, name: str) -> Vec<Widget> {
         }
         "working" => count(name, "working", a.count_of("working"), .Live)
         "failed" => count(name, "failed", a.count_of("failed"), .Bad)
-        "cut_off" => count(name, "cut off", a.cut_count(), .Quiet)
-        "queued" => count(name, "waiting", a.count_of("queued"), .Soft)
+        "cut_off" => count(name, "cut off", a.cut_count(), .Warn)
+        "queued" => count(name, "waiting", a.count_of("queued"), .Read)
         "agents" => count(name, if a.agents.len() == 1 { "agent" } else { "agents" }, a.agents.len(), .Soft)
         // Of this chat, so without one there is nothing to say.
         "tokens" => {
@@ -197,6 +202,24 @@ priv fn wide_of(all: Vec<Widget>) -> u64 {
 
 /// `5h limit  64%`
 fn Widget.row(w: Widget) -> str { "${if w.label.is_empty() { "" } else { "${w.label}  " }}${w.value}${if w.more.is_empty() { "" } else { "  ${w.more}" }}" }
+
+/// The same in at most `room` cells. Only the number has a colour.
+fn Widget.pieces(w: Widget, room: u64) -> Vec<Piece> {
+    fit_pieces([Piece { text: if w.label.is_empty() { "" } else { "${w.label}  " }, ink: .Soft }, Piece { text: w.value.clone(), ink: w.ink }, Piece { text: if w.more.is_empty() { "" } else { "  ${w.more}" }, ink: .Soft }], room)
+}
+
+/// As much of `pieces` as goes into `width` cells.
+fn fit_pieces(pieces: Vec<Piece>, width: u64) -> Vec<Piece> {
+    let (out, left): (Vec<Piece>, u64) = ([], width)
+    for p in pieces {
+        if left == 0 { break }
+        if p.text.is_empty() { continue }
+        let text = ui.tokens.fit(p.text, left, .Right)
+        left -= text.str_width()
+        out.push(Piece { text, ink: p.ink })
+    }
+    out
+}
 
 /// What stands under the list, one row each. In a low window the agents need the room.
 fn App.list_foot(a: App) -> Vec<Widget> {
