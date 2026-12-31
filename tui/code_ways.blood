@@ -1,0 +1,114 @@
+/// The colours of what has no words of its own: shell commands, style sheets, tags, and files of names and values. Called by code.blood alone,
+/// for one part of a line at a time, and as careful: what it cannot tell stays plain.
+namespace vitals.tui
+
+/// After these another command follows, also the first word of a line.
+const OPENS: str = " if then do else elif while until time sudo exec "
+
+/// A part of a shell command that is no blank, text or comment.
+fn Code.shell(mut c: Code, line: str, at: u64) -> (u64, Ink) {
+    let b = line.byte(at)
+    let next = if at + 1 < line.len() { line.byte(at + 1) } else { 0 }
+    if b is '|' | '&' | ';' | '(' | ')' | '{' | '}' {
+        c.starts = b != ')'
+        return (at + 1, .Text)
+    }
+    if b == '$' {
+        // What stands before a command that somebody typed.
+        if at == 0 && next == ' ' { return (at + 1, .Soft) }
+        let end = at + if next == '{' { 2 } else { 1 }
+        while end < line.len() && in_name(line.byte(end)) { end += 1 }
+        if next == '{' && end < line.len() && line.byte(end) == '}' { end += 1 }
+        if end > at + 1 {
+            c.starts = false
+            return (end, .Kind)
+        }
+        return (at + 1, .Text)
+    }
+    if b is '<' | '>' | '=' | '!' | '\\' { return (at + 1, .Text) }
+    let end = at + 1
+    while end < line.len() && !(line.byte(end) is ' ' | '\t' | '|' | '&' | ';' | '(' | ')' | '<' | '>' | '=' | '$' | '"' | '\'' | '`' | '\\') { end += 1 }
+    let word = line[at..end].clone()
+    let value = at > 0 && line.byte(at - 1) == '='
+    if end < line.len() && line.byte(end) == '=' && b != '-' { return (end, .Kind) }
+    if b == '-' && word.len() > 1 { return (end, .Num) }
+    if value { return (end, if b >= '0' && b <= '9' { .Num } else if is_path(word) { .Path } else { .Text }) }
+    if c.starts || word == "in" {
+        let kept = has_word(TONGUES[SHELL].words, word)
+        c.starts = has_word(OPENS, word)
+        return (end, if kept { .Word } else { .Func })
+    }
+    (end, if is_path(word) { .Path } else if b >= '0' && b <= '9' { .Num } else { .Text })
+}
+
+/// A part of a style sheet. What stands before `{` says what the rules are for, and what stands before `:` is the name of a rule.
+fn Code.sheet(mut c: Code, line: str, at: u64) -> (u64, Ink) {
+    if at >= c.stop {
+        // Looked for once for each part, so a sheet in one long line is walked through once.
+        c.stop = at + 1
+        while c.stop < line.len() && !(line.byte(c.stop) is '{' | '}' | ';') { c.stop += 1 }
+        let part: view str = line[at..c.stop]
+        c.selects = !part.starts_with("@") && (if c.stop < line.len() { line.byte(c.stop) == '{' } else { part.trim().ends_with(",") && !part.contains(": ") })
+    }
+    let b = line.byte(at)
+    let next = if at + 1 < line.len() { line.byte(at + 1) } else { 0 }
+    let named = in_name(b) || b >= 128 || b is '@' | '#' | '!' || b is '-' | '.' && !(next >= '0' && next <= '9')
+    if !named { return (at + 1, .Text) }
+    let end = at + 1
+    let digits = b >= '0' && b <= '9'
+    while end < line.len() && (in_name(line.byte(end)) || line.byte(end) == '-' || line.byte(end) >= 128 || digits && line.byte(end) is '.' | '%') { end += 1 }
+    if end == at + 1 && !in_name(b) && b < 128 { return (end, .Text) }
+    if b == '@' || b == '!' { return (end, .Word) }
+    if digits { return (end, .Num) }
+    if c.selects { return (end, .Kind) }
+    if b == '#' { return (end, .Num) }
+    (end, if end < line.len() && line.byte(end) is ':' | '(' { .Func } else { .Text })
+}
+
+/// A part of HTML or XML. What stands between the tags is text, so nothing in it is taken for code.
+fn Code.tag(mut c: Code, line: str, at: u64) -> (u64, Ink) {
+    let b = line.byte(at)
+    if !c.in_tag {
+        if line[at..].starts_with("<!--") {
+            c.until = "-->"
+            return c.rest(line, at + 4, .Soft)
+        }
+        let end = at + 1
+        if end < line.len() && line.byte(end) is '/' | '!' | '?' { end += 1 }
+        if b != '<' || end >= line.len() || !std.text.is_ascii_alpha(line.byte(end)) { return (line.find_from("<", at + 1) ?? line.len(), .Text) }
+        while end < line.len() && (in_name(line.byte(end)) || line.byte(end) is '-' | ':' | '.') { end += 1 }
+        c.in_tag = true
+        return (end, .Kind)
+    }
+    if b == '>' {
+        c.in_tag = false
+        return (at + 1, .Kind)
+    }
+    if b == '"' || b == '\'' {
+        c.until = if b == '"' { "\"" } else { "'" }
+        return c.rest(line, at + 1, .Str)
+    }
+    if b is '/' | '?' { return (at + 1, .Kind) }
+    let end = at
+    while end < line.len() && (in_name(line.byte(end)) || line.byte(end) >= 128 || line.byte(end) is '-' | ':' | '@' | '.' | '#') { end += 1 }
+    if end > at { (end, .Func) } else { (at + 1, .Text) }
+}
+
+/// The name that a line of YAML, TOML or INI begins with, as `(from, end, ink)`, or the name of a whole part such as `[package]`.
+fn lead(line: str) -> Option<(u64, u64, Ink)> {
+    let at = line.len() - line.trim_start().len()
+    while line[at..].starts_with("- ") {
+        at += 2
+        while at < line.len() && line.byte(at) == ' ' { at += 1 }
+    }
+    if at >= line.len() { return .None }
+    let bare = line.trim()
+    if line.byte(at) == '[' && bare.ends_with("]") && !bare.contains(",") && !bare.contains("\"") { return .Some((at, line.trim_end().len(), .Kind)) }
+    let end = at
+    while end < line.len() && (in_name(line.byte(end)) || line.byte(end) >= 128 || line.byte(end) is '-' | '.' | '/' | '$' | '"' | '\'') { end += 1 }
+    let after = end
+    while after < line.len() && line.byte(after) == ' ' { after += 1 }
+    if end == at || after >= line.len() { return .None }
+    let names = line.byte(after) == '=' || after == end && line.byte(end) == ':' && (end + 1 == line.len() || line.byte(end + 1) == ' ')
+    if names { .Some((at, end, .Func)) } else { .None }
+}

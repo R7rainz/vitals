@@ -43,7 +43,8 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
         }
         if code {
             let from = out.len()
-            if changes && (line.starts_with("+") || line.starts_with("-")) { changed_line(line, [], width, indent + 2, mut out) } else { wrap(if counting { [Piece { text: line.clone() }] } else { inside.line(line) }, width, indent + 2, indent + 4, mut out) }
+            let about: Ink = if changes { change_ink(lines, i - 1) } else { .Text }
+            if changes && about is .Text && (line.starts_with("+") || line.starts_with("-")) { changed_line(line, [], width, indent + 2, mut out) } else { wrap(if counting || changes { [Piece { text: line.clone(), ink: about }] } else { inside.line(line) }, width, indent + 2, indent + 4, mut out) }
             for j in from..out.len() {
                 out[j].block = block
                 out[j].bar = .Some(indent)
@@ -71,7 +72,7 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
         if level > 0 {
             gap_after(mut out)
             let from = out.len()
-            wrap([Piece { text: unmarked(bare[level..].trim()), ink: .Head }], read, indent, indent, mut out)
+            wrap([Piece { text: unmarked(bare[level..].trim()), ink: if level == 1 { .Head } else { .Below } }], read, indent, indent, mut out)
             // The parts of an answer. What is below them is only bold.
             if level < 3 && out.len() == from + 1 { out[from].ruled = true }
             continue
@@ -88,7 +89,10 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
             }
             for l in formatted(std.text.join(said, "\n"), width, indent + 2, [], counting) {
                 // Its code is copied with the rest of the quote: a number here could be that of a block outside.
-                out.push(Line { bar: .Some(indent), block: 0, ..l.clone() })
+                let row = Line { bar: .Some(indent), block: 0, ..l.clone() }
+                // Somebody else's words lean. Code never does.
+                if l.block == 0 { for p in mut row.pieces { if p.ink is .Text { p.ink = .Slant } } }
+                out.push(row)
             }
             apart = true
             continue
@@ -96,7 +100,11 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
         let (mark, rest) = bullet(bare)
         let deep = indent + std.num.min<u64>(line.len() - line.trim_start().len(), 8)
         let pieces = inline(rest)
-        if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: if mark == "✓ " { .Live } else { .Soft } }) ?? () }
+        if !mark.is_empty() {
+            // Bold words at the start of a point are what it is about, like a small heading.
+            if rest.starts_with("**") && !pieces.is_empty() && pieces[0].ink is .Strong { pieces[0].ink = .Below }
+            pieces.insert(0, Piece { text: mark.clone(), ink: if mark == "✓ " { .Good } else { .Num } }) ?? ()
+        }
         let from = out.len()
         wrap(pieces, read, deep, deep + mark.str_width(), mut out)
         out[from].own = deep - indent
@@ -182,6 +190,50 @@ priv fn slant_end(text: str, at: u64) -> Option<u64> {
     .None
 }
 
+/// Where the address in the web ends that begins at `at`, if one does. The mark that ends a sentence is no part of it.
+priv fn address_end(text: str, at: u64) -> Option<u64> {
+    let from = at + if text[at..].starts_with("https://") { 8 } else if text[at..].starts_with("http://") { 7 } else { return .None }
+    let end = from
+    let opens = false
+    while end < text.len() && text.byte(end) > ' ' && !(text.byte(end) is '<' | '>' | '"' | '`' | '*' | '|') {
+        if text.byte(end) == '(' { opens = true }
+        end += 1
+    }
+    while end > from && (text.byte(end - 1) is '.' | ',' | ';' | ':' | '!' | '?' | '\'' | ']' || text.byte(end - 1) == ')' && !opens) { end -= 1 }
+    if end > from { .Some(end) } else { .None }
+}
+
+/// Endings of files that no language in code.blood has.
+const ENDINGS: str = " md mdx txt pdf csv tsv lock png jpg jpeg gif svg webp ico mp3 mp4 wav zip gz tar wasm conf cfg plist proto graphql "
+
+/// Whether it names a file or a folder: `tui/app.blood`, `price.py:42`, `~/shop`, `web/`. A branch such as `fix/total`, a command such as `/compact` and
+/// a name such as `self.value` look much the same, so only what can hardly be anything else counts.
+fn is_path(text: str) -> bool {
+    if text.len() < 2 || text.len() > 300 || text.contains("//") { return false }
+    let end = text.find(":") ?? text.find("#L") ?? text.len()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        // Behind the name only the number of a line.
+        if !(if i < end { is_word(b) || b is '/' | '.' | '_' | '-' | '~' | '+' | '@' | '*' | '[' | ']' } else { b >= '0' && b <= '9' || b is ':' | '-' | '#' | 'L' }) { return false }
+    }
+    let name = text[0..end].clone()
+    if name.starts_with("-") { return false }
+    if name.starts_with("~/") || name.starts_with("./") || name.starts_with("../") || name.len() > 1 && name.ends_with("/") { return true }
+    if name.starts_with("/") && name[1..].contains("/") { return true }
+    let last = name[(name.rfind("/") ?? 0) + if name.contains("/") { 1 } else { 0 }..].clone()
+    let dot = last.rfind(".") ?? return last is "Makefile" | "Dockerfile"
+    dot > 0 && (tongue_of(last) != NO_TONGUE || ENDINGS.contains(" ${last[dot + 1..].lower()} "))
+}
+
+/// What the lines between the changes of a diff are: names of files, places, and what only git needs. `.Text` for all others. A line that was taken
+/// away may begin with `--- ` too, so a name is only one beside the other.
+priv fn change_ink(lines: [str], at: u64) -> Ink {
+    let line: view str = lines[at]
+    if line.starts_with("@@") { return .Word }
+    if line.starts_with("--- ") && at + 1 < lines.len() && lines[at + 1].starts_with("+++ ") || line.starts_with("+++ ") && at > 0 && lines[at - 1].starts_with("--- ") { return .Path }
+    if line.starts_with("diff ") || line.starts_with("index ") { .Soft } else { .Text }
+}
+
 /// Bold, code and links inside a line. A mark without its partner is ordinary text.
 fn inline(text: str) -> Vec<Piece> {
     let (picture, picture_end, link, link_end): (u64, u64, u64, u64) = (0, 0, 0, 0)
@@ -195,7 +247,9 @@ fn inline(text: str) -> Vec<Piece> {
             let end = text.find_from(mark, from) ?? text.len()
             if end > from && end < text.len() {
                 if at > start { out.push(Piece { text: text[start..at].clone() }) }
-                out.push(Piece { text: text[from..end].clone(), ink: if mark == "`" { .Code } else { .Strong } })
+                let shown = text[from..end].clone()
+                let ink: Ink = if mark == "**" { .Strong } else if is_path(shown) { .Path } else { .Code }
+                out.push(Piece { text: shown, ink })
                 at = end + mark.len()
                 start = at
                 continue
@@ -223,6 +277,13 @@ fn inline(text: str) -> Vec<Piece> {
                 start = at
                 continue
             }
+        }
+        if text.byte(at) == 'h' && (at == 0 || !is_word(text.byte(at - 1))) && address_end(text, at) is .Some(end) {
+            if at > start { out.push(Piece { text: text[start..at].clone() }) }
+            out.push(Piece { text: text[at..end].clone(), ink: .Link })
+            at = end
+            start = at
+            continue
         }
         if text.byte(at) == '[' {
             let middle = next(text, "](http", at, mut link)

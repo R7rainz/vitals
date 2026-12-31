@@ -97,11 +97,18 @@ fn Table.read(lines: [str]) -> Table {
         for c in 0..columns {
             let text = all[r].get_cloned(c) ?? ""
             let parts = [part.trim().clone() for part in std.text.split(text.replace("<br/>", "<br>").replace("<br />", "<br>"), "<br>")]
-            row.push([if r == 0 { [Piece { text: unmarked(p), ink: .Strong }] } else { inline(p) } for p in parts])
+            row.push([if r == 0 { [Piece { text: unmarked(p), ink: .Below }] } else { cell(p) } for p in parts])
         }
         rows.push(row)
     }
     Table { rows, sides }
+}
+
+/// One line of a cell below the names. A number has its own colour, so a column of them stands out.
+priv fn cell(text: str) -> Vec<Piece> {
+    let out = inline(text)
+    if is_number(join_text(out)) { for p in mut out { if p.ink is .Text { p.ink = .Num } } }
+    out
 }
 
 /// What a cell of the second row says, if anything.
@@ -212,7 +219,7 @@ priv fn Table.draw_listed(t: Table, width: u64, indent: u64, mut out: Vec<Line>)
     let left = if width < indent + 20 { indent } else { indent + 2 }
     for r in 1..t.rows.len() {
         if r > 1 { out.push(Line { mute: true }) }
-        let title: Vec<Piece> = [Piece { text: std.text.join([join_text(l) for l in t.rows[r][0]], " "), ink: .Strong }]
+        let title: Vec<Piece> = [Piece { text: std.text.join([join_text(l) for l in t.rows[r][0]], " "), ink: .Below }]
         let named = !join_text(title).trim().is_empty()
         if named { wrap(title, width, indent, indent, mut out) }
         let from: u64 = if named { 1 } else { 0 }

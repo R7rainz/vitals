@@ -44,8 +44,8 @@ test "code stands further in, with strings, numbers and comments in colour" {
     let lines = formatted("Run:\n```\nlet n = 42 // \"why\"\n\nsay('it is', x1)\nhttps://a.b/c don't\n```\nDone", 60, 0)
     assert text_of(lines) == "Run:\n  let n = 42 // \"why\"\n  \n  say('it is', x1)\n  https://a.b/c don't\n\nDone"
     for i in 0..lines.len() { assert (lines[i].block == 1) == (i > 0 && i < 5) }
-    assert lines[1].pieces == [Piece { text: "let n = " }, Piece { text: "42", ink: .Code }, Piece { text: " " }, Piece { text: "// \"why\"", ink: .Soft }]
-    assert lines[3].pieces[1] == Piece { text: "'it is'", ink: .Live } && lines[4].pieces == [Piece { text: "https://a.b/c don't" }]
+    assert lines[1].pieces == [Piece { text: "let n = " }, Piece { text: "42", ink: .Num }, Piece { text: " " }, Piece { text: "// \"why\"", ink: .Soft }]
+    assert lines[3].pieces[1] == Piece { text: "'it is'", ink: .Str } && lines[4].pieces == [Piece { text: "https://a.b/c don't" }]
 }
 
 test "marks without a partner stay as they are" {
@@ -170,4 +170,25 @@ test "a very long line with many marks is laid out at once, and whole" {
         for l in lines { letters += join_text(l.pieces).replace(" ", "").len() }
         assert letters == 32_000 * "apointthatislong[1]".len()
     }
+}
+
+/// The parts of an answer that have a colour of their own.
+priv fn parts_of(text: str) -> str {
+    let out: Vec<str> = []
+    for l in formatted(text, 200, 0) { for p in l.pieces { if !(p.ink is .Text) { out.push("${"${p.ink}".replace("Ink.", "")}:${p.text}") } } }
+    std.text.join(out, " | ")
+}
+
+test "an answer has one colour for each kind of part, and sentences keep that of the text" {
+    assert parts_of("# One\n## Two\n### Three") == "Head:One | Below:Two | Below:Three"
+    assert parts_of("- **Rules:** see `a/b.py:42` and `total()`, **not** more\n1. **Do** it\n2. do it") == "Num:•  | Below:Rules: | Path:a/b.py:42 | Code:total() | Strong:not | Num:1.  | Below:Do | Num:2. "
+    assert parts_of("- [x] built\n- [ ] tried") == "Good:✓  | Num:☐ " && parts_of("It is **so**, and 5 of 7.") == "Strong:so"
+    assert parts_of("> Be *kind* and\n> ```\n> plain\n> ```") == "Slant:Be  | Slant:kind | Slant: and"
+    assert parts_of("See https://a.b/c_d_(e), or (http://a.b). https:// no, xhttp://a.b no") == "Link:https://a.b/c_d_(e) | Link:http://a.b"
+    assert parts_of("```diff\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- gone\n same\n```") == "Soft:diff | Soft:diff --git a/x b/x | Path:--- a/x | Path:+++ b/x | Word:@@ -1 +1 @@ | Bad:- | Soft:-- gone"
+}
+
+test "only what can hardly be anything else is a file or a folder" {
+    for path in ["tui/app.blood", "price.py", "price.py:42", "a.rs:4:2", "b.ts#L12", "~/shop", "./run", "../x", "web/", "/usr/bin/git", "*.ts", "Makefile", "pages/[id].tsx", "Cargo.toml", "REPORT.PDF"] { assert is_path(path) }
+    for other in ["", "/", "/compact", "fix/total", "and/or", "self.value", "total()", "a b.py", "https://a.b/c.html", "--file=a.py", "-x.py", "1.5", ".then", "v0.1.2", "a.py:b", "x = y.py"] { assert !is_path(other) }
 }
