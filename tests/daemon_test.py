@@ -514,7 +514,7 @@ esac
         id = re.search(r"a[0-9a-f]{12}", text)[0]
         self.wait(id, "working")
         ok, text = self.tool(lead, "start_helper", {"name": "Then", "task": "step", "after": [id]})
-        self.assertIn("waits for its turn", text)
+        self.assertIn("starts when those have finished", text)
         stranger = self.new("slow slow slow")
         self.assertFalse(self.tool(lead, "stop_helper", {"id": stranger})[0])
         then = re.search(r"a[0-9a-f]{12}", text)[0]
