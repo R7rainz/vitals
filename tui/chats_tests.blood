@@ -153,7 +153,7 @@ test "nothing reaches the chat that is being left, and what was typed waits in t
         app.calls.clear()
         press(mut app, text)
         enter(mut app)
-        assert app.note.contains("Nothing was sent yet") && app.box.text() == text
+        assert app.note.contains("Nothing was done yet") && app.box.text() == text
         enter(mut app)
         assert sent_to(app).is_empty() && !app.calls.any({ c => c is .Close { .. } }) && app.outbox.is_empty() && app.find("b") is .Some(_)
         arrives(mut app)
@@ -162,12 +162,6 @@ test "nothing reaches the chat that is being left, and what was typed waits in t
         enter(mut app)
         assert app.find("b") is .Some(_) && if text == "/close" { app.calls.contains(Call.Close { id: "new", only: false }) } else { sent_to(app) == "new: $text" }
     }
-    // With one key.
-    let app = with_question(4)
-    app.now += PAUSE_MS
-    app.take_over("jcode:s1")
-    let _ = app.on_key('y', 0)
-    assert yes_to(app).is_empty() && app.outbox.is_empty() && app.note.contains("Nothing was sent yet")
     // Begun before it is here and ended after.
     let app = with_question(4)
     app.now += PAUSE_MS
@@ -179,6 +173,43 @@ test "nothing reaches the chat that is being left, and what was typed waits in t
     app.calls.clear()
     enter(mut app)
     assert sent_to(app) == "new: yes"
+}
+
+test "no key acts on the chat that is being left, wherever the letters went before" {
+    let k = App {}.look.keys
+    let letters: Vec<u32> = ['y', 'w', 'x', 's', 'u', '2', k.close, k.stop, k.delete, k.undo, k.review, k.check, k.go_on, k.go_on_all, k.quit, k.new, k.next, k.previous, k.last, k.agent, k.split, k.pane, k.start_again]
+    for writes in [true, false] {
+        for code in letters {
+            let app = with_question(4)
+            app.writing = writes
+            app.take_over("jcode:s1")
+            app.calls.clear()
+            // Esc on the way there makes keys of the letters again.
+            for esc in [false, true] {
+                if esc { let _ = app.on_key(terminal.KEY_ESCAPE, 0) }
+                assert !(app.on_key(code, 0) is .Quit)
+                assert app.calls.is_empty() && app.outbox.is_empty() && app.cursor == "b" && app.confirm is .None && app.form is .None && !app.split
+                assert if esc { app.note.contains("Nothing was done yet") } else { app.box.text() == std.text.from_scalar(code) }
+            }
+            arrives(mut app)
+            assert app.cursor == "new" && app.is_writing() && app.box.text() == std.text.from_scalar(code)
+        }
+    }
+    // Those that work while a message is typed.
+    let others: Vec<(u32, u8)> = [(terminal.KEY_TAB, terminal.MOD_SHIFT), (terminal.KEY_TAB, 0), ('v', terminal.MOD_CTRL), ('2', terminal.MOD_CTRL), ('2', terminal.MOD_ALT)]
+    for (code, mods) in others {
+        let app = with_question(4)
+        app.take_over("jcode:s1")
+        app.calls.clear()
+        let before = app.mode_of("b")
+        let _ = app.on_key(code, mods)
+        assert app.calls.is_empty() && app.cursor == "b" && app.mode_of("b") == before && app.note.contains("Nothing was done yet")
+        arrives(mut app)
+        // Here it works again.
+        let mode = app.mode_of("new")
+        let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+        assert app.mode_of("new") != mode && app.mode_of("b") == before
+    }
 }
 
 test "when the other chat does not come, an answer begun before waits a moment and then counts" {

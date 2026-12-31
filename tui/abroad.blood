@@ -157,21 +157,31 @@ fn App.take_over(mut a: App, key: str) {
     a.abroad.taking = key.clone()
     a.abroad.left = a.cursor.clone()
     a.abroad.had = a.unsent(a.cursor)
+    // As with a chat of ours: letters are for its box, not keys.
+    a.writing = true
     a.calls.push(.TakeOver { source: at.before.clone(), id: at.after.clone() })
     a.say("Bringing the chat here from ${vitals.elsewhere.source_name(at.before)}", false)
 }
 
-/// Whether nothing may be sent now, and says so: the person chose another chat, and the one that still shows would get what is
+/// Whether nothing may be done now, and says so: the person chose another chat, and the one that still shows would get what is
 /// meant for that. For a moment also after it did not come, because who writes blindly does not know yet.
 fn App.holds_back(mut a: App) -> bool {
     if a.cursor != a.abroad.left { return false }
     if !a.abroad.taking.is_empty() {
-        a.say("Another chat is opening. Nothing was sent yet", false)
+        a.say("Another chat is opening. Nothing was done yet", false)
         return true
     }
     if a.abroad.stayed == 0 || vitals.core.has_passed(a.abroad.stayed, a.now, PAUSE_MS) { return false }
-    a.say("You are still in the chat from before. Do it again to answer here", false)
+    a.say("You are still in the chat from before. Press it again if you mean this one", false)
     true
+}
+
+/// Whether a key is harmless while another chat opens: it writes into the box, or only looks. All others act on the former chat or go
+/// to a third one.
+fn App.only_writes(a: App, code: u32, mods: u8) -> bool {
+    let held = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
+    if code == terminal.KEY_ESCAPE || mods & terminal.MOD_CTRL != 0 && (code == 'f' || code == 'g' || code == 'l') { return true }
+    a.is_writing() && code != terminal.KEY_TAB && !(code == terminal.KEY_ENTER && mods == 0) && !(held && (code == 'v' || code >= '1' && code <= '9'))
 }
 
 fn App.end_taking(mut a: App) {
