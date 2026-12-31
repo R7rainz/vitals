@@ -6,7 +6,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Repaired
 
-- Agents find the programs that your own shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust.
+- Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
 
 ## 0.1.1 (2026-12-31)
 
