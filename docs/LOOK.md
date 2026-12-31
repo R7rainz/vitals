@@ -93,7 +93,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 | Sent | The daemon has saved the message, and gives it a place. After a second it says what it waits for | Flat |
 | Waits for main, free again at 15:40 | `paused`, or it is in the queue. The words are the daemon's | Flat |
 | Waiting while the computer is busy | `busy` holds it | Flat |
-| Starting | `status` with an account: the engine starts | Rolls |
+| Starting | It has its place (`prepares`), or `status` with an account: the engine starts | Rolls |
+| Saving the state of the project first 14s, Making its own copy of the project first | `prepares` goes on for more than a second. The words are the daemon's. With very many files that takes long | Rolls |
 | Waiting for the model | The engine sent the request (`requesting`), or every step has its result | Rolls |
 | Thinking | The stream began a thought | Rolls |
 | Writing | Words for the person come in | Rolls |
@@ -120,7 +121,9 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 - **The same wave stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
 - Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where all
   of it fits. The hint goes first, then the reason is cut, and when the next try comes always stays.
-- **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`.
+- **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`. What happens is cut for that, down to eight
+  letters. Only where not even those fit the hint goes, in a window under about 75 columns.
+- **What a turn did is counted when it is done**, not when it begins: `Read 1 file` stands there once the file was read.
 - **Beside an older Vitals** that goes on after an update, no silence is claimed: its records have no `heard`, so nobody waits for signs of life (`App.follow`).
 - A question has no wave. The question itself is the last thing in the chat, in its own colour.
 
