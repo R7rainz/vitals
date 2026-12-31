@@ -188,7 +188,7 @@ missing before you send it.
 | Start a new line | Alt+Enter, or `\` at the end of the line and then Enter |
 | Say more while it works | Type and send. Your message waits and starts right after the turn |
 | Stop it | Ctrl+C. What it did so far stays |
-| Send a message now, also while it thinks for long | Send it, then Ctrl+C once. That ends the turn, and your message starts |
+| Send a message now, also while it thinks for long | Send it, then Ctrl+C once. That ends the turn, and your message starts. The helpers go on |
 | See what it did | Ctrl+O, or click the row that sums it up. The same closes it |
 | Go on with work that stopped halfway | `/continue` |
 | Close Vitals | Ctrl+C twice, or `/quit`. Agents keep working, and the chat is there when you come back |
@@ -224,6 +224,14 @@ Under the answer stand the files that changed, each with its new and gone lines,
 
 The line under the text field is the agent's heartbeat: a beat for each step, the newest at the right, and higher when the step took longer. It moves
 only when something happened. While an agent waits for its helpers, you see theirs.
+
+While an agent works, the last row of the chat says what happens now: that it starts, waits for the model, thinks, writes, or which step runs, and for how
+long. The wave before it rolls while something goes on, and lies flat while it only waits: for a free place, or for the next try. A small one also
+stands beside every agent at work in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
+
+When the model does not answer, it says so and when the next try comes. When it says nothing for two minutes and
+is still there, the wave lies flat and the row says "Quiet for 2m 5s, still running". Only when nobody can tell any more whether it lives, the row says "No sign of
+life". Ctrl+C stops the turn, and you can send your message again. It also stops the helpers at work, and the row says how many.
 
 Questions and failures always stand open. If you would rather see every step all the time: `/settings work open`.
 
@@ -369,7 +377,7 @@ starts at once although 8 agents work.
 
 ### See all of them
 
-**Ctrl+L** opens the list at the left, and closes it again. Helpers stand under the agent that started them. Whoever works has a small heartbeat, and
+**Ctrl+L** opens the list at the left, and closes it again. Helpers stand under the agent that started them. Whoever works has a small wave that rolls, and
 whoever asks you something is on top and says so.
 
 ```text
@@ -525,7 +533,7 @@ own.
 ### Watch the helpers and talk to them
 
 While helpers work, they stand under the name of the chat that started them, and stay there while you scroll. Each row has the name, how far it is, what
-it does now, and for how long. How far comes from the helper's own list of tasks. One without a list shows its heartbeat instead.
+it does now, and for how long. How far comes from the helper's own list of tasks. The wave before it rolls while it works.
 
 - **Tab** goes to them, first to one that asks you, and back to the chat. The arrows go to the next one. What you type goes to that helper, and its name stands in the text field.
 - **Enter** in the empty line, or a click on a row, opens its chat.
@@ -801,7 +809,7 @@ names.
 | `Up` | Brings back your messages and commands, one by one |
 | `Shift+Tab` | The next mode: `auto`, `plan`, `ask` |
 | `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
-| `Ctrl+C` | Stops the agent. When it does not work, empties the box. Twice closes the app |
+| `Ctrl+C` | Stops the agent. If your next message is already waiting, only this turn ends and your message starts. The helpers go on. When the agent does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |
 | `Ctrl+H` `Ctrl+J` `Ctrl+K` `Ctrl+L` | Left to the list, down to the message box, up to the chat, right again, as between windows in Vim. While you type, `Ctrl+J` stays a new line |
@@ -909,6 +917,7 @@ fixed.
 |---|---|---|
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `hints` | The line of keys at the bottom | true |
+| `motion` | The wave beside what an agent does now rolls. With `false` it stands still | true |
 | `widgets` | The numbers under the list of agents, in your order. `none` is none | account limits |
 
 ### Helpers
@@ -968,7 +977,7 @@ You can also set single colours. They win over the theme. Write them as `#RRGGBB
 | Setting | What it colours | In `mint` |
 |---|---|---|
 | `theme.accent` | The line beside your own words, marks, and what is alive or changed | `#83E8C3` |
-| `theme.need` | Everything that waits for you | `#FFB066` |
+| `theme.need` | Everything that waits for you. Another colour when your accent is too near to it | `#FFB066` |
 | `theme.cool` | Headings, links, and the words of a language in code | `#7FB8FF` |
 | `theme.warm` | Commands, words in code, and numbers | `#E8C4A0` |
 | `theme.bad` | Failures | `#F45249` |

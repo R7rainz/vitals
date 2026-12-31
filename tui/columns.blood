@@ -267,11 +267,15 @@ pub fn App.last_event(a: App) -> u64 { if a.find(a.reader.story.id) is .Some(i) 
 
 /// Adds a live event to the timeline that shows its agent. Returns whether it shows.
 fn App.follow(mut a: App, data: str) -> bool {
-    // Every agent's events pass here. Only those of open ones are worth reading.
+    // Every agent's events pass here. Only those of open ones are worth reading, and what the others are at, which the lists show.
     let known = a.reader.is_open() && data.contains("\"${a.reader.story.id}\"")
     for r in a.columns { if r.is_open() && data.contains("\"${r.story.id}\"") { known = true } }
-    if !known { return false }
+    if !known && !data.contains("\"phase\"") { return false }
     let e = std.json.decode<vitals.core.Event>(data) ?? return false
+    // Saved ones come again with the whole record. One without `heard` is of an older Vitals that goes on beside this window. It sends no signs of
+    // life, so nothing here may start to wait for them.
+    if !e.is_saved() && a.find(e.agent) is .Some(k) && (e.kind == "phase" || a.agents[k].heard > 0) { a.agents[k].apply(e) }
+    if e.kind == "phase" { return !e.is_life() }
     let i = a.column_of(e.agent) ?? return false
     let back = a.focus
     a.turn_to(i)

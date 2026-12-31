@@ -119,7 +119,7 @@ fn App.caret_row(a: App) -> (u64, bool) {
 
 /// Shows an earlier message of the person, or a later one, and in the end what was typed.
 priv fn App.recall(mut a: App, up: bool) {
-    let all: Vec<(u64, str)> = [(i.ts, i.text.clone()) for i in a.reader.story.items if i.kind is .Asked && i.why is "" | "you"]
+    let all: Vec<(u64, str)> = [(i.ts, i.text.clone()) for i in a.reader.story.items if i.kind is .Asked | .Wrote && i.why is "" | "you"]
     // Commands leave nothing in the chat, but are worth repeating too.
     for (at, line) in a.ran { all.push((at, line.clone())) }
     all.sort_by({ (x: (u64, str), y: (u64, str)) -> std.Ordering => x.0.cmp(y.0) })
@@ -264,12 +264,17 @@ fn App.message_done(mut a: App, call: Call, taken: bool) -> bool {
 /// Ctrl+C stops the turn. Without one it empties the box, and closes the app only when pressed twice.
 fn App.interrupt(mut a: App) -> tui.Action {
     if a.confirm is .Some(_) || a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_) { return a.on_key(terminal.KEY_ESCAPE, 0) }
+    if a.cursor == a.spared && a.now < a.spared_until && a.has_box() && !a.is_overview() {
+        // The daemon knows whether it stops anything by now, for every window alike.
+        a.calls.push(.StopTurn { id: a.cursor.clone() })
+        return .Redraw
+    }
     if a.pressed_at > 0 && !vitals.core.has_passed(a.pressed_at, a.now, AGAIN_MS) { return .Quit }
     // On the overview it is about the app: `s` stops the lit agent, and asks first.
     let works = a.has_box() && !a.is_overview() && (if a.find(a.cursor) is .Some(i) { a.agents[i].is_running() || a.helpers_of(a.cursor).0 > 0 } else { false })
     if works {
         // The person's own message that waits for the turn starts right after it.
-        a.calls.push(.Stop { id: a.cursor.clone() })
+        a.calls.push(.StopTurn { id: a.cursor.clone() })
         return .Redraw
     }
     if a.is_writing() && !a.box.input.is_empty() {
@@ -277,7 +282,7 @@ fn App.interrupt(mut a: App) -> tui.Action {
         return .Redraw
     }
     // One that asked may still work.
-    if a.has_box() && !a.is_overview() && a.can_stop(a.cursor) { a.calls.push(.Stop { id: a.cursor.clone() }) }
+    if a.has_box() && !a.is_overview() && a.can_stop(a.cursor) { a.calls.push(.StopTurn { id: a.cursor.clone() }) }
     a.pressed_at = a.now
     a.say("Press Ctrl+C again to close. Agents keep working", false)
     .Redraw

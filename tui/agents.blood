@@ -1,12 +1,9 @@
-/// Your agents: every agent on one screen, with a beat for its newest steps, what it does now and what it needs. It is the agent
+/// Your agents: every agent on one screen, with the sign of those that work, what it does now and what it needs. It is the agent
 /// list on the whole window, so cursor, order and keys are the same, with a message line for the lit one. Draws from the agents'
 /// records alone and reads no history.
 namespace vitals.tui
 
-/// The narrowest and the widest heartbeat of an agent.
-const LEAST_BARS: u64 = 12
-const MOST_WIDE: u64 = 24
-/// Below this width there is no room for beats and folders.
+/// Below this width there is no room for signs and folders.
 const HAS_BARS: u64 = 72
 /// For the state or the time at the right edge.
 const RIGHT: u64 = 12
@@ -142,7 +139,7 @@ priv fn last_part(dir: str) -> str {
 fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let (width, margin, tall) = (a.width, a.margin(), a.agent_rows())
     let room = width - 2 * margin
-    let beats = if width < HAS_BARS { 0 } else { std.num.clamp<u64>(room / 5, LEAST_BARS, MOST_WIDE) }
+    let beats = if width < HAS_BARS { 0 } else { SIGN }
     let place = if width < HAS_BARS { 0 } else { std.num.min<u64>(room / 8, 18) }
     // Name and what it does share what is left.
     let words = std.u64.saturating_sub(room, beats + place + RIGHT + if beats > 0 { 5 } else { 0 })
@@ -157,7 +154,7 @@ fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             let ink: Ink = if here { .Strong } else { a.name_ink(x) }
             let quiet: Ink = if x.state == "needs_you" { .Need } else if x.state == "failed" { .Bad } else if here { .Text } else if x.is_busy() { .Quiet } else { .Soft }
             let end: Vec<Piece> = [Piece { text: if beats > 0 { "  " } else { "" } }]
-            if beats > 0 { end.append_move(if x.state == "working" && a.lost_at == 0 { heart(x.beats, beats, SMALL, 1, since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", beats) }] }) }
+            if beats > 0 { end.append_move(a.list_sign(x, beats)) }
             let side = a.side_of(x, row.asks)
             end.push(Piece { text: if beats > 0 { "   ${pad(last_part(project_dir(x)), place)}" } else { "" }, ink: .Soft })
             end.push(Piece { text: pad_left(if side.ink is .Soft { time_of(x, a.known_at()) } else { side.text }, RIGHT), ink: side.ink })

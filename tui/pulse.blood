@@ -66,8 +66,8 @@ fn App.heartbeat(a: App, wide: u64) -> Vec<Piece> {
     if a.fresh && !a.is_overview() { return [Piece { text: still, ink: .Faint }] }
     if x.state == "needs_you" { return [Piece { text: still, ink: .Need }] }
     if a.lost_at > 0 { return [Piece { text: still, ink: .Faint }] }
-    let (beats, from) = if x.state == "working" { (x.beats.clone(), x.beat_from) } else { a.team_beats(x.id) }
-    if beats.is_empty() && x.state != "working" { [Piece { text: still, ink: .Faint }] } else { heart(beats, wide, APART_BEATS, BEAT_AT, since(from, a.now), a.look.dots) }
+    let (beats, from) = if works(x) { (x.beats.clone(), x.beat_from) } else { a.team_beats(x.id) }
+    if beats.is_empty() && !works(x) { [Piece { text: still, ink: .Faint }] } else { heart(beats, wide, APART_BEATS, BEAT_AT, since(from, a.now), a.look.dots) }
 }
 
 /// The newest steps of everybody under agent `lead` who works, and when the last one began. Who did something last comes last, so the line
@@ -80,7 +80,7 @@ fn App.team_beats(a: App, lead: str) -> (str, u64) {
         // A helper is always newer than who started it.
         if !under.contains(a.agents[i].parent) { continue }
         under.insert(a.agents[i].id.clone())
-        if a.agents[i].state == "working" && !a.agents[i].beats.is_empty() { busy.push(i) }
+        if works(a.agents[i]) && !a.agents[i].beats.is_empty() { busy.push(i) }
     }
     if busy.is_empty() { return ("", 0) }
     busy.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[x].beat_from.cmp(a.agents[y].beat_from) })
@@ -98,9 +98,6 @@ fn App.team_beats(a: App, lead: str) -> (str, u64) {
 
 /// Steps of each helper in the line of its lead.
 const TEAM_STEPS: u64 = 6
-
-/// The same in the few cells of a list. Where the beat is changes with every step, so it is seen to move.
-fn App.small_heart(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> { if x.state == "working" && a.lost_at == 0 { heart(x.beats, wide, SMALL, x.beat_from % (SMALL - 1), since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", wide) }] } }
 
 priv fn add_bar(mut row: Vec<Piece>, bar: str, ink: Ink) {
     let last = row.len()
@@ -126,8 +123,9 @@ pub fn words_of(t: Tally) -> Vec<Piece> {
 }
 
 /// The row of a turn in `width` cells: what it came to, as one sentence, with the time at the right edge. While it runs, `doing` comes
-/// first. With its steps in sight it also says what it used.
-pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64) -> Line {
+/// first, after its sign, and `more` of that is never cut. `hint` stands behind them where all of it fits. With its steps in sight it also says
+/// what it used.
+pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64, more: str = "", mark: Vec<Piece> = [], hint: str = "") -> Line {
     let time = if live { span(since(item.ts, now)) } else if item.took > 0 { span(item.took) } else { "" }
     // Without its start nobody knows how long it took.
     if item.ts == 0 { time = "" }
@@ -136,9 +134,24 @@ pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64) -> Li
     let used: u64 = 0
     let room = std.u64.saturating_sub(width, time.str_width() + 2)
     if live {
-        let text = ui.tokens.fit(doing, room, .Right)
-        used = text.str_width()
-        pieces.push(Piece { text, ink: .Quiet })
+        let gap: u64 = if width < SLIM { 1 } else { 2 }
+        let wide = join_text(mark).str_width()
+        if wide > 0 && room > wide + gap + LEAST_WORDS {
+            pieces = mark.clone()
+            pieces.push(Piece { text: std.text.repeat(" ", gap) })
+            used = wide + gap
+        }
+        // In a very narrow place the time beside it says enough, and what happens goes before how long.
+        let left = std.u64.saturating_sub(room - used, more.str_width())
+        let alone = left == 0 || left < std.num.min<u64>(LEAST_WORDS, doing.str_width())
+        let text = ui.tokens.fit(doing, if alone { room - used } else { left }, .Right)
+        used += text.str_width()
+        pieces.push(Piece { text, ink: .Text })
+        let rest = if alone { "" } else if used + more.str_width() + hint.str_width() <= room { "$more$hint" } else { more.clone() }
+        if !rest.is_empty() {
+            used += rest.str_width()
+            pieces.push(Piece { text: rest, ink: .Soft })
+        }
     }
     let words = words_of(item.tally)
     if words.is_empty() && !live { words.push(Piece { text: "thought", ink: .Soft }) }
@@ -169,11 +182,36 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     out.truncate(out.len() - 1)
     let agent = a.find(r.story.id)
     let live = item.state is .Running && !r.story.is_past && agent is .Some(k) && a.agents[k].is_busy()
-    // Before it has a place to work in, the daemon says what it waits for.
-    let doing = if live && agent is .Some(k) && a.agents[k].held { "Waiting $TOO_BUSY" } else if agent is .Some(k) && a.agents[k].state == "queued" { first_words(clean(a.agents[k].doing, false), 200) } else { item.text.clone() }
-    out.push(pulse_row(item, live, doing, a.known_at(), width))
+    let (now, k) = (a.known_at(), agent ?? 0)
+    if !live { out.push(pulse_row(item, false, "", now, width)) } else {
+        let x = a.agents[k]
+        // Without Vitals nobody here knows what goes on.
+        let (doing, more) = if a.lost_at > 0 { ("Not known while Vitals is away", " ${span(since(a.lost_at, a.now))}") } else { words_now(x, item.text, now) }
+        // Who waits for nothing may want to end it. And nobody should end helpers without knowing it.
+        let others = a.stopped_with(x.id)
+        let hint = if a.lost_at == 0 && (others > 0 || phase_shown(x, now) is "retries" | "tries" | "quiet" | "silent") { ". Ctrl+C stops it${if others > 0 { " and ${plural(others, "helper")}" } else { "" }}" } else { "" }
+        out.push(pulse_row(item, true, doing, now, width, more, if a.lost_at > 0 { [] } else { a.wave(phase_shown(x, now), wave_in(width)) }, hint))
+    }
     out
 }
+
+/// How many helpers, and helpers of those, a stop of `id` ends too. See `stop_agent` in daemon/agents.blood.
+fn App.stopped_with(a: App, id: str) -> u64 {
+    let n: u64 = 0
+    for h in a.agents {
+        if !h.is_running() && !h.paused { continue }
+        let up = h.parent.clone()
+        for _ in 0..a.agents.len() {
+            if up == id { n += 1 }
+            if up == id || up.is_empty() { break }
+            up = if a.find(up) is .Some(k) { a.agents[k].parent.clone() } else { "" }
+        }
+    }
+    n
+}
+
+/// Letters of what happens that always have room: the sign and how long it takes give way to them.
+const LEAST_WORDS: u64 = 8
 
 /// Opens the work of the newest turn, or closes it again.
 fn App.toggle_work(mut a: App) {

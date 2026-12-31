@@ -131,7 +131,7 @@ Dependencies point one way: `cli` and `daemon` may use everything, `engines` and
 `tui/team.blood` decides who is in it, who is in the light and what the keys do, `tui/helpers.blood` draws the rows. What a helper does and how far
 it is comes from its record. What it said at the end comes from its timeline, one of the `columns` that `/split` uses too, with the lead's as the
 first. Each one is loaded once, only for a helper that has a row, and then follows the live stream. `tui/pulse.blood` turns the newest steps of an
-agent (`Agent.beats`) into the heartbeat and knows nothing of the screen.
+agent (`Agent.beats`) into the heartbeat and knows nothing of the screen. `core/phase.blood` keeps what a turn is at between two saved events.
 
 ## Panes
 

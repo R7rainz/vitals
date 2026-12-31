@@ -37,7 +37,7 @@ fn Story.add_thought(mut s: Story, e: vitals.core.Event) {
 fn Story.count(mut s: Story, e: vitals.core.Event, name: str, on: str) {
     let ink = ink_of_tool(name)
     let said = first_words(clean(e.text, false), 200)
-    s.add_beat(Beat { seq: e.seq, ink, from: e.ts }, if said.is_empty() { "${verb_of(name, true)} $on" } else { said })
+    s.add_beat(Beat { seq: e.seq, ink, from: e.ts }, step_words(name, said, on))
     let p = s.pulse ?? return
     match ink {
         .Read => if !s.looked.contains(on) {
@@ -51,16 +51,19 @@ fn Story.count(mut s: Story, e: vitals.core.Event, name: str, on: str) {
     }
 }
 
+/// What a step does, in its agent's own words when it gave some.
+priv fn step_words(name: str, said: str, on: str) -> str { if said.is_empty() { "${verb_of(name, true)} $on" } else { said.clone() } }
+
 /// The step in item `i` got its result.
 fn Story.end_beat(mut s: Story, i: u64, ok: bool) {
     let p = s.pulse ?? return
-    let going = false
+    let going: Option<u64> = .None
     for b in mut s.items[p].beats {
         if b.seq == s.items[i].seq {
             b.took = s.items[i].took
             // Nothing went wrong when the person did not want it.
             b.state = if s.items[i].is_no() { .Unknown } else { s.items[i].state }
-        } else if b.state is .Running { going = true }
+        } else if b.state is .Running { going = .Some(b.seq) }
     }
     let no = s.items[i].is_no()
     if no { s.items[p].tally.no += 1 } else if !ok && !s.items[i].quiet { s.items[p].tally.failed += 1 }
@@ -69,7 +72,8 @@ fn Story.end_beat(mut s: Story, i: u64, ok: bool) {
         s.edited.push(s.items[i].text.clone())
         s.items[p].tally.changed += 1
     }
-    if !going { s.items[p].text = "Thinking" }
+    // Of several at once, what is said has to be about one that still runs.
+    if going is .Some(seq) && s.items.find({ x => x.seq == seq && x.kind is .Step }) is .Some(x) { s.now(step_words(x.name, x.about, x.text)) }
 }
 
 /// The turn is over. Returns whether its pulse shows. `ts` is 0 when nobody said when it ended.
@@ -83,10 +87,10 @@ fn Story.rest(mut s: Story, ts: u64) -> bool {
     !s.items[p].hidden
 }
 
-/// A turn that only answers needs no pulse. Until it does, the pulse shows that something goes on.
+/// A turn that only answered needs no pulse. Until it is over the pulse shows that something goes on, also between two words.
 fn Story.settle(mut s: Story) {
     let p = s.pulse ?? return
-    s.hide(p, s.items[p].beats.is_empty() && (s.spoke || !(s.items[p].state is .Running)))
+    s.hide(p, s.items[p].beats.is_empty() && !(s.items[p].state is .Running))
 }
 
 /// Called when the next text begins: the one before it was said between two steps, so it goes with them. One that is long

@@ -1,0 +1,100 @@
+/// The one sign that moves: a wave of dots that rolls from left to right while work goes on. Where nothing goes on for now it is a flat, dark
+/// line, so the form alone tells the two apart, also without colour. Only draws: what a turn is at comes from `Agent.phase`, the words beside
+/// it are in doing.blood.
+namespace vitals.tui
+
+/// Between two pictures of it, 14 a second, and 7 while another window has the keys. Everything else on the screen stays as it is.
+const FRAME_MS: u64 = 70
+/// The time in which one crest takes the place of the one before it, and the dots between them.
+const ROLL_MS: u64 = 1150
+const CREST: f64 = 9.0
+/// Cells it takes beside the words of a turn, and wherever there is little room: in a list, at the top, in a narrow window.
+pub const WAVE: u64 = 8
+pub const SIGN: u64 = 4
+/// What the dots of a cell are worth, from the top one down, in its left and its right column.
+const COLUMNS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]]
+/// How much of the accent the flat line has, of 255. The rest is the ground.
+const DARK: u8 = 85
+/// Waits for a place to work in. The engine has not even started.
+pub const NO_PLACE: str = "waits"
+
+/// Whether work goes on in `phase` of a turn that runs, also where nobody told the phase. A wait for a place or for the next try is none, and
+/// neither is an engine that says nothing.
+fn rolls(phase: str) -> bool { !(phase is "waits" | "retries" | "quiet" | "silent") }
+
+/// The sign for `phase` in `wide` cells, at the moment `ms`. The crest has the accent, and the trough half of it. `plain` is for a terminal
+/// without true colour: there all of it has the accent.
+pub fn wave(phase: str, ms: u64, wide: u64, dots: bool, plain: bool) -> Vec<Piece> {
+    if !rolls(phase) { return [Piece { text: std.text.repeat(if dots { "⠤" } else { "." }, wide), ink: .Beat { n: DARK } }] }
+    let out: Vec<Piece> = []
+    let at = (ms % ROLL_MS).to_f64() / ROLL_MS.to_f64()
+    for c in 0..wide {
+        let (cell, high): (u32, f64) = (0x2800, 0.0)
+        for side in 0u64..2 {
+            // Rows from the top, 0 to 3. The second dot is beside the first one, on the side of the middle.
+            let y = 1.5 - 1.5 * std.f64.sin(std.f64.TAU * ((2 * c + side).to_f64() / CREST - at))
+            let next = if y < 1.5 { y + 0.8 } else { y - 0.8 }
+            cell = cell | COLUMNS[side][std.f64.round(y).to_u64()] | COLUMNS[side][std.f64.round(next).to_u64()]
+            high = std.num.max<f64>(high, 1.0 - y / 3.0)
+        }
+        add_bar(mut out, if dots { std.text.from_scalar(cell) } else if high > 0.5 { ":" } else { "." }, .Beat { n: if plain { 255 } else { std.f64.round(127.5 + 127.5 * high).to_u8() } })
+    }
+    out
+}
+
+/// The same now. All waves on the screen roll together, and stand still for who wants less movement.
+fn App.wave(a: App, phase: str, wide: u64) -> Vec<Piece> { wave(phase, if a.settings.motion { a.now } else { 0 }, wide, a.look.dots, a.look.plain) }
+
+/// The time to the next picture while a wave rolls. A window without the keys is often still in sight, beside others, so there it rolls too.
+fn App.frame_ms(a: App) -> u64 { if a.away { 2 * FRAME_MS } else { FRAME_MS } }
+
+/// Cells of the wave beside words that have `width`.
+fn wave_in(width: u64) -> u64 { if width < SLIM { SIGN } else { WAVE } }
+
+/// Whether its turn goes on. One that has answered does nothing any more, though a command it started still runs.
+fn works(x: vitals.core.Agent) -> bool { x.state == "working" && !x.answered }
+
+/// The wave of agent `x` in a list, `wide` cells with the blank ones behind it. Who does not work has none.
+fn App.list_sign(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> {
+    if !works(x) || a.lost_at > 0 { return [Piece { text: std.text.repeat(" ", wide) }] }
+    let out = a.wave(phase_shown(x, a.known_at()), SIGN)
+    out.push(Piece { text: std.text.repeat(" ", wide - SIGN) })
+    out
+}
+
+/// What the wave in the top row is for: a chat whose last row is out of sight, or one that rests while its helpers work. Helpers that only wait
+/// themselves, for the person, an account or a place, are no work.
+fn App.top_phase(a: App) -> Option<str> {
+    if !a.shows_chat() || a.lost_at > 0 { return .None }
+    let x = a.agents[a.find(a.chat_id())?]
+    if works(x) { return if a.reader.at_end() { .None } else { .Some(phase_shown(x, a.known_at())) } }
+    if a.helpers_of(x.id).0 == 0 || x.state != "idle" || x.cut_off { .None } else { .Some(if a.agents.any({ h => h.parent == x.id && a.pulses(h) }) { "helps" } else { NO_PLACE }) }
+}
+
+/// Vitals itself is not there yet, and nothing is wrong so far.
+fn App.is_starting(a: App) -> bool { a.link is .Connecting | .Starting && since(a.link_since, a.now) <= START_MS }
+
+/// It installs a new version, and the page about that is open.
+fn App.is_installing(a: App) -> bool { a.page is .Some(_) && a.sheet is .Update && !a.updating.installs.is_empty() }
+
+/// Whether a wave rolls on the screen, so another picture is wanted soon.
+fn App.is_moving(a: App) -> bool {
+    if !a.settings.motion { return false }
+    if a.is_starting() || a.is_installing() || a.top_phase() is .Some(phase) && rolls(phase) { return true }
+    if a.lost_at > 0 { return false }
+    if a.shows_list() && a.agents.any({ x => a.pulses(x) }) || a.team_head() > 0 && a.team.rows.any({ id => a.find(id) is .Some(k) && a.pulses(a.agents[k]) }) { return true }
+    if a.page is .Some(_) || a.accounts is .Some(_) || a.shows_list() && (a.overview || !a.has_both()) { return false }
+    if a.moves_in(a.reader, a.focus) { return true }
+    for i in 0..a.columns.len() { if i != a.focus && a.moves_in(a.columns[i], i) { return true } }
+    false
+}
+
+/// Whether its wave in a list rolls.
+priv fn App.pulses(a: App, x: vitals.core.Agent) -> bool { works(x) && rolls(phase_shown(x, a.now)) }
+
+priv fn App.moves_in(a: App, r: Reader, column: u64) -> bool {
+    if !r.is_open() || r.story.is_past || a.page_in(column) == 0 { return false }
+    let p = r.story.pulse ?? return false
+    let range = r.heights.visible_range(r.page, 0)
+    p >= range.first && p < range.end && !r.story.items[p].hidden && r.story.items[p].state is .Running && a.find(r.story.id) is .Some(k) && a.agents[k].is_busy() && rolls(phase_shown(a.agents[k], a.now))
+}

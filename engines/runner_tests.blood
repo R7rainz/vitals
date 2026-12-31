@@ -20,6 +20,20 @@ test "steps an engine reports are noted, and still reach the daemon's side" {
     assert notes.session == "s9" && notes.steps == ["Step: Reading notes.txt {}", "It failed: no such file"]
 }
 
+test "what was done before the newest request is no part of it, and what ended in the background is" {
+    let done = std.sync.Shared.new_mutex<Heard>(Heard {})
+    provide { std.sys.Stdio.Null, Overhear(done) } {
+        emit(vitals.core.Event.of("say", "The first answer"))
+        emit(vitals.core.Event { kind: "read", call: "7", text: "Use cents", why: REQUEST })
+        assert std.sync.Shared.with_mutex(done, { d => d.since().is_empty() && d.steps.len() == 1 })
+        emit(vitals.core.Event { kind: "session", detail: "s9", text: "The build completed" })
+        emit(vitals.core.Event { kind: "read", call: "8", text: "And round up" })
+    }
+    let heard = std.sync.Shared.with_mutex(done, { d => d.clone() })
+    std.sync.Shared.release_mutex(move done)
+    assert heard.since() == ["After that answer this ended in the background: The build completed", "${READ}And round up"]
+}
+
 test "an account is told what another one did, whether or not it knows the conversation" {
     provide { std.sys.Host } {
         let steps: Vec<str> = ["Step: Reading notes.txt"]
@@ -66,4 +80,11 @@ test "an agent that takes a chat over from another program is told what was writ
         let later = history(Turn { before: 5, ..turn.clone() })
         assert later.starts_with("It began in jcode") && later.contains("And the docs") && later.contains("Both are done") && !later.contains("Fix the till")
     }
+}
+
+test "that an engine is only there never hides that it spoke" {
+    let (told, s): (Told, u64) = (Told {}, 1_000_000_000)
+    assert told.is_due(false, 100 * s) && !told.is_due(false, 104 * s) && told.is_due(false, 105 * s)
+    // It says one word every ten seconds, and each of them right after a look that found nothing.
+    assert told.is_due(true, 106 * s) && !told.is_due(true, 107 * s) && !told.is_due(false, 110 * s) && told.is_due(false, 111 * s)
 }

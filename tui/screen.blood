@@ -172,7 +172,12 @@ priv fn App.draw_main(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
         a.draw_team_rows(mut v, t, width, a.margin())
     }
     for _ in above + 1 + a.team_head()..a.top_rows() { a.line(mut v, t, width, false, []) }
-    for l in a.bar(a.trouble()) { a.line(mut v, t, width, false, [Piece { text: "$edge${join_text(l.pieces)}", ink: .Bad }]) }
+    if a.is_starting() {
+        let parts: Vec<Piece> = [Piece { text: edge.clone() }]
+        parts.append_move(a.wave("starts", wave_in(width)))
+        parts.push(Piece { text: "  ${a.trouble()}", ink: .Quiet })
+        a.line(mut v, t, width, false, parts)
+    } else { for l in a.bar(a.trouble()) { a.line(mut v, t, width, false, [Piece { text: "$edge${join_text(l.pieces)}", ink: .Bad }]) } }
     for l in a.bar(a.cut_line()) {
         a.line(mut v, t, width, false, [Piece { text: "$edge${join_text(l.pieces)}", ink: .Mark }])
         v.on_click(Msg.Click { on: .Key { code: a.look.keys.go_on_all } })

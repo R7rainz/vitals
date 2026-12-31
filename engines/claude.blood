@@ -52,6 +52,14 @@ pub struct ClaudeRead {
     pub tools: Map<str, str> = Map.new()
     /// The calls that Claude Code did not let through. Their results only say that something went wrong.
     pub refused: Vec<str> = []
+    /// How often it has said that it is done. A message that came during its last answer makes it go on, and then it says so again.
+    pub results: u64 = 0
+    /// What the last one said it had cost so far, in dollars. Each counts from the start of the process.
+    pub cost: f64 = 0.0
+    /// How many commands run in the background, the newest of them, and what was said about the last one that ended.
+    pub behind: u64 = 0
+    pub behind_what: str = ""
+    pub ended: str = ""
 }
 
 /// Without the first part a command that only looks would run without a question, and without the last one a command would start in the
@@ -66,7 +74,7 @@ const ASK_ALWAYS: str = r#"{"permissions":{"ask":["Bash","Edit","Write"]},"sandb
 pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rules: str) -> Vec<str> {
     let (reads, asks) = (vitals.core.only_reads(turn.mode), turn.mode == vitals.core.ASK)
     let args: Vec<str> = [
-        "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--input-format", "stream-json", "--replay-user-messages",
         "--strict-mcp-config", "--setting-sources", if trusted { "project" } else { "" }, "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
         "--permission-mode", if reads { "plan" } else if asks { "manual" } else { "auto" }, "--append-system-prompt-file", rules.clone(),
     ]
@@ -108,27 +116,69 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                 read.pays = !key.is_empty() && key != "none" && key != "oauth"
                 out.push(vitals.core.Event {
                     kind: "session", detail: text_at(v, "session_id"),
-                    account: read.account.clone(), model: text_at(v, "model"),
+                    account: read.account.clone(), model: text_at(v, "model"), text: std.mem.take(mut read.ended),
                 })
             }
-            if text_at(v, "subtype") == "permission_denied" { read.refused.push(text_at(v, "tool_use_id")) }
+            match text_at(v, "subtype") {
+                "permission_denied" => read.refused.push(text_at(v, "tool_use_id"))
+                // It goes on by itself then, and says so with another `init`.
+                "task_notification" => read.ended = clip(text_at(v, "summary"), 300)
+                "background_tasks_changed" => read_behind(mut read, v, mut out)
+                "api_retry" => out.push(vitals.core.Event.retry(number_at(v, "error_status"), number_at(v, "retry_delay_ms"), number_at(v, "attempt"), number_at(v, "max_retries")))
+                // It says so as it sends the request.
+                "status" => match text_at(v, "status") {
+                    "requesting" => out.push(vitals.core.Event.phase("asks"))
+                    "compacting" => out.push(vitals.core.Event.phase("shortens"))
+                    _ => {}
+                }
+                _ => {}
+            }
         }
         "stream_event" => {
-            if v.get_view("event") is .Some(ev) && ev.get_view("delta") is .Some(d) {
+            let .Some(ev) = v.get_view("event") else { return out }
+            if ev.get_view("delta") is .Some(d) {
                 let piece = text_at(d, "text")
                 if !piece.is_empty() { out.push(vitals.core.Event.of("delta", piece)) }
             }
+            if ev.get_view("content_block") is .Some(b) && phase_of(b) is .Some(e) { out.push(e.clone()) }
         }
         "assistant" => {
             read.fault = text_at(v, "error")
             read_blocks(mut read, v, mut out)
         }
-        "user" => read_blocks(mut read, v, mut out)
+        // Our own messages come back when it reads them.
+        "user" => if v.get_view("isReplay") is .Some(r) && r.as_bool() == .Some(true) {
+            let id = note_id(text_at(v, "uuid"))
+            if id > 0 { out.push(vitals.core.Event { kind: "read", call: "$id" }) }
+        } else { read_blocks(mut read, v, mut out) }
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
         _ => {}
     }
     out
+}
+
+/// What the model is at once this part of its answer begins.
+fn phase_of(block: std.json.Value) -> Option<vitals.core.Event> {
+    match text_at(block, "type") {
+        "thinking" | "redacted_thinking" => .Some(vitals.core.Event.phase("thinks"))
+        "tool_use" => .Some(vitals.core.Event.phase("calls", text_at(block, "name")))
+        "text" => .Some(vitals.core.Event.phase("writes"))
+        _ => .None
+    }
+}
+
+priv fn read_behind(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
+    let .Some(tasks) = v.get_view("tasks") else { return }
+    let newest: u64 = 0
+    read.behind = tasks.len()
+    for i in 0..tasks.len() {
+        let .Some(task) = tasks.at_view(i) else { continue }
+        if number_at(task, "start_time") < newest { continue }
+        newest = number_at(task, "start_time")
+        read.behind_what = clip(text_at(task, "description"), 300)
+    }
+    out.push(vitals.core.Event { kind: "behind", call: "${read.behind}", text: if read.behind > 0 { read.behind_what.clone() } else { "" }, detail: "$newest" })
 }
 
 priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
@@ -228,8 +278,12 @@ priv fn is_at_limit(v: std.json.Value) -> bool { if v.get_view("at_limit") is .S
 priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
 
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
+    read.results += 1
+    read.ended = ""
     if v.get_view("usage") is .Some(u) {
-        let cost = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
+        let total = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
+        let cost = if total > read.cost { total - read.cost } else { 0.0 }
+        read.cost = total
         let cached = count_at(u, "cache_read_input_tokens")
         out.push(vitals.core.Event {
             kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },

@@ -7,6 +7,10 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 ### New
 
 - `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
+- You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
+- A small wave rolls while an agent works, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
+- Every colour comes from the theme you picked, also the grey ones and the thin lines.
+- While helpers work, the chat says that Ctrl+C stops them too, and how many.
 - `Ctrl+H`, `J`, `K` and `L` go left to the list, down to the message box, up to the chat and right again, as between windows in Vim. `Ctrl+K` no longer deletes the rest of a line.
 - In every box you type in, `Option+Backspace` takes back a word, `Option+Left` and `Option+Right` move by words, `Option+D` takes the next word, and `Cmd+Backspace` takes back the line, in terminals that send these keys.
 
@@ -19,10 +23,16 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
 - Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
+- What waits for you is a warm orange instead of pink. In the `orange` theme, and beside an orange accent of your own, it is blue.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll.
+- An agent that has answered takes your next message at once, also while a command of it still runs in the background. It says so then, instead of "thinking". Before, your message waited until that command ended, which could take an hour. The command goes on, unless you changed the mode, the model or the effort.
+- `Ctrl+C` while your own message waits ends only that turn and starts your message. The helpers go on. Pressing it again right away stops nothing, and neither does pressing it just when the agent begins to read your message. Without a message waiting it stops the helpers too, as before.
+- What you write while an agent works is read after its current step, not only after the whole turn. Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
+- Agents of a team can talk while they work. A message is read after the current step, not only after the whole turn.
 
 ### Repaired
 
+- An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
 

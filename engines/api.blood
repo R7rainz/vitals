@@ -35,7 +35,7 @@ priv struct Talk {
     helper: bool = false
 }
 
-pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
+pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host } {
     let name = account.shown()
     let .Some(base) = account.base() else {
         return Ending.Failed("The address of $name is not allowed. It must start with https://")
@@ -65,7 +65,7 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
     try {
         // Rewritten once per turn, which also drops a line that a crash left half written.
         std.sys.Fs.write_atomic(talk.file, "${std.text.join(talk.messages, "\n")}\n")?
-        provide { HideKey(talk.key.clone()) } { converse(mut talk, session)? }
+        provide { HideKey(talk.key.clone()) } { converse(mut talk, session, mail)? }
         Ending.Done
     } catch {
         Halt { ending } => ending.clone()
@@ -107,8 +107,12 @@ priv fn Talk.remember(mut t: Talk, lines: Vec<str>) needs { std.sys.Fs } fails {
     t.messages.append_cloned(lines)
 }
 
-priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt, std.sys.IoError } {
+priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) needs { std.sys.Host } fails { Halt, std.sys.IoError } {
     for step in 0..MAX_STEPS {
+        for n in std.sync.Shared.with_mutex(mail, { b => b.unread.clone() }) {
+            t.remember(["{\"role\":\"user\",\"content\":${quoted(n.text)}}"])?
+            emit(std.sync.Shared.with_mutex(mail, { mut b => b.read(n.id) }))
+        }
         let reply = ask_model(mut t)?
         if step == 0 {
             emit(vitals.core.Event {
@@ -130,7 +134,8 @@ priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt,
             match reply.end {
                 "length" => fail Halt { ending: .Failed("The answer was cut off because it got too long. Send \"continue\" to go on") }
                 "refused" => fail Halt { ending: .Failed("The model declined to answer this. Word the request differently, or use another model") }
-                _ => return
+                // What came in during this answer is read before the turn ends.
+                _ => if std.sync.Shared.with_mutex(mail, { b => b.unread.is_empty() }) { return } else { continue }
             }
         }
         let outcomes = [run_call(t, c) for c in calls]
@@ -164,6 +169,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
     let tries: u64 = 1
     loop {
         let reply = Reply { openai: t.openai }
+        emit(vitals.core.Event.phase("asks"))
         let answer = send_request(request_for(t), mut reply)?
         answer.problem = without_key(answer.problem, t.key)
         reply.error = without_key(reply.error, t.key)
@@ -178,6 +184,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
             .Good => return reply
             .Again { seconds, why } => {
                 emit(vitals.core.Event.of("status", "$why, trying again in $seconds seconds"))
+                emit(vitals.core.Event.retry(answer.status, seconds * 1000, tries, MAX_TRIES - 1))
                 std.sys.Clock.sleep(std.time.Duration { ns: (seconds * 1_000_000_000).to_i64() })
                 tries += 1
             }

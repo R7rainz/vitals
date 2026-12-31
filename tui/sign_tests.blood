@@ -1,0 +1,119 @@
+namespace vitals.tui
+
+const AT_WORK: Vec<str> = ["starts", "asks", "thinks", "writes", "calls", "runs", "checks", "shortens", "ends", "helps", "tries"]
+const AT_REST: Vec<str> = [NO_PLACE, "retries", "quiet", "silent"]
+
+/// The wave that `a` shows now while something goes on.
+fn rolled(a: App, wide: u64) -> str { join_text(a.wave("runs", wide)) }
+
+priv fn wave_text(ms: u64, wide: u64, dots: bool, plain: bool) -> str { join_text(wave("runs", ms, wide, dots, plain)) }
+
+/// How much of the accent each cell has.
+priv fn lights(parts: Vec<Piece>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in parts { for _ in p.text.chars() { out.push(if p.ink is .Beat { n } { n.to_u64() } else { 999 }) } }
+    out
+}
+
+test "the wave has the form it was drawn with, and rolls from left to right" {
+    assert wave_text(0, WAVE, true, false) == "⠖⠛⠶⣤⠴⠚⠳⢦" && wave_text(ROLL_MS / 2, WAVE, true, false) == "⠦⣤⠶⠛⠲⢤⡴⠞"
+    // Two columns are one cell. After the time for two of them all stands one cell further to the right.
+    for ms in [0u64, 100, 640, 1100] {
+        let (now, next) = ([std.text.from_scalar(c) for c in wave_text(ms * 9, WAVE, true, false).chars()], [std.text.from_scalar(c) for c in wave_text(ms * 9 + 2 * ROLL_MS / 9 + 1, WAVE, true, false).chars()])
+        let same: u64 = 0
+        for c in 1..WAVE { if next[c] == now[c - 1] { same += 1 } }
+        assert same + 2 >= WAVE
+    }
+    // It never ends: after one round it is the same again.
+    assert wave_text(123, WAVE, true, false) == wave_text(123 + ROLL_MS, WAVE, true, false)
+}
+
+test "the crest has the whole accent and the trough half of it, and with few colours all has one" {
+    let (least, most): (u64, u64) = (999, 0)
+    for ms in 0u64..ROLL_MS {
+        for n in lights(wave("runs", ms, WAVE, true, false)) {
+            least = std.num.min<u64>(least, n)
+            most = std.num.max<u64>(most, n)
+        }
+        assert lights(wave("runs", ms, WAVE, true, true)).all({ n => n == 255 }) && wave_text(ms, WAVE, true, true) == wave_text(ms, WAVE, true, false)
+    }
+    assert most == 255 && least >= 127 && least < 160
+}
+
+test "only where work goes on it rolls, and the form alone tells that" {
+    for dots in [true, false] {
+        for wide in [SIGN, WAVE] {
+            let still = std.text.repeat(if dots { "⠤" } else { "." }, wide)
+            for ms in 0u64..ROLL_MS {
+                assert wave_text(ms, wide, dots, false).str_width() == wide && wave_text(ms, wide, dots, false) != still
+                for phase in AT_REST { assert wave(phase, ms, wide, dots, false) == [Piece { text: still.clone(), ink: .Beat { n: DARK } }] }
+            }
+        }
+    }
+    for phase in AT_WORK { assert rolls(phase) && wave(phase, 300, WAVE, true, false) == wave("runs", 300, WAVE, true, false) }
+    for phase in AT_REST { assert !rolls(phase) }
+}
+
+test "the wave stands still, and keeps its form, for who wants less movement, and rolls on where another window has the keys" {
+    let app = ready(100)
+    for (motion, away) in [(true, false), (false, false), (true, true)] {
+        app.settings.motion = motion
+        app.away = away
+        app.now = 10_000
+        let first = rolled(app, WAVE)
+        app.now += 400
+        assert (first != rolled(app, WAVE)) == motion && app.frame_ms() == (if away { 140 } else { 70 }) && first != std.text.repeat("⠤", WAVE)
+    }
+}
+
+test "a lead that rests while its helpers work has the sign at its name, and one whose helpers are done has none" {
+    for (state, moves) in [("working", true), ("idle", false)] {
+        let app = App { pane: .Story }
+        app.fit(100, 30, 10_000)
+        let _ = app.on_msg(online([some_agent("a", "idle"), vitals.core.Agent { parent: "a", ..some_agent("h", state) }]))
+        app.go("a")
+        let shown = picture_of(mut app, 100, 30)
+        assert shown.contains("Agent a   ${rolled(app, SIGN)}  Waiting for 1 of 1 helper") == moves && app.is_moving() == moves
+    }
+}
+
+test "a lead whose helpers only wait has a flat line, and it rolls once one of them works" {
+    let paused = vitals.core.Agent { parent: "a", paused: true, resumes: 99_000_000, ..some_agent("h", "queued") }
+    let tries = vitals.core.Agent { phase: "retries", phase_of: vitals.core.Event.retry(0, 60_000, 2, 10).detail, phase_from: 9000, updated: 9000, heard: 9000, parent: "a", ..some_agent("h", "working") }
+    for (helper, moves) in [(paused, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "needs_you") }, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "queued") }, false), (tries, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "working") }, true)] {
+        let app = App { pane: .Story }
+        app.fit(100, 30, 10_000)
+        let _ = app.on_msg(online([some_agent("a", "idle"), helper.clone()]))
+        app.go("a")
+        let line = if moves { rolled(app, SIGN) } else { std.text.repeat("⠤", SIGN) }
+        assert picture_of(mut app, 100, 30).contains("Agent a   $line  Waiting for 1 of 1 helper") && app.is_moving() == moves
+    }
+}
+
+test "one that has answered makes no wave while its command runs on, and the lists say since when" {
+    let x = vitals.core.Agent { answered: true, behind: 1, behind_what: "Serve the page", behind_from: 5000, beats: "r1x2", updated: 9000, heard: 9000, ..some_agent("a", "working") }
+    let app = App { pane: .Story }
+    app.fit(120, 30, 10_000)
+    let _ = app.on_msg(online([x.clone(), some_agent("b", "idle")]))
+    app.go("a")
+    let shown = picture_of(mut app, 120, 30)
+    // The chat's own last line says it, so the top does not.
+    assert !shown.contains("Serve the page") && !shown.contains("Working") && row_words(x, (0, 0), 10_000) == "A command still runs in the background: Serve the page 5s"
+    assert !app.is_moving() && !shown.contains(rolled(app, SIGN)) && shown.contains(std.text.repeat("⠤", 60))
+    app.pane = .List
+    let _ = picture_of(mut app, 120, 30)
+    assert !app.is_moving() && join_text(app.list_sign(x, SIGN)).trim().is_empty()
+    // The next message sets it going again.
+    app.agents[app.find("a") ?? 0].answered = false
+    assert app.is_moving()
+}
+
+test "while Vitals starts the sign moves, and it stops once that takes too long" {
+    let app = App {}
+    app.fit(60, 24, 1_000)
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    app.fit(60, 24, app.link_since + 500)
+    assert app.is_moving() && app.trouble().starts_with("Starting Vitals")
+    app.fit(60, 24, app.link_since + START_MS + 1)
+    assert !app.is_moving() && app.trouble().contains("does not start")
+}

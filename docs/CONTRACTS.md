@@ -11,6 +11,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. In the part of a chat that came from another program also `another` (another agent), `through` (through another program, most likely the person) and `unsure` (nobody can tell). Only `you` is certainly the person. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
+| `phase` | what the turn is at until the next event. Shown live, never saved, about two for each request to a model | `why` = `asks` (sent, no word yet), `thinks`, `writes`, `calls` (writes what a tool shall do), `retries`, `shortens`, `alive` (the engine said something, and nothing changed) or `quiet` (it said nothing, and its process is there). One of the last two comes every 5 s. `detail` = the tool for `calls`, `{"why":"silent\|busy\|limit\|trouble","wait":<ms>,"number":2,"most":10}` for `retries`. `core/phase.blood` adds what other events prove: `starts`, `writes`, `runs`, `checks`, `ends` |
 | `say` | the full answer text | `text` |
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
@@ -22,6 +23,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
+| `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
 | `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
 | `note` | something the person should know. Changes nothing | `text` |
@@ -34,13 +36,31 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What surely is another agent's work in the same folder is left out: a new file that still is as that one wrote it, and everything this one did not name when it ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
-| `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it |
-| `done` | the turn ended | `text` |
+| `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message. What other agents sent stays then and gets its turn after that |
+| `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `over` when the last of them ended and nothing followed, or was ended |
+| `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds |
+| `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended |
 
 ## Runner
 
 `vitals runner` reads one line with a JSON object on stdin, then prints one event per line on stdout and exits.
 Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
+
+After that line it takes notes, one `{"id","text"}` per line, at any time. They are what somebody writes to this agent meanwhile. One that follows an
+answer, while a command still runs behind that, is a request of its own and has a `turn` like the first line, for an account that takes over. The engine reads
+each between two steps, or before the turn ends, and the runner says so with a `read` event. A note that comes too late is not read and no error:
+the daemon keeps the message in the line until `read`, and otherwise starts a turn with it. So a message that starts with `Will read this after the
+current turn: ` may be read earlier. The daemon passes on (`may_join` in `daemon/queue.blood`):
+
+- what the person writes, in their order, as long as mode, model and effort are those of the turn. Not a text that starts with `/`, which can be a
+  command, and nothing that they wrote after a message that has to wait
+- what another agent writes, when its `Event.mode` allows no less than the turn. The agent is told that this is not from the person
+
+Nothing is passed on while the agent asks the person something. Reminders and the results of helpers still wait for the end of the turn. A Stop ends
+Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
+again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
+
+Claude Code gets the prompt and the notes as `--input-format stream-json`. With `--replay-user-messages` it sends each back when it has read it.
 While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,
 a failure or a killed Vitals, `daemon/leftovers.blood` ends those before anything else starts in that folder.
 Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no text: the daemon knows what the agent waits for. Anything else, and the daemon records an `error`.
@@ -197,7 +217,8 @@ app that opens gets a `notice` about it. A damaged `accounts.json` stays where i
 - A daily time that a change of summer time leaves out runs as much later as the clock jumped. One that comes twice runs once.
 - Runs wait for a free slot like any other turn. A run that was cut off does not go on by itself.
 - When its chat is deleted, an automation switches itself off and a reminder is removed, also for when the chat comes back. Stopping an agent removes its reminders.
-- An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper. Each time it
+- An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), only while no other agent
+  had a say in it (`Agent.mixed`), and never as a helper. Each time it
   saves, changes or deletes one, the person has to say yes first, because a web page could have talked it into that. The answer to
   the agent is then 202 with `{question}`. Only switching one off, with nothing else, needs no yes, and `note` says which chat did.
 - The question shows the name, the time, the place, the command and the prompt in full, with the old text where it changes: one row
@@ -421,7 +442,7 @@ their order. The thread for it always waits, which costs about 0.05 MB.
 
 A turn in `ask` that waits for the person's yes takes no slot. With the answer it goes on at once, also when all slots are taken, so then more
 turns than the slots run. That uses up the one turn more: the person's next message waits until no more turns run than there are slots.
-Such a turn keeps its thread, so there are as many threads again as slots. When more questions are open than that, each further one takes a place.
+Such a turn keeps its thread. Another one starts whenever none is left to wait for work.
 
 ## While the computer is busy
 
@@ -480,7 +501,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/plan` | `{text}`, the plan | Agent. It asks whether to carry the plan out. A yes puts it into `auto` and is its next prompt |
 | `POST /api/agents/{id}/step` | `{tool,input}`, `input` as JSON text | 202 with `{question}`. The turn that runs asks before this step. 409 while another step waits: try again. 403 when no step can be asked about now |
 | `GET /api/agents/{id}/step?question=N` | | `{waits,yes,said}`. `waits` until the person has answered. A question that ended with its turn is a no |
-| `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it | Agent. Its helpers stop too, and its reminders are gone |
+| `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it. `?only=turn` is Ctrl+C in its chat: when a message of the person waits for it, only its turn ends, and that message starts. Until 3 seconds after that another one does nothing, and neither does one within 1.5 seconds after a message that waited was read | Agent. Its helpers stop too, and its reminders are gone. With `?only=turn`: `{note, spares}`, `note` is what to tell the person when it was not the usual stop |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits or another agent's work: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
@@ -529,7 +550,7 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `change_setting` lists.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.motion`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.team`: `top`, `rows` or `beside`. `vitals.widgets`: names of widgets with blanks between, or `none`.
 - `vitals.theme.name`: one of those in `config/themes.blood`, such as `mint` or `gruvbox`. `vitals.theme.<part>` for `accent need cool warm bad background text

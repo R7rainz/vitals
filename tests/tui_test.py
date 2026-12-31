@@ -476,12 +476,13 @@ class Tui(unittest.TestCase):
     def test_an_answer_before_the_turn_has_ended_stays_as_written_and_the_agent_hears_what_it_did(self):
         fake, read, busy = (f"{self.home}/{name}" for name in ("fake-claude", "read", "busy"))
         with open(fake, "w") as f:  # Claude Code that keeps what it was sent, and works as long as the file `busy` is there
-            f.write(f"""#!/bin/sh
-[ "$1" = auth ] && exit 1
-cat > '{read}'
-while [ -e '{busy}' ]; do sleep 0.1; done
-echo '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Understood"}}]}}}}'
-echo '{{"type":"result","is_error":false,"result":"Understood"}}'
+            f.write(f"""#!{sys.executable}
+import json, os, sys, time
+if sys.argv[1] == "auth": sys.exit(1)
+with open({read!r}, "w") as f: f.write(json.loads(sys.stdin.readline())["message"]["content"])
+while os.path.exists({busy!r}): time.sleep(0.1)
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "Understood"}}]}}}}))
+print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}))
 """)
         os.chmod(fake, 0o755)
         with open(f"{self.home}/data/accounts.json", "w") as f:
@@ -733,7 +734,8 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app = self.open()
         self.see(app, "No agents yet")
         app.keys("step step", ENTER)
-        self.assertNotIn("notes.txt", self.see(app, "Read 1 file"))
+        self.see(app, "Read 1 file")
+        self.gone(app, "notes.txt")  # the moving sign names it for as long as it is being read
         app.keys("\x0f")
         self.see(app, "notes.txt")
         app.keys("\x0f")
@@ -763,6 +765,9 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.see(app, "Test answer")
         self.assertIn("typed", app.screen())
         self.assertEqual(self.said(id)[1:], ["step later"])
+        app.keys("\x03")  # does nothing so soon after one that made room
+        self.assertIn("typed", app.screen())
+        time.sleep(3)
         app.keys("\x03")  # empties the box, and does not close the app
         self.assertNotIn("typed", app.screen())
 
@@ -781,6 +786,33 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.see(app, "Ready to work")  # the settings are there by then
         self.assertIn("\u2581" * 20, app.screen())
         self.assertNotIn("\u2824", app.screen())
+
+    def test_the_wave_rolls_only_while_an_agent_works_and_also_without_the_keys(self):
+        def pictures(seconds=3):
+            """How many tenths of a second brought something new to the screen."""
+            return sum(bool(app.read(0.1)) for _ in range(seconds * 10))
+
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Long one", "slow " * 60)
+        self.chat(app, "Long one")
+        self.see(app, "\u281b")  # a crest. The line under the text field has no such form
+        app.read(0.5)
+        moving = pictures()
+        app.keys("\x1b[O")  # another window has the focus now
+        away = pictures()
+        app.keys("\x1b[I", "/settings motion false", ENTER)
+        self.see(app, "motion")
+        app.read(1)
+        still = pictures()
+        self.assertGreater(moving, 12)
+        self.assertGreater(away, 8)  # a pane beside the active one is still in sight
+        self.assertLessEqual(still, 5)  # the clock beside it goes on, once a second
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.until(lambda: self.agent(id)["state"] == "stopped")
+        app.keys("/settings motion true", ENTER)
+        app.read(12)  # what the app says in its last row goes away by itself
+        self.assertEqual(app.read(3), "", "something is drawn while everything rests")
 
     def test_the_caret_stays_in_the_text_field_while_commands_are_offered(self):
         app = self.open()

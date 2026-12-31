@@ -58,6 +58,8 @@ pub struct Look {
     pub selected: Option<ui.tokens.PackedColor> = .None
     /// The terminal has dots for the heartbeat. Else it is drawn with lines.
     pub dots: bool = true
+    /// It has no true colour, so a crest and a trough of the wave would not differ as they should.
+    pub plain: bool = false
     /// Signs for each state. A state never shows by colour alone.
     pub working: str = "●"
     pub queued: str = "○"
@@ -169,7 +171,7 @@ pub fn Look.sign(l: Look, state: str) -> str {
 }
 
 /// The state a person sees: cut off is not the same as stopped on purpose.
-pub fn state_of(a: vitals.core.Agent) -> str { if a.cut_off { "cut_off" } else if a.held && a.is_busy() { "queued" } else { a.state.clone() } }
+pub fn state_of(a: vitals.core.Agent) -> str { if a.cut_off { "cut_off" } else if a.held && a.is_busy() { "queued" } else if a.answered && a.state == "working" { "idle" } else { a.state.clone() } }
 
 pub fn ink_of(state: str) -> Ink {
     match state {
@@ -193,7 +195,7 @@ pub fn Look.theme(l: Look, depth: std.sys.ColorDepth) -> tui.Theme {
 const QUIET: u8 = 85
 const FAINT: u8 = 85
 const PAST: u8 = 130
-const RULE: u8 = 170
+const RULE: u8 = 100
 const CALM: u8 = 128
 const CHOSEN: u8 = 70
 
@@ -230,7 +232,7 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
         .Code => tui.Style { foreground: l.warm }
         .Word => tui.Style { foreground: l.cool }
         .Called | .Said => tui.Style { foreground: l.strong }
-        .Rule => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.soft, RULE) }
+        .Rule => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.text, RULE) }
         .Slant => tui.Style { foreground: l.text, italic: true }
     }
 }
@@ -254,16 +256,23 @@ pub fn Look.of(s: vitals.config.Settings, seen: Seen = Seen {}) -> (Look, str) {
     l.paints = own is .Some(_) || !suits || !theme.is_ours()
     if own is .Some(c) { l.ground = c } else if !l.paints && seen.ground is .Some(g) { l.ground = g }
     if !l.paints && seen.text is .Some(c) && is_calm(c) && contrast_of(c, l.ground) >= CLEAR { l.text = c }
-    l.text = readable(l.text, l.ground)
-    l.strong = readable(l.strong, l.ground)
-    l.soft = readable(l.soft, l.ground)
-    l.mark = readable(l.mark, l.ground)
+    l.strong = readable(l.strong, l.strong, l.ground)
+    l.text = readable(l.text, l.strong, l.ground)
+    l.soft = readable(l.soft, l.text, l.ground)
+    l.mark = readable(l.mark, l.strong, l.ground)
     l.live = l.mark
-    l.need = readable(l.need, l.ground)
-    l.bad = readable(l.bad, l.ground)
-    l.cool = readable(l.cool, l.ground)
-    l.warm = readable(l.warm, l.ground)
+    l.need = readable(l.need, l.strong, l.ground)
+    l.bad = readable(l.bad, l.strong, l.ground)
+    l.cool = readable(l.cool, l.strong, l.ground)
+    l.warm = readable(l.warm, l.strong, l.ground)
     let wrong = l.wear(s.theme)
+    // An accent of the person's own may be too near to it.
+    if s.theme.need.is_empty() {
+        for t in vitals.config.themes() {
+            if apart(l.need, l.mark) >= UNLIKE { break }
+            if colour_of(t.need) is .Some(c) { l.need = readable(c, l.strong, l.ground) }
+        }
+    }
     for (name, text) in s.keys.entries() {
         let code = vitals.config.key_code(text)
         if code == 0 { continue }
@@ -281,6 +290,18 @@ const CLEAR: f32 = 7.0
 
 fn contrast_of(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> f32 { ui.tokens.contrast_ratio(a.raw() & 0xFFFFFF, b.raw() & 0xFFFFFF) }
 
+/// How far two colours are from each other, in the one of red, green and blue where they differ most. From `UNLIKE` on nobody mixes them up.
+fn apart(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> u64 {
+    let far: u64 = 0
+    for s in [16u32, 8, 0] {
+        let (x, y) = ((a.raw() >> s & 255).to_i64(), (b.raw() >> s & 255).to_i64())
+        far = std.num.max<u64>(far, if x > y { (x - y).to_u64() } else { (y - x).to_u64() })
+    }
+    far
+}
+
+const UNLIKE: u64 = 45
+
 /// Whether black can be read on it better than white.
 fn is_bright(c: ui.tokens.PackedColor) -> bool { contrast_of(c, BLACK) > contrast_of(c, WHITE) }
 
@@ -293,14 +314,17 @@ priv fn is_calm(c: ui.tokens.PackedColor) -> bool {
     std.num.max<u32>(r, std.num.max<u32>(g, b)) - std.num.min<u32>(r, std.num.min<u32>(g, b)) <= 64
 }
 
-/// `c`, moved towards white or black as far as it takes to be read on `ground`.
-priv fn readable(c: ui.tokens.PackedColor, ground: ui.tokens.PackedColor) -> ui.tokens.PackedColor {
-    let to = if is_bright(ground) { BLACK } else { WHITE }
-    for n in 0u8..255 {
-        let next = ui.tokens.PackedColor.tint(c, to, n)
-        if contrast_of(next, ground) >= READABLE { return next }
+/// `c`, moved towards `other` as far as it takes to be read on `ground`, so it stays a mix of two colours of the theme. On a ground that the
+/// theme was not made for that may not be enough, and then white or black helps.
+priv fn readable(c: ui.tokens.PackedColor, other: ui.tokens.PackedColor, ground: ui.tokens.PackedColor) -> ui.tokens.PackedColor {
+    let last = if is_bright(ground) { BLACK } else { WHITE }
+    for to in [other, last] {
+        for n in 0u8..255 {
+            let next = ui.tokens.PackedColor.tint(c, to, n)
+            if contrast_of(next, ground) >= READABLE { return next }
+        }
     }
-    to
+    last
 }
 
 /// Takes over the colours that `t` names. The accent is for `live` too, which can have one of its own.

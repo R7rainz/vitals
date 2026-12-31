@@ -26,6 +26,72 @@ test "each kind of Claude Code line becomes the right event" {
     assert read.ending is .Some(.Done)
 }
 
+test "what the model is at comes from the stream, and a request that is tried again says why" {
+    let read = ClaudeRead { account: "main" }
+    let seen: Vec<str> = []
+    for line in [
+        r#"{"type":"system","subtype":"status","status":"requesting"}"#
+        r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1200,"error_status":null,"error":"unknown"}"#
+        r#"{"type":"system","subtype":"api_retry","attempt":3,"max_retries":10,"retry_delay_ms":2500,"error_status":529,"error":"overloaded"}"#
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"m"}}}"#
+        r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}"#
+        r#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}}"#
+        r#"{"type":"stream_event","event":{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"Bash","input":{}}}}"#
+        r#"{"type":"system","subtype":"status","status":"compacting"}"#
+        r#"{"type":"system","subtype":"status","status":null}"#
+    ] { for e in translate(mut read, line) { seen.push("${e.kind} ${e.why} ${e.detail}") } }
+    assert seen == [
+        "phase asks ", r#"phase retries {"why":"silent","wait":1200,"number":2,"most":10}"#, r#"phase retries {"why":"busy","wait":2500,"number":3,"most":10}"#
+        "phase thinks ", "phase writes ", "phase calls Bash", "phase shortens "
+    ]
+}
+
+test "a message is read when it comes back under our number, and the second end counts only what was new" {
+    let read = ClaudeRead { account: "main" }
+    let back = r#"{"type":"user","isReplay":true,"uuid":"UUID","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#
+    let ours = translate(mut read, back.replace("UUID", note_uuid(7)))
+    assert ours.len() == 1 && ours[0].kind == "read" && ours[0].call == "7"
+    // The prompt comes back as well, under a number of its own.
+    assert translate(mut read, back.replace("UUID", "28159e0e-0000-4000-8000-000000000007")).is_empty()
+    assert note_uuid(7).len() == 36 && note_id(note_uuid(123_456)) == 123_456 && note_id("") == 0
+    let first = translate(mut read, END)
+    let second = translate(mut read, END.replace("0.001", "0.0015"))
+    assert first[0].cost_micros == 1000 && second[0].cost_micros == 500 && read.results == 2
+}
+
+test "a message is one line for Claude Code, whatever is in it" {
+    let line = input_line("a\n\"b\"", note_uuid(1))
+    let v = std.json.Value.parse(line)?
+    assert line.ends_with("\n") && line.split("\n").len() == 2 && text_at(v, "uuid") == note_uuid(1)
+    assert v.get_view("message") is .Some(m) && text_at(m, "content") == "a\n\"b\""
+    assert !input_line("a", "").contains("uuid")
+    assert note_text("Tests (a2)", "Done").contains("not from the person") && note_text("Tests (a2)", "Done").ends_with("Done")
+}
+
+test "a note is kept for the account that takes over until it is read" {
+    let b = Notebook { unread: [Note { id: 1, text: "one" }, Note { id: 2, text: "two" }] }
+    assert b.new_since([]).len() == 2 && b.new_since([1]).len() == 1
+    let e = b.read(1)
+    assert e.kind == "read" && e.call == "1" && e.text == "one" && b.new_since([]).len() == 1
+    assert note_of(e).contains("one")
+}
+
+test "a message with a turn is the request for the account that takes over, once, whether or not it was read" {
+    for reads in [true, false] {
+        let b = Notebook {}
+        b.add(Note { id: 1, text: "one" })
+        assert b.take_request() is .None
+        b.add(Note { id: 2, text: "two", turn: .Some(a_turn()) })
+        if reads {
+            let e = b.read(2)
+            assert e.why == REQUEST && note_of(e).is_empty()
+        }
+        assert b.take_request() is .Some((turn, e)) && turn.prompt == a_turn().prompt && (e is .None) == reads
+        // It is no message any more, and the other one still is.
+        assert [n.id for n in b.new_since([])] == [1] && b.take_request() is .None
+    }
+}
+
 test "a step that Claude Code refused is told apart from one that failed" {
     let read = ClaudeRead { account: "main" }
     let _ = translate(mut read, TOOL)
@@ -147,7 +213,7 @@ test "a chat that only plans gets no shell and no editor, and is told how to han
     let turn = Turn { agent: "a", dir: "/", prompt: "add a button", home: "/", mode: "plan" }
     let args = std.text.join(claude_args(turn, "one", "{}", true, "/r"), " ")
     assert args.contains("--tools Read,Grep,Glob,WebSearch --permission-mode plan") && args.ends_with("--allowedTools mcp__vitals,WebSearch")
-    assert prompt_for(turn, "one").starts_with("add a button\n\n[Vitals: for this message") && prompt_for(turn, "one").contains("offer_plan")
+    assert prompt_for(turn, "one").starts_with("add a button\n\n[Vitals: until you finish your answer") && prompt_for(turn, "one").contains("offer_plan")
     let auto = Turn { mode: "auto", ..turn.clone() }
     assert std.text.join(claude_args(auto, "one", "{}", true, "/r"), " ").contains("--tools Bash,Read,Edit,Write,WebSearch --permission-mode auto") && prompt_for(auto, "one") == "add a button"
     // The instructions stay the same, or the whole conversation would have to be paid for again.
@@ -255,4 +321,26 @@ test "a conversation of the person goes on under an id of its own, and only that
     // From then on it is ours. Without going on there is nothing to fork.
     assert !claude_args(Turn { theirs: false, ..turn.clone() }, "one", "", false, "/r").contains("--fork-session")
     assert !claude_args(turn, "two", "", false, "/r").contains("--fork-session")
+}
+
+test "it says which commands run in the background, and what ended when it goes on by itself" {
+    let read = ClaudeRead { account: "a" }
+    let tasks = translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"description":"Watch the CI run","start_time":20},{"description":"Serve","start_time":10}]}"#)
+    assert tasks.len() == 1 && tasks[0].kind == "behind" && tasks[0].call == "2" && tasks[0].text == "Watch the CI run" && tasks[0].detail == "20" && read.behind == 2
+    let _ = translate(mut read, r#"{"type":"system","subtype":"task_notification","summary":"Background command \"Serve\" completed"}"#)
+    assert translate(mut read, INIT)[0].text == "Background command \"Serve\" completed" && translate(mut read, INIT)[0].text.is_empty()
+    let none = translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#)
+    assert none[0].call == "0" && none[0].text.is_empty() && read.behind == 0
+    // Nothing that comes there stops the reading.
+    assert translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":"?"}"#).len() < 2
+    assert translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed"}"#).is_empty()
+}
+
+test "a message that comes twice under its number is read once" {
+    let b = Notebook {}
+    for id in [1u64, 2, 1] { b.add(Note { id, text: "x" }) }
+    assert b.new_since([]).len() == 2
+    let _ = b.read(1)
+    b.add(Note { id: 1, text: "x" })
+    assert [n.id for n in b.new_since([])] == [2]
 }

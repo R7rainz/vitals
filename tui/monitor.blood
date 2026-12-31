@@ -30,10 +30,17 @@ priv fn App.title(a: App) -> (str, str, str) {
     (if a.find(x.parent) is .Some(_) { a.name_of(x.parent) } else { "" }, a.name_of(x.id), more)
 }
 
-/// What the conversation does not say on the screen: that it waits, was cut off or has gone quiet. Its last row says what it does.
+/// From here on the top row has room for the key that stops them.
+const HAS_WAY_OUT: u64 = 72
+
+/// What the conversation does not say on the screen: that it waits, was cut off, or what it does while its last row, which says that, is out of
+/// sight.
 fn App.news_of(a: App, x: vitals.core.Agent) -> str {
     let (word, detail) = sentence(x, a.helpers_of(x.id), a.known_at())
-    if x.cut_off { word } else if word == "Waiting" && (x.state != "working" || !a.reader.at_end()) { "$word $detail" } else { silence(x, a.known_at()) }
+    if x.cut_off { word } else if x.state == "working" { if a.lost_at > 0 || a.reader.at_end() { "" } else { row_words(x, a.helpers_of(x.id), a.known_at()) } } else if word != "Waiting" { "" } else {
+        let ends = if x.state == "idle" && a.stopped_with(x.id) > 0 && a.main_width() >= HAS_WAY_OUT { ". Ctrl+C stops them" } else { "" }
+        "$word $detail$ends"
+    }
 }
 
 /// `Lead   Name   more                 1 asks you`
@@ -45,9 +52,17 @@ fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     // Who leads it gives way first, then what else there is to say. Of the name something always stays.
     let before = if lead.is_empty() || lead.str_width() + 2 + title.str_width() > rest { "" } else { "$lead  " }
     let name = ui.tokens.fit(title, rest, .Right)
-    let said = pad(if more.is_empty() { "" } else { "   $more" }, rest - before.str_width() - name.str_width())
+    let left = rest - before.str_width() - name.str_width()
+    let at: Option<str> = if left >= SIGN + APART + LEAST_WORDS { a.top_phase() } else { .None }
+    let parts: Vec<Piece> = [Piece { text: "${a.edge()}$before", ink: .Soft }, Piece { text: name, ink: .Strong }]
+    if at is .Some(phase) {
+        parts.push(Piece { text: std.text.repeat(" ", APART) })
+        parts.append_move(a.wave(phase, SIGN))
+        left -= SIGN + APART
+    }
+    parts.push(Piece { text: pad(if more.is_empty() { "" } else { "${if at is .None { "   " } else { "  " }}$more" }, left), ink: .Soft })
     v.row(width: wide(a.main_width()), height: .fixed(1)) { mut v =>
-        a.line(mut v, t, a.margin() + rest, false, [Piece { text: "${a.edge()}$before", ink: .Soft }, Piece { text: name, ink: .Strong }, Piece { text: said, ink: .Soft }])
+        a.line(mut v, t, a.margin() + rest, false, parts)
         if asks is .Some(w) {
             a.line(mut v, t, APART + w.words.str_width(), false, [Piece { text: "${std.text.repeat(" ", APART)}${w.words}", ink: w.ink }])
             v.on_click(Msg.Click { on: .Asking })

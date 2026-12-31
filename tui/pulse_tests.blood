@@ -132,14 +132,15 @@ test "a remark stays until the next text begins, and a long text always" {
     assert open_items(two).starts_with("Hi | Hello. | What is next?")
 }
 
-test "a turn that only answers has no pulse once the answer begins" {
+test "a turn that only answers keeps its pulse until it is over" {
     let s = Story.new("a1", 0)
     let _ = s.fill([ev(1, "user", "Hi")])
     assert !s.items[1].hidden && s.items[1].text == "Starting"
     let _ = s.take(ev(1, "delta", "Hel"))
-    // It stays under what it is about.
-    assert pulse_in(s) == 2 && s.items[2].hidden
+    // It stays under what it is about, also while the model rests between two words.
+    assert pulse_in(s) == 2 && !s.items[2].hidden
     let _ = s.take(ev(2, "say", "Hello"))
+    assert !s.items[pulse_in(s)].hidden
     let _ = s.take(ev(3, "done", ""))
     assert s.items[pulse_in(s)].hidden && s.items[s.items.len() - 1].why == "2s"
 }
@@ -162,7 +163,7 @@ test "nothing behind a closed pulse is laid out, and search, Ctrl+O and a click 
     app.go("a")
     has_said(mut app, [e.clone() for e in worked() if e.seq < 11])
     let text = picture(mut app, 80, false)
-    assert text.contains("Thinking") && text.contains("The price is right now.") && !text.contains("make test")
+    assert text.contains("Doing a") && text.contains("The price is right now.") && !text.contains("make test")
     let s = app.reader.story
     for i in 0..s.items.len() { if s.items[i].shut { assert app.reader.heights.height(i) == 0 } }
     // A step without words of its own shows what it is.
