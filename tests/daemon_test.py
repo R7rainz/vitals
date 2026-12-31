@@ -2275,7 +2275,8 @@ out(type="result", is_error=False, result="Done")
         self.assertEqual((limits()[0]["state"], limits()[0]["windows"]), ("ready", []))
         self.log_in("main", "")
         self.assertTrue(self.until(lambda: who() == [None, "two@example.com"], 10), limits())
-        self.assertEqual(self.call("GET", "/api/accounts")[1][0]["state"], "login")
+        # The address goes before the answer that nobody is logged in has come.
+        self.assertTrue(self.until(lambda: self.call("GET", "/api/accounts")[1][0]["state"] == "login", 10), limits())
         # Without that sign the list of accounts still finds out.
         self.put("work/who", "four@example.com")
         self.assertTrue(self.until(lambda: self.call("GET", "/api/accounts")[1][1].get("who") == "four@example.com", 15))
