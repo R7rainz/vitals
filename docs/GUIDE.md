@@ -378,7 +378,9 @@ name into your message. Tab on a folder shows what is in it. Without letters you
 runs with your rights. You see what it prints while it runs, and the agent gets the command and its output with your next message.
 
 - **It is one line that begins with `!`, with no blank after that.** As long as Enter would run it, the last row says `run in your shell`.
-  Everything else is a message, such as an error you paste that begins with `! Undefined` or has more than one line.
+  Everything else is a message, such as an error you paste that begins with `! Undefined` or has more than one line, and a long text that shows as
+  `[pasted 2400 letters]`.
+- On the screen with all agents, `@Shop !git status` runs it in the folder of that chat.
 - **Ctrl+C ends it.** The agent goes on. A second Ctrl+C stops the agent, as always. A command also ends when you stop or close the chat, and when
   Vitals ends.
 - Up brings it back, to run it again.
@@ -664,8 +666,12 @@ in Vitals. `/mcp` is the same.
   **In `ask`** you say yes to each call, and see the server, the tool and all that it is given.
 - **Whether a tool changes nothing is what its server says.** Vitals cannot check that. Switch a server off when you do not trust it.
 - **The servers of a project** run only after your `/trust`, and are off again when its `.mcp.json` changes. The question and `/servers` show what each
-  one would start, or which address it opens. Passwords in it show as `[hidden]`.
-- **Passwords** in the settings of a server reach only that server. They are taken out of what it answers.
+  one would start, or which address it opens, with all its settings. Of a very long one you see the beginning. What could be a password shows as
+  `[hidden]`. A variable or header is shown when it says what runs, such as `NODE_OPTIONS`, or when it is harmless, such as `LEVEL=debug`. Any other
+  reads `[hidden, 24 letters]`: when you do not know what that is, look into `.mcp.json` before you say yes. A plain word after `--password` is shown,
+  because it could also be the program that runs.
+- **Passwords** in the settings of a server reach only that server. They are taken out of what it answers, but for those with fewer than 8 letters,
+  which stand in normal text too often.
 - **A server that can change things runs once for each agent**, so that no agent works in the page or the account that another one opened. One that
   only reads is shared by the agents in a folder.
 - **Long answers** come in parts of 30,000 letters, and the agent reads on when it needs to. Of pictures it sees 4 at once, with Claude Code only.

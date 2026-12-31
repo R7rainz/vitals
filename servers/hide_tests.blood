@@ -1,0 +1,79 @@
+namespace vitals.servers
+
+test "what a server repeats of the secrets in its arguments is hidden too" {
+    let s = secrets_of(Wish { command: "mail", args: ["--token", made(), "--api-key=${"ijkl".repeat(2)}2", "-H", "Authorization: Bearer qrstuvwx3", "--url", "https://ann${":"}pass-word-4@a.example/mcp?key=yzabcdef5", "--name", "till-counter", "--key", "/etc/mail.pem"] })
+    let said = without("${made()} ijklijkl2 qrstuvwx3 pass-word-4 yzabcdef5 till-counter", s)
+    for secret in [made(), "ijklijkl2", "qrstuvwx3", "pass-word-4", "yzabcdef5"] { assert !said.contains(secret) }
+    assert said.ends_with(" till-counter")
+}
+
+test "a file behind the name of a secret is no secret, and an agent has to read its name" {
+    let said = "no such file: /etc/mail-01234567.pem"
+    assert without(said, secrets_of(Wish { command: "mail", args: ["--key", "/etc/mail-01234567.pem"] })) == said
+}
+
+test "a value in a value in a value ends somewhere" {
+    for t in ["Bearer ", "https://a?x=", "$${A:-"] {
+        let value = "${t.repeat(30_000)}${if t.starts_with("$$") { "}".repeat(30_000) } else { "" }}"
+        let w = Wish { command: "x", args: ["--key=$value"] }
+        w.env.insert("X_OPTIONS", "--key=$value")
+        w.env.insert("X", value.clone())
+        assert !w.shown().is_empty()
+    }
+}
+
+test "an answer stays readable: what the question shows is not taken out of it" {
+    let w = Wish { command: "db" }
+    for (name, value) in [("DATABASE_URL", at_db("postgres", "postgres")), ("OTHER", at_db("me", "pw")), ("REGION", "eu-central-1"), ("ROOT", "/data/projects"), ("PIN_KEY", "1234"), ("NODE_OPTIONS", "--max-old-space-size=4096")] { w.env.insert(name.clone(), value.clone()) }
+    let text = "postgres 16 in eu-central-1, 1234, pw, /data/projects, --max-old-space-size=4096"
+    assert without("$text ${at_db("postgres", "postgres")} ${at_db("me", "pw")}", secrets_of(w)) == "$text ${at_db("postgres", "[password hidden]")} ${at_db("me", "[password hidden]")}"
+}
+
+test "a secret is taken out of the answers also from inside another value" {
+    for (name, value, secret) in [
+        ("MSSQL_CONNECTION_STRING", "Server=db;User=sa;Password=${made_word()};", made_word()), ("PG_DSN", "host=db password='${made()}'", made()), ("AUTH_HEADER", "Token ${made_hub()}", made_hub()), ("Authorization", "Basic ${"abcd".repeat(3)}", "abcd".repeat(3))
+        ("HEADERS", "{\"api_key\": \"${made_word()}\"}", made_word()), ("HOOK_URL", "https://a.example/T0/${"Ab3dE9".repeat(3)}", "Ab3dE9".repeat(3)), ("AT", "https://a.example/x?to=${"abcd".repeat(3)}&id=5", "abcd".repeat(3)), ("AT", "https://a.example/x?to=abc", "https://a.example/x?to=abc"), ("AT", "https://a-1b@a.example", "https://a-1b@a.example"), ("NODE_OPTIONS", "-r x --token=${made()}", made())
+    ] {
+        let w = Wish { command: "x" }
+        w.env.insert(name.clone(), value.clone())
+        let said = without("db says $secret here", secrets_of(w))
+        assert said.starts_with("db says [") && said.ends_with(" hidden] here")
+    }
+}
+
+/// The same ones in every run.
+priv fn made_up(mut r: std.rand.Rng, of: Vec<str>, least: u64, most: u64) -> str {
+    let out = ""
+    for _ in 0..least + r.below(most - least + 1) { out.push(of[r.below(of.len())]) }
+    out
+}
+
+test "whatever a variable is called and whatever is in it, a made-up secret is neither shown nor left in an answer" {
+    let r = std.rand.seeded(7)
+    let names = ["A", "B", "DB", "_", "-", "X", "MAIN", "é", "Ü", "user", "Name", "ID", "2", "data", "site", "KEY", "PASS", "c"]
+    let letters = ["a", "b", "k", "q", "x", "z", "A", "B", "K", "Q", "X", "Z", "0", "1", "5", "7", "9", "4"]
+    let signs = ["-", "_", ".", "!", "$$", "%", "é", "😀", "'", "\"", " ", ":", "@", "/", "?", "&", "=", ",", ";", "#", "{", "}", "$${", ":-", "://", "\n", "\\", "Bearer ", "--token", "https://"]
+    let gaps = [" ", ":", "@", "/", "?", "&", "=", ",", ";", "\"", "'", "://"]
+    let odd: Vec<str> = letters.to_vec()
+    odd.append_move(signs.to_vec())
+    for i in 0..3_000u64 {
+        let name = "${made_up(mut r, names.to_vec(), 1, 4)}_"
+        // One digit between two letters is in every one that is made at random and long enough.
+        let secret = "${made_up(mut r, letters.to_vec(), 8, 30)}k7Q"
+        let (before, after) = (made_up(mut r, gaps.to_vec(), 0, 2), made_up(mut r, gaps.to_vec(), 0, 2))
+        let w = Wish { command: "x", url: if i % 2 == 0 { "https://a.example" } else { "" } }
+        let set = [secret.clone(), "$before$secret$after", "https://me:$secret@a.example/x", "https://$secret@a.example", "https://a.example/$secret/x", "https://a.example/?x=$secret", "/tmp/$secret", "Bearer $secret", "a=1;b=$secret", "a.example:80:me:$secret", "http://a.example:80:me:$secret", "me:$secret@a.example:80"]
+        let value = set[r.below(set.len())].clone()
+        if i % 2 == 0 { w.headers.insert(name.clone(), value.clone()) } else { w.env.insert(name.clone(), value.clone()) }
+        if w.shown().contains(secret) { std.test.fail_msg("shown: ${w.shown()}") }
+        let said = without("it says $value, and $secret alone", secrets_of(w))
+        if said.contains(secret) { std.test.fail_msg("in the answer: $said for $name=$value") }
+        // Nothing here may trap, and what is in the question and in the answers never differs.
+        let any = made_up(mut r, odd, 0, 12)
+        let v = Wish { command: any.clone(), args: [any.clone(), "--token", any.clone(), "-H", "${made_up(mut r, odd, 0, 3)}:$any", "https://$any"], url: if i % 3 == 0 { any.clone() } else { "" } }
+        v.env.insert("${made_up(mut r, odd, 0, 3)}", any.clone())
+        v.env.insert("${made_up(mut r, odd, 0, 3)}_OPTIONS", any.clone())
+        v.env.insert("AT", "x://$any")
+        let _ = without(v.shown(), secrets_of(v))
+    }
+}
