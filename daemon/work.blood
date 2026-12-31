@@ -199,7 +199,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
                 tell(agent.id, "note", vitals.accounts.goes_on_text(home, agent.session_account, x, model_of(agent), vitals.core.now_ms()))
             }
         }
-        ending = if turn.accounts.is_empty() { vitals.core.Event.of("paused", "") } else { run_part(turn, began) }
+        ending = if turn.accounts.is_empty() { vitals.core.Event.of("paused", "") } else { run_part(turn, began, path_of(vars)) }
         let last = after.clone()
         if !before.is_empty() {
             after = save_files(home, agent, false) catch { CopyError { message } => { unsure = message; last.clone() } }
@@ -210,7 +210,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
         // Nothing new since the last check would only end the same way again.
         if unsure.is_empty() && after == last { break }
         tell(agent.id, "status", "$CHECKING`$command`")
-        let result = run_part(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, 0) }, [])
+        let result = run_part(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, 0) }, [], path_of(vars))
         if result.kind != "check" {
             ending = result
             break
@@ -262,10 +262,10 @@ priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, before: u64) 
 
 /// Runs one runner and returns the event that ended it, not yet published, so what follows from it can come first. `began` is who was
 /// logged in before it.
-priv fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>) -> vitals.core.Event
+priv fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, path: str) -> vitals.core.Event
     needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
-    match (try run_runner(turn, began)) {
+    match (try run_runner(turn, began, path)) {
         .Ok((end, stuck)) => {
             let e = match end {
                 .Clean(e) => e.clone()
@@ -352,13 +352,13 @@ priv fn picked(own: str, usual: str) -> str { if own.is_empty() { usual.clone() 
 
 priv enum RunnerEnd { Clean(vitals.core.Event), Stopped, Crashed(str) }
 
-/// How the turn ended, and what is to be said about something it started that could not be ended.
-priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>) -> (RunnerEnd, str)
+/// How the turn ended, and what is to be said about something it started that could not be ended. `path` is where it looks for programs.
+priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, path: str) -> (RunnerEnd, str)
     needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
     // The mark is in everything the agent starts.
     let cmd = std.sys.command("/usr/bin/env")
-    cmd.args = ["${vitals.updates.AGENT_MARK}=1", vitals.core.own_program()?, "runner"]
+    cmd.args = ["${vitals.updates.AGENT_MARK}=1", "PATH=$path", vitals.core.own_program()?, "runner"]
     let options = std.sys.SpawnOptions.piped()
     options.stderr = std.sys.Stream.Inherit
     let child = std.sys.spawn_io(gentle(cmd, vitals.core.Hub.home()), options)?

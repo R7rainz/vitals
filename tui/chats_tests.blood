@@ -33,6 +33,34 @@ test "one list holds all chats: this folder first, then the rest, each with the 
     assert rows_now(app) == "a jcode:s1 b jcode:s2 c" && !app.abroad.loads
 }
 
+test "to go on, only chats of this folder and what lies in it show, and Tab shows the rest without losing what was typed" {
+    let app = at_home(100)
+    let c = app.agents.swap_remove(app.find("b") ?? 0) ?? some_agent("b", "idle")
+    app.closed = [vitals.core.Agent { closed: "you", ..c }]
+    app.list_changed(0)
+    app.open_here()
+    assert rows_now(app) == "a b"
+    comes(mut app, [other("s1", "One", "/Users/me/work", 4000), other("s2", "Zebra", "/else", 8000), other("s3", "Three", "/Users/me/work/shop", 2000), other("s4", "Four", "/Users/me/workshop", 9000)], 0)
+    assert rows_now(app) == "a jcode:s1 jcode:s3 b"
+    let text = picture(mut app, 100, false)
+    assert text.contains("Chats in this folder") && text.contains("all folders") && !text.contains("Other folders")
+    press(mut app, "zebra")
+    assert rows_now(app).is_empty() && picture(mut app, 100, false).contains("Tab looks in all folders")
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    assert rows_now(app) == "jcode:s2"
+    let _ = app.on_key(terminal.KEY_TAB, 0)
+    assert rows_now(app).is_empty()
+}
+
+test "in the home folder, which holds everything, nothing is left out" {
+    let app = at_home(100)
+    app.here = "/Users/me"
+    app.user_home = "/Users/me"
+    app.open_here()
+    comes(mut app, [other("s2", "Two", "/else", 8000)], 0)
+    assert app.picker is .Some(p) && !p.here && rows_now(app).contains("jcode:s2") && rows_now(app).contains("c")
+}
+
 test "chats that come later do not move the one under the cursor away" {
     let app = at_home(80)
     app.open_picker(.Agents)
@@ -249,7 +277,7 @@ test "vitals continue and vitals resume with a name find the chats of other prog
     assert rows_now(several).contains("s1") && rows_now(several).contains("s2") && !several.calls.any({ c => c is .TakeOver { .. } })
     let none = started(.Named { word: "zebra" }, chats)
     assert none.picker is .None && none.note.contains("no chat called \"zebra\"")
-    assert rows_now(started(.Choose, chats)) == "jcode:s2 jcode:s3 jcode:s1"
+    assert rows_now(started(.Choose, chats)) == "jcode:s2 jcode:s3"
     // One of ours wins, and nothing is looked for elsewhere.
     let ours = at_home(80)
     assert ours.enter_called("Agent a") && ours.cursor == "a" && ours.calls.all({ c => !(c is .Elsewhere { .. }) })

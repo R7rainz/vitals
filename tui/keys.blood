@@ -66,7 +66,11 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
             }
             .Redraw
         }
-        .Resize { .. } | .Background { .. } | .Focus { .. } => .Redraw
+        .Background { .. } | .Foreground { .. } | .DeviceAttrs => {
+            a.learn_colours(ev)
+            .Redraw
+        }
+        .Resize { .. } | .Focus { .. } => .Redraw
         .Unknown { span } => if a.heard_terminal(raw[span.off..span.off + span.len]) { .Redraw } else { .None }
         _ => .None
     }
@@ -143,6 +147,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         if a.overview { a.start_reading() } else { a.open_overview() }
         return .Redraw
     }
+    if mods & terminal.MOD_CTRL != 0 && a.move_keys(code) { return .Redraw }
     // Like the key for the list, but also while a message is typed.
     if mods & terminal.MOD_CTRL != 0 && code == 'l' {
         a.flip_list()

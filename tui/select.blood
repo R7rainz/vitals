@@ -70,7 +70,11 @@ priv fn part_of(l: Line, from: u64, to: u64) -> str {
     if !l.whole.is_empty() && b >= shown.str_width() { return l.whole[std.num.min<u64>(byte_at(l.whole, a), l.whole.len())..].clone() }
     let text = shown[start..std.num.max<u64>(byte_at(shown, b), start)].clone()
     if start > 0 { return text }
-    "${std.text.repeat(" ", l.own)}${if text.starts_with("• ") && l.pieces[0].text == "• " { "- ${text["• ".len()..]}" } else { text }}"
+    // The signs of a list are ours. Copied, they are Markdown again.
+    for (sign, written) in [("• ", "- "), ("☐ ", "- [ ] "), ("✓ ", "- [x] ")] {
+        if text.starts_with(sign) && l.pieces[0].text == sign { text = "$written${text[sign.len()..]}" }
+    }
+    "${std.text.repeat(" ", l.own)}$text"
 }
 
 /// The lines of item `i` as they are on the screen, in `width` cells of text.
@@ -216,6 +220,11 @@ priv fn App.extend(mut a: App, start: Spot) {
 /// Goes on while the mouse rests behind the edge.
 fn App.on_beat(mut a: App) {
     a.beating = false
+    // The terminal did not say its colours in time.
+    if a.answers < ANSWERS {
+        a.answers = ANSWERS
+        let _ = a.put_on()
+    }
     let .Some(p) = a.press else { return }
     if !p.held || a.pull == 0 { return }
     let start = p.spot

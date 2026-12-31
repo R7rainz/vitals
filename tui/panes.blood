@@ -163,6 +163,8 @@ fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
         if before > 0 { skip -= before.to_i64() }
         // It stands beside the first line that says something.
         let time = if lines.is_empty() || before > 0 || column > 0 { "" } else { a.time_beside(r, i) }
+        // The rows of the person's own words, with the blank ones between them.
+        let words: Vec<u64> = [at for at in 0..lines.len() if !lines[at].pieces.is_empty() && lines[at].pieces[0].ink is .Said]
         for at in 0..lines.len() {
             let l = lines[at]
             let n = before + at
@@ -176,14 +178,21 @@ fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
             }
             if left == 0 { return }
             left -= 1
-            // Without colour the person's own words still stand out.
-            let mine = !blank && l.pieces[0].ink is .You
-            let sign = if lit || glows && mine { a.look.cursor.clone() } else if t.depth is .Mono && mine { ">" } else { " " }
+            let mine = !words.is_empty() && at >= words[0] && at <= words[words.len() - 1]
+            let sign = if lit || glows && mine && !blank { a.look.cursor.clone() } else if !mine { " " } else if t.depth is .Mono { ">" } else { OWN }
             let pieces = light(l.pieces, r.search)
             if selection is .Some(s) && !l.mute && s.cells(i, n) is .Some((x, y)) { pieces = picked_out(pieces, std.u64.saturating_sub(x, l.indent), std.u64.saturating_sub(y, l.indent)) }
             if column == a.focus && l.block > 0 && a.over == .Some((i, l.block)) && (at == 0 || lines[at - 1].block != l.block) { pieces = with_copy(pieces, std.u64.saturating_sub(width, 2 * margin + l.indent)) }
             let at_sign = std.u64.saturating_sub(margin, 2)
-            pieces.insert(0, Piece { text: "${std.text.repeat(" ", at_sign)}$sign${std.text.repeat(" ", margin - at_sign - 1 + l.indent)}", ink: .Mark }) ?? ()
+            let gap = margin - at_sign - 1 + l.indent
+            if l.bar is .Some(x) && x < l.indent {
+                pieces.insert(0, Piece { text: "$BAR${std.text.repeat(" ", l.indent - x - 1)}", ink: .Rule }) ?? ()
+                gap -= l.indent - x
+            }
+            // As far as the text below it goes.
+            let (end, edge) = (l.indent + join_text(l.pieces).str_width() + 1, std.num.min<u64>(std.u64.saturating_sub(width, 2 * margin), l.indent + READ))
+            if l.ruled && end < edge { pieces.push(Piece { text: " ${std.text.repeat("─", edge - end)}", ink: .Rule }) }
+            pieces.insert(0, Piece { text: "${std.text.repeat(" ", at_sign)}$sign${std.text.repeat(" ", gap)}", ink: .Mark }) ?? ()
             if !said.is_empty() { pieces.push(Piece { text: pad_left(said, std.u64.saturating_sub(width, margin + join_text(pieces).str_width())), ink: .Soft }) }
             a.line(mut v, t, width, false, pieces)
         }

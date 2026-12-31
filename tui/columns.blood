@@ -133,6 +133,45 @@ fn App.flip_list(mut a: App) {
     } else { a.list_open = !a.list_open }
 }
 
+/// Ctrl+H, J, K and L go to what is at the left, below, above and at the right, as between the windows of Vim: the list, the chat, its message
+/// box, and chats side by side. `false` when the key keeps its usual meaning: a new line in the box, and Ctrl+L where nothing is at the right.
+fn App.move_keys(mut a: App, code: u32) -> bool {
+    if a.accounts is .Some(_) || a.page is .Some(_) || a.overview || !a.asked.is_empty() { return false }
+    let in_list = a.pane is .List && !a.is_writing()
+    match code {
+        'h' => {
+            if a.is_split() && !in_list && a.focus > 0 { a.step_column(false) } else if !in_list {
+                if a.rows.is_empty() { a.say("There are no agents yet", false) } else {
+                    a.list_open = true
+                    a.go_to_list()
+                }
+            }
+            true
+        }
+        'l' => {
+            if in_list {
+                // In a narrow window the list lies over the chat.
+                if a.width < FULL_PANEL { a.list_open = false }
+                a.write()
+                return true
+            }
+            if !a.is_split() || a.focus + 1 >= a.columns.len() { return false }
+            a.step_column(true)
+            true
+        }
+        'k' => {
+            if a.is_writing() { a.writing = false }
+            true
+        }
+        'j' => {
+            if a.is_writing() { return false }
+            if !in_list { a.write_here() }
+            true
+        }
+        _ => false
+    }
+}
+
 /// Puts the helpers of the agent under the cursor out of sight, or shows them again. `false` when there is nothing to do.
 fn App.fold_team(mut a: App, away: bool) -> bool {
     if a.rows.is_empty() || a.fresh { return false }

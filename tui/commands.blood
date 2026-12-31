@@ -5,7 +5,7 @@ namespace vitals.tui
 
 /// What follows a name. `Words` have to, `Maybe` can.
 @derive(Copy, std.Eq, std.Show)
-pub enum Takes { Nothing, Words, Maybe, Model, Effort, Mode, Account, Setting, Chat, Helper, Pane, Message, Change, Folder, Automation, Part, Tip, Login, Widget, Closing }
+pub enum Takes { Nothing, Words, Maybe, Model, Effort, Mode, Account, Setting, Chat, Helper, Pane, Theme, Message, Change, Folder, Automation, Part, Tip, Login, Widget, Closing }
 
 pub struct Command {
     pub name: str
@@ -66,6 +66,7 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: APP.clone(), name: "deleted", about: "bring back a chat you deleted" }
         Command { group: APP.clone(), name: "setup", about: "an agent fits Vitals to you and your project", takes: .Maybe, example: "calmer colours and fewer notifications", skill: true }
         Command { group: APP.clone(), name: "settings", about: "how Vitals looks and works", takes: .Setting, also: ["config"] }
+        Command { group: APP.clone(), name: "theme", about: "ready colours, shown while you choose", takes: .Theme, also: ["themes"] }
         Command { group: APP.clone(), name: "usage", about: "limits, tokens, money, and this computer", also: ["cost", "stats"] }
         Command { group: APP.clone(), name: "widgets", about: "which numbers stand at the top", takes: .Widget }
         Command { group: APP.clone(), name: "suggestions", about: "what Vitals would change, from how you use it", takes: .Tip, also: ["tips"] }
@@ -198,6 +199,7 @@ fn App.obey(mut a: App, text: str) -> bool {
         "model" | "effort" | "mode" => if !a.choose(name, rest) { a.write_line("/$name ", in_box) }
         "name" => { let _ = a.choose(name, rest) }
         "settings" => if !a.set_by_line(rest) { a.write_line(text, in_box) }
+        "theme" => if rest.is_empty() || !a.set_by_line("theme.name $rest") { a.write_line("/theme ", in_box) }
         "login" => if std.text.ascii_lower_str(rest) == "another" { a.start_login("") } else { a.login_named(rest) }
         "agent" => a.form = .Some(a.setup_form())
         "copy" => a.copy_command(rest)
@@ -212,7 +214,7 @@ fn App.obey(mut a: App, text: str) -> bool {
         "deleted" => a.open_deleted()
         "close" => a.close_chat(rest)
         "closed" => a.open_picker(.Closed)
-        "resume" => if rest.is_empty() { a.open_picker(.Agents) } else if !a.enter_called(rest) { a.look_for(rest) }
+        "resume" => if rest.is_empty() { a.open_here() } else if !a.enter_called(rest) { a.look_for(rest) }
         // Without a team to show there is still the list of all it ever had.
         "helpers" if rest.is_empty() => if !a.switch_team() { a.write_line("/helpers ", in_box) }
         // Says why there is nothing to choose.
