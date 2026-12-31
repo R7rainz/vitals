@@ -297,6 +297,45 @@ test "behind an answer the person's message comes next in any case, and one of o
     assert u.next_behind(q, "auto m high true", "m high true") is .Some(j) && j.from == "you" && u.waiting.len() == 1
 }
 
+test "after a Ctrl+C for the message that waits, more of them do nothing until three seconds after it began" {
+    let s = QueueState { waiting: [say("one"), say("two")] }
+    assert s.pressed("a", 1000) is .Ends
+    // However long the turn takes to end.
+    assert s.pressed("a", 1200) is .Nothing && s.pressed("a", 60_000) is .Nothing
+    let _ = s.waiting.remove(0)?
+    s.message_begins("a", 61_000)
+    assert s.pressed("a", 61_100) is .Nothing && s.pressed("a", 63_999) is .Nothing
+    // The next one that waits gets its own, and without any it is the usual stop.
+    assert s.pressed("a", 64_000) is .Ends && s.pressed("a", 64_100) is .Nothing
+    let _ = s.waiting.remove(0)?
+    s.message_begins("a", 65_000)
+    assert s.pressed("a", 68_000) is .Stops && s.pressed("a", 68_001) is .Stops
+    // A message that began without such a press changes nothing, and neither does another chat.
+    s.message_begins("a", 70_000)
+    assert s.pressed("a", 70_001) is .Stops && s.pressed("b", 70_001) is .Stops
+}
+
+test "while a turn ends for the person's message, that one goes first, even when it was just read, and the rest stays" {
+    provide { Queue.Live } {
+        for from in ["you", "helpers", "wake:1", "b", "you"] { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: from.clone(), late: true }) }
+        assert !Queue.makes_room("a") && Queue.pressed("a", 1000) is .Ends && Queue.makes_room("a")
+        assert Queue.was_read("a", 4) is .None && Queue.was_read("a", 3) is .Some(_)
+        assert Queue.finish("a") is .Some(j) && j.from == "you" && j.had
+        // A stop that was asked for before it began comes too late, unless it is one of everything.
+        Queue.message_begins("a", 2000)
+        assert !Queue.makes_room("a") && Queue.spares("a", 2100) && !Queue.spares("a", 5000)
+        Queue.stops_all("a")
+        assert !Queue.spares("a", 2100)
+        assert Queue.finish("a") is .Some(j) && j.from == "helpers" && Queue.finish("a") is .Some(k) && k.from == "wake:1" && Queue.finish("a") is .None
+        // No account was free for it, so it goes with a later turn. What waits behind that one was not pressed for.
+        for _ in 0..2 { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: "you", late: true }) }
+        assert Queue.pressed("a", 9000) is .Ends
+        Queue.finish_paused("a")
+        for _ in 0..2 { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: "you", late: true }) }
+        assert !Queue.makes_room("a") && Queue.pressed("a", 9500) is .Ends
+    }
+}
+
 test "another thread is asked for when the last one that waited has got a job" {
     provide { Queue.Live, std.tasks.PoolTasks } {
         assert Queue.submit(sent("a", "you")) && Queue.take() is .Some(_) && Queue.needs_thread()

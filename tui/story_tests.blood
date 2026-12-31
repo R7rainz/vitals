@@ -153,9 +153,12 @@ test "a message for a working agent waits apart until its turn starts, and a sto
     let theirs = vitals.core.Event { why: "a2", ..ev(3, "message", "${WAITS}And hurry") }
     let _ = s.fill([ev(1, "user", "Go"), later, theirs])
     assert shown(s) == "Asked: Go" && s.waiting.len() == 2
-    let _ = s.fill([ev(4, "stopped", "Stopped")])
+    // One that only made room for the person's message drops nothing.
+    let _ = s.fill([vitals.core.Event { why: vitals.core.NEXT, ..ev(4, "stopped", "Stopped") }])
+    assert s.waiting.len() == 2
+    let _ = s.fill([ev(5, "stopped", "Stopped")])
     assert s.waiting == [Waiting { text: "And the docs", from: "you" }]
-    let _ = s.fill([ev(5, "user", "And the docs")])
+    let _ = s.fill([ev(6, "user", "And the docs")])
     assert s.waiting.is_empty() && shown(s).ends_with("Asked: And the docs")
 }
 

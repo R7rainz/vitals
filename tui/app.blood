@@ -188,6 +188,8 @@ pub struct App {
     pub leaving: bool = false
     /// When Ctrl+C was pressed without anything to stop.
     pub pressed_at: u64 = 0
+    /// Until then a Ctrl+C neither closes the app nor empties the box: the one before it made room for the person's message.
+    pub spared_until: u64 = 0
     /// The Git branch of folders, and which one was read last.
     pub branches: Map<str, str> = Map.new()
     pub branch_of: str = ""
@@ -563,6 +565,9 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             if a.update(text) { a.list_changed(a.row_at()) }
         }
         .Stop { id } | .StopTurn { id } => {
+            let did = std.json.decode<vitals.daemon.TurnStop>(text) ?? vitals.daemon.TurnStop {}
+            if did.spares > 0 { a.spared_until = a.now + did.spares }
+            if !did.note.is_empty() { return a.say(did.note, false) }
             // One that asks may have ended its turn already. Only the daemon knows.
             let asks = a.find(id) is .Some(i) && a.agents[i].state == "needs_you"
             a.say(if asks { "${a.name_of(id)} stops, if it still works" } else { "${a.name_of(id)} is being stopped" }, false)

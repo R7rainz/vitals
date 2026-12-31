@@ -73,6 +73,10 @@ struct InsightAnswer { accept: bool }
 @derive(std.Json)
 struct Deleted { @std.Json(omit_empty: true) kept: str }
 
+/// What a Ctrl+C in a chat did, where it was not the usual stop. `spares` is for how long another one stops nothing, in milliseconds.
+@derive(std.Json)
+pub struct TurnStop { pub note: str = "", pub spares: u64 = 0 }
+
 /// How many open apps were told to go to the agent.
 @derive(std.Json)
 pub struct Shown { pub apps: u64 }
@@ -264,10 +268,8 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                 }
                 R_STOP => {
                     let query = std.bytes.to_str(req.query()) ?? ""
-                    // The person's own message goes on right after it, so only this turn makes room.
-                    if (std.url.query_param(query, "only") ?? "") == "turn" && Queue.is_yours(Job { agent: agent.id.clone(), prompt: "", from: "" }) {
-                        vitals.core.Hub.ask_stop(agent.id)
-                    } else { stop_agent(agent, std.url.query_param(query, "by") ?? "") }
+                    if (std.url.query_param(query, "only") ?? "") == "turn" { return stop_turn(agent) }
+                    stop_agent(agent, std.url.query_param(query, "by") ?? "")
                     current(agent.id)
                 }
                 R_SETUP => {
@@ -461,6 +463,24 @@ priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
     } catch {
         http.Answered { .. } => problem(422, "The request is not in the expected form")
         std.sys.IoError { kind, .. } => problem(500, "The answer could not be saved ($kind)")
+    }
+}
+
+/// Ctrl+C in a chat. When the person's own message waits there, only the turn makes room for it.
+priv fn stop_turn(agent: vitals.core.Agent) -> http.Response
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+{
+    let helpers = below(agent.id).filter({ h => occupied(h) }).len()
+    match Queue.pressed(agent.id, vitals.core.now_ms()) {
+        .Ends => {
+            vitals.core.Hub.ask_stop(agent.id)
+            http.Response.json(200, TurnStop { note: "Ends this turn and starts your message", spares: SPARED_MS })
+        }
+        .Nothing => http.Response.json(200, TurnStop { note: "Your message has started. Ctrl+C again stops the agent${if helpers == 0 { "" } else if helpers == 1 { " and 1 helper" } else { " and $helpers helpers" }}" })
+        .Stops => {
+            stop_agent(agent, "")
+            http.Response.json(200, TurnStop {})
+        }
     }
 }
 

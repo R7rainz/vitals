@@ -1369,6 +1369,54 @@ if prompt == "go": stay()
             self.assertEqual((a["state"], a["cut_off"], a["answered"]), ("idle", False, False), a["doing"])
             self.assertIn("the command in the background: Watch the CI run", a["doing"])
 
+    def test_a_stop_for_the_persons_next_message_leaves_the_helpers_at_work(self):
+        self.claude_that(self.BEHIND + """
+if prompt == "lead": behind("Watch the CI run"), until("never")
+if prompt.startswith("help"): until("never")
+""")
+        lead = self.new("lead")
+        self.wait(lead, "working")
+        helpers = [self.helper(lead, f"help {n}") for n in range(3)]
+        for id in helpers: self.wait(id, "working")
+        self.assertTrue(self.until(lambda: self.agent(lead)["behind"] == 1))
+        self.answer(lead, "Use cents")
+        time.sleep(0.5)
+        self.assertEqual(self.agent(lead)["turns"], 1)
+        self.call("POST", f"/api/agents/{lead}/stop?only=turn")
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "idle", seconds=20))
+        self.assertEqual(self.said(lead), [("user", "lead"), ("user", "Use cents")])
+        self.assertEqual([e["text"] for e in self.events(lead, "stopped")], ["Stopped. That also ended the command in the background: Watch the CI run"])
+        self.assertEqual({self.agent(id)["state"] for id in helpers}, {"working"})
+        # With nothing of the person's waiting it stops them too, as before.
+        time.sleep(3)
+        self.answer(lead, "lead")
+        self.wait(lead, "working")
+        self.call("POST", f"/api/agents/{lead}/stop?only=turn")
+        for id in [lead, *helpers]: self.wait(id, "stopped", seconds=20)
+
+    def test_a_stop_for_the_persons_next_message_keeps_what_others_sent(self):
+        runs = self.claude_that(self.HEARS + """
+sys.stdout.flush()
+if prompt == "lead": until("never")
+if prompt.startswith("help"): print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Result of " + prompt}]}}), flush=True)
+""")
+        lead = self.new("lead")
+        self.wait(lead, "working")
+        helpers = [self.helper(lead, f"help {n}") for n in range(2)]
+        for id in helpers: self.wait(id, "idle")
+        self.assertTrue(self.until(lambda: "message" in self.kinds(lead)))
+        other = self.new("other")
+        self.wait(other, "idle")
+        self.answer(lead, "Use dots", **{"from": other}), self.answer(lead, "Use cents")
+        before = len(runs())
+        self.call("POST", f"/api/agents/{lead}/stop?only=turn")
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 4 and self.agent(lead)["state"] == "idle", seconds=20))
+        # The person's comes first, and each of the others once.
+        self.assertEqual([e["why"] for e in self.events(lead, "user")], ["you", "you", "helpers", other])
+        prompts = [r["prompt"] for r in runs()[before:]]
+        self.assertEqual((prompts[0], prompts[2], len(prompts)), ("Use cents", "Use dots", 3))
+        self.assertTrue("Your helpers are done" in prompts[1] and "Result of help 0" in prompts[1] and "Result of help 1" in prompts[1], prompts[1])
+
     def test_after_an_answer_another_account_takes_over_the_newest_message(self):
         for when in ("unread", "read", "begun"):
             for copies in (False, True):
@@ -1461,29 +1509,36 @@ stay()
         self.assertIn("The end of its login ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
         self.assertEqual(self.read(f"{self.home}/cfg-asked").split(), ["go"])
 
-    def test_a_stop_for_the_persons_next_message_leaves_the_helpers_at_work(self):
-        self.claude_that(self.BEHIND + """
-if prompt == "lead": behind("Watch the CI run"), until("never")
-if prompt.startswith("help"): until("never")
+    def test_a_hasty_second_ctrl_c_stops_nothing(self):
+        self.claude_that(self.HEARS + """
+sys.stdout.flush()
+if prompt.startswith(("work", "help")): until("never")
 """)
-        lead = self.new("lead")
+        lead = self.new("work")
         self.wait(lead, "working")
-        helpers = [self.helper(lead, f"help {n}") for n in range(3)]
-        for id in helpers: self.wait(id, "working")
-        self.assertTrue(self.until(lambda: self.agent(lead)["behind"] == 1))
-        self.answer(lead, "Use cents")
-        time.sleep(0.5)
-        self.assertEqual(self.agent(lead)["turns"], 1)
-        self.call("POST", f"/api/agents/{lead}/stop?only=turn")
-        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "idle", seconds=20))
-        self.assertEqual(self.said(lead), [("user", "lead"), ("user", "Use cents")])
-        self.assertEqual([e["text"] for e in self.events(lead, "stopped")], ["Stopped. That also ended the command in the background: Watch the CI run"])
-        self.assertEqual({self.agent(id)["state"] for id in helpers}, {"working"})
-        # With nothing of the person's waiting it stops them too, as before.
-        self.answer(lead, "lead")
-        self.wait(lead, "working")
-        self.call("POST", f"/api/agents/{lead}/stop?only=turn")
-        for id in [lead, *helpers]: self.wait(id, "stopped", seconds=20)
+        helper = self.helper(lead, "help")
+        self.wait(helper, "working")
+        press = lambda: self.call("POST", f"/api/agents/{lead}/stop?only=turn")[1]
+        self.answer(lead, "work with cents")
+        self.assertEqual(press(), {"note": "Ends this turn and starts your message", "spares": 3000})
+        again = {"note": "Your message has started. Ctrl+C again stops the agent and 1 helper", "spares": 0}
+        # While the turn still ends, and after the message has begun.
+        self.assertEqual((press(), press()), (again, again))
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "working", seconds=10))
+        self.assertEqual(press(), again)
+        time.sleep(1)
+        self.assertEqual((self.agent(lead)["state"], self.agent(helper)["state"], self.said(lead)), ("working", "working", [("user", "work"), ("user", "work with cents")]))
+        # `s` and `vitals stop` mean all of it at any time, and so does the next one after that.
+        time.sleep(2.5)
+        self.assertEqual(press(), {"note": "", "spares": 0})
+        for id in (lead, helper): self.wait(id, "stopped", seconds=20)
+        self.answer(lead, "work"), self.wait(lead, "working"), self.answer(lead, "work with dots")
+        helper = self.helper(lead, "help")
+        self.wait(helper, "working")
+        press()
+        self.assertTrue(self.until(lambda: self.agent(lead)["doing"] and self.agent(lead)["turns"] == 4, seconds=10))
+        self.call("POST", f"/api/agents/{lead}/stop")
+        for id in (lead, helper): self.wait(id, "stopped", seconds=20)
 
     def test_a_yes_that_was_written_before_a_question_does_not_answer_it(self):
         runs = self.claude_that(self.HEARS + """

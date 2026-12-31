@@ -244,6 +244,8 @@ fn below(id: str) -> Vec<vitals.core.Agent> needs { vitals.core.Hub } {
 /// Stops an agent and the helpers working for it. `by` is the agent that asks, empty for the person.
 pub fn stop_agent(agent: vitals.core.Agent, by: str) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let helpers = below(agent.id).filter { a => occupied(a) || a.paused }
+    Queue.stops_all(agent.id)
+    for h in helpers { Queue.stops_all(h.id) }
     // The lead goes first, so a helper that ends now does not wake it.
     if occupied(agent) { vitals.core.Hub.ask_stop(agent.id) } else if !helpers.is_empty() { tell(agent.id, "stopped", "Stopped, together with its helpers") }
     for h in helpers { vitals.core.Hub.ask_stop(h.id) }

@@ -268,3 +268,13 @@ test "one that went on by itself after its command hears of that after a cut" {
     let told = resume_prompt([vitals.core.Event.of(kind, text) for (kind, text) in [("user", "Watch it"), ("done", ""), ("woke", "Background command \"CI\" completed"), ("tool", "Reads the log")]])
     assert told.contains("Background command \"CI\" completed. You had started it in the background") && told.contains("- Reads the log") && !told.contains("Watch it")
 }
+
+test "what others sent outlasts a stop that only made room for the person's message, and no other stop" {
+    for (why, left) in [(vitals.core.NEXT, ["Done", "Use dots"].to_vec()), ("", Vec.new<str>())] {
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("tool", "Editing a"), waits("Done", "helpers"), waits("Milk", "you"), waits("Use dots", "b1"), ended(why), past("user", "Milk")]
+        assert unread(events) == left && with_unread("Milk", events) == "Milk"
+        // Each has a turn of its own then.
+        for text in left { events.push(past("done", "")); events.push(past("user", text)) }
+        assert unread(events).is_empty()
+    }
+}
