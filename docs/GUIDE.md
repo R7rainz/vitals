@@ -667,10 +667,12 @@ in Vitals. `/mcp` is the same.
   **In `ask`** you say yes to each call, and see the server, the tool and all that it is given.
 - **Whether a tool changes nothing is what its server says.** Vitals cannot check that. Switch a server off when you do not trust it.
 - **The servers of a project** run only after your `/trust`, and are off again when its `.mcp.json` changes. The question and `/servers` show what each
-  one would start, or which address it opens, with all its settings. Of a very long one you see the beginning. What could be a password shows as
-  `[hidden]`. A variable or header is shown when it says what runs, such as `NODE_OPTIONS`, or when it is harmless, such as `LEVEL=debug`. Any other
-  reads `[hidden, 24 letters]`: when you do not know what that is, look into `.mcp.json` before you say yes. A plain word after `--password` is shown,
-  because it could also be the program that runs.
+  one would start, or which address it opens, with all its settings. A yes counts only when every server has a row on the screen: with many of them, make
+  the window taller. The program and the package are always there. Of a very long one the middle is left
+  out, and it says how much. What could be a password shows as `[hidden]`, also within options such as `JAVA_OPTS`. With `has shell signs` beside it there
+  is a `;` or the like in it, which no normal password needs. A variable or header is shown when it says what runs, such as `NODE_OPTIONS`, or when it is
+  harmless, such as `LEVEL=debug`. Any other reads `[hidden, 24 letters]`: when you do not know what that is, look into `.mcp.json` before you say yes. In
+  `npx --token some-word` the word is shown, because it could also be the package that runs. After `-p` or `-u` Vitals cannot know that it is a password.
 - **Passwords** in the settings of a server reach only that server. They are taken out of what it answers, but for those with fewer than 8 letters,
   which stand in normal text too often.
 - **A server that can change things runs once for each agent**, so that no agent works in the page or the account that another one opened. One that

@@ -66,7 +66,9 @@ pub fn servers_in(home: str, lists: str, dir: str) -> Vec<Server> needs { std.sy
     let key = (std.sys.Fs.read_text("$home/key") ?? "").trim().clone()
     let off = off_list(home)
     let out: Vec<Server> = []
-    for f in found_in(lists, dir, project) {
+    let found = found_in(lists, dir, project)
+    let room = MAX_ALL / std.num.max<u64>(found.filter({ f => f.from == PROJECT }).len(), 1)
+    for f in found {
         let wish = try std.json.decode<Wish>(f.value.encode())
         let why = if f.off || off.contains(mark_of(f.from, f.name, project)) { "off" } else if f.from == PROJECT && !trusted { "trust" } else if wish is .Ok(w) { w.problem() } else { "Its settings cannot be read" }
         // The first of a name that could count does. What is off makes no room for another one.
@@ -74,7 +76,7 @@ pub fn servers_in(home: str, lists: str, dir: str) -> Vec<Server> needs { std.sy
         out.push(Server {
             name: f.name.clone(), from: f.from.clone(), id: vitals.core.server_seal(key, "${f.from} $project ${f.name} ${f.value.encode()}")
             is_program: wish is .Ok(w) && w.url.is_empty(), why_not: why
-            what: if f.from == PROJECT && wish is .Ok(w) { w.shown() } else { "" }
+            what: if f.from == PROJECT && wish is .Ok(w) { w.shown(room) } else { "" }
         })
     }
     out.sort_by({ a, b => a.name.cmp(b.name) })
@@ -83,7 +85,7 @@ pub fn servers_in(home: str, lists: str, dir: str) -> Vec<Server> needs { std.sy
 
 /// What the project of `dir` would start or open once it is trusted, as `name: what`.
 pub fn starts_of(home: str, lists: str, dir: str) -> Vec<str> needs { std.sys.Fs } {
-    [if s.what.is_empty() { "${one_word(s.name)}: ${s.why_not}" } else { "${one_word(s.name)}: ${s.what}" } for s in servers_in(home, lists, dir) if s.from == PROJECT]
+    ["${clipped(one_word(s.name), LEAST)}: ${if s.what.is_empty() { s.why_not } else { s.what }}" for s in servers_in(home, lists, dir) if s.from == PROJECT]
 }
 
 /// Those that count.

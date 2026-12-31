@@ -405,11 +405,14 @@ flowchart LR
   without a call, and when no agent that is still there has used it. It writes `rests` or `works` whenever that changes: of more than 6 that rest,
   the daemon ends the one that did so for the longest time. Agents in one folder share it only when each tool says that it changes nothing.
 - **Before a yes the person sees what a project's server would start,** in the question and in `/servers`. Rules in `servers/hide.blood`, showing in
-  `servers/shown.blood`. An **argument** is what runs, so the doubt goes to showing it: only the value behind a name with `key`, `token`, `secret`,
-  `password` or `auth` and a password in an address show as `[hidden]`, and never one with a sign that a shell acts on, one that can name a package or
-  a file, or code behind an option such as `-e`. For a **variable or header** the doubt goes to hiding it: it reads `[hidden, 24 letters]` unless its name says what
-  runs (`STEERS`, `PLACES`: `NODE_OPTIONS`, `PATH`), it only names a value of this computer (`${TOKEN}`), or it is harmless and its name says nothing of
-  a secret (`SECRET_PARTS`). Of an address in it the host stays in sight.
+  `servers/shown.blood`, and which word says what starts in `servers/starts.blood`. An **argument** is what runs, so the doubt goes to showing it: only the
+  value behind a name with `key`, `token`, `secret`, `password` or `auth` and a password in an address show as `[hidden]`. As long as what starts is not in
+  sight yet, as in `npx --token word`, a word that can name a package is shown. After that it is hidden whatever it looks like, and one with a sign that a
+  shell acts on reads `[hidden, has shell signs]`. It stays in sight where a shell or an option such as `-e` would run it. Options in a variable
+  (`OPTIONS`: `JAVA_OPTS`, `NODE_OPTIONS`) are read word by word in the same way. For a **variable or header** the doubt goes to hiding it: it reads
+  `[hidden, 24 letters]` unless its name says what runs (`STEERS`, `PLACES`: `GIT_SSH_COMMAND`, `PATH`), it only names a value of this computer
+  (`${TOKEN}`), or it is harmless and its name says nothing of a secret (`SECRET_PARTS`, without `PLAIN_WORDS` such as `keycloak`). Of an address in it the
+  host stays in sight. All servers of a project share `MAX_ALL` letters. The program and what it starts are never left out, and each cut is said.
 - **Only the keeper uses `env` and `headers`.** They go to a program as its environment and to `curl` through stdin. What a server says is cleaned of
   what the question hides before anybody gets it, by the same function, and what the question shows stays readable. The daemon and the tools know a
   server by its name and `id`.
