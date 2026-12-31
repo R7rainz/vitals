@@ -65,7 +65,8 @@ What the person writes (`yours`) is read as soon as the engine can, and never co
 - While the model thinks or writes, nothing is cut off. The message is read when that reply ends, before the next request.
 - A command that runs moves to the background by the message alone, once it has run for about 3 seconds. The agent hears that it goes on, reads
   the message, and gets the result later. Claude Code does this itself when it is sent the `control_request` `background_tasks`, which is Ctrl+B in
-  its own window. For our own engine see `engines/api_behind.blood`. There, calls of the same reply that had not started do not run, and say so.
+  its own window. For our own engine see `engines/api_behind.blood`. There, calls of the same reply that had not started do not run, and say so,
+  and the commands in the background go on while another tool works or waits for a yes.
 - `person_text` in `engines/note.blood` puts words around it: do what the message asks, then go on with the work, unless it says otherwise.
 - Ctrl+C while it waits sends `{"id","now":true}`. Then the engine also cuts off what the model thinks or writes (`interrupt` for Claude Code). The
   turn goes on, so there is no `stopped`. An engine that cannot do it says so with `read` and `ok` = false. Then the turn ends with `stopped` and
@@ -73,7 +74,10 @@ What the person writes (`yours`) is read as soon as the engine can, and never co
 - A tool of ours that only waits asks `GET /api/agents/{id}/waits` about once a second (`person_waits` in `tools/local_api.blood`). On
   `{"person":true}` it returns early, says how to get the rest, and leaves what it waited for running.
 - What helpers, other agents and reminders send does none of this.
-- An open question to the person stays open, and nothing is cut off while a step waits for their yes. The message is read after that.
+- An open question to the person stays open, and nothing is cut off while a step waits for their yes. The message is read after that. So with a
+  message waiting, Ctrl+C at such a question never stops the turn, however often. An answer, or `vitals stop`, does.
+- A Claude Code that says nothing to `interrupt` for 2 seconds hangs, and is ended for the message. One that began a step with a question in the
+  same milliseconds in which `interrupt` left drops that step. The question then stays until the turn ends, and a yes runs nothing.
 
 Claude Code gets the prompt and the notes as `--input-format stream-json`. With `--replay-user-messages` it sends each back when it has read it.
 While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,

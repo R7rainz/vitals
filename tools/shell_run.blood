@@ -3,6 +3,8 @@ namespace vitals.tools
 
 /// How often a program that prints nothing is checked for its end.
 pub const TICK_NS: u64 = 100_000_000
+/// How many reads one look makes at most. Something may print on without end.
+const MAX_READS: u64 = 64
 
 /// Keeps the start and the end of a long output, which is where the useful parts are.
 priv struct Kept {
@@ -67,15 +69,21 @@ pub fn Running.ran_ms(r: Running) -> u64 needs { std.sys.Clock } { std.u64.satur
 /// Takes what it printed, and waits up to `wait_ns` for more.
 pub fn Running.look(mut r: Running, wait_ns: u64) needs { std.sys.Clock } {
     if r.over { return }
-    if r.ran_ms() >= r.seconds * 1000 { r.over = true; return }
+    // Its end comes before its limit, because it may have ended long before anybody looked.
     if r.exit is .None { r.exit = if r.closed { r.child.wait_within(wait_ns) ?? .None } else { r.child.try_wait() ?? .None } }
-    if r.closed { r.over = r.exit is .Some(_); return }
-    let chunk = std.bytes.Bytes.new()
-    match try r.child.read_stdout_within(mut chunk, wait_ns) {
-        .Ok(_) => if chunk.is_empty() { r.closed = true } else { r.kept.push(chunk) }
-        // Silence after the end: a process left in the background still holds the pipe.
-        .Err(e) => r.over = r.exit is .Some(_) || !(e.kind is std.sys.IoKind.TimedOut)
+    let late = r.ran_ms() >= r.seconds * 1000
+    if r.closed { r.over = late || r.exit is .Some(_); return }
+    // All that is there. One read brings little, and a program that prints a lot would stand still until the next look.
+    for n in 0..MAX_READS {
+        let chunk = std.bytes.Bytes.new()
+        match try r.child.read_stdout_within(mut chunk, if n == 0 && !late { wait_ns } else { 0 }) {
+            .Ok(_) => if chunk.is_empty() { r.closed = true } else { r.kept.push(chunk) }
+            // Silence after the end: a process left in the background still holds the pipe.
+            .Err(e) => r.over = (n == 0 && r.exit is .Some(_)) || !(e.kind is std.sys.IoKind.TimedOut)
+        }
+        if chunk.is_empty() { break }
     }
+    if late { r.over = true }
 }
 
 /// Ends it, if it has not ended. Afterwards nothing it started in its process group is left.

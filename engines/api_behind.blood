@@ -34,6 +34,26 @@ fn Beside.look(mut b: Beside) needs { std.sys.Stdio, std.sys.Process, std.sys.Cl
     if b.ended.len() > had { b.tell() }
 }
 
+/// Does `work`, and meanwhile looks at them in a thread of its own.
+@inline
+fn Beside.during(mut b: Beside, work: || -> Option<vitals.tools.ToolOutput>) -> Option<vitals.tools.ToolOutput> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let held = Beside.new()
+    std.mem.swap(mut b, mut held)
+    let (all, done) = (std.sync.Mutex.new(move held), std.sync.WaitFlag.new())
+    let out = scope {
+        let looks = fork { while !done.wait_timeout(vitals.tools.TICK_NS) { all.with({ mut b => b.look() }) } }
+        let out = work()
+        done.notify_all()
+        looks.join_ok()
+        out
+    }
+    std.sync.WaitFlag.close(move done)
+    let back = std.sync.Mutex.into_inner(move all)
+    std.mem.swap(mut b, mut back)
+    back.close()
+    out
+}
+
 fn Beside.len(b: Beside) -> u64 { b.all.len_linear() }
 fn Beside.is_empty(b: Beside) -> bool { b.all.is_empty_linear() }
 

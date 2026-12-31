@@ -47,7 +47,7 @@ priv fn hear_daemon(came: std.bytes.Bytes, alone: std.sync.Shared<std.sync.Mutex
     std.sys.Process.exit(3)
 }
 
-priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> u8 needs { std.sys.Host } {
+priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     if !turn.check.is_empty() {
         emit(check_event(turn))
         return 0
@@ -281,7 +281,7 @@ fn read_turn(mut rest: std.bytes.Bytes) -> Turn needs { std.sys.Stdio } fails { 
     }
 }
 
-priv fn run_engine(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host } {
+priv fn run_engine(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host, std.tasks.Tasks } {
     match account.kind {
         "claude" => run_claude(turn, account, mail)
         "api" => run_api(turn, account, mail)

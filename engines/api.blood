@@ -35,7 +35,7 @@ priv struct Talk {
     helper: bool = false
 }
 
-pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host } {
+pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host, std.tasks.Tasks } {
     let name = account.shown()
     let .Some(base) = account.base() else {
         return Ending.Failed("The address of $name is not allowed. It must start with https://")
@@ -112,7 +112,7 @@ priv fn Talk.remember(mut t: Talk, lines: Vec<str>) needs { std.sys.Fs } fails {
 
 /// Between two requests it reads what came in. It ends with the answer, or when no command of it runs in the background any more. Until then it
 /// says `done` with each answer, and goes on with the next message or with what a command brought.
-priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) needs { std.sys.Host } fails { Halt, std.sys.IoError } {
+priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) needs { std.sys.Host, std.tasks.Tasks } fails { Halt, std.sys.IoError } {
     let step: u64 = 0
     let (begun, rests) = (false, false)
     while step < MAX_STEPS {
@@ -183,7 +183,7 @@ priv fn Talk.used(t: Talk, reply: Reply) -> vitals.core.Event {
 priv fn user_line(text: str) -> str { "{\"role\":\"user\",\"content\":${quoted(text)}}" }
 
 /// Runs one tool and shows it to the person. `skip` is when a message of theirs comes before it.
-priv fn run_call(t: Talk, call: Block, skip: bool, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) -> Outcome needs { std.sys.Host } {
+priv fn run_call(t: Talk, call: Block, skip: bool, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) -> Outcome needs { std.sys.Host, std.tasks.Tasks } {
     let (text, why) = describe(call.name, call.text)
     emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_INPUT), call: call.id.clone() })
     let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port, mode: t.turn.mode.clone(), call: call.id.clone() }
@@ -191,13 +191,20 @@ priv fn run_call(t: Talk, call: Block, skip: bool, mail: std.sync.Shared<std.syn
     // The daemon's own API is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     let out = provide { http.DnsLookup, http.ClientFetch(local) } {
-        if skip { vitals.tools.ToolOutput { ok: false, text: NOT_RUN, refused: true } } else if call.name != "run_command" { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) } else {
-            vitals.tools.kept_from(call.name, input, caller) ?? beside.run(call, t.turn.dir, mail)
+        if skip { vitals.tools.ToolOutput { ok: false, text: NOT_RUN, refused: true } } else {
+            // Both may take long: a tool, and the question to the person before a command.
+            let done = if beside.is_empty() { all_but_command(t, call.name, input, caller) } else { beside.during({ => all_but_command(t, call.name, input, caller) }) }
+            done ?? beside.run(call, t.turn.dir, mail)
         }
     }
     let shown = clip(without_key(out.text, t.key), MAX_TOOL_TEXT)
     emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL), call: call.id.clone(), why: if out.refused { vitals.core.REFUSED } else { "" } })
     Outcome { id: call.id.clone(), ok: out.ok, text: shown }
+}
+
+/// The whole tool, or of a command only what may keep it from running. `.None` when that may start now.
+priv fn all_but_command(t: Talk, name: str, input: str, caller: vitals.tools.Caller) -> Option<vitals.tools.ToolOutput> needs { http.Client, std.sys.Host } {
+    if name == "run_command" { vitals.tools.kept_from(name, input, caller) } else { .Some(vitals.tools.run_tool(name, input, t.turn.dir, t.skills, caller)) }
 }
 
 /// Nothing that leaves this engine may contain the key, even when a server or a command prints it.
