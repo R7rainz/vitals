@@ -8,6 +8,7 @@ wrong number here is a bug like any other.
 ```sh
 ./build.sh
 python3 tests/compare.py                # starting, memory, processor time, typing. No account, nothing is sent
+python3 tests/compare.py turns          # Vitals and jcode at work, with a made-up model on this computer. No account, nothing is sent
 python3 tests/compare.py first work     # a real task, with your Claude Code login. It costs a few cents
 python3 tests/compare.py settle long    # two more looks at memory, see below. No account, nothing is sent
 ```
@@ -35,6 +36,9 @@ computer of GitHub, in your own fork too.
 - **First start** means that nothing of the program runs yet. **Later** means that it was open before, so the background part of Vitals
   and jcode is running. Claude Code has none.
 - **A typed letter** is timed from the key to its picture in the terminal's stream, 100 letters a run, each a different one.
+- **At work** (`turns`) Vitals and jcode talk to the same made-up model with an API key each. It answers at once and in the same words, so what
+  is left is the program's own time: from Enter to the first word, ten commands in a row, and five windows with 20 commands each. With a
+  Claude login Vitals runs Claude Code instead, which this does not show. Vitals saves the project before a turn, so that `/undo` works.
 - **Processor time** is what all processes use in one minute with five windows open and nobody typing.
 
 ### Is it fair?
@@ -53,7 +57,7 @@ With a real task, Vitals and Claude Code use the same login, model and words. Tw
 - Vitals starts Claude Code for each turn, so its memory comes on top. That is counted here.
 - Vitals has one window open, as a person would. Claude Code runs as `claude -p`, without any window, which is the least it can use.
 
-jcode is only measured at rest. Its work was not compared.
+jcode is not in `work`, so nothing here compares it on a real task with a real model.
 
 ## What the README promises, and what proves it
 
