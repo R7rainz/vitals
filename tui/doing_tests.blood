@@ -19,6 +19,9 @@ test "without an answer it says why, when the next try comes and which one that 
     let e = vitals.core.Event.retry(0, 8000, 2, 10)
     assert now_said(in_phase("retries", e.detail), 3000) == "No answer from the model. Next try in 6s, 2 of 10"
     assert now_said(in_phase("retries", e.detail), 9000) == "No answer from the model. Trying again, 2 of 10"
+    assert now_said(in_phase("retries", e.detail), 8900) == "No answer from the model. Next try in 1s, 2 of 10" && now_said(in_phase("retries", e.detail), 21_000) == "No answer from the model. Trying again 12s, 2 of 10"
+    // The wait lies flat, the try itself rolls.
+    assert !rolls(phase_shown(in_phase("retries", e.detail), 8900)) && rolls(phase_shown(in_phase("retries", e.detail), 9000))
     assert now_said(in_phase("retries", vitals.core.Event.retry(529, 0, 1, 0).detail), 1000) == "The model has too much to do. Trying again"
     assert now_said(in_phase("retries", "no json"), 1000) == "The model has trouble. Trying again"
 }

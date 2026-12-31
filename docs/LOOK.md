@@ -101,7 +101,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 | Quiet for 2m 5s, still running | The engine said nothing for two minutes (`QUIET_MS`), and the runner looked: its process is there. Never while a step runs, which may be quiet for hours, or while a wait goes on that was told before | Flat |
 | No sign of life for 1m 5s | Not even the runner tells any more that the process is there. It does so every 5 s (`Event.alive`) | Flat |
 | Not known while Vitals is away 12s | The app lost the daemon | None |
-| No answer from the model. Next try in 6s, 2 of 10 | `api_retry`, or our own engine tries again | Flat |
+| No answer from the model. Next try in 6s, 2 of 10 | `api_retry`, or our own engine waits before it tries again | Flat |
+| No answer from the model. Trying again 12s, 2 of 10 | That wait is over, so the request is out | Rolls |
 | Making the conversation shorter | The engine says so (`compacting`) | Rolls |
 | Checking the work with `make test` | `status` without an account. The words are the daemon's | Rolls |
 | Finishing | `usage` came: the model is through, and what changed is looked at | Rolls |
