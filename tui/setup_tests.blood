@@ -20,11 +20,28 @@ test "Shift+Tab goes through the modes at once, and sends only where it stops" {
     assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"mode\":\"ask\"}" } && app.calls[1] is .Prompt { .. }
 }
 
-test "while a turn runs the app says from when a mode counts" {
+test "the last row says in which mode a turn ends that runs, and which one comes then" {
     let app = writing_to("a")
-    app.agents[0].state = "working"
+    app.agents[0].turn_mode = "auto"
+    for (state, answered, mode, words) in [
+        ("working", false, "auto", "auto"), ("working", false, "plan", "auto, then plan"), ("queued", false, "ask", "ask"), ("idle", false, "plan", "plan"),
+        ("working", true, "plan", "plan"), ("stopped", false, "ask", "ask"),
+    ] {
+        app.agents[0].state = state.clone()
+        app.agents[0].answered = answered
+        app.agents[0].mode = mode.clone()
+        assert app.mode_words() == words
+        for width in [40u16, 80, 120] { assert picture(mut app, width, false).contains(" $words ") }
+    }
+    // While it waits for a yes to a step, its turn runs. An older Vitals did not write in which mode.
+    app.agents[0] = vitals.core.Agent { asks_step: true, turn_mode: "ask", ..some_agent("a", "needs_you") }
+    assert app.mode_words() == "ask, then auto"
+    app.agents[0].turn_mode = ""
+    assert app.mode_words() == "auto"
+    // At once, before the daemon has heard of it.
+    app.agents[0] = vitals.core.Agent { turn_mode: "auto", ..some_agent("a", "working") }
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
-    assert app.note == "Mode plan: it reads and shows you a plan, and changes nothing, from your next message. What runs now ends as it began"
+    assert app.note.is_empty() && picture(mut app, 80, false).contains(" auto, then plan ")
 }
 
 test "a new chat starts in the usual mode or the one picked for it, and an unknown word changes nothing" {

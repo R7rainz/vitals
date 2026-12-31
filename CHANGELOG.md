@@ -35,6 +35,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
 - An agent starts sooner after you press Enter. What Vitals notes about your files before each message, for `/undo`, takes fewer steps, and several at once.
 - Agents of a team can talk while they work. A message is read after the current step, not only after the whole turn.
+- When you change the mode while an agent works, the last row says both until that turn ends, such as `auto, then plan`. Before, it said `plan` at once, though the turn still ended in `auto`. The chat also names the helpers that end their turn in the old mode.
 
 ### Repaired
 

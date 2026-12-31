@@ -116,6 +116,13 @@ pub struct Setup {
 /// Whether a turn is running or about to run.
 pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
 
+/// The mode of what it does now, when `picked` is set for it. A turn that has begun ends as it began. One that still waits takes the stricter of
+/// both, and behind an answer nothing goes on with more than was picked. A turn may ask the person something and work on: then only its phase tells that it runs.
+pub fn Agent.runs_in(a: Agent, picked: str) -> str {
+    if a.turn_mode.is_empty() || a.answered { return picked.clone() }
+    if a.state == "working" || !a.phase.is_empty() || a.asks_step { a.turn_mode.clone() } else if a.state == "queued" { stricter(a.turn_mode, picked) } else { picked.clone() }
+}
+
 /// The same, or that turn waits for the person's word on its next step.
 pub fn Agent.is_running(a: Agent) -> bool { a.is_busy() || a.asks_step }
 
