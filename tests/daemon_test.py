@@ -904,7 +904,10 @@ esac
 import json, subprocess, sys
 args, told = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"]
 # What the person wrote while the agent worked comes with words around it, which only one test is about.
-bare = lambda text: text.rsplit("]\\n\\n", 1)[1] if text.startswith("[Vitals: ") else text
+# What they ran before it stands behind it, with such words of its own.
+def bare(text):
+    while text.startswith("[Vitals: "): text = text.split("]\\n\\n", 1)[1]
+    return text
 prompt = bare(told)
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
 after = lambda word: args[args.index(word) + 1]
