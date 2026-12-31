@@ -1,0 +1,74 @@
+/// What a server starts, or which address it opens, for the person who is asked whether that may happen. Values that could be secrets are
+/// left out, but only what looks like one: nothing that a shell would run may hide behind such a name.
+namespace vitals.servers
+
+const HIDDEN: str = "[hidden]"
+/// Of one server.
+const MAX_SHOWN: u64 = 1_000
+/// Besides letters and digits. A value with any other sign is shown.
+const PLAIN: Vec<u8> = ['-', '_', '.', '+', '/', '=', '~', ':', '@', '#', '%', '!', '*', ',', '^']
+
+/// `npx mail --port 80 --token [hidden]  with MAIL_KEY=[hidden]`
+fn Wish.shown(w: Wish) -> str {
+    let out = if w.url.is_empty() { one_word(w.command) } else { one_word(shown_address(w.url)) }
+    if w.url.is_empty() { for i in 0..w.args.len() { out.push(" ${one_word(shown_arg(w.args, i))}") } }
+    let set = w.env.entries()
+    set.append_move(w.headers.entries())
+    let with = [one_word("$name=${if is_reference(value) { value } else { HIDDEN }}") for (name, value) in set]
+    with.sort()
+    if !with.is_empty() { out.push("  with ${std.text.join(with, ", ")}") }
+    if out.len() <= MAX_SHOWN { return out }
+    let end = out.floor_char_boundary(MAX_SHOWN)
+    "${out[0..end]}... and ${out.len() - end} more letters"
+}
+
+/// In quotes when it has blanks or lines in it, so that one of these cannot pass for several.
+fn one_word(text: str) -> str { if text.is_empty() || std.text.split_whitespace(text).len() != 1 || text.contains("\"") || text.trim() != text { std.json.encode(text) } else { text.clone() } }
+
+fn shown_arg(args: Vec<str>, i: u64) -> str {
+    let (_, from) = secret_in(args, i) ?? return shown_address(args[i])
+    let value = args[i][from..args[i].len()].clone()
+    "${args[i][0..from]}${masked(value)}"
+}
+
+/// An address with what it says about who asks left out: `https://[hidden]@host/mcp?key=[hidden]`. Any other text as it is.
+fn shown_address(text: str) -> str {
+    let at = (try text.find("://")).ok() ?? return text.clone()
+    let rest = text[at + 3..text.len()].clone()
+    let end: u64 = 0
+    while end < rest.len() && !(rest.byte(end) is '/' | '?' | '#') { end += 1 }
+    let (host, path) = (rest[0..end].clone(), rest[end..rest.len()].clone())
+    let out = text[0..at + 3].clone()
+    if (try host.rfind("@")) is .Ok(i) {
+        let who = host[0..i].clone()
+        out.push("${masked(who)}${host[i..host.len()]}")
+    } else { out.push(host) }
+    let p = path.split_once("?") ?? return "$out$path"
+    let parts: Vec<str> = []
+    for part in p.after.split("&") { parts.push(if (try part.split_once("=")) is .Ok(v) { "${v.before}=${masked(v.after)}" } else { part.clone() }) }
+    "$out${p.before}?${std.text.join(parts, "&")}"
+}
+
+/// The value of something that is a secret by its name.
+priv fn masked(value: str) -> str {
+    for scheme in ["Bearer ", "Basic "] { if (try std.text.strip_prefix(value, scheme)) is .Ok(rest) { return "$scheme${masked(rest)}" } }
+    if value.contains("://") { return shown_address(value) }
+    // A name says nothing, what stands in for it can.
+    if value.starts_with("$${") && value.ends_with("}") && (try value.find(":-")) is .Ok(i) {
+        let instead = value[i + 2..value.len() - 1].clone()
+        return "${value[0..i + 2]}${masked(instead)}}"
+    }
+    if value.is_empty() || is_place(value) { return value.clone() }
+    for i in 0..value.len() { if !(is_letter(value.byte(i)) || PLAIN.contains(value.byte(i))) { return value.clone() } }
+    HIDDEN.clone()
+}
+
+/// Whether it only names a value that this computer has.
+priv fn is_reference(value: str) -> bool {
+    let name = std.text.strip_prefix(value, "Bearer ") ?? value
+    if !name.starts_with("$${") || !name.ends_with("}") { return false }
+    for i in 2..name.len() - 1 { if !(is_letter(name.byte(i)) || name.byte(i) == '_') { return false } }
+    true
+}
+
+priv fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b >= 0x80 }

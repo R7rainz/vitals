@@ -83,7 +83,8 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
     if !mcp_config.is_empty() {
         // A search changes nothing. Nobody could be asked in `plan`, and where auto mode has no safety check it would be refused.
-        let allowed = if reads || asks { "mcp__vitals,WebSearch" } else { "mcp__vitals" }
+        // In `auto` the safety check judges what a server of the person is to do, as it judges a command. In `ask` we ask ourselves.
+        let allowed = if reads || asks { "mcp__vitals,WebSearch" } else { std.text.join(["mcp__vitals__$n" for n in vitals.tools.names_without_use()], ",") }
         for part in ["--mcp-config", mcp_config.clone(), "--allowedTools", allowed] {
             args.push(part.clone())
         }

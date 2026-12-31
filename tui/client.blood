@@ -30,6 +30,9 @@ pub enum Call {
     Create { body: str }
     /// `question` is the one it answers, 0 for none. `mode` is the one the person saw.
     Prompt { id: str, text: str, question: u64, mode: str }
+    /// A command of the person in the folder of a chat, and the end of all that run there.
+    Run { id: str, command: str }
+    EndRun { id: str }
     Stop { id: str }
     /// Only its turn when the person's next message waits, else the same.
     StopTurn { id: str }
@@ -63,6 +66,9 @@ pub enum Call {
     Automations
     SetAutomation { body: str }
     RunAutomation { id: str }
+    /// The MCP servers for agents in `dir`, and one of them switched off or on.
+    Servers { dir: str }
+    SwitchServer { body: str }
     /// Limits, what was used, and how busy the computer is.
     Widgets
     /// Whether there is a newer Vitals: what is known, and looking again.
@@ -81,6 +87,8 @@ pub enum Call {
     /// What there is to know about a picture in the chat.
     Look { key: str, path: str }
     OpenFile { path: str }
+    /// The files below `dir` that fit `word`, to name one in a message.
+    Files { dir: str, word: str }
     Accounts
     SaveAccount { body: str }
     OrderAccounts { body: str }
@@ -139,6 +147,9 @@ struct Ask {
 
 @derive(std.Json)
 struct NewCheck { command: str }
+
+@derive(std.Json)
+struct OwnLine { command: str }
 
 @derive(std.Json)
 struct NewLine { line: str }
@@ -230,6 +241,7 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .Copy { text } => copy(to, text)
         .Picture { .. } => save_picture(at.home, to.remote)?
         .Look { path, .. } => look_at(at.home, path)?
+        .Files { dir, word } => vitals.tools.files_like(dir, word) ?? ""
         .OpenFile { path } => open_file(path, to)?
         .Load { id, after } => vitals.tools.get(at, "/api/agents/$id/events?after=$after")?
         .Part { id, before, limit } => vitals.tools.get(at, "/api/agents/$id/events?before=$before&limit=$limit")?
@@ -247,6 +259,8 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .TakeOver { source, id } => vitals.tools.post(at, "/api/elsewhere", std.json.encode(vitals.daemon.Wanted { source: source.clone(), id: id.clone() }))?
         .Create { body } => vitals.tools.post(at, "/api/agents", body)?
         .Prompt { id, text, question, mode } => vitals.tools.post(at, "/api/agents/$id/prompt", std.json.encode(Ask { text: text.clone(), question: if question > 0 { .Some(question) } else { .None }, mode: mode.clone() }))?
+        .Run { id, command } => vitals.tools.post(at, "/api/agents/$id/run", std.json.encode(OwnLine { command: command.clone() }))?
+        .EndRun { id } => vitals.tools.delete(at, "/api/agents/$id/run")?
         .Stop { id } => vitals.tools.post(at, "/api/agents/$id/stop", "{}")?
         .StopTurn { id } => vitals.tools.post(at, "/api/agents/$id/stop?only=turn", "{}")?
         .Delete { id, .. } => vitals.tools.delete(at, "/api/agents/$id")?
@@ -282,6 +296,12 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
             std.url.encode_component(mut path, dir)
             vitals.tools.get(at, path)?
         }
+        .Servers { dir } => {
+            let path = "/api/servers?dir="
+            std.url.encode_component(mut path, dir)
+            vitals.tools.get(at, path)?
+        }
+        .SwitchServer { body } => vitals.tools.post(at, "/api/servers", body)?
         .Accounts => vitals.tools.get(at, "/api/accounts")?
         .SaveAccount { body } => vitals.tools.post(at, "/api/accounts", body)?
         .OrderAccounts { body } => vitals.tools.post(at, "/api/accounts/order", body)?

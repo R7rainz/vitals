@@ -13,6 +13,7 @@ Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITE
 - [Teams of agents](#teams-of-agents)
 - [Things that run later](#things-that-run-later)
 - [Check, review, undo](#check-review-undo)
+- [Your MCP servers](#your-mcp-servers)
 - [Accounts](#accounts)
 - [In scripts](#in-scripts)
 
@@ -395,6 +396,35 @@ It counts from your next message. `/agent` sets both for all new chats. `/model`
 
 </details>
 
+### Name a file of the project
+
+Type `@` and some letters of its name. Enter puts the name into your message.
+
+<details><summary>More about naming files</summary>
+
+- `look at @appbl` lists the files and folders that fit, the best first. The arrows choose, and Tab on a folder shows what is in it. Without letters you see what lies in the folder of the chat.
+- An agent with a Claude login gets the content of that file right with your message, or the list of what is in that folder. With an API key it gets the name, and reads the file itself.
+- What Git ignores is not in the list. In a folder without Git everything is, but for `node_modules`.
+- A name that no list knows is sent as you typed it. Esc closes the list, for a word such as `@media`.
+- On the screen with all agents, `@` at the start of your message still names an agent.
+
+</details>
+
+### Run a command yourself
+
+`!git status` runs at once in the folder of the chat, without a question. The agent gets it with your next message, and what it printed too.
+
+<details><summary>More about your own commands</summary>
+
+- It works in every mode, also while the agent works. It is your command and runs with your rights, and you see what it prints while it runs.
+- It is one line that begins with `!`, with no blank after that. As long as Enter would run it, the last row says `run in your shell`. Everything else is a message, such as an error you paste that begins with `! Undefined` or has more than one line.
+- Ctrl+C ends it, and the agent goes on. A second Ctrl+C stops the agent, as always. A command also ends when you stop or close the chat, and when Vitals ends.
+- Up brings it back, to run it again.
+- It runs in your own shell, but without your aliases, and it cannot ask you anything: a program that waits for keys gets none. Each one starts in the folder of the chat, so a `cd` counts only within its own line.
+- Of a long output the start and the end are kept, 30,000 letters in all. Up to 8 can run at the same time in one chat.
+
+</details>
+
 ## Many chats at once
 
 Each chat is an agent of its own. 8 work at once, and more wait their turn.
@@ -615,7 +645,7 @@ The second line switches one off. A kind can also have a `prompt` with extra ins
 
 - A pane is the whole app on that chat, so you can type to it, and it stays until you close it.
 - It works in Rex, tmux, WezTerm, Zellij and Kitty (with `allow_remote_control` and `listen_on` set). Esc and then `P` does the same, in the list and in Ctrl+G too.
-- `/settings panes auto` gives the helpers of the open chat a pane by themselves, two at a time (`panes_most`). Such a pane closes a few seconds after the helper is done, unless you used it. A helper that failed or asks you something keeps its pane. `ask` only tells you that a helper works.
+- `/settings panes auto` gives the helpers of the open chat a pane by themselves, two at a time (`panes_most`). Such a pane closes a few seconds after the helper is done, unless you used it. A helper that failed or asks you something keeps its pane. `ask` only tells you that a helper works. When the terminal opens none, the helper works on, and Vitals asks again after a minute, then more and more rarely.
 - **Your terminal has no panes?** `/pane` offers to set up tmux. It shows the command, such as `brew install tmux`, runs it only after your yes, and then goes on in tmux with the same chat. `v` after Esc shows chats side by side without any of that.
 
 </details>
@@ -685,6 +715,53 @@ Vitals runs it after each turn with changes. Only you can set it. It needs a Git
 <details><summary>More about undo</summary>
 
 It never touches your branch or what you staged, and it stops when somebody changed the same file since. When it takes back the work of several messages together, it says so. It needs a Git project.
+
+</details>
+
+## Your MCP servers
+
+An MCP server gives agents tools for something outside your project, such as your tickets, your database or your calendar. Agents can use those that you have set up for Claude Code. Ask for what you want, and the agent looks whether one of them can do it.
+
+### See them, and switch one off
+
+`/servers` shows them all. Enter switches one off or on, only in Vitals.
+
+<details><summary>When they run</summary>
+
+- The list says which one runs, for whom, how many tools it has, and why one does not work. `/mcp` is the same.
+- Nothing starts before an agent needs it, so servers do not make Vitals or your first answer slower. One ends when no agent has called it for 10 minutes, when its agent is stopped, and when Vitals ends. At most 6 wait without work: with a seventh, the one that has waited longest ends.
+- A server that can change things runs once for each agent, so that no agent works in the page or the account that another one opened. One that only reads is shared by the agents in a folder.
+- Long answers come in parts of 30,000 letters, and the agent reads on when it needs to. Of pictures it sees 4 at once, with Claude Code only.
+
+</details>
+
+<details><summary>What an agent may do with them</summary>
+
+| Mode | What it may do |
+|---|---|
+| `auto` | It uses tools that only read by itself. Claude Code's safety check looks at every other call, as it does with a command. **With an API key there is no such check, so the agent then calls every tool by itself** |
+| `plan` | It gets only tools that change nothing |
+| `ask` | You say yes to each call, and see the server, the tool and all that it is given |
+
+- Whether a tool changes nothing is what its server says. Vitals cannot check that. Switch a server off when you do not trust it.
+- The servers of a project run only after your `/trust`, and are off again when its `.mcp.json` changes. The question and `/servers` show what each one would start, or which address it opens. Passwords in it show as `[hidden]`.
+- Passwords in the settings of a server reach only that server. They are taken out of what it answers.
+
+</details>
+
+### Add one
+
+```sh
+claude mcp add
+```
+
+The next message knows it.
+
+<details><summary>Where they come from, and what does not work yet</summary>
+
+- Vitals reads the same lists as Claude Code: yours from `claude mcp add`, and those of a project from its `.mcp.json`. It has none of its own.
+- Not there yet: servers that want a login in the browser, those with an address of the kind `sse` or `ws`, and those that make their password with a program (`headersHelper`). `/servers` says so beside them.
+- Servers that come with a plugin of Claude Code are not in the list.
 
 </details>
 
@@ -832,7 +909,7 @@ Type `/` in an empty box and choose. Enter does what the lit row says.
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
-| `/trust` | Lets the project's own Claude settings (not in `ask`) and Git filters run. `/trust off` takes it back |
+| `/trust` | Lets the project's own Claude settings (not in `ask`), MCP servers and Git filters run. `/trust off` takes it back |
 | `/close` | [Takes this chat off the list](#close-or-delete-a-chat). `/close helpers` only its finished helpers |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
 | `/name Invoice bug` | Another name for this chat. `/rename` is the same |
@@ -848,6 +925,7 @@ Type `/` in an empty box and choose. Enter does what the lit row says.
 | `/setup [wish]` | An agent fits Vitals to you and your project, see [Make Vitals yours](#make-vitals-yours) |
 | `/settings awake false` | Every setting, to read and to change. `/config` is the same |
 | `/theme gruvbox` | Ready colours. Without a name, the whole app shows each one while you choose. `/themes` is the same |
+| `/servers` | [Your MCP servers](#your-mcp-servers): which run, and one off or on. `/mcp` is the same |
 | `/usage` | Limits, tokens, money, and this computer. `/cost` and `/stats` are the same |
 | `/widgets` | Which numbers stand under the list. Enter switches one on or off |
 | `/suggestions` | What Vitals would change, from how you use it. `/tips` is the same |
@@ -910,8 +988,8 @@ Skills and commands you already made for Claude Code are in the list too. Vitals
 | `Alt+Enter` | A new line. `\` and then Enter does the same in every terminal |
 | `Up` | Brings back your messages and commands, one by one |
 | `Shift+Tab` | The next mode: `auto`, `plan`, `ask` |
-| `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#answer-a-helper) and back |
-| `Ctrl+C` | Stops the agent. When your next message already waits, only this turn ends and your message starts. When no agent works, it empties the box. Twice closes the app |
+| `Tab` | Completes a command, or goes into a folder after `@`. Otherwise it goes to the [helpers of this chat](#answer-a-helper) and back |
+| `Ctrl+C` | Ends [your own command](#run-a-command-yourself) when one runs. Else stops the agent. When your next message already waits, only this turn ends and your message starts. When no agent works, it empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |
 | `Ctrl+H` `Ctrl+J` `Ctrl+K` `Ctrl+L` | Left to the list, down to the message box, up to the chat, right again, as between windows in Vim. While you type, `Ctrl+J` stays a new line |
@@ -1123,6 +1201,7 @@ A project can bring its own Claude settings, in `.claude/settings.json`. They ca
 
 - In [`ask`](#choose-what-it-may-do) they stay off after that too.
 - While they are off, its hooks and permissions do not count, and Claude does not get the project's rules for single files or the `CLAUDE.md` of deeper folders by itself.
+- A project can bring MCP servers too, in `.mcp.json`. They can be programs, so agents get them only after the same yes with `/trust`, then in every mode. In `ask` each call still asks you, but looking for a tool can start them. When that file is another one, they are off at once, and Vitals asks again.
 - The other notes for agents, such as `CLAUDE.md` and `AGENTS.md`, always arrive. They are words, and nothing in them runs by itself.
 - Your yes holds for that file as it is, in every copy of the project. When it is another one at the start of a turn, Vitals asks again.
 - Vitals does not look at the scripts that the file starts, and in a project you trust, a change during a turn counts at once.

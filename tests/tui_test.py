@@ -858,7 +858,8 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
             self.see(app, "auto")
             self.assertIn(accent, app.out)
             self.assertIn(words, app.out)
-            self.assertNotRegex(app.out, r"\x1b\[(?:\d+;)*48[;:]", "a ground was painted")
+            letters = re.sub(r"38;2;\d+;\d+;\d+", "", app.out)  # 48 in there is a part of another colour
+            self.assertNotRegex(letters, r"\x1b\[(?:\d+;)*48[;:]", "a ground was painted")
             # The first picture has them already.
             self.assertNotIn("38;2;131;232;195" if ground == "fdf6e3" else "38;2;0;108;77", app.out)
             app.keys("\x04")
@@ -982,6 +983,25 @@ if os.fork() == 0:
         self.see(app, "✓ Baker", 20)
         app.keys("\t")
         self.see(app, "Enter open")
+
+    def test_a_terminal_that_opens_no_pane_is_no_failure_of_the_helper(self):
+        self.fake("rex", "sys.exit('no window to split')")
+        with open(f"{self.home}/data/vitals.lua", "a") as f:
+            f.write('\nvitals.panes = "auto"\n')
+        app = self.open(env={"REX_BLOCK": "block:me", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
+        self.see(app, "No agents yet")
+        lead = self.new("Lead", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Lead")
+        self.helper(lead, "Baker")
+        self.see(app, "Baker works on without a pane")
+        app.read(4)
+        self.assertEqual(len(self.ran()), 1)
+        self.assertNotIn(squeeze("rex did not open a pane"), squeeze(app.out))
+        # Asked for by hand it says why not.
+        app.keys("/pane Baker", ENTER)
+        self.see(app, "rex did not open a pane: no window to split")
+        self.finish("Baker")
 
     def test_helpers_get_panes_beside_their_lead(self):
         self.fake_panes("rex", "REX_BLOCK")

@@ -21,6 +21,8 @@ pub struct NewAgent {
     pub kind: str = ""
     /// Helpers of the same lead that have to finish first.
     pub after: Vec<str> = []
+    /// A command that the person runs in it, see own_commands.blood. It needs no first turn.
+    pub run: str = ""
 }
 
 /// The model and the effort as they are kept. Refuses a word that is neither.
@@ -160,10 +162,11 @@ pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.is_asking() && who 
 
 /// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends, and for one that asks the
 /// person something, together with the answer. Refuses, and asks the person, when agents have kept this one going for too
-/// long. Refuses too when it cannot be saved. Only the agent reads `note`, beside the text. Its turn never allows more than `shown`, such as
+/// long. Refuses too when it cannot be saved. Only the agent reads `note` and `ran`, beside the text: see `Job`. Its turn never allows more than `shown`, such as
 /// the mode the person saw, and never more than an agent may do that sends it.
-pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "", ran: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let who = if from.is_empty() { "you" } else { from.clone() }
+    let beside = if note.is_empty() { ran.clone() } else { vitals.core.told(note, ran) }
     if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
         if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
         // The results of its helpers come only once, so they wait for the answer instead.
@@ -182,15 +185,15 @@ pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "") need
     // It brings along what others wrote while the question was open.
     if answers { mode = vitals.core.stricter(mode, strictest(waiting_mail(id))) }
     must_save(vitals.core.Event {
-        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(), detail: note.clone(), mode: mode.clone(),
+        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(), detail: beside.clone(), mode: mode.clone(),
         text: if asks { "${vitals.core.WAITS_FOR_ANSWER}$text" } else if busy { "${vitals.core.WAITS}$text" } else { text.clone() },
     })?
     if holds {
         // The answer may have come in the same moment and gone on without it.
         let still = if vitals.core.Hub.find(id) is .Some(a) { must_wait(a, who) || a.paused } else { true }
-        if still || !waiting_mail(id).any({ w => w.0 == vitals.core.told(text, note) }) { return }
+        if still || !waiting_mail(id).any({ w => w.0 == vitals.core.told(text, beside) }) { return }
     }
-    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), note: note.clone(), from: who, late: busy, mode })
+    let _ = Queue.submit(Job { agent: id.clone(), prompt: text.clone(), note: beside, ran: ran.clone(), from: who, late: busy, mode })
 }
 
 /// Starts a turn for what waited for an answer, when the answer itself needed none. If that fails, it comes with the next one.

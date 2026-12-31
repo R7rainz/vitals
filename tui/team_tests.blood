@@ -344,6 +344,22 @@ test "only a helper at work with a list of its own says how far it is" {
     }
 }
 
+test "a question that is too long for its place takes that of the wave and the progress" {
+    let app = leading([helper("h1", "working", 2000), helper("h2", "needs_you", 3000)], 48, 30)
+    let h1 = app.find("h1") ?? 0
+    app.agents[h1].tasks = 4
+    app.agents[h1].tasks_done = 1
+    app.agents[app.find("h2") ?? 0].doing = "May I change two?"
+    for (w, whole) in [(48u16, true), (100u16, false)] {
+        let rows = picture_of(mut app, w, 30).lines()
+        let asks = [l.clone() for l in rows if l.contains("Agent h2")]
+        let works = [l.clone() for l in rows if l.contains("Agent h1")]
+        assert asks[0].contains("May I change two?") && asks[0].trim_end().ends_with("asks you") && works[0].contains("1 of 4") && works[0].contains(rolled(app, SIGN))
+        // With room for it the question stands under what the others do.
+        assert whole == asks[0].contains("Agent h2      May I")
+    }
+}
+
 test "a helper that goes away while it has the keys gives them back" {
     let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], 142, 43)
     let _ = app.on_key(terminal.KEY_TAB, 0)

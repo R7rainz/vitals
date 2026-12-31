@@ -63,6 +63,11 @@ fn step_question(step: NextStep, dir: str) -> str needs { std.sys.Fs } fails { N
             let had = if file_now(real) is .Some(old) { "Until now: ${lines_in(old)}" } else { "" }
             (asks, [place(file, dir)?, had, if text.is_empty() { "Text: (nothing)" } else { part("Text", text, text)? }, others(v, ["file_path", "content", "description"])?])
         }
+        "use_tool" | "read_with_tool" => {
+            let (tool, server) = (vitals.engines.text_at(v, "tool"), vitals.engines.text_at(v, "server"))
+            let given = vitals.engines.clip(if v.get_view("input") is .Some(i) { i.encode() } else { "{}" }, MAX_FILE_TEXT)
+            ("Let it use this tool of an MCP server?", [part("Server", server, server)?, part("Tool", tool, tool)?, part("With", given, given)?, others(v, ["server", "tool", "input"])?])
+        }
         _ => ("Let it use ${vitals.core.headline(step.tool)}?", [part("With", vitals.engines.clip(step.input, MAX_FILE_TEXT), vitals.engines.clip(step.input, MAX_FILE_TEXT))?])
     }
     "$asks\n\n${std.text.join(parts.filter { p => !p.is_empty() }, "\n")}\n\nAnswer yes to let it, or say what to do instead."

@@ -1,0 +1,111 @@
+/// One message to a server at an address, and the answer: plain JSON or a stream of events. Pure, but for the words that tell `curl` what to do.
+/// The secrets of the headers go through curl's stdin and never into its arguments.
+namespace vitals.servers
+
+struct Post {
+    status: u64 = 0
+    in_head: bool = true
+    streams: bool = false
+    /// The session it was sent with, and the one that the answer names.
+    session: str = ""
+    given: str = ""
+    /// What came so far of one event, or of an answer that is no stream.
+    data: str = ""
+    /// The messages that were answered.
+    heard: Vec<u64> = []
+    trouble: str = ""
+}
+
+/// Takes a line of what curl prints. Gives back the messages that are complete now.
+fn Post.take(mut p: Post, line: str) -> Vec<str> {
+    let text = if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.clone() }
+    if p.in_head {
+        p.head(text.trim())
+        return []
+    }
+    if !p.streams {
+        if p.data.len() < MAX_MESSAGE { p.data.push("$text\n") }
+        return []
+    }
+    // An empty line ends an event.
+    if text.is_empty() { return p.complete() }
+    if text.starts_with("data:") && p.data.len() < MAX_MESSAGE { p.data.push("${text[5..text.len()]}\n") }
+    []
+}
+
+/// Nothing more comes. `last` is what came without a line break.
+fn Post.end(mut p: Post, last: str) -> Vec<str> {
+    let out: Vec<str> = if last.is_empty() { [] } else { p.take(last) }
+    // The page of an error is no message.
+    if p.status >= 200 && p.status < 300 { out.append_move(p.complete()) }
+    out
+}
+
+priv fn Post.complete(mut p: Post) -> Vec<str> {
+    let text = p.data.trim().clone()
+    p.data = ""
+    if text.is_empty() { return [] }
+    match heard_word(text) {
+        .Answer { id, .. } => p.heard.push(id)
+        .Fault { id, .. } => p.heard.push(id)
+        _ => {}
+    }
+    [text]
+}
+
+priv fn Post.head(mut p: Post, line: str) {
+    if line.starts_with("HTTP/") {
+        p.status = std.num.parse_u64(line.split(" ").get_cloned(1) ?? "") ?? 0
+        return
+    }
+    // A 1xx answer is only an announcement. The real headers follow.
+    if line.is_empty() {
+        p.in_head = p.status < 200
+        return
+    }
+    let lower = std.text.ascii_lower_str(line)
+    if lower.starts_with("content-type:") { p.streams = lower.contains("text/event-stream") }
+    if lower.starts_with("mcp-session-id:") { p.given = line[15..line.len()].trim().clone() }
+}
+
+fn Post.has(p: Post, id: u64) -> bool { p.heard.contains(id) }
+
+/// 404 to a message with a session means that the server forgot the session, and that nothing was done.
+fn Post.is_lost(p: Post) -> bool { p.status == 404 && !p.session.is_empty() }
+
+/// Why there is no answer. `said` is what curl wrote beside.
+fn Post.why(p: Post, said: str) -> str {
+    if !p.trouble.is_empty() { return p.trouble.clone() }
+    match p.status {
+        0 => if said.is_empty() { "Its address does not answer" } else { "Its address does not answer: $said" }
+        401 | 403 => "It wants a login (${p.status}). Vitals can use a key from the headers in its settings, but cannot log in to a server in the browser yet"
+        n => if n >= 200 && n < 300 { "The connection ended before the answer came" } else { "It answered with the error $n" }
+    }
+}
+
+/// curl's settings, one per line. It never follows a redirect, because that would hand the headers to another address.
+fn post_config(w: Wire, line: str) -> str {
+    let out = """
+silent
+show-error
+no-buffer
+include
+suppress-connect-headers
+globoff
+connect-timeout = 20
+speed-limit = 1
+header = "content-type: application/json"
+header = "accept: application/json, text/event-stream"
+header = "expect:"
+
+"""
+    out.push("speed-time = ${w.patience}\n")
+    out.push(if w.url.starts_with("http://") { "proto = \"=http\"\n" } else { "proto = \"=https\"\n" })
+    for h in w.headers { out.push("header = ${vitals.engines.curl_quoted(h)}\n") }
+    if !w.session.is_empty() { out.push("header = ${vitals.engines.curl_quoted("mcp-session-id: ${w.session}")}\n") }
+    if !w.speaks.is_empty() { out.push("header = ${vitals.engines.curl_quoted("mcp-protocol-version: ${w.speaks}")}\n") }
+    // Not `data-binary`: that reads a file when the message begins with `@`. Ours is JSON, and stays JSON.
+    out.push("data-raw = ${vitals.engines.curl_quoted(line)}\n")
+    out.push("url = ${vitals.engines.curl_quoted(w.url)}\n")
+    out
+}
