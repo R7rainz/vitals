@@ -24,6 +24,9 @@ class Site(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build.build(GUIDE.replace("(STATUS.md)", "(GONE.md)"))
 
+    def test_a_link_from_before(self):
+        self.assertIn("#numbers leads nowhere", self.wrong("### Numbers\n", "### Figures\n"))
+
     def test_a_section_that_is_not_in_the_list(self):
         self.assertIn('"Accounts"', self.wrong("- [Accounts](#accounts)\n", ""))
 
@@ -49,19 +52,21 @@ class Site(unittest.TestCase):
             r, g, b = [p / 12.92 if p <= .04045 else ((p + .055) / 1.055) ** 2.4 for p in parts]
             return .2126 * r + .7152 * g + .0722 * b + .05
         settings = re.findall(r":root \{\s*(--ground:.*)", build.read("docs/site/page.css"))
-        self.assertEqual(len(settings), 2, "dark and light")
-        for setting in settings:
-            colours = dict(re.findall(r"--(\w+): (#[0-9A-F]{6});", setting))
-            self.assertEqual(len(colours), 8)
-            ground = light(colours.pop("ground"))
+        self.assertEqual(len(settings), 1)
+        colours = dict(re.findall(r"--(\w+): (#[0-9A-F]{6});", settings[0]))
+        self.assertEqual(len(colours), 12)
+        # Text also stands on the sheets of what can be copied.
+        sheet = re.search(r"--card: (#[0-9A-F]{6});", build.read("docs/site/page.css")).group(1)
+        for ground in (colours.pop("ground"), sheet):
             for name, colour in colours.items():
-                low, high = sorted((ground, light(colour)))
-                self.assertGreaterEqual(high / low, 4.5, f"{name} {colour}")
+                self.assertGreaterEqual(light(colour) / light(ground), 4.5, f"{name} {colour} on {ground}")
 
-    def test_an_example_without_colours(self):
-        drawn = build.scene(["scene"], " \u25cf  Page   \u28c0\u28c4\u28c0   shop   3m\n    Builds the form")
-        self.assertEqual(drawn.count('<i class="live">'), 3)
-        self.assertIn("Builds the form", drawn)
+    def test_an_example_has_the_colours_of_the_app(self):
+        drawn = build.scene("  Fix the <b>.      12:20\n\n  failed    npm test      9s\n            +    return 1\n  Logo         asks you")
+        self.assertIn('<span class="said">Fix the &lt;b&gt;.</span>', drawn)
+        self.assertIn('<span class="bad">failed</span>', drawn)
+        self.assertIn('<span class="live">return 1</span>', drawn)
+        self.assertIn('<span class="right ask">asks you</span>', drawn)
 
     def test_text_is_never_markup(self):
         page, _ = build.build(GUIDE.replace("Talk to coding agents", "Talk <b>to</b> `<i>` agents"))

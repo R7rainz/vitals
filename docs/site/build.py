@@ -1,21 +1,18 @@
-"""Turns docs/GUIDE.md into one web page, docs/site/index.html, that needs nothing from anywhere else.
+"""Turns docs/GUIDE.md into one web page, docs/site/public/guide/index.html, that needs nothing from anywhere else.
 Usage: python3 docs/site/build.py
 
-The guide is the only place for words about Vitals, except for the first screen, which is in page.html, and what is new, which is
-in CHANGELOG.md. This file knows how they are drawn, page.css how they look, and page.js adds search and copy. A page is only written when `check` finds nothing: every link leads somewhere, every heading is there,
-and every command, key and setting of the program is in the guide."""
-import html, os, re, sys
+The words are those of the guide, and what is new comes from CHANGELOG.md. This file knows how they are drawn, page.css how they look,
+and page.js adds search and copy. The page in front of the guide is made by web/. A page is only written when `check` finds nothing: every
+link leads somewhere, also the old ones in old-links.txt, every heading is there, and every command, key and setting of the program is in
+the guide."""
+import html, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SOURCE = "https://github.com/R7rainz/vitals"
 
-INSTALL = "curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh"
-
-# How the rows of the app begin, in the examples of the guide.
-STEPS = {"READ", "FOUND", "OPENED", "CHANGED", "WROTE", "RAN", "USED", "FAILED", "PROVED"}
-SIGNS = {"?": "ask", "●": "live", "✓": "soft", "○": "soft", "✕": "bad", "■": "soft"}
-BEATS = re.compile("[▁-█\u2801-\u28ff]")  # bars, or dots of braille
+STEPS = {"read", "found", "opened", "changed", "wrote", "ran", "used", "failed", "proved"}
+BEATS = re.compile("[\u2801-\u28ff ]+")  # dots of braille
 COMMAND = re.compile(r'name: "([^"]+)".*?(?:also: \[([^\]]*)\])? \}\n')
 
 
@@ -121,91 +118,45 @@ def plain(text):
 # Drawing
 
 
-def beats(text, colours):
-    """One beat for each step. The letter `r` is one that went wrong, and a blank is the flat line before the first step."""
-    looks = ["bad" if c == "r" else "live" if c.strip() else "flat" for c in colours]
-    return "".join(f'<i class="{look}">{b}</i>' for look, b in zip(looks, text))
-
-
-def scene(info, body):
-    """A piece of the app, drawn as text in the guide. What a line is follows from how it begins, as it does in the app."""
-    pulses, lines = [x for x in " ".join(info).partition("pulse=")[2].split(",") if x], body.split("\n")
-    out, asks, agent, columns, before = [], False, False, {}, ""
-
-    def colours_for(places):
-        letters = pulses.pop(0) if pulses else "g" * len(places)
-        if len(letters) != len(places):
-            sys.exit(f"An example has {len(places)} bars and {len(letters)} colours")
-        return dict(zip(places, letters))
-
-    def under(i):
-        """The places of the bars that stand on the row below."""
-        return [k for k, c in enumerate(lines[i + 1]) if BEATS.match(c) and c != "▁"] if i + 1 < len(lines) else []
-
-    for i, line in enumerate(lines):
-        cells = [(m.start(2), m.group(1), m.group(2)) for m in re.finditer(r"( *)(\S+(?: \S+)*)", line)]
+def scene(body):
+    """A piece of the app in its own colours. What a row is follows from its words, as they are in the guide."""
+    out = []
+    for n, line in enumerate(body.split("\n")):
+        cells = [(m.group(1), m.group(2)) for m in re.finditer(r"( *)(\S+(?: \S+)*)", line)]
         if not cells:
-            asks = agent = False
             out.append('<span class="l"> </span>')
             continue
-        words = [c[2] for c in cells]
-        first, last, looks, kind = words[0], len(words) - 1, [""] * len(words), ""
-        changed = re.match(r"( +)([+-])( {2}.*)", line)
-        if changed:
-            kind = "live" if changed.group(2) == "+" else "bad"
-            out.append(f'<span class="l out {kind}"><s>{changed.group(1)}</s><span>{esc(changed.group(2) + changed.group(3))}</span></span>')
-            continue
-        if first in SIGNS and cells[0][0] == 1 and last > 1:
-            kind, agent, asks = "agent", True, "ASKS YOU" in words
-            looks[0], looks[1], looks[last - 1], looks[last] = SIGNS[first], "strong", "place soft", "right " + ("ask" if asks else "soft")
-            # Its bars stand over two rows, the lower ones on a flat line.
-            columns = colours_for(under(i))
-        elif cells[0][0] == 1 and first != "›" and under(i) and not first[0].isdigit():
-            # The two rows at the top: the name, the pulse of the whole chat, and numbers under their labels.
-            kind, looks = "top", ["strong"] + ["soft"] * last
-            columns = colours_for(under(i))
-        elif before == "top" and BEATS.match(first):
-            kind, looks = "top", ["strong"] * len(words)
-        elif first == "›":
-            kind, looks = "typing", ["live"] + ["soft"] * last
-        elif before == "typing":
-            kind, looks = "last", ["soft" if k < 4 else "hint soft" for k in range(last + 1)]
-        elif re.fullmatch(r"\d\d:\d\d", first):
-            looks[0] = "time soft"
-            if last and BEATS.match(words[1]):
-                kind, looks[last] = "work", "right soft"
-                columns = colours_for(range(cells[1][0], cells[1][0] + len(words[1])))
-            else:
-                looks[1:] = ["said"] * last
+        words = [word for _, word in cells]
+        first, end, looks, kind = words[0], words[-1], [""] * len(words), ""
+        if len(cells[0][0]) > 8:
+            kind = "out"
+            looks = [{"-": "bad", "+": "live"}.get(first, "soft")] * len(words)
+        elif re.fullmatch(r"\d\d:\d\d", end):
+            looks[0] = "said"
+        elif end == "asks you":
+            looks = ["ask"] * len(words)
         elif first in STEPS:
-            kind, looks[0] = "step", "bad" if first == "FAILED" else "soft"
-            looks[last] = "right soft" if last > 1 and re.fullmatch(r"\d+s", words[last]) else "right" if re.fullmatch(r"\+\d+ -\d+", words[last]) else ""
-        elif agent:
-            kind, looks[0] = "agent", "doing " + ("ask" if asks else "soft")
-        elif cells[0][0] > 15:
-            kind = "out soft"
+            looks[0] = {"failed": "bad", "proved": "live"}.get(first, "soft")
+        elif first == "auto":
+            kind, looks = "last", ["live"] + ["soft"] * (len(words) - 1)
+        elif first == "What next?" or re.match(r"Read \d", first):
+            looks = ["soft"] * len(words)
+        elif n == 0 and len(first) < 20 or any(BEATS.match(word) for word in words[1:]):
+            looks = ["strong"] + ["soft"] * (len(words) - 1)
+        if len(words) > 1 and re.fullmatch(r"(\d+m )?\d+[smh]|\d\d:\d\d|asks you", end):
+            looks[-1] = "right " + ("ask" if end == "asks you" else "soft")
         parts = []
-        for k, (at, gap, word) in enumerate(cells):
-            if BEATS.match(word):
-                drawn, looks[k] = beats(word, [columns.get(at + n, " " if c == "▁" else "g") for n, c in enumerate(word)]), "beats"
-            elif re.fullmatch(r"\+\d+ -\d+", word):
+        for (gap, word), look in zip(cells, looks):
+            dots = BEATS.match(word)
+            if re.fullmatch(r"\+\d+ -\d+", word):
                 more, less = word.split()
-                drawn = f'<i class="live">{more}</i> <i class="bad">{less}</i>'
+                parts.append(f'<s>{gap}</s><span class="right"><span class="live">{more}</span> <span class="bad">{less}</span></span>')
+            elif dots:
+                parts.append(f'<s>{gap}</s><span class="beats live">{"".join(f"<i>{c}</i>" for c in dots.group(0))}</span><span class="soft">{esc(word[dots.end():])}</span>')
             else:
-                drawn = re.sub(r"^(\S+)", r"<kbd>\1</kbd>", esc(word)) if looks[k].startswith("hint") else esc(word)
-                if kind == "work" and 0 < k < last:
-                    looks[k] = "bad" if "failed" in word else "soft"
-            parts.append(f'<s>{gap}</s><span class="{looks[k]}">{drawn}</span>')
+                parts.append(f'<s>{gap}</s><span class="{look}">{esc(word)}</span>')
         out.append(f'<span class="l {kind}">{"".join(parts)}</span>')
-        before = kind
     return "".join(out)
-
-
-def trace():
-    """The heartbeat of the first screen: ten beats, of which a narrow window shows the last ones. It stands for nothing."""
-    ups, downs = [90, 120, 100, 130, 110], [115, 145, 125, 155, 135]
-    beat = lambda x, i: f"H{x + 50}q14-20 28 0H{x + 100}l8 10 14-{ups[i]} 14 {downs[i]} 10-35H{x + 170}q20-30 40 0"
-    return "M-1160 120" + "".join(beat(232 * i, i % 5) for i in range(-5, 5)) + "H1160"
 
 
 class Page:
@@ -262,10 +213,8 @@ class Page:
             drawn = f'<blockquote class="copies" id="{at}"><p>{esc(content)}</p></blockquote>'
         else:
             info, body = content
-            if "scene" in info:
-                drawn = f'<div class="scene" id="{at}"><pre>{scene(info, body)}</pre></div>'
-            elif info == ["text"]:
-                drawn = f'<div class="text" id="{at}"><pre tabindex="0">{esc(body)}</pre></div>'
+            if info == ["text"]:
+                drawn = f'<div class="scene" id="{at}"><pre>{scene(body)}</pre></div>'
             else:
                 # A line of its own for each, so that one which wraps can hang. An option such as --version never breaks, nor does "| sh".
                 rows = "".join("<span>" + re.sub(r"(?<!\S)(-\S+|\| \S+)", r"<i>\1</i>", esc(row)) + "\n</span>" for row in body.split("\n"))
@@ -298,14 +247,31 @@ class Page:
         return "".join(out)
 
     def draw(self):
+        around = read("docs/site/page.html")
         fill = {
             "css": read("docs/site/page.css"), "js": read("docs/site/page.js"),
             "title": esc(self.title), "lead": inline(self.intro[0]), "about": esc(plain(self.intro[0])), "note": "".join(f"<p>{inline(p)}</p>" for p in self.intro[1:]),
-            "install": re.sub(r"(?<=\w)/", "/<wbr>", INSTALL), "trace": trace(), "nav": self.nav(),
+            "nav": self.nav(), "moved": json.dumps(moved(self.ids | set(re.findall(r'\bid="(\w+)"', around)))),
             "source": SOURCE, "version": re.search(r'VERSION: str = "([^"]+)"', read("cli/main.blood")).group(1),
             "parts": "".join(f'<section id="{s["id"]}"><h2><a href="#{s["id"]}">{esc(s["name"])}</a></h2>{"".join(s["html"])}</section>' for s in self.sections),
         }
-        return re.sub(r"\{\{(\w+)\}\}", lambda m: fill[m.group(1)], read("docs/site/page.html"))
+        return re.sub(r"\{\{(\w+)\}\}", lambda m: fill[m.group(1)], around)
+
+
+# Old links
+
+
+def moved(ids):
+    """Where an old link goes whose place is gone: where old-links.txt says, else to the part it was in."""
+    out = {}
+    for line in read("docs/site/old-links.txt").splitlines():
+        name, _, to = line.partition(" ")
+        if name not in ids:
+            to = to or name
+            while to and to not in ids:
+                to = to.rpartition("-")[0]
+            out[name] = to
+    return out
 
 
 # Checking
@@ -317,7 +283,8 @@ def check(guide, page):
     ids = re.findall(r'\bid="([^"]+)"', page)
     wrong += [f"two parts are called {i}" for i in sorted(set(ids)) if ids.count(i) > 1]
     wrong += [f"a link leads to #{to}, which is not there" for to in sorted(set(re.findall(r'href="#([^"]*)"', page))) if to not in ids]
-    wrong += [f"the page would load {x}" for x in re.findall(r'(?:\bsrc=|@import|<link[^>]+href="(?!data:)|url\((?!data:))[^>\s]*', page)]
+    wrong += [f"the old link #{name} leads nowhere, so give it a place in old-links.txt" for name, to in moved(set(ids)).items() if not to]
+    wrong += [f"the page would load {x}" for x in re.findall(r'(?:\bsrc=|@import|<link[^>]+href="(?!data:)|url\((?!"?data:|\.\./fonts/))[^>\s]*', page)]
     prose = re.sub(r"^```.*?^```", "", guide, flags=re.M | re.S)
     heads = re.findall(r"^(##+) (.+)$", prose, re.M)
     contents = re.findall(r"^- \[[^\]]+\]\(#([^)]+)\)$", prose, re.M)
@@ -359,6 +326,7 @@ if __name__ == "__main__":
     page, wrong = build(read("docs/GUIDE.md"))
     if wrong:
         sys.exit("The page was not written:\n" + "\n".join(f"- {w}" for w in wrong))
-    with open(os.path.join(HERE, "index.html"), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.join(HERE, "public/guide"), exist_ok=True)
+    with open(os.path.join(HERE, "public/guide/index.html"), "w", encoding="utf-8") as f:
         f.write(page)
-    print(f"docs/site/index.html: {len(page) // 1024} kB, nothing to load from elsewhere")
+    print(f"docs/site/public/guide/index.html: {len(page) // 1024} kB, nothing to load from elsewhere")

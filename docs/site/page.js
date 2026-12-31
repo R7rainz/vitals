@@ -2,6 +2,11 @@
 const $ = (q, from = document) => from.querySelector(q), $$ = (q, from = document) => [...from.querySelectorAll(q)]
 const text = (e) => e ? e.textContent.trim() : ""
 
+// A link from the time when a part had another name
+const arrive = () => { const to = moved[decodeURIComponent(location.hash.slice(1))]; if (to) location.replace("#" + to) }
+arrive()
+addEventListener("hashchange", arrive)
+
 // Copy
 const copies = (into, what) => {
   const b = Object.assign(document.createElement("button"), { type: "button", className: "copy" })
@@ -18,7 +23,7 @@ $$("#commands-in-the-terminal td:first-child").forEach((c) => copies(c, text($("
 
 // Search
 const box = $("dialog"), input = $("#find"), hits = $("#hits")
-const things = $$("#guide section :is(h2, h3, tbody tr, li), #guide section > :is(p, .copies, .scene, .text)").map((e) => {
+const things = $$("#guide section :is(h2, h3, tbody tr, li), #guide section > :is(p, .copies, .scene)").map((e) => {
   const section = text($("h2", e.closest("section")))
   if (e.matches("tr")) return { id: e.id, name: text(e.cells[0].firstElementChild || e.cells[0]), all: text(e.cells[0]), about: text(e.cells[1]), section }
   if (e.matches("h2, h3")) return { id: e.id || e.parentElement.id, name: text(e), about: e.nextElementSibling.matches("p") ? text(e.nextElementSibling) : "", section: e.matches("h2") ? "" : section, head: true }
@@ -71,10 +76,9 @@ $$(".find").forEach((b) => { b.hidden = false; b.onclick = open })
 const words = $$("header nav a"), sections = $$("#sections .to")
 const mark = (all, one) => all.forEach((a) => a === one ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"))
 const here = new IntersectionObserver((all) => all.forEach((e) => {
-  // Once the first screen is gone you are in the guide, also in the list of sections on a phone.
-  if (!e.isIntersecting && e.target.id !== "top") return
+  if (!e.isIntersecting) return
   const to = (a) => a.hash === "#" + e.target.id
   mark(sections, sections.find(to))
-  mark(words, e.isIntersecting && words.find(to) || words.find((a) => a.hash === "#guide"))
+  mark(words, words.find(to) || words.find((a) => a.hash === "#guide"))
 }), { rootMargin: "-25% 0px -74% 0px" })
-$$("#top, #guide section").forEach((s) => here.observe(s))
+$$("#guide section").forEach((s) => here.observe(s))
