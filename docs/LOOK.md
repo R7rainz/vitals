@@ -9,9 +9,8 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    nothing else has a timer. No reading of a history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
    item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
    `Story.touch`.
-2. **The terminal, words, space, thin lines.** No panels, bands or tags in capitals. A thin line parts what is not the same: the list from the chat, the
-   head from what follows, one turn from the next. A thin rounded border holds what is one thing: the message box, a menu, a question, a block of code.
-   Never more than two inside each other, and in a small window they go before any text does. Nothing has a ground of its own but what is chosen or
+2. **The terminal, words, space, and thin lines.** A thin line parts what does not belong together, see [Lines](#lines). None is double or thick, and there
+   are no bands or tags in capitals. Nothing has a ground of its own but what is chosen or
    selected. Everywhere else the terminal shows, with its colour, its picture or what shines through it. Rank comes from three steps, white and
    bold, normal, soft, and from blank rows.
 3. **Every colour means one thing.** The accent is the line beside the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
@@ -21,11 +20,11 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
    | Colour | On the screen | In code and output |
    |---|---|---|
-   | `cool` | what an agent read, links | names of functions |
+   | `cool` | headings, links, what an agent read | names of functions |
    | `warm` | what it ran, commands in a text | numbers |
    | `green` | what it changed, what went well, new lines | texts |
    | `aqua` | what it searched, files and folders, smaller headings | paths |
-   | `yellow` | headings, a warning that needs nobody | kinds of things |
+   | `yellow` | a warning that needs nobody, titles of menus, the branch | kinds of things |
    | `purple` | other agents, models | words of the language |
 4. **One heartbeat, one wave.** The line under the text field moves when a step comes. The wave beside the words of a turn rolls while it goes on.
 5. **What the agent says is the brightest text.** What it did is one sentence, closed, each part in the colour of its kind. Nobody has to read a command to follow a chat.
@@ -49,6 +48,17 @@ the dots for it the heartbeat is drawn with lines.
 - On a light ground the `light` theme comes by itself. Who picked a theme keeps it: one for the other kind of ground paints its own, and so does
   `theme.background`. Only then does the caret get a colour.
 
+## Lines
+
+All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
+
+- **One line** goes down between the list and the chat, one across under the head of the chat, and one over the numbers at the foot of the list.
+- **The message box** has an edge all around: in the accent while the person writes in it, and in the colour of a question while the agent asks. Its
+  lower edge is the heartbeat.
+- **What opens** (commands, keys, pickers, forms, questions) has an edge with its title in it (`App.window`). A question has the colour of one.
+- **They cost one row** of the chat, the upper edge of the message box. All others stand in cells that are blank without them, so no text gets narrower.
+- **A window under 80 columns or 24 rows has none** (`App.has_lines`).
+
 ## A chat
 
 ```
@@ -67,8 +77,9 @@ the dots for it the heartbeat is drawn with lines.
       Read 12 files, started 4 helpers                                                       38s
 
 
-      |Write to Card payment
-      ⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣧⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤
+    ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+    │ |Write to Card payment                                                                       │
+    ╰⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣧⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤╯
 
       auto   opus 5.6   shop   main                        / commands    Ctrl+L agents    Ctrl+O work
 ```
@@ -187,8 +198,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 
 - Ctrl+L opens and closes it, also while typing, and its first row says so. It is remembered. Under 100 columns it is slim and closed by itself, and
   open only while the keys are in it. Under 77 it takes the window.
-- One row for each: name, branch of a copy of its own, a beat while it works, how long. Who asks is in that colour and says "asks you". What is over is
-  soft. Helpers stand two columns in under their lead.
+- One row for each: the sign of its state in the colour of that state (`state_ink`), name, branch of a copy of its own, a wave while it works, how long.
+  Who asks is in that colour and says "asks you". The name of the open chat has the accent. What is over is soft. Helpers stand two columns in under their lead.
 - Left and Right fold a team. A folded lead says how many it hides, and "asks you" when one of those does.
 - **Order:** `tui/tree.blood`. While the keys are in the list everybody keeps the place, so no row moves away under them.
 - The login of the open chat and its limits stand at its foot, in line with the last row of the app.
@@ -203,6 +214,20 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
   accent only when they are certainly the person's.
 - In an old chat a text that may be of somebody else is soft, with "Another agent", "Through another program" or "Not certain who" over it. What Vitals
   says about the copy is soft too, so nobody takes it for the agent's words.
+
+## Colours around the chat
+
+The same thing has the same colour on every screen, and its sign or word stands with it.
+
+| What | Colour |
+|---|---|
+| State: works or done, waits, asks, cut off, failed, stopped | green, blue, that of a question, yellow, red, soft |
+| Mode: `auto`, `plan`, `ask` | green, blue, orange (`mode_ink`) |
+| Model, folder, branch | purple, aqua, yellow |
+| What an agent does now | its first word has the colour of that kind of step while the step runs (`now_pieces`) |
+| Keys, commands behind `/` | accent, blue. What they do is soft |
+| Titles, groups in a list | yellow, aqua |
+| Times, tokens, sizes | soft |
 
 ## Your agents
 
@@ -268,8 +293,8 @@ A reader goes over an answer before reading it. So each kind of part has one loo
 
 Numbers that people compare are drawn, and the number itself always stands beside it. All of it is text cells, so it costs what text costs.
 
-- **A share is a bar** on a thin flat line: half a row high, so bars below each other stay apart, and fine to half a cell. In the accent, and red from
-  90% on. Parts of a week are darker, without the line.
+- **A share is a bar** on a thin flat line: half a row high, so bars below each other stay apart, and fine to half a cell. Green, yellow and red as
+  the number beside it, see [Widgets](#widgets). Parts of a week are darker, without the line.
 - **Days are columns**, fine to an eighth of a row: today in the full accent, the days before darker, a day without use a flat line. `/usage` has
   tokens in the accent and money in `Num` for each of the 7 days, side by side from about 140 columns on, else one under the other. Money has no darker days.
 - **Changed lines** keep their sign. New ones are green, gone ones red. The words that differ are bold. Lines are compared word by word,
@@ -323,6 +348,6 @@ vitals.widgets = "account limits tokens"
 - They stand at the foot of the list, one row each, two limits at most until the person picks some. With the list closed they stand in the last row, and
   where that is too narrow the last one stays the longest. An address loses its end first, and never what stands before the `@`. Who asks is always at the top instead.
 - A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown. `/usage` has all the numbers.
-- A number is red from 90% on, a conversation from 85%, limits from 80%.
+- A number is red from 90% on, a conversation from 85%, limits from 80%. It is yellow in the 30% before that, and green below (`ink_of_share`). Its label stays soft.
 - What a widget needs is asked for only while it is on, at most every 15 s, and only when something is drawn anyway. There is no timer.
 - The names and what they show are in `config/catalog.blood`. An unknown one is refused with the list of those there are.

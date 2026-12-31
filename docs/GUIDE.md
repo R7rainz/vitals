@@ -1202,11 +1202,11 @@ You can also set single colours. They win over the theme. Write them as `#RRGGBB
 |---|---|---|
 | `theme.accent` | The line beside your own words, marks, and what is alive or changed | `#83E8C3` |
 | `theme.need` | Everything that waits for you. Another colour when your accent is too near to it | `#FFB066` |
-| `theme.cool` | What an agent read, links, and functions in code | `#7FB8FF` |
+| `theme.cool` | Headings, links, what an agent read, and functions in code | `#7FB8FF` |
 | `theme.warm` | What it ran, commands, and numbers | `#E8C4A0` |
 | `theme.green` | What it changed, what went well, and texts in code | `#83E8C3` |
 | `theme.aqua` | What it searched, files and folders, and smaller headings | `#7ADCE6` |
-| `theme.yellow` | Headings and warnings | `#F0D68A` |
+| `theme.yellow` | Warnings, titles of menus, and the branch | `#F0D68A` |
 | `theme.purple` | Other agents, models, and the words of a language in code | `#B9BEFF` |
 | `theme.bad` | Failures | `#F45249` |
 | `theme.background` | A ground that Vitals paints over the one of your terminal. A terminal that does not tell its colours always gets one | none, your terminal shows |

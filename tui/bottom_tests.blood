@@ -52,20 +52,20 @@ test "a narrow row drops keys first and cuts the branch, and is never wider than
 test "the text stands on its heartbeat, with what waits over it" {
     let app = at_work(120, 40, "working")
     let rows = picture_of(mut app, 120, 40).split("\n")
-    assert rows[34].starts_with("       Write to Agent a") && rows[33].trim().is_empty() && rows[35].starts_with("      ⠤⠤⠤⠤") && rows[36].trim().is_empty()
-    assert app.box_height() == 4
+    assert rows[34].starts_with("    │  Write to Agent a") && rows[34].ends_with("│") && rows[33].starts_with("    ╭────") && rows[33].ends_with("╮") && rows[35].starts_with("    ╰⠤⠤⠤⠤") && rows[35].ends_with("⠤╯") && rows[32].trim().is_empty() && rows[36].trim().is_empty()
+    assert app.box_height() == 5
     app.box.input.set_text("one\ntwo")
     app.fit(120, 40, 10_000)
     rows = picture_of(mut app, 120, 40).split("\n")
-    assert app.box_height() == 5 && rows[33].starts_with("      one") && rows[34].starts_with("      two")
+    assert app.box_height() == 6 && rows[33].starts_with("    │ one") && rows[34].starts_with("    │ two")
     app.outbox.push(Outgoing { id: "a", text: "Later" })
     app.fit(120, 40, 10_000)
-    assert app.box_height() == 6 && picture_of(mut app, 120, 40).split("\n")[32].starts_with("    ┃ sending: Later")
+    assert app.box_height() == 7 && picture_of(mut app, 120, 40).split("\n")[31].starts_with("    ┃ sending: Later")
     // What another agent sent has no such line.
     app.outbox = []
     app.reader.story.waiting.push(Waiting { from: "b", text: "Done" })
     app.fit(120, 40, 10_000)
-    let other = picture_of(mut app, 120, 40).split("\n")[32]
+    let other = picture_of(mut app, 120, 40).split("\n")[31]
     assert other.trim_start().starts_with("next, from ") && other.contains(": Done")
     // A very low window gives its row to the text.
     let low = at_work(60, 12, "working")

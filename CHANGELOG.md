@@ -17,6 +17,8 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
 - A small wave rolls while an agent works, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
 - Every colour comes from the theme you picked, also the grey ones and the thin lines.
+- More colours around the chat, and each means one thing everywhere: every agent has a sign in the colour of its state, and mode, model, folder and branch have one each. Numbers go from green to yellow to red as they fill up, and keys and commands stand out from their words.
+- Thin lines set things apart: the list from the chat, the name of the chat from its text, and a frame around the message box and everything that opens. The frame of the box is in the colour of a question while an agent asks you something. In a small window there are none, so the text keeps its room.
 - While helpers work, the chat says that Ctrl+C stops them too, and how many.
 - `Ctrl+H`, `J`, `K` and `L` go left to the list, down to the message box, up to the chat and right again, as between windows in Vim. `Ctrl+K` no longer deletes the rest of a line.
 - In every box you type in, `Option+Backspace` takes back a word, `Option+Left` and `Option+Right` move by words, `Option+D` takes the next word, and `Cmd+Backspace` takes back the line, in terminals that send these keys.

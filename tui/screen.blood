@@ -146,7 +146,8 @@ pub fn App.draw(a: App, mut v: tui.View<Msg>) {
     }
     v.row(width: .Fill, height: .Fill, background: t.base) { mut v =>
         if a.body_left() > 0 {
-            v.col(width: wide(a.panel()), height: .Fill) { mut v => a.draw_panel(mut v, t) }
+            v.col(width: wide(a.panel_cells().0), height: .Fill) { mut v => a.draw_panel(mut v, t) }
+            if a.has_lines() { v.divider(axis: .Vertical, foreground: a.look.pen(.Rule, t).foreground) }
         }
         v.col(width: wide(a.main_width()), height: .Fill) { mut v => a.draw_main(mut v, t) }
         if a.team.beside { v.col(width: wide(a.team_width()), height: .Fill, clip: true) { mut v => a.draw_team(mut v, t) } }
@@ -172,7 +173,8 @@ priv fn App.draw_main(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
         if a.is_tall() { a.line(mut v, t, width, false, []) }
         a.draw_team_rows(mut v, t, width, a.margin())
     }
-    for _ in above + 1 + a.team_head()..a.top_rows() { a.line(mut v, t, width, false, []) }
+    let under = above + 1 + a.team_head()
+    for i in under..a.top_rows() { a.line(mut v, t, width, false, if i == under && a.has_lines() { [a.rule(width)] } else { [] }) }
     if a.is_starting() {
         let parts: Vec<Piece> = [Piece { text: edge.clone() }]
         parts.append_move(a.wave("starts", wave_in(width)))
