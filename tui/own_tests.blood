@@ -72,3 +72,33 @@ test "only a line that begins with ! and a word is a command, and the last row s
         assert own_command(sent) is .None && sent.trim() == text.trim()
     }
 }
+
+test "a long text that is pasted as one word is a message, also with a ! before it" {
+    let line = "!echo ${"x".repeat(2_000)}"
+    for before in ["", "@Shop ", "!cat "] {
+        let app = if before.starts_with("@") { over() } else { writing_to("c") }
+        app.agents[app.find("c") ?? 0].name = "Shop"
+        app.put_in_box(before)
+        app.box.paste(line)
+        assert app.box.shown().0 == "$before[pasted 2006 letters]" && !app.hints().any({ h => h.label == IN_SHELL })
+        // Nor does it become one when the draft comes back and stands there whole.
+        let draft = app.box.text()
+        app.put_in_box(draft)
+        assert !app.hints().any({ h => h.label == IN_SHELL })
+        app.calls.clear()
+        app.send()
+        assert !app.calls.any({ c => c is .Run { .. } }) && app.calls.any({ c => c is .Prompt { .. } })
+    }
+}
+
+test "in the overview the last row says it too when a command goes to the agent that is named" {
+    for (text, runs) in [("@Shop !ls", true), ("@Shop  !ls ", true), ("@Shop ! [rejected] main", false), ("@Shop look", false), ("@Nobody !ls", false), ("!ls", true)] {
+        let app = over()
+        app.agents[app.find("c") ?? 0].name = "Shop"
+        app.put_in_box(text)
+        assert "$text ${picture(mut app, 100, false).contains(IN_SHELL)}" == "$text $runs"
+        app.calls.clear()
+        app.send()
+        assert "$text ${app.calls.any({ c => c is .Run { .. } })}" == "$text $runs"
+    }
+}
