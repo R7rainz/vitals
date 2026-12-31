@@ -8,6 +8,13 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long once that takes a while. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes.
 - A small V of dots moves while an agent works: what goes to the model runs down its left side, what comes back runs up its right side. `/settings motion false` keeps it still.
 
+## Unreleased
+
+### Changed
+
+- Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
+- Your own messages are white beside a line in your colour, so you find them again while you scroll.
+
 ## 0.1.1 (2026-12-31)
 
 A new look, and your chats from jcode and Claude Code.

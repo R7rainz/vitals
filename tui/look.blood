@@ -25,6 +25,10 @@ pub enum Ink {
     New, Gone
     /// In code: words of the language, and names of what is called or set.
     Word, Called
+    /// Thin lines that part a table, a heading, code or a quote from the rest. And words that are leant on.
+    Rule, Slant
+    /// The person's own words in a chat. A line in the accent stands beside them.
+    Said
 }
 
 /// The bars of a pulse, from the lowest.
@@ -186,6 +190,7 @@ pub fn Look.theme(l: Look, depth: std.sys.ColorDepth) -> tui.Theme {
 const QUIET: u8 = 85
 const FAINT: u8 = 85
 const PAST: u8 = 130
+const RULE: u8 = 170
 const CALM: u8 = 128
 const CHOSEN: u8 = 70
 
@@ -194,8 +199,9 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     if t.depth is .Mono {
         return match ink {
             .Text | .Quiet | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } | .Past | .Word | .Called | .Beat { .. } => tui.Style {}
-            .Soft | .Faint => tui.Style { dim: true }
-            .Strong | .Bad | .Need | .Ask | .Mark | .You | .Code => tui.Style { bold: true }
+            .Soft | .Faint | .Rule => tui.Style { dim: true }
+            .Slant => tui.Style { italic: true }
+            .Strong | .Bad | .Need | .Ask | .Mark | .You | .Said | .Code => tui.Style { bold: true }
             .Link | .New | .Gone => tui.Style { underline: true }
             .Hit => tui.Style { underline: true, bold: true }
         }
@@ -219,7 +225,9 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
         .Shown { id } => tui.Style { foreground: ui.tokens.PackedColor.hex(id) }
         .Code => tui.Style { foreground: ui.tokens.PackedColor.tint(l.text, l.mark, CALM) }
         .Word => tui.Style { foreground: ui.tokens.PackedColor.tint(l.soft, l.mark, CALM) }
-        .Called => tui.Style { foreground: l.strong }
+        .Called | .Said => tui.Style { foreground: l.strong }
+        .Rule => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.soft, RULE) }
+        .Slant => tui.Style { foreground: l.text, italic: true }
     }
 }
 
