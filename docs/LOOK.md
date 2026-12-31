@@ -13,8 +13,9 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    answer (see [Answers](#answers)) and beside the person's own words. Nothing has a ground of its own but what is chosen or
    selected. Everywhere else the terminal shows, with its colour, its picture or what shines through it. Rank comes from three steps, white and
    bold, normal, soft, and from blank rows.
-3. **Two colours.** The accent is the line beside the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
-   has it. Red stays for what went wrong. A colour never says something alone: a word, a sign or a number stands with it.
+3. **Every colour means one thing.** The accent is the line beside the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
+   has it. Red stays for what went wrong.
+   Two calmer ones only sort what agents write: `cool` for headings, links and the words of a language, `warm` for names and numbers in code. A colour never says something alone: a word, a sign or a number stands with it.
 4. **One heartbeat.** The line under the text field. It moves when a step comes, never by itself.
 5. **What the agent says is the brightest text.** What it did is one soft sentence, closed. Nobody has to read a command to follow a chat.
 6. **Words at the left, numbers at the right edge.**
@@ -158,8 +159,9 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
 ## Themes
 
 - A theme names a few base colours, and `Look` makes every other one from them: `mint` (the usual one), `blue`, `orange`, `rose`, `light`.
-- A colour the person set wins over the theme. While they go through the themes in `/settings`, the whole app wears the one that is lit.
-- No yellow and no violet. Not more than this: no editor, no downloads, no theme for each agent.
+- Well-known ones stand beside ours, because people have them in their editor already: they keep their makers' colours and their own ground.
+- A colour the person set wins over the theme. While they go through the themes in `/theme` or `/settings`, the whole app wears the one that is lit.
+- No yellow and no violet in ours. Not more than this: no editor, no downloads, no theme for each agent.
 - `theme.panel`, `you`, `line`, `ran` and `hit` are of the look before this one. They are still read, so nobody's file breaks, and do nothing.
 
 ## Answers

@@ -149,3 +149,16 @@ test "without colour, bold and underline say what colours say" {
     for ink in [Ink.Text, .Soft, .Need, .You, .Link, .Bad] { assert l.pen(ink, t).foreground == ui.tokens.PackedColor.default() }
     assert l.pen(.Need, t).bold && l.pen(.You, t).bold && l.pen(.Soft, t).dim && l.pen(.Hit, t).underline
 }
+
+test "/theme lists every theme, the app wears the lit one, and leaving gives the old look back" {
+    let app = writing_to("a")
+    app.put_in_box("/theme ")
+    let names = [o.text.clone() for o in app.offered()]
+    assert names.len() == vitals.config.themes().len() && names.contains("tokyonight") && names.contains("gruvbox")
+    app.put_in_box("/theme gruv")
+    app.try_theme()
+    assert app.look.ground == ui.tokens.PackedColor.hex(0x282828) && app.look.paints && app.look.cool != (Look {}).cool
+    app.put_in_box("")
+    app.try_theme()
+    assert app.look.ground == (Look {}).ground && !app.look.paints && app.look.cool == (Look {}).cool
+}

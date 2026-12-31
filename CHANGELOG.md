@@ -8,9 +8,16 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
+### New
+
+- `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
+- `Ctrl+H`, `J`, `K` and `L` go left to the list, down to the message box, up to the chat and right again, as between windows in Vim. `Ctrl+K` no longer deletes the rest of a line.
+
 ### Changed
 
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
+- Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
+- Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll.
 
 ## 0.1.1 (2026-12-31)

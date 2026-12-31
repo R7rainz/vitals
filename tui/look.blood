@@ -246,11 +246,12 @@ pub fn Look.of(s: vitals.config.Settings, seen: Seen = Seen {}) -> (Look, str) {
     // Who picked nothing gets the theme that suits the terminal.
     let bright = seen.ground is .Some(g) && is_bright(g)
     let picked = s.theme != (vitals.config.Theme {})
-    let _ = l.wear(vitals.config.theme_called(if bright && !picked { "light" } else { s.theme.name }))
+    let theme = vitals.config.theme_called(if bright && !picked { "light" } else { s.theme.name })
+    let _ = l.wear(theme)
     let suits = seen.ground is .None && !is_bright(l.ground) || seen.ground is .Some(_) && bright == is_bright(l.ground)
     // A theme picked for another ground than this one brings its own, because its words could not be read here.
-    l.paints = own is .Some(_) || !suits
-    if own is .Some(c) { l.ground = c } else if suits && seen.ground is .Some(g) { l.ground = g }
+    l.paints = own is .Some(_) || !suits || !theme.is_ours()
+    if own is .Some(c) { l.ground = c } else if !l.paints && seen.ground is .Some(g) { l.ground = g }
     if !l.paints && seen.text is .Some(c) && is_calm(c) && contrast_of(c, l.ground) >= CLEAR { l.text = c }
     l.text = readable(l.text, l.ground)
     l.soft = readable(l.soft, l.ground)
