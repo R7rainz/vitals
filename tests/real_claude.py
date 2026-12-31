@@ -1,5 +1,5 @@
 """Real, cheap Claude Code runs through the daemon. They cost a little, so they are run by hand.
-Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|settings|automate|write|switch]...
+Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|settings|automate|write|less|switch]...
 `switch` needs a second login: VITALS_SECOND_LOGIN=<its folder>, such as ~/.vitals/logins/work"""
 import json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
 
@@ -212,6 +212,21 @@ def write():
               f"old task finished: {left == ('1347' if name == 'command' else 'ready')} ({left!r}), turns {a['turns']}, stopped {len(events('stopped'))}", flush=True)
 
 
+def less():
+    """The chat is set to do less while a command runs behind the answer. When that ends, the agent goes on by itself and must change nothing."""
+    for mode in ("plan", "ask"):
+        id = start(f"Less {mode}", "Run `sleep 20; echo 7431` with run_in_background, describe it as \"Wait for the number\", and end your turn at once with the one word "
+                   f"started. As soon as you hear that it has ended, write the number it printed to {mode}.txt.")
+        me = lambda: next(a for a in agents() if a["id"] == id)
+        end = time.time() + 60
+        while not me()["answered"] and time.time() < end: time.sleep(0.2)
+        assert me()["answered"], me()["doing"]
+        call(f"/api/agents/{id}", {"mode": mode})
+        while me()["state"] == "working" and time.time() < end + 60: time.sleep(0.2)
+        show(id)
+        print(f"{mode}: {me()['state']}, turns {me()['turns']}, wrote the file: {os.path.exists(f'{work}/{mode}.txt')}, was asked: {me()['asks_step']}\n", flush=True)
+
+
 def switch():
     """Answers whether another login may go on with a conversation. If not, the summary has to do, and the word is still known."""
     second = os.path.expanduser(os.environ["VITALS_SECOND_LOGIN"])
@@ -242,7 +257,7 @@ try:
     for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review", "cut", "settings", "automate"]:
         print(f"\n== {name}")
         {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review, "cut": cut,
-         "settings": settings, "automate": automate, "switch": switch, "write": write}[name]()
+         "settings": settings, "automate": automate, "switch": switch, "write": write, "less": less}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()

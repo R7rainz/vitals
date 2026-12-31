@@ -906,7 +906,7 @@ args, told = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"
 # What the person wrote while the agent worked comes with words around it, which only one test is about.
 # What they ran before it stands behind it, with such words of its own.
 def bare(text):
-    while text.startswith("[Vitals: "): text = text.split("]\\n\\n", 1)[1]
+    while text.startswith("[Vitals: "): text = text.partition("]\\n\\n")[2]
     return text
 prompt = bare(told)
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
@@ -1287,21 +1287,22 @@ def answer(text):
     say(type="assistant", message={"content": [{"type": "text", "text": text}]})
     say(type="result", is_error=False, result=text, usage={"input_tokens": 10, "output_tokens": 5})
 def behind(*names): say(type="system", subtype="background_tasks_changed", tasks=[{"task_id": n, "description": n, "start_time": i + 1} for i, n in enumerate(names)])
+left = []  # those that run on when the first one ends
 def stay():
     threading.Thread(target=listen, daemon=True).start()
     command = subprocess.Popen(["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     open(folder + "-command", "w").write(str(command.pid))
-    behind("Watch the CI run")
+    behind("Watch the CI run", *left)
     answer("The answer to " + prompt)
     closed = False
     while command or not closed:
         if command and (os.path.exists(folder + "-ends") or os.path.exists(folder + "-ends-quietly")):
             command.kill(), command.wait()
             command = None
-            behind()
-            if os.path.exists(folder + "-ends"):
-                say(type="system", subtype="task_notification", summary='Background command "Watch the CI run" completed (exit code 0)')
-                begin(), answer("It is green")
+            goes_on = os.path.exists(folder + "-ends")
+            if goes_on: say(type="system", subtype="task_notification", summary='Background command "Watch the CI run" completed (exit code 0)')
+            behind(*left)
+            if goes_on: begin(), answer("It is green")
         try: note = came.get(timeout=0.02)
         except queue.Empty: continue
         closed = note is None
@@ -1361,6 +1362,62 @@ def stay():
         self.assertTrue(self.until(lambda: not any(a["state"] == "working" for a in self.call("GET", "/api/state")[1]["agents"])))
         self.assertEqual(self.call("POST", f"/api/agents/{chat}/undo", {"seq": self.events(chat, "changed")[0]["seq"], "sure": True})[0], 200)
         self.assertTrue(self.until(lambda: not os.path.exists(f"{repo}/written.txt")))
+
+    def test_a_chat_that_may_do_less_by_now_never_goes_on_in_its_old_process(self):
+        """The command runs on after the switch. When it ends the agent goes on by itself, and no model answers sooner than here."""
+        runs = self.claude_that(self.BEHIND.replace("begin(), answer(\"It is green\")", """begin(), time.sleep(0.3), open("late.txt", "w").close(), answer("It is green")""") + """
+seen["told"] = told
+if prompt == "hold": sys.stdout.flush(), until("never")
+if prompt == "two": left.append("Serve the page")
+if prompt in ("one", "two"): stay()
+""")
+        # Somebody else has the only slot, for hours. This work had its place already, so it does not wait for that.
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.slots = 1\n")
+        self.again(f"{self.home}/fake-claude")
+        lead = self.new("lead")
+        self.wait(lead, "idle")
+        self.helper(lead, "hold")
+        self.assertTrue(self.until(lambda: len(self.starts()) == 2))
+        for setup, prompt in (({"mode": "plan"}, "one"), ({"mode": "ask"}, "two"), ({"effort": "low"}, "one")):
+            with self.subTest(setup):
+                repo, _ = self.project()
+                chat = self.in_project(repo, prompt)
+                self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+                pid = self.starts()[-1][0]
+                self.assertEqual(self.call("POST", f"/api/agents/{chat}", setup)[0], 200)
+                time.sleep(0.5)
+                self.assertEqual((self.lives(pid), self.agent(chat)["answered"]), (True, True))
+                before = len(runs())
+                self.put("cfg-ends", "yes")
+                a = self.wait(chat, "idle", seconds=10)
+                self.put("cfg-ends", "")
+                self.assertEqual((a["turns"], a["behind"], [e["text"] for e in self.events(chat, "woke")]), (1, 0, ['Background command "Watch the CI run" completed (exit code 0)']))
+                if "effort" in setup:
+                    self.assertEqual((os.path.exists(f"{repo}/late.txt"), len(runs())), (True, before))
+                    continue
+                self.assertEqual((os.path.exists(f"{repo}/late.txt"), self.lives(pid), len(runs())), (False, False, before + 1))
+                self.assertEqual(runs()[-1]["mode"], {"plan": "plan", "ask": "manual"}[setup["mode"]])
+                self.assertTrue(runs()[-1]["told"].startswith('[Vitals: this is not from the person. Background command "Watch the CI run" completed (exit code 0). You had started that'), runs()[-1]["told"])
+                self.assertEqual([e["text"] for e in self.events(chat, "note")], ["What you set for this chat ended the command in the background: Serve the page"] if prompt == "two" else [])
+
+    def test_a_new_process_that_goes_on_gets_no_more_than_the_old_one_had(self):
+        """The chat is in `auto`, but its turn was asked for by an agent in `ask`. Then the project is trusted no longer."""
+        runs = self.claude_that(self.BEHIND + """
+seen["told"] = told
+if prompt == "one": stay()
+""")
+        repo, _ = self.project()
+        asks, chat = [self.in_project(repo, "hello", mode=mode) for mode in ("ask", "auto")]
+        for id in (asks, chat): self.wait(id, "idle")
+        trust = lambda yes: self.call("POST", f"/api/agents/{chat}/trust", {"trust": yes, "seen": self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]})[1]["on"]
+        self.assertTrue(trust(True))
+        self.answer(chat, "one", **{"from": asks})
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        self.assertFalse(trust(False))
+        before = len(runs())
+        self.put("cfg-ends", "yes")
+        self.wait(chat, "idle", seconds=10)
+        self.assertEqual(([run["mode"] for run in runs()[before:]], self.agent(chat)["mode"], self.agent(chat)["turn_mode"]), (["manual"], "auto", "ask"))
 
     def test_only_the_person_ends_a_command_in_the_background(self):
         self.claude_that(self.BEHIND + "stay()")
@@ -2847,18 +2904,36 @@ exit 1
         self.assertEqual((len(self.events(id, "user")), len(self.events(id, "message"))), (1, 3))
 
     def test_stop_shows_at_once_for_an_agent_that_waits_for_a_slot(self):
-        others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
-        for o in others:
-            self.wait(o, "working")
-        id = self.new("step")
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.slots = 1\n")
+        self.start()
+        lead = self.wait(self.new("step"), "idle")["id"]
+        # Only what agents start waits for a slot. What the person sends begins at once.
+        other = self.helper(lead, "slow slow slow slow slow slow")
+        self.wait(other, "working")
+        id = self.helper(lead, "step")
+        self.assertEqual((self.agent(id)["state"], self.agent(id)["doing"]), ("queued", "Waiting for a free slot"))
         self.call("POST", f"/api/agents/{id}/stop")
         self.assertEqual(self.agent(id)["state"], "stopped")
-        for o in others:
-            self.call("POST", f"/api/agents/{o}/stop")
-        for o in others:
-            self.wait(o, "stopped")
+        self.call("POST", f"/api/agents/{other}/stop")
+        self.wait(other, "stopped")
         time.sleep(0.5)
         self.assertEqual((self.kinds(id).count("stopped"), self.kinds(id).count("tool")), (1, 0))
+
+    def test_a_stop_while_a_turn_begins_is_never_overtaken(self):
+        """Its engine may have started by then. It is ended first, and only then the chat says "Stopped"."""
+        ids = []
+        for n in range(15):
+            ids.append(self.new("slow slow slow step"))
+            time.sleep(n * 0.004)
+            self.call("POST", f"/api/agents/{ids[-1]}/stop")
+        for id in ids: self.wait(id, "stopped", seconds=5)
+        time.sleep(3)
+        for id in ids:
+            kinds = self.kinds(id)
+            # That work there cannot be undone may still be said after it. That is no work.
+            self.assertEqual((self.agent(id)["state"], kinds.count("stopped"), kinds.count("tool"), set(kinds[kinds.index("stopped") + 1:]) - {"note"}), ("stopped", 1, 0, set()), kinds)
+            self.assertEqual({e["text"][:24] for e in self.events(id, "note")} - {"Work here cannot be undo"}, set())
 
     def test_an_agent_finds_the_programs_of_the_persons_own_shell(self):
         own = f"{self.home}/own tools"
