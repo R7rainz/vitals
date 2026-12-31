@@ -59,12 +59,13 @@ fn App.list_sign(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> {
     out
 }
 
-/// What the wave in the top row is for: a chat whose last row is out of sight, or one that rests while its helpers work.
+/// What the wave in the top row is for: a chat whose last row is out of sight, or one that rests while its helpers work. Helpers that only wait
+/// themselves, for the person, an account or a place, are no work.
 fn App.top_phase(a: App) -> Option<str> {
     if !a.shows_chat() || a.lost_at > 0 { return .None }
     let x = a.agents[a.find(a.chat_id())?]
     if x.state == "working" { return if a.reader.at_end() { .None } else { .Some(phase_shown(x, a.known_at())) } }
-    if a.helpers_of(x.id).0 == 0 || x.state != "idle" || x.cut_off { .None } else { .Some("helps") }
+    if a.helpers_of(x.id).0 == 0 || x.state != "idle" || x.cut_off { .None } else { .Some(if a.agents.any({ h => h.parent == x.id && a.pulses(h) }) { "helps" } else { NO_PLACE }) }
 }
 
 /// Vitals itself is not there yet, and nothing is wrong so far.

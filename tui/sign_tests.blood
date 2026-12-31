@@ -77,6 +77,19 @@ test "a lead that rests while its helpers work has the sign at its name, and one
     }
 }
 
+test "a lead whose helpers only wait has a flat line, and it rolls once one of them works" {
+    let paused = vitals.core.Agent { parent: "a", paused: true, resumes: 99_000_000, ..some_agent("h", "queued") }
+    let tries = vitals.core.Agent { phase: "retries", phase_of: vitals.core.Event.retry(0, 60_000, 2, 10).detail, phase_from: 9000, updated: 9000, heard: 9000, parent: "a", ..some_agent("h", "working") }
+    for (helper, moves) in [(paused, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "needs_you") }, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "queued") }, false), (tries, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "working") }, true)] {
+        let app = App { pane: .Story }
+        app.fit(100, 30, 10_000)
+        let _ = app.on_msg(online([some_agent("a", "idle"), helper.clone()]))
+        app.go("a")
+        let line = if moves { rolled(app, SIGN) } else { std.text.repeat("⠤", SIGN) }
+        assert picture_of(mut app, 100, 30).contains("Agent a   $line  Waiting for 1 of 1 helper") && app.is_moving() == moves
+    }
+}
+
 test "while Vitals starts the sign moves, and it stops once that takes too long" {
     let app = App {}
     app.fit(60, 24, 1_000)
