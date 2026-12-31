@@ -33,6 +33,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - In a project with very many files, a new agent says that the state of the project is being saved, or that it makes its own copy. Before, it said for many seconds that it waited for a free slot.
 - What you write while an agent works no longer costs that work. A command that runs goes on in the background, the agent reads your message within a few seconds, does what it asks, and goes on where it was. While it thinks or writes, it finishes that first. `Ctrl+C` makes it read your message at once. Its helpers and its commands go on. Only a Claude Code that does not react any more has to be ended for that, with what runs in it: then the chat says so, the agent hears what was lost, and what it had not begun with it gets once more. Pressing it again right away stops nothing. Without a message waiting it stops the agent and its helpers, as before.
 - Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
+- An agent starts sooner after you press Enter. What Vitals notes about your files before each message, for `/undo`, takes fewer steps, and several at once.
 - Agents of a team can talk while they work. A message is read after the current step, not only after the whole turn.
 
 ### Repaired
