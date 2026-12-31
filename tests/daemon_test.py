@@ -1713,6 +1713,34 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
                 self.assertEqual([e["text"] for e in self.events(lead, "say")], ["In cents then", "It is green"][:2 if how == "move" else 1])
                 if how != "old": self.assertEqual(self.events(lead, "stopped") + self.events(lead, "error"), [])
 
+    def test_a_message_that_waits_is_kept_when_vitals_is_killed_between_two_turns(self):
+        """Within the few milliseconds after the end of a turn, before the message has begun its own."""
+        runs = self.claude_that(self.HEARS + """
+if prompt == "deaf": sys.stdout.flush(), until("go")
+if prompt == "fail": sys.stdout.flush(), until("go"), print(json.dumps({"type": "result", "is_error": True, "result": "It broke"}), flush=True), p.kill(), sys.exit(1)
+""")
+        for words, end in (("deaf", "done"), ("fail", "error")):
+            with self.subTest(words):
+                self.put("cfg-go", "")
+                chat = self.new(words)
+                self.assertTrue(self.until(lambda: "session" in self.kinds(chat)))
+                self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"effort": "low"})[0], 200)
+                self.answer(chat, "Use cents")
+                before, stop = len(runs()), time.time() + 20
+                self.put("cfg-go", "yes")
+                with open(f"{self.home}/agents/{chat}/events.jsonl") as f:
+                    text = f.read()
+                    while f'"kind":"{end}"' not in text and time.time() < stop: text += f.read()
+                self.proc.kill()
+                self.again(f"{self.home}/fake-claude")
+                a = self.agent(chat)
+                self.assertEqual((a["cut_off"], a["turns"], a["doing"]), (True, 1, "Vitals stopped before it read your last message. It can go on from here."))
+                self.assertEqual(self.call("POST", f"/api/agents/{chat}/continue")[0], 200)
+                self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 2 and self.agent(chat)["state"] == "idle"))
+                self.answer(chat, "Thanks")
+                self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 3 and self.agent(chat)["state"] == "idle"))
+                self.assertEqual([run["prompt"].count("Use cents") for run in runs()[-2:]], [1, 0], runs()[before:])
+
     def test_a_request_that_claude_never_began_with_goes_along_with_the_next_ones(self):
         """It hangs before its first line, twice, and once more after a restart of Vitals."""
         self.claude_that(self.HEARS)
