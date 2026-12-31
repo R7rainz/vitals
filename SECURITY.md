@@ -18,7 +18,8 @@ times, with made-up servers and settings: names that hide what really starts, pa
 found is closed, but for two small gaps: a plain word after `--password` can stay readable with some launchers, such as `uvx`, and a yes also
 counts when the lines of one very long server are cut in a low window. Real servers from the internet were not tried.
 
-A chat that you switch to `plan` or `ask` keeps none of the wider rights it had before, also when its last turn left something running.
+When you switch a chat to `plan` or `ask`, a turn that still runs ends in the old mode, and Ctrl+C ends it at once. After that the chat keeps
+none of the wider rights, also when a command it left in the background ends later. That command itself may run on.
 
 ## What was checked for 0.1.1
 
