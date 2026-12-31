@@ -29,14 +29,19 @@ test "the load of the agents holds all they started, and Vitals is the daemon wi
 test "the computer is looked at only when somebody asks, and not again within five seconds" {
     provide { std.sys.Host } {
         provide { Monitor.Live } {
-            assert Monitor.newest(10_000) is .None && Monitor.wanted()
+            assert Monitor.newest(10_000) is .None && Monitor.wanted() == .Some(.All)
             Monitor.seen(Machine { at: 11_000, cpu: .Some(0.5) })
             assert Monitor.newest(12_000) is .Some(m) && m.at == 11_000
             let _ = Monitor.newest(15_000)
-            assert Monitor.wanted()
-            // Only two wishes came of these three calls.
+            assert Monitor.wanted() == .Some(.All)
+            // However many turns run, one look at the memory is enough for all.
+            for i in 0..100u64 { Monitor.turn_runs(20_000 + i) }
+            assert Monitor.wanted() == .Some(.Memory)
+            Monitor.turn_runs(20_000 + MEMORY_MS)
+            assert Monitor.wanted() == .Some(.Memory)
+            // No more wishes came of all these calls.
             Monitor.close()
-            assert !Monitor.wanted()
+            assert Monitor.wanted() is .None
         }
         assert std.json.encode(Machine { at: 5, cpu: .Some(0.5) }) == r#"{"at":5,"cpu":0.5}"#
     }

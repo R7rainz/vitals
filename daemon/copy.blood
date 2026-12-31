@@ -151,9 +151,66 @@ priv fn run_git_exact(cmd: std.sys.Command) -> str needs { std.sys.Process } fai
     let limited = cmd.clone()
     std.sys.timeout(mut limited, GIT_NS)
     try { std.sys.Process.run(limited)?.stdout } catch {
-        std.sys.IoError { kind, .. } if kind is .TimedOut => fail CopyError { message: "Git took longer than a minute" }
-        // Ended by a signal, it says nothing. An empty reason would read as "no problem".
-        std.sys.Nonzero { output } => fail CopyError { message: if output.stderr.trim().is_empty() { "Git stopped without saying why" } else { output.stderr.trim() } }
-        std.sys.IoError { kind, .. } => fail CopyError { message: "Git could not be started ($kind)" }
+        std.sys.IoError { kind, .. } if kind is .TimedOut => fail too_long()
+        std.sys.Nonzero { output } => fail refused(output.stderr)
+        std.sys.IoError { kind, .. } => fail not_started(kind)
     }
+}
+
+priv fn too_long() -> CopyError { CopyError { message: "Git took longer than a minute" } }
+priv fn not_started(kind: std.sys.IoKind) -> CopyError { CopyError { message: "Git could not be started ($kind)" } }
+/// Ended by a signal, it says nothing. An empty reason would read as "no problem".
+priv fn refused(said: str) -> CopyError { CopyError { message: if said.trim().is_empty() { "Git stopped without saying why" } else { said.trim() } } }
+
+/// How long to wait for more of one command before its errors are taken, and after how many such waits without a word it is ended.
+const LOOK_AT_GIT_NS: u64 = 20_000_000
+const GIT_LOOKS: u64 = 3_000
+
+/// The same for commands that do not need each other: most of what a short one takes is its start, so together they take as long as the
+/// slowest. What each printed, in their order. All have ended by then.
+priv fn run_beside(cmds: Vec<std.sys.Command>) -> Vec<Result<str, CopyError>> needs { std.sys.Process } {
+    let running: Vec<Result<std.sys.IoChild, std.sys.IoError>> = []
+    for cmd in cmds { running.push(try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())) }
+    let out: Vec<Result<str, CopyError>> = []
+    std.Vec.drain_with(move running, { move r => out.push(match move r {
+        .Ok(child) => try output_of(move child)
+        .Err(e) => .Err(not_started(e.kind))
+    }) })
+    out
+}
+
+/// Takes the first of those answers.
+priv fn next_of(mut answers: Vec<Result<str, CopyError>>) -> str fails { CopyError } {
+    match move (try answers.remove(0)) {
+        .Ok(answer) => answer?
+        .Err(_) => fail refused("")
+    }
+}
+
+priv fn output_of(move child: std.sys.IoChild) -> str needs { std.sys.Process } fails { CopyError } {
+    child.close_stdin()
+    let (out, said, silent) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), 0u64)
+    loop {
+        let got = try child.read_stdout_within(mut out, LOOK_AT_GIT_NS)
+        // It waits when nobody takes its errors.
+        let _: Option<u64> = (try child.read_stderr_within(mut said, 0)).ok()
+        match got {
+            .Ok(n) => {
+                if n == 0 { break }
+                silent = 0
+            }
+            .Err(e) => {
+                if !(e.kind is std.sys.IoKind.TimedOut) { break }
+                silent += 1
+                if silent > GIT_LOOKS {
+                    child.abort()
+                    fail too_long()
+                }
+            }
+        }
+    }
+    while (child.read_stderr_some(mut said) ?? 0) > 0 {}
+    let exit = child.wait() catch { e => fail not_started(e.kind) }
+    if !(exit is .Code { code } && code == 0) { fail refused(std.bytes.Bytes.into_str_lossy(move said)) }
+    std.bytes.Bytes.into_str_lossy(move out)
 }

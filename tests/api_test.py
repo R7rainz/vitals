@@ -535,89 +535,23 @@ class Api(unittest.TestCase):
         self.assertTrue(second.endswith("]\n\nAnd round up"), second)
         self.assertEqual((json.dumps(Model.seen[-1]["body"]).count("$ echo hi"), len(Model.seen)), (1, 3))
 
-    def test_commands_take_turns_while_the_computer_is_busy(self):
-        """Two agents want to run something heavy, and there is room for one. The other goes on when the first one crashes."""
+    def test_nothing_waits_on_a_computer_that_is_too_busy(self):
+        """Six heavy commands go on at the same time, whatever the computer says, and behind the person's own programs unless `calm` is off."""
         computer.pretend(self.home, computer.BUSY)
         self.accounts("first")
-        began = f"{self.dir}/began"
-        heavy = f"echo $$ $(ps -o nice= -p $$) >> {began}; while [ ! -e {self.dir}/go ]; do sleep 0.1; done; echo ran"
-        order = ("run_command", {"command": heavy, "description": "Heavy"})
-        Model.script = {"first": [anthropic(order), anthropic(order), anthropic("Ready"), anthropic("Ready")]}
-        lines = lambda: open(began).read().splitlines() if os.path.exists(began) else []
-        one = self.start()
-        self.until(lambda: len(lines()) == 1)
-        time.sleep(2)  # the first turn starts without a look at the computer, which follows at once
-        two = self.start()
-        agent = lambda id: next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)
-        self.until(lambda: agent(two)["held"])
-        self.assertEqual((agent(two)["state"], agent(two)["doing"], agent(one)["held"], len(lines())), ("working", agent(one)["doing"], False, 1))
-        # A third turn begins when the person asks for it. One from an agent does not, and Stop does not wait for its place.
-        three = self.start()
-        self.wait(three, "idle", seconds=5)
-        self.call("POST", f"/api/agents/{three}/prompt", {"text": "Go on", "from": two})
-        self.until(lambda: agent(three)["held"])
-        self.assertEqual((agent(three)["state"], len(Model.seen)), ("queued", 3))
-        self.call("POST", f"/api/agents/{three}/stop")
-        self.wait(three, "stopped", seconds=3)
-        # All of it runs behind what the person does.
-        shell, nice = lines()[0].split()
-        self.assertEqual(int(nice), min(os.nice(0) + 10, 20 if sys.platform == "darwin" else 19))
-        runners = subprocess.check_output(["pgrep", "-P", str(self.proc.pid)], text=True).split()
-        os.kill(int(next(r for r in runners if shell in daemon_test.running(".", r))), signal.SIGKILL)
-        self.wait(one, "failed", seconds=5)
-        self.until(lambda: len(lines()) == 2, seconds=4)
-        self.assertFalse(agent(two)["held"])
-        open(f"{self.dir}/go", "w").close()
-        self.wait(two, "idle")
-        self.assertEqual([e["ok"] for e in self.events(two) if e["kind"] == "busy"], [False, True])
-
-    def test_no_waiting_command_starts_because_vitals_closes(self):
-        """It could be a `git push`, and nobody would see it. The one that runs is ended, at the latest by the next Vitals."""
-        computer.pretend(self.home, computer.BUSY)
-        self.accounts("first")
-        for how in (signal.SIGTERM, signal.SIGKILL):
-            began = f"{self.dir}/began{how}"
-            long = ("run_command", {"command": f"echo x >> {began}; while true; do sleep 0.1; done", "description": "Long"})
-            Model.script = {"first": [anthropic(long) for _ in range(3)]}
-            # Until Vitals has looked at the computer for the first time it lets two go, so only the third has to wait in any case.
-            for id in [self.start() for _ in range(3)]:
-                self.wait(id, "working")
-            went = lambda: open(began).read() if os.path.exists(began) else ""
-            held = lambda: sum(a["held"] for a in self.call("GET", "/api/state")[1]["agents"])
-            self.until(lambda: went().count("x") in (1, 2) and went().count("x") + held() == 3)
-            ran = went()
-            self.proc.send_signal(how)
-            self.proc.wait(20)
-            time.sleep(2)
-            self.assertEqual(went(), ran)
-            self.serve()
-            computer.pretend(self.home, computer.BUSY)
-
-    def test_switching_the_brake_off_lets_all_go_at_once(self):
-        self.accounts("first")
-        long = ("run_command", {"command": f"echo x >> {self.dir}/began; while [ ! -e {self.dir}/go ]; do sleep 0.1; done", "description": "Long"})
-        Model.script = {"first": [anthropic(long) for _ in range(4)] + [anthropic("Ready") for _ in range(4)]}
-        ids = [self.start() for _ in range(4)]
-        held = lambda: sum(a["held"] for a in self.call("GET", "/api/state")[1]["agents"])
-        self.until(lambda: held() == 2)  # a team that begins together starts two commands on 4 cores, however calm they are
-        self.call("POST", "/api/config", {"line": "vitals.calm = false"})
-        self.until(lambda: open(f"{self.dir}/began").read() == "x\n" * 4 and held() == 0, seconds=3)
-        open(f"{self.dir}/go", "w").close()
-        for id in ids:
-            self.wait(id, "idle")
-
-    def test_nobody_waits_on_a_calm_computer_or_with_the_brake_off(self):
-        self.accounts("first")
-        nice = ("run_command", {"command": "ps -o nice= -p $$", "description": "Look"})
-        for load, line, more, many in ((computer.CALM, "vitals.calm = true", 10, 2), (computer.BUSY, "vitals.calm = false", 0, 5)):
-            computer.pretend(self.home, load)
+        for line, more in (("vitals.calm = true", 10), ("vitals.calm = false", 0)):
             self.assertEqual(self.call("POST", "/api/config", {"line": line})[1]["calm"], more > 0)
-            Model.script = {"first": [anthropic(nice, pause=1) for _ in range(many)] + [anthropic("Ready") for _ in range(many)]}
-            for id in [self.start() for _ in range(many)]:
+            began, go = f"{self.dir}/began{more}", f"{self.dir}/go{more}"
+            order = ("run_command", {"command": f"echo $(ps -o nice= -p $$) >> {began}; while [ ! -e {go} ]; do sleep 0.1; done; echo ran", "description": "Heavy"})
+            Model.script = {"first": [anthropic(order) for _ in range(6)] + [anthropic("Ready") for _ in range(6)]}
+            ids = [self.start() for _ in range(6)]
+            lines = lambda: open(began).read().split() if os.path.exists(began) else []
+            # None of them ends before all have begun.
+            self.until(lambda: len(lines()) == 6)
+            self.assertEqual({int(n) for n in lines()}, {min(os.nice(0) + more, 20 if sys.platform == "darwin" else 19)})
+            open(go, "w").close()
+            for id in ids:
                 self.wait(id, "idle")
-                events = self.events(id)
-                self.assertNotIn("busy", [e["kind"] for e in events])
-                self.assertEqual([int(e["detail"]) for e in events if e["kind"] == "result"], [os.nice(0) + more])
 
     def test_a_conversation_is_shortened_or_stays_as_it_was(self):
         self.accounts("first")

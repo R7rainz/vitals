@@ -99,6 +99,21 @@ test "changes can be undone after a clean-up of the project's Git, older ones to
     }
 }
 
+test "the first file that is tracked although a rule ignores it is saved from the next turn on" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "echo out > .gitignore; mkdir out; echo 1 > out/kept; echo 1 > out/left")?
+        let _ = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "git add -f out/kept")?
+        let before = said(try save_files(home, a, true, root_known(home, a)))
+        let _ = saves_sh(a.dir, "echo 2 > out/kept; echo 2 > out/left")?
+        assert said(try changed_files(home, a, before, said(try save_files(home, a, false)))) == "M\tout/kept"
+    }
+}
+
 test "a file that was staged and never committed can come back after a clean-up, also after a failed save" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
@@ -247,5 +262,22 @@ test "a project cannot call another folder its own" {
             let _ = saves_sh(a.dir, "git config core.worktree $other")?
             assert (try project_root(a.dir)).is_err() && (try save_files("${tmp.path()}/home", a, true)).is_err()
         }
+    }
+}
+
+priv fn shell(text: str) -> std.sys.Command {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", text.clone()]
+    cmd
+}
+
+test "commands side by side answer in their order, and neither much output, many errors nor a failure holds up the others" {
+    provide { std.sys.Host } {
+        let all = run_beside([shell("yes a | head -c 300000; yes e | head -c 300000 >&2"), shell("echo no >&2; exit 3"), shell("printf ' x '"), std.sys.command("/nowhere/git")])
+        assert all.len() == 4 && next_of(mut all)?.len() == 300_000
+        assert (try next_of(mut all)) is .Err(e) && e.message == "no"
+        // A file name may begin or end with a space.
+        assert next_of(mut all)? == " x " && (try next_of(mut all)) is .Err(e) && e.message.starts_with("Git could not be started")
+        assert (try next_of(mut all)).is_err()
     }
 }

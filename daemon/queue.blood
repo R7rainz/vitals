@@ -48,18 +48,14 @@ pub shareable service Queue {
     /// The thread that took a job of `agent` is done with it, or gave it back. It has to call `take` next: nobody else looks for a waiting
     /// job.
     fn free(agent: str);
-    /// The turn of `agent` waits for the person's word on its next step. Until `goes_on` it does not count as one that runs.
+    /// The turn of `agent` waits for the person's word on its next step. Until `goes_on` it takes no slot.
     fn asks_person(agent: str);
     fn goes_on(agent: str);
-    /// How many turns run at once. One more may run when no slot is free, but only what the person waits for. Call it before the
+    /// How many turns run at once, without those that the person waits for: these start at once and take no slot. Call it before the
     /// threads start: it wakes none that sleep.
     fn limit(slots: u64);
-    /// Whether the person waits for `job`: they sent it, or something of theirs waits behind it.
-    fn is_yours(job: Job) -> bool;
-    /// Puts `job`, which waits for the computer, back to the head of the line when the person waits for another one there. `true`
-    /// if it did: then its thread has to call `free`, and takes that one.
-    fn give_way(job: Job) -> bool;
-    /// The same for `job` of others that follows in the same chat, when one turn more than the slots runs. It waits for a slot.
+    /// Puts `job`, which follows in the same chat, back to the head of the line when others sent it and no slot is free. `true` if it did:
+    /// then its thread has to call `free`.
     fn give_back(job: Job) -> bool;
     /// A message that waits for `agent`, that the turn running there may read between two steps, and that is not among `passed`. It stays in
     /// the line until `was_read`, so one that the turn does not get to gets a turn of its own. `mode` is that of the turn, and `setup` what
@@ -124,17 +120,19 @@ pub shareable service Queue {
     fn is_closed() -> bool;
 }
 
-/// `ready` holds what no thread has taken yet, and `running` is how many have a job. A word in the channel `line` only says that it is
+/// `ready` holds what no thread has taken yet, and `counted` whose turns take a slot. A word in the channel `line` only says that it is
 /// worth a look. A thread that gets free looks without one, so nobody has to wake another when a turn ends.
 struct QueueState {
     ready: Vec<Job> = []
-    running: u64 = 0
+    counted: Set<str> = []
     /// Threads that wait for a job.
     idle: u64 = 0
     /// The newest `Job.note_id`.
     notes: u64 = 0
-    /// Whose turn has a thread and waits for the person. They are not in `running`, and each is taken out and put back only once.
+    /// Whose turn waits for the person.
     asking: Set<str> = []
+    /// Those of them that gave their slot away until then.
+    lent: Set<str> = []
     slots: u64 = std.u64.MAX
     busy: Set<str> = []
     begun: Map<str, str> = Map.new()
@@ -149,6 +147,7 @@ struct QueueState {
     closed: bool = false
 }
 
+/// Whether the person waits for `job`: they sent it, or something of theirs waits behind it.
 priv fn QueueState.is_yours(s: QueueState, job: Job) -> bool {
     job.from == "you" || s.waiting.any({ w => w.agent == job.agent && w.from == "you" })
 }
@@ -156,26 +155,38 @@ priv fn QueueState.is_yours(s: QueueState, job: Job) -> bool {
 /// The next job that may run now. While Vitals closes that is every one, so that each is told that it did not start.
 fn QueueState.next(mut s: QueueState) -> Option<Job> {
     let yours = s.ready.find_index { j => s.is_yours(j) }
-    let i = if yours is .Some(i) && (s.closed || s.running <= s.slots) { i } else if s.closed || s.running < s.slots { 0 } else { return .None }
+    let i = yours ?? if s.closed || s.counted.len() < s.slots { 0 } else { return .None }
     let job = (try s.ready.remove(i)).ok()
-    if job is .Some(_) { s.running += 1 }
+    if yours is .None && job is .Some(j) { s.counted.insert(j.agent.clone()) }
     job
 }
 
-fn QueueState.free(mut s: QueueState, agent: str) { if !s.asking.remove(agent) { s.running -= 1 } }
+fn QueueState.free(mut s: QueueState, agent: str) {
+    let _ = s.counted.remove(agent)
+    let _ = s.lent.remove(agent)
+    let _ = s.asking.remove(agent)
+}
 
-/// `false` for one without a thread: its turn is over or still in the line, so it has nothing to give.
+/// `false` for one without a slot: its turn is over, still in the line, or takes none. It has nothing to give.
 fn QueueState.asks_person(mut s: QueueState, agent: str) -> bool {
-    if !s.busy.contains(agent) || s.ready.any({ j => j.agent == agent }) || !s.asking.insert(agent.clone()) { return false }
-    s.running -= 1
-    true
+    if !s.busy.contains(agent) || s.ready.any({ j => j.agent == agent }) { return false }
+    s.asking.insert(agent.clone())
+    s.counted.remove(agent) && s.lent.insert(agent.clone())
 }
 
 /// It does not wait for a slot, so more turns than the slots may run now.
-fn QueueState.goes_on(mut s: QueueState, agent: str) { if s.asking.remove(agent) { s.running += 1 } }
+fn QueueState.goes_on(mut s: QueueState, agent: str) {
+    let _ = s.asking.remove(agent)
+    if s.lent.remove(agent) { let _ = s.counted.insert(agent.clone()) }
+}
 
-fn QueueState.give_way(mut s: QueueState, job: Job) -> bool { !s.is_yours(job) && s.ready.any({ j => s.is_yours(j) }) && s.put_back(job) }
-fn QueueState.give_back(mut s: QueueState, job: Job) -> bool { !s.is_yours(job) && s.running > s.slots && s.put_back(job) }
+fn QueueState.give_back(mut s: QueueState, job: Job) -> bool {
+    let _ = s.counted.remove(job.agent)
+    if s.is_yours(job) { return false }
+    if s.counted.len() >= s.slots && s.put_back(job) { return true }
+    s.counted.insert(job.agent.clone())
+    false
+}
 
 fn QueueState.wait(mut s: QueueState, job: Job) {
     // Twice is once, with the newest words for it.
@@ -322,9 +333,12 @@ pub layer Queue.Live: Queue {
     fn asks_person(agent: str) { if std.sync.Shared.with_mutex(state, { mut s => s.asks_person(agent) }) { let _ = line.try_send(true) } }
     fn goes_on(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.goes_on(agent) }) }
     fn limit(slots: u64) { std.sync.Shared.with_mutex(state, { mut s => s.slots = slots }) }
-    fn is_yours(job: Job) -> bool { std.sync.Shared.with_mutex(state, { s => s.is_yours(job) }) }
-    fn give_way(job: Job) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.give_way(job) }) }
-    fn give_back(job: Job) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.give_back(job) }) }
+    fn give_back(job: Job) -> bool {
+        let back = std.sync.Shared.with_mutex(state, { mut s => s.give_back(job) })
+        // A turn of the person that follows leaves the slot of the one before it.
+        if !back { let _ = line.try_send(true) }
+        back
+    }
     fn next_note(agent: str, mode: str, setup: str, passed: Vec<u64>) -> Option<Job> { std.sync.Shared.with_mutex(state, { s => s.next_note(agent, mode, setup, passed) }) }
     fn person_waits(agent: str, mode: str, setup: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.person_waits(agent, mode, setup) }) }
     fn was_read(agent: str, note_id: u64, now: u64) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.was_read(agent, note_id, now) }) }

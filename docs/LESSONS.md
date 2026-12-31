@@ -30,6 +30,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **`blood check` and `blood test` can pass while the build is refused.** `(if a { x } else { y }).try_send(..)` on two channels
   of `Queue.Live` failed only when it was lowered, and no test used that layer. Call each resource by its own name, and give
   every `.Live` layer a test that provides it.
+- **`std.tasks.for_n_bounded(130, 130)` runs 64 at once.** The rest waits until one of those ends, and with threads that live as long as Vitals
+  that is never. Give each its own `fork` and keep the tasks in a `Vec`. A function that forks itself passes `blood check` and is refused by the build.
 - **A search to the end of the text inside a loop over the same text looks fast until somebody sends a long one.** A table of 8,000
   columns took 14 seconds a key, and a line of 1 MB more than 20. Do such work once before the loop, or go on from where the last
   search ended, and test with a text a thousand times longer than usual.

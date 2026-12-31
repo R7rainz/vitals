@@ -63,8 +63,6 @@ pub struct Agent {
     /// Whether it waits for an account. `resumes` is when one is free again, in Unix milliseconds, 0 when only the person can help.
     pub paused: bool = false
     pub resumes: u64 = 0
-    /// Whether its turn, or its command, waits because the computer is busy.
-    pub held: bool = false
     /// Commands it started that run in the background: how many, the newest, and since when in Unix milliseconds.
     pub behind: u64 = 0
     pub behind_what: str = ""
@@ -140,8 +138,6 @@ pub fn Agent.takes(a: Agent, e: Event) -> bool {
     // One at a time, so a yes is never about a step the person did not see.
     if e.kind == "need" && e.why == STEP { return a.is_busy() }
     if e.kind == "answer" { return a.asks_step && e.call == "${a.question}" }
-    // A command may ask in the moment in which its turn ends.
-    if e.kind == "busy" { return a.is_busy() || a.state == "needs_you" }
     true
 }
 
@@ -169,8 +165,6 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     if !e.account.is_empty() { a.account = e.account.clone() }
     if !e.model.is_empty() { a.ran_on = e.model.clone() }
     let was_paused = a.paused
-    // Also with the end of a step: another one that still waits says so again.
-    if e.kind == "busy" { a.held = !e.ok } else if e.kind == "status" || e.kind == "result" || e.is_landmark() { a.held = false }
     if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && !a.is_asking()) {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT
         a.resumes = 0
@@ -205,7 +199,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.cut_off = false
             // Work that failed its check stays so until something is changed and checked again.
             if a.proof != "not_proved" { a.proof = "" }
-            a.doing = NO_SLOT.clone()
+            // What the person sent never waits for one.
+            a.doing = if e.why == "you" { STARTING } else { NO_SLOT }
         }
         "status" => {
             // A question stays open while the turn that asked it goes on, also on another account.
@@ -337,6 +332,9 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
 
 /// Longest name, model or effort.
 const MAX_WORD: u64 = 100
+
+/// What an agent does from the moment the person's message is taken until its engine starts.
+pub const STARTING: str = "Starting"
 
 /// Fit to be shown on one line and given to another program.
 pub fn is_short_line(text: str) -> bool {

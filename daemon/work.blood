@@ -58,7 +58,7 @@ pub fn publish_agent(id: str) needs { vitals.core.Hub, Notices, http.SseHub } {
 
 /// The threads that run turns. It starts another whenever none is left to wait, so there is one more than ever worked at once: a turn that
 /// waits for the person keeps its thread, and so does a command behind an answer. `user` is the person's own folder, `vars` our own environment.
-pub fn work_loops(port: u64, user: str, vars: Vec<(str, str)>) needs { Addresses, Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+pub fn work_loops(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, Addresses, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     scope {
         // Each a real thread. `for_n_bounded` runs 64 at most, whatever it is asked for.
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = [fork { work_loop(port, user, vars) }]
@@ -68,7 +68,7 @@ pub fn work_loops(port: u64, user: str, vars: Vec<(str, str)>) needs { Addresses
 }
 
 /// One thread's life: take a job, run it and any prompt that waited behind it, repeat.
-priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Addresses, Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, Addresses, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     while Queue.take() is .Some(first) {
         let id = first.agent.clone()
         // The turn it was to wait for may have ended with a question in the same moment.
@@ -85,8 +85,6 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Addresses
                 next = next_job(id)
             }
             let .Some(job) = next else {
-                // A command may have asked after the engine ended, or before a turn that never began. See `may_go` for later ones.
-                Room.command_ended(id, "")
                 report_to_lead(id)
                 end_runs()
                 if vitals.core.Hub.find(id) is .Some(a) && a.paused { Schedule.look() }
@@ -97,15 +95,10 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Addresses
                 // Helpers that finished between a Stop and this message found nobody to tell.
                 report_helpers(id)
             }
-            // What follows may be the message of another agent. It does not get the place that is only for the person.
-            // Nor does it wait for one when its engine is there.
-            let stays = !held.is_empty_linear()
-            if follows && !stays && Queue.give_back(job) { break }
+            // What follows may be the message of another agent, which needs a slot. Not when its engine is there.
+            if follows && held.is_empty_linear() && Queue.give_back(job) { break }
             follows = true
-            // Who wants their files back does not wait.
-            let waited = if job.undo > 0 || stays { Waited.Go } else { wait_for_turn(job) }
-            if waited is .GaveWay { break }
-            run_job(job, waited is .Stopped, port, user, vars, mut held)
+            run_job(job, port, user, vars, mut held)
             if Queue.is_closed() {
                 close_job(job)
                 break
@@ -155,14 +148,13 @@ pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.s
     tell(id, "stopped", if kept { "Stopped. What you wrote meanwhile goes along with your next message" } else { "Stopped" })
 }
 
-priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, str)>, mut held: Vec<Runner>) needs { Addresses, Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    defer Room.turn_ended(job.agent)
+priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held: Vec<Runner>) needs { Monitor, Addresses, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     defer Queue.goes_on(job.agent)
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
     agent.mode = vitals.core.stricter(agent.mode, job.mode)
     // Read in this order: closing presses Stop for everyone, after it has closed the queue. So this tells who pressed it.
-    let asked = stop_asked(agent.id) || gave_up
+    let asked = stop_asked(agent.id)
     if Queue.is_closed() && job.undo > 0 { return tell(agent.id, "error", "The undo did not happen, because Vitals closed. Press it again.") }
     if job.shortens && (!asked || Queue.is_closed()) && !may_shorten(found) { return }
     if Queue.is_closed() { return cut_off(agent.id, "Vitals closed before this started. It can go on from here.") }
@@ -180,7 +172,8 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
         if !missing.is_empty() { return tell(agent.id, "error", missing) }
     }
     let home = vitals.core.Hub.home()
-    let root = project_root(agent.dir) ?? ""
+    let known = root_known(home, agent)
+    let root = if known.is_empty() { project_root(agent.dir) ?? "" } else { known.clone() }
     let setup = runs_as(agent)
     let (had, gone) = (job.had, job.from != ITSELF && login_is_gone(agent))
     // The person wants another mode, model, effort, trust or login from here on, and the process that is there has the old one.
@@ -192,14 +185,14 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
         tell_behind_ended(agent.id, if gone { "The end of its login" } else { "What you set for this chat before your message" })
         if !stuck.is_empty() { tell(agent.id, "note", stuck) }
     }
-    let blocked = clear_place(home, agent.dir)
+    let blocked = clear_place(home, agent.dir, root)
     if !blocked.is_empty() { return tell(agent.id, "error", blocked) }
     if job.undo > 0 { return undo_change(agent, job.undo, root) }
     if job.shortens { return shorten_chat(agent, job.prompt, setup, port, vars, mut held) }
     let unsure = ""
     let began = vitals.core.now_ms()
     if !root.is_empty() { prepares(agent.id, "Saving the state of the project first") }
-    let before = save_files(home, agent, true) catch {
+    let before = save_files(home, agent, true, known) catch {
         CopyError { message } => {
             if !root.is_empty() { unsure = message } else if agent.turns == 1 { tell(agent.id, "note", "Work here cannot be undone or checked: $message") }
             ""
@@ -207,7 +200,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
     }
     note_turn(home, agent, before)
     // Read before the turn: an agent must not get to choose the check for its own work.
-    let command = check_of(home, agent.dir)
+    let command = if root.is_empty() { "" } else { check_at(home, agent.dir) }
     let after = before.clone()
     let verdict: Option<vitals.core.Event> = .None
     let recent = mail_events(home, agent.id, 500)
@@ -323,7 +316,7 @@ fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, before: u64) -> vi
 /// Runs one runner and returns the event that ended it, not yet published, so what follows from it can come first. `began` is who was
 /// logged in before it. The rest is for `run_runner`.
 fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, path: str, mut held: Vec<Runner>) -> vitals.core.Event
-    needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+    needs { Monitor, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
     match (try run_runner(turn, began, setup, note_id, path, mut held)) {
         .Ok((end, stuck)) => {
@@ -344,7 +337,7 @@ fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup
 
 /// A runner that only runs one command.
 fn run_check(turn: vitals.engines.Turn, path: str) -> vitals.core.Event
-    needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+    needs { Monitor, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
     let held = Vec.new_linear<Runner>()
     let e = run_part(turn, [], "", 0, path, mut held)
@@ -430,13 +423,12 @@ priv enum RunnerEnd { Clean(vitals.core.Event), Stopped, Crashed(str) }
 /// the message `note_id`, or goes on by itself when that is 0. One that has answered while a command of it still runs is put there. `path` is where a new one looks
 /// for programs.
 priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, path: str, mut held: Vec<Runner>) -> (RunnerEnd, str)
-    needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
+    needs { Monitor, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
     let home = vitals.core.Hub.home()
     // In a process that is there already the prompt is a message, and `mine` its number until it was read.
     let mine = if held.is_empty_linear() { 0 } else { note_id }
     let r = held.pop_linear() ?? start_runner(turn, setup, began, path)?
-    defer Room.command_ended(turn.agent, "")
     if mine > 0 {
         if mine == OWN_NOTES { mine += r.passed.len() }
         publish(vitals.core.Event { kind: "status", agent: turn.agent.clone(), text: "Starting", account: turn.session_account.clone() })
@@ -456,7 +448,7 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
             if Queue.makes_room(turn.agent) && !half.trim().is_empty() { publish(vitals.core.Event { kind: "say", agent: turn.agent.clone(), text: half.trim().clone(), ok: false }) }
             return (RunnerEnd.Stopped, end_runner(move r, mut []))
         }
-        look_if_due()
+        Monitor.turn_runs(vitals.core.now_ms())
         // Not into a process that still has the mode of before.
         if turn.check.is_empty() && !turn.shortens && r.setup == setup { pass_notes(mut r.child, turn, mut r.passed) }
         r.hurry()
@@ -503,9 +495,8 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
 }
 
 /// What every event of a runner needs before it is shown. `began` is who was logged in before it started.
-fn take_in(agent: str, move e: vitals.core.Event, began: Vec<vitals.accounts.Holder>) needs { Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+fn take_in(agent: str, move e: vitals.core.Event, began: Vec<vitals.accounts.Holder>) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let home = vitals.core.Hub.home()
-    if e.kind == "result" && !e.call.is_empty() { Room.command_ended(agent, e.call) }
     if e.kind == "usage" {
         let name = if vitals.core.Hub.find(agent) is .Some(a) { a.name.clone() } else { "" }
         vitals.insight.note_spend(home, vitals.core.Event { agent: agent.clone(), ..e.clone() }, name, vitals.core.now_ms()) catch {

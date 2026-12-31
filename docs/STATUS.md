@@ -43,7 +43,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Review by a fresh agent | works | `tests/daemon_test.py`, `tests/real_claude.py review` |
 | Web reading, browser | works. Small models may still skip a row when they filter by eye | unit tests, `tests/real_claude.py skill`: right in 3 of 4 runs with rows, the 4th skipped one of 8 |
 | Prompt check, suggestions, Lua settings | works | unit tests, `tests/daemon_test.py` |
-| Giving way: agents at a lower priority, and one command after the other while the computer is busy | works for Claude Code and for API keys. A command that Claude Code puts in the background gives its place back at once, though it runs on | `tests/api_test.py`, `tests/daemon_test.py` |
+| Giving way: agents run at a lower priority, and none ever waits because the computer is busy. One line says when memory runs out | works for Claude Code and for API keys | `daemon/memory_tests.blood`, `tests/api_test.py`, `tests/daemon_test.py` |
 | Keeping the Mac awake while an agent works | works with the lid open. A closed lid still puts it to sleep | `tests/daemon_test.py` |
 | Mac notifications | from the agent a person started, and for a helper's question in its lead's name. macOS asks once whether to allow them. A click runs `vitals show`, but nobody has tried it with a real banner yet, and the app does not follow it yet | unit tests, `tests/daemon_test.py` |
 
@@ -68,7 +68,8 @@ Known limits for now:
   during a stop. In 112 stops with the real Claude Code nothing was left over, in 140 with a stand-in at least 2 commands were.
 - A trusted project whose Claude settings have an `apiKeyHelper` pays with that key, while the app still names the login.
 - Without the search tool `bgrep` beside the program, `@` also lists files that Git ignores. Enter does nothing while its list says `looking`.
-- What stands behind an option such as `--no-auth` shows as `[hidden]` in the question for `/trust`, also when it is no secret.
+- The question for `/trust` and `/servers` show a password that stands as a plain word of its own after an option, such as `--password hunter`, because it
+  could be the program that runs. A plain short word in a variable is shown too when nothing in its name says that it is a secret.
 - A `.claude.json` that is a link is not read. A login in another terminal is then seen only in `/account`, and one made while Vitals was closed or
   during a turn can still get the limit of the one before.
 - With a `.claude.json` of 20 MB Vitals takes 100 MB of memory once it has read it.

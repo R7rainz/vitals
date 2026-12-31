@@ -74,8 +74,8 @@ pub fn end_leftovers() needs { vitals.core.Hub, Queue, Notices, http.SseHub, std
 }
 
 /// Waits until nothing is being ended or put back in this folder. Returns why no turn may start there, or nothing.
-pub fn clear_place(home: str, dir: str) -> str needs { Queue, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let place = place_of(dir)
+pub fn clear_place(home: str, dir: str, root: str = "") -> str needs { Queue, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let place = if root.is_empty() { place_of(dir) } else { root.clone() }
     while Queue.is_held(place) { std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 }) }
     for r in all_running(home) {
         if !r.stuck || place_of(r.dir) != place { continue }

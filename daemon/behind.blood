@@ -140,7 +140,7 @@ fn tell_behind_ended(id: str, why: str) needs { vitals.core.Hub, Notices, http.S
 /// The next job of an agent that has answered while a command still runs: a message, which does not wait for that command, or the agent's own
 /// going on once it has ended. The runner stays in `held` for it. In every other case it is over, and this is `next_job`.
 fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
-    needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+    needs { Monitor, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
     let r = held.pop_linear() ?? return next_job(id)
     let now = vitals.core.Hub.find(id)
@@ -194,6 +194,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
                 said = if e.kind == "done" { "The command in the background ended" } else { "${if e.text.is_empty() { "Claude Code ended unexpectedly" } else { e.text.clone() }}. With it ended the command in the background" }
             } else if !e.kind.is_empty() { take_in(id, move e, r.began) }
         }
+        Monitor.turn_runs(vitals.core.now_ms())
         r.look_if_due()
         if over || !r.read_more(POLL_NS) { break }
     }

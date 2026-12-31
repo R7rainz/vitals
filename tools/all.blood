@@ -80,12 +80,7 @@ pub fn all_tools(skills: Vec<vitals.skills.Skill>, kinds: Vec<vitals.config.Kind
 /// What the agent gets instead when this tool may not run. Asks the person where the chat wants that.
 pub fn kept_from(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Host } {
     if barred(name, input, caller) is .Some(no) { return .Some(no) }
-    if asked_no(ASKS.contains(name), name, input, caller) is .Some(no) { return .Some(no) }
-    // Only now, or it would keep its place for as long as the person thinks.
-    if name == "run_command" && !caller.call.is_empty() && !wait_for_room(caller, caller.call, text_field(std.json.Value.parse(input) ?? std.json.Value.Null, "command")) {
-        return .Some(ToolOutput.bad("Vitals closed before this command could start, so it did not run"))
-    }
-    .None
+    asked_no(ASKS.contains(name), name, input, caller)
 }
 
 /// Runs any tool, for an agent that works in `dir`.
