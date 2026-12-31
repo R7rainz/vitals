@@ -123,9 +123,9 @@ function Themes() {
           <Row className="mt-2" look="soft" end="38s">Read 12 files, started 3 helpers</Row>
           <Beat count={96} beats={[10, 31, 44, 62, 80]} className="mt-6" />
         </App>
-        <div role="group" aria-label="Themes" className="mt-3 flex flex-wrap gap-1 md:mt-5">
+        <div role="group" aria-label="Themes" className="mt-3 flex justify-between gap-0.5 sm:justify-start sm:gap-1 md:mt-5">
           {themes.all.map((x, i) => (
-            <button key={x.name} type="button" aria-pressed={i === at} onClick={() => { hold(true); choose(i); set(i) }} className={cn("rounded-md px-3 py-2 font-mono text-[15px] font-medium transition-colors aria-pressed:bg-ink aria-pressed:text-white", t.background === "#FFFFFF" ? "text-white" : "text-ink")}>
+            <button key={x.name} type="button" aria-pressed={i === at} onClick={() => { hold(true); choose(i); set(i) }} className={cn("rounded-md px-2 py-2 font-mono text-[min(15px,3.7vw)] font-medium sm:max-lg:px-3 xl:px-3 transition-colors aria-pressed:bg-ink aria-pressed:text-white", t.background === "#FFFFFF" ? "text-white" : "text-ink")}>
               {x.name}
             </button>
           ))}
