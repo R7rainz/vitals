@@ -31,7 +31,8 @@ the dots for it the heartbeat is drawn with lines.
 ## The ground
 
 - The app asks the terminal for the colours of its ground and its text, and waits for the answer with its first picture, at most `ANSWER_MS`. It asks
-  again when the terminal says that it turned light or dark. One that never answers is taken for black.
+  again when the terminal says that it turned light or dark. One that never answers, as inside `screen`, gets the ground of the theme painted: it
+  could be white.
 - Those two are only for the sums: what is mixed with the ground, such as the oldest beat, and how far a colour of a theme has to move to be read
   there (`readable`). Text takes the terminal's own colour when that is calm and stands out enough.
 - On a light ground the `light` theme comes by itself. Who picked a theme keeps it: one for the other kind of ground paints its own, and so does
@@ -177,6 +178,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 
 `vitals resume` and `/resume`. A page of its own, at the edge of a chat, and the last row says what the keys do.
 
+- Who goes on wants this folder, so only its chats show. Tab shows all, and what was typed stays. Ctrl+F looks everywhere from the start.
 - One row for each: title, where it is from, branch, messages, size, how long ago. Only the title is not soft. The cursor and the state stand in the margin.
 - Under the one the cursor is on stand the last words of the person, the last answer, and what no column says, then a blank row. The words have the
   accent only when they are certainly the person's.

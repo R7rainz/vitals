@@ -1,0 +1,36 @@
+/// Where agents look for programs: the folders Vitals was started with, then those the person's own shell adds. Opened from a
+/// pane, a script or another app, Vitals knows only some of them, and an agent would not find what the person uses every day.
+/// Only `PATH` is taken. The rest of the shell's settings stays its own.
+namespace vitals.daemon
+
+/// A shell that asks something or loads for long must not keep Vitals from starting.
+const SHELL_NS: u64 = 3_000_000_000
+/// More than any real `PATH`. A longer one would not fit beside the arguments of a program, and none would start.
+const PATH_BYTES: u64 = 65_536
+
+fn with_own_path(vars: Vec<(str, str)>) -> Vec<(str, str)> needs { std.sys.Process } {
+    let shell = if vars.find({ v => v.0 == "SHELL" }) is .Some(v) { v.1.clone() } else { "" }
+    if !shell.starts_with("/") { return vars.clone() }
+    let cmd = std.sys.command(shell)
+    // As at a login, but not as for a person at the keys: some start other programs then. fish, zsh and bash all know this. zsh and bash
+    // leave out .zshrc and .bashrc then. What only those add comes along when Vitals starts in a terminal.
+    cmd.args = ["-l", "-c", "printenv PATH"]
+    cmd.timeout_ns = SHELL_NS
+    let said = (std.sys.Process.run(cmd) catch { _ => return vars.clone() }).stdout
+    let out = vars.filter { v => v.0 != "PATH" }
+    out.push(("PATH", joined_paths(path_of(vars), said)))
+    out
+}
+
+fn path_of(vars: Vec<(str, str)>) -> str { if vars.find({ v => v.0 == "PATH" }) is .Some(v) { v.1.clone() } else { "" } }
+
+/// `now`, then the folders of the last line of `said` that are missing in it. What a shell greets with stands before that line.
+fn joined_paths(now: str, said: str) -> str {
+    let all = now.split(":")
+    let last = ""
+    for l in said.lines() { if l.starts_with("/") { last = l.clone() } }
+    // Never one without a full path: it would mean another folder in each project.
+    if last.len() > PATH_BYTES { last = "" }
+    for dir in last.split(":") { if dir.starts_with("/") && !all.contains(dir) { all.push(dir.clone()) } }
+    std.text.join(all.filter({ d => !d.is_empty() }), ":")
+}

@@ -217,3 +217,5 @@ start one.
   page had the same heading. A word that is new for each copy now stands in every real one. Words alone are no wall, so such a chat starts in `ask`.
 - **`logicalParentUuid` looked like the way past a compaction, and is not always.** After "Summarize up to here" it names a line from before what was kept,
   so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.
+- **A test failed about once in three full runs and never alone.** The stray `s` in the failed screen was the clue: the first letter of a sent message was
+  still on disk as a draft, and a second window took it for new writing. Read every letter of a failed screen before you blame the load.

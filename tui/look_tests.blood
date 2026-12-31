@@ -106,12 +106,21 @@ test "in every theme and on every ground every text can be read, and what needs 
     }
 }
 
-test "the ground is the terminal's and is not painted, unless the person set one or picked a theme for another ground" {
+test "the person's own words can be read on every ground they set" {
+    for own in ["#ffffff", "#fdf6e3", "#000000", "#102030"] {
+        for name in ["", "light", "mint", "gruvbox"] {
+            let (l, _) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { name: name.clone(), background: own.clone() } }, seen(0x1E1E2E))
+            for c in [l.strong, l.text, l.mark, l.need] { assert contrast_of(c, l.ground) >= 4.5 }
+        }
+    }
+}
+
+test "the ground is the terminal's and is not painted, unless the person set one, picked a theme for another ground, or the terminal is silent" {
     let clear = ui.tokens.PackedColor.default()
     for (s, at, paints, ground) in [
         // Nobody picked anything: the light colours come by themselves.
-        (vitals.config.Settings {}, seen(0x1E1E2E), false, 0x1E1E2Eu32), (vitals.config.Settings {}, seen(0xFDF6E3), false, 0xFDF6E3), (vitals.config.Settings {}, Seen {}, false, 0)
-        (named("rose"), seen(0x1E1E2E), false, 0x1E1E2E), (named("rose"), Seen {}, false, 0), (named("rose"), seen(0xFFFFFF), true, 0)
+        (vitals.config.Settings {}, seen(0x1E1E2E), false, 0x1E1E2Eu32), (vitals.config.Settings {}, seen(0xFDF6E3), false, 0xFDF6E3), (vitals.config.Settings {}, Seen {}, true, 0)
+        (named("rose"), seen(0x1E1E2E), false, 0x1E1E2E), (named("rose"), Seen {}, true, 0), (named("rose"), seen(0xFFFFFF), true, 0)
         (named("light"), seen(0xFDF6E3), false, 0xFDF6E3), (named("light"), seen(0x000000), true, 0xFFFFFF), (named("light"), Seen {}, true, 0xFFFFFF)
         (vitals.config.Settings { theme: vitals.config.Theme { background: "#102030" } }, seen(0x1E1E2E), true, 0x102030)
         // Colours of one's own were made for the ground there was.
@@ -163,4 +172,12 @@ test "/theme lists every theme, the app wears the lit one, and leaving gives the
     app.put_in_box("")
     app.try_theme()
     assert app.look.ground == (Look {}).ground && !app.look.paints && app.look.cool == (Look {}).cool
+}
+
+test "a terminal that tells nothing has a painted ground from the first picture on, before any settings come" {
+    let asked = App { answers: 0 }
+    for _ in 0..ANSWERS { let _ = asked.on_event(.DeviceAttrs, b"") }
+    let late = App { answers: 0 }
+    let _ = late.on_msg(.Beat)
+    for app in [asked, late] { assert app.look.paints && app.answers == ANSWERS }
 }

@@ -188,6 +188,7 @@ missing before you send it.
 | Start a new line | Alt+Enter, or `\` at the end of the line and then Enter |
 | Say more while it works | Type and send. Your message waits and starts right after the turn |
 | Stop it | Ctrl+C. What it did so far stays |
+| Send a message now, also while it thinks for long | Send it, then Ctrl+C once. That ends the turn, and your message starts |
 | See what it did | Ctrl+O, or click the row that sums it up. The same closes it |
 | Go on with work that stopped halfway | `/continue` |
 | Close Vitals | Ctrl+C twice, or `/quit`. Agents keep working, and the chat is there when you come back |
@@ -425,11 +426,14 @@ vitals resume
 ```
 
 The first goes on with the newest chat of this folder, also with work that was cut off. The second opens the chat with that name, or part of
-it. The third shows all of them, and so does `/resume` in the app. `vitals --resume` is the same as `vitals resume`.
+it. The third shows the chats of this folder, and so does `/resume` in the app. `Tab` shows those of all folders, and brings back only
+these. `vitals --resume` is the same as `vitals resume`.
 
-The list has this folder first, then the other folders, then what you closed. It says where each chat comes from, its Git branch when that is
-known, how many messages it has, how large it is and when it was used last. Under the one you are on you read what you wrote last and the last
-answer. Type to search in names, folders, branches and models.
+With all folders, this one comes first, then the others, then what you closed. In your home folder, which holds everything, the list shows
+all at once. `Ctrl+F` always looks everywhere.
+
+The list says where each chat comes from, its Git branch when that is known, how many messages it has, how large it is and when it was used
+last. Under the one you are on you read what you wrote last and the last answer. Type to search in names, folders, branches and models.
 
 ### Go on with a chat from jcode or Claude Code
 
@@ -957,7 +961,7 @@ ones the longest. `/usage` has all of them at any time.
 
 ### Colours
 
-Type `/theme`. Go through the list with the arrows, and the whole app shows the one you are on. Enter keeps it, Esc leaves all as it was.
+Type `/theme` or `/themes`. Go through the list with the arrows, and the whole app shows the one you are on. Enter keeps it, Esc leaves all as it was.
 
 | Theme | What it is |
 |---|---|
@@ -965,21 +969,21 @@ Type `/theme`. Go through the list with the arrows, and the whole app shows the 
 | `blue` | The same with a light blue |
 | `orange` | The same with a warm orange, and blue for what waits for you |
 | `rose` | The same with a pale rose |
-| `light` | Black with a dark green. It comes by itself in a terminal with a light ground |
+| `light` | Black with a dark green. It comes by itself in a terminal with a light ground, as long as you set no colours of your own |
 | `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa`, `solarized` | The dark ones you may know from your editor, each on its own background |
 
 You can also set single colours. They win over the theme. Write them as `#RRGGBB`, `#RGB` or `rgb(76, 157, 255)`.
 
 | Setting | What it colours | In `mint` |
 |---|---|---|
-| `theme.accent` | Your own words, marks, and what is alive or changed | `#83E8C3` |
+| `theme.accent` | The line beside your own words, marks, and what is alive or changed | `#83E8C3` |
 | `theme.need` | Everything that waits for you. Another colour when your accent is too near to it | `#FFB066` |
 | `theme.cool` | Headings, links, and the words of a language in code | `#7FB8FF` |
-| `theme.warm` | Names and numbers in code | `#E8C4A0` |
+| `theme.warm` | Commands, words in code, and numbers | `#E8C4A0` |
 | `theme.bad` | Failures | `#F45249` |
-| `theme.background` | A ground that Vitals paints over the one of your terminal | none, your terminal shows |
+| `theme.background` | A ground that Vitals paints over the one of your terminal. A terminal that does not tell its colours always gets one | none, your terminal shows |
 | `theme.text` | Ordinary text | `#E3E5E7` |
-| `theme.strong` | Names and other bold text | `#FFFFFF` |
+| `theme.strong` | Your own words, names and other bold text | `#FFFFFF` |
 | `theme.soft` | Quiet text such as times, and what was done | `#7B7D82` |
 | `theme.live` | Agents at work and what they changed, when that should not be the accent | as the accent |
 | `theme.selected` | The ground of text you select | a dark accent |
