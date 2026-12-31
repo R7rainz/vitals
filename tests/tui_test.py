@@ -782,6 +782,31 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.assertIn("\u2581" * 20, app.screen())
         self.assertNotIn("\u2824", app.screen())
 
+    def test_the_sign_moves_only_while_an_agent_works_and_somebody_looks(self):
+        def pictures(seconds=3):
+            """How many tenths of a second brought something new to the screen."""
+            return sum(bool(app.read(0.1)) for _ in range(seconds * 10))
+
+        id = self.new("Long one", "slow " * 60)
+        app = self.open()
+        self.chat(app, "Long one")
+        self.see(app, "\u2811\u2884\u2860\u280a")
+        app.read(0.5)
+        moving = pictures()
+        app.keys("\x1b[O")  # another window has the focus now
+        away = pictures()
+        app.keys("\x1b[I", "/settings motion false", ENTER)
+        self.see(app, "motion")
+        app.read(1)
+        still = pictures()
+        self.assertGreater(moving, 12)
+        self.assertLessEqual(max(away, still), 5)  # the clock beside it goes on, once a second
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.until(lambda: self.agent(id)["state"] == "stopped")
+        app.keys("/settings motion true", ENTER)
+        app.read(12)  # what the app says in its last row goes away by itself
+        self.assertEqual(app.read(3), "", "something is drawn while everything rests")
+
     def test_the_caret_stays_in_the_text_field_while_commands_are_offered(self):
         app = self.open()
         self.see(app, "No agents yet")
