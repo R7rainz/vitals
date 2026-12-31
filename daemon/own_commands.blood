@@ -6,6 +6,8 @@ namespace vitals.daemon
 /// At the same time in one chat.
 const MOST_OWN: u64 = 8
 const LOOK_OWN_NS: u64 = 50_000_000
+/// The longest that one is listened to before the next one.
+const HEAR_MS: u64 = 20
 /// How often the windows hear of one that runs. Also without news, for a window that was opened since.
 const SAY_OWN_MS: u64 = 500
 const SAY_AGAIN_MS: u64 = 2_000
@@ -137,15 +139,17 @@ priv fn start_own(job: OwnCommand, vars: Vec<(str, str)>) -> std.Result<std.sys.
     .Ok(move child)
 }
 
-priv fn OwnRun.hear(mut r: OwnRun) needs { std.sys.Process } {
+priv fn OwnRun.hear(mut r: OwnRun) needs { std.sys.Process, std.sys.Clock } {
     let chunk = std.bytes.Bytes.new()
-    // One that never stops printing holds up nobody else.
-    for _ in 0..64 {
+    // One that never stops printing holds up nobody else. One read brings 4 KB, so after the first it waits a moment for more.
+    let (until, wait_ns): (u64, u64) = (vitals.core.now_ms() + HEAR_MS, 0)
+    while vitals.core.now_ms() < until {
         chunk.clear()
-        let got = try r.child.read_stdout_within(mut chunk, 0)
+        let got = try r.child.read_stdout_within(mut chunk, wait_ns)
         if got is .Err(_) || chunk.is_empty() { break }
         r.kept.push(chunk)
         r.news = true
+        wait_ns = 1_000_000
     }
 }
 
