@@ -15,8 +15,18 @@ class Model(http.server.BaseHTTPRequestHandler):
     """Answers with the next scripted reply for the key it is given, and keeps every request."""
     protocol_version = "HTTP/1.1"
     script, seen = {}, []
+    looked, models = [], {}  # what was asked about models, and the answers by path
 
     def log_message(self, *args): pass
+
+    def do_GET(self):
+        key = self.headers.get("x-api-key") or self.headers.get("authorization", "").removeprefix("Bearer ")
+        Model.looked.append((self.path, key in KEYS.values()))
+        body = json.dumps(Model.models.get(self.path, {})).encode()
+        self.send_response(200 if self.path in Model.models else 404)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["content-length"])).decode()
@@ -86,7 +96,7 @@ class Api(unittest.TestCase):
         cls.model.shutdown()
 
     def setUp(self):
-        Model.script, Model.seen = {}, []
+        Model.script, Model.seen, Model.looked, Model.models = {}, [], [], {}
         self.home, self.dir = tempfile.mkdtemp(prefix="vitals-api-"), os.path.realpath(tempfile.mkdtemp(prefix="vitals-work-"))
         with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
             f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
@@ -571,6 +581,29 @@ class Api(unittest.TestCase):
             open(go, "w").close()
             for id in ids:
                 self.wait(id, "idle")
+
+    def test_the_chat_knows_how_full_its_conversation_is(self):
+        step = ("run_command", {"command": "echo hi", "description": "Look"})
+        full = lambda a: (a["size"], a["window"])
+        for api, path, said in (("anthropic", "/v1/models/fake-1", {"id": "fake-1", "max_input_tokens": 1000}), ("openai", "/models", {"data": [{"id": "x", "context_length": 5}, {"id": "fake-1", "context_length": 1000}]})):
+            self.accounts("first", api=api)
+            Model.looked, Model.models = [], {path: said}
+            answers = [anthropic(step), anthropic(step), anthropic("Done.")] if api == "anthropic" else [openai(call=step), openai(call=step), openai("Done.")]
+            Model.script["first"] = answers
+            id = self.start()
+            a = self.wait(id, "idle", "failed")
+            # Three requests in the turn, and it is as long as the last one.
+            self.assertEqual((full(a), a["tokens_in"], a["tokens_out"]), ((12, 1000), 15, 21))
+            Model.script["first"] = [anthropic("Yes.") if api == "anthropic" else openai("Yes.")]
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "Sure?"})
+            self.until(lambda: next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)["turns"] == 2)
+            self.assertEqual(full(self.wait(id, "idle", "failed")), (12, 1000))
+            self.assertEqual(Model.looked, [(path, True)])  # once per chat
+        # A service that does not say: the tokens are known, the window is not.
+        self.accounts("first")
+        Model.looked, Model.models = [], {}
+        Model.script["first"] = [anthropic("Hi.")]
+        self.assertEqual(full(self.wait(self.start(), "idle", "failed")), (12, 0))
 
     def test_a_conversation_is_shortened_or_stays_as_it_was(self):
         self.accounts("first")

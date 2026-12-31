@@ -394,6 +394,9 @@ runs with your rights. You see what it prints while it runs, and the agent gets 
 With every message the agent reads the whole conversation again, so a long one costs more and is slower. **`/compact`** has it write a summary and
 go on from that. Say what has to be in it when you like: `/compact keep the numbers and the open questions`.
 
+`context  62% full` under the list of agents, or in the last row, says how full the conversation is. From 85% on it is red and offers `/compact`. When
+nobody says how much a model takes, it shows only how many tokens the conversation has, such as `context  124k`.
+
 - **Your chat stays whole on the screen.** One line says how many tokens it was and is now, and the agent can look up the rest.
 - The summary itself is one request that reads everything once more. The numbers in `/usage` have it.
 - While the agent works, it waits for the end of the turn. Ctrl+C ends that turn first, and then it starts. When you say `/compact` again
@@ -996,7 +999,7 @@ fixed.
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `hints` | The line of keys at the bottom | true |
 | `motion` | The wave beside what an agent does now rolls. With `false` it stands still | true |
-| `widgets` | The numbers under the list of agents, in your order. `none` is none | account limits |
+| `widgets` | The numbers under the list of agents, in your order. `none` is none | account limits context |
 
 ### Helpers
 
@@ -1023,6 +1026,7 @@ ones the longest. `/usage` has all of them at any time.
 | `account` | Whose login this chat works with: its mail address, or the name of an API key. In a new chat, the one it would use |
 | `spend` | What all agents cost today |
 | `tokens` | What this chat has used |
+| `context` | How full the conversation of this chat is. Red from 85% on, see [`/compact`](#make-a-long-conversation-short) |
 | `computer` | How busy the computer is |
 | `vitals` | The memory Vitals itself uses |
 | `load` | The memory your agents use, with all they started |

@@ -102,6 +102,9 @@ pub struct Agent {
     pub tokens_out: u64 = 0
     pub tokens_cached: u64 = 0
     pub cost_micros: u64 = 0
+    /// How long its conversation is and how much its model takes, in tokens, see `Event.size`. 0 when nobody said.
+    pub size: u64 = 0
+    pub window: u64 = 0
 }
 
 /// Whether it waits for an answer that starts its next turn. A step it asks about belongs to the turn that runs.
@@ -168,7 +171,13 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     a.turn_phase(e)
     if e.is_saved() { a.last_seq = e.seq }
     if !e.account.is_empty() { a.account = e.account.clone() }
-    if !e.model.is_empty() { a.ran_on = e.model.clone() }
+    if !e.model.is_empty() {
+        if e.model != a.ran_on { a.window = 0 }
+        a.ran_on = e.model.clone()
+    }
+    if e.window > 0 { a.window = e.window }
+    // One that begins anew, or whose summary nobody counted, has no known length.
+    if e.size > 0 || e.why == SHORTENED && e.kind is "done" | "note" || e.kind == "session" && e.detail.is_empty() { a.size = e.size }
     let was_paused = a.paused
     if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && !a.is_asking()) {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT

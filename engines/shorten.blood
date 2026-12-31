@@ -24,9 +24,9 @@ fn summary_in(text: str) -> Option<str> {
 }
 
 /// The end of it, in words for the person. `session` is the short conversation, empty when the agent begins a new one. That is in the same event,
-/// so whoever stops Vitals at any moment finds either the whole conversation or this one, and the chat says which.
-fn shortened(text: str, session: str, account: str, model: str) -> Ending {
-    .Shortened(vitals.core.Event { kind: "done", why: vitals.core.SHORTENED, text: text.clone(), call: session.clone(), account: account.clone(), model: model.clone() })
+/// so whoever stops Vitals at any moment finds either the whole conversation or this one, and the chat says which. `size` is its tokens.
+fn shortened(text: str, session: str, account: str, model: str, size: u64) -> Ending {
+    .Shortened(vitals.core.Event { kind: "done", why: vitals.core.SHORTENED, text: text.clone(), call: session.clone(), account: account.clone(), model: model.clone(), size })
 }
 
 /// With a key a conversation is a file: `usual`, and after each `/compact` one with the next number. `.None` when `session` is no such name.
@@ -68,7 +68,7 @@ fn whole_summary(reply: Reply) -> Option<str> {
 /// nothing, so only its word that something was shortened is taken. `folder` is that of the login.
 fn ended_short(read: ClaudeRead, ending: Ending, before: str, folder: str) -> Ending needs { std.sys.Fs, std.sys.Stdio } {
     let made = ending is .Done && !read.shortened.is_empty() && !read.session.is_empty()
-    if made && read.whole { return shortened("${read.shortened}${if read.told_use { "" } else { NOT_KNOWN }}", read.session, read.account, read.model) }
+    if made && read.whole { return shortened("${read.shortened}${if read.told_use { "" } else { NOT_KNOWN }}", read.session, read.account, read.model, read.size) }
     // Half a copy is of no use to anybody. Never the conversation itself.
     if read.session != before { drop_copy(folder, read.session) }
     // It takes whatever the model says for one.

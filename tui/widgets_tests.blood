@@ -109,6 +109,28 @@ test "money that nobody is charged for never looks like a bill, and what is unkn
     for name in ["limits", "spend", "computer", "vitals", "load", "what"] { assert app.widget(name).is_empty() }
 }
 
+test "how full the conversation is turns red near the end, and without a known window it is only counted" {
+    let app = numbered(.None)
+    assert app.widget("context").is_empty()
+    app.agents[0].size = 124_000
+    assert says(app, "context") == ["context|124k"] && app.widget("context")[0].more.is_empty()
+    app.agents[0].window = 200_000
+    for (size, value, ink, more) in [(124_000u64, "62% full", Ink.Soft, ""), (169_000, "85% full", Ink.Soft, ""), (170_000, "85% full", Ink.Bad, "/compact"), (200_000, "100% full", Ink.Bad, "/compact")] {
+        app.agents[0].size = size
+        let w = app.widget("context")[0].clone()
+        assert w.value == value && w.ink == ink && w.more == more
+    }
+    // By default it stands under the list, and in the last row it stays the longest.
+    assert picture_of(mut app, 200, 43).contains("context  100% full  /compact")
+    app.list_open = false
+    app.write()
+    app.used = [Used { name: "model", n: 1 }]
+    for w in 80u16..120 { assert picture_of(mut app, w, 43).contains("context  100% full  /compact") }
+    // A new chat has no conversation yet.
+    app.new_chat()
+    assert app.widget("context").is_empty()
+}
+
 test "under the list stand two numbers by default, and with the list closed as many as fit in the last row" {
     let app = numbered(.None)
     let text = picture_of(mut app, 200, 43)
