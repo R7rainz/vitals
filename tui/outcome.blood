@@ -1,0 +1,190 @@
+/// What a line that a program printed says about how it went: well, not well, or with a warning. A wrong colour is worse than none, so a word
+/// alone is not enough: a number, its place in the line or how it is written has to say the same, and in doubt nothing gets a colour.
+namespace vitals.tui
+
+/// Gives the words and numbers in `parts` that say it their ink, and returns that of the whole line, `Ink.Text` when it has none.
+fn judged(line: str, mut parts: Vec<Part>) -> Ink {
+    let whole: Ink = .Text
+    // The line begins with its result. What follows is the name of a test or a message.
+    let decided = false
+    let (well, badly, none_wrong, some_wrong) = (false, false, false, false)
+    let sure: Vec<u64> = []
+    let counts: Vec<(u64, Ink)> = []
+    // `# Subtest: shows what failed` only names something, but `# fail 1` counts.
+    let names = line.trim_start().starts_with("#")
+    let first = true
+    for i in 0..parts.len() {
+        let x = parts[i]
+        let begins = first
+        if !(x.ink is .Num | .Soft) { first = false }
+        if x.ink is .Good | .Bad | .Warn {
+            if begins {
+                decided = true
+                if !(x.ink is .Good) { whole = x.ink }
+            }
+            continue
+        }
+        if !(x.ink is .Text) || is_in_name(line, x) { continue }
+        let word = line[x.from..x.end].clone()
+        let low = std.text.ascii_lower_str(word)
+        let ink = meaning_of(word, low)
+        if ink is .Text { continue }
+        // `not ok 1 - rounds the price`
+        if low == "ok" && i > 0 && line[parts[i - 1].from..x.end] is "not ok" {
+            if !decided {
+                parts[i - 1].ink = .Bad
+                parts[i].ink = .Bad
+                whole = .Bad
+                decided = true
+            }
+            continue
+        }
+        let clause = clause_from(line, x.from)
+        let none = false
+        let k = i
+        while k > 0 && parts[k - 1].from >= clause {
+            k -= 1
+            if is_none(line, parts[k]) { none = true }
+        }
+        let is_name = word != "Error" && word.ends_with("Error") || word.ends_with("Exception")
+        let one = low is "error" | "fatal" | "panic"
+        let behind = value_from(line, x.end)
+        let value: Option<u64> = if behind < line.len() { parts.find_index({ q => q.from == behind }) } else { .None }
+        let closes = value is .Some(v) && ends_clause(line, parts[v].end)
+        // `failures: 0`, `errors: none`, `ok: false`. But `error: no such file` is one.
+        if value is .Some(v) && !is_name && is_none(line, parts[v]) && (closes || !one && parts[v].ink is .Num) { none = true }
+        if none {
+            if ink is .Bad { none_wrong = true }
+            continue
+        }
+        // `3 failed`, `3/5 failed`, `3 tests failed`
+        let near = i > 0 && parts[i - 1].ink is .Num && all_blank(line, parts[i - 1].end, x.from) && !(parts[i - 1].from > 0 && line.byte(parts[i - 1].from - 1) == '/' && !(i > 1 && parts[i - 2].ink is .Num && parts[i - 2].end + 1 == parts[i - 1].from))
+        let far = k < i && i - k <= 3 && parts[k].ink is .Num && all_blank(line, clause, parts[k].from) && all_blank(line, parts[k].end, parts[k + 1].from)
+        let named = value is .Some(v) && parts[v].ink is .Num && closes && !is_name && !is_after(line, x.from, "]*")
+        if (near || far) && ends_clause(line, x.end) || named {
+            if ink is .Bad { some_wrong = true }
+            counts.push((i, ink))
+            if value is .Some(v) && named && !near { counts.push((v, ink)) }
+            for n in k..i { if (near || far) && parts[n].ink is .Num && (n + 2 >= i || n == k && far) { counts.push((n, ink)) } }
+            continue
+        }
+        if decided || names || !is_sure(line, x, low, begins, is_name) { continue }
+        parts[i].ink = ink
+        sure.push(i)
+        if ink is .Good { well = true } else {
+            badly = true
+            if !(whole is .Bad) { whole = ink }
+        }
+        decided = begins && (is_marked(line, x.end) || is_shouted(word) || low == "ok") || x.from == 4 && line.starts_with("npm ")
+    }
+    // `✖ 1 problem (0 errors, 1 warning)`. And a line that says both says nothing.
+    let doubt = none_wrong && !some_wrong && !badly && !parts.is_empty() && line[parts[0].from..parts[0].end] is "✖" | "✗" | "✘" | "✕" | "×"
+    if doubt { parts[0].ink = .Text }
+    if !decided || doubt { for (i, ink) in counts { parts[i].ink = ink } }
+    if well && badly && !decided { for i in sure { parts[i].ink = .Text } }
+    if doubt || well && badly && !decided { .Text } else { whole }
+}
+
+/// What a word means where it does say how it went, else `Ink.Text`.
+priv fn meaning_of(word: str, low: str) -> Ink {
+    if word.ends_with("Error") || word.ends_with("Exception") { return .Bad }
+    match low {
+        "error" | "errors" | "err" | "failed" | "fail" | "failing" | "failure" | "failures" | "fatal" | "panic" | "panicked" | "traceback" => .Bad
+        "warning" | "warnings" | "warn" => .Warn
+        "pass" | "passed" | "passing" | "ok" | "success" | "succeeded" | "successful" => .Good
+        _ => .Text
+    }
+}
+
+/// Whether a word without a number says it: by a sign behind it, in capitals, as the first or the last one, or as tools put it.
+priv fn is_sure(line: str, x: Part, low: str, begins: bool, is_name: bool) -> bool {
+    let rest: view str = line[x.end..]
+    let word: view str = line[x.from..x.end]
+    // Not in `the arguments that are passed`.
+    let told = std.text.split_whitespace(std.text.ascii_lower_str(line[0..x.from].clone()))
+    let last = is_blank_or_time(rest) && (told.is_empty() || told[0] == "all" || told.len() < 3 && !(told[told.len() - 1] is "what" | "that" | "which" | "who" | "if" | "when" | "is" | "are" | "be" | "has"))
+    // `Status: failed`, `[build] Error 1`
+    let after = is_after(line, x.from, ":]*>") && line.byte(x.from - 1) == ' '
+    let ends = after && ends_clause(line, x.end)
+    // `AssertionError [ERR_ASSERTION]: 1 == 2`
+    if is_name { return is_marked(line, x.end) || ends || begins && rest.starts_with(" [") }
+    if low == "ok" { return begins || ends || line[0..x.from].ends_with(".. ") || is_marked(line, x.end) }
+    if low == "err" { return line.starts_with("npm ERR!") }
+    if low == "panicked" { return rest.starts_with(" at ") }
+    if low == "traceback" { return begins }
+    if is_marked(line, x.end) || is_shouted(word) || ends { return true }
+    match low {
+        "error" | "fatal" | "warning" | "warn" => (begins || x.from == 4 && line.starts_with("npm ")) && word == low || rest.starts_with(" TS") || after && is_after(line, x.from, "]*")
+        "failed" => last || begins && rest.starts_with(" to ") || rest.starts_with(" with ") && told.len() < 3
+        "passed" | "succeeded" | "successful" => last
+        _ => false
+    }
+}
+
+/// `error: `, `Failed! `, but not `error::tests` or `error != 0`.
+priv fn is_marked(line: str, end: u64) -> bool {
+    if end >= line.len() || !(line.byte(end) is ':' | '!') { return false }
+    end + 1 >= line.len() || !(line.byte(end + 1) is ':' | '=')
+}
+
+/// Part of a name, an option, a setting or code.
+priv fn is_in_name(line: str, x: Part) -> bool {
+    if x.from > 0 && line.byte(x.from - 1) is '-' | '.' | '/' | '$' | '@' | '=' | ':' { return !line[0..x.from].ends_with("..") }
+    if x.end >= line.len() { return false }
+    let after = line.byte(x.end)
+    let next = if x.end + 1 < line.len() { line.byte(x.end + 1) } else { 0 }
+    after is '(' | '-' | '/' || after == ':' && next == ':' || after is '.' | '=' && x.end + 1 < line.len() && is_letter(line, x.end + 1) && !(after == '=' && std.text.is_ascii_digit(next))
+}
+
+/// A word or a number that says there is none of it.
+priv fn is_none(line: str, x: Part) -> bool {
+    let word = std.text.ascii_lower_str(line[x.from..x.end].clone())
+    if x.ink is .Num { return word.replace("0", "").is_empty() }
+    (x.ink is .Text | .Word) && word is "no" | "none" | "not" | "never" | "nothing" | "without" | "zero" | "neither" | "cannot" | "false" | "null" | "nil" | "didn" | "doesn" | "don" | "isn" | "wasn" | "hasn"
+}
+
+/// Where what belongs to the word at `at` begins: behind the last sign that parts a sentence.
+priv fn clause_from(line: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 {
+        let b = line.byte(i - 1)
+        let next = if i < line.len() { line.byte(i) } else { ' ' }
+        if b is ';' | '|' | '(' | ')' | '[' | ']' || b is ',' | '.' | ':' && !std.text.is_ascii_digit(next) { return i }
+        i -= 1
+    }
+    0
+}
+
+/// Whether what is said ends at `end`, or goes on as it does after a count: `2 errors generated`, `5 passed in 3s`.
+priv fn ends_clause(line: str, end: u64) -> bool {
+    let i = blank_to(line, end)
+    if i >= line.len() || line.byte(i) is ',' | ';' | '|' | '(' | ')' | ']' | '=' | '!' { return true }
+    if line.byte(i) is '.' | ':' { return i + 1 >= line.len() || line.byte(i + 1) == ' ' }
+    if i == end { return false }
+    for word in ["in ", "of ", "generated", "found", "during ", "emitted", "detected"] { if line[i..].starts_with(word) { return true } }
+    false
+}
+
+/// Where the value behind a name begins: `0` in `failures: 0` or `fail 0`. The end of the line when there is none.
+priv fn value_from(line: str, end: u64) -> u64 {
+    let i = blank_to(line, end)
+    if i < line.len() && line.byte(i) is ':' | '=' { i = blank_to(line, i + 1) }
+    i
+}
+
+priv fn blank_to(line: str, from: u64) -> u64 {
+    let i = from
+    while i < line.len() && (line.byte(i) == ' ' || line.byte(i) == 0xC2 && i + 1 < line.len() && line.byte(i + 1) == 0xA0 || line.byte(i) == 0xA0 && i > 0 && line.byte(i - 1) == 0xC2) { i += 1 }
+    i
+}
+
+priv fn all_blank(line: str, from: u64, to: u64) -> bool { blank_to(line, from) >= to }
+
+/// Nothing follows but signs or how long it took: ` in 3s`, ` (12 ms)`.
+priv fn is_blank_or_time(rest: str) -> bool {
+    if rest.starts_with(" in ") && rest.len() > 4 && std.text.is_ascii_digit(rest.byte(4)) || rest.starts_with(" (") && rest.len() > 2 && std.text.is_ascii_digit(rest.byte(2)) { return true }
+    for i in 0..rest.len() { if is_letter(rest, i) { return false } }
+    true
+}
+
+priv fn is_shouted(word: str) -> bool { word.len() > 3 && word == std.text.ascii_upper_str(word) }

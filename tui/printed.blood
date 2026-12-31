@@ -1,6 +1,6 @@
 /// What a command printed, in colour: how it went, files, numbers, texts, JSON, and changes and states of git as people know them. A look at
-/// each word, no parser: what it cannot tell stays quiet, and nothing is ever left out or added. Colours that the program itself sent are
-/// in tints.blood.
+/// each word, no parser: what it cannot tell stays quiet, and nothing is ever left out or added. What a line says about how it went is in
+/// outcome.blood, and colours that the program itself sent are in tints.blood.
 namespace vitals.tui
 
 /// An output, one line after the other.
@@ -120,60 +120,38 @@ priv fn is_drawn(line: str) -> bool {
 
 // Any other line
 
-/// What a word says about how it went, `Ink.Text` when nothing.
-priv fn verdict(word: str) -> Ink {
-    if word.ends_with("Error") || word.ends_with("Exception") { return .Bad }
-    if word.len() > 10 { return .Text }
-    match std.text.ascii_lower_str(word) {
-        "error" | "errors" | "failed" | "fail" | "failure" | "failures" | "fatal" | "panic" | "panicked" | "traceback" => .Bad
-        "warning" | "warnings" | "warn" | "deprecated" => .Warn
-        "passed" | "passing" | "ok" | "success" | "succeeded" | "successful" => .Good
-        "pass" => if word == "PASS" { .Good } else { .Text }
-        _ => .Text
-    }
-}
-
 /// A line that says how it went has that colour as a whole, but for its files. Else each part has its own.
 priv fn Printed.words(p: Printed, line: str) -> Vec<Piece> {
-    let out: Vec<Piece> = []
+    let parts = read_parts(line)
     // Claude Code begins what went wrong with it.
-    let whole: Ink = if line.starts_with("Exit code ") && !line.starts_with("Exit code 0") { .Bad } else { p.ink }
-    let endless = ""
-    let first = true
+    let whole: Ink = if line.starts_with("Exit code ") && !line.starts_with("Exit code 0") { .Bad } else if p.copies { .Text } else { judged(line, mut parts) }
+    if p.copies { for x in mut parts { if x.ink is .Good | .Bad | .Warn { x.ink = .Text } } }
+    let rest: Ink = if whole is .Text { p.ink } else { whole }
+    let out: Vec<Piece> = []
     let start: u64 = 0
+    for x in parts {
+        if x.ink is .Text { continue }
+        if x.from > start { out.push(Piece { text: line[start..x.from].clone(), ink: rest }) }
+        out.push(Piece { text: line[x.from..x.end].clone(), ink: if whole is .Text || x.ink is .Path | .Good | .Link { x.ink } else { whole } })
+        start = x.end
+    }
+    if start < line.len() { out.push(Piece { text: line[start..].clone(), ink: rest }) }
+    out
+}
+
+/// A word, a number, a sign that says how it went, a file or a text. A word that nothing is known of has `Ink.Text`.
+@derive(Copy)
+struct Part { from: u64, end: u64, ink: Ink }
+
+priv fn read_parts(line: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let endless = ""
     let at: u64 = 0
     while at < line.len() {
         let (end, ink) = part_at(line, at, mut endless)
-        let from = at
+        if !(ink is .Text) || is_letter(line, at) { out.push(Part { from: at, end, ink }) }
         at = end
-        let named = is_letter(line, from)
-        if ink is .Text && named && !p.copies {
-            ink = verdict(line[from..end].clone())
-            // Part of a name, an option or code.
-            let after = if end < line.len() { line.byte(end) } else { 0 }
-            if from > 0 && line.byte(from - 1) is '-' | '.' | '/' | '$' | '@' || after is '(' | '=' | '-' || after == '.' && end + 1 < line.len() && is_letter(line, end + 1) { ink = .Text }
-            let n = out.len()
-            let counted = n > 0 && out[n - 1].ink is .Num && line[start..from] == " "
-            let before: view str = line[0..from]
-            if counted && out[n - 1].text == "0" || before.ends_with("no ") || before.ends_with("No ") || before.ends_with("without ") { ink = .Text }
-            if ink is .Bad | .Warn {
-                let sure = first || after == ':' || is_shouted(line[from..end]) || is_after_sign(line, from) || is_last(line, end) || from == 4 && line.starts_with("npm ")
-                if sure && !(whole is .Bad) { whole = ink } else if !sure && !counted { ink = .Text }
-            }
-            if !(ink is .Text) && counted {
-                out[n - 1].ink = ink
-                from = start
-            }
-        }
-        if named { first = false }
-        if ink is .Text { continue }
-        if ink is .Bad && line.byte(from) >= 128 { whole = .Bad }
-        if from > start { out.push(Piece { text: line[start..from].clone(), ink: p.ink }) }
-        out.push(Piece { text: line[from..end].clone(), ink })
-        start = end
     }
-    if start < line.len() { out.push(Piece { text: line[start..].clone(), ink: p.ink }) }
-    if whole != p.ink { for piece in mut out { if !(piece.ink is .Path | .Good | .Link) { piece.ink = whole } } }
     out
 }
 
@@ -194,12 +172,12 @@ priv fn part_at(line: str, at: u64, mut endless: str) -> (u64, Ink) {
     if (is_letter(line, at) || b is '/' | '.' | '~') && (at == 0 || !is_letter(line, at - 1)) {
         let end = file_end(line, at)
         if address_end(line, at) is .Some(to) { return (to, .Link) }
-        if is_file(line[at..end].clone()) && !(at > 0 && line.byte(at - 1) == '<') && !(end < line.len() && line.byte(end) == '(') { return (end, .Path) }
+        if is_file(line[at..end].clone()) && !(at > 0 && line.byte(at - 1) == '<') && !(end + 1 < line.len() && line.byte(end) == '(' && !std.text.is_ascii_digit(line.byte(end + 1))) { return (end, .Path) }
     }
     if !is_letter(line, at) {
         let end = at + 1
         while end < line.len() && line.byte(end) >= 128 && line.byte(end) < 192 { end += 1 }
-        return (end, match line[at..end] { "✓" | "✔" => .Good, "✗" | "✘" | "✕" | "✖" => .Bad, "⚠" => .Warn, _ => .Text })
+        return (end, match line[at..end] { "✓" | "✔" => .Good, "✗" | "✘" | "✕" | "✖" => .Bad, "×" => if line[0..at].trim().is_empty() { .Bad } else { .Text }, "⚠" => .Warn, _ => .Text })
     }
     let end = at
     while end < line.len() && is_letter(line, end) { end += 1 }
@@ -245,28 +223,20 @@ priv fn quoted_at(line: str, at: u64, mut endless: str) -> (u64, Ink) {
 }
 
 /// In a word: no sign, and not the blanks that stand for a tab.
-priv fn is_letter(line: str, i: u64) -> bool {
+fn is_letter(line: str, i: u64) -> bool {
     let b = line.byte(i)
     if b < 128 { return std.text.is_ascii_alnum(b) || b == '_' }
+    // The sign for times.
+    if b == 0xC3 && i + 1 < line.len() && line.byte(i + 1) == 0x97 { return false }
     // Letters of two bytes. Signs have three, and those of far eastern languages say nothing here.
     b >= 0xC3 && b < 0xE0 || b < 0xC0 && i > 0 && line.byte(i - 1) >= 0xC3 && line.byte(i - 1) < 0xE0
 }
 
-priv fn is_shouted(word: str) -> bool { word.len() > 3 && word == std.text.ascii_upper_str(word) }
-
-/// Whether nothing but signs stands before it, or right before it one that ends a place or a name: `price.c:12:5: error`.
-priv fn is_after_sign(line: str, at: u64) -> bool { is_after(line, at, ":]*>") }
-
 /// Whether the last thing before `at` that is no blank is one of `signs`.
-priv fn is_after(line: str, at: u64, signs: str) -> bool {
+fn is_after(line: str, at: u64, signs: str) -> bool {
     let i = at
     while i > 0 && line.byte(i - 1) == ' ' { i -= 1 }
     i > 0 && line.byte(i - 1) < 128 && signs.contains(line[i - 1..i])
-}
-
-priv fn is_last(line: str, end: u64) -> bool {
-    for i in end..line.len() { if is_letter(line, i) { return false } }
-    true
 }
 
 /// The short name of a commit, or the whole one: letters from a to f and digits, both.

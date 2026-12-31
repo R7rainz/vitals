@@ -303,8 +303,9 @@ Numbers that people compare are drawn, and the number itself always stands besid
 - **A step** has the colour of its kind on its first word: reading blue, changing green, commands orange, searching aqua, other agents purple, red when it
   failed. Files are aqua wherever they stand. In a command the programs are blue, options soft and texts green (`tui/shell.blood`).
 - **What a command printed** is mostly quiet (`tui/printed.blood`). A line that says it went wrong is red, a warning yellow, and of what went well only the
-  word is green. Files, numbers, texts, JSON, `git diff` and `git status` have their usual colours. It looks at words, so output that only shows
-  files, as from `cat` or `grep`, never counts as gone wrong. When the program sent colours itself, those are used, each as the nearest one of the
+  word is green. Files, numbers, texts, JSON, `git diff` and `git status` have their usual colours. A word alone is not enough: `0 failed` and `no errors`
+  are not red, `ok: false` is not green, and in doubt there is no colour (`tui/outcome.blood`). Output that only shows files, as from `cat` or
+  `grep`, never counts as gone wrong. When the program sent colours itself, those are used, each as the nearest one of the
   theme (`tui/tints.blood`). Its codes never reach the terminal. A thin line in the dimmed colour of the step stands beside it, and beside changed
   lines. It takes no room and is never copied.
 - **Code** has the colours people know from their editor: words of the language `Word`, functions and names of values `Func`, types and tags `Kind`, texts `Str`,
