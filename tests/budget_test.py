@@ -19,6 +19,7 @@ LIMITS = {
     "background at the end of a turn beside 45 MB, at most, MB": (10, 19),
     "background 15 s after it, MB": (10.5, 11),
     "first text, ms": (100, 100),
+    "first text in a terminal that tells no colours, ms": (200, 200),  # the app waits 100 ms for them, ANSWER_MS in tui/run.blood
     "letter under an answer of 1 MB, ms": (20, 20),
     "app at rest, % of a processor": (1, 1),
     "background at rest, % of a processor": (1, 1),
@@ -168,18 +169,22 @@ class Budget(Measure):
 
     def test_first_text(self):
         self.see(self.open(width=120, height=40), "What")  # starts the background part, which later starts find running
-        took = []
-        for _ in range(9):
-            began = time.perf_counter()
-            app = self.open(width=120, height=40)
-            while len(squeeze(app.out)) < 20:
-                self.assertLess(time.perf_counter() - began, 30)
-                if select.select([app.fd], [], [], 1)[0]:
-                    app.out += os.read(app.fd, 65536).decode("utf-8", "replace")
-            took.append((time.perf_counter() - began) * 1000)
-            self.apps.remove(app)
-            app.close()
-        self.holds(**{"first text, ms": statistics.median(took)})
+        for what, colours in (("first text, ms", ("000000", "e3e5e7")), ("first text in a terminal that tells no colours, ms", None)):
+            took = []
+            for _ in range(9):
+                began = time.perf_counter()
+                app = self.open(width=120, height=40, colours=colours)
+                while len(squeeze(app.out)) < 20:
+                    self.assertLess(time.perf_counter() - began, 30)
+                    if select.select([app.fd], [], [], 1)[0]:
+                        piece = os.read(app.fd, 65536).decode("utf-8", "replace")
+                        app.out += piece
+                        app.answer(piece)
+                took.append((time.perf_counter() - began) * 1000)
+                self.apps.remove(app)
+                app.close()
+            with self.subTest(what):
+                self.holds(**{what: statistics.median(took)})
 
     def test_a_long_chat(self):
         # Code and tables cost the most to draw, and the last answer is on the screen while the letters are typed.

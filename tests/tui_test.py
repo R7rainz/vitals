@@ -804,8 +804,8 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.see(app, "No agents yet")
         app.keys("/")
         self.see(app, "/plan")
-        # Only what is chosen has a ground of its own.
-        self.assertEqual(set(re.findall(r"48;2;(\d+;\d+;\d+)", app.out)), {"29;33;38"})
+        # Only a list over the chat has a ground of its own, made from the terminal's: on black nearly the same.
+        self.assertEqual(set(re.findall(r"48;2;(\d+;\d+;\d+)", app.out)), {"1;1;1"})
         self.assertNotIn("\x1b]12;", app.out)
         named = re.sub(r"[34]8;2;\d+;\d+;\d+", "", app.out)  # 93 in there is a part of another colour
         self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:33|43|93|103)[;m]", named), "yellow was used")
