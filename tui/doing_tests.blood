@@ -265,3 +265,19 @@ test "with helpers the hint stands from the width on where a few letters of what
         }
     }
 }
+
+test "who has a place never waits for a free one, and a project that is saved in a blink is not worth a word" {
+    let x = vitals.core.Agent { state: "queued", doing: "Saving the state of the project first", ..in_phase("prepares") }
+    assert now_said(x, 1900) == "Starting" && row_words(x, (0, 0), 1900) == "Starting"
+    assert now_said(x, 15_000) == "Saving the state of the project first 14s" && row_words(x, (0, 0), 15_000) == now_said(x, 15_000)
+    assert rolls(phase_shown(x, 15_000)) && works(x) && state_of(x) == "working"
+    // With many files Git may take minutes without a word.
+    assert now_said(x, 200_000) == "Saving the state of the project first 3m 19s"
+    let app = App { pane: .Story }
+    app.fit(120, 30, 15_000)
+    let _ = app.on_msg(online([x.clone()]))
+    // In the lists too it counts as one at work.
+    assert join_text(app.list_sign(x, SIGN)).trim() == rolled(app, SIGN) && app.sign_of(x) == app.look.sign("working")
+    let line = vitals.core.Agent { state: "queued", doing: vitals.core.NO_SLOT, ..in_phase("") }
+    assert now_said(line, 15_000) == vitals.core.NO_SLOT && !rolls(phase_shown(line, 15_000)) && !works(line)
+}
