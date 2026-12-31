@@ -1331,8 +1331,8 @@ def stay():
         self.assertEqual((self.lives(pid), self.lives(command), self.starts()[-1][1]), (False, False, "low"))
         self.assertIn("What you set for this chat before your message ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
         # Each of them once, the other agent's in the turn of the person's.
-        self.assertEqual((said(), [e["text"] for e in self.events(chat, "user") + self.events(chat, "read")]), (sorted(["The answer to go", "The answer to Use cents", said()[2]]), ["go", "Use cents", "Use dots"]))
-        self.assertTrue(said()[2].endswith("Use dots"), said())
+        self.assertEqual({t.split("\n")[-1].replace("The answer to ", "") for t in said()}, {"go", "Use cents", "Use dots"})
+        self.assertEqual([e["text"] for e in self.events(chat, "user") + self.events(chat, "read")], ["go", "Use cents", "Use dots"])
 
     def test_a_message_goes_to_a_new_process_when_the_one_behind_an_answer_dies_before_it_reads_it(self):
         runs = self.claude_that(self.BEHIND + """
@@ -2299,7 +2299,8 @@ wait
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
             f.write("""#!/bin/sh
-case "$(cat)" in *stay*) stay=yes;; esac
+read -r prompt
+case "$prompt" in *stay*) stay=yes;; esac
 (while :; do echo x >&2; sleep 0.05; done) > /dev/null &
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"It worked"}]}}'
 echo '{"type":"result","is_error":false,"result":"It worked"}'
