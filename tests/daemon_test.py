@@ -1749,6 +1749,30 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
         self.assertTrue(last.index("BIG TASK") < last.index("Use cents") < last.index("Use dots"), last)
         self.assertEqual([last.count(words) for words in ("BIG TASK", "a42b", "Use cents", "Use dots")], [1, 1, 1, 1], last)
 
+    def test_a_turn_that_fails_at_its_start_forgets_nothing_that_was_put_aside_for_it(self):
+        """The person sees that their message failed, and sends it again. What they had asked for before it they take for kept."""
+        self.claude_that(self.HEARS + """
+open(folder + "-told", "a").write(json.dumps(told) + "\\n")
+if prompt == "paint": print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "npm test"}}]}}))
+sys.stdout.flush()
+if prompt in ("paint", "draw"): until("never")
+if prompt.endswith("In blue"): print(json.dumps({"type": "result", "is_error": True, "result": "It broke"}), flush=True), p.kill(), sys.exit(1)
+""")
+        told = lambda: [json.loads(line) for line in self.read(f"{self.home}/cfg-told").splitlines()]
+        for words, kept in (("paint", "Running npm test"), ("draw", "draw")):
+            with self.subTest(words):
+                chat = self.new(words)
+                self.assertTrue(self.until(lambda: ("tool" if words == "paint" else "session") in self.kinds(chat)))
+                self.answer(chat, "In blue")
+                self.call("POST", f"/api/agents/{chat}/stop?only=turn")
+                self.wait(chat, "failed", seconds=20)
+                self.answer(chat, "Again")
+                self.wait(chat, "idle")
+                self.assertTrue(kept in told()[-1] and told()[-1].endswith("Again") and "In blue" not in told()[-1], told()[-1])
+                self.answer(chat, "Next")
+                self.wait(chat, "idle")
+                self.assertEqual(told()[-1], "Next")
+
     def test_what_was_lost_when_claude_had_to_be_ended_is_told_to_the_next_turn(self):
         """One that goes on writing is not ended. One that says nothing any more is, and the next turn hears what that ended."""
         runs = self.claude_that(self.BEHIND + """

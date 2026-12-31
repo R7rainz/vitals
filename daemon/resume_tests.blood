@@ -156,6 +156,13 @@ test "a request whose turn got nowhere goes along with the next ones, in order, 
     }
     // The person ended it for good, or was told to send it again.
     for end in [ended(""), past("error", "Failed")] { assert with_unread("Next", [past("user", "Paint"), end.clone(), past("user", "Next")]) == "Next" }
+    // But what was put aside for a request that failed stands in no message they send again, however often that fails.
+    let failing: Vec<vitals.core.Event> = [past("user", "Paint"), ended(next), past("user", "In blue"), past("session", ""), past("error", "Failed"), past("user", "Again")]
+    assert repeated("Again", failing) == "Paint"
+    for e in [past("session", ""), past("error", "Failed"), past("user", "Now")] { failing.push(e.clone()) }
+    assert repeated("Now", failing) == "Paint"
+    for e in [past("say", "Done"), past("error", "Failed"), past("user", "Next")] { failing.push(e.clone()) }
+    assert with_unread("Next", failing) == "Next"
     // The task of a helper keeps saying whose it is.
     let task = vitals.core.Event { why: "a1", ..past("user", "Paint") }
     let told = with_unread("In blue", [task, ended(next), past("user", "In blue")])

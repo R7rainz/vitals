@@ -303,7 +303,12 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // Nor its request, when the person did not end it for good. An engine that had begun may have read that: said twice is better
                 // than lost.
                 let told = std.mem.take(mut m.told)
-                let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF) && !told.is_empty()
+                // After a failure the person sends that one again, but not what was told with it: they do not see that this failed too.
+                if e.kind == "error" && m.asked.len() > 0 {
+                    let own = m.asked[m.asked.len() - 1].clone()
+                    told = told.filter { w => w != own }
+                }
+                let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF || e.kind == "error") && !told.is_empty()
                 if unheard { m.given = move told }
                 room = e.why == vitals.core.NEXT || unheard
                 m.given.append_cloned(m.left)
