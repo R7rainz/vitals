@@ -1367,9 +1367,17 @@ def stay():
         """The command runs on after the switch. When it ends the agent goes on by itself, and no model answers sooner than here."""
         runs = self.claude_that(self.BEHIND.replace("begin(), answer(\"It is green\")", """begin(), time.sleep(0.3), open("late.txt", "w").close(), answer("It is green")""") + """
 seen["told"] = told
+if prompt == "hold": sys.stdout.flush(), until("never")
 if prompt == "two": left.append("Serve the page")
 if prompt in ("one", "two"): stay()
 """)
+        # Somebody else has the only slot, for hours. This work had its place already, so it does not wait for that.
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.slots = 1\n")
+        self.again(f"{self.home}/fake-claude")
+        lead = self.new("lead")
+        self.wait(lead, "idle")
+        self.helper(lead, "hold")
+        self.assertTrue(self.until(lambda: len(self.starts()) == 2))
         for setup, prompt in (({"mode": "plan"}, "one"), ({"mode": "ask"}, "two"), ({"effort": "low"}, "one")):
             with self.subTest(setup):
                 repo, _ = self.project()

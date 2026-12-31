@@ -95,8 +95,9 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
                 // Helpers that finished between a Stop and this message found nobody to tell.
                 report_helpers(id)
             }
-            // What follows may be the message of another agent, which needs a slot. Not when its engine is there.
-            if follows && held.is_empty_linear() && Queue.give_back(job) { break }
+            // What follows may be the message of another agent, which needs a slot. Not when its engine is there, nor when that only made way for
+            // a new one.
+            if follows && held.is_empty_linear() && job.from != ITSELF && Queue.give_back(job) { break }
             follows = true
             run_job(job, port, user, vars, mut held)
             if Queue.is_closed() {
