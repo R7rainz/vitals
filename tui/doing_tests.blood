@@ -41,7 +41,7 @@ test "the open chat follows what the model is at, and its sign moves only while 
     app.agents[app.find("a") ?? 0].beats = "x0"
     for (e, words) in [(vitals.core.Event.phase("asks"), "Waiting for the model"), (vitals.core.Event.phase("thinks"), "Thinking"), (vitals.core.Event.phase("calls", "Edit"), "Writing a change"), (vitals.core.Event.of("delta", "The pri"), "Writing")] {
         live(mut app, e)
-        assert picture(mut app, 120, false).contains("⠑⢄⡠⠊  $words") && app.is_moving()
+        assert picture(mut app, 120, false).contains("${rolled(app, WAVE)}  $words") && app.is_moving()
     }
     // Nothing of that became text of the chat.
     assert picture(mut app, 120, false).contains("The pri") && !picture(mut app, 120, false).contains("thinks")
@@ -52,7 +52,7 @@ test "the open chat follows what the model is at, and its sign moves only while 
     app.settings.motion = false
     let still = picture(mut app, 120, false)
     app.fit(120, 24, 14_000)
-    assert !app.is_moving() && still.contains("⠑⢄⡠⠊  Writing")
+    assert !app.is_moving() && still.contains("${rolled(app, WAVE)}  Writing")
     app.settings.motion = true
     // Who waits for nothing hears how to end it, where that has room.
     assert !still.contains("Ctrl+C stops it")
@@ -84,7 +84,7 @@ test "a chat at rest asks for no pictures, and one that works says so at the top
     app.agents[app.find("a") ?? 0].phase_from = 4000
     assert !picture(mut app, 80, false).lines().any({ l => l.contains("Agent a") && l.contains("Thinking") })
     app.reader.to_start()
-    assert picture(mut app, 80, false).lines().any({ l => l.contains("Agent a   ⠑⢄⡠⠊  Thinking 6s") }) && app.is_moving()
+    assert picture(mut app, 80, false).lines().any({ l => l.contains("Agent a   ${rolled(app, SIGN)}  Thinking 6s") }) && app.is_moving()
 }
 
 /// How it looks ten minutes later, when the runner said until then that the engine is there.
@@ -154,7 +154,7 @@ test "the list hears what agents are at whose chat is closed" {
     app.list_open = true
     let _ = app.on_msg(frame("event", vitals.core.Event { agent: "a", ts: 9000, ..vitals.core.Event.phase("thinks") }.to_line()))
     let k = app.find("a") ?? 0
-    assert app.agents[k].phase == "thinks" && picture(mut app, 120, false).contains("⠑⢄⡠⠊") && app.is_moving()
+    assert app.agents[k].phase == "thinks" && picture(mut app, 120, false).contains(rolled(app, SIGN)) && app.is_moving()
     app.list_open = false
     app.pane = .Story
     let _ = picture(mut app, 120, false)
@@ -175,7 +175,7 @@ test "in every place, however narrow, each phase says how it begins, and the row
         let x = vitals.core.Agent { doing: "Checks it with make test", updated: 3_699_000, ..in_phase(phase, of) }
         let (words, more) = words_now(x, "Runs the tests of the shop and of all that hangs on it", 3_700_000)
         for width in 12..160 {
-            let row = pulse_row(Item { kind: .Pulse, ts: 1000 }, true, words, 3_700_000, width, more, sign(phase_shown(x, 3_700_000), 700, true, false))
+            let row = pulse_row(Item { kind: .Pulse, ts: 1000 }, true, words, 3_700_000, width, more, wave(phase_shown(x, 3_700_000), 700, wave_in(width), true, false))
             let text = join_text(row.pieces)
             assert text.str_width() <= width
             assert text.contains(words[0..4]) || width < 16

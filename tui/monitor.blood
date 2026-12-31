@@ -50,14 +50,14 @@ fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let before = if lead.is_empty() || lead.str_width() + 2 + title.str_width() > rest { "" } else { "$lead  " }
     let name = ui.tokens.fit(title, rest, .Right)
     let left = rest - before.str_width() - name.str_width()
-    let mark = if left >= SIGN + APART + LEAST_WORDS { a.top_sign() } else { [] }
+    let at: Option<str> = if left >= SIGN + APART + LEAST_WORDS { a.top_phase() } else { .None }
     let parts: Vec<Piece> = [Piece { text: "${a.edge()}$before", ink: .Soft }, Piece { text: name, ink: .Strong }]
-    if !mark.is_empty() {
+    if at is .Some(phase) {
         parts.push(Piece { text: std.text.repeat(" ", APART) })
-        parts.append_cloned(mark)
+        parts.append_move(a.wave(phase, SIGN))
         left -= SIGN + APART
     }
-    parts.push(Piece { text: pad(if more.is_empty() { "" } else { "${if mark.is_empty() { "   " } else { "  " }}$more" }, left), ink: .Soft })
+    parts.push(Piece { text: pad(if more.is_empty() { "" } else { "${if at is .None { "   " } else { "  " }}$more" }, left), ink: .Soft })
     v.row(width: wide(a.main_width()), height: .fixed(1)) { mut v =>
         a.line(mut v, t, a.margin() + rest, false, parts)
         if asks is .Some(w) {

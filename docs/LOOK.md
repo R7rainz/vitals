@@ -5,7 +5,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
 ## Rules
 
-1. **Speed first.** Everything is text cells, worked out from what is in memory. One sign moves, see [What goes on now](#what-goes-on-now), and
+1. **Speed first.** Everything is text cells, worked out from what is in memory. One wave moves, see [What goes on now](#what-goes-on-now), and
    nothing else has a timer. No reading of a history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
    item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
    `Story.touch`.
@@ -16,13 +16,14 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 3. **Every colour means one thing.** The accent is the line beside the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
    has it. Red stays for what went wrong.
    Two calmer ones only sort what agents write: `cool` for headings, links and the words of a language, `warm` for names and numbers in code. A colour never says something alone: a word, a sign or a number stands with it.
-4. **One heartbeat, one sign.** The line under the text field moves when a step comes. The dotted V beside the words of a turn moves while it goes on.
+4. **One heartbeat, one wave.** The line under the text field moves when a step comes. The wave beside the words of a turn rolls while it goes on.
 5. **What the agent says is the brightest text.** What it did is one soft sentence, closed. Nobody has to read a command to follow a chat.
 6. **Words at the left, numbers at the right edge.**
 7. **Never made up.** What nobody knows is not drawn: no share without a list of tasks, no 0 for an unknown number.
 8. **Plain words.** What a command is for comes before the command.
 
-Every colour is a setting or made from settings. Text has a contrast of at least 4.5 to 1, and what needs the person has another hue than the accent.
+Every colour is one of the theme or a mix of two of them, and `tui/theme_tests.blood` looks at whole screens for that. What could not be read on its ground
+goes towards the theme's own text (`readable`), never towards a fixed colour. Each one is also a setting. Text has a contrast of at least 4.5 to 1, and what needs the person has another hue than the accent.
 When somebody sets an accent too near to it, it takes the one of another theme (`Look.of`), unless they set that too.
 `tui/look_tests.blood` works both out for each theme on many grounds. Without colour bold, dim and underline take over, and without
 the dots for it the heartbeat is drawn with lines.
@@ -82,39 +83,41 @@ the dots for it the heartbeat is drawn with lines.
 
 ## What goes on now
 
-One row, at the end of the chat: the sign, what happens, for how long, and what the turn did so far. The seconds go on without any news. Each says only what an event has
-proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/sign.blood` the sign.
+One row, at the end of the chat: the wave, what happens, for how long, and what the turn did so far. The seconds go on without any news. Each says only what an event has
+proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/sign.blood` the wave.
 
-| It says | True, because | The sign |
+| It says | True, because | The wave |
 |---|---|---|
-| Starting Vitals | The app has no connection yet. After 5 s it says in red what to do | A light goes down the left arm |
-| Sent | The daemon has saved the message, and gives it a place. After a second it says what it waits for | One dot, at the start |
-| Waits for main, free again at 15:40 | `paused`, or it is in the queue. The words are the daemon's | The same |
-| Waiting while the computer is busy | `busy` holds it | The same |
-| Starting | `status` with an account: the engine starts | A light goes down the left arm |
-| Waiting for the model | The engine sent the request (`requesting`), or every step has its result | The left arm is there, its lowest dot blinks |
-| Thinking | The stream began a thought | The right arm rises and sinks |
-| Writing | Words for the person come in | Light runs up the right arm and out |
-| Writing a command, a change, the next step | The stream began a call of that tool | The same |
-| The agent's words for a step | `tool` came and its `result` did not. Of several it is one that still runs | A beat goes through all of it |
-| Quiet for 2m 5s, still running | The engine said nothing for two minutes (`QUIET_MS`), and the runner looked: its process is there. Never while a step runs, which may be quiet for hours, or while a wait goes on that was told before | A slow glow at the point, nothing else |
-| No sign of life for 1m 5s | Not even the runner tells any more that the process is there. It does so every 5 s (`Event.alive`) | Dark, and still |
+| Starting Vitals | The app has no connection yet. After 5 s it says in red what to do | Rolls |
+| Sent | The daemon has saved the message, and gives it a place. After a second it says what it waits for | Flat |
+| Waits for main, free again at 15:40 | `paused`, or it is in the queue. The words are the daemon's | Flat |
+| Waiting while the computer is busy | `busy` holds it | Flat |
+| Starting | `status` with an account: the engine starts | Rolls |
+| Waiting for the model | The engine sent the request (`requesting`), or every step has its result | Rolls |
+| Thinking | The stream began a thought | Rolls |
+| Writing | Words for the person come in | Rolls |
+| Writing a command, a change, the next step | The stream began a call of that tool | Rolls |
+| The agent's words for a step | `tool` came and its `result` did not. Of several it is one that still runs | Rolls |
+| Quiet for 2m 5s, still running | The engine said nothing for two minutes (`QUIET_MS`), and the runner looked: its process is there. Never while a step runs, which may be quiet for hours, or while a wait goes on that was told before | Flat |
+| No sign of life for 1m 5s | Not even the runner tells any more that the process is there. It does so every 5 s (`Event.alive`) | Flat |
 | Not known while Vitals is away 12s | The app lost the daemon | None |
-| No answer from the model. Next try in 6s, 2 of 10 | `api_retry`, or our own engine tries again | The left arm is broken, and still |
-| Making the conversation shorter | The engine says so (`compacting`) | A beat goes through all of it |
-| Checking the work with `make test` | `status` without an account. The words are the daemon's | The same |
-| Finishing | `usage` came: the model is through, and what changed is looked at | All of it, still |
-| Waiting for 3 of 4 helpers | Its turn is over and theirs are not. It stands in the top row | The right arm is as long as what came back |
+| No answer from the model. Next try in 6s, 2 of 10 | `api_retry`, or our own engine tries again | Flat |
+| Making the conversation shorter | The engine says so (`compacting`) | Rolls |
+| Checking the work with `make test` | `status` without an account. The words are the daemon's | Rolls |
+| Finishing | `usage` came: the model is through, and what changed is looked at | Rolls |
+| Waiting for 3 of 4 helpers | Its turn is over and theirs are not. It stands in the top row | Rolls |
 
-- **The left arm is what goes to the model, the right arm what comes back.** So the form tells the states apart, also without colour, where a dot is there
-  or not (`Look.plain`), and in a still picture.
-- **It moves ten times a second at most** (`FRAME_MS`), and only while it is in sight (`App.is_moving`). When the person is in another window, which many
-  terminals tell, it moves with the clock, once a second. At rest nothing is drawn.
-- `vitals.motion = false` keeps it still. In a place under 50 cells it stands closer, and where its words would have no room it goes first.
-- **The same sign stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
+- **It rolls while work goes on, and is a flat, dark line where nothing does for now**: in a wait for a place or for the next try, and when the engine
+  says nothing. So the form tells the two apart, also without colour and in a still picture. What exactly goes on is in the words, never in the wave.
+- A sine of dots, two thick, 9 columns from crest to crest, and once round in 1.15 s (`tui/sign.blood`). The crest has the accent, the trough half of it on
+  the ground. Without true colour all of it has the accent, and without dots it is made of `:` and `.`.
+- **8 cells beside the words, 4 in lists, at the top and where text has under 50 cells.** Where the words would have no room it goes first.
+- **A picture comes every 70 ms** (`FRAME_MS`), and only while a wave rolls in sight (`App.is_moving`). When the person is in another window, which many
+  terminals tell, it stands still and the seconds go on. At rest nothing is drawn. `vitals.motion = false` keeps it still.
+- **The same wave stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
 - Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where the chat has 72 cells or more.
 - **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`.
-- A question has no sign. The question itself is the last thing in the chat, in its own colour.
+- A question has no wave. The question itself is the last thing in the chat, in its own colour.
 
 ## The heartbeat
 

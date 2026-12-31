@@ -134,16 +134,22 @@ pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64, more:
     let room = std.u64.saturating_sub(width, time.str_width() + 2)
     if live {
         let gap: u64 = if width < SLIM { 1 } else { 2 }
-        if !mark.is_empty() && room > SIGN + gap + LEAST_WORDS {
+        let wide = join_text(mark).str_width()
+        if wide > 0 && room > wide + gap + LEAST_WORDS {
             pieces = mark.clone()
             pieces.push(Piece { text: std.text.repeat(" ", gap) })
-            used = SIGN + gap
+            used = wide + gap
         }
         // In a very narrow place the time beside it says enough, and what happens goes before how long.
         let left = std.u64.saturating_sub(room - used, more.str_width())
-        let text = if left == 0 || left < std.num.min<u64>(LEAST_WORDS, doing.str_width()) { ui.tokens.fit(doing, room - used, .Right) } else { "${ui.tokens.fit(doing, left, .Right)}$more" }
+        let alone = left == 0 || left < std.num.min<u64>(LEAST_WORDS, doing.str_width())
+        let text = ui.tokens.fit(doing, if alone { room - used } else { left }, .Right)
         used += text.str_width()
-        pieces.push(Piece { text, ink: .Quiet })
+        pieces.push(Piece { text, ink: .Text })
+        if !alone && !more.is_empty() {
+            used += more.str_width()
+            pieces.push(Piece { text: more.clone(), ink: .Soft })
+        }
     }
     let words = words_of(item.tally)
     if words.is_empty() && !live { words.push(Piece { text: "thought", ink: .Soft }) }
@@ -182,7 +188,7 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
         // Who waits for nothing may want to end it. And nobody should end helpers without knowing it.
         let others = a.stopped_with(x.id)
         if width >= HAS_WAY_OUT && a.lost_at == 0 && (others > 0 || phase_shown(x, now) is "retries" | "quiet" | "silent") { more.push(". Ctrl+C stops it${if others > 0 { " and ${plural(others, "helper")}" } else { "" }}") }
-        out.push(pulse_row(item, true, doing, now, width, more, if a.lost_at > 0 { [] } else { a.moving_sign(x) }))
+        out.push(pulse_row(item, true, doing, now, width, more, if a.lost_at > 0 { [] } else { a.wave(phase_shown(x, now), wave_in(width)) }))
     }
     out
 }

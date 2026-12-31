@@ -8,7 +8,8 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 - `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
-- A small V of dots moves while an agent works: what goes to the model runs down its left side, what comes back runs up its right side. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
+- A small wave rolls while an agent works, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
+- Every colour comes from the theme you picked, also the grey ones and the thin lines.
 - While helpers work, the chat says that Ctrl+C stops them too, and how many.
 - `Ctrl+H`, `J`, `K` and `L` go left to the list, down to the message box, up to the chat and right again, as between windows in Vim. `Ctrl+K` no longer deletes the rest of a line.
 
