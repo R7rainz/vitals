@@ -175,8 +175,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 
 - Ctrl+L opens and closes it, also while typing, and its first row says so. It is remembered. Under 100 columns it is slim and closed by itself, and
   open only while the keys are in it. Under 77 it takes the window.
-- One row for each: name, branch of a copy of its own, a beat while it works, how long. Who asks is in that colour and says "asks you". What is over is
-  soft. Helpers stand two columns in under their lead.
+- One row for each: the sign of its state in the colour of that state (`state_ink`), name, branch of a copy of its own, a wave while it works, how long.
+  Who asks is in that colour and says "asks you". The name of the open chat has the accent. What is over is soft. Helpers stand two columns in under their lead.
 - Left and Right fold a team. A folded lead says how many it hides, and "asks you" when one of those does.
 - **Order:** `tui/tree.blood`. While the keys are in the list everybody keeps the place, so no row moves away under them.
 - The login of the open chat and its limits stand at its foot, in line with the last row of the app.
@@ -191,6 +191,20 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
   accent only when they are certainly the person's.
 - In an old chat a text that may be of somebody else is soft, with "Another agent", "Through another program" or "Not certain who" over it. What Vitals
   says about the copy is soft too, so nobody takes it for the agent's words.
+
+## Colours around the chat
+
+The same thing has the same colour on every screen, and its sign or word stands with it.
+
+| What | Colour |
+|---|---|
+| State: works or done, waits, asks, cut off, failed, stopped | green, blue, that of a question, yellow, red, soft |
+| Mode: `auto`, `plan`, `ask` | green, blue, orange (`mode_ink`) |
+| Model, folder, branch | purple, aqua, yellow |
+| What an agent does now | its first word has the colour of that kind of step while the step runs (`now_pieces`) |
+| Keys, commands behind `/` | accent, blue. What they do is soft |
+| Titles, groups in a list | yellow, aqua |
+| Times, tokens, sizes | soft |
 
 ## Your agents
 
@@ -246,8 +260,8 @@ A reader goes over an answer before reading it. So each kind of part has one loo
 
 Numbers that people compare are drawn, and the number itself always stands beside it. All of it is text cells, so it costs what text costs.
 
-- **A share is a bar** on a thin flat line: half a row high, so bars below each other stay apart, and fine to half a cell. In the accent, and red from
-  90% on. Parts of a week are darker, without the line.
+- **A share is a bar** on a thin flat line: half a row high, so bars below each other stay apart, and fine to half a cell. Green, yellow and red as
+  the number beside it, see [Widgets](#widgets). Parts of a week are darker, without the line.
 - **Days are columns**, fine to an eighth of a row: today in the full accent, the days before darker, a day without use a flat line. `/usage` has
   tokens and money for each of the 7 days, side by side from about 140 columns on, else one under the other.
 - **Changed lines** keep their sign. New ones are in the accent, gone ones soft with a red sign. The words that differ are bold. Lines are compared word by word,
@@ -293,6 +307,6 @@ vitals.widgets = "account limits tokens"
 - They stand at the foot of the list, one row each, two limits at most until the person picks some. With the list closed they stand in the last row, and
   where that is too narrow the last one stays the longest. An address loses its end first, and never what stands before the `@`. Who asks is always at the top instead.
 - A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown. `/usage` has all the numbers.
-- A number is red from 90% on, a conversation from 85%, limits from 80%.
+- A number is red from 90% on, a conversation from 85%, limits from 80%. It is yellow in the 30% before that, and green below (`ink_of_share`). Its label stays soft.
 - What a widget needs is asked for only while it is on, at most every 15 s, and only when something is drawn anyway. There is no timer.
 - The names and what they show are in `config/catalog.blood`. An unknown one is refused with the list of those there are.

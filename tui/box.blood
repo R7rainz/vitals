@@ -61,13 +61,13 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     for i in 0..a.unread_rows() {
         let (state, text, own) = unread[i].clone()
         let more = if i + 1 == WAITING_ROWS && unread.len() > WAITING_ROWS { "  and ${unread.len() - WAITING_ROWS} more" } else { "" }
-        a.line(mut v, t, width, false, [Piece { text: if own { a.own_edge(t) } else { a.edge() }, ink: .Mark }, Piece { text: "$state: ", ink: .Soft }, Piece { text: first_words(text, std.u64.saturating_sub(inner, state.str_width() + more.str_width() + 2)), ink: if own { .Said } else { .Quiet } }, Piece { text: more, ink: .Soft }])
+        a.line(mut v, t, width, false, [Piece { text: if own { a.own_edge(t) } else { a.edge() }, ink: .Mark }, Piece { text: "$state: ", ink: .Read }, Piece { text: first_words(text, std.u64.saturating_sub(inner, state.str_width() + more.str_width() + 2)), ink: if own { .Said } else { .Quiet } }, Piece { text: more, ink: .Soft }])
     }
     let (text, caret) = a.box.shown()
     let (lines, row, col) = laid_out(text, caret, inner)
     let rows = std.num.min<u64>(lines.len(), a.most_rows())
     let from = std.num.min<u64>(std.u64.saturating_sub(row + 1, rows), lines.len() - rows)
-    let ink = a.look.pen(if text.is_empty() || !on { .Quiet } else { .Text }, t)
+    let ink = a.look.pen(if text.is_empty() || !on { .Quiet } else if a.runs_box() { .Run } else if a.is_command(text) { .Func } else { .Text }, t)
     // What to write stands behind the caret until there is something.
     let shown = if text.is_empty() { "${if on { " " } else { "" }}${a.invitation(inner)}" } else { std.text.join(lines[from..from + rows].to_vec(), "\n") }
     v.row(width: wide(width), height: wide(rows)) { mut v =>
@@ -89,6 +89,17 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         v.on_click(Msg.Click { on: .Box })
     }
     if a.is_tall() { a.line(mut v, t, width, false, []) }
+}
+
+/// Whether it names one of the commands, and is not a path or a text that only begins like one.
+fn App.is_command(a: App, text: str) -> bool { text.starts_with("/") && command_called(a.all_commands(), text[1..text.find(" ") ?? text.len()]) is .Some(_) }
+
+/// What can be chosen has the colour that it has everywhere else.
+priv fn ink_of_offer(o: Offer) -> Ink {
+    if o.text.starts_with("/") { return .Func }
+    if o.run is .File { .. } | .NewIn { .. } { return .Path }
+    if o.fill.starts_with("/model ") || o.fill.starts_with("/settings model ") { return .Model }
+    if o.fill.starts_with("/mode ") || o.fill.starts_with("/settings mode ") { mode_ink(o.text) } else { .Text }
 }
 
 /// The list above the box, over the conversation. A few rows are enough, because letters narrow it down.
@@ -114,13 +125,13 @@ fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     for i in top..top + few {
         let o = all[i]
         let first = !o.group.is_empty() && (i == top || all[i - 1].group != o.group)
-        if first && !is_names { lines.push(([Piece { text: "$edge${ui.tokens.fit(o.group, width - 2 * margin, .Right)}", ink: .Soft }], .None)) }
+        if first && !is_names { lines.push(([Piece { text: "$edge${ui.tokens.fit(o.group, width - 2 * margin, .Right)}", ink: .Below }], .None)) }
         let here = i == at
         let name = ui.tokens.fit(o.text, names, .Right)
         let end = if name == o.text { name.len() } else { std.u64.saturating_sub(name.len(), "…".len()) }
         let parts: Vec<Piece> = [Piece { text: pad_left("${if here { a.look.cursor.clone() } else { " " }}${if margin > 1 { " " } else { "" }}", margin), ink: .Mark }]
-        parts.append_move(lit_up(name, [x for x in o.places if x < end], if here { .Strong } else { .Text }))
-        parts.push(Piece { text: "${std.text.repeat(" ", names - name.str_width())} ${if o.now { a.look.finished.clone() } else { " " }} ", ink: .Mark })
+        parts.append_move(lit_up(name, [x for x in o.places if x < end], if here { .Strong } else { ink_of_offer(o) }))
+        parts.push(Piece { text: "${std.text.repeat(" ", names - name.str_width())} ${if o.now { a.look.finished.clone() } else { " " }} ", ink: .Good })
         let about = at_a_word(o.about, room)
         parts.push(Piece { text: about.clone(), ink: if here { .Text } else { .Soft } })
         let used = about.str_width() + o.group.str_width()

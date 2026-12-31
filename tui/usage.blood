@@ -94,7 +94,7 @@ fn App.draw_page(a: App, mut v: tui.View<Msg>, t: tui.Theme, top: u64) {
     }
 }
 
-priv fn title(text: str) -> Line { Line { pieces: [Piece { text: text.clone(), ink: .Soft }] } }
+priv fn title(text: str) -> Line { Line { pieces: [Piece { text: text.clone(), ink: .Head }] } }
 
 priv fn name_cells(width: u64) -> u64 { if width < HAS_NAMES { std.num.clamp<u64>(std.u64.saturating_sub(width, 2 + 2 * sum_cells(width)), 8, NAME_CELLS) } else { NAME_CELLS } }
 
@@ -108,7 +108,9 @@ pub fn usage_lines(w: vitals.daemon.Widgets, now: u64, width: u64) -> Vec<Line> 
     day_lines(w.spend, width, mut out)
     out.push(Line {})
     let has_parts = width >= HAS_PARTS
-    out.push(title("${fill("Used", 2 + names + if has_parts { PART + 2 } else { 0 })}${pad_left("Today", sum_cells(width))}${pad_left("7 days", sum_cells(width))}"))
+    let head = title(fill("Used", 2 + names + if has_parts { PART + 2 } else { 0 }))
+    head.pieces.push(Piece { text: "${pad_left("Today", sum_cells(width))}${pad_left("7 days", sum_cells(width))}", ink: .Soft })
+    out.push(head)
     let by_money = money(w.spend.week) > 0
     let whole: Option<u64> = if has_parts { .Some(weight(w.spend.week, by_money)) } else { .None }
     out.push(used_line("everything", w.spend.today, w.spend.week, .Strong, .None, whole, width))
@@ -116,7 +118,7 @@ pub fn usage_lines(w: vitals.daemon.Widgets, now: u64, width: u64) -> Vec<Line> 
         if parts.is_empty() { continue }
         out.push(Line {})
         out.push(title(name))
-        for i in 0..std.num.min<u64>(parts.len(), MOST_PARTS) { out.push(used_line(if parts[i].name.is_empty() { parts[i].id } else { parts[i].name }, parts[i].today, parts[i].week, .Text, .Some(weight(parts[i].week, by_money)), whole, width)) }
+        for i in 0..std.num.min<u64>(parts.len(), MOST_PARTS) { out.push(used_line(if parts[i].name.is_empty() { parts[i].id } else { parts[i].name }, parts[i].today, parts[i].week, if name == "By model" { .Model } else { .Text }, .Some(weight(parts[i].week, by_money)), whole, width)) }
     }
     if w.spend.week.worth is .Some(_) {
         out.push(Line {})
@@ -125,10 +127,10 @@ pub fn usage_lines(w: vitals.daemon.Widgets, now: u64, width: u64) -> Vec<Line> 
     if w.machine is .Some(m) {
         out.push(Line {})
         out.push(title("This computer"))
-        if m.cpu is .Some(x) { out.push(gauge("processor", names, x, GAUGE, "")) }
-        if m.memory is .Some(x) { out.push(gauge("memory", names, x, GAUGE, "")) }
-        if m.battery is .Some(b) { out.push(Line { indent: 2, pieces: [Piece { text: fill("battery", names) }, Piece { text: percent(b.level), ink: .Strong }, Piece { text: if b.plugged { "  charging" } else { "" }, ink: .Soft }] }) }
-        if m.heat is .Some(h) { out.push(Line { indent: 2, pieces: [Piece { text: fill("heat", names) }, Piece { text: h.clone(), ink: if h is "hot" | "critical" { .Bad } else { .Strong } }] }) }
+        if m.cpu is .Some(x) { out.push(gauge("processor", names, x, HIGH, GAUGE, "")) }
+        if m.memory is .Some(x) { out.push(gauge("memory", names, x, HIGH, GAUGE, "")) }
+        if m.battery is .Some(b) { out.push(Line { indent: 2, pieces: [Piece { text: fill("battery", names) }, Piece { text: percent(b.level), ink: if b.plugged { .Good } else { ink_of_share(1.0 - b.level, HIGH) } }, Piece { text: if b.plugged { "  charging" } else { "" }, ink: .Soft }] }) }
+        if m.heat is .Some(h) { out.push(Line { indent: 2, pieces: [Piece { text: fill("heat", names) }, Piece { text: h.clone(), ink: if h is "hot" | "critical" { .Bad } else if h == "warm" { .Warn } else { .Good } }] }) }
         for (name, load) in [("Vitals itself", m.vitals), ("your agents", m.agents)] {
             if load is .Some(l) { out.push(Line { indent: 2, pieces: [Piece { text: fill(name, names) }, Piece { text: "${l.memory / 1_048_576} MB", ink: .Strong }, Piece { text: "  ${percent(l.cpu)} of the processor", ink: .Soft }] }) }
         }
@@ -151,7 +153,7 @@ priv fn limit_lines(a: vitals.daemon.Limits, now: u64, width: u64, mut out: Vec<
     let shown: u64 = 0
     let has_row = !a.who.is_empty()
     if has_row {
-        out.push(Line { indent: 2, pieces: [Piece { text: pad(name, NAME_CELLS), ink: .Strong }, Piece { text: ui.tokens.fit(clean(a.who, false), std.u64.saturating_sub(width, 2 + NAME_CELLS), .Right), ink: .Text }] })
+        out.push(Line { indent: 2, pieces: [Piece { text: pad(name, NAME_CELLS), ink: .Strong }, Piece { text: ui.tokens.fit(clean(a.who, false), std.u64.saturating_sub(width, 2 + NAME_CELLS), .Right), ink: .Soft }] })
         name = ""
     }
     if !state.is_empty() { out.push(Line { indent: 2, pieces: [Piece { text: pad(name, NAME_CELLS), ink: .Strong }, Piece { text: state.clone(), ink }] }) }
@@ -161,7 +163,7 @@ priv fn limit_lines(a: vitals.daemon.Limits, now: u64, width: u64, mut out: Vec<
         let first = shown == 0 && state.is_empty()
         if first && !beside && !has_row { out.push(Line { indent: 2, pieces: [Piece { text: name.clone(), ink: .Strong }] }) }
         let room = std.u64.saturating_sub(width, 2 + WHAT + AFTER + if beside { NAME_CELLS } else { 2 })
-        let line = gauge(what, WHAT, x.used, std.num.clamp<u64>(room, 6, GAUGE), if x.resets * 1000 > now { "  starts over in ${span(x.resets * 1000 - now)}" } else { "" })
+        let line = gauge(what, WHAT, x.used, LIMIT_HIGH, std.num.clamp<u64>(room, 6, GAUGE), if x.resets * 1000 > now { "  starts over in ${span(x.resets * 1000 - now)}" } else { "" })
         line.pieces.insert(0, Piece { text: if beside { pad(if first { name } else { "" }, NAME_CELLS) } else { "  " }, ink: .Strong }) ?? ()
         out.push(line)
         shown += 1
@@ -171,16 +173,17 @@ priv fn limit_lines(a: vitals.daemon.Limits, now: u64, width: u64, mut out: Vec<
 
 priv fn percent(share: f64) -> str { "${(share * 100.0).round().to_u64()}%" }
 
-/// `memory   ▄▄▄▄▄▄▖▁▁▁   62%`, red when little is left.
-priv fn gauge(name: str, names: u64, share: f64, wide: u64, after: str) -> Line {
-    let full = bar(share, wide, if share >= 0.9 { .Bad } else { .Live })
-    Line { indent: 2, pieces: [Piece { text: pad(name, names) }, full[0].clone(), full[1].clone(), Piece { text: "  ${pad_left(percent(share), 4)}", ink: if share >= 0.9 { .Bad } else { .Strong } }, Piece { text: after.clone(), ink: .Soft }] }
+/// `memory   ▄▄▄▄▄▄▖▁▁▁   62%`, green, then yellow, and red from `high` on.
+priv fn gauge(name: str, names: u64, share: f64, high: f64, wide: u64, after: str) -> Line {
+    let ink = ink_of_share(share, high)
+    let full = bar(share, wide, ink)
+    Line { indent: 2, pieces: [Piece { text: pad(name, names) }, full[0].clone(), full[1].clone(), Piece { text: "  ${pad_left(percent(share), 4)}", ink }, Piece { text: after.clone(), ink: .Soft }] }
 }
 
 /// `part` of `whole` is a bar, where there is room for one.
 priv fn used_line(name: str, today: vitals.insight.Sum, week: vitals.insight.Sum, ink: Ink, part: Option<u64>, whole: Option<u64>, width: u64) -> Line {
     let share = if whole is .Some(w) { fill(if part is .Some(p) && w > 0 { bar(p.to_f64() / w.to_f64(), PART, .Past)[0].text } else { "" }, PART + 2) } else { "" }
-    Line { indent: 2, pieces: [Piece { text: pad(clean(name, false), name_cells(width)), ink }, Piece { text: share, ink: .Past }, Piece { text: pad_left(sum_text(today), sum_cells(width)), ink: .Strong }, Piece { text: pad_left(sum_text(week), sum_cells(width)), ink } ] }
+    Line { indent: 2, pieces: [Piece { text: pad(clean(name, false), name_cells(width)), ink }, Piece { text: share, ink: .Past }, Piece { text: pad_left(sum_text(today), sum_cells(width)), ink: .Strong }, Piece { text: pad_left(sum_text(week), sum_cells(width)), ink: if ink is .Strong { ink } else { .Text } } ] }
 }
 
 priv fn money(s: vitals.insight.Sum) -> u64 { std.u64.saturating_add(s.worth ?? 0, s.paid ?? 0) }
