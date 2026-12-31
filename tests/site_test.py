@@ -69,7 +69,8 @@ class Site(unittest.TestCase):
         for name in shown:
             for file in os.listdir(f"{ROOT}/docs/media/guide"):
                 if file.startswith((name + ".", name + "-phone.")):
-                    self.assertLess(os.path.getsize(f"{ROOT}/docs/media/guide/{file}"), 300_000, file)
+                    # The wave has 14 pictures a second, and each look a ground of its own. One loads only once it is in sight.
+                    self.assertLess(os.path.getsize(f"{ROOT}/docs/media/guide/{file}"), 300_000 if file.endswith("png") else 520_000, file)
         with self.assertRaises(SystemExit):
             build.build(GUIDE.replace("media/guide/team.gif", "media/guide/gone.gif"))
 

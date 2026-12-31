@@ -56,7 +56,7 @@ cd your-project
 vitals
 ```
 
-![Somebody types: Fix the invoice total. Enter sends it. The agent reads the file, changes one line, runs the test and says what was wrong.](media/guide/ask.gif)
+![Somebody types: Fix the invoice total. Enter sends it. While a small wave rolls, the agent reads the file, changes one line and runs the test. Then it says what was wrong.](media/guide/ask.gif)
 
 Type what you want done and press Enter. The agent works in this folder.
 
@@ -176,7 +176,7 @@ One task for each message. For the next one, start another chat with `/new`.
 
 ### Read the screen
 
-![A chat in Vitals with six numbered rows: your message with its time, the answer, one row that sums up the work, the changed file, the line you type in, and the last row with mode, model, folder and branch.](media/guide/screen.png)
+![A chat in Vitals with six numbered rows: your message beside a coloured line, with its time, the answer, one row that sums up the work, the changed file, the line you type in, and the last row with mode, model, folder and branch.](media/guide/screen.png)
 
 1. Your message
 2. The answer
@@ -334,7 +334,7 @@ Esc and then `y` carries the plan out in `auto`. Anything else you write changes
 - What the agent did so far stays. `/continue` also goes on with work that a crash cut off.
 - Over the text field stands `next` until the agent has read your message. After you changed the mode, the model or the effort it waits for the next turn, and so does a command such as `/review`.
 - Ctrl+C while your message waits ends only that turn, and your message starts. The helpers go on. Without a message waiting it stops the helpers at work too, and the chat says how many.
-- An agent that has answered takes your next message at once, also while a command of it still runs in the background.
+- An agent that has answered takes your next message at once, also while a command of it still runs in the background. The command goes on, unless you changed the mode, the model or the effort: then it ends.
 - The chat is there when you come back. `/quit` closes Vitals too.
 - Alt+Enter does nothing in your terminal? Type `\` at the end of the line and then Enter.
 
@@ -422,7 +422,7 @@ Ctrl+L opens the list. Whoever asks you something is on top.
 
 ### See what everyone does
 
-![All agents on one screen. Under the name of each one stands what it does now, and at the right for how long. The one called Logo asks a question and is chosen, and the line at the bottom holds the answer for it.](media/guide/agents.png)
+![All agents on one screen. Under the name of each one stands what it does now, and at the right for how long. A small wave marks those at work. The one called Logo asks a question and is chosen, and the line at the bottom holds the answer for it.](media/guide/agents.png)
 
 Ctrl+G shows them all. What you type goes to the one you chose.
 
@@ -476,7 +476,7 @@ vitals resume
 
 ### Go on with a chat from jcode or Claude Code
 
-![The list of /resume has chats marked Vitals, jcode and Claude. Enter on one from Claude Code opens a copy of it, and the chat says that the original stays as it is.](media/guide/old.gif)
+![/resume lists the chats of this folder, marked Vitals, jcode and Claude. Enter on one from Claude Code opens a copy of it, and the chat says that the original stays as it is.](media/guide/old.gif)
 
 `/resume` lists your chats of this folder, also those from [jcode](https://github.com/1jehuang/jcode) and Claude Code. Tab shows all folders. Enter opens a copy with all of its history. The original stays as it is.
 
@@ -555,7 +555,7 @@ The new agent then works on a Git branch of its own. It is called `vitals/` and 
 
 ### Let helpers share the work
 
-![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows how far that helper is and what it does now.](media/guide/team.gif)
+![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows a wave, how far that helper is and what it does now.](media/guide/team.gif)
 
 With `/team` in front, the agent plans the parts, starts a helper for each and checks the result.
 
@@ -926,7 +926,7 @@ Skills and commands you already made for Claude Code are in the list too. Vitals
 
 ### After Esc
 
-![After Esc and Space the app lists every key that works right now, in columns: write, new, answer, stop, undo, review, copy and more, each with its key in front.](media/guide/keys.png)
+![After Esc and Space the app lists every key that works right now, in groups: go to, this agent, work, search, view and Vitals, each with its key in front.](media/guide/keys.png)
 
 Press Esc first. Then one letter is enough, and Space shows those that work right now. `i` or Enter leads back to typing.
 
@@ -1072,7 +1072,7 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 
 ### Colours
 
-![Somebody opens /settings theme.name and goes through the five looks with the arrow keys. The whole app takes the colours of each, and Enter keeps one.](media/guide/themes.gif)
+![Somebody types /theme and goes through all fourteen looks with the arrow key, from mint to solarized. The whole app takes the colours of each, and Enter keeps the last one.](media/guide/themes.gif)
 
 `/theme` has fourteen ready looks. The arrows show each one on the whole app. Enter keeps it, Esc leaves all as it was.
 
@@ -1157,6 +1157,7 @@ A project can bring its own Claude settings, in `.claude/settings.json`. They ca
 |---|---|
 | `command not found: vitals` | Your terminal does not look in `~/.local/bin`. Add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new window |
 | The installer says a file "could not be downloaded" | Check your connection and run it again. If it stays like this, [build it yourself](../CONTRIBUTING.md) |
+| An agent does not find a program that you have | Vitals takes the `PATH` of your login shell, as `.zprofile`, `.zshenv` or `.bash_profile` set it. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal |
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
 | An agent waits "for a free slot" | 8 agents work already, and the one place more for your own messages is taken too. It starts when one is done, yours first. `/settings slots 12` and then `vitals restart` allow more |
