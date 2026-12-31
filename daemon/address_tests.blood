@@ -103,6 +103,8 @@ test "a login in another terminal is seen by the file it leaves, without asking 
             let seen: Vec<Watched> = []
             std.sys.Fs.write("$home/says", std.bytes.of_str(login_text("a@example.com")))?
             for (n, startups, email) in [(1u64, 1u64, "a@example.com"), (1, 2, "a@example.com"), (1, 3, "a@example.com"), (2, 3, "b@example.com"), (2, 4, "b@example.com")] {
+                // Linux gives two files written within some milliseconds the same time.
+                std.sys.Clock.sleep(std.time.millis(20))
                 std.sys.Fs.write("$home/.claude.json", std.bytes.of_str("{\"numStartups\":$startups,\"oauthAccount\":{\"emailAddress\":\"$email\",\"organizationUuid\":\"o1\"}}"))?
                 std.sys.Fs.write("$home/says", std.bytes.of_str(login_text(email)))?
                 // Whatever comes first after it.

@@ -95,6 +95,8 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
         std.sync.Shared.with_mutex(state, { mut s =>
             let a = s.agents.get_cloned(e.agent) ?? return Option<Event>.None
             if !a.takes(e) { return Option<Event>.None }
+            // As `Agent.takes` says of their report: no word of a helper starts a lead that the person stopped.
+            if e.kind == "user" && a.state == "stopped" && !a.cut_off && s.agents.get_view(e.why) is .Some(from) && from.parent == a.id { return Option<Event>.None }
             // It would go on by itself, but Stop is pressed. A prompt from somebody is newer than that Stop, this is not.
             if e.kind == "user" && !e.account.is_empty() && s.stops.contains(e.agent) { return Option<Event>.None }
             let was = a.clone()

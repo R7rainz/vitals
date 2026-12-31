@@ -60,6 +60,22 @@ pub struct ClaudeRead {
     pub behind: u64 = 0
     pub behind_what: str = ""
     pub ended: str = ""
+    /// In `ask` a call without a result may wait for the person's yes. Only the daemon knows.
+    pub asks: bool = false
+    /// It works on a prompt.
+    pub begun: bool = false
+    /// The calls without a result so far, and those commands among them that Claude Code has named: its number, and its call.
+    pub open: Vec<str> = []
+    pub commands: Vec<(str, str)> = []
+    /// Its model is in the middle of a reply, so it reads nothing until that has ended.
+    pub writes: bool = false
+    /// It makes room in a conversation that got too long.
+    pub sums_up: bool = false
+    /// The request from claude_now.blood that it does not know, and the newest one that it has taken.
+    pub no_to: str = ""
+    pub yes_to: str = ""
+    /// The last end was only a cut that we asked for, or that a person did.
+    pub was_cut: bool = false
 }
 
 /// Without the first part a command that only looks would run without a question, and without the last one a command would start in the
@@ -104,6 +120,9 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
 /// What the agent is told besides the prompt. `notes` are those of the project, which come last.
 pub fn rules_text(turn: Turn, notes: str, helper: bool = false) -> str { std.text.join([s.trim() for s in [house_rules(helper), turn.role.clone(), notes.clone()] if !s.is_empty()], "\n\n") }
 
+/// It ended, or runs in the background now.
+priv fn ClaudeRead.no_command(mut read: ClaudeRead, id: str) { read.commands.retain({ c => c.0 != id }) }
+
 /// Turns one output line into events. Unknown lines give none: the format grows over time.
 pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
     let out: Vec<vitals.core.Event> = []
@@ -111,6 +130,7 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
     match text_at(v, "type") {
         "system" => {
             if text_at(v, "subtype") == "init" {
+                read.begun = true
                 read.model = text_at(v, "model")
                 // `none` is a subscription login.
                 let key = text_at(v, "apiKeySource")
@@ -123,20 +143,33 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
             match text_at(v, "subtype") {
                 "permission_denied" => read.refused.push(text_at(v, "tool_use_id"))
                 // It goes on by itself then, and says so with another `init`.
-                "task_notification" => read.ended = clip(text_at(v, "summary"), 300)
+                "task_notification" => {
+                    read.ended = clip(text_at(v, "summary"), 300)
+                    read.no_command(text_at(v, "task_id"))
+                }
+                "task_started" => if v.get_view("is_backgrounded") is .Some(b) && b.as_bool() == .Some(false) { read.commands.push((text_at(v, "task_id"), text_at(v, "tool_use_id"))) }
+                "task_updated" => if v.get_view("patch") is .Some(p) && p.get_view("is_backgrounded") is .Some(_) { read.no_command(text_at(v, "task_id")) }
                 "background_tasks_changed" => read_behind(mut read, v, mut out)
                 "api_retry" => out.push(vitals.core.Event.retry(number_at(v, "error_status"), number_at(v, "retry_delay_ms"), number_at(v, "attempt"), number_at(v, "max_retries")))
                 // It says so as it sends the request.
-                "status" => match text_at(v, "status") {
-                    "requesting" => out.push(vitals.core.Event.phase("asks"))
-                    "compacting" => out.push(vitals.core.Event.phase("shortens"))
-                    _ => {}
+                "status" => {
+                    read.sums_up = text_at(v, "status") == "compacting"
+                    match text_at(v, "status") {
+                        "requesting" => out.push(vitals.core.Event.phase("asks"))
+                        "compacting" => out.push(vitals.core.Event.phase("shortens"))
+                        _ => {}
+                    }
                 }
                 _ => {}
             }
         }
         "stream_event" => {
             let .Some(ev) = v.get_view("event") else { return out }
+            match text_at(ev, "type") {
+                "message_start" => read.writes = true
+                "message_stop" => read.writes = false
+                _ => {}
+            }
             if ev.get_view("delta") is .Some(d) {
                 let piece = text_at(d, "text")
                 if !piece.is_empty() { out.push(vitals.core.Event.of("delta", piece)) }
@@ -154,6 +187,9 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         } else { read_blocks(mut read, v, mut out) }
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
+        "control_response" => if v.get_view("response") is .Some(r) {
+            if text_at(r, "subtype") == "error" { read.no_to = text_at(r, "request_id") } else { read.yes_to = text_at(r, "request_id") }
+        }
         _ => {}
     }
     out
@@ -189,7 +225,8 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
         let .Some(block) = content.at_view(i) else { continue }
         match text_at(block, "type") {
             // Claude Code says this in the model's place. The next try without that model gives the answer.
-            "text" => if !text_at(block, "text").starts_with(NO_MODEL) { out.push(vitals.core.Event.of("say", text_at(block, "text"))) }
+            // What it puts there in the person's name, such as that they cut it off, nobody has said.
+            "text" => if text_at(v, "type") == "assistant" && !text_at(block, "text").starts_with(NO_MODEL) { out.push(vitals.core.Event.of("say", text_at(block, "text"))) }
             "thinking" => {
                 let thought = text_at(block, "thinking")
                 if !thought.is_empty() { out.push(vitals.core.Event.of("think", thought)) }
@@ -197,6 +234,7 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
             "tool_use" => {
                 let name = text_at(block, "name")
                 read.tools.insert(text_at(block, "id"), name.clone())
+                read.open.push(text_at(block, "id"))
                 let input = block.get_view("input")
                 let raw = if input is .Some(x) { x.encode() } else { "" }
                 let (text, why) = describe(name, raw)
@@ -205,6 +243,8 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
             "tool_result" => {
                 let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
                 let (id, said) = (text_at(block, "tool_use_id"), result_text(block))
+                read.open.retain({ o => o != id })
+                read.commands.retain({ c => c.1 != id })
                 let refused = bad && (read.refused.contains(id) || said.starts_with(vitals.core.SAID_NO))
                 out.push(vitals.core.Event {
                     kind: "result", tool: read.tools.get_cloned(id) ?? "", ok: !bad, detail: clip(said, MAX_DETAIL),
@@ -281,6 +321,11 @@ priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .So
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     read.results += 1
     read.ended = ""
+    read.open = []
+    read.commands = []
+    read.writes = false
+    read.yes_to = ""
+    read.was_cut = text_at(v, "subtype") == "error_during_execution"
     if v.get_view("usage") is .Some(u) {
         let total = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
         let cost = if total > read.cost { total - read.cost } else { 0.0 }

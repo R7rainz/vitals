@@ -1,0 +1,24 @@
+namespace vitals.daemon
+
+priv fn went(kind: str, text: str, call: str = "", ok: bool = true) -> vitals.core.Event { vitals.core.Event { kind: kind.clone(), text: text.clone(), call: call.clone(), ok } }
+
+test "work was put aside only when a turn had done something, however many got nowhere since" {
+    let next = vitals.core.Event { why: vitals.core.NEXT, detail: UNCHECKED, ..went("stopped", "") }
+    let events: Vec<vitals.core.Event> = [went("user", "Paint"), next.clone(), went("user", "In blue")]
+    assert left_open(events) == (false, true)
+    events = [went("user", "Paint"), went("tool", "Editing a"), next.clone(), went("user", "In blue"), went("session", ""), next.clone(), went("user", "Matt")]
+    assert left_open(events) == (true, true)
+    for e in [went("say", "Done"), went("done", "Finished"), went("user", "Next")] { events.push(e.clone()) }
+    assert left_open(events) == (false, false)
+}
+
+test "the next turn hears what ended with the engine, and nothing when nothing did" {
+    let events: Vec<vitals.core.Event> = [
+        went("tool", "Running npm test", "c1"), went("result", "", "c1"), went("say", "All green"), went("tool", "Reading a page", "c2"), went("tool", "Running make", "c3"),
+        went("say", "${std.text.repeat("ä", 400)} and then the", "", false), went("stopped", "", "Watch the CI run"),
+    ]
+    let told = lost_text(events)
+    for part in ["ended: Reading a page; Running make.", "background was ended: Watch the CI run.", "ä and then the\". Do again"] { assert told.contains(part) }
+    assert !told.contains("npm test") && told.len() < 1200
+    assert lost_text([went("tool", "Running npm test", "c1"), went("result", "", "c1"), went("say", "All green"), went("stopped", "")]).is_empty()
+}

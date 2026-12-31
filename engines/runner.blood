@@ -34,7 +34,11 @@ priv fn hear_daemon(came: std.bytes.Bytes, alone: std.sync.Shared<std.sync.Mutex
     loop {
         for line in vitals.core.take_lines(mut rest, MAX_LINE) {
             let note = std.json.decode<Note>(line) ?? continue
-            std.sync.Shared.with_mutex(mail, { mut b => b.add(note) })
+            let is_read = std.sync.Shared.with_mutex(mail, { mut b =>
+                b.add(note)
+                b.is_read
+            })
+            if note.now && !is_read { emit(cannot_read(note.id)) }
         }
         if (std.sys.Stdio.read_in(mut rest) ?? 0) == 0 { break }
     }
@@ -43,7 +47,7 @@ priv fn hear_daemon(came: std.bytes.Bytes, alone: std.sync.Shared<std.sync.Mutex
     std.sys.Process.exit(3)
 }
 
-priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> u8 needs { std.sys.Host } {
+priv fn run_accounts(turn: Turn, alone: std.sync.Shared<std.sync.Mutex<bool>>, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     if !turn.check.is_empty() {
         emit(check_event(turn))
         return 0
@@ -277,11 +281,14 @@ fn read_turn(mut rest: std.bytes.Bytes) -> Turn needs { std.sys.Stdio } fails { 
     }
 }
 
-priv fn run_engine(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host } {
+priv fn run_engine(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host, std.tasks.Tasks } {
     match account.kind {
         "claude" => run_claude(turn, account, mail)
         "api" => run_api(turn, account, mail)
-        "test" => run_test(turn, account)
+        "test" => {
+            std.sync.Shared.with_mutex(mail, { mut b => b.is_read = false })
+            run_test(turn, account)
+        }
         _ => Ending.Failed("Account ${account.id} has an unknown kind: ${account.kind}")
     }
 }

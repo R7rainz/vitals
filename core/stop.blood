@@ -63,10 +63,10 @@ priv fn stop_family(root: u64, with_root: bool, seen: Vec<Seen>) -> Vec<Seen> ne
 
 priv fn end_all(all: Vec<u64>) needs { std.sys.Process, std.sys.Clock } {
     for pid in all { let _ = try std.sys.Process.kill(pid, SIGTERM) }
-    let waited: u64 = 0
-    while waited < GRACE_MS && all.any({ pid => is_running(pid) }) {
+    // By the clock, because each look asks `ps`, which takes long on a busy computer.
+    let from = std.sys.Clock.now()
+    while std.sys.Clock.now() - from < GRACE_MS * 1_000_000 && all.any({ pid => is_running(pid) }) {
         std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
-        waited += 50
     }
     for pid in all { if is_running(pid) { let _ = try std.sys.Process.kill(pid, SIGKILL) } }
 }
