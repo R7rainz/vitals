@@ -39,15 +39,15 @@ test "a conversation counts as shortened only when all went well, and nothing of
         let all = SHORT_LINES.clone()
         all.push(SHORT_END.clone())
         let (events, ending, left) = shortens(all)?
-        assert [e.kind.clone() for e in events if e.kind != "phase"] == ["usage", "session"]
+        assert [e.kind.clone() for e in events if e.kind != "phase"] == ["usage"]
         assert events.all({ e => e.kind != "phase" || e.why == "shortens" })
-        let (used, now) = (events[events.len() - 2].clone(), events[events.len() - 1].clone())
+        let used = events[events.len() - 1].clone()
         assert (used.tokens_in, used.tokens_out, used.tokens_cached, used.cost_micros) == (155_000, 800, 150_000, 20_000)
-        assert now.detail == "new-1" && now.account == "main" && left == ["new-1.jsonl", "old-1.jsonl"]
-        assert ending is .Shortened(text) && text.contains("about 4,570 tokens in place of 155,000") && !text.contains("not known")
+        assert left == ["new-1.jsonl", "old-1.jsonl"]
+        assert ending is .Shortened(e) && e.call == "new-1" && e.account == "main" && e.text.contains("about 4,570 tokens in place of 155,000") && !e.text.contains("not known")
         // Without any number it says so, and claims no zero.
         let (quiet, bare, _) = shortens([r#"{"type":"system","subtype":"init","session_id":"new-1"}"#, r#"{"type":"system","subtype":"compact_boundary"}"#, r#"{"type":"result","is_error":false}"#])?
-        assert [e.kind.clone() for e in quiet] == ["session"] && bare is .Shortened(t) && t.ends_with(NOT_KNOWN) && !t.contains("0")
+        assert quiet.is_empty() && bare is .Shortened(e) && e.text.ends_with(NOT_KNOWN) && !e.text.contains("0")
     }
 }
 
@@ -71,6 +71,11 @@ test "with a key, only a whole summary takes the place of a conversation" {
     let calls = reply_of(whole, "done")
     calls.blocks.push(Block { kind: "tool", name: "run_command" })
     assert !is_summary(calls, 500)
+}
+
+test "with a key each summary is a conversation of its own, and no other name is taken for one" {
+    assert number_of("api-a-openai", "api-a-openai") == .Some(1) && number_of("api-a-openai-12", "api-a-openai") == .Some(12)
+    for other in ["", "api-b-openai", "api-a-openai-", "api-a-openai-x", "api-a-openai-2/../../x", "api-a-openai2"] { assert number_of(other, "api-a-openai") is .None }
 }
 
 test "when anything goes wrong the old conversation stays, and only the half copy goes" {

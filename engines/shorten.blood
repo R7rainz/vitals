@@ -1,5 +1,5 @@
-/// `/compact`: how each engine makes a summary take the place of a conversation, and what the person hears of it. Until all of it went well
-/// the agent keeps the whole conversation. When it may happen is decided in `daemon/shorten.blood`.
+/// `/compact`: how each engine makes a summary take the place of a conversation, and what the person hears of it. The short one is always a
+/// conversation of its own, and the agent keeps the whole one until the daemon has saved the event that names the other. When it may happen is decided in `daemon/shorten.blood`.
 namespace vitals.engines
 
 /// What the agent does meanwhile. The daemon goes by these words after a crash.
@@ -13,6 +13,18 @@ const LEAST: u64 = 200
 
 /// Claude Code's own command. A second line would be lost, so the wish is one.
 fn shorten_command(wish: str) -> str { "/compact ${std.text.join(std.text.split_whitespace(wish), " ")}".trim().clone() }
+
+/// The end of it, in words for the person. `session` is the short conversation, empty when the agent begins a new one. That is in the same event,
+/// so whoever stops Vitals at any moment finds either the whole conversation or this one, and the chat says which.
+fn shortened(text: str, session: str, account: str, model: str) -> Ending {
+    .Shortened(vitals.core.Event { kind: "done", why: vitals.core.SHORTENED, text: text.clone(), call: session.clone(), account: account.clone(), model: model.clone() })
+}
+
+/// With a key a conversation is a file: `usual`, and after each `/compact` one with the next number. `.None` when `session` is no such name.
+fn number_of(session: str, usual: str) -> Option<u64> {
+    if session == usual { return .Some(1) }
+    (try std.num.parse_u64(std.text.strip_prefix(session, "$usual-") ?? return .None)).ok()
+}
 
 /// Tokens before and after, 0 when nobody said.
 fn shortened_text(before: u64, after: u64) -> str {
@@ -42,13 +54,10 @@ fn is_summary(reply: Reply, size: u64) -> bool {
     reply.end == "done" && !reply.blocks.any({ b => b.kind == "tool" }) && !text.trim().is_empty() && (size < LONG || text.trim().len() >= LEAST)
 }
 
-/// How such a run of Claude Code ended. It worked on a copy, which counts only from here on. It also says that all is well when it did
+/// How such a run of Claude Code ended. It worked on a copy. It also says that all is well when it did
 /// nothing, so only its word that something was shortened is taken. `folder` is that of the login.
 fn ended_short(read: ClaudeRead, ending: Ending, before: str, folder: str) -> Ending needs { std.sys.Fs, std.sys.Stdio } {
-    if ending is .Done && !read.shortened.is_empty() && !read.session.is_empty() {
-        emit(vitals.core.Event { kind: "session", detail: read.session.clone(), account: read.account.clone(), model: read.model.clone() })
-        return .Shortened("${read.shortened}${if read.told_use { "" } else { NOT_KNOWN }}")
-    }
+    if ending is .Done && !read.shortened.is_empty() && !read.session.is_empty() { return shortened("${read.shortened}${if read.told_use { "" } else { NOT_KNOWN }}", read.session, read.account, read.model) }
     // Half a copy is of no use to anybody. Never the conversation itself.
     if read.session != before { drop_copy(folder, read.session) }
     if ending is .Done { .Failed(if read.said.is_empty() { "Claude Code does not say why" } else { std.text.strip_prefix(read.said, "Error: ") ?? read.said.clone() }) } else { ending.clone() }

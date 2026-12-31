@@ -242,3 +242,5 @@ start one.
   turn, a rule made for something else. Before you fill a field that is already there, read everything that decides by it.
 - **`/compact` ended with `success` and had done nothing.** Claude Code ignores it with `--disable-slash-commands`, and says the same in an empty chat. Only
   a `compact_boundary` line proves it. A text that was added to an empty field then passed for that proof, and a test for "it did nothing" caught it.
+- **A stop in the very moment of a swap made the chat say the opposite of the truth.** The new conversation counted by one event or file, and "it was shortened"
+  came with the next. Whatever has to be true together goes into one event, and nothing is written over what the event before still needs.

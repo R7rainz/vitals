@@ -655,6 +655,15 @@ class Api(unittest.TestCase):
         self.assertIn("They want blue buttons.", Model.seen[-1]["raw"])
         self.assertNotIn("BLUE-4711", Model.seen[-1]["raw"])
         self.assertIn("look_back", [t["name"] for t in Model.seen[-1]["body"]["tools"]])
+        # The whole one is still there, and the short one can be shortened again.
+        self.assertEqual((open(file).read(), end["call"]), (whole, "api-first-anthropic-2"))
+        Model.script["first"] = [anthropic("Blue it is."), anthropic("Yes.")]
+        compact()
+        self.assertTrue(self.until(lambda: self.events(id)[-1].get("call") == "api-first-anthropic-3"))
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Sure?"})
+        self.assertTrue(self.until(lambda: self.events(id)[-1]["kind"] == "done" and "Sure?" in Model.seen[-1]["raw"]))
+        self.assertIn("Blue it is.", Model.seen[-1]["raw"])
+        self.assertNotIn("They want blue buttons.", Model.seen[-1]["raw"])
 
 
 if __name__ == "__main__":

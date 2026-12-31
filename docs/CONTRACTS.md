@@ -38,7 +38,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
-| `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `shortened` when it was `/compact` and a summary took the place of the conversation: `text` has the tokens before and after, and `Agent.shortened` is true from then on. A `note` with that `why` says that Claude Code did it by itself. `why` = `over` when the last of them ended and nothing followed, or was ended |
+| `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `shortened` when it was `/compact` and a summary took the place of the conversation: `text` has the tokens before and after, `call` and `account` name the conversation that counts from then on, empty for a new one, and `Agent.shortened` is true. A `note` with that `why` says that Claude Code did it by itself. `why` = `over` when the last of them ended and nothing followed, or was ended |
 | `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds |
 | `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended |
 
@@ -178,10 +178,11 @@ no reader of the history takes it for a message, and no message is passed to it.
 - **What the turn before it left is as it was.** Each end of a `/compact` has `detail` = `shortened`, and `sort_mail`, `left_open` and `resume_prompt`
   skip it: a request that was put aside goes on with the next message, and work that was over stays over. No turn is ended for a waiting
   `/compact`. A message of the person can end one with Ctrl+C, with `why` = `next` as in any turn.
-- **Until everything went well the agent keeps the whole conversation.** Claude Code gets `/compact` with `--fork-session`, so it works on a copy under
-  a new id. Only when it named a `compact_boundary` and ended well does the `session` event with that id come. With a key, the file with the
-  conversation is replaced at once, at the very end, and only by a whole summary: no reply that was cut off or wants to call a tool, and no few words
-  for a long conversation.
+- **The agent keeps the whole conversation until the `done` with the name of the short one is saved.** That is one event, so a stop or a crash never comes
+  between "it was shortened" and "this one counts now", and nothing is ever written over the whole one. Claude Code gets `/compact` with
+  `--fork-session`, so it works on a copy under a new id, and counts only when it named a `compact_boundary` and ended well. With a key the summary is a
+  file of its own, `api-<account>-<kind>-2.jsonl` and so on, and only a whole one: no reply that was cut off or wants to call a tool, and no few words for
+  a long conversation.
 - Its own word that all went well is not enough: Claude Code says `success` also when it did nothing.
 - The request for the summary has the same tools and instructions as every turn, so the provider still has most of it in its cache. No tool runs.
 - What it used is in the `usage` event. Claude Code has the tokens only in its totals for the whole conversation, so those from before are taken off. When nobody says what that was, there is no such event, and the text says that it is not known.

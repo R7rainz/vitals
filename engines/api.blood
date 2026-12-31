@@ -48,10 +48,12 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shar
     }
     let openai = account.api == "openai"
     let session = "api-${account.id}-${if openai { "openai" } else { "anthropic" }}"
+    let number = if turn.session_account == account.id { number_of(turn.session, session) } else { Option<u64>.None }
+    let after = "$session-${(number ?? 1) + 1}"
+    if number is .Some(_) { session = turn.session.clone() }
     let file = "${vitals.core.agent_dir(turn.home, turn.agent)}/$session.jsonl"
     let known = turn.clone()
-    let messages: Vec<str> = []
-    if turn.session == session && turn.session_account == account.id { messages = saved_messages(file) }
+    let messages = if number is .Some(_) { saved_messages(file) } else { [] }
     // Without its messages the conversation is unknown, whatever the record says.
     if messages.is_empty() {
         known.session = ""
@@ -70,7 +72,7 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shar
     }
     let beside = Beside.new()
     let ending = try {
-        if turn.shortens { provide { HideKey(talk.key.clone()) } { sum_up(mut talk, mail, mut beside)? } } else {
+        if turn.shortens { provide { HideKey(talk.key.clone()) } { sum_up(mut talk, after, mail, mut beside)? } } else {
             // Rewritten once per turn, which also drops a line that a crash left half written.
             std.sys.Fs.write_atomic(talk.file, "${std.text.join(talk.messages, "\n")}\n")?
             provide { HideKey(talk.key.clone()) } { converse(mut talk, session, mail, mut beside)? }
@@ -176,9 +178,9 @@ priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex
     fail Halt { ending: .Failed("Stopped after $MAX_STEPS steps without finishing. Send \"continue\" to go on") }
 }
 
-/// Asks for a summary and puts it in the place of the conversation, at the very end and at once. The request has the same tools as ever,
+/// Asks for a summary and writes it as the conversation `after`. The request has the same tools as ever,
 /// so the provider still has most of it in its cache. A call that comes back is not run, and no message is read into it.
-priv fn sum_up(mut t: Talk, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) -> Ending needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { Halt, std.sys.IoError } {
+priv fn sum_up(mut t: Talk, after: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) -> Ending needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { Halt, std.sys.IoError } {
     let not_whole = Halt { ending: .Failed("${t.account.shown()} gave no whole summary") }
     let .Some(reply) = ask_model(mut t, mail, mut beside)? else { fail not_whole }
     let used = reply.tokens_in + reply.tokens_out > 0
@@ -186,8 +188,8 @@ priv fn sum_up(mut t: Talk, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut
     let size: u64 = 0
     for m in t.messages { size += m.len() }
     if !is_summary(reply, size) { fail not_whole }
-    std.sys.Fs.write_atomic(t.file, "${user_line(summary_message(text_of_reply(reply).trim()))}\n")?
-    .Shortened("${shortened_text(reply.tokens_in, reply.tokens_out)}${if used { "" } else { NOT_KNOWN }}")
+    std.sys.Fs.write_atomic("${vitals.core.agent_dir(t.turn.home, t.turn.agent)}/$after.jsonl", "${user_line(summary_message(text_of_reply(reply).trim()))}\n")?
+    shortened("${shortened_text(reply.tokens_in, reply.tokens_out)}${if used { "" } else { NOT_KNOWN }}", after, t.account.id, t.model)
 }
 
 /// `ended` is what it goes on for by itself.
@@ -279,8 +281,9 @@ priv fn ask_model(mut t: Talk, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, 
             }
             .Forget(ending) => {
                 // An empty session makes the next turn start over from a summary.
+                if t.turn.shortens { fail Halt { ending: shortened("The conversation was too long for this model to sum up, so the agent goes on from the record of this chat, and can look up the rest", "", t.account.id, t.model) } }
                 emit(vitals.core.Event { kind: "session", account: t.account.id.clone() })
-                fail Halt { ending: if t.turn.shortens { .Shortened("The conversation was too long for this model to sum up, so the agent goes on from the record of this chat, and can look up the rest") } else { ending.clone() } }
+                fail Halt { ending: ending.clone() }
             }
             .Over(ending) => fail Halt { ending: ending.clone() }
         }
