@@ -56,7 +56,8 @@ All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
 - **The message box** has an edge all around: in the accent while the person writes in it, and in the colour of a question while the agent asks. Its
   lower edge is the heartbeat.
 - **What opens** (commands, keys, pickers, forms, questions) has an edge with its title in it (`App.window`). A question has the colour of one.
-- **They cost one row** of the chat, the upper edge of the message box. All others stand in cells that are blank without them, so no text gets narrower.
+- **They cost one row** of the chat, the upper edge of the message box. The others stand in cells that are blank without them. Only the commands and the
+  menu of keys give a few cells of their width for their edge.
 - **A window under 80 columns or 24 rows has none** (`App.has_lines`).
 
 ## A chat
