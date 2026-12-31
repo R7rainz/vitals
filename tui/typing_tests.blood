@@ -1,0 +1,39 @@
+namespace vitals.tui
+
+/// The text after these bytes from a terminal, with `|` where the caret is.
+fn after(start: str, sent: str) -> str {
+    let bytes = std.bytes.of_str(sent)
+    let t = tui.TextInputState.multiline().with_text(start.clone())
+    let _ = t.handle_key(tui.KeyEvent { code: 'e', mods: terminal.MOD_CTRL })
+    let s = terminal.InputStream.with_options(terminal.Decoder.Options {})
+    for _ in 0..40 {
+        match terminal.decode(mut s, bytes.view_of(), 0) {
+            .Key { code, mods } => { let _ = typed(mut t, code, mods) }
+            _ => break
+        }
+    }
+    let text = t.text()
+    "${text[0..t.caret()]}|${text[t.caret()..text.len()]}"
+}
+
+test "Option and Backspace take back a word, however the terminal says it" {
+    for bytes in ["\x1b\x7f", "\x1b[127;3u", "\x1b[27;3;127~", "\x1b[127;5u", "\x17"] {
+        assert after("alpha beta gamma", bytes) == "alpha beta |"
+    }
+    assert after("alpha", "\x1b\x7f\x1b\x7f") == "|"
+    assert after("grün über", "\x1b\x7f") == "grün |"
+}
+
+test "Option moves by words and D takes the next one" {
+    assert after("alpha beta", "\x1bb") == "alpha |beta"
+    assert after("alpha beta", "\x1b[1;3D") == "alpha |beta"
+    assert after("alpha beta", "\x1bb\x1bb\x1bf").contains("|")
+    assert after("alpha beta", "\x1bb\x1bd") == "alpha |"
+    assert after("alpha", "\x1bd") == "alpha|"
+}
+
+test "Command and Backspace take back the line, and letters stay letters" {
+    assert after("one\ntwo words", "\x1b[127;9u") == "one\n|"
+    assert after("ab", "\x7f") == "a|"
+    assert after("", "bdf") == "bdf|"
+}

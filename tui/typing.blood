@@ -1,0 +1,25 @@
+/// What a key does to a line or a box that is being typed in. All of them go through here, so that they know the same
+/// keys. It must not know what the text is for.
+namespace vitals.tui
+
+/// Like `handle_key`, with the keys a Mac and a shell have for words and lines. Terminals send these as Alt with a key
+/// or a letter, and the text box of the `tui` package only knows some of them.
+pub fn typed(mut t: tui.TextInputState, code: u32, mods: u8) -> tui.InputAction {
+    let alt = mods & (terminal.MOD_ALT | terminal.MOD_META) != 0
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    if code == terminal.KEY_BACKSPACE {
+        if alt || ctrl { return t.handle_key(tui.KeyEvent { code: 'w', mods: terminal.MOD_CTRL }) }
+        if mods & terminal.MOD_SUPER != 0 { return t.handle_key(tui.KeyEvent { code: 'u', mods: terminal.MOD_CTRL }) }
+    }
+    if alt && !ctrl {
+        if code == 'b' { return t.handle_key(tui.KeyEvent { code: terminal.KEY_LEFT, mods: terminal.MOD_ALT }) }
+        if code == 'f' { return t.handle_key(tui.KeyEvent { code: terminal.KEY_RIGHT, mods: terminal.MOD_ALT }) }
+        if code == 'd' || code == terminal.KEY_DELETE {
+            let from = t.caret()
+            let _ = t.handle_key(tui.KeyEvent { code: terminal.KEY_RIGHT, mods: terminal.MOD_ALT })
+            let to = t.caret()
+            return if to > from && t.replace_range(from, to, "") { .Changed } else { .None }
+        }
+    }
+    t.handle_key(tui.KeyEvent { code, mods })
+}
