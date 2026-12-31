@@ -17,6 +17,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 ### Changed
 
 - Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
+- The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
 - Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. Only a terminal that does not tell its colours gets a painted ground, as before. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
 - `vitals resume`, `vitals --resume` and `/resume` show the chats of the folder you are in, also those from jcode and Claude Code. `Tab` shows all folders.
 - While your message waits for a turn, the last row says that `Ctrl+C` sends it now.

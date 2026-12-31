@@ -17,7 +17,7 @@ class Site(unittest.TestCase):
     def test_the_guide_as_it_is(self):
         page, wrong = build.build(GUIDE)
         self.assertEqual(wrong, [])
-        self.assertTrue('<blockquote class="copies" id="start-' in page, "what one says to an agent is not marked")
+        self.assertTrue('<blockquote class="copies" id="get-to-know-a-project-1"' in page, "what one says to an agent is not marked")
 
     def test_a_link_to_nowhere(self):
         self.assertIn("#nowhere", self.wrong("(#add-an-api-key)", "(#nowhere)"))
@@ -31,7 +31,7 @@ class Site(unittest.TestCase):
         self.assertIn('"Accounts"', self.wrong("- [Accounts](#accounts)\n", ""))
 
     def test_what_the_program_has_and_the_guide_forgot(self):
-        self.assertIn("command /undo", self.wrong("`/undo`", "`/redo`"))
+        self.assertIn("command /undo", self.wrong("`/undo", "`/redo"))
         self.assertIn("command /redo that is gone", self.wrong("| `/undo` |", "| `/redo` |"))
         self.assertIn("command /clear", self.wrong("`/clear`", "nothing"))
         self.assertIn("vitals list", self.wrong("`vitals list`", "`vitals lost`"))
@@ -54,19 +54,31 @@ class Site(unittest.TestCase):
         settings = re.findall(r":root \{\s*(--ground:.*)", build.read("docs/site/page.css"))
         self.assertEqual(len(settings), 1)
         colours = dict(re.findall(r"--(\w+): (#[0-9A-F]{6});", settings[0]))
-        self.assertEqual(len(colours), 12)
-        # Text also stands on the sheets of what can be copied.
-        sheet = re.search(r"--card: (#[0-9A-F]{6});", build.read("docs/site/page.css")).group(1)
-        for ground in (colours.pop("ground"), sheet):
+        self.assertEqual(len(colours), 6)
+        # Text also stands on what can be copied and on what was folded away.
+        sheets = re.findall(r"--(?:card|sheet): (#[0-9A-F]{6});", build.read("docs/site/page.css"))
+        self.assertEqual(len(sheets), 2)
+        for ground in (colours.pop("ground"), *sheets):
             for name, colour in colours.items():
                 self.assertGreaterEqual(light(colour) / light(ground), 4.5, f"{name} {colour} on {ground}")
 
-    def test_an_example_has_the_colours_of_the_app(self):
-        drawn = build.scene("  Fix the <b>.      12:20\n\n  failed    npm test      9s\n            +    return 1\n  Logo         asks you")
-        self.assertIn('<span class="said">Fix the &lt;b&gt;.</span>', drawn)
-        self.assertIn('<span class="bad">failed</span>', drawn)
-        self.assertIn('<span class="live">return 1</span>', drawn)
-        self.assertIn('<span class="right ask">asks you</span>', drawn)
+    def test_a_picture_has_its_size_and_says_what_it_shows(self):
+        page, _ = build.build(GUIDE)
+        shown = re.findall(r'<img src="media/([\w-]+)\.png" width="\d+" height="\d+" alt="[^"]{40,}" loading="lazy"', page)
+        self.assertEqual(len(shown), page.count("<img"))
+        for name in shown:
+            for file in os.listdir(f"{ROOT}/docs/media/guide"):
+                if file.startswith((name + ".", name + "-phone.")):
+                    self.assertLess(os.path.getsize(f"{ROOT}/docs/media/guide/{file}"), 300_000, file)
+        with self.assertRaises(SystemExit):
+            build.build(GUIDE.replace("media/guide/team.gif", "media/guide/gone.gif"))
+
+    def test_what_is_folded_away_can_be_linked_and_has_an_end(self):
+        page, _ = build.build(GUIDE)
+        folded = "".join(re.findall(r"<details .*?</details>", page))
+        self.assertRegex(folded, r'<ul id="answer-a-helper-\d+"><li>While helpers work')
+        with self.assertRaises(SystemExit):
+            build.build(GUIDE.replace("</details>", ""))
 
     def test_text_is_never_markup(self):
         page, _ = build.build(GUIDE.replace("Talk to coding agents", "Talk <b>to</b> `<i>` agents"))

@@ -2,22 +2,26 @@
 Usage: python3 docs/site/build.py
 
 The words are those of the guide, and what is new comes from CHANGELOG.md. This file knows how they are drawn, page.css how they look,
-and page.js adds search and copy. The page in front of the guide is made by web/. A page is only written when `check` finds nothing: every
+and page.js adds search, copy and movement. The page in front of the guide is made by web/. A recording NAME.gif in docs/media/guide has a still picture
+NAME.png, which is there until it plays, and both once more for phones, NAME-phone. A page is only written when `check` finds nothing: every
 link leads somewhere, also the old ones in old-links.txt, every heading is there, and every command, key and setting of the program is in
 the guide."""
-import html, json, os, re, sys
+import base64, html, json, os, re, shutil, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SOURCE = "https://github.com/R7rainz/vitals"
 
-STEPS = {"read", "found", "opened", "changed", "wrote", "ran", "used", "failed", "proved"}
-BEATS = re.compile("[\u2801-\u28ff ]+")  # dots of braille
 COMMAND = re.compile(r'name: "([^"]+)".*?(?:also: \[([^\]]*)\])? \}\n')
 
 
 def read(path):
     with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+        return f.read()
+
+
+def picture_bytes(path):
+    with open(os.path.join(ROOT, path), "rb") as f:
         return f.read()
 
 
@@ -34,7 +38,7 @@ def slug(text):
 
 
 def blocks(text):
-    """The parts of Markdown that the guide uses, as `(kind, content)`. Anything else ends the build."""
+    """The parts of Markdown that the guide uses, as `(kind, content)`. Anything else ends the build. What is folded away has blocks of its own."""
     lines, i, out = text.split("\n"), 0, []
 
     def take(more):
@@ -72,6 +76,16 @@ def blocks(text):
                 else:
                     items.append(l.split(" ", 1)[1])
             out.append(("ul" if line[0] == "-" else "ol", items))
+        elif m := re.fullmatch(r"!\[(.+)\]\((.+)\)", line):
+            i += 1
+            out.append(("picture", m.groups()))
+        elif m := re.fullmatch(r"<details><summary>(.+)</summary>", line):
+            i += 1
+            inside = take(lambda l: l != "</details>")
+            if i == len(lines):
+                sys.exit(f"What is folded under \"{m.group(1)}\" has no end")
+            i += 1
+            out.append(("more", (m.group(1), blocks("\n".join(inside)))))
         elif line.startswith("#") or line.startswith("<"):
             sys.exit(f"Line {i + 1} of the guide has something this page cannot show: {line}")
         else:
@@ -93,6 +107,8 @@ def link(m):
 
 
 def code(text):
+    if re.fullmatch(r"[^\d~]", text):  # one letter is a key
+        return f"<kbd>{esc(text)}</kbd>"
     dot = f'<i class="dot" style="background:{text}"></i>' if re.fullmatch(r"#[0-9A-F]{6}", text) else ""
     return f"{dot}<code>{esc(text)}</code>"
 
@@ -118,45 +134,16 @@ def plain(text):
 # Drawing
 
 
-def scene(body):
-    """A piece of the app in its own colours. What a row is follows from its words, as they are in the guide."""
-    out = []
-    for n, line in enumerate(body.split("\n")):
-        cells = [(m.group(1), m.group(2)) for m in re.finditer(r"( *)(\S+(?: \S+)*)", line)]
-        if not cells:
-            out.append('<span class="l"> </span>')
-            continue
-        words = [word for _, word in cells]
-        first, end, looks, kind = words[0], words[-1], [""] * len(words), ""
-        if len(cells[0][0]) > 8:
-            kind = "out"
-            looks = [{"-": "bad", "+": "live"}.get(first, "soft")] * len(words)
-        elif re.fullmatch(r"\d\d:\d\d", end):
-            looks[0] = "said"
-        elif end == "asks you":
-            looks = ["ask"] * len(words)
-        elif first in STEPS:
-            looks[0] = {"failed": "bad", "proved": "live"}.get(first, "soft")
-        elif first == "auto":
-            kind, looks = "last", ["live"] + ["soft"] * (len(words) - 1)
-        elif first == "What next?" or re.match(r"Read \d", first):
-            looks = ["soft"] * len(words)
-        elif n == 0 and len(first) < 20 or any(BEATS.match(word) for word in words[1:]):
-            looks = ["strong"] + ["soft"] * (len(words) - 1)
-        if len(words) > 1 and re.fullmatch(r"(\d+m )?\d+[smh]|\d\d:\d\d|asks you", end):
-            looks[-1] = "right " + ("ask" if end == "asks you" else "soft")
-        parts = []
-        for (gap, word), look in zip(cells, looks):
-            dots = BEATS.match(word)
-            if re.fullmatch(r"\+\d+ -\d+", word):
-                more, less = word.split()
-                parts.append(f'<s>{gap}</s><span class="right"><span class="live">{more}</span> <span class="bad">{less}</span></span>')
-            elif dots:
-                parts.append(f'<s>{gap}</s><span class="beats live">{"".join(f"<i>{c}</i>" for c in dots.group(0))}</span><span class="soft">{esc(word[dots.end():])}</span>')
-            else:
-                parts.append(f'<s>{gap}</s><span class="{look}">{esc(word)}</span>')
-        out.append(f'<span class="l {kind}">{"".join(parts)}</span>')
-    return "".join(out)
+def picture(path, alt):
+    """A picture of the app, with the one for phones. Both have their size, so that nothing moves when they arrive."""
+    name, kind = os.path.splitext(path)
+    size = lambda p: 'width="%d" height="%d"' % struct.unpack(">II", picture_bytes("docs/" + p)[16:24])
+    for p in [name + more + end for more in ("", "-phone") for end in {".png", kind}]:
+        if not os.path.isfile(os.path.join(ROOT, "docs", p)):
+            sys.exit(f"The guide shows {p}, which is not there")
+    here = "media/" + os.path.basename(name)
+    return (f'<picture><source media="(max-width: 640px)" srcset="{here}-phone.png" {size(name + "-phone.png")}>'
+            f'<img src="{here}.png" {size(name + ".png")} alt="{esc(alt)}" loading="lazy" decoding="async"></picture>')
 
 
 class Page:
@@ -167,7 +154,7 @@ class Page:
             if kind == "h1":
                 self.title = content
             elif kind == "h2":
-                self.sections.append({"name": content, "id": self.new_id(slug(content)), "subs": [], "count": 0, "html": []})
+                self.section(content, slug(content))
             elif not self.sections:
                 # The table of contents: a bold line, then the links.
                 if kind == "ul":
@@ -183,10 +170,14 @@ class Page:
     def news(self):
         """The newest version that is out. The rest is a link away."""
         version, body = re.search(r"^## (\d\S*)[^\n]*\n(.*?)(?=^## |\Z)", read("CHANGELOG.md"), re.M | re.S).groups()
-        self.sections.append({"name": f"What is new in {version}", "id": self.new_id("what-is-new"), "subs": [], "count": 0, "html": []})
+        self.section(f"What is new in {version}", "what-is-new")
         for kind, content in blocks(body + "\n\n[Every version](../CHANGELOG.md)"):
             self.add(self.sections[-1], kind, content)
         self.groups[-1][1].append("what-is-new")
+
+    def section(self, name, id):
+        self.at, self.count = self.new_id(id), 0
+        self.sections.append({"name": name, "id": self.at, "subs": [], "html": []})
 
     def new_id(self, name):
         out, n = name, 1
@@ -196,14 +187,22 @@ class Page:
         return out
 
     def add(self, s, kind, content):
+        s["html"].append(self.block(s, kind, content))
+
+    def block(self, s, kind, content):
         if kind == "h3":
-            at = self.new_id(slug(content))
-            s["subs"].append((at, content))
-            s["html"].append(f'<h3 id="{at}"><a href="#{at}">{esc(content)}</a></h3>')
-            return
-        s["count"] += 1
-        at = self.new_id(f'{s["id"]}-{s["count"]}')
-        if kind == "p":
+            self.at, self.count = self.new_id(slug(content)), 0
+            s["subs"].append((self.at, content))
+            return f'<h3 id="{self.at}"><a href="#{self.at}">{esc(content)}</a></h3>'
+        self.count += 1
+        at = self.new_id(f"{self.at}-{self.count}")
+        if kind == "more":
+            words, inside = content
+            drawn = f'<details id="{at}"><summary>{esc(words)}</summary><div>{"".join(self.block(s, *b) for b in inside)}</div></details>'
+        elif kind == "picture":
+            alt, path = content
+            drawn = f'<figure id="{at}"{" class=film" if path.endswith(".gif") else ""}>{picture(path, alt)}</figure>'
+        elif kind == "p":
             drawn = f'<p id="{at}">{inline(content)}</p>'
         elif kind in ("ul", "ol"):
             drawn = f'<{kind} id="{at}">{"".join(f"<li>{inline(x)}</li>" for x in content)}</{kind}>'
@@ -212,21 +211,14 @@ class Page:
         elif kind == "quote":
             drawn = f'<blockquote class="copies" id="{at}"><p>{esc(content)}</p></blockquote>'
         else:
-            info, body = content
-            if info == ["text"]:
-                drawn = f'<div class="scene" id="{at}"><pre>{scene(body)}</pre></div>'
-            else:
-                # A line of its own for each, so that one which wraps can hang. An option such as --version never breaks, nor does "| sh",
-                # and an address breaks only after a slash.
-                whole = lambda m: "<wbr>".join(f"<i>{part}</i>" for part in re.findall(r"https?://|[^/]+/?", m.group()))
-                rows = "".join("<span>" + re.sub(r"(?<!\S)(?:-\S+|\| \S+|https?://\S+)", lambda m: whole(m) if m.group().startswith("http") else f"<i>{m.group()}</i>", esc(row)) + "\n</span>" for row in body.split("\n"))
-                drawn = f'<div class="copies" id="{at}"><pre>{rows}</pre></div>'
-        s["html"].append(drawn)
+            # A line of its own for each, so that one which wraps can hang. An option such as --version never breaks, nor does "| sh",
+            # and an address breaks only after a slash.
+            whole = lambda m: "<wbr>".join(f"<i>{part}</i>" for part in re.findall(r"https?://|[^/]+/?", m.group()))
+            rows = "".join("<span>" + re.sub(r"(?<!\S)(?:-\S+|\| \S+|https?://\S+)", lambda m: whole(m) if m.group().startswith("http") else f"<i>{m.group()}</i>", esc(row)) + "\n</span>" for row in content[1].split("\n"))
+            drawn = f'<div class="copies" id="{at}"><pre>{rows}</pre></div>'
+        return drawn
 
     def table(self, s, at, head, rows):
-        if len(rows) == 1:
-            facts = "".join(f"<div><dt>{inline(h)}</dt><dd>{inline(c)}</dd></div>" for h, c in zip(head, rows[0]))
-            return f'<dl class="facts" id="{at}">{facts}</dl>'
         out = []
         for row in rows:
             # A row is found by its name: the last column of the keys, else the command or the first words.
@@ -251,7 +243,7 @@ class Page:
     def draw(self):
         around = read("docs/site/page.html")
         fill = {
-            "css": read("docs/site/page.css"), "js": read("docs/site/page.js"),
+            "css": read("docs/site/page.css").replace("light.png", "data:image/png;base64," + base64.b64encode(picture_bytes("docs/site/light.png")).decode()), "js": read("docs/site/page.js"),
             "title": esc(self.title), "lead": inline(self.intro[0]), "about": esc(plain(self.intro[0])), "note": "".join(f"<p>{inline(p)}</p>" for p in self.intro[1:]),
             "nav": self.nav(), "moved": json.dumps(moved(self.ids | set(re.findall(r'\bid="(\w+)"', around)))),
             "source": SOURCE, "version": re.search(r'VERSION: str = "([^"]+)"', read("cli/main.blood")).group(1),
@@ -286,7 +278,7 @@ def check(guide, page):
     wrong += [f"two parts are called {i}" for i in sorted(set(ids)) if ids.count(i) > 1]
     wrong += [f"a link leads to #{to}, which is not there" for to in sorted(set(re.findall(r'href="#([^"]*)"', page))) if to not in ids]
     wrong += [f"the old link #{name} leads nowhere, so give it a place in old-links.txt" for name, to in moved(set(ids)).items() if not to]
-    wrong += [f"the page would load {x}" for x in re.findall(r'(?:\bsrc=|@import|<link[^>]+href="(?!data:)|url\((?!"?data:|\.\./fonts/))[^>\s]*', page)]
+    wrong += [f"the page would load {x}" for x in re.findall(r'(?:\bsrc(?:set)?="(?!media/)|@import|<link[^>]+href="(?!data:)|url\((?!"?data:|\.\./fonts/))[^>\s]*', page)]
     prose = re.sub(r"^```.*?^```", "", guide, flags=re.M | re.S)
     heads = re.findall(r"^(##+) (.+)$", prose, re.M)
     contents = re.findall(r"^- \[[^\]]+\]\(#([^)]+)\)$", prose, re.M)
@@ -328,7 +320,11 @@ if __name__ == "__main__":
     page, wrong = build(read("docs/GUIDE.md"))
     if wrong:
         sys.exit("The page was not written:\n" + "\n".join(f"- {w}" for w in wrong))
-    os.makedirs(os.path.join(HERE, "public/guide"), exist_ok=True)
+    os.makedirs(os.path.join(HERE, "public/guide/media"), exist_ok=True)
+    for name in set(re.findall(r'"media/([\w-]+)\.png"', page)):
+        for kind in (".png", ".gif"):
+            if os.path.isfile(file := os.path.join(ROOT, "docs/media/guide", name + kind)):
+                shutil.copy(file, os.path.join(HERE, "public/guide/media"))
     with open(os.path.join(HERE, "public/guide/index.html"), "w", encoding="utf-8") as f:
         f.write(page)
-    print(f"docs/site/public/guide/index.html: {len(page) // 1024} kB, nothing to load from elsewhere")
+    print(f"docs/site/public/guide/index.html: {len(page) // 1024} kB, and its pictures beside it")

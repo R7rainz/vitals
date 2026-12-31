@@ -195,6 +195,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   repair was made for a fault of the picture. Film the page (`recordVideo`) and look at a frame before you believe such a picture. See `plate` in `lens.ts`.
 - **A film of the app that asked tmux for the screen again and again caught 4 of 14 pictures a second**, and the wave jerked. Let `tmux pipe-pane` write down all
   that the app puts out, with the time of each piece, and give it to a second terminal afterwards, as slowly as it takes.
+- **A CSS gradient close to black shows its steps as lines, and a tinted one shows coloured rings.** Each colour is rounded by itself. Keep it white on
+  pure black, with a dot pattern between the steps: `docs/site/light.py`. Look at it with the contrast turned up nine times.
 
 ## Starting and closing
 
