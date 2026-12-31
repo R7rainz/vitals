@@ -44,6 +44,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
   `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
+- **`total_cost_usd` and `modelUsage` count from the start of the conversation,** also after `--resume`, `--fork-session` and in a copied file. We
+  took them for those of the process, and seven turns were booked fourfold. The total before is the last `cost-state` line of the conversation's
+  file, see `cost_before`. A turn that is killed leaves none. `usage` counts only the turn. Run `tests/real_cost.py` for every new version.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 - **A failed turn has a code: `error` on its `assistant` line, `api_error_status` on `result`.** We looked for words such as
   "authentication" in the sentence instead, and a failure about `docs/authentication.md` stopped every chat.
