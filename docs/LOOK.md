@@ -9,10 +9,11 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
    item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
    `Story.touch`.
-2. **The terminal, words, space.** No panels, bands, boxes, borders, lines or tags in capitals. Nothing has a ground of its own but what is chosen or
+2. **The terminal, words, space.** No panels, bands, boxes or tags in capitals. A thin line stands only where it shows what belongs together: in an
+   answer (see [Answers](#answers)) and beside the person's own words. Nothing has a ground of its own but what is chosen or
    selected. Everywhere else the terminal shows, with its colour, its picture or what shines through it. Rank comes from three steps, white and
    bold, normal, soft, and from blank rows.
-3. **Two colours.** The accent is the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
+3. **Two colours.** The accent is the line beside the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
    has it. Red stays for what went wrong. A colour never says something alone: a word, a sign or a number stands with it.
 4. **One heartbeat.** The line under the text field. It moves when a step comes, never by itself.
 5. **What the agent says is the brightest text.** What it did is one soft sentence, closed. Nobody has to read a command to follow a chat.
@@ -59,7 +60,8 @@ the dots for it the heartbeat is drawn with lines.
 
 - **The top row** has the name, for a helper its lead before it, what the chat itself does not show, and at the right who asks, unless the list shows
   every one of them. It is all there is above the chat, but for the team.
-- **The person's words** are bold and in the accent, with their time at the right and two blank rows on both sides. A task that another agent gave is
+- **The person's words** are white beside a line in the accent, with their time at the right and two blank rows on both sides. They are shown as typed,
+  and no answer can draw that line, so nobody else's words can pass for theirs. A task that another agent gave is
   soft, with the name of that one over it.
 - **What a turn did** is one sentence after the words it belongs to: "Read 3 files, changed 1, ran 2 commands", how long at the right. While it runs,
   what happens now comes first. Ctrl+O or a click opens the steps: what it was, on what, how long, and what it printed or changed.
@@ -160,12 +162,31 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
 - No yellow and no violet. Not more than this: no editor, no downloads, no theme for each agent.
 - `theme.panel`, `you`, `line`, `ran` and `hit` are of the look before this one. They are still read, so nobody's file breaks, and do nothing.
 
+## Answers
+
+A reader goes over an answer before reading it. So each kind of part has one look of its own, and none of them needs colour to be told apart.
+
+| Part | How it looks |
+|---|---|
+| Heading, first two levels | bold, a thin line goes on to the right edge, a blank row before it |
+| Heading, deeper | bold, a blank row before it |
+| Table | bold names, a thin line under them |
+| Code | the name of its language, and a thin line beside all of it |
+| Quote | a thin line beside it, the text as bright as any other |
+| Task in a list | `✓` or `☐` in place of the bullet |
+| Leant words | slanted, without their marks |
+
+- The lines have the ink `Rule`, weaker than soft text. They are `mute`, or drawn by `panes.blood` beside the text, so what is copied never has them.
+- A mark that means nothing stays as it was typed: `#12`, `2 * 3`, `*.ts`, `a_b_c`.
+
 ## Tables
 
-- No lines and no grounds. The names of the columns are soft.
+- The names of the columns are bold and stand over their cells: right over numbers, left over text.
+- Rows of one line have nothing between them, so they are easy to compare. As soon as one is taller, a thin line parts all of them.
+- No lines between columns. They would cost three cells each, and a space of three or four does the same.
 - A long cell goes on inside its column. Columns that need little get all of it, the others share the rest. A column stands left, right or in
   the middle as the table says, and numbers stand right when it says nothing.
-- Where a column would get less than 14 cells, each row becomes a few lines of `name: value`.
+- Where a column would get less than 14 cells, each row stands under its first cell, in bold, as lines of `name: value`.
 - It is a table from its first letters on, so nothing jumps from marks to columns while an agent writes.
 
 ## Graphics

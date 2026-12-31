@@ -6,6 +6,13 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 - Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
 
+## Unreleased
+
+### Changed
+
+- Answers are easier to read. Tables have bold names and thin lines, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
+- Your own messages are white beside a line in your colour, so you find them again while you scroll.
+
 ## 0.1.1 (2026-12-31)
 
 A new look, and your chats from jcode and Claude Code.
