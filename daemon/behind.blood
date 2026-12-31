@@ -16,6 +16,8 @@ struct Runner {
     pending: std.bytes.Bytes
     /// Read from it and not dealt with.
     lines: Vec<str> = []
+    /// Whether it has stayed behind an answer.
+    kept: bool = false
     /// Messages it was handed.
     passed: Vec<u64> = []
     pause: u64
@@ -62,8 +64,9 @@ fn Runner.read_more(mut r: Runner, wait_ns: u64) -> bool {
     }
 }
 
-/// Ends it with everything it started. Returns a sentence about what could not be ended, or nothing.
-fn end_runner(move r: Runner) -> str
+/// Ends it with everything it started. Returns a sentence about what could not be ended, or nothing. `read` gets the numbers of the messages
+/// that it had read and that no longer stand in the line.
+fn end_runner(move r: Runner, mut read: Vec<str>) -> str
     needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
     let stuck = end_running(vitals.core.Hub.home(), r.now, r.child.pid().to_u64())
@@ -72,7 +75,10 @@ fn end_runner(move r: Runner) -> str
         let had = r.pending.len()
         if !r.read_more(LAST_WORD_NS) || r.pending.len() == had { break }
     }
-    for line in r.lines { if (try vitals.core.Event.from_line(line)) is .Ok(e) && e.kind == "read" { heard(r.now.agent, e) } }
+    for line in r.lines {
+        let e = vitals.core.Event.from_line(line) ?? continue
+        if e.kind == "read" && !heard(r.now.agent, e) { read.push(e.call.clone()) }
+    }
     let Runner { child, awake, .. } = move r
     let_sleep(move awake)
     child.abort()
@@ -84,6 +90,12 @@ fn runs_as(a: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys.Fs } {
     let home = vitals.core.Hub.home()
     let settings = vitals.config.load(home)
     with_mode(a.mode, "${picked(a.model, settings.model)} ${picked(a.effort, settings.effort)} ${vitals.core.trust_of(home, a.dir).on}")
+}
+
+/// Whether the person has removed or switched off the login of its process since. Nothing new goes to that one.
+fn login_is_gone(a: vitals.core.Agent) -> bool needs { vitals.core.Hub, std.sys.Fs } {
+    let all = vitals.accounts.load(vitals.core.Hub.home()) ?? return false
+    !all.any({ x => x.id == a.session_account && x.enabled })
 }
 
 fn with_mode(mode: str, rest: str) -> str { "$mode $rest" }
@@ -106,7 +118,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
     let what = if now is .Some(a) { a.behind_what.clone() } else { "" }
     if !(now is .Some(a) && a.answered) {
         // The turn that was to go into it never began, for example because no account is free.
-        let stuck = end_runner(move r)
+        let stuck = end_runner(move r, mut [])
         if now is .Some(_) { tell(id, "note", "That also ended the command in the background: $what${if stuck.is_empty() { "" } else { ". $stuck" }}") }
         return next_job(id)
     }
@@ -121,7 +133,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
         // In this order, see `run_job`.
         let asked = vitals.core.Hub.take_stop(id)
         if Queue.is_closed() || asked {
-            let stuck = end_runner(move r)
+            let stuck = end_runner(move r, mut [])
             let more = if stuck.is_empty() { "" } else { ". $stuck" }
             if Queue.is_closed() {
                 publish(vitals.core.Event { kind: "done", agent: id.clone(), why: vitals.core.OVER, text: "Vitals closed, which ended the command in the background: $what$more" })
@@ -132,7 +144,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
             return next_job(id)
         }
         if Queue.has_mail(id) && vitals.core.Hub.find(id) is .Some(a) {
-            if Queue.next_behind(a, r.setup, runs_as(a)[a.mode.len() + 1..].clone()) is .Some(job) {
+            if Queue.next_behind(a, r.setup, if login_is_gone(a) { "" } else { runs_as(a)[a.mode.len() + 1..].clone() }) is .Some(job) {
                 held.push_linear(move r)
                 return .Some(job)
             }
@@ -156,7 +168,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
         if over || !r.read_more(POLL_NS) { break }
     }
     if said.is_empty() { said = "Claude Code ended unexpectedly, and with it the command in the background" }
-    let stuck = end_runner(move r)
+    let stuck = end_runner(move r, mut [])
     publish(vitals.core.Event { kind: "done", agent: id.clone(), why: vitals.core.OVER, text: "$said: $what${if stuck.is_empty() { "" } else { ". $stuck" }}" })
     next_job(id)
 }

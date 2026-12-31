@@ -1369,6 +1369,98 @@ if prompt == "go": stay()
             self.assertEqual((a["state"], a["cut_off"], a["answered"]), ("idle", False, False), a["doing"])
             self.assertIn("the command in the background: Watch the CI run", a["doing"])
 
+    def test_after_an_answer_another_account_takes_over_the_newest_message(self):
+        for when in ("unread", "read", "begun"):
+            for copies in (False, True):
+                with self.subTest(when=when, copies=copies):
+                    runs = self.claude_that(self.BEHIND + """
+when = %r
+if folder.endswith("cfg"):
+    threading.Thread(target=listen, daemon=True).start()
+    command = subprocess.Popen(["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    open(folder + "-command", "w").write(str(command.pid))
+    behind("Watch the CI run"), answer("The answer to go")
+    note = came.get()
+    begin()
+    if when != "unread": say(type="user", isReplay=True, uuid=note["uuid"], message=note["message"])
+    if when == "begun": say(type="assistant", message={"content": [{"type": "text", "text": "Half of it"}]})
+    say(type="result", is_error=True, result="You've hit your limit"), p.kill(), sys.exit(1)
+seen["resumed"] = "--resume" in args
+threading.Thread(target=listen, daemon=True).start()
+try: seen["note"] = came.get(timeout=1)["message"]["content"]
+except queue.Empty: pass
+""" % when)
+                    with open(f"{self.home}/accounts.json", "w") as f:
+                        json.dump([{"id": n, "kind": "claude", "config_dir": f"{self.home}/{n}"} for n in ("cfg", "spare")], f)
+                    os.makedirs(f"{self.home}/cfg/projects/-tmp", exist_ok=True)
+                    self.put("cfg/projects/-tmp/11111111-2222-4333-8444-555555555555.jsonl", '{"type":"user","message":{"role":"user","content":"go"}}\n' if copies else "")
+                    if os.path.exists(f"{self.home}/health.json"): os.remove(f"{self.home}/health.json")
+                    self.again(f"{self.home}/fake-claude")
+                    chat = self.new("go")
+                    self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+                    self.answer(chat, "Use cents")
+                    a = self.wait(chat, "idle", seconds=20)
+                    self.assertEqual((a["account"], a["turns"], a["behind"], self.said(chat)), ("spare", 2, 0, [("user", "go"), ("user", "Use cents")]))
+                    self.assertFalse(self.lives(self.read(f"{self.home}/cfg-command")))
+                    (run,) = runs()
+                    self.assertEqual((run["resumed"], run.get("note")), (copies, None))
+                    if copies: self.assertEqual(run["prompt"].split(".")[0], "The usage limit of the account ended your turn here" if when == "begun" else "Use cents")
+                    else:
+                        told, asked = run["prompt"].split("The request now:\n")
+                        self.assertEqual((asked, told.count("The answer to go"), told.count("Half of it")), ("Use cents", 1, int(when == "begun")), told)
+
+    def test_a_message_waits_for_a_claude_that_is_silent_for_long_and_nothing_stays_behind_it(self):
+        self.claude_that(self.BEHIND + """
+threading.Thread(target=listen, daemon=True).start()
+command = subprocess.Popen(["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+open(folder + "-command", "w").write(str(command.pid))
+behind("Watch the CI run"), answer("The answer to go")
+note = came.get()
+# As while it compacts.
+time.sleep(13)
+begin(), say(type="user", isReplay=True, uuid=note["uuid"], message=note["message"]), answer("The answer to " + note["message"]["content"])
+until("goes")
+behind(), begin(), answer("Done")
+""")
+        chat = self.new("go")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        command = self.read(f"{self.home}/cfg-command")
+        self.answer(chat, "Use cents")
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 2 and self.agent(chat)["answered"], seconds=20))
+        self.assertEqual((len(self.starts()), self.lives(command), [e["text"] for e in self.events(chat, "note") if "ended" in e["text"]]), (1, True, []))
+        # It ends by itself and leaves the command behind.
+        self.put("cfg-goes", "yes")
+        self.wait(chat, "idle", seconds=20)
+        self.assertEqual(([e["text"] for e in self.events(chat, "say")], self.lives(command)), (["The answer to go", "The answer to Use cents", "Done"], False))
+
+    def test_a_message_goes_to_no_login_that_the_person_removed(self):
+        self.claude_that(self.BEHIND + """
+open(folder + "-asked", "a").write(prompt + "\\n")
+say(type="rate_limit_event", rate_limit_info={"status": "allowed", "unifiedWindows": {"five_hour": {"utilization": 0.99, "resetsAt": int(time.time()) + 9000}}})
+stay()
+""")
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": n, "kind": "claude", "config_dir": f"{self.home}/{n}"} for n in ("cfg", "spare")], f)
+        self.again(f"{self.home}/fake-claude")
+        chat = self.new("go")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        # A new turn would go to the other one, because this one is nearly full. The process that is there keeps its own, and the chat says so.
+        self.answer(chat, "Use cents")
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 2 and self.agent(chat)["answered"]))
+        self.assertEqual((self.agent(chat)["account"], [e["text"] for e in self.events(chat, "note") if "spare" in e["text"]], os.path.exists(f"{self.home}/spare-asked")), ("cfg", [], False))
+        command = self.read(f"{self.home}/cfg-command")
+        other = self.new("other")
+        self.assertTrue(self.until(lambda: self.agent(other)["answered"]))
+        self.assertEqual(self.call("DELETE", "/api/accounts/cfg")[0], 200)
+        self.answer(chat, "Use dots", **{"from": other})
+        time.sleep(1)
+        self.assertEqual((self.agent(chat)["turns"], self.lives(command)), (2, True))
+        self.answer(chat, "And round up")
+        self.assertTrue(self.until(lambda: self.agent(chat)["turns"] >= 3 and self.agent(chat)["answered"]))
+        self.assertEqual((self.agent(chat)["account"], self.lives(command)), ("spare", False))
+        self.assertIn("The end of its login ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
+        self.assertEqual(self.read(f"{self.home}/cfg-asked").split(), ["go"])
+
     def test_a_stop_for_the_persons_next_message_leaves_the_helpers_at_work(self):
         self.claude_that(self.BEHIND + """
 if prompt == "lead": behind("Watch the CI run"), until("never")

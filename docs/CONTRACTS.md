@@ -45,7 +45,8 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 `vitals runner` reads one line with a JSON object on stdin, then prints one event per line on stdout and exits.
 Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
 
-After that line it takes notes, one `{"id","text"}` per line, at any time. They are what somebody writes to this agent meanwhile. The engine reads
+After that line it takes notes, one `{"id","text"}` per line, at any time. They are what somebody writes to this agent meanwhile. One that follows an
+answer, while a command still runs behind that, is a request of its own and has a `turn` like the first line, for an account that takes over. The engine reads
 each between two steps, or before the turn ends, and the runner says so with a `read` event. A note that comes too late is not read and no error:
 the daemon keeps the message in the line until `read`, and otherwise starts a turn with it. So a message that starts with `Will read this after the
 current turn: ` may be read earlier. The daemon passes on (`may_join` in `daemon/queue.blood`):

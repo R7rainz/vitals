@@ -56,6 +56,22 @@ test "a note is kept for the account that takes over until it is read" {
     assert note_of(e).contains("one")
 }
 
+test "a message with a turn is the request for the account that takes over, once, whether or not it was read" {
+    for reads in [true, false] {
+        let b = Notebook {}
+        b.add(Note { id: 1, text: "one" })
+        assert b.take_request() is .None
+        b.add(Note { id: 2, text: "two", turn: .Some(a_turn()) })
+        if reads {
+            let e = b.read(2)
+            assert e.why == REQUEST && note_of(e).is_empty()
+        }
+        assert b.take_request() is .Some((turn, e)) && turn.prompt == a_turn().prompt && (e is .None) == reads
+        // It is no message any more, and the other one still is.
+        assert [n.id for n in b.new_since([])] == [1] && b.take_request() is .None
+    }
+}
+
 test "a step that Claude Code refused is told apart from one that failed" {
     let read = ClaudeRead { account: "main" }
     let _ = translate(mut read, TOOL)

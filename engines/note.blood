@@ -3,7 +3,12 @@
 namespace vitals.engines
 
 @derive(std.Json)
-pub struct Note { pub id: u64, pub text: str }
+pub struct Note {
+    pub id: u64
+    pub text: str
+    /// Set when it is the next request, after an answer: what another account needs that takes over from here.
+    pub turn: Option<Turn> = .None
+}
 
 /// What the agent reads of another agent. Claude Code introduces it as a message of the user, so it has to say itself that it is not.
 pub fn note_text(who: str, text: str) -> str {
@@ -15,11 +20,17 @@ pub struct Notebook {
     unread: Vec<Note> = []
     /// Every number that came. One that asks for a turn may have been handed over as a note a moment before.
     came: Vec<u64> = []
+    /// The newest that has a turn, until `take_request`.
+    request: Option<Note> = .None
 }
+
+/// In the `why` of its `read` event. What was done before it is no part of it.
+const REQUEST: str = "request"
 
 fn Notebook.add(mut b: Notebook, n: Note) {
     if b.came.contains(n.id) { return }
     b.came.push(n.id)
+    if n.turn is .Some(_) { b.request = .Some(n.clone()) }
     b.unread.push(n.clone())
 }
 
@@ -28,9 +39,17 @@ fn Notebook.new_since(b: Notebook, passed: Vec<u64>) -> Vec<Note> { b.unread.fil
 
 /// The event that says so. It carries the words for an account that takes over, see `note_of`. The daemon goes by the number alone.
 fn Notebook.read(mut b: Notebook, id: u64) -> vitals.core.Event {
-    let text = if b.unread.find({ n => n.id == id }) is .Some(n) { n.text.clone() } else { "" }
+    let n = b.unread.find({ n => n.id == id }) ?? Note { id, text: "" }
     b.unread.retain({ n => n.id != id })
-    vitals.core.Event { kind: "read", call: "$id", text }
+    vitals.core.Event { kind: "read", call: "$id", text: n.text.clone(), why: if n.turn is .Some(_) { REQUEST } else { "" } }
+}
+
+/// For an account that takes over. The `read` event is there when no engine has read it, and then counts as given: it is the prompt.
+fn Notebook.take_request(mut b: Notebook) -> Option<(Turn, Option<vitals.core.Event>)> {
+    let .Some(n) = std.mem.take(mut b.request) else { return .None }
+    let .Some(turn) = n.turn else { return .None }
+    let unread = b.unread.any({ u => u.id == n.id })
+    .Some((turn.clone(), if unread { .Some(b.read(n.id)) } else { .None }))
 }
 
 const OURS: str = "00000000-0000-4000-8000-"

@@ -86,6 +86,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   until that ends. Keep its stdin open then: it takes the next message at once. `result` is the end of the answer, never the end of the process.
 - **A runner said "no valid turn on stdin" when a message waited already.** It read until the input ended with a line break, and by then the message stood
   behind the turn. Whatever reads lines from a pipe has to split at the first one and keep the rest.
+- **A process that outlives its answer still held the first request, its accounts and its login.** At a limit the next account was told the old request
+  as the current one, and a removed login went on being asked. Whatever a process got once at its start has to come again with each message.
 
 ## Prompts for models
 

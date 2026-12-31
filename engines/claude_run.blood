@@ -8,7 +8,7 @@ const MAX_SAID: u64 = 600
 /// The longest that its errors wait to be taken while no answer comes, the longest wait for more of them at the end, and how
 /// long they are taken after the end in all.
 const LOOK_NS: u64 = 1_000_000_000
-/// A message that it has not read when it is done makes it go on at once. After so many looks without a word it will not.
+/// When its last command in the background ends it goes on at once. After so many looks without a word it will not.
 const MAX_SILENT: u64 = 10
 const LAST_LOOK_NS: u64 = 200_000_000
 const LAST_LOOKS_NS: u64 = 500_000_000
@@ -125,12 +125,10 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
                 if (try child.write_all(input_line(n.text, note_uuid(n.id)))).is_ok() { unread.push(n.id) }
             }
         }
-        // It is done, and goes on only for what it has not read, or when a command in the background ends.
-        if open && rests && (read.behind == 0 || !unread.is_empty()) {
+        // It is done and has nothing to go on for. A message that it has not read can take it minutes, while it compacts or a hook runs.
+        if open && rests && read.behind == 0 && unread.is_empty() {
             looks += 1
             if looks > MAX_SILENT {
-                // Without its stdin it would still wait for that command.
-                if read.behind > 0 { std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM) ?? () }
                 child.close_stdin()
                 open = false
             }
@@ -170,7 +168,8 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
                     if !fine && read.behind > 0 {
                         emit(vitals.core.Event.of("note", "A command in the background ended with this: ${read.behind_what}"))
                         emit(vitals.core.Event { kind: "behind", call: "0" })
-                        std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM) ?? ()
+                        // With the command itself, which it may leave behind.
+                        let _ = vitals.core.stop_tree(child.pid().to_u64(), [])
                     }
                     // Another account goes on, or nobody. It must not begin with the next message meanwhile.
                     if !unread.is_empty() { let _ = try std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM) }
