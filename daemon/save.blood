@@ -14,8 +14,9 @@ priv struct Saves { program: str, store: str, root: str, index: str = "" }
 /// Saves every file as it is now and returns the commit that holds them. Unchanged files give the same commit again.
 /// `starts` marks the first save of a turn or an undo. Files that Git ignores at that moment, and other repositories
 /// inside this one, stay out until the next start, whatever happens to the ignore rules meanwhile.
-pub fn save_files(home: str, a: vitals.core.Agent, starts: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let s = open_saves(home, a)?
+/// `root` is what `root_known` just said.
+pub fn save_files(home: str, a: vitals.core.Agent, starts: bool, root: str = "") -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let s = open_saves(home, a, root)?
     // Left by a Git that was killed. Only one thread at a time works for an agent, so it is nobody's.
     std.sys.Fs.remove("${s.store}/index.lock") ?? ()
     s.save(starts) catch {
@@ -34,21 +35,27 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     // Files the project tracks although a rule ignores them. Also fixed at the start: `git add -f` must not bring in more.
     let tracked = "${s.store}/tracked"
     let head = ""
+    let lists: Vec<std.sys.Command> = [
+        s.command(["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"])
+        s.command(["ls-files", "-z", "-o", "--exclude-standard"])
+        s.command(["for-each-ref", "--format=%(objectname) %(tree)", "refs/heads/saves"])
+    ]
+    let answers: Vec<Result<str, CopyError>> = []
     if starts {
-        let answers = run_beside([
+        let first: Vec<std.sys.Command> = [
             in_project(s.program, s.root, ["ls-files", "-z", "-c", "-i", "--exclude-standard"])
             in_project(s.program, s.root, ["rev-parse", "-q", "--verify", "HEAD^{tree}"])
-        ])
+        ]
+        // Most projects have none, and then nothing comes between the two.
+        if (std.sys.Fs.read_text(tracked) ?? "").is_empty() { for c in lists { first.push(c.clone()) } }
+        answers = run_beside(first)
         write_saved(tracked, readable_names(next_of(mut answers)?)?)?
         head = (next_of(mut answers) ?? "").trim()
     }
     // Before the list of ignored files is made. Without them Git names their whole folder as ignored, and later no more.
-    s.add_ignored(s.reachable(read_saved(tracked)?))?
-    let answers = run_beside([
-        s.command(["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"])
-        s.command(["ls-files", "-z", "-o", "--exclude-standard"])
-        s.command(["for-each-ref", "--format=%(objectname) %(tree)", "refs/heads/saves"])
-    ])
+    let named = s.reachable(read_saved(tracked)?)
+    s.add_ignored(named)?
+    if answers.is_empty() || !named.is_empty() { answers = run_beside(lists) }
     let ignored = readable_names(next_of(mut answers)?)?
     let nested = nested_in(readable_names(next_of(mut answers)?)?)
     let saved = (next_of(mut answers) ?? "").trim().split(" ")
@@ -68,11 +75,13 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     // Git trusts what it noted about files that did not change. A clean-up of the project's Git may have removed the
     // versions we borrowed. While the turn runs that only matters for files it changes, so then it is no failure.
     if starts {
-        let checked = run_beside([s.command(["rev-list", "--objects", "--quiet", tree.clone()]), s.command(["ls-files", "-z"])])
+        let asks: Vec<std.sys.Command> = [s.command(["rev-list", "--objects", "--quiet", tree.clone()]), s.command(["ls-files", "-z"])]
+        if tree != head { asks.push(s.command(objects_of(if head.is_empty() { tree.clone() } else { "$tree ^$head" }))) }
+        let checked = run_beside(asks)
         let _ = next_of(mut checked)?
         all = readable_names(next_of(mut checked)?)?
         // Nothing in the project holds on to a file that was staged and never committed.
-        if tree != head { s.own(s.objects(if head.is_empty() { tree.clone() } else { "$tree ^$head" })?) ?? () }
+        if tree != head { s.own(next_of(mut checked) ?? "") ?? () }
     }
     let (last, last_tree) = if saved.len() == 2 { (saved[0].clone(), saved[1].clone()) } else { ("", "") }
     if last_tree == tree {
@@ -87,7 +96,7 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     // compared with this one. Only what comes after a clean-up depends on it, so a failure is no reason to stop.
     let sides: Vec<str> = if last_tree.is_empty() { ["--filter=blob:none $tree"] } else { ["$tree ^$last_tree", "$last_tree ^$tree"] }
     let needed = ""
-    for side in sides { needed.push(s.objects(side) ?? "") }
+    for side in sides { needed.push(run_git_exact(s.command(objects_of(side))) ?? "") }
     s.own(needed) ?? ()
     if starts { s.note_modes(commit, all)? }
     commit
@@ -105,9 +114,7 @@ priv fn Saves.add_ignored(s: Saves, names: Vec<str>) needs { std.sys.Fs, std.sys
 }
 
 /// The ids of the files and folders that `what` names, one per line, as far as they still exist.
-priv fn Saves.objects(s: Saves, what: str) -> str needs { std.sys.Process } fails { CopyError } {
-    s.files("rev-list --objects --no-object-names --missing=allow-any $what")?
-}
+priv fn objects_of(what: str) -> Vec<str> { "rev-list --objects --no-object-names --missing=allow-any $what".split(" ") }
 
 /// Copies these from the project's Git, where a clean-up may remove them, unless we have them already. Files that are
 /// committed and never change stay borrowed.
@@ -347,13 +354,19 @@ priv fn root_by(program: str, dir: str) -> str needs { std.sys.Fs, std.sys.Proce
     root
 }
 
+/// The same from the Git that the agent's store remembers, which starts faster than one that a Mac has to look up each time. Empty when there is
+/// none. An update can take it away, or leave one that does not start. Then it does not answer this either.
+pub fn root_known(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sys.Process } {
+    let known = std.sys.Fs.read_text("${vitals.core.agent_dir(home, a.id)}/saves/program") ?? return ""
+    if known.is_empty() { "" } else { root_by(known, a.dir) ?? "" }
+}
+
 /// Finds the agent's store, making it the first time. It is deleted with the agent. It belongs to one project for good:
 /// after a `git init` in a subfolder, the same names would mean other files.
-priv fn open_saves(home: str, a: vitals.core.Agent) -> Saves needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+priv fn open_saves(home: str, a: vitals.core.Agent, root: str = "") -> Saves needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let store = "${vitals.core.agent_dir(home, a.id)}/saves"
     let known = std.sys.Fs.read_text("$store/program") ?? ""
-    // An update can take away the Git we remember, or leave one that does not start. Then it does not answer this either.
-    let answer = if known.is_empty() { "" } else { root_by(known, a.dir) ?? "" }
+    let answer = if root.is_empty() { root_known(home, a) } else { root.clone() }
     let s = Saves { program: known, store, root: if answer.is_empty() { project_root(a.dir)? } else { answer.clone() } }
     let ready = std.sys.Fs.exists("${s.store}/ready") ?? false
     if answer.is_empty() {

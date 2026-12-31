@@ -13,10 +13,12 @@ pub struct CheckView {
 }
 
 pub fn check_of(home: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } {
-    let project = project_of(dir) ?? return ""
-    let all = load_checks(home) ?? return ""
-    all.get_cloned(project) ?? ""
+    let _ = project_of(dir) ?? return ""
+    check_at(home, dir)
 }
+
+/// The same for a folder of which Git has said that it is in a project.
+fn check_at(home: str, dir: str) -> str needs { std.sys.Fs } { (load_checks(home) ?? return "").get_cloned(name_of_project(dir)) ?? "" }
 
 pub fn view_check(home: str, dir: str) -> CheckView needs { std.sys.Fs, std.sys.Process } {
     let root = project_root(dir) ?? ""
@@ -34,8 +36,10 @@ pub fn set_check(home: str, dir: str, command: str) needs { std.sys.Fs, std.sys.
 /// The same for a project and every worktree of it that the project knows. Git only says whether there is one.
 pub fn project_of(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let _ = git(dir, ["rev-parse", "--git-dir"])?
-    "${vitals.core.project_at(dir).1}/.git"
+    name_of_project(dir)
 }
+
+priv fn name_of_project(dir: str) -> str needs { std.sys.Fs } { "${vitals.core.project_at(dir).1}/.git" }
 
 priv fn load_checks(home: str) -> Map<str, str> needs { std.sys.Fs } fails { CopyError } {
     std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/checks.json") ?? "{}") catch {

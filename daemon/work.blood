@@ -169,7 +169,8 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
         if !missing.is_empty() { return tell(agent.id, "error", missing) }
     }
     let home = vitals.core.Hub.home()
-    let root = project_root(agent.dir) ?? ""
+    let known = root_known(home, agent)
+    let root = if known.is_empty() { project_root(agent.dir) ?? "" } else { known.clone() }
     let setup = runs_as(agent)
     let (had, gone) = (job.had, job.from != ITSELF && login_is_gone(agent))
     // The person wants another mode, model, effort, trust or login from here on, and the process that is there has the old one.
@@ -187,7 +188,7 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     let unsure = ""
     let began = vitals.core.now_ms()
     if !root.is_empty() { prepares(agent.id, "Saving the state of the project first") }
-    let before = save_files(home, agent, true) catch {
+    let before = save_files(home, agent, true, known) catch {
         CopyError { message } => {
             if !root.is_empty() { unsure = message } else if agent.turns == 1 { tell(agent.id, "note", "Work here cannot be undone or checked: $message") }
             ""
@@ -195,7 +196,7 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     }
     note_turn(home, agent, before)
     // Read before the turn: an agent must not get to choose the check for its own work.
-    let command = check_of(home, agent.dir)
+    let command = if root.is_empty() { "" } else { check_at(home, agent.dir) }
     let after = before.clone()
     let verdict: Option<vitals.core.Event> = .None
     let recent = mail_events(home, agent.id, 500)
