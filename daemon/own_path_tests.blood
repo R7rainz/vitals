@@ -1,0 +1,24 @@
+namespace vitals.daemon
+
+test "The folders of the person's shell come after those Vitals has, each once" {
+    assert joined_paths("/usr/bin:/bin", "/home/me/go/bin:/usr/bin:/home/me/.cargo/bin\n") == "/usr/bin:/bin:/home/me/go/bin:/home/me/.cargo/bin"
+    assert joined_paths("/usr/bin", "Welcome back!\n/opt/x:/opt/x\n") == "/usr/bin:/opt/x"
+    assert joined_paths("", "/opt/a b:/opt/c") == "/opt/a b:/opt/c"
+}
+
+test "A shell that says nothing useful changes nothing, and no folder without a full path gets in" {
+    assert joined_paths("/usr/bin:/bin", "") == "/usr/bin:/bin"
+    assert joined_paths("/usr/bin:/bin", "zsh: command not found\n") == "/usr/bin:/bin"
+    assert joined_paths("/usr/bin", "/opt/x:.:bin:node_modules/.bin:\n") == "/usr/bin:/opt/x"
+}
+
+test "The shell is asked, and one that is missing or fails does no harm" {
+    provide { std.sys.Host } {
+        let own = with_own_path([("SHELL", "/bin/sh"), ("PATH", "/usr/bin:/bin"), ("KEEP", "1")])
+        assert own.contains(("KEEP", "1"))
+        assert own.any({ v => v.0 == "PATH" && v.1.starts_with("/usr/bin:/bin") })
+        let none: Vec<(str, str)> = [("SHELL", "/nowhere/fish"), ("PATH", "/usr/bin")]
+        assert with_own_path(none) == none
+        assert with_own_path([("PATH", "/usr/bin")]) == [("PATH", "/usr/bin")]
+    }
+}

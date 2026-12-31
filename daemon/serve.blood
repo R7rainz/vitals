@@ -71,7 +71,7 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
     let slots = vitals.config.load(home).slots
     let user = vitals.core.user_dir()
     // Read here, because threads cannot.
-    let vars = std.sys.Env.vars()
+    let vars = with_own_path(std.sys.Env.vars())
     let releases = std.sys.Env.var("VITALS_RELEASE_URL") ?? ""
     let places = vitals.elsewhere.Places { jcode: std.sys.Env.var("JCODE_HOME") ?? "$user/.jcode", claude: [std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "$user/.claude"] }
     let source = vitals.updates.source_of(vitals.core.own_program() ?? "")
@@ -139,7 +139,7 @@ priv fn agents_loop(port: u64, user: str, vars: Vec<(str, str)>, slots: u64, ser
         Queue.limit(slots)
         let threads = 2 * slots + 1
         let workers = fork { let _ = std.tasks.for_n_bounded(threads, threads) { _ => work_loop(port, user, vars) } }
-        let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(port) } }
+        let commands = fork { let _ = std.tasks.for_n_bounded(MAX_COMMANDS, MAX_COMMANDS) { _ => command_loop(port, path_of(vars)) } }
         let planner = fork { schedule_loop(user, vars) }
         provide { std.sys.Signals.Live } {
             // `serve` holds these signals back already, for all threads. It does not read them.
