@@ -782,7 +782,7 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.assertIn("\u2581" * 20, app.screen())
         self.assertNotIn("\u2824", app.screen())
 
-    def test_the_wave_rolls_only_while_an_agent_works_and_somebody_looks(self):
+    def test_the_wave_rolls_only_while_an_agent_works_and_also_without_the_keys(self):
         def pictures(seconds=3):
             """How many tenths of a second brought something new to the screen."""
             return sum(bool(app.read(0.1)) for _ in range(seconds * 10))
@@ -800,7 +800,8 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app.read(1)
         still = pictures()
         self.assertGreater(moving, 12)
-        self.assertLessEqual(max(away, still), 5)  # the clock beside it goes on, once a second
+        self.assertGreater(away, 8)  # a pane beside the active one is still in sight
+        self.assertLessEqual(still, 5)  # the clock beside it goes on, once a second
         self.call("POST", f"/api/agents/{id}/stop")
         self.until(lambda: self.agent(id)["state"] == "stopped")
         app.keys("/settings motion true", ENTER)

@@ -34,7 +34,7 @@ test "one that waits for its place never says that it works" {
 
 priv fn live(mut a: App, e: vitals.core.Event) { let _ = a.on_msg(frame("event", vitals.core.Event { agent: "a", seq: a.reader.story.last, ts: if e.ts > 0 { e.ts } else { 9000 }, ..e.clone() }.to_line())) }
 
-test "the open chat follows what the model is at, and its sign moves only while somebody can see it" {
+test "the open chat follows what the model is at, and its wave rolls on where another window has the keys" {
     let app = ready(120)
     app.go("a")
     has_said(mut app, [ev(1, "user", "Fix the price"), vitals.core.Event { tool: "Bash", call: "c", ..ev(2, "tool", "Runs the tests") }])
@@ -45,10 +45,10 @@ test "the open chat follows what the model is at, and its sign moves only while 
     }
     // Nothing of that became text of the chat.
     assert picture(mut app, 120, false).contains("The pri") && !picture(mut app, 120, false).contains("thinks")
-    let _ = app.on_event(.Focus { gained: false }, b"")
-    assert !app.is_moving()
-    let _ = app.on_event(.Focus { gained: true }, b"")
-    assert app.is_moving()
+    for gained in [false, true] {
+        let _ = app.on_event(.Focus { gained }, b"")
+        assert app.is_moving() && app.away == !gained
+    }
     app.settings.motion = false
     let still = picture(mut app, 120, false)
     app.fit(120, 24, 14_000)

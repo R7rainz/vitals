@@ -112,8 +112,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 - A sine of dots, two thick, 9 columns from crest to crest, and once round in 1.15 s (`tui/sign.blood`). The crest has the accent, the trough half of it on
   the ground. Without true colour all of it has the accent, and without dots it is made of `:` and `.`.
 - **8 cells beside the words, 4 in lists, at the top and where text has under 50 cells.** Where the words would have no room it goes first.
-- **A picture comes every 70 ms** (`FRAME_MS`), and only while a wave rolls in sight (`App.is_moving`). When the person is in another window, which many
-  terminals tell, it stands still and the seconds go on. At rest nothing is drawn. `vitals.motion = false` keeps it still.
+- **A picture comes every 70 ms** (`FRAME_MS`), and only while a wave rolls in sight (`App.is_moving`). When another window or pane has the keys, which many
+  terminals tell, one comes every 140 ms: it is often still in sight there, and a wave that stands still looks as if the agent hangs. At rest nothing is drawn. `vitals.motion = false` keeps it still.
 - **The same wave stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
 - Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where the chat has 72 cells or more.
 - **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`.

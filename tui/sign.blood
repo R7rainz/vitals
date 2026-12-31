@@ -3,8 +3,8 @@
 /// it are in doing.blood.
 namespace vitals.tui
 
-/// Between two pictures of it, 14 a second. Everything else on the screen stays as it is.
-pub const FRAME_MS: u64 = 70
+/// Between two pictures of it, 14 a second, and 7 while another window has the keys. Everything else on the screen stays as it is.
+const FRAME_MS: u64 = 70
 /// The time in which one crest takes the place of the one before it, and the dots between them.
 const ROLL_MS: u64 = 1150
 const CREST: f64 = 9.0
@@ -42,10 +42,11 @@ pub fn wave(phase: str, ms: u64, wide: u64, dots: bool, plain: bool) -> Vec<Piec
     out
 }
 
-/// The same now. All waves on the screen roll together. For who wants less movement, or looks at another window, they stand still.
-fn App.wave(a: App, phase: str, wide: u64) -> Vec<Piece> { wave(phase, if a.may_move() { a.now } else { 0 }, wide, a.look.dots, a.look.plain) }
+/// The same now. All waves on the screen roll together, and stand still for who wants less movement.
+fn App.wave(a: App, phase: str, wide: u64) -> Vec<Piece> { wave(phase, if a.settings.motion { a.now } else { 0 }, wide, a.look.dots, a.look.plain) }
 
-fn App.may_move(a: App) -> bool { a.settings.motion && !a.away }
+/// The time to the next picture while a wave rolls. A window without the keys is often still in sight, beside others, so there it rolls too.
+fn App.frame_ms(a: App) -> u64 { if a.away { 2 * FRAME_MS } else { FRAME_MS } }
 
 /// Cells of the wave beside words that have `width`.
 fn wave_in(width: u64) -> u64 { if width < SLIM { SIGN } else { WAVE } }
@@ -74,7 +75,7 @@ fn App.is_installing(a: App) -> bool { a.page is .Some(_) && a.sheet is .Update 
 
 /// Whether a wave rolls on the screen, so another picture is wanted soon.
 fn App.is_moving(a: App) -> bool {
-    if !a.may_move() { return false }
+    if !a.settings.motion { return false }
     if a.is_starting() || a.is_installing() || a.top_phase() is .Some(phase) && rolls(phase) { return true }
     if a.lost_at > 0 { return false }
     if a.shows_list() && a.agents.any({ x => a.pulses(x) }) || a.team_head() > 0 && a.team.rows.any({ id => a.find(id) is .Some(k) && a.pulses(a.agents[k]) }) { return true }
