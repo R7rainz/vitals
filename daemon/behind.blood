@@ -20,6 +20,9 @@ struct Runner {
     kept: bool = false
     /// Messages it was handed.
     passed: Vec<u64> = []
+    /// The one it was told to read at once, and when.
+    hurried: u64 = 0
+    hurried_at: u64 = 0
     pause: u64
     next_look: u64
 }
@@ -64,6 +67,26 @@ fn Runner.read_more(mut r: Runner, wait_ns: u64) -> bool {
     }
 }
 
+/// The longest that a message may wait which is to be read at once. An engine that knows that it cannot says so long before.
+const LONGEST_HURRY_MS: u64 = 120_000
+
+/// Has the message read at once that the person pressed Ctrl+C for. When this process cannot, its turn ends, and the message begins the next.
+fn Runner.hurry(mut r: Runner) needs { Queue, vitals.core.Hub, std.sys.Clock } {
+    let (id, now) = (Queue.wanted(r.now.agent), vitals.core.now_ms())
+    if id == 0 { return }
+    // A question of its own stays open for as long as the person likes, and the message is no answer to it.
+    let asks = if vitals.core.Hub.find(r.now.agent) is .Some(a) { a.is_asking() } else { false }
+    if r.passed.contains(id) && !asks && (r.hurried != id || !vitals.core.has_passed(r.hurried_at, now, LONGEST_HURRY_MS)) {
+        if r.hurried == id { return }
+        r.hurried = id
+        r.hurried_at = now
+        let _: Option<()> = (try r.child.write_all("${std.json.encode(vitals.engines.Note { id, text: "", now: true })}\n")).ok()
+        return
+    }
+    Queue.ends_for_it(r.now.agent)
+    vitals.core.Hub.ask_stop(r.now.agent)
+}
+
 /// Ends it with everything it started. Returns a sentence about what could not be ended, or nothing. `read` gets the numbers of the messages
 /// that it had read and that no longer stand in the line.
 fn end_runner(move r: Runner, mut read: Vec<str>) -> str
@@ -77,7 +100,7 @@ fn end_runner(move r: Runner, mut read: Vec<str>) -> str
     }
     for line in r.lines {
         let e = vitals.core.Event.from_line(line) ?? continue
-        if e.kind == "read" && !heard(r.now.agent, e) { read.push(e.call.clone()) }
+        if e.kind == "read" && e.ok && !heard(r.now.agent, e) { read.push(e.call.clone()) }
     }
     let Runner { child, awake, .. } = move r
     let_sleep(move awake)

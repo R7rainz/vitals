@@ -23,14 +23,14 @@ pub struct Job {
     pub had: bool = false
 }
 
-/// What a Ctrl+C in a chat does: `Ends` its turn for the person's message that waits, nothing because that one has just been read (`Reads`)
+/// What a Ctrl+C in a chat does: the person's message that waits is read at once (`Now`), nothing because that one has just been read (`Reads`)
 /// or because it was the second press (`Nothing`), or `Stops` everything.
-enum Press { Ends, Reads, Nothing, Stops }
+enum Press { Now, Reads, Nothing, Stops }
 
 /// How long after that message has started another one does nothing. Whoever sees no answer at once presses again.
 const SPARED_MS: u64 = 3000
 
-/// How long after a message that waited was read a press may still be meant to make room for it.
+/// How long after a message that waited was read a press may still be meant for it. After one that was pressed for it is `SPARED_MS`.
 const READS_MS: u64 = 1500
 
 pub shareable service Queue {
@@ -61,6 +61,8 @@ pub shareable service Queue {
     /// the line until `was_read`, so one that the turn does not get to gets a turn of its own. `mode` is that of the turn, and `setup` what
     /// is set for the agent now: see `may_join`.
     fn next_note(agent: str, mode: str, setup: str, passed: Vec<u64>) -> Option<Job>;
+    /// Whether one of the person's is among those. Not one that has to wait for the next turn: nothing ends early for that.
+    fn person_waits(agent: str, mode: str, setup: str) -> bool;
     /// The turn has read it. `.None` when it has left the line meanwhile.
     fn was_read(agent: str, note_id: u64, now: u64) -> Option<Job>;
     /// The same for the commands that decide about automations. They have a line of their own, so that they never hold up
@@ -73,13 +75,18 @@ pub shareable service Queue {
     fn finish_asking(agent: str, lead: str) -> Option<Job>;
     /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`.
     fn finish_paused(agent: str);
-    /// Somebody pressed Ctrl+C in the chat of `agent`. After one that ended a turn more of them do nothing until `SPARED_MS` after
-    /// `message_begins`.
+    /// Somebody pressed Ctrl+C in the chat of `agent`. After one for a message that waits, more of them do nothing until `SPARED_MS` after
+    /// that was read or began its own turn.
     fn pressed(agent: str, now: u64) -> Press;
     /// The same for `READS_MS` after a message that waited was read, or began a turn of its own.
     fn message_begins(job: Job, now: u64);
-    /// Whether a Ctrl+C ends the turn of `agent` for a message of the person's that waits. That one goes first then, also when the turn that
-    /// ends has just read it, and what others sent stays in the line.
+    /// The number of the person's message that waits for `agent` and that they pressed Ctrl+C for, else 0. When the turn ends before it was
+    /// read, it goes first.
+    fn wanted(agent: str) -> u64;
+    /// The turn cannot read it, so it is ended for it.
+    fn ends_for_it(agent: str);
+    /// Whether the turn is being ended for it. It counts as unread then, also when that turn has just read it, and what others sent stays in
+    /// the line.
     fn makes_room(agent: str) -> bool;
     /// Whether the message has just begun, so that a stop which was meant for the turn before it comes too late.
     fn spares(agent: str, now: u64) -> bool;
@@ -127,8 +134,10 @@ struct QueueState {
     busy: Set<str> = []
     begun: Map<str, str> = Map.new()
     waiting: Vec<Job> = []
-    /// Until when a Ctrl+C there does nothing. `u64.MAX` while the message it was pressed for has not begun.
+    /// Until when a Ctrl+C there does nothing. `u64.MAX` while the message it was pressed for was not read and has not begun.
     spared: Map<str, u64> = Map.new()
+    /// Whose turn is ended for that message.
+    ending: Set<str> = []
     /// Until when the person may not know yet that their message waits no more.
     reads: Map<str, u64> = Map.new()
     held: Vec<str> = []
@@ -170,13 +179,20 @@ fn QueueState.wait(mut s: QueueState, job: Job) {
 
 fn QueueState.next_note(s: QueueState, agent: str, mode: str, setup: str, passed: Vec<u64>) -> Option<Job> {
     // What the person wrote keeps its order: "not that" may not overtake "do that".
-    let yours = s.begun.get_cloned(agent) is .Some(b) && b == setup
+    let yours = s.runs_as(agent, setup)
     for w in s.waiting {
         if w.agent != agent || passed.contains(w.note_id) { continue }
         if may_join(w, mode, yours) { return .Some(w.clone()) }
         if w.from == "you" { yours = false }
     }
     .None
+}
+
+/// Whether the turn of `agent` began with what is set for it now.
+priv fn QueueState.runs_as(s: QueueState, agent: str, setup: str) -> bool { s.begun.get_cloned(agent) is .Some(b) && b == setup }
+
+fn QueueState.person_waits(s: QueueState, agent: str, mode: str, setup: str) -> bool {
+    s.waiting.find({ w => w.agent == agent && w.from == "you" }) is .Some(w) && may_join(w, mode, s.runs_as(agent, setup))
 }
 
 /// Whether a turn in `mode` may read `w`. One of another agent when it allows no less. One of the person only when `yours`: they set nothing
@@ -194,12 +210,16 @@ fn QueueState.was_read(mut s: QueueState, agent: str, note_id: u64, now: u64) ->
         s.waiting[i].had = true
         return .None
     }
-    s.is_read(s.waiting[i].clone(), now)
+    if s.waiting[i].from == "you" && s.wanted(agent) > 0 { let _ = s.spared.insert(agent.clone(), now + SPARED_MS) } else { s.is_read(s.waiting[i].clone(), now) }
     (try s.waiting.remove(i)).ok()
 }
 
 priv fn QueueState.has_yours(s: QueueState, agent: str) -> bool { s.waiting.any({ w => w.agent == agent && w.from == "you" }) }
-fn QueueState.makes_room(s: QueueState, agent: str) -> bool { s.spared.get_cloned(agent) == .Some(std.u64.MAX) && s.has_yours(agent) }
+fn QueueState.wanted(s: QueueState, agent: str) -> u64 {
+    if s.spared.get_cloned(agent) != .Some(std.u64.MAX) { return 0 }
+    if s.waiting.find({ w => w.agent == agent && w.from == "you" }) is .Some(w) { w.note_id } else { 0 }
+}
+fn QueueState.makes_room(s: QueueState, agent: str) -> bool { s.ending.contains(agent) && s.wanted(agent) > 0 }
 fn QueueState.spares(s: QueueState, agent: str, now: u64) -> bool { s.spared.get_cloned(agent) is .Some(until) && until != std.u64.MAX && now < until }
 
 fn QueueState.pressed(mut s: QueueState, agent: str, now: u64) -> Press {
@@ -208,17 +228,21 @@ fn QueueState.pressed(mut s: QueueState, agent: str, now: u64) -> Press {
     // Also a second time, so that no press is lost while the turn has not ended.
     if s.has_yours(agent) {
         let _ = s.spared.insert(agent.clone(), std.u64.MAX)
-        return .Ends
+        return .Now
     }
     let _ = s.spared.remove(agent)
     .Stops
 }
 
 /// The turn has ended and no message of the person's follows, for example because no account is free. Else the next one would count as pressed for.
-priv fn QueueState.needs_no_room(mut s: QueueState, agent: str) { if s.spared.get_cloned(agent) == .Some(std.u64.MAX) { let _ = s.spared.remove(agent) } }
+priv fn QueueState.needs_no_room(mut s: QueueState, agent: str) {
+    let _ = s.ending.remove(agent)
+    if s.spared.get_cloned(agent) == .Some(std.u64.MAX) { let _ = s.spared.remove(agent) }
+}
 
 fn QueueState.message_begins(mut s: QueueState, job: Job, now: u64) {
-    if s.spared.contains(job.agent) { let _ = s.spared.insert(job.agent.clone(), now + SPARED_MS) }
+    let _ = s.ending.remove(job.agent)
+    if s.spared.get_cloned(job.agent) == .Some(std.u64.MAX) { let _ = s.spared.insert(job.agent.clone(), now + SPARED_MS) }
     s.is_read(job, now)
 }
 
@@ -287,12 +311,13 @@ pub layer Queue.Live: Queue {
     fn give_way(job: Job) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.give_way(job) }) }
     fn give_back(job: Job) -> bool { std.sync.Shared.with_mutex(state, { mut s => s.give_back(job) }) }
     fn next_note(agent: str, mode: str, setup: str, passed: Vec<u64>) -> Option<Job> { std.sync.Shared.with_mutex(state, { s => s.next_note(agent, mode, setup, passed) }) }
+    fn person_waits(agent: str, mode: str, setup: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.person_waits(agent, mode, setup) }) }
     fn was_read(agent: str, note_id: u64, now: u64) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.was_read(agent, note_id, now) }) }
     fn take_command() -> Option<Job> { (try commands.recv()).ok() }
 
     fn finish(agent: str) -> Option<Job> {
         std.sync.Shared.with_mutex(state, { mut s =>
-            let yours = s.makes_room(agent)
+            let yours = s.wanted(agent) > 0
             for i in 0..s.waiting.len() {
                 if s.waiting[i].agent == agent && (!yours || s.waiting[i].from == "you") { return (try s.waiting.remove(i)).ok() }
             }
@@ -330,9 +355,16 @@ pub layer Queue.Live: Queue {
 
     fn pressed(agent: str, now: u64) -> Press { std.sync.Shared.with_mutex(state, { mut s => s.pressed(agent, now) }) }
     fn message_begins(job: Job, now: u64) { std.sync.Shared.with_mutex(state, { mut s => s.message_begins(job, now) }) }
+    fn wanted(agent: str) -> u64 { std.sync.Shared.with_mutex(state, { s => s.wanted(agent) }) }
+    fn ends_for_it(agent: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.ending.insert(agent.clone()) }) }
     fn makes_room(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.makes_room(agent) }) }
     fn spares(agent: str, now: u64) -> bool { std.sync.Shared.with_mutex(state, { s => s.spares(agent, now) }) }
-    fn stops_all(agent: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.spared.remove(agent) }) }
+    fn stops_all(agent: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let _ = s.spared.remove(agent)
+            let _ = s.ending.remove(agent)
+        })
+    }
     fn has_mail(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.waiting.any({ w => w.agent == agent }) }) }
     fn next_behind(a: vitals.core.Agent, setup: str, rest: str) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.next_behind(a, setup, rest) }) }
     fn is_busy(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.busy.contains(agent) }) }

@@ -1,0 +1,58 @@
+/// Lets Claude Code read a message of the person as soon as it can, without ending its turn. The message alone moves a command that runs to
+/// the background, where it goes on. What it thinks or writes is cut off only when the person presses Ctrl+C for it. Only decides:
+/// claude_run.blood does it, and asks again until the message was read.
+namespace vitals.engines
+
+/// The requests, which are also their own numbers. The first is what Ctrl+B does in Claude Code's own window, and the second what Esc does.
+const MOVE: str = "background_tasks"
+const CUT: str = "interrupt"
+
+/// After a step it reads what came in by itself, within this time.
+const READS_BY_ITSELF_MS: u64 = 500
+/// How long a step may go on that cannot be moved. Claude Code names a command only about 3 seconds after its start.
+const STEP_ENDS_MS: u64 = 5_000
+/// How long it may take to let itself be cut off.
+const CUT_TAKES_MS: u64 = 10_000
+
+struct Rush {
+    /// When it began, or something last changed. 0 before.
+    at: u64 = 0
+    moved: Vec<str> = []
+    /// It was told to stop what it does, and has not said yet that it did.
+    cut: bool = false
+    gave_up: bool = false
+}
+
+enum Nudge { Wait, Move, Cut, GiveUp }
+
+/// `cuts` is whether the person pressed for it.
+fn Rush.next(mut r: Rush, read: ClaudeRead, cuts: bool, now: u64) -> Nudge {
+    // While it sums up a long conversation, a cut would only make it begin with that again.
+    if r.gave_up || !read.begun || read.sums_up { return .Wait }
+    let new = read.commands.filter { id => !r.moved.contains(id) }
+    if !r.cut && !new.is_empty() && read.no_to != MOVE {
+        r.moved.append_cloned(new)
+        r.at = now
+        return .Move
+    }
+    if !cuts && !r.cut { return .Wait }
+    if r.at == 0 { r.at = now }
+    let quiet = std.u64.saturating_sub(now, r.at)
+    if r.cut {
+        if read.no_to != CUT && quiet < CUT_TAKES_MS { return .Wait }
+        r.gave_up = true
+        return .GiveUp
+    }
+    if quiet < (if read.open.is_empty() { READS_BY_ITSELF_MS } else { STEP_ENDS_MS }) { return .Wait }
+    r.cut = true
+    r.at = now
+    .Cut
+}
+
+/// Something ended or began, so what comes next gets its time.
+fn Rush.goes_on(mut r: Rush, now: u64) { if r.at > 0 { r.at = now } }
+
+fn control_line(what: str) -> str { "{\"type\":\"control_request\",\"request_id\":\"$what\",\"request\":{\"subtype\":\"$what\"}}\n" }
+
+/// When the cut came just after it had read the message. Nothing else would make it go on.
+const GO_ON_AFTER_CUT: str = "[Vitals: you were cut off just as you had read the person's last message. That was no order to stop. Do what it asks, then go on with the work you were at, unless it says otherwise.]"

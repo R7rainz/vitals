@@ -8,6 +8,16 @@ pub struct Note {
     pub text: str
     /// Set when it is the next request, after an answer: what another account needs that takes over from here.
     pub turn: Option<Turn> = .None
+    /// Whether the person wrote it. A command that runs makes way for it then.
+    pub yours: bool = false
+    /// Set when the note `id`, which came before, is to be read at once. It says nothing else.
+    pub now: bool = false
+}
+
+/// What the agent reads of a message of the person while it works, or after its turn was ended for it. Claude Code tells it to stop and
+/// wait when something is cut off, and an agent that only answers forgets what it was at.
+pub fn person_text(text: str) -> str {
+    "[Vitals: the person wrote this while you work. First do what it asks. Then go on with the work you were at and finish it, without asking whether you should. Leave that work only if the message says to stop or to do something else instead. If a step of yours was cut off or moved to the background just now, that only let you read this sooner. It is no refusal and no order to wait: do such a step again if you still need it.]\n\n$text"
 }
 
 /// What the agent reads of another agent. Claude Code introduces it as a message of the user, so it has to say itself that it is not.
@@ -22,12 +32,20 @@ pub struct Notebook {
     came: Vec<u64> = []
     /// The newest that has a turn, until `take_request`.
     request: Option<Note> = .None
+    /// The one that the person wants read at once.
+    wanted: u64 = 0
+    /// Whether the engine reads notes at all.
+    is_read: bool = true
 }
 
 /// In the `why` of its `read` event. What was done before it is no part of it.
 const REQUEST: str = "request"
 
 fn Notebook.add(mut b: Notebook, n: Note) {
+    if n.now {
+        b.wanted = n.id
+        return
+    }
     if b.came.contains(n.id) { return }
     b.came.push(n.id)
     if n.turn is .Some(_) { b.request = .Some(n.clone()) }
@@ -36,6 +54,12 @@ fn Notebook.add(mut b: Notebook, n: Note) {
 
 /// Those that are not among `passed`.
 fn Notebook.new_since(b: Notebook, passed: Vec<u64>) -> Vec<Note> { b.unread.filter { n => !passed.contains(n.id) } }
+
+/// Whether the person waits for one of them to be read, and whether they pressed Ctrl+C for one.
+fn Notebook.hurries(b: Notebook) -> (bool, bool) { (b.unread.any({ n => n.yours }), b.unread.any({ n => n.id == b.wanted })) }
+
+/// That it cannot be read at once. The daemon ends the turn for it then.
+fn cannot_read(id: u64) -> vitals.core.Event { vitals.core.Event { kind: "read", call: "$id", ok: false } }
 
 /// The event that says so. It carries the words for an account that takes over, see `note_of`. The daemon goes by the number alone.
 fn Notebook.read(mut b: Notebook, id: u64) -> vitals.core.Event {

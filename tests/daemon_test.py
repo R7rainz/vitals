@@ -902,7 +902,10 @@ esac
         with open(fake, "w") as f:
             f.write(f"""#!{sys.executable}
 import json, subprocess, sys
-args, prompt = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"]
+args, told = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"]
+# What the person wrote while the agent worked comes with words around it, which only one test is about.
+bare = lambda text: text.split("]\\n\\n", 1)[1] if text.startswith("[Vitals: the person wrote this while you work") else text
+prompt = bare(told)
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
 after = lambda word: args[args.index(word) + 1]
 server = json.loads(after("--mcp-config"))["mcpServers"]["vitals"]
@@ -1128,7 +1131,7 @@ import os, signal, time
 folder = os.environ["CLAUDE_CONFIG_DIR"]
 def hear():
     note = json.loads(sys.stdin.readline())
-    seen.setdefault("notes", []).append(note["message"]["content"])
+    seen.setdefault("notes", []).append(bare(note["message"]["content"]))
     print(json.dumps({"type": "user", "isReplay": True, "uuid": note["uuid"], "message": note["message"]}), flush=True)
     open(folder + "-heard", "a").close()
 def until(name):
@@ -1396,7 +1399,7 @@ if prompt.startswith("help"): until("never")
         self.call("POST", f"/api/agents/{lead}/stop?only=turn")
         self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "idle", seconds=20))
         self.assertEqual(self.said(lead), [("user", "lead"), ("user", "Use cents")])
-        self.assertEqual([e["text"] for e in self.events(lead, "stopped")], ["Stopped. That also ended the command in the background: Watch the CI run"])
+        self.assertEqual([e["text"] for e in self.events(lead, "stopped")], ["Put aside for your message. The work goes on after it. That also ended the command in the background: Watch the CI run"])
         self.assertEqual({self.agent(id)["state"] for id in helpers}, {"working"})
         # With nothing of the person's waiting it stops them too, as before.
         time.sleep(3)
@@ -1532,7 +1535,6 @@ exec {shutil.which('git')} "$@"
         self.claude_that(self.HEARS + f"""
 sys.stdout.flush()
 if prompt == "lead": open("work.txt", "a").write("x"), until("go"), open({self.home!r} + "/slow", "w").close()
-if prompt.startswith("The project's check"): until("never")
 """)
         chat = self.in_project(repo, "first")
         self.wait(chat, "idle")
@@ -1542,10 +1544,13 @@ if prompt.startswith("The project's check"): until("never")
         self.answer(chat, "Use cents")
         self.put("cfg-go", "yes")
         self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/saving"), seconds=20))
-        self.assertEqual(self.call("POST", f"/api/agents/{chat}/stop?only=turn")[1]["note"], "Ends this turn and starts your message")
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}/stop?only=turn")[1]["note"], "It reads your message now, then goes on with its work")
         self.assertTrue(self.until(lambda: ("user", "Use cents") in self.said(chat) and self.agent(chat)["state"] == "idle", seconds=20))
         self.assertEqual(self.said(chat), [("user", "first"), ("user", "lead"), ("user", "Use cents")])
-        self.assertEqual([e["text"] for e in self.events(chat, "check") if "Sent back" in e["text"]], [])
+        # The check of what the turn before had changed comes after the message, though that changed nothing.
+        self.assertTrue(self.until(lambda: self.events(chat, "check") and self.agent(chat)["state"] == "idle"))
+        order = [e["kind"] for e in self.events(chat) if e["kind"] in ("user", "check")]
+        self.assertEqual(order[:4], ["user", "user", "user", "check"])
 
     def test_a_ctrl_c_right_after_the_waiting_message_was_read_stops_nothing(self):
         self.claude_that(self.HEARS + """
@@ -1574,6 +1579,80 @@ if prompt.startswith(("help", "Use")): until("never")
             self.assertEqual(press(), {"note": "", "spares": 0})
             for id in (lead, helper): self.wait(id, "stopped", seconds=20)
 
+    def test_a_message_of_the_person_costs_no_work(self):
+        """The stand-in does and says what Claude Code 2.1.358 did: it moves its command to the background, or lets itself be cut off."""
+        runs = self.claude_that(self.BEHIND + """
+how = prompt.split()[-1]
+threading.Thread(target=listen, daemon=True).start()
+if how == "help": until("never")
+if how in ("move", "old"):
+    say(type="assistant", message={"content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "npm test"}}]})
+    say(type="system", subtype="task_started", task_id="t1", tool_use_id="c1", is_backgrounded=False)
+command = subprocess.Popen(["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+open(folder + "-command", "w").write(str(command.pid))
+notes, wants = [], []
+def reads():
+    note = notes.pop()
+    say(type="user", isReplay=True, uuid=note["uuid"], message=note["message"]), wants.append(note["message"]["content"])
+def ended():
+    say(type="user", message={"content": [{"type": "text", "text": "[Request interrupted by user]"}]})
+    say(type="result", subtype="error_during_execution", is_error=True), begin()
+while not wants or how == "late" and len(wants) < 2:
+    item = came.get()
+    if item is None: p.kill(), command.kill(), sys.exit(0)
+    if item["type"] == "user":
+        if "uuid" in item: notes.append(item)
+        else: wants.append(item["message"]["content"])
+        continue
+    asks = item["request"]["subtype"]
+    seen.setdefault("asked", []).append(asks)
+    say(type="control_response", response={"subtype": "error" if how == "old" else "success", "request_id": item["request_id"]})
+    if how == "old": continue
+    if asks == "background_tasks":
+        behind("npm test"), say(type="system", subtype="task_updated", task_id="t1", patch={"is_backgrounded": True})
+        say(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "Moved to the background"}]})
+    # The cut comes in the moment in which it has just read the message.
+    if how == "late": reads()
+    if asks == "interrupt": ended()
+    if notes: reads()
+seen["wants"] = wants
+open(folder + "-seen", "w").write(json.dumps(seen))
+answer("In cents then")
+if how == "move": until("ends"), behind(), say(type="system", subtype="task_notification", summary="npm test completed"), begin(), answer("It is green")
+""")
+        for how, asked in (("move", ["background_tasks"]), ("cut", ["interrupt"]), ("late", ["interrupt"]), ("old", None)):
+            with self.subTest(how=how):
+                lead = self.new("work " + how)
+                self.wait(lead, "working")
+                helper = self.helper(lead, "help")
+                self.wait(helper, "working")
+                self.assertTrue(self.until(lambda: "session" in self.kinds(lead)))
+                self.answer(lead, "Use cents")
+                # The message alone moves a command. What it thinks is only cut off by Ctrl+C.
+                if how != "move":
+                    time.sleep(1)
+                    self.assertEqual(self.said(lead), [("user", "work " + how)])
+                    self.call("POST", f"/api/agents/{lead}/stop?only=turn")
+                if how != "old":
+                    self.assertTrue(self.until(lambda: "In cents then" in [e["text"] for e in self.events(lead, "say")], seconds=10))
+                    seen = json.loads(self.read(f"{self.home}/cfg-seen"))
+                    self.assertEqual((seen["asked"], self.said(lead)), (asked, [("user", "work " + how), ("read", "Use cents")]))
+                    self.assertTrue("Then go on with the work you were at" in seen["wants"][0] and seen["wants"][0].endswith("Use cents"), seen["wants"])
+                    if how == "late": self.assertIn("That was no order to stop", seen["wants"][1])
+                if how == "move":
+                    # The command runs on, and its result comes once.
+                    self.assertTrue(self.until(lambda: self.agent(lead)["answered"]))
+                    self.assertEqual((self.agent(lead)["behind_what"], self.lives(self.read(f"{self.home}/cfg-command"))), ("npm test", True))
+                    self.put("cfg-ends", "yes")
+                if how == "old":
+                    # Its turn has to end for the message. The next one knows that there was work.
+                    self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2, seconds=20))
+                    self.assertEqual([(e["why"], e["text"]) for e in self.events(lead, "stopped")], [("next", "Put aside for your message. The work goes on after it")])
+                self.wait(lead, "idle", seconds=20)
+                self.assertEqual((self.agent(lead)["turns"], self.agent(helper)["state"], self.agent(lead)["failed_steps"]), (2 if how == "old" else 1, "working", 0))
+                self.assertEqual([e["text"] for e in self.events(lead, "say")], {"move": ["In cents then", "It is green"], "old": []}.get(how, ["In cents then"]))
+                if how != "old": self.assertEqual(self.events(lead, "stopped") + self.events(lead, "error"), [])
+
     def test_a_hasty_second_ctrl_c_stops_nothing(self):
         self.claude_that(self.HEARS + """
 sys.stdout.flush()
@@ -1587,7 +1666,7 @@ if prompt.startswith(("work", "help")): until("never")
         self.wait(helper, "working")
         press = lambda: self.call("POST", f"/api/agents/{lead}/stop?only=turn")[1]
         self.answer(lead, "work with cents")
-        ends = {"note": "Ends this turn and starts your message", "spares": 3000}
+        ends = {"note": "It reads your message now, then goes on with its work", "spares": 3000}
         again = {"note": "Your message has started. Ctrl+C again stops the agent and 1 helper", "spares": 0}
         # While the turn still ends, and after the message has begun.
         self.assertEqual(press(), ends)
@@ -1626,6 +1705,27 @@ hear()
         self.answer(chat, "no", question=question)
         self.wait(chat, "idle")
         self.assertEqual((runs()[0]["answer"], runs()[0]["notes"], self.said(chat)), ("deny", ["yes"], [("user", "go"), ("read", "yes")]))
+
+    def test_a_ctrl_c_for_a_message_answers_no_question(self):
+        runs = self.claude_that(self.HEARS + """
+seen["told"] = told
+if prompt == "go":
+    until("go")
+    step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
+    open(folder + "-answered", "w").write(json.dumps(ask(3, "tools/call", {"name": "allow_step", "arguments": step})))
+""")
+        chat = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        self.assertTrue(self.until(lambda: "session" in self.kinds(chat)))
+        self.answer(chat, "yes")
+        time.sleep(0.5)
+        self.put("cfg-go", "yes")
+        self.wait(chat, "needs_you")
+        time.sleep(0.5)
+        # Nobody can read it while the question is open, so the turn ends for it, and the next one knows that there was work.
+        self.call("POST", f"/api/agents/{chat}/stop?only=turn")
+        self.wait(chat, "idle", seconds=20)
+        self.assertEqual((self.said(chat), os.path.exists(f"{self.home}/cfg-answered"), self.kinds(chat).count("answer")), ([("user", "go"), ("user", "yes")], False, 0))
+        self.assertIn("Then go on with the work you were at", runs()[-1]["told"])
 
     def test_a_stop_takes_the_open_step_along(self):
         runs = self.claude_that("""

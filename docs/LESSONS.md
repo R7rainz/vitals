@@ -210,6 +210,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **What an agent is told to look up in a file it may not be able to read.** Outside of its folder `ask` wants a yes for every look, and our own
   engine reads nothing there. Give it a tool of ours, which every mode and engine lets through, such as `look_back`.
 
+- **To let Claude Code read a message sooner, we ended its turn, and with it a command that had run for minutes.** Its input takes a `control_request`
+  that keeps both (2.1.358): `background_tasks` moves a command away, only after its `task_started` came about 3 seconds after the start, and
+  `interrupt` cuts off what it writes. After that one it tells the model to stop and wait, so the message has to say that the work goes on.
 - **A list of beginnings does not tell whose words a text holds.** 295 of 1,621 "messages of the person" in old chats were notes of a program and
   words of other agents. Read how the program that wrote the file decides it, take that rule, and call the rest not certain.
 - **An id in a file is the person's, also in our copy of it.** Copying a conversation to a second login under its id wrote over a longer one that lay

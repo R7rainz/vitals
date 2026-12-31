@@ -1,0 +1,88 @@
+/// The commands of our own engine that run on in the background, because a message of the person came while they ran. Its provider wants a
+/// result for each call before anything else, so the call says that the command goes on, and the real result comes later as a message.
+namespace vitals.engines
+
+/// How long a command runs before it makes way. Most have ended by then, and their result is there at once.
+const MAKES_WAY_MS: u64 = 3_000
+
+const WENT_BEHIND: str = "[Vitals: this command goes on in the background, so that you can read what the person wrote meanwhile. Its result comes to you by itself when it ends. Do not start it again, and do not wait for it.]"
+const NOT_RUN: str = "[Vitals: this did not run, because a message of the person came first. Ask for it again after that if you still need it.]"
+
+/// One of them, with what the chat calls it.
+struct Behind { what: str, began: u64, run: vitals.tools.Running }
+
+/// `ended` holds those that the agent has not heard of, with their results.
+struct Beside { all: Vec<Behind>, ended: Vec<(str, vitals.tools.ToolOutput)> = [] }
+
+fn Beside.new() -> Beside { Beside { all: Vec.new_linear<Behind>() } }
+
+/// Takes what they printed, or they would stand still.
+fn Beside.look(mut b: Beside) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let had = b.ended.len()
+    let kept = Vec.new_linear<Behind>()
+    while (try b.all.pop_linear()) is .Ok(x) {
+        x.run.look(0)
+        if !x.run.is_over() {
+            kept.push_linear(move x)
+            continue
+        }
+        let Behind { what, run, .. } = move x
+        b.ended.push((what, run.outcome()))
+    }
+    std.mem.swap(mut b.all, mut kept)
+    kept.drain_with({ move x => let _ = x.run.outcome() })
+    if b.ended.len() > had { b.tell() }
+}
+
+fn Beside.len(b: Beside) -> u64 { b.all.len_linear() }
+fn Beside.is_empty(b: Beside) -> bool { b.all.is_empty_linear() }
+
+/// How many there are, and the newest.
+priv fn Beside.tell(b: Beside) needs { std.sys.Stdio } {
+    let (what, newest) = b.newest()
+    emit(vitals.core.Event { kind: "behind", call: "${b.len()}", text: what, detail: "$newest" })
+}
+
+fn Beside.newest(b: Beside) -> (str, u64) {
+    let (what, newest) = ("", 0u64)
+    for x in b.all.view_linear() { if x.began >= newest {
+        what = x.what.clone()
+        newest = x.began
+    } }
+    (what, newest)
+}
+
+/// Nobody hears of them any more, so they end too.
+fn Beside.close(move b: Beside) needs { std.sys.Stdio, std.sys.Process } {
+    let what = b.newest().0
+    let Beside { all, .. } = move b
+    if !all.is_empty_linear() {
+        emit(vitals.core.Event.of("note", "A command in the background ended with this: $what"))
+        emit(vitals.core.Event { kind: "behind", call: "0" })
+    }
+    all.drain_with({ move x => let _ = x.run.outcome() })
+}
+
+/// Runs a command to its end, or until the person waits for the agent to read something.
+fn Beside.run(mut b: Beside, call: Block, dir: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> vitals.tools.ToolOutput needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let r = vitals.tools.start_command(call.text, dir) catch { e => return vitals.tools.ToolOutput.bad(e.why) }
+    while !r.is_over() {
+        r.look(vitals.tools.TICK_NS)
+        b.look()
+        if !r.is_over() && r.ran_ms() >= MAKES_WAY_MS && waits(mail) {
+            b.all.push_linear(Behind { what: describe(call.name, call.text).0, began: vitals.core.now_ms(), run: move r })
+            b.tell()
+            return vitals.tools.ToolOutput.good(WENT_BEHIND)
+        }
+    }
+    r.outcome()
+}
+
+/// Whether the person waits for the agent to read something, and whether they pressed Ctrl+C for it.
+fn waits(mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> bool { std.sync.Shared.with_mutex(mail, { b => b.hurries() }).0 }
+fn cuts(mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> bool { std.sync.Shared.with_mutex(mail, { b => b.hurries() }).1 }
+
+/// The message with which the agent gets the result.
+fn ended_text(what: str, out: vitals.tools.ToolOutput) -> str {
+    "[Vitals: this is not from the person. The command \"$what\", which went on in the background, has ended${if out.ok { "" } else { " and failed" }}. What it printed:]\n\n${out.text}"
+}
