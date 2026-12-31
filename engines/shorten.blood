@@ -11,16 +11,43 @@ const NOT_KNOWN: str = ". What that used is not known"
 const BEGINS: str = "[begin of summary]"
 const ENDS: str = "[end of summary]"
 const MARKS: str = "The first line of the summary is $BEGINS and the last one is $ENDS."
+const LEAST_LETTERS: u64 = 20
 
 /// Claude Code's own command. A second line would be lost, so the wish is one.
 fn shorten_command(wish: str) -> str { "/compact $MARKS ${std.text.join(std.text.split_whitespace(wish), " ")}".trim().clone() }
 
-/// What stands between the two marks. `.None` when it is no whole summary. One that only talks about them has both in one line.
-fn summary_in(text: str) -> Option<str> {
+/// What stands between the two marks. `.None` when it is no whole summary. One that only talks about them has both in one line, and one that shows how
+/// it would look has next to nothing between them. A chat that was longer stays as it is then, and a very short one has nothing to gain.
+fn summary_in(said: str) -> Option<str> {
+    let text = without_thoughts(said)
     let from = ((try text.find(BEGINS)).ok() ?? return .None) + BEGINS.len()
     let to = (try text.rfind(ENDS)).ok() ?? return .None
-    if to <= from || !text[from..to].contains("\n") || text[from..to].trim().is_empty() { return .None }
+    if to <= from || !text[from..to].contains("\n") || !says_enough(text[from..to]) { return .None }
     .Some(text[from..to].trim().clone())
+}
+
+/// Whether it has about as many letters as "The person only said hello." A letter of most other scripts counts as two or three.
+priv fn says_enough(text: str) -> bool {
+    let letters: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 128 || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' { letters += 1 }
+    }
+    letters >= LEAST_LETTERS
+}
+
+/// What a model writes to itself before the summary, as Claude Code's own request wants it, can have both marks in it as well.
+priv fn without_thoughts(said: str) -> str {
+    let text = said.clone()
+    for tag in ["analysis", "thinking"] {
+        let at = (try text.find("<$tag>")).ok() ?? continue
+        let mark = (try text.find(BEGINS)).ok() ?? continue
+        if mark < at { continue }
+        let rest = text[at..text.len()].clone()
+        let end = (try rest.find("</$tag>")).ok() ?? return ""
+        text = rest[end..rest.len()].clone()
+    }
+    text
 }
 
 /// The end of it, in words for the person. `session` is the short conversation, empty when the agent begins a new one. That is in the same event,

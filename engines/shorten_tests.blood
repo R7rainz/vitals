@@ -7,7 +7,7 @@ const SHORT_LINES: Vec<str> = [
     r#"{"type":"system","subtype":"status","status":null,"compact_result":"success","session_id":"new-1"}"#
     r#"{"type":"system","subtype":"init","session_id":"new-1","model":"claude-haiku-5-5"}"#
     r#"{"type":"system","subtype":"compact_boundary","session_id":"new-1","compact_metadata":{"trigger":"manual","pre_tokens":155000,"post_tokens":4570}}"#
-    r#"{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation.\nSummary:\n[begin of summary]\nBlue buttons.\n[end of summary]\n\nIf you need more"},"session_id":"new-1"}"#
+    r#"{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation.\nSummary:\n[begin of summary]\nThey want blue buttons on every page.\n[end of summary]\n\nIf you need more"},"session_id":"new-1"}"#
     r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"isReplay":true}"#
 ]
 const SHORT_END: str = r#"{"type":"result","is_error":false,"total_cost_usd":0.02,"usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{"claude-haiku-5-5":{"inputTokens":20,"outputTokens":800,"cacheReadInputTokens":150000,"cacheCreationInputTokens":4980}}}"#
@@ -66,13 +66,21 @@ priv fn reply_of(text: str, end: str) -> Reply { Reply { openai: true, end: end.
 // What a model said in place of a summary, each time taken for one before.
 const NO_SUMMARIES: Vec<str> = [
     "", " \n", "Done.", "I will look at the files first.", "API Error: 529 Overloaded", "I can't help with that.", "[begin of summary]\nThey want blue", "[end of summary]\n[begin of summary]", "[begin of summary]\n\n[end of summary]"
-    "I am asked to begin with [begin of summary] and to end with [end of summary], but I cannot.", "Blue buttons.\n[end of summary]",
+    "I am asked to begin with [begin of summary] and to end with [end of summary], but I cannot.", "Blue buttons.\n[end of summary]"
+    // It shows how one would look.
+    "I can't write it. It should look like this:\n[begin of summary]\n...\n[end of summary]", "[begin of summary]\n(your summary)\n[end of summary]"
+    // Both marks stand only in what it writes to itself.
+    "<analysis>\n[begin of summary]\nThey want blue buttons on every page.\n[end of summary]\n</analysis>\n<summary>Done.</summary>", "<thinking>\n[begin of summary]\nThey want blue buttons on every page.\n[end of summary]"
 ]
 
 test "only a whole summary takes the place of a conversation, however long or short it is" {
-    let whole = "[begin of summary]\nThey want blue buttons.\n[end of summary]"
-    for text in [whole.clone(), "Here it is:\n**[begin of summary]**\nThey said hi.\n**[end of summary]**\n"] { assert whole_summary(reply_of(text, "done")) is .Some(s) && s.contains("They ") }
-    assert whole_summary(reply_of(whole, "done")) == .Some("They want blue buttons.")
+    let whole = "[begin of summary]\nThey want blue buttons on every page.\n[end of summary]"
+    for text in [whole.clone(), "Here it is:\n**[begin of summary]**\nThey said hello, and I said hello too.\n**[end of summary]**\n"] { assert whole_summary(reply_of(text, "done")) is .Some(s) && s.contains("They ") }
+    assert whole_summary(reply_of(whole, "done")) == .Some("They want blue buttons on every page.")
+    // Thoughts before it take nothing away from it, whatever stands in them or in it.
+    let deep = "[begin of summary]\nThey want <analysis> and </analysis> in blue on every page.\n[end of summary]"
+    for thought in ["I look.", "First [begin of summary],\nthen [end of summary]."] { assert whole_summary(reply_of("<analysis>\n$thought\n</analysis>\n$deep", "done")) == .Some("They want <analysis> and </analysis> in blue on every page.") }
+    assert whole_summary(reply_of("[begin of summary]\n用户想要每一页都有蓝色按钮\n[end of summary]", "done")) is .Some(_)
     for end in ["tools", "length", "refused", ""] { assert whole_summary(reply_of(whole, end)) is .None }
     for text in NO_SUMMARIES { assert whole_summary(reply_of(text, "done")) is .None }
     assert whole_summary(reply_of("I'm sorry, but I can't write a summary of this conversation. ".repeat(8), "done")) is .None
