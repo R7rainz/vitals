@@ -15,8 +15,9 @@ fn phase_shown(x: vitals.core.Agent, now: u64) -> str {
     if x.held || x.state == "queued" { return NO_PLACE.clone() }
     // A step or a check may take hours without a word, and what comes before and after the engine is work of Vitals itself.
     if x.state != "working" || !(x.phase is "starts" | "asks" | "thinks" | "writes" | "calls" | "retries" | "shortens") || x.heard == 0 { return x.phase.clone() }
-    if since(x.updated, now) > SILENT_MS { return "silent" }
+    // The wait before the next try was told in advance. The runner of an engine of ours tells nothing meanwhile.
     let rest = if x.phase == "retries" { (std.json.decode<vitals.core.Retry>(x.phase_of) ?? vitals.core.Retry {}).wait } else { 0 }
+    if since(x.updated, now) > SILENT_MS + rest { return "silent" }
     if since(x.heard, now) > QUIET_MS + rest { "quiet" } else { x.phase.clone() }
 }
 
