@@ -51,7 +51,8 @@ export function Film({ scene, back }: { scene: Scene; back: { current: () => voi
       before = t
     }
     // It loads when it is nearly in sight, and rests when it is not. Its box on the page counts, because the film itself hangs in space.
-    const o = new IntersectionObserver(([e]) => { cancelAnimationFrame(frame); if (e.isIntersecting) { void v.play().catch(() => {}); run() } else v.pause() }, { rootMargin: "-8% 0px" })
+    // The top of that box is empty and reaches into the first screen, so the lowest part of the window does not count.
+    const o = new IntersectionObserver(([e]) => { cancelAnimationFrame(frame); if (e.isIntersecting) { void v.play().catch(() => {}); run() } else v.pause() }, { rootMargin: "-8% 0px -20%" })
     o.observe(s.stops[STOP.app].slot)
     return () => { o.disconnect(); cancelAnimationFrame(frame); film.asks = film.team = 1 }
   }, [scene, told, back])

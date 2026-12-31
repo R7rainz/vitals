@@ -44,7 +44,7 @@ function team(wide: boolean): Drawn {
   return {
     wide: W, tall: H, place: [W / 2, H / 2], plates, view, thick: wide ? 12 : 7,
     bead: pitch * 0.35, pitch, focus: 0.98, open: wide ? 44 : 10, softest: wide ? 20 : 8, haze: wide ? 1.1 : 0.6, swing: wide ? 0.09 : 0,
-    n: v.n, merge: 1, spill: wide ? 0.5 : 0.12, old: 0.2, fresh: 0.5, head: 3.8, warm: 7, tail: 10, shown: [90, 10],
+    n: v.n, merge: 1, stays: wide ? 0 : 0.1, spill: wide ? 0.5 : 0.12, old: 0.2, fresh: 0.5, head: 3.8, warm: 7, tail: 10, shown: [90, 10],
     lay: (k, s) => (plates.some((q) => q.k === k) ? lead(v, way(k, s.flat), s.out) : vee(v)),
   }
 }

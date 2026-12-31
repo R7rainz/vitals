@@ -47,6 +47,13 @@ for (const kind of ["wide", "narrow"]) {
       assert.ok(seen, `nothing to see at ${way.toFixed(2)}`)
     }
   })
+  test(`${kind}: what has gone stays away, and what has not come yet is not there`, () => {
+    const p = page(kind), there = (way) => { p.at(way); return [...new Set(p.panels.filter((x) => +x.el.style.opacity > 0 && ["team", "app"].includes(x.n)).map((x) => x.n))] }
+    assert.deepEqual(there(STOP.signal), [])
+    assert.deepEqual(there(STOP.team), ["team"])
+    assert.deepEqual(there(STOP.app), ["app"])
+    assert.deepEqual(there(STOP.app + 0.2), ["app"])
+  })
   test(`${kind}: no bead runs through the words while the V opens`, () => {
     // The headline, the sentence and the install line, as the page sets them.
     const p = page(kind), words = kind === "wide" ? [[96, 546, 150, 296], [96, 610, 316, 370], [96, 636, 396, 462]] : [[20, 370, 60, 466]]

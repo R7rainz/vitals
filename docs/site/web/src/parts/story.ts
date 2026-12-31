@@ -101,10 +101,13 @@ export function useStory(moves: boolean, held: () => boolean, on: Told) {
     const start = performance.now()
     // The first steps come one after the other, soon after the page is there.
     last.current = TEAM.map((h, k) => start - h.pace + 1500 + [0, 0, 0, 2600, 1300][k])
-    let asked = start
+    let asked = start, before = start
     const t = setInterval(() => {
-      const at = performance.now()
-      if (document.hidden || held()) { last.current = last.current.map((x) => x + 125); for (const d of due.current) d.at += 125; asked += 125; over.current += over.current ? 125 : 0; return }
+      const at = performance.now(), gap = at - before
+      before = at
+      // The time in which nobody could look does not count, also when the computer slept or the browser held the page back. Otherwise all of
+      // them would catch up at once, and take a step twice.
+      if (document.hidden || held() || gap > 1000) { last.current = last.current.map((x) => x + gap); for (const d of due.current) d.at += gap; asked += gap; over.current += over.current ? gap : 0; return }
       // The words change when the beat arrives, and never while somebody types.
       for (const d of due.current.filter((x) => at >= x.at)) { act(d.act); if (d.act.do === "come") calls.current.come(d.act.k) }
       due.current = due.current.filter((x) => at < x.at)

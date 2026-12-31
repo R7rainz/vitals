@@ -19,6 +19,8 @@ export type Stop = {
   view: View; bead: number; pitch: number; focus: number; open: number; softest: number; haze: number; swing: number
   /// How much light falls from one string on another, 1 if not given. Less where they lie close, so that a warm light belongs to one of them only.
   spill?: number
+  /// How much later each panel goes than the one before it, as a part of the way.
+  stays?: number
   /// No way leads here from the stop before it. The strings are there when the visitor comes.
   apart?: true
   /// 1 where all strings are one inside the V, 0 where each keeps its own.
@@ -159,7 +161,10 @@ export class Space {
       let there = 1, at = h.at, lies = h.lies
       // Without the light each section has its own still picture, and what hangs in it stands where that picture shows it.
       if (!this.light) there = this.opens && h.stop === 1 && h.at ? 0 : 1
-      else if (leaves) there = soft(1.2 - part * 4)
+      // On a way that the panels go along, those of the stops before and after it are not there.
+      else if ((h.stop < i && !this.stops[h.stop + 1].apart) || (h.stop > i + 1 && !this.stops[h.stop].apart)) there = 0
+      // Where they stand one below the other, the lower ones are still being read when the first one goes.
+      else if (leaves) there = soft(1.2 - (part - (h.order ?? 0) * (a.stays ?? 0)) * 4)
       else if (comes && opening && at) {
         // It comes out of the dark behind its place when its line gets there.
         const late = (h.order ?? 0) * 0.05, far = 1 - soft((part - 0.46 - late) / 0.36)
