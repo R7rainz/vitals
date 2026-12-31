@@ -1,5 +1,5 @@
 """Real, cheap Claude Code runs through the daemon. They cost a little, so they are run by hand.
-Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|busy|settings|automate|switch]...
+Usage: python3 tests/real_claude.py [turn|team|stop|proof|skill|review|cut|busy|settings|automate|write|switch]...
 `switch` needs a second login: VITALS_SECOND_LOGIN=<its folder>, such as ~/.vitals/logins/work"""
 import json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
 
@@ -239,6 +239,33 @@ def busy():
     print("going runner killed: ok")
 
 
+def write():
+    """The person writes while it works. How long until it is read, and whether it answers and still finishes the old task."""
+    slow = ("First run exactly this in the foreground, with a timeout of 120000: sleep 45; echo 7431 > result.txt . "
+            "When it is over, read result.txt and write the number backwards into {0}.txt. Then say in one sentence what you did.")
+    long = "Write a story of about 900 words about a lighthouse as your answer. After it, write the word ready into {0}.txt with a tool."
+    for name, task, seconds, press in (("command", slow, 8, False), ("writing", long, 7, False), ("pressed", long, 7, True)):
+        if os.path.exists(f"{work}/result.txt"): os.remove(f"{work}/result.txt")
+        id = start(name, task.format(name))
+        events = lambda *kinds: [e for e in call(f"/api/agents/{id}/events") if e["kind"] in kinds]
+        end = time.time() + 60
+        while not events("tool" if name == "command" else "session") and time.time() < end: time.sleep(0.1)
+        time.sleep(seconds)
+        sent = time.time()
+        call(f"/api/agents/{id}/prompt", {"text": "Which launch colour does notes.txt name? Tell me now, in one short sentence."})
+        if press: call(f"/api/agents/{id}/stop?only=turn", {})
+        while not (read := [e for e in events("read", "user") if "launch colour" in e["text"]]) and time.time() < sent + 120: time.sleep(0.05)
+        while not (told := [e for e in events("say") if "teal" in e["text"].lower()]) and time.time() < sent + 150: time.sleep(0.1)
+        early = not os.path.exists(f"{work}/result.txt")
+        settle()
+        left = open(f"{work}/{name}.txt").read().strip() if os.path.exists(f"{work}/{name}.txt") else ""
+        show(id)
+        a = next(a for a in agents() if a["id"] == id)
+        after = lambda found: f"after {found[0]['ts'] / 1000 - sent:.1f} s" if found else "never"
+        print(f"{name}: read {after(read)}, answered {after(told)}, before the command ended: {early if name == 'command' else '-'}, "
+              f"old task finished: {left == ('1347' if name == 'command' else 'ready')} ({left!r}), turns {a['turns']}, stopped {len(events('stopped'))}", flush=True)
+
+
 def switch():
     """Answers whether another login may go on with a conversation. If not, the summary has to do, and the word is still known."""
     second = os.path.expanduser(os.environ["VITALS_SECOND_LOGIN"])
@@ -269,7 +296,7 @@ try:
     for name in sys.argv[1:] or ["turn", "team", "stop", "proof", "skill", "review", "cut", "busy", "settings", "automate"]:
         print(f"\n== {name}")
         {"turn": turn, "team": team, "stop": stop, "proof": proof, "skill": skill, "review": review, "cut": cut, "busy": busy,
-         "settings": settings, "automate": automate, "switch": switch}[name]()
+         "settings": settings, "automate": automate, "switch": switch, "write": write}[name]()
     print("\ncost: $%.4f" % (sum(a["cost_micros"] for a in agents()) / 1e6))
 finally:
     daemon.terminate()

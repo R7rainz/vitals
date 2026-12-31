@@ -16,14 +16,17 @@ const NAMES: u64 = 20
 priv fn App.unread(a: App) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let goes_on = if a.find(a.cursor) is .Some(i) { a.agents[i].paused || a.agents[i].cut_off } else { false }
-    let when = if !a.reader.story.waits_long { "next" } else if goes_on { "when it goes on" } else { "with your next message" }
+    let when = if a.asks_step_here() { "after your answer" } else if !a.reader.story.waits_long { "next" } else if goes_on { "when it goes on" } else { "with your next message" }
     for w in a.reader.story.waiting { out.push((if w.from == "you" { when.clone() } else { "$when, from ${a.who(w.from)}" }, w.text.clone())) }
     for o in a.outbox { if o.id == a.cursor { out.push((if a.link is .Online { "sending" } else { "waits for Vitals" }, o.text.clone())) } }
     out
 }
 
-/// Whether a message of the person waits only for the turn that runs. Ending that one sends it.
-fn App.sends_by_stopping(a: App) -> bool { !a.reader.story.waits_long && a.reader.story.waiting.any({ w => w.from == "you" }) }
+/// Whether the chat on screen waits for the person's yes to a step. Nothing is read before that.
+fn App.asks_step_here(a: App) -> bool { a.find(a.cursor) is .Some(i) && a.agents[i].asks_step }
+
+/// Whether a message of the person waits only for the step that runs. Then Ctrl+C has it read, and stops nothing.
+fn App.has_it_read(a: App) -> bool { !a.reader.story.waits_long && a.reader.story.waiting.any({ w => w.from == "you" }) }
 
 /// Rows of the text.
 fn App.text_rows(a: App) -> u64 { std.num.min<u64>(laid_out(a.box.shown().0, 0, a.text_width()).0.len(), a.most_rows()) }

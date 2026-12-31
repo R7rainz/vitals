@@ -1,0 +1,70 @@
+/// What a turn leaves that was ended for the next message of the person, and what the turn after it is told of that. Does not end or start any:
+/// see behind.blood and work.blood. The requests themselves are in resume.blood.
+namespace vitals.daemon
+
+/// What the person sees when a turn could not read their message and was ended for it.
+const PUT_ASIDE: str = "Put aside for your message. The work goes on after it"
+
+/// In the `detail` of the event that ends a turn: its changes were not checked, because a message of the person came first.
+const UNCHECKED: str = "unchecked"
+
+/// Whether the newest turn begins with a message that work was put aside for, and whether the turn before it left changes unchecked.
+fn left_open(events: Vec<vitals.core.Event>) -> (bool, bool) {
+    let (end, last): ((str, str), (str, str)) = (("", ""), ("", ""))
+    // A turn that did nothing yet leaves no work. What the one before it left is still there.
+    let (acted, work) = (false, false)
+    for e in events {
+        if ends_short(e) { continue }
+        if e.kind is "say" | "tool" { acted = true }
+        if e.kind is "stopped" | "error" | "done" { end = (e.why.clone(), e.detail.clone()) }
+        if e.kind == "user" {
+            last = std.mem.replace(mut end, ("", ""))
+            work = (acted || work) && (last.0 == vitals.core.NEXT || vitals.core.is_go_on(e))
+            acted = false
+        }
+    }
+    (work, last.1 == UNCHECKED)
+}
+
+/// What the turns did that the newest one goes on for: back to the one that did something last.
+fn put_aside_work(home: str, id: str) -> Vec<vitals.core.Event> needs { std.sys.Fs } {
+    let (own, acted) = (true, false)
+    let all: Vec<vitals.core.Event> = []
+    let _ = try vitals.core.walk_back(home, id, { e =>
+        if e.kind == "user" {
+            if acted { return false }
+            own = false
+            return true
+        }
+        if own { return true }
+        if e.kind is "say" | "tool" { acted = true }
+        // The input of a step can be a whole file, and so can its result.
+        if e.kind is "say" | "tool" | "result" | "stopped" { all.push(vitals.core.Event { kind: e.kind.clone(), text: e.text.clone(), call: e.call.clone(), ok: e.ok }) }
+        true
+    })
+    all.reverse()
+    all
+}
+
+/// What ended with an engine that could not make room by itself, for the turn that goes on with its work. Empty when nothing did.
+fn lost_text(events: Vec<vitals.core.Event>) -> str {
+    let steps: Vec<(str, str)> = []
+    let (command, half) = ("", "")
+    for e in events {
+        match e.kind {
+            "tool" => steps.push((e.call.clone(), e.text.clone()))
+            "result" => steps.retain({ s => s.0 != e.call })
+            "say" => half = if e.ok { "" } else { e.text.clone() }
+            "stopped" => if !e.call.is_empty() { command = e.call.clone() }
+            _ => {}
+        }
+    }
+    let out = ""
+    if !steps.is_empty() { out.push(" These steps had no result yet and were ended: ${std.text.join([s.1.clone() for s in steps], "; ")}.") }
+    if !command.is_empty() { out.push(" This command in the background was ended: $command.") }
+    if !half.is_empty() { out.push(" Your last answer broke off. These were its last words: \"${half[half.floor_char_boundary(std.u64.saturating_sub(half.len(), MAX_HALF))..half.len()]}\".") }
+    if out.is_empty() { out } else { "[Vitals: the program you work in had to be ended for this message, and some of your work with it.$out Do again what you still need.]\n\n" }
+}
+
+/// How much of a broken-off answer its agent is told.
+const MAX_HALF: u64 = 600

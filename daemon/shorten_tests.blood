@@ -33,3 +33,80 @@ test "a wish to shorten waits once, is never read as a message, and Ctrl+C makes
     assert s.next_behind(a, "", "") is .Some(j) && j.prompt == "hello"
     assert s.next_behind(a, "", "") is .None && s.waiting.len() == 1
 }
+
+test "Ctrl+C is never for a wish to shorten, and a message behind one still reaches the turn that runs" {
+    provide { Queue.Live } {
+        let wish = Job { agent: "a", prompt: "keep the numbers", from: "you", shortens: true }
+        let _ = Queue.submit(Job { agent: "a", prompt: "work", from: "you" })
+        let _ = Queue.submit(wish)
+        Queue.begins("a", "set")
+        Queue.ends_for_it("a")
+        assert Queue.wanted("a") == 0 && !Queue.makes_room("a") && !Queue.person_waits("a", "", "set") && Queue.has_mail("a")
+        assert Queue.pressed("a", 1000) is .Stops && !Queue.spares("a", 1001)
+        Queue.stops_all("a")
+        let _ = Queue.submit(Job { agent: "a", prompt: "Use cents", from: "you", late: true })
+        assert Queue.person_waits("a", "", "set") && Queue.next_note("a", "", "set", []) is .Some(j) && j.prompt == "Use cents"
+        // Pressed for it, it is read at once or goes first, and the wish stays in the line.
+        assert Queue.pressed("a", 5000) is .Now && Queue.wanted("a") == 2
+        Queue.ends_for_it("a")
+        assert Queue.makes_room("a") && Queue.finish("a") is .Some(j) && j.prompt == "Use cents"
+        Queue.message_begins(Job { agent: "a", prompt: "Use cents", from: "you", late: true }, 6000)
+        assert Queue.finish("a") is .Some(k) && k.shortens && Queue.finish("a") is .None
+    }
+}
+
+priv fn was(kind: str, text: str, why: str = "you") -> vitals.core.Event { vitals.core.Event { kind: kind.clone(), text: text.clone(), why: why.clone() } }
+
+/// What a `/compact` leaves in the history: that it began, with `then` meanwhile, and how it ended.
+priv fn shortened(kind: str, why: str, then: Vec<vitals.core.Event> = []) -> Vec<vitals.core.Event> {
+    let out: Vec<vitals.core.Event> = [was("status", vitals.engines.SHORTENING), was("session", "")]
+    out.append_cloned(then)
+    out.push(vitals.core.Event { detail: vitals.core.SHORTENED, ..was(kind, "x", why) })
+    out
+}
+
+test "what a turn left is the same after a conversation was shortened, however that ended" {
+    for (kind, why) in [("done", vitals.core.SHORTENED), ("error", ""), ("stopped", vitals.core.NEXT)] {
+        // Put aside before its engine had done anything: it goes along with the next message, once.
+        let events: Vec<vitals.core.Event> = [was("user", "Paint"), was("stopped", "", vitals.core.NEXT)]
+        events.append_cloned(shortened(kind, why))
+        events.push(was("user", "In blue"))
+        assert with_unread("In blue", events).split("Paint").len() == 2
+        for e in [was("say", "Done"), was("done", "Finished", ""), was("user", "Next")] { events.push(e.clone()) }
+        assert with_unread("Next", events) == "Next"
+        // Put aside in the middle of its work: the next turn goes on with it, also after a cut.
+        events = [was("user", "Paint"), was("tool", "Editing a"), vitals.core.Event { detail: UNCHECKED, ..was("stopped", "", vitals.core.NEXT) }]
+        events.append_cloned(shortened(kind, why))
+        events.push(was("user", "In blue"))
+        assert left_open(events) == (true, true) && with_unread("In blue", events) == "In blue"
+        events.push(was("stopped", "", CUT_OFF))
+        let told = resume_prompt(events)
+        assert told.contains("Paint\n\nIn blue") && told.contains("Editing a")
+        // Work that was over, or that the person had ended for good, stays over.
+        for (end, how) in [("done", ""), ("stopped", ""), ("error", "")] {
+            events = [was("user", "Paint"), was("tool", "Editing a"), was(end, "", how)]
+            events.append_cloned(shortened(kind, why, [was("message", "${vitals.core.WAITS}In blue")]))
+            assert unread(events) == ["In blue"]
+            events.push(was("user", "In blue"))
+            assert left_open(events) == (false, false) && with_unread("In blue", events) == "In blue" && unread(events).is_empty()
+            events.push(was("stopped", "", CUT_OFF))
+            let told = resume_prompt(events)
+            assert told.contains("In blue") && !told.contains("Paint") && !told.contains("Editing a")
+        }
+    }
+}
+
+test "what others write while a conversation is shortened has a turn of its own, and none after a stop" {
+    // Also in a chat that had been stopped, whose agent is told with the next message what came in since.
+    for end in ["done", "stopped"] {
+        let events: Vec<vitals.core.Event> = [was("user", "Paint"), was(end, "", "")]
+        events.append_cloned(shortened("stopped", vitals.core.NEXT, [was("message", "${vitals.core.WAITS}Use dots", "b1"), was("message", "${vitals.core.WAITS}In blue")]))
+        events.push(was("user", "In blue"))
+        assert with_unread("In blue", events) == "In blue" && unread(events) == ["Use dots"]
+        // The person stopped it for good. Then it leaves the line, and goes with their next message.
+        let over: Vec<vitals.core.Event> = [was("user", "Paint"), was(end, "", "")]
+        over.append_cloned(shortened("stopped", "", [was("message", "${vitals.core.WAITS}Use dots", "b1")]))
+        over.push(was("user", "Next"))
+        assert with_unread("Next", over).split("Use dots").len() == 2
+    }
+}

@@ -407,21 +407,133 @@ class Api(unittest.TestCase):
         self.assertTrue(Model.seen[3]["body"]["messages"][-1]["content"].endswith("And no commas"))
         self.assertEqual((len(Model.seen), kinds().count("user"), kinds().count("read")), (4, 1, 2))
 
+    def write(self, id, text, **more): self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": text, **more})[0], 200)
+    def said(self, id, *kinds): return [e["text"] for e in self.events(id) if e["kind"] in kinds]
+
+    def test_a_message_of_the_person_does_not_wait_for_a_command_nor_end_it(self):
+        self.accounts("first")
+        waits = lambda name: ("run_command", {"command": f"while [ ! -e {self.dir}/{name} ]; do sleep 0.1; done; echo {name} passed", "description": "Test"})
+        touch = ("run_command", {"command": f"touch {self.dir}/second", "description": "Then"})
+        Model.script = {"first": [anthropic(waits("tests"), touch), anthropic("In cents then"), anthropic("Dots too"), anthropic(waits("more")), anthropic("All done")]}
+        id = self.start()
+        self.until(lambda: "tool" in [e["kind"] for e in self.events(id)])
+        self.write(id, "Use cents")
+        # It reads it while the command goes on, and what had not started did not run.
+        self.until(lambda: "In cents then" in self.said(id, "say"))
+        call, *results = Model.seen[1]["body"]["messages"][1:]
+        self.assertEqual((call["role"], [r["role"] for r in results]), ("assistant", ["user", "user"]))
+        shown = json.dumps(results[0])
+        self.assertTrue("goes on in the background" in shown and "did not run" in shown, shown)
+        self.assertTrue(results[1]["content"].endswith("Use cents") and "Then go on with the work you were at" in results[1]["content"], results[1])
+        self.assertFalse(os.path.exists(f"{self.dir}/second"))
+        a = self.wait(id, "working")
+        self.until(lambda: next(a for a in self.call("GET", "/api/state")[1]["agents"] if a["id"] == id)["answered"])
+        # It has answered. The next message starts a turn at once, and the command still runs.
+        self.write(id, "And dots")
+        self.until(lambda: "Dots too" in self.said(id, "say"))
+        self.assertEqual((self.said(id, "user"), self.said(id, "read")), (["Do it", "And dots"], ["Use cents"]))
+        # Its result comes once, and by itself. What an agent does after that works as ever.
+        open(f"{self.dir}/tests", "w").close()
+        self.until(lambda: len(Model.seen) == 4)
+        self.assertIn("tests passed", Model.seen[3]["body"]["messages"][-1]["content"])
+        self.assertEqual(len(self.said(id, "woke")), 1)
+        open(f"{self.dir}/more", "w").close()
+        self.wait(id, "idle")
+        told = [m for m in Model.seen[4]["body"]["messages"] if m["role"] == "user" and "tests passed" in json.dumps(m)]
+        self.assertEqual((len(Model.seen), len(told), self.said(id, "stopped", "error")), (5, 1, []))
+
+    def test_a_ctrl_c_for_a_message_leaves_an_open_step_to_the_person(self):
+        self.accounts("first")
+        lines = anthropic(("run_command", {"command": f"echo ran >> {self.dir}/ran", "description": "Note it"}))
+        Model.script = {"first": [(lines[0], lines[1], lines[2][:1] + [2] + lines[2][1:]), anthropic("In cents then")]}
+        id = self.call("POST", "/api/agents", {"dir": self.dir, "prompt": "Do it", "mode": "ask"})[1]["id"]
+        self.until(lambda: len(Model.seen) == 1)
+        self.write(id, "Use cents")
+        question = self.wait(id, "needs_you")["question"]
+        self.call("POST", f"/api/agents/{id}/stop?only=turn")
+        time.sleep(3)
+        a = self.wait(id, "needs_you")
+        self.assertEqual((a["question"], self.said(id, "read"), os.path.exists(f"{self.dir}/ran")), (question, [], False))
+        self.write(id, "yes", question=question)
+        self.wait(id, "idle")
+        self.assertEqual((open(f"{self.dir}/ran").read(), self.said(id, "read"), self.said(id, "say"), self.said(id, "stopped", "error")), ("ran\n", ["Use cents"], ["In cents then"], []))
+
+    def test_a_command_goes_on_behind_a_question_and_its_end_is_told_as_it_was(self):
+        """It prints more than a pipe holds while the agent waits for a yes, and its limit has passed when that comes."""
+        self.accounts("first")
+        build = ("run_command", {"command": f"sleep 4; head -c 3000000 /dev/zero | tr '\\0' x; echo; echo build passed; touch {self.dir}/built", "description": "Build", "timeout": 8})
+        note = ("run_command", {"command": f"touch {self.dir}/noted", "description": "Note it"})
+        Model.script = {"first": [anthropic(build), anthropic(note), anthropic("Done")]}
+        id = self.call("POST", "/api/agents", {"dir": self.dir, "prompt": "Do it", "mode": "ask"})[1]["id"]
+        self.write(id, "yes", question=self.wait(id, "needs_you")["question"])
+        began = time.time()
+        self.wait(id, "working")
+        self.write(id, "Use cents")
+        self.until(lambda: len(Model.seen) == 2)
+        question = self.wait(id, "needs_you")["question"]
+        self.until(lambda: os.path.exists(f"{self.dir}/built"))
+        time.sleep(max(0, began + 10 - time.time()))
+        self.assertFalse(os.path.exists(f"{self.dir}/noted"))
+        self.write(id, "yes", question=question)
+        self.wait(id, "idle")
+        told = Model.seen[-1]["body"]["messages"][-1]["content"]
+        self.assertTrue("build passed" in told and "has ended. What it printed" in told and "Stopped after" not in told, told[-400:])
+        self.assertTrue(os.path.exists(f"{self.dir}/noted"))
+
+    def test_only_the_person_moves_a_command_and_a_stop_ends_it_there_too(self):
+        self.accounts("first")
+        mark = f"{6000 + os.getpid() % 1000}.5"
+        Model.script = {"first": [anthropic("I am the other one"), anthropic(("run_command", {"command": f"sleep {mark}", "description": "Wait", "timeout": 600})), anthropic("Yes")]}
+        other = self.start()
+        self.wait(other, "idle")
+        id = self.start()
+        self.until(lambda: self.running(f"sleep {re.escape(mark)}"))
+        self.write(id, "Use dots", **{"from": other})
+        time.sleep(4)
+        self.assertEqual((len(Model.seen), self.said(id, "read")), (2, []))
+        self.write(id, "Use cents")
+        self.until(lambda: "Yes" in self.said(id, "say"))
+        self.assertEqual((self.said(id, "read"), len(self.running(f"sleep {re.escape(mark)}"))), (["Use dots", "Use cents"], 1))
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "stopped", seconds=10)
+        self.until(lambda: not self.running(f"sleep {re.escape(mark)}"))
+
+    def test_what_it_writes_ends_first_unless_the_person_presses_for_their_message(self):
+        self.accounts("first")
+        lines = anthropic("First half", pause=0)
+        slow = lambda seconds: (lines[0], lines[1], lines[2][:4] + [seconds] + lines[2][4:])
+        for press in (False, True):
+            Model.seen.clear()
+            Model.script = {"first": [slow(3 if not press else 30), anthropic("In cents then")]}
+            id = self.start()
+            self.until(lambda: len(Model.seen) == 1)
+            time.sleep(0.5)
+            self.write(id, "Use cents")
+            if press: self.call("POST", f"/api/agents/{id}/stop?only=turn")
+            else:
+                time.sleep(1)
+                self.assertEqual(len(Model.seen), 1)
+            self.wait(id, "idle", seconds=10)
+            # What it had written by then is not lost, for the person or for itself.
+            self.assertEqual((self.said(id, "say"), self.said(id, "user"), self.said(id, "read"), self.said(id, "stopped")), (["First half", "In cents then"], ["Do it"], ["Use cents"], []))
+            self.assertIn("First half", json.dumps(Model.seen[1]["body"]["messages"][1]))
+
     def test_a_message_brings_what_the_person_ran_into_the_turn_that_runs(self):
         self.accounts("first")
         waits = ("run_command", {"command": f"while [ ! -e {self.dir}/go ]; do sleep 0.1; done", "description": "Wait"})
-        Model.script = {"first": [anthropic(waits), anthropic("Now with cents")]}
+        Model.script = {"first": [anthropic(waits), anthropic("Now with cents"), anthropic("All done")]}
         id = self.start()
         self.until(lambda: [e for e in self.events(id) if e["kind"] == "tool"])
         self.call("POST", f"/api/agents/{id}/run", {"command": "echo hi"})
         self.until(lambda: [e for e in self.events(id) if e["kind"] == "ran"])
-        for text in ("Use cents", "And round up"): self.call("POST", f"/api/agents/{id}/prompt", {"text": text})
-        time.sleep(1)
+        for text in ("Use cents", "And round up"): self.write(id, text)
+        self.until(lambda: "Now with cents" in self.said(id, "say"))
         open(f"{self.dir}/go", "w").close()
         self.wait(id, "idle")
         first, second = [m["content"] for m in Model.seen[1]["body"]["messages"][-2:]]
-        self.assertTrue(first.startswith("Use cents") and first.endswith("$ echo hi\nhi\n(exit status 0)"), first)
-        self.assertEqual((second, len(Model.seen)), ("And round up", 2))
+        self.assertTrue("\n\nUse cents\n\n[Vitals: since" in first and first.endswith("$ echo hi\nhi\n(exit status 0)"), first)
+        self.assertTrue(second.endswith("]\n\nAnd round up"), second)
+        self.assertEqual((json.dumps(Model.seen[-1]["body"]).count("$ echo hi"), len(Model.seen)), (1, 3))
 
     def test_commands_take_turns_while_the_computer_is_busy(self):
         """Two agents want to run something heavy, and there is room for one. The other goes on when the first one crashes."""

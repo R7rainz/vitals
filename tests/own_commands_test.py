@@ -139,10 +139,12 @@ if words.startswith("/compact"):
     with open(f"{folder}/{new}.jsonl", "w") as f: f.write("half")
     say(type="system", subtype="init", session_id=new, model="m")
     if how == "hangs": time.sleep(60)
-    if how == "works": say(type="system", subtype="compact_boundary", session_id=new, compact_metadata={"trigger": "manual", "pre_tokens": 155000, "post_tokens": 4570})
-    say(type="result", is_error=False, result="" if how == "works" else "Error: No messages to compact", total_cost_usd=0.02, usage={"input_tokens": 0, "output_tokens": 0},
+    if how == "slow": time.sleep(3)
+    if how in ("works", "slow"): say(type="system", subtype="compact_boundary", session_id=new, compact_metadata={"trigger": "manual", "pre_tokens": 155000, "post_tokens": 4570})
+    say(type="result", is_error=False, result="" if how in ("works", "slow") else "Error: No messages to compact", total_cost_usd=0.02, usage={"input_tokens": 0, "output_tokens": 0},
         modelUsage={"m": {"inputTokens": 155000, "outputTokens": 800}})
 else:
+    if words.startswith("BIG"): time.sleep(60)
     say(type="system", subtype="init", session_id=new, model="m")
     with open(f"{folder}/{new}.jsonl", "a") as f: f.write(words + "\\n")
     if words == "long": time.sleep(2)
@@ -229,6 +231,58 @@ class Compact(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Which number?"})
         self.wait(id, "idle")
         self.assertEqual(self.runs()[-1]["old"], old)
+
+    def idle_after(self, id, runs):
+        self.assertTrue(self.until(lambda: len(self.runs()) == runs, seconds=15), [r["words"] for r in self.runs()])
+        self.wait(id, "idle")
+        return self.runs()[-1]
+
+    def test_a_message_comes_after_the_summary_and_with_ctrl_c_before_it(self):
+        id, old = self.talk("hello")
+        write = lambda text: self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": text})[0], 200)
+        press = lambda: self.call("POST", f"/api/agents/{id}/stop?only=turn", {})[1]["note"]
+        self.compact(id, "slow")
+        self.assertTrue(self.until(lambda: len(self.runs()) == 2))
+        write("Which number?")
+        run = self.idle_after(id, 3)
+        self.assertEqual([r["words"] for r in self.runs()], ["hello", "/compact", "Which number?"])
+        self.assertTrue(run["old"] == self.runs()[1]["new"] != old, self.runs())
+        self.compact(id, "hangs")
+        self.assertTrue(self.until(lambda: len(self.runs()) == 4))
+        time.sleep(1.5)  # so soon after a message that waited, Ctrl+C may still be meant for that one
+        write("And now?")
+        self.assertEqual(press(), "Your message goes first. The conversation stays as long as it is")
+        # It is told nothing of work that was put aside, because there was none.
+        again = self.idle_after(id, 5)
+        self.assertEqual((again["words"], again["old"]), ("And now?", run["new"]))
+        self.assertIn("The agent still knows the whole conversation", self.events(id, "stopped")[-1]["text"])
+        self.assertEqual([e["text"] for e in self.events(id, "user")], ["hello", "Which number?", "And now?"])
+
+    def test_ctrl_c_is_for_messages_and_what_was_put_aside_comes_once(self):
+        id, _ = self.talk("hello")
+        write = lambda text: self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": text})[0], 200)
+        press = lambda: self.call("POST", f"/api/agents/{id}/stop?only=turn", {})[1]["note"]
+        # With only that waiting it stops the turn as always.
+        write("long")
+        self.assertTrue(self.until(lambda: len(self.runs()) == 2))
+        self.compact(id, "works")
+        self.assertEqual(press(), "")
+        self.idle_after(id, 3)
+        self.assertEqual(([r["words"] for r in self.runs()], [e["text"] for e in self.events(id, "stopped")]), (["hello", "long", "/compact"], ["Stopped"]))
+        # A request that no engine began with goes along with the message it made room for, with what the person ran before it.
+        self.call("POST", f"/api/agents/{id}/run", {"command": "echo a$((40 + 2))b"})
+        self.assertTrue(self.until(lambda: self.events(id, "ran")))
+        write("BIG TASK")
+        self.assertTrue(self.until(lambda: len(self.runs()) == 4))
+        self.compact(id, "works", "keep the names")
+        write("Use cents")
+        self.assertEqual(press(), "It reads your message now, then goes on with its work")
+        self.idle_after(id, 6)
+        write("Thanks")
+        self.idle_after(id, 7)
+        told = [r["words"] for r in self.runs()[3:]]
+        self.assertEqual([[t.count(w) for w in ("BIG TASK", "a42b", "Use cents")] for t in told], [[1, 1, 0], [1, 1, 1], [0, 0, 0], [0, 0, 0]], told)
+        self.assertEqual(told[2:], ["/compact keep the names", "Thanks"])
 
     def test_it_waits_for_the_turn_and_is_never_read_as_a_message(self):
         id, _ = self.talk("hello")

@@ -213,6 +213,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **What an agent is told to look up in a file it may not be able to read.** Outside of its folder `ask` wants a yes for every look, and our own
   engine reads nothing there. Give it a tool of ours, which every mode and engine lets through, such as `look_back`.
 
+- **To let Claude Code read a message sooner, we ended its turn, and with it a command that had run for minutes.** Its input takes a `control_request`
+  that keeps both (2.1.358): `background_tasks` moves a command away, only after its `task_started` came about 3 seconds after the start, and
+  `interrupt` cuts off what it writes. After that one it tells the model to stop and wait, so the message has to say that the work goes on.
 - **A list of beginnings does not tell whose words a text holds.** 295 of 1,621 "messages of the person" in old chats were notes of a program and
   words of other agents. Read how the program that wrote the file decides it, take that rule, and call the rest not certain.
 - **An id in a file is the person's, also in our copy of it.** Copying a conversation to a second login under its id wrote over a longer one that lay
@@ -231,6 +234,8 @@ start one.
   so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.
 - **A test failed about once in three full runs and never alone.** The stray `s` in the failed screen was the clue: the first letter of a sent message was
   still on disk as a draft, and a second window took it for new writing. Read every letter of a failed screen before you blame the load.
+- **A shorter wait for an engine that hangs lost a whole request.** It was ended before it had read anything, and the next turn only got the new message,
+  while the chat said that the work goes on. Before you end something sooner, ask what it had been given, and hand that on until somebody has used it.
 - **A list of 100,000 files was let go, and the app stayed 30 MB bigger, also after `trim_heap`.** macOS keeps freed blocks of some megabytes for the
   program, which 20 lines of C show too. What needs much memory for a moment belongs in a short process of its own, as `vitals files` does it.
 - **After any `!` the person's messages no longer reached the turn that ran.** The output went into `Job.note`, and a job with a note never joins a

@@ -25,6 +25,13 @@ pub fn delete(caller: Caller, path: str) -> str needs { http.Client, std.sys.Ran
     call(caller, http.ClientRequest.delete("http://127.0.0.1:${caller.port}$path"))?
 }
 
+/// Whether the person wrote something that the agent reads as soon as this step ends. A tool of ours that only waits asks this about once a
+/// second. On `true` it returns what it has, says how to get the rest, and leaves what it waited for running. Without an answer it waits on.
+pub fn person_waits(caller: Caller) -> bool needs { http.Client, std.sys.Random, std.sys.Fs } {
+    let v = std.json.Value.parse(get(caller, "/api/agents/${caller.agent}/waits") ?? return false) ?? return false
+    if v.get_view("person") is .Some(p) { p.as_bool() ?? false } else { false }
+}
+
 /// The key, once the program on the port has shown that it knows it. Whoever has the key can run commands here, and
 /// after a crash any program may have taken the port.
 pub fn key_for(caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs } fails { DaemonError } {

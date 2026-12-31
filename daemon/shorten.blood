@@ -33,7 +33,9 @@ fn ask_to_shorten(id: str, wish: str) needs { vitals.core.Hub, Queue, Notices, h
 fn may_shorten(a: vitals.core.Agent) -> bool needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     let why = if Queue.is_closed() { "Vitals closed" } else { cannot_shorten(a) }
     if why.is_empty() { return true }
-    tell(a.id, if a.doing == vitals.engines.SHORTENING { "error" } else { "note" }, not_shortened(why).text)
+    let e = vitals.core.Event { agent: a.id.clone(), detail: vitals.core.SHORTENED, ..not_shortened(why) }
+    if a.doing != vitals.engines.SHORTENING { e.kind = "note"; e.ok = true }
+    publish(e)
     false
 }
 
@@ -46,9 +48,15 @@ fn shorten_chat(a: vitals.core.Agent, wish: str, setup: str, port: u64, vars: Ve
     let turn = vitals.engines.Turn { shortens: true, ..turn_for(a, wish, port, 0) }
     let end = if turn.accounts.is_empty() { vitals.core.Event.of("paused", "") } else { run_part(turn, began, setup, 0, path_of(vars), mut held) }
     let e = after_shortening(end, Queue.is_closed())
-    if e.kind == "stopped" { e.why = why_stopped(a.id) }
-    publish(vitals.core.Event { agent: a.id.clone(), ..e })
+    if e.kind == "stopped" && Queue.makes_room(a.id) { e.why = vitals.core.NEXT.clone() }
+    publish(vitals.core.Event { agent: a.id.clone(), detail: vitals.core.SHORTENED, ..e })
 }
+
+/// Whether `e` ends such a turn.
+fn ends_short(e: vitals.core.Event) -> bool { e.kind is "done" | "stopped" | "error" && e.detail == vitals.core.SHORTENED }
+
+/// Whether `e` begins one. While it runs, messages wait as in any turn.
+fn begins_short(e: vitals.core.Event) -> bool { e.kind == "status" && e.text == vitals.engines.SHORTENING }
 
 /// The end of such a turn as the chat shows it.
 fn after_shortening(end: vitals.core.Event, closed: bool) -> vitals.core.Event {
