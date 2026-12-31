@@ -8,6 +8,10 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 - In every box you type in, `Option+Backspace` takes back a word, `Option+Left` and `Option+Right` move by words, `Option+D` takes the next word, and `Cmd+Backspace` takes back the line, in terminals that send these keys.
 
+### Repaired
+
+- Agents find the programs that your own shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust.
+
 ## 0.1.1 (2026-12-31)
 
 A new look, and your chats from jcode and Claude Code.
