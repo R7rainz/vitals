@@ -1,5 +1,6 @@
 /// Joins the scene to the page: which box belongs to which stop, how far the page has scrolled, where the pointer is, and when the light may load.
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useStopped } from "@/lib/play"
 import { LEAD, share, TEAM } from "@/parts/story"
 import { clamp } from "@/space/lens"
 import { BLUE, MINT, Space, WHITE, type Hung, type Stop } from "@/space/space"
@@ -20,7 +21,7 @@ const useMedia = (query: string, before: boolean) => useSyncExternalStore((see) 
 
 export function useSpace() {
   const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), slots = useRef<Partial<Record<StopName, HTMLElement>>>({}), space = useRef<Space>(undefined), lead = useRef<Lead>(undefined), hung = useRef(new Map<HTMLElement, Hung>())
-  const [ready, setReady] = useState(false), [failed, setFailed] = useState(false), wide = useMedia("(min-width: 1100px)", true), still = useMedia("(prefers-reduced-motion: reduce)", false), drawn = wide ? DRAWN.wide : DRAWN.narrow
+  const [ready, setReady] = useState(false), [failed, setFailed] = useState(false), wide = useMedia("(min-width: 1100px)", true), still = useMedia("(prefers-reduced-motion: reduce)", false), stopped = useStopped(), drawn = wide ? DRAWN.wide : DRAWN.narrow
 
   useLayoutEffect(() => {
     const s = new Space(box.current!, canvas.current!, TEAM.map((h, k) => ({ hue: HUES[k], free: h.list === false, shown: { done: share(h, h.begin), flat: h.ask ? 1 : 0, out: 1 } })), still), page = document.documentElement, c = canvas.current!
@@ -37,7 +38,7 @@ export function useSpace() {
         const light = await makeLight(c, s.most)
         if (gone) return light.free()
         lead.current = makeLead(s)
-        if (s.opens && scrollY < 40) lead.current.open(() => { opened(); dispatchEvent(new Event("scroll")) })
+        if (s.opens && scrollY < 40 && !s.still) lead.current.open(() => { opened(); dispatchEvent(new Event("scroll")) })
         else opened()
         s.give(light); setReady(true)
       } catch { opened(); s.show(); setFailed(true) }
@@ -70,6 +71,7 @@ export function useSpace() {
     void document.fonts?.ready.then(size)
     return () => { sight.disconnect(); removeEventListener("scroll", scroll); removeEventListener("resize", size); removeEventListener("pointermove", point); document.removeEventListener("visibilitychange", see) }
   }, [drawn, still])
+  useEffect(() => { if (stopped) lead.current?.end(); space.current!.hold(still || stopped) }, [still, stopped])
 
   /// For a ref: hangs the element at its place in space.
   const hang = useCallback((h: Omit<Hung, "el">) => (el: HTMLElement | null) => {
@@ -86,6 +88,6 @@ export function useSpace() {
     again: () => { TEAM.forEach((_, k) => k !== LEAD && space.current?.set(k, { done: 0, flat: 0, out: 0 })); setTimeout(() => space.current?.beat(LEAD, 1), 350) },
     come: (k: number) => space.current?.set(k, { out: 1 }),
   }), [])
-  return useMemo(() => ({ box, canvas, slot, hang, space, drawn, wide, ready, failed, still, on }), [slot, hang, drawn, wide, ready, failed, still, on])
+  return useMemo(() => ({ box, canvas, slot, hang, space, drawn, wide, ready, failed, still, stopped, on }), [slot, hang, drawn, wide, ready, failed, still, stopped, on])
 }
 export type Scene = ReturnType<typeof useSpace>

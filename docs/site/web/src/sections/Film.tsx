@@ -34,7 +34,7 @@ export function Film({ scene, back }: { scene: Scene; back: { current: () => voi
   }, [])
   useEffect(() => {
     const v = video.current!, s = scene.space.current!
-    if (scene.still) return
+    if (scene.still || scene.stopped) return v.pause()
     let frame = 0, before = -1, mine = false
     const run = () => {
       frame = requestAnimationFrame(run)
@@ -63,7 +63,7 @@ export function Film({ scene, back }: { scene: Scene; back: { current: () => voi
         <Slab scene={scene} stop="app" k={-1} grows={GROWS[kind]} name="The app" className="app">
           {/* It begins where the helpers are there, and the one that asks does so soon. */}
           <video key={told.src} ref={video} src={told.src + ".mp4"} onLoadedMetadata={(e) => { e.currentTarget.currentTime = told.team }} poster={near || scene.still || scene.failed ? `${told.src}.webp` : undefined} muted loop playsInline preload="none" aria-label={words.alt} />
-          <noscript><img src="film.webp" alt={words.alt} loading="lazy" /></noscript>
+          <noscript><picture><source media="(min-width: 1100px)" srcSet="film.webp" /><img src="film-phone.webp" alt={words.alt} loading="lazy" /></picture></noscript>
         </Slab>
       </Slot>
     </section>

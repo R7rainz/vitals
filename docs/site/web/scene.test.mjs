@@ -105,3 +105,13 @@ test("without movement a new team is there at once, and an answer leads to the e
   const { at, state, log } = change(change(w, { do: "answer", k, option: 1 }), { do: "finish", k }).live[k]
   assert.deepEqual([at, state], [OWN[k].steps.length, "done"]); assert.equal(log.at(-1).what, OWN[k].steps.at(-1).what)
 })
+
+test("stopped, the scene is where it was going, and what the visitor does shows at once", () => {
+  const s = new Space({ getBoundingClientRect: () => ({ left: 0, top: 0 }) }, { style: {} }, TEAM.map(() => ({ hue: [1, 1, 1], shown: { done: 0, flat: 0, out: 0 } })), false)
+  s.beat(0, 0.75); s.set(2, { out: 1 }); s.point(0.5, 0.5); s.hold(true)
+  assert.deepEqual([s.strands[0].shown.done, s.strands[0].beats.length, s.strands[2].shown.out], [0.75, 0, 1])
+  s.beat(0, 1); s.point(1, 1)
+  assert.equal(s.strands[0].shown.done, 1); assert.equal(s.pointer.tx, 0)
+  s.hold(false); s.beat(0, 0.5)
+  assert.equal(s.strands[0].beats.length, 1)
+})

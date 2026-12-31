@@ -3,11 +3,18 @@ import { Fragment, useState } from "react"
 import { Check, Copy } from "lucide-react"
 import { cn } from "cn"
 import { depth, dots, line } from "@/lib/beat"
+import { stop, useStopped } from "@/lib/play"
 
 export const INSTALL = "curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh"
 const LINKS = [["Guide", "guide/"], ["Keys", "guide/#keys"], ["What is new", "guide/#what-is-new"], ["Source", "https://github.com/R7rainz/vitals"]]
 
 const D = depth(4, 5), V = dots(line(0, 1, { x: 10, y: 2, D, wide: 0, step: 0, nest: 0, open: 0 }), 2, 0, 4).filter((d) => d.part < 4)
+/// Stops all that moves by itself, and lets it go on. The same sign as on the recordings of the guide.
+export function Stop() {
+  const stopped = useStopped()
+  return <button type="button" className="stop" aria-label={stopped ? "Start the movement" : "Stop the movement"} onClick={() => stop(!stopped)}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={stopped ? "M5 3l8 5-8 5z" : "M4 3h3v10H4zM9 3h3v10H9z"} /></svg></button>
+}
+
 /// The V of round dots. The line comes in from the left and beats once.
 const Mark = ({ className }: { className?: string }) => (
   <svg viewBox={`0 0 ${D + 12} ${D + 4}`} className={cn("mark h-[1em] w-auto text-mint", className)} fill="currentColor" aria-hidden="true">

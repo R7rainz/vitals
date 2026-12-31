@@ -112,8 +112,10 @@ export function useStory(moves: boolean, held: () => boolean, on: Told) {
     team.forEach((_, k) => k !== LEAD && due.current.push({ at: at + 1900 + k * 420, act: { do: "come", k } }))
   }, [moves])
   useEffect(() => {
-    if (!moves) return
+    // What is on its way arrives before everything stands still, or a helper would be missing.
+    if (!moves) { for (const { act: a } of due.current) { act(a); if (a.do === "come") calls.current.come(a.k) } due.current = []; return }
     const start = performance.now()
+    over.current = 0
     // The first steps come one after the other, soon after the page is there.
     last.current = TEAM.map((h, k) => start - h.pace + 1500 + [0, 0, 0, 2600, 1300][k])
     let asked = start, before = start

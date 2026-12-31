@@ -17,6 +17,8 @@ export function makeLead(s: Space) {
       s.way = STOP.signal; s.beat(LEAD, 1)
       opening = gsap.timeline({ onUpdate: wake, onComplete: () => { opening = undefined; done() } }).to(s, { way: STOP.team, duration: 2, ease: "none" }, 1)
     },
+    /// The V is open at once.
+    end() { opening?.progress(1) },
     free() { opening?.kill(); gsap.killTweensOf(s) },
   }
 }

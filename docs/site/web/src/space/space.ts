@@ -61,7 +61,7 @@ export class Space {
   private light?: Light; private frame = 0; private before = 0; private awake = 2; private seen = true; private size = { w: 0, h: 0, ratio: 1, slow: 0, count: 0, sum: 0, mean: 0 }
   private pointer = { x: 0, y: 0, tx: 0, ty: 0 }
   private data = new Float32Array(0); private pos: Float32Array; private own: Float32Array; private there: Float32Array
-  readonly box: HTMLElement; readonly canvas: HTMLCanvasElement; readonly still: boolean
+  readonly box: HTMLElement; readonly canvas: HTMLCanvasElement; still: boolean
   /// How many beads there are at most, for `makeLight`.
   get most() { return this.strands.length * MANY }
 
@@ -79,7 +79,15 @@ export class Space {
     this.wake()
   }
   set(k: number, to: Partial<Shown>) { Object.assign(this.strands[k].to, to); if (this.still) Object.assign(this.strands[k].shown, to); this.wake() }
-  point(x: number, y: number) { this.pointer.tx = x; this.pointer.ty = y; this.wake() }
+  /// Holds everything where it was going. What the visitor does still shows, at once and without a beat.
+  hold(on: boolean) {
+    this.still = on
+    // The view follows the mouse softly, and that ends here too.
+    if (on) { this.pointer.tx = this.pointer.x; this.pointer.ty = this.pointer.y }
+    if (on) for (const s of this.strands) { for (const b of s.beats) s.to.done = b.done; s.beats = []; s.flash = 0; Object.assign(s.shown, s.to) }
+    this.wake()
+  }
+  point(x: number, y: number) { if (this.still) return; this.pointer.tx = x; this.pointer.ty = y; this.wake() }
   wake() { this.awake = 3; if (!this.frame && this.seen) this.frame = requestAnimationFrame(this.tick) }
   see(yes: boolean) { this.seen = yes; if (yes) this.wake(); else { cancelAnimationFrame(this.frame); this.frame = 0; this.before = 0 } }
 
