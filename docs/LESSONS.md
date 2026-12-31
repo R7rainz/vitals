@@ -176,6 +176,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   (SIGSTOP) left halted commands behind when Vitals was killed, because the runner was gone too. Listening for SIGHUP in the runner did
   not cure it. Kill Vitals in the middle of a stop before you trust such a change.
 
+## The website
+
+- **A still picture of light with a clear ground weighed ten times as much** (526 KB, not 47 KB as WebP), because every faint glow is stored a second time.
+  Take it on black and lay it on the page with `mix-blend-mode: screen`.
+- **A test that scrolled while the V opened found a fault that no visitor sees**, and two repairs were made for it. A test of the scene moves the page only
+  as the page moves itself. When a test and a picture disagree, find out which of them is wrong before you repair.
+
 ## Starting and closing
 
 - **`Fs.write_atomic` makes a new file that everybody may read (0644), `Fs.write` one that is private (0600).** A change

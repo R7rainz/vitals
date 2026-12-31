@@ -111,8 +111,15 @@ Vitals is open to everybody. Fix a typo, try it on your Linux, or build the thin
 - [An idea or a bug?](https://github.com/R7rainz/vitals/issues/new/choose) Tell us. No code needed
 - [AGENTS.md](AGENTS.md) and [docs/LESSONS.md](docs/LESSONS.md) are for the agents you bring along, and good reading for people too
 
+## Credits
+
+Vitals is made by [R7rainz](https://github.com/R7rainz) with the help of AI agents, and written in [Blood](https://blood-lang.org). It runs
+[Claude Code](https://claude.com/product/claude-code) with your login or key, and is a program you talk to, like Claude Code and
+[jcode](https://github.com/1jehuang/jcode). It does not belong to Anthropic and is not endorsed by it. The website names whose
+[work it uses](https://r7rainz.github.io/vitals/).
+
 ## Licence
 
 [MIT](LICENSE). Use it, change it, sell it, and keep the notice. Vitals contains parts of [Blood](https://blood-lang.org), which is
-MIT too. The website uses work of others under licences of their own, such as the parts of React Bits:
+MIT too. The website uses work of others under licences of their own, such as its fonts and GSAP:
 [docs/site/web/THIRD-PARTY-NOTICES.md](docs/site/web/THIRD-PARTY-NOTICES.md).

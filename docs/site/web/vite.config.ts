@@ -19,14 +19,13 @@ const written: Plugin = {
   },
 }
 
-/// The film of the app from the README, the one for phones, a still picture of each, and the licences of others.
+/// The still pictures of the scene, the recording of the app for a wide and a narrow window, the picture for posted links, and the licences of others.
 const along: Plugin = {
   name: "along",
   apply: "build",
   generateBundle() {
-    const licences = ["THIRD-PARTY-NOTICES.md", "src/react-bits/LICENSE.md", ...readdirSync(at("src/fonts")).filter((f) => f.endsWith(".txt")).map((f) => "src/fonts/" + f)]
-    this.emitFile({ type: "asset", fileName: "demo.gif", source: readFileSync(at("../../media/demo.gif")) })
-    for (const fileName of ["demo-still.png", "demo-phone.gif", "demo-phone-still.png"]) this.emitFile({ type: "asset", fileName, source: readFileSync(at(fileName)) })
+    const licences = ["THIRD-PARTY-NOTICES.md", ...readdirSync(at("src/fonts")).filter((f) => f.endsWith(".txt")).map((f) => "src/fonts/" + f)]
+    for (const fileName of readdirSync(at("media"))) this.emitFile({ type: "asset", fileName, source: readFileSync(at("media/" + fileName)) })
     this.emitFile({ type: "asset", fileName: "third-party-notices.txt", source: licences.map((f) => readFileSync(at(f), "utf8")).join("\n\n") })
   },
 }

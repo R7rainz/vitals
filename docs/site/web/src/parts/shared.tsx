@@ -1,5 +1,5 @@
 /// The mark, the name, the header and the line that installs Vitals.
-import { Fragment, useState, useSyncExternalStore } from "react"
+import { Fragment, useState } from "react"
 import { Check, Copy } from "lucide-react"
 import { cn } from "cn"
 import { depth, dots, line } from "@/lib/beat"
@@ -10,7 +10,7 @@ const LINKS = [["Guide", "guide/"], ["Keys", "guide/#keys"], ["What is new", "gu
 const D = depth(4, 5), V = dots(line(0, 1, { x: 10, y: 2, D, wide: 0, step: 0, nest: 0, open: 0 }), 2, 0, 4).filter((d) => d.part < 4)
 /// The V of round dots. The line comes in from the left and beats once.
 const Mark = ({ className }: { className?: string }) => (
-  <svg viewBox={`0 0 ${D + 12} ${D + 4}`} className={cn("mark h-[1em] w-auto", className)} fill="currentColor" aria-hidden="true">
+  <svg viewBox={`0 0 ${D + 12} ${D + 4}`} className={cn("mark h-[1em] w-auto text-mint", className)} fill="currentColor" aria-hidden="true">
     {V.map((d, i) => <circle key={i} cx={d.x} cy={d.y} r={1.5} opacity={d.part || d.way === 0 ? 1 : d.way < -5 ? 0.35 : 0.65} style={{ "--flat": `${2 - d.y}px`, animationDelay: `${300 + i * 35}ms` } as React.CSSProperties} />)}
   </svg>
 )
@@ -25,27 +25,19 @@ export const Header = () => (
   </header>
 )
 
-export function Install({ className, button }: { className?: string; button?: string }) {
+export function Install({ className }: { className?: string }) {
   const [said, say] = useState("")
   const copy = async () => {
     try { await navigator.clipboard.writeText(INSTALL); say("Copied") } catch { say("Not copied") }
     setTimeout(() => say(""), 1600)
   }
   return (
-    <div className={cn("flex items-stretch rounded-md font-mono text-[min(12px,3vw)] leading-[1.6] md:text-[13px]", className)}>
+    <div className={className}><div className="install">
       {/* It breaks only after a slash of the address, or before the address or the pipe. */}
-      <code className="min-w-0 self-center px-4 py-3 max-md:pr-2 md:py-3.5">{INSTALL.split(/(?<=\/)(?!\/)|(?<= )(?=https|\|)/).map((part) => <Fragment key={part}><span className="whitespace-nowrap">{part}</span><wbr /></Fragment>)}</code>
-      <button type="button" onClick={copy} aria-label="Copy the install line" className={cn("ml-auto flex w-12 shrink-0 items-center justify-center gap-2 rounded-r-md font-sans text-[15px] font-semibold transition-[filter] hover:brightness-110 active:brightness-95 md:w-24", button)}>
+      <code>{INSTALL.split(/(?<=\/)(?!\/)|(?<= )(?=https|\|)/).map((part) => <Fragment key={part}><span className="whitespace-nowrap">{part}</span><wbr /></Fragment>)}</code>
+      <button type="button" onClick={copy} aria-label="Copy the install line" className="button is-first">
         {said === "Copied" ? <Check className="size-4" /> : <Copy className="size-4" />}<span aria-live="polite" className="max-md:sr-only">{said || "Copy"}</span>
       </button>
-    </div>
+    </div></div>
   )
 }
-
-const NARROW = "(max-width: 1023px)"
-/// Whether the window has room for one column only. The build has no window and takes it for wide.
-export const useNarrow = () => useSyncExternalStore((see) => {
-  const m = matchMedia(NARROW)
-  m.addEventListener("change", see)
-  return () => m.removeEventListener("change", see)
-}, () => matchMedia(NARROW).matches, () => false)

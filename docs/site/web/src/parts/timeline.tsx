@@ -5,9 +5,10 @@ import { cn } from "cn"
 import { clamp, inOut } from "@/lib/beat"
 import { usePlay } from "@/lib/play"
 
-/// `beats` are the dots where a step stands, `off` the stretches where nothing runs, `then` the colour from a dot on.
-export type Track = { color: string; beats: number[]; off?: [number, number][]; then?: [number, string] }
+/// `beats` are the dots where a step stands, `off` the stretches where nothing runs, `then` the colour from a dot on, `last` the one of the newest step.
+export type Track = { color: string; beats: number[]; off?: [number, number][]; then?: [number, string]; last?: string }
 const PITCH = 10, TOP = 6
+const colorOf = (t: Track, i: number) => (t.last && Math.abs(i - t.beats[t.beats.length - 1]) <= 1 ? t.last : t.then && i >= t.then[0] ? t.then[1] : t.color)
 /// How high a picture of so many lines is, and where line k of it lies, as parts of the whole.
 export const placeOf = (k: number, lines: number, row: number) => (TOP + k * row) / (TOP * 2 + 17 + (lines - 1) * row)
 
@@ -34,7 +35,7 @@ export function Timeline({ tracks, count = 64, seconds = 3.6, row = 34, classNam
     <svg ref={svg} viewBox={`0 0 ${count * PITCH} ${TOP * 2 + 17 + (tracks.length - 1) * row}`} className={cn("block h-auto w-full", className)} aria-hidden="true">
       {tracks.map((t, k) => Array.from({ length: count }, (_, i) => {
         const d = dot(t, i, count + 3)
-        return <circle key={`${k}-${i}`} cx={PITCH / 2 + i * PITCH} cy={TOP + k * row + d.dip} r={3.3} opacity={d.light} fill={t.then && i >= t.then[0] ? t.then[1] : t.color} />
+        return <circle key={`${k}-${i}`} cx={PITCH / 2 + i * PITCH} cy={TOP + k * row + d.dip} r={3.3} opacity={d.light} fill={colorOf(t, i)} />
       }))}
     </svg>
   )

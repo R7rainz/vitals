@@ -57,5 +57,5 @@ test("a posted link has words and a picture", () => {
 
 test("the words are in the front page without JavaScript", () => {
   const text = pages["index.html"].replace(/<script[^]*?<\/script>/g, "").replace(/<[^>]+>/g, "")
-  for (const words of ["Vitals is early", "made with the help of AI agents", "Your old chats come along", "curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh"]) assert.ok(text.includes(words), words)
+  for (const words of ["Keep a pulse", "Two old tests expect", "Vitals is early", "Whose work this is", "made with the help of AI agents", "Your old chats come along", "curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh"]) assert.ok(text.includes(words), words)
 })

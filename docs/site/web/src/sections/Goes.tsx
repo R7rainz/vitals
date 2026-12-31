@@ -2,20 +2,20 @@
 import { useRef, useState } from "react"
 import { cn } from "cn"
 import { computer, old, on, themes } from "@/content"
-import { CORAL, LEAF, MINT, PAPER, SKY, SUN } from "@/lib/colors"
+import { BLUE, MINT, SILVER, WHITE } from "@/lib/colors"
 import { useScenes } from "@/lib/play"
 import { App, Beat, Row, Share } from "@/parts/app"
 import { Said, Small, Text, Title } from "@/parts/text"
 import { placeOf, Timeline, type Track } from "@/parts/timeline"
 
-/// What each line shows, and the words under it: at which dot of the 64 they begin.
+/// What each line shows, and the words under it: at which dot of the 64 they begin. The newest step is mint, and a second login is blue.
 const every = (from: number, to: number, by: number) => Array.from({ length: Math.ceil((to - from) / by) }, (_, i) => from + i * by)
 const LINES: { track: Track; marks: [number, string][] }[] = [
-  { track: { color: LEAF, beats: every(4, 62, 9) }, marks: [[0, "app open"], [27, "app closed"]] },
-  { track: { color: SUN, beats: every(4, 62, 9), then: [31, SKY] }, marks: [[0, "login main"], [31, "login work"]] },
-  { track: { color: CORAL, beats: [4, 12, 20, 42, 50, 58], off: [[25, 38]] }, marks: [[0, "at work"], [25, "off"], [38, "goes on"]] },
-  { track: { color: MINT, beats: [54] }, marks: [[0, "now"], [51, "20 min"]] },
-  { track: { color: SKY, beats: [5, 18, 31, 44, 57] }, marks: [[3, "Mon"], [16, "Tue"], [29, "Wed"], [42, "Thu"], [55, "Fri"]] },
+  { track: { color: SILVER, beats: every(4, 62, 9), last: MINT }, marks: [[0, "app open"], [27, "app closed"]] },
+  { track: { color: SILVER, beats: every(4, 62, 9), then: [31, BLUE] }, marks: [[0, "login main"], [31, "login work"]] },
+  { track: { color: SILVER, beats: [4, 12, 20, 42, 50, 58], off: [[25, 38]], last: MINT }, marks: [[0, "at work"], [25, "off"], [38, "goes on"]] },
+  { track: { color: SILVER, beats: [54], last: MINT }, marks: [[0, "now"], [51, "20 min"]] },
+  { track: { color: SILVER, beats: [5, 18, 31, 44, 57], last: MINT }, marks: [[3, "Mon"], [16, "Tue"], [29, "Wed"], [42, "Thu"], [55, "Fri"]] },
 ]
 export const On = () => (
   <section>
@@ -23,12 +23,12 @@ export const On = () => (
     <dl className="mt-10 grid gap-y-11 md:mt-12 md:gap-y-12">
       {on.all.map(([when, what], i) => (
         <div key={when} className="grid grid-cols-1 items-start gap-x-12 gap-y-4 lg:grid-cols-[250px_minmax(0,1fr)_340px]">
-          <dt className="text-[23px] leading-[1.12] font-semibold tracking-[-.025em] text-balance md:text-[27px]">{when}</dt>
+          <dt className="text-[22px] leading-[1.15] font-medium tracking-[-.025em] text-balance md:text-[25px]">{when}</dt>
           <dd className="relative pb-6 lg:mt-2" aria-hidden="true">
             <Timeline tracks={[LINES[i].track]} />
             {LINES[i].marks.map(([at, word]) => <span key={word} className="absolute bottom-0 font-mono text-[13px] text-(--quiet)" style={{ left: `${(at / 64) * 100}%` }}>{word}</span>)}
           </dd>
-          <dd className="max-w-[36em] text-[17px] leading-[1.5]"><Said>{what}</Said></dd>
+          <dd className="max-w-[36em] text-[17px] leading-[1.5] text-(--soft-text)"><Said>{what}</Said></dd>
         </div>
       ))}
     </dl>
@@ -49,18 +49,18 @@ export function Old() {
   const ref = useRef<HTMLDivElement>(null), [scene] = useScenes(ref, [700, 700, 900]), at = Math.min(scene, 2)
   return (
     <section className="grid grid-cols-1 items-center gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-      <div ref={ref} className="rounded-lg bg-sun p-3 max-lg:order-last md:p-10">
+      <div ref={ref} className="max-lg:order-last md:pr-10">
         <App className="p-5 pb-28 md:p-8 md:pb-32">
           <div className={cn(COLUMNS, "mb-1 text-(--soft)")}><span>This folder</span><span>from</span><span className="max-sm:hidden">branch</span><span className="text-right max-sm:hidden">messages</span><span className="text-right">used</span></div>
           {CHATS.map(([name, from, branch, count, when, asked, answer], i) => (
             <div key={name} className="relative">
               {i === at && <span className="absolute -left-4 text-(--you)">›</span>}
               <p className={cn(COLUMNS, "text-(--soft)")}><span className={cn("truncate", i === at ? "font-semibold text-(--strong)" : "text-[#E3E5E7]")}>{name}</span><span>{from}</span><span className="truncate max-sm:hidden">{branch}</span><span className="text-right max-sm:hidden">{count}</span><span className="text-right">{when}</span></p>
-              {i === at && <div className="my-1.5"><p className="truncate text-(--you)">{asked}</p><p className="truncate">{answer}</p></div>}
+              {i === at && <div className="my-1.5"><p className="truncate text-(--strong)">{asked}</p><p className="truncate">{answer}</p></div>}
             </div>
           ))}
         </App>
-        <App className={cn("relative -mt-24 ml-6 p-5 shadow-[0_0_0_8px_var(--sun)] transition-[opacity,translate] duration-500 ease-[cubic-bezier(.2,.8,.2,1)] md:-mt-26 md:-mr-4 md:ml-20 md:p-7", scene < 3 && "translate-y-8 opacity-0")}>
+        <App className={cn("relative -mt-24 ml-6 p-5 transition-[opacity,translate] duration-500 ease-(--ease) md:-mt-26 md:-mr-10 md:ml-28 md:p-7", scene < 3 && "translate-y-8 opacity-0")}>
           <Row look="strong">Move the login</Row>
           <Row className="mt-3" look="soft">This chat goes on here. The original in Claude Code stays as it is.</Row>
           <Row className="mt-4" look="soft">Write to Move the login</Row>
@@ -79,11 +79,11 @@ export function Old() {
 
 /// Your build in white. While it runs, one agent works at a time, and before and after it all of them.
 const TURNS: Track[] = [
-  { color: PAPER, beats: [18, 21, 24, 27, 30, 33, 36, 39, 42], off: [[0, 16], [45, 64]] },
-  { color: SKY, beats: [3, 10, 18, 49, 56] },
-  { color: SUN, beats: [5, 12, 25, 47, 54, 61] },
-  { color: CORAL, beats: [2, 9, 32, 51, 58] },
-  { color: LEAF, beats: [6, 13, 39, 48, 55, 62] },
+  { color: WHITE, beats: [18, 21, 24, 27, 30, 33, 36, 39, 42], off: [[0, 16], [45, 64]] },
+  { color: SILVER, beats: [3, 10, 18, 49, 56] },
+  { color: SILVER, beats: [5, 12, 25, 47, 54, 61], last: MINT },
+  { color: SILVER, beats: [2, 9, 32, 51, 58] },
+  { color: SILVER, beats: [6, 13, 39, 48, 55, 62] },
 ]
 const NAMES = ["Your build", "Page", "Tests", "Receipts", "Search"]
 
@@ -94,23 +94,21 @@ function Computer() {
       <Text className="mt-5">{computer.text}</Text>
       <div className="mt-10 grid grid-cols-[5.6em_minmax(0,1fr)] gap-x-4 text-[15px] md:text-[17px]" aria-hidden="true">
         <span />
-        <p className="ml-[25%] w-[45.3%] rounded-t-md bg-card pt-3 text-center font-mono text-[13px] text-(--quiet)">busy</p>
+        <p className="ml-[25%] w-[45.3%] rounded-t-md bg-(--raised) pt-3 text-center font-mono text-[13px] text-(--quiet)">busy</p>
         <div className="relative my-3">{NAMES.map((name, i) => <span key={name} className={cn("absolute -translate-y-1/2 leading-none whitespace-nowrap", i === 0 && "font-bold")} style={{ top: `${placeOf(i, NAMES.length, 88) * 100}%` }}>{name}</span>)}</div>
-        <div className="relative py-3"><div className="absolute inset-y-0 left-1/4 w-[45.3%] rounded-b-md bg-card" /><Timeline tracks={TURNS} row={88} seconds={6} className="relative" /></div>
+        <div className="relative py-3"><div className="absolute inset-y-0 left-1/4 w-[45.3%] rounded-b-md bg-(--raised)" /><Timeline tracks={TURNS} row={88} seconds={6} className="relative" /></div>
       </div>
     </div>
   )
 }
 
 function Themes() {
-  const ref = useRef<HTMLDivElement>(null), [scene, set] = useScenes(ref, [900, 1100, 1100, 1100, 1300], 0), [held, hold] = useState(false)
-  // Once somebody has chosen, it stays so.
-  const [mine, choose] = useState(0), at = held ? mine : scene % themes.all.length, t = themes.all[at]
+  const [at, choose] = useState(0), t = themes.all[at]
   return (
     <div>
       <Title>{themes.title}</Title>
       <Text className="mt-5">{themes.text}</Text>
-      <div ref={ref} className="mt-10 rounded-lg p-3 md:p-10 md:pb-5" style={{ background: t.accent }}>
+      <div className="mt-10">
         <App theme={t} className="p-5 md:p-7">
           <Row look="strong" end="1 asks you" endLook="need">Card payment</Row>
           <div className="mt-4 grid grid-cols-[7.4em_minmax(0,1fr)_auto] items-center gap-x-3">
@@ -123,10 +121,10 @@ function Themes() {
           <Row className="mt-2" look="soft" end="38s">Read 12 files, started 3 helpers</Row>
           <Beat count={96} beats={[10, 31, 44, 62, 80]} className="mt-6" />
         </App>
-        <div role="group" aria-label="Themes" className="mt-3 flex justify-between gap-0.5 sm:justify-start sm:gap-1 md:mt-5">
+        <div role="group" aria-label="Themes" className="mt-7 flex justify-between gap-1 sm:justify-start sm:gap-2">
           {themes.all.map((x, i) => (
-            <button key={x.name} type="button" aria-pressed={i === at} onClick={() => { hold(true); choose(i); set(i) }} className={cn("rounded-md px-2 py-2 font-mono text-[min(15px,3.7vw)] font-medium sm:max-lg:px-3 xl:px-3 transition-colors aria-pressed:bg-ink aria-pressed:text-white", t.background === "#FFFFFF" ? "text-white" : "text-ink")}>
-              {x.name}
+            <button key={x.name} type="button" aria-pressed={i === at} onClick={() => choose(i)} className="button h-10 px-[min(12px,2.4vw)] font-mono text-[min(15px,3.5vw)]">
+              <i className="size-2.5 rounded-full max-sm:hidden" style={{ background: x.background === "#FFFFFF" ? "#FFFFFF" : x.accent }} />{x.name}
             </button>
           ))}
         </div>

@@ -1,11 +1,16 @@
-/// All words of the page below its opening. Each is a fact from README.md, docs/GUIDE.md, docs/STATUS.md or CHANGELOG.md: change it there
+/// All words of the page. Each is a fact from README.md, docs/GUIDE.md, docs/STATUS.md or CHANGELOG.md: change it there
 /// first. How they are drawn is in sections/. Text between ` is a command or a key.
 export const SOURCE = "https://github.com/R7rainz/vitals"
 
+export const hero = {
+  title: ["Keep a pulse", "on every agent."],
+  text: "Vitals runs many coding agents in one terminal app, and shows who works, who is done and who needs you.",
+  means: "Each line is an agent, and its light moves on with every step it finishes. A warm light means it waits for you.",
+}
+
 export const split = {
   title: ["Say it once.", "They split the work."],
-  text: "Write `/team` in front of a task. One agent leads: it plans the parts, starts helpers for them and checks the result. Whoever needs you turns pink, and the others go on.",
-  again: "Write a task of your own on the line, or take one of these.",
+  text: "Write `/team` in front of a task. One agent leads: it plans the parts, starts helpers for them and checks the result. When one needs you, its line stands still with a warm light at the end, and the others go on.",
   facts: [
     ["A branch of its own", "Two agents in one folder could overwrite each other. So a helper can work on a Git branch of its own."],
     ["Open any of them", "Every helper is a chat. Read its commands and changes, and write to it in the middle of its work."],
@@ -17,7 +22,7 @@ export const film = {
   title: "The same in your terminal.",
   text: "The helpers stand at the top, each with what it does now and how far it is. `Tab` goes to the one that asks. You say yes, and all of them go on.",
   note: "This is the real app. The agents in it follow a script, so that the recording is short.",
-  alt: "One message is typed, and the agent starts four helpers. They stand at the top with what they do and how far they are, such as 2 of 5. One asks in pink whether it may change two old tests, gets a yes, and all go on.",
+  alt: "One message is typed, and the agent starts four helpers. They stand at the top with what they do and how far they are, such as 2 of 5. One asks in orange whether it may change two old tests, gets a yes, and all go on.",
 }
 
 export const proof = {
@@ -68,11 +73,11 @@ export const themes = {
   title: "Five looks, or your own.",
   text: "`/settings theme.name` shows each of them on the whole app while you choose. You can set single colours too, or tell an agent: “take the rose theme”.",
   all: [
-    { name: "mint", accent: "#83E8C3", need: "#FF8BAA", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
-    { name: "blue", accent: "#7FC5FF", need: "#FF8BAA", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
-    { name: "orange", accent: "#FFA657", need: "#FF86C8", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
-    { name: "rose", accent: "#FFB3CB", need: "#FFA04D", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
-    { name: "light", accent: "#006C4D", need: "#B30863", background: "#FFFFFF", text: "#24272B", strong: "#000000", soft: "#656970" },
+    { name: "mint", accent: "#83E8C3", need: "#FFB066", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
+    { name: "blue", accent: "#7FC5FF", need: "#FFB066", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
+    { name: "orange", accent: "#FFA657", need: "#7FC5FF", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
+    { name: "rose", accent: "#FFB3CB", need: "#FFB066", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
+    { name: "light", accent: "#006C4D", need: "#8A5A00", background: "#FFFFFF", text: "#24272B", strong: "#000000", soft: "#656970" },
   ],
 }
 
@@ -96,6 +101,16 @@ export const start = {
   text: "This line checks the download and puts two programs into `~/.local/bin`, nothing else. The first start says whether you are logged in, and helps when you are not.",
   need: "You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer, such as Ubuntu 22.04. Also Git, and Claude Code with a login or an API key.",
   guide: "Read the guide",
+}
+
+export const credits = {
+  title: "Whose work this is",
+  all: [
+    ["Vitals", "Made by [R7rainz](https://github.com/R7rainz) with the help of AI agents, and written in [Blood](https://blood-lang.org)."],
+    ["Works with", "Vitals runs [Claude Code](https://claude.com/product/claude-code) with your login or key. It is a program you talk to, like Claude Code and [jcode](https://github.com/1jehuang/jcode). It does not belong to Anthropic and is not endorsed by it."],
+    ["This page", "[three.js](https://threejs.org), [GSAP](https://gsap.com), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com) and the icons of [Lucide](https://lucide.dev)."],
+    ["Fonts", "[Mona Sans](https://github.com/github/mona-sans) by GitHub and Degarism Studio, [Onest](https://github.com/simpals/onest) by Dmitri Voloshin and Andrey Kudryavtsev, [Geist Mono](https://github.com/vercel/geist-font) by the Geist project of Vercel. All three under the [SIL Open Font License](https://openfontlicense.org)."],
+  ],
 }
 
 export const foot = [["Guide", "guide/"], ["Source", SOURCE], ["Open an issue", SOURCE + "/issues"], ["Licences of others", "third-party-notices.txt"]]
