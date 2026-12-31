@@ -9,6 +9,7 @@
 /// - `runs`: a step runs, and the model waits for it.
 /// - `retries`: the last try brought nothing, so there is another one. `phase_of` is a `Retry` as JSON.
 /// - `shortens`: the engine makes a long conversation shorter.
+/// - `checks`: the project's check runs, or changes are taken back. `Agent.doing` says it in words.
 /// - `ends`: the model is through, and what changed is being looked at.
 namespace vitals.core
 
@@ -40,8 +41,7 @@ fn Agent.turn_phase(mut a: Agent, e: Event) {
         // The model writes several calls in one go, and the first of them may run by then.
         "phase" => if a.running() > 0 { return } else { (e.why.clone(), e.detail.clone()) }
         "delta" => ("writes", "")
-        // Any other one says in words what goes on.
-        "status" => (if e.account.is_empty() { "" } else { "starts" }, "")
+        "status" => (if e.account.is_empty() { "checks" } else { "starts" }, "")
         // An engine that asks by itself has said more by then.
         "session" => if a.phase == "starts" { ("asks", "") } else { return }
         "tool" | "answer" => ("runs", "")

@@ -224,6 +224,10 @@ Under the answer stand the files that changed, each with its new and gone lines,
 The line under the text field is the agent's heartbeat: a beat for each step, the newest at the right, and higher when the step took longer. It moves
 only when something happened. While an agent waits for its helpers, you see theirs.
 
+While an agent works, the last row of the chat says what happens now: that it starts, waits for the model, thinks, writes, or which step runs. After 10
+seconds it also says for how long. Without an answer it says so, and when the next try comes. The V of dots before it moves with that: its left arm is
+what goes to the model, its right arm what comes back. `/settings motion false` keeps it still.
+
 Questions and failures always stand open. If you would rather see every step all the time: `/settings work open`.
 
 ### When it needs you

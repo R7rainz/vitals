@@ -178,6 +178,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 ## Starting and closing
 
+- **The first drawing is not the first thing that happens.** A question to the terminal hung on `a.now == 0`, but an event sets the clock before the
+  first frame. It was never asked, and the app waited for the answer with an empty screen. What has to happen once gets a flag of its own.
 - **`Fs.write_atomic` makes a new file that everybody may read (0644), `Fs.write` one that is private (0600).** A change
   that made the API key with the first was caught by a test. Use `Fs.write` for secrets, and remove an old file before, because
   that one keeps its rights.

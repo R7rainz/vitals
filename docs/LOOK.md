@@ -5,8 +5,8 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 
 ## Rules
 
-1. **Speed first.** Everything is text cells, worked out from what is in memory. No timer of its own, no animation, no reading of a
-   history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
+1. **Speed first.** Everything is text cells, worked out from what is in memory. One sign moves, see [What goes on now](#what-goes-on-now), and
+   nothing else has a timer. No reading of a history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
    item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
    `Story.touch`.
 2. **The terminal, words, space.** No panels, bands, boxes, borders, lines or tags in capitals. Nothing has a ground of its own but what is chosen or
@@ -14,7 +14,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    bold, normal, soft, and from blank rows.
 3. **Two colours.** The accent is the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
    has it. Red stays for what went wrong. A colour never says something alone: a word, a sign or a number stands with it.
-4. **One heartbeat.** The line under the text field. It moves when a step comes, never by itself.
+4. **One heartbeat, one sign.** The line under the text field moves when a step comes. The dotted V beside the words of a turn moves while it goes on.
 5. **What the agent says is the brightest text.** What it did is one soft sentence, closed. Nobody has to read a command to follow a chat.
 6. **Words at the left, numbers at the right edge.**
 7. **Never made up.** What nobody knows is not drawn: no share without a list of tasks, no 0 for an unknown number.
@@ -62,7 +62,7 @@ the dots for it the heartbeat is drawn with lines.
 - **The person's words** are bold and in the accent, with their time at the right and two blank rows on both sides. A task that another agent gave is
   soft, with the name of that one over it.
 - **What a turn did** is one sentence after the words it belongs to: "Read 3 files, changed 1, ran 2 commands", how long at the right. While it runs,
-  what happens now comes first. Ctrl+O or a click opens the steps: what it was, on what, how long, and what it printed or changed.
+  what happens now comes first, behind the sign. Ctrl+O or a click opens the steps: what it was, on what, how long, and what it printed or changed.
 - **The end of a turn** has a row for each changed file with its count of new and gone lines, and what the project's own check said. After five files
   the rest is counted.
 - **A question** is bold and in its own colour, and nothing stands below it. What Vitals adds about how to answer is soft.
@@ -75,6 +75,36 @@ the dots for it the heartbeat is drawn with lines.
   something at once, without a question, looks at `App.held` too.
 - **The last row** says what the next message goes to: mode, model, effort, folder, branch. At its right stand the keys, until the person has used a
   command and writes. Then, with the list closed, the numbers stand there.
+
+## What goes on now
+
+One row, at the end of the chat: the sign, what happens, for how long once that is 10 s, and what the turn did so far. Each says only what an event has
+proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/sign.blood` the sign.
+
+| It says | True, because | The sign |
+|---|---|---|
+| Starting Vitals | The app has no connection yet. After 5 s it says in red what to do | A light goes down the left arm |
+| Waits for main, free again at 15:40 | `paused`, or it is in the queue. The words are the daemon's | One dot, at the start |
+| Waiting while the computer is busy | `busy` holds it | The same |
+| Starting | `status` with an account: the engine starts | A light goes down the left arm |
+| Waiting for the model | The engine sent the request (`requesting`), or every step has its result | The left arm is there, its lowest dot blinks |
+| No word from the model for 14s | The same for 10 s | The same |
+| Thinking | The stream began a thought | The right arm rises and sinks |
+| Writing | Words for the person come in | Light runs up the right arm and out |
+| Writing a command, a change, the next step | The stream began a call of that tool | The same |
+| The agent's words for a step | `tool` came and its `result` did not. Of several it is one that still runs | A beat goes through all of it |
+| No answer from the model. Next try in 6s, 2 of 10 | `api_retry`, or our own engine tries again | The left arm is broken, and still |
+| Making the conversation shorter | The engine says so (`compacting`) | A beat goes through all of it |
+| Checking the work with `make test` | `status` without an account. The words are the daemon's | The same |
+| Finishing | `usage` came: the model is through, and what changed is looked at | All of it, still |
+| Waiting for 3 of 4 helpers | Its turn is over and theirs are not. It stands in the top row | The right arm is as long as what came back |
+
+- **The left arm is what goes to the model, the right arm what comes back.** So the form tells the states apart, also without colour, where a dot is there
+  or not (`Look.plain`), and in a still picture.
+- **It moves ten times a second at most** (`FRAME_MS`), and only while it is in sight (`App.is_moving`). When the person is in another window, which many
+  terminals tell, it moves with the clock, once a second. At rest nothing is drawn.
+- `vitals.motion = false` keeps it still. In a place under 50 cells it stands closer, and where its words would have no room it goes first.
+- A question has no sign. The question itself is the last thing in the chat, in its own colour.
 
 ## The heartbeat
 
