@@ -42,8 +42,15 @@ pub const UNDONE: str = "Undone: "
 pub fn with_undo_note(prompt: str, events: Vec<vitals.core.Event>) -> str {
     let since: Vec<str> = []
     let undone: Vec<str> = []
+    // A turn that did nothing and did not finish may not have read the warning, so the next one gets it too.
+    let acted = false
     for e in events {
-        if e.kind == "user" { undone = std.mem.take(mut since) }
+        if e.kind is "say" | "tool" || (e.kind == "done" && !e.text.starts_with(UNDONE)) { acted = true }
+        if e.kind == "user" {
+            if acted { undone = [] }
+            undone.append_move(std.mem.take(mut since))
+            acted = false
+        }
         if e.kind == "done" && e.text.starts_with(UNDONE) { since.push(e.text.replace(UNDONE, "")) }
     }
     if undone.is_empty() { return prompt.clone() }

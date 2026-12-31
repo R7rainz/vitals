@@ -36,6 +36,9 @@ test "what it thinks is cut off when the person presses for it, and another step
     assert r.next(thinks, true, 3500) is .GiveUp && r.next(thinks, true, 60_000) is .Wait
     let _ = translate(mut thinks, r#"{"type":"control_response","response":{"subtype":"success","request_id":"interrupt"}}"#)
     assert slow.next(thinks, true, 3500) is .Wait && slow.next(thinks, true, 11_499) is .Wait && slow.next(thinks, true, 11_500) is .GiveUp
+    // It does not take it, but goes on writing.
+    let busy = Rush { cut: true, at: 1500, heard: 4000 }
+    assert busy.next(at_work([]), true, 5999) is .Wait && busy.next(at_work([]), true, 6000) is .GiveUp
     // In the middle of a reply it reads nothing by itself, so there is nothing to wait for. Then the message comes next, and once is enough.
     let (writes, w) = (at_work([r#"{"type":"stream_event","event":{"type":"message_start"}}"#]), Rush {})
     assert w.next(writes, false, 900) is .Wait && w.next(writes, true, 1000) is .Cut
