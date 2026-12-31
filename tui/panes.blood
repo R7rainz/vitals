@@ -189,8 +189,9 @@ fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
                 pieces.insert(0, Piece { text: "$BAR${std.text.repeat(" ", l.indent - x - 1)}", ink: .Rule }) ?? ()
                 gap -= l.indent - x
             }
-            let end = l.indent + join_text(l.pieces).str_width() + 1
-            if l.ruled && end < std.u64.saturating_sub(width, 2 * margin) { pieces.push(Piece { text: " ${std.text.repeat("─", width - 2 * margin - end)}", ink: .Rule }) }
+            // As far as the text below it goes.
+            let (end, edge) = (l.indent + join_text(l.pieces).str_width() + 1, std.num.min<u64>(std.u64.saturating_sub(width, 2 * margin), l.indent + READ))
+            if l.ruled && end < edge { pieces.push(Piece { text: " ${std.text.repeat("─", edge - end)}", ink: .Rule }) }
             pieces.insert(0, Piece { text: "${std.text.repeat(" ", at_sign)}$sign${std.text.repeat(" ", gap)}", ink: .Mark }) ?? ()
             if !said.is_empty() { pieces.push(Piece { text: pad_left(said, std.u64.saturating_sub(width, margin + join_text(pieces).str_width())), ink: .Soft }) }
             a.line(mut v, t, width, false, pieces)

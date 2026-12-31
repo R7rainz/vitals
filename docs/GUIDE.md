@@ -962,6 +962,8 @@ You can also set single colours. They win over the theme. Write them as `#RRGGBB
 |---|---|---|
 | `theme.accent` | Your own words, marks, and what is alive or changed | `#83E8C3` |
 | `theme.need` | Everything that waits for you | `#FFB066` |
+| `theme.cool` | Headings, links, and the words of a language in code | `#7FB8FF` |
+| `theme.warm` | Names and numbers in code | `#E8C4A0` |
 | `theme.bad` | Failures | `#F45249` |
 | `theme.background` | A ground that Vitals paints over the one of your terminal | none, your terminal shows |
 | `theme.text` | Ordinary text | `#E3E5E7` |

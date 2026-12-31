@@ -10,11 +10,22 @@ So do not retell what a tool call already shows. TEAM If only the person can
 decide something, use ask_person and end your turn.
 """
 
+/// How an answer is put together, for whoever talks to the person. The app gives each of these parts a look of its own.
+const ANSWERS: str = """
+Order an answer so it can be read at a glance. First the answer or the result, in one or two sentences. Then only what the person
+needs to judge it or to act, the most important first, in short paragraphs. Last what is still open, or what you need from them.
+Give parts `##` headings only when there are three or more. Lists are for steps and for things of one kind, one line each. A table
+is only for comparing things by the same points, with a few words in each cell. A small question gets a small answer, without all this.
+"""
+
 /// What stands for `TEAM` in there. A helper cannot start any, and has no tool for it.
 const LEADS: str = "Parts of the work that are truly independent can go to helpers with\nstart_helper: say what each is for, then end your turn. You are woken with their results."
 const HELPS: str = "You are a helper: the agent that gave you this work gets your last message. If the work should be split, say so there."
 
-fn house_rules(helper: bool) -> str { HOUSE_RULES.trim().replace("TEAM", if helper { HELPS } else { LEADS }) }
+fn house_rules(helper: bool) -> str {
+    let rules = HOUSE_RULES.trim().replace("TEAM", if helper { HELPS } else { LEADS })
+    if helper { rules } else { "$rules\n\n${ANSWERS.trim()}" }
+}
 
 /// The only built-in tools an agent gets. The other 17 cost 14,500 tokens per request. Several could not even work here:
 /// a turn ends its process, so a wake-up or a schedule set inside it never comes. Helpers, web pages and skills are ours.

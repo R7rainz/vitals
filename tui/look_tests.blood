@@ -10,7 +10,7 @@ test "colours from the settings are read, and others are named" {
 
 test "the list of settings tells the colours as they are, and old names are still taken" {
     let l = Look {}
-    for (name, c) in [("accent", l.mark), ("text", l.text), ("strong", l.strong), ("soft", l.soft), ("bad", l.bad), ("need", l.need)] {
+    for (name, c) in [("accent", l.mark), ("text", l.text), ("strong", l.strong), ("soft", l.soft), ("bad", l.bad), ("need", l.need), ("cool", l.cool), ("warm", l.warm)] {
         assert vitals.config.knobs().any({ k => k.name == "theme.$name" && colour_of(k.default) == .Some(c) })
     }
     for name in ["panel", "you", "line", "hit", "ran"] { assert !vitals.config.knobs().any({ k => k.name == "theme.$name" }) }
@@ -61,7 +61,7 @@ priv fn apart(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> u64 {
 }
 
 /// Every text that has to be read.
-const TEXTS: Vec<Ink> = [Ink.Text, .Quiet, .Soft, .Strong, .Live, .Bad, .Need, .Ask, .Mark, .You, .Hit, .Code, .Link, .Word, .Called, .New, .Gone, .Change]
+const TEXTS: Vec<Ink> = [Ink.Text, .Quiet, .Soft, .Strong, .Live, .Bad, .Need, .Ask, .Mark, .You, .Hit, .Code, .Link, .Word, .Called, .New, .Gone, .Change, .Head, .Said, .Slant]
 
 /// Grounds that people have: black, the dark ones of well-known themes, a strong blue and a strong red one, and light ones.
 const DARK_ONES: Vec<u32> = [0x000000, 0x0D1117, 0x1E1E2E, 0x282C34, 0x002B36, 0x2E3440, 0x300A24, 0x12305A, 0x3A1212]
@@ -87,6 +87,9 @@ test "in every theme and on every ground every text can be read, and what needs 
             // On a ground that is not quite dark red gets paler, and so nearer to orange. No state shows by its colour alone.
             let far: u64 = if at.ground is .None { 60 } else { 45 }
             assert apart(l.need, l.mark) >= far && apart(l.need, l.bad) >= far && apart(l.mark, l.bad) >= far
+            // They only sort an answer, so they never look like something that needs the person or went wrong.
+            for c in [l.cool, l.warm] { assert apart(c, l.need) >= 40 && apart(c, l.bad) >= 40 }
+            assert apart(l.cool, l.mark) >= 40
             // Rank comes from these three, so they must not look alike.
             assert contrast_of(l.strong, l.ground) > contrast_of(l.text, l.ground) && contrast_of(l.text, l.ground) > contrast_of(l.pen(.Quiet, t).foreground, l.ground) && contrast_of(l.pen(.Quiet, t).foreground, l.ground) > contrast_of(l.soft, l.ground)
             // Nothing has a ground of its own.
