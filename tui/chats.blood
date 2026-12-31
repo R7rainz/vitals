@@ -56,15 +56,37 @@ fn columns_in(room: u64, branches: bool) -> Columns {
     c
 }
 
+/// Whether work in `dir` belongs to the folder the person is in. The home folder and `/` hold everything, so there only they themselves count.
+fn App.is_here(a: App, dir: str) -> bool { dir == a.here || !a.is_too_wide() && dir.starts_with("${a.here}/") }
+
+/// The list for somebody who wants to go on in this folder. In one that holds everything there is nothing to leave out.
+fn App.open_here(mut a: App) {
+    a.open_picker(.Agents)
+    a.show_here(!a.is_too_wide())
+}
+
+/// Leaves out what belongs to other folders, or shows it again. What was typed stays.
+fn App.show_here(mut a: App, here: bool) {
+    let next = (a.picker ?? return).clone()
+    next.here = here
+    next.title = if here { "Chats in this folder" } else { "Chats in all folders" }
+    next.all = a.agent_choices(here)
+    next.typed()
+    a.picker = .Some(next)
+    a.want_facts()
+}
+
 /// Ours and the others in one order: first this folder, then the rest, then those that were closed. In each the one used last is on top.
-pub fn App.agent_choices(a: App) -> Vec<Choice> {
+pub fn App.agent_choices(a: App, here: bool) -> Vec<Choice> {
     let rows = [a.row_of_ours(x) for x in a.agents]
     for c in a.abroad.chats { rows.push(a.row_of_other(c)) }
     rows.sort_by({ (x: ChatRow, y: ChatRow) -> std.Ordering => if x.group == y.group { y.used.cmp(x.used) } else if x.group is .Here { .Less } else { .Greater } })
-    let out = [r.choice() for r in rows]
-    out.append_move(a.closed_choices())
+    let out = [r.choice() for r in rows if !here || r.group is .Here]
+    for c in a.closed_choices() { if !here || a.closed_at(c.key) is .Some(i) && a.is_ours_here(a.closed[i]) { out.push(c.clone()) } }
     out
 }
+
+priv fn App.is_ours_here(a: App, x: vitals.core.Agent) -> bool { a.is_here(project_dir(x)) || a.is_here(x.dir) }
 
 fn App.row_of_ours(a: App, x: vitals.core.Agent) -> ChatRow {
     let (word, doing) = sentence(x, a.helpers_of(x.id), a.known_at())
@@ -73,7 +95,7 @@ fn App.row_of_ours(a: App, x: vitals.core.Agent) -> ChatRow {
     ChatRow {
         key: x.id.clone(), title: clean(x.name, false), from: "Vitals", branch: clean(x.branch, false), dir: short_dir(project_dir(x), a.user_home), model: model_name(x.model)
         words: if open { "$word $doing".trim().clone() } else { "Closed" }, used: if x.updated > 0 { x.updated } else { x.created }
-        group: if !open { .Closed } else if project_dir(x) == a.here { .Here } else { .Elsewhere }, sign: a.sign_of(x), ink: if open { ink_of(state_of(x)) } else { .Soft }
+        group: if !open { .Closed } else if a.is_ours_here(x) { .Here } else { .Elsewhere }, sign: a.sign_of(x), ink: if open { ink_of(state_of(x)) } else { .Soft }
         messages: facts.messages, bytes: facts.bytes, asked: clean(facts.asked, false), answer: clean(facts.answer, false), theirs: facts.theirs,
     }
 }
@@ -96,7 +118,7 @@ fn App.row_of_other(a: App, c: vitals.elsewhere.Chat) -> ChatRow {
     ChatRow {
         messages: facts.messages
         key, title, words, from: if c.helper { "helper" } else if c.source == vitals.elsewhere.CLAUDE { "Claude" } else { source.clone() }, helper: c.helper, branch: clean(c.branch, false), dir: short_dir(c.dir, a.user_home), model: model_name(c.model)
-        used: c.when, bytes: c.bytes, group: if c.dir == a.here { .Here } else { .Elsewhere }, asked, answer: clean(c.answer, false), theirs: if facts.asked.is_empty() { c.theirs } else { facts.theirs },
+        used: c.when, bytes: c.bytes, group: if a.is_here(c.dir) { .Here } else { .Elsewhere }, asked, answer: clean(c.answer, false), theirs: if facts.asked.is_empty() { c.theirs } else { facts.theirs },
     }
 }
 

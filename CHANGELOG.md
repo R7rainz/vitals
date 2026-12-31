@@ -15,6 +15,8 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Changed
 
+- `vitals resume`, `vitals --resume` and `/resume` show the chats of the folder you are in, also those from jcode and Claude Code. `Tab` shows all folders.
+- While your message waits for a turn, the last row says that `Ctrl+C` sends it now.
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
 - Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.

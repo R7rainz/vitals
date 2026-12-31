@@ -377,6 +377,15 @@ esac
         self.wait(id, "stopped", seconds=3)
         self.assertEqual(alive(started), [])
 
+    def test_stop_sends_the_message_that_waited_for_a_stuck_turn(self):
+        id = self.new("spawn")
+        self.until(lambda: len(running("sleep 6[12]", self.proc.pid)) == 3)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step instead"})
+        self.assertEqual([e["text"] for e in self.events(id, "user")], ["spawn"])
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "idle", seconds=5)
+        self.assertEqual([e["text"] for e in self.events(id, "user")], ["spawn", "step instead"])
+
     def test_runners_end_when_the_daemon_is_gone(self):
         self.wait(self.new("slow step slow step slow step slow step"), "working")
         started = running("vitals runner", self.proc.pid)
