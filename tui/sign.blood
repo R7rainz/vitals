@@ -51,9 +51,12 @@ fn App.frame_ms(a: App) -> u64 { if a.away { 2 * FRAME_MS } else { FRAME_MS } }
 /// Cells of the wave beside words that have `width`.
 fn wave_in(width: u64) -> u64 { if width < SLIM { SIGN } else { WAVE } }
 
+/// Whether its turn goes on. One that has answered does nothing any more, though a command it started still runs.
+fn works(x: vitals.core.Agent) -> bool { x.state == "working" && !x.answered }
+
 /// The wave of agent `x` in a list, `wide` cells with the blank ones behind it. Who does not work has none.
 fn App.list_sign(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> {
-    if x.state != "working" || a.lost_at > 0 { return [Piece { text: std.text.repeat(" ", wide) }] }
+    if !works(x) || a.lost_at > 0 { return [Piece { text: std.text.repeat(" ", wide) }] }
     let out = a.wave(phase_shown(x, a.known_at()), SIGN)
     out.push(Piece { text: std.text.repeat(" ", wide - SIGN) })
     out
@@ -64,7 +67,7 @@ fn App.list_sign(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> {
 fn App.top_phase(a: App) -> Option<str> {
     if !a.shows_chat() || a.lost_at > 0 { return .None }
     let x = a.agents[a.find(a.chat_id())?]
-    if x.state == "working" { return if a.reader.at_end() { .None } else { .Some(phase_shown(x, a.known_at())) } }
+    if works(x) { return if a.reader.at_end() { .None } else { .Some(phase_shown(x, a.known_at())) } }
     if a.helpers_of(x.id).0 == 0 || x.state != "idle" || x.cut_off { .None } else { .Some(if a.agents.any({ h => h.parent == x.id && a.pulses(h) }) { "helps" } else { NO_PLACE }) }
 }
 
@@ -87,7 +90,7 @@ fn App.is_moving(a: App) -> bool {
 }
 
 /// Whether its wave in a list rolls.
-priv fn App.pulses(a: App, x: vitals.core.Agent) -> bool { x.state == "working" && rolls(phase_shown(x, a.now)) }
+priv fn App.pulses(a: App, x: vitals.core.Agent) -> bool { works(x) && rolls(phase_shown(x, a.now)) }
 
 priv fn App.moves_in(a: App, r: Reader, column: u64) -> bool {
     if !r.is_open() || r.story.is_past || a.page_in(column) == 0 { return false }

@@ -153,9 +153,12 @@ test "a message for a working agent waits apart until its turn starts, and a sto
     let theirs = vitals.core.Event { why: "a2", ..ev(3, "message", "${WAITS}And hurry") }
     let _ = s.fill([ev(1, "user", "Go"), later, theirs])
     assert shown(s) == "Asked: Go" && s.waiting.len() == 2
-    let _ = s.fill([ev(4, "stopped", "Stopped")])
+    // One that only made room for the person's message drops nothing.
+    let _ = s.fill([vitals.core.Event { why: vitals.core.NEXT, ..ev(4, "stopped", "Stopped") }])
+    assert s.waiting.len() == 2
+    let _ = s.fill([ev(5, "stopped", "Stopped")])
     assert s.waiting == [Waiting { text: "And the docs", from: "you" }]
-    let _ = s.fill([ev(5, "user", "And the docs")])
+    let _ = s.fill([ev(6, "user", "And the docs")])
     assert s.waiting.is_empty() && shown(s).ends_with("Asked: And the docs")
 }
 
@@ -343,4 +346,36 @@ test "waiting for the computer is no line of the talk, and does not start the cl
     assert shown(s) == "Asked: Go" && s.pulse is .Some(p) && s.items[p].began == 0
     let _ = s.fill([ev(3, "status", "Starting")])
     assert s.pulse is .Some(p) && s.items[p].began > 0
+}
+
+test "a message that was read in the middle of a turn stands there, and waits no longer" {
+    let s = Story.new("a1", 0)
+    let theirs = vitals.core.Event { why: "a2", ..ev(2, "message", "${WAITS}Use cents") }
+    let mine = vitals.core.Event { why: "you", ..ev(3, "message", "${WAITS}And the docs") }
+    let _ = s.fill([ev(1, "user", "Go"), theirs, mine, vitals.core.Event { why: "a2", ..ev(4, "read", "Use cents") }, ev(5, "say", "Cents it is")])
+    assert s.waiting == [Waiting { text: "And the docs", from: "you" }]
+    let read = s.items.find_index({ i => i.kind is .Wrote && i.text == "Use cents" && i.why == "a2" })
+    let said = s.items.find_index({ i => i.kind is .Say })
+    assert read is .Some(r) && said is .Some(x) && r < x && s.pulse is .Some(p) && s.items[p].state is .Running
+}
+
+test "an undo says when it takes back the work of more than one message" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), ev(2, "changed", "1 file changed"), ev(3, "done", "Finished"), ev(4, "user", "Again")])
+    let mine = vitals.core.Event { why: "you", ..ev(5, "read", "And the docs") }
+    let _ = s.fill([mine, vitals.core.Event { why: "a2", ..ev(6, "read", "Use cents") }, ev(7, "changed", "1 file changed")])
+    let texts = [s.change_text(i) for i in 0..s.items.len() if s.items[i].can_undo]
+    assert texts == ["1 file changed", "1 file changed by 2 messages together"]
+}
+
+test "an answer ends its turn although a command still runs, and what follows by itself has a time of its own" {
+    let s = Story.new("a1", 0)
+    let answered = vitals.core.Event { why: vitals.core.ANSWERED, ..ev(4, "done", vitals.core.behind_text(1, "Watch the CI run")) }
+    let _ = s.fill([ev(1, "user", "Go"), ev(2, "behind", "Watch the CI run"), ev(3, "say", "Done"), answered])
+    assert shown(s) == "Asked: Go | Say: Done | Ended: Answered. A command still runs in the background: Watch the CI run"
+    assert !s.items.any({ i => i.kind is .Pulse && i.state is .Running })
+    let _ = s.fill([ev(5, "woke", "It ended")])
+    assert s.pulse is .Some(p) && s.items[p].state is .Running && !s.items[p].hidden && s.asked == 5000
+    let _ = s.fill([ev(6, "say", "Green"), ev(7, "done", "Finished")])
+    assert shown(s).contains("Note: It ended | Say: Green") && !s.items.any({ i => i.kind is .Pulse && i.state is .Running })
 }

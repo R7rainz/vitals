@@ -16,6 +16,9 @@ pub struct Caller {
 /// Most helpers one lead may have at the same time.
 const MAX_HELPERS: u64 = 8
 
+/// A message can come in the same turn after a question. The daemon passes none on while one is open, so it was written before.
+const TOO_EARLY: str = " A message of theirs that comes before you end your turn was written before they saw this, so it is no answer to it."
+
 @derive(std.Json)
 struct Which { id: str }
 
@@ -58,7 +61,7 @@ pub fn team_tools(kinds: Vec<vitals.config.Kind>) -> Vec<Tool> {
         }
         Tool {
             name: "message_agent"
-            about: "Write to another agent. A busy one reads it after its turn."
+            about: "Write to another agent. A busy one reads it after its current step."
             schema: r#"{"type":"object","properties":{"agent":{"type":"string","description":"Its id"},"text":{"type":"string"}},"required":["agent","text"]}"#
         }
         Tool {
@@ -141,7 +144,7 @@ priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client
     let want = std.json.decode<Ask>(input) ?? return ToolOutput.bad("ask_person needs a question")
     let body = std.json.encode(AskRequest { text: want.question.clone() })
     let _ = post(caller, "/api/agents/${caller.agent}/need", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
-    ToolOutput.good("The person was asked. End your turn now. Their answer comes as your next prompt.")
+    ToolOutput.good("The person was asked. End your turn now. Their answer comes as your next prompt.$TOO_EARLY")
 }
 
 /// The caller, its lead and everyone under the same lead. Other people's agents stay out of sight.

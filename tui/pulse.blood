@@ -66,8 +66,8 @@ fn App.heartbeat(a: App, wide: u64) -> Vec<Piece> {
     if a.fresh && !a.is_overview() { return [Piece { text: still, ink: .Faint }] }
     if x.state == "needs_you" { return [Piece { text: still, ink: .Need }] }
     if a.lost_at > 0 { return [Piece { text: still, ink: .Faint }] }
-    let (beats, from) = if x.state == "working" { (x.beats.clone(), x.beat_from) } else { a.team_beats(x.id) }
-    if beats.is_empty() && x.state != "working" { [Piece { text: still, ink: .Faint }] } else { heart(beats, wide, APART_BEATS, BEAT_AT, since(from, a.now), a.look.dots) }
+    let (beats, from) = if works(x) { (x.beats.clone(), x.beat_from) } else { a.team_beats(x.id) }
+    if beats.is_empty() && !works(x) { [Piece { text: still, ink: .Faint }] } else { heart(beats, wide, APART_BEATS, BEAT_AT, since(from, a.now), a.look.dots) }
 }
 
 /// The newest steps of everybody under agent `lead` who works, and when the last one began. Who did something last comes last, so the line
@@ -80,7 +80,7 @@ fn App.team_beats(a: App, lead: str) -> (str, u64) {
         // A helper is always newer than who started it.
         if !under.contains(a.agents[i].parent) { continue }
         under.insert(a.agents[i].id.clone())
-        if a.agents[i].state == "working" && !a.agents[i].beats.is_empty() { busy.push(i) }
+        if works(a.agents[i]) && !a.agents[i].beats.is_empty() { busy.push(i) }
     }
     if busy.is_empty() { return ("", 0) }
     busy.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[x].beat_from.cmp(a.agents[y].beat_from) })

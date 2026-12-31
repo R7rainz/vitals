@@ -188,7 +188,7 @@ missing before you send it.
 | Start a new line | Alt+Enter, or `\` at the end of the line and then Enter |
 | Say more while it works | Type and send. Your message waits and starts right after the turn |
 | Stop it | Ctrl+C. What it did so far stays |
-| Send a message now, also while it thinks for long | Send it, then Ctrl+C once. That ends the turn, and your message starts |
+| Send a message now, also while it thinks for long | Send it, then Ctrl+C once. That ends the turn, and your message starts. The helpers go on |
 | See what it did | Ctrl+O, or click the row that sums it up. The same closes it |
 | Go on with work that stopped halfway | `/continue` |
 | Close Vitals | Ctrl+C twice, or `/quit`. Agents keep working, and the chat is there when you come back |
@@ -809,7 +809,7 @@ names.
 | `Up` | Brings back your messages and commands, one by one |
 | `Shift+Tab` | The next mode: `auto`, `plan`, `ask` |
 | `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
-| `Ctrl+C` | Stops the agent. When it does not work, empties the box. Twice closes the app |
+| `Ctrl+C` | Stops the agent. If your next message is already waiting, only this turn ends and your message starts. The helpers go on. When the agent does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |
 | `Ctrl+H` `Ctrl+J` `Ctrl+K` `Ctrl+L` | Left to the list, down to the message box, up to the chat, right again, as between windows in Vim. While you type, `Ctrl+J` stays a new line |

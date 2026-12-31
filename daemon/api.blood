@@ -73,6 +73,10 @@ struct InsightAnswer { accept: bool }
 @derive(std.Json)
 struct Deleted { @std.Json(omit_empty: true) kept: str }
 
+/// What a Ctrl+C in a chat did, where it was not the usual stop. `spares` is for how long another one stops nothing, in milliseconds.
+@derive(std.Json)
+pub struct TurnStop { pub note: str = "", pub spares: u64 = 0 }
+
 /// How many open apps were told to go to the agent.
 @derive(std.Json)
 pub struct Shown { pub apps: u64 }
@@ -263,7 +267,9 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                     current(agent.id)
                 }
                 R_STOP => {
-                    stop_agent(agent, std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? "")
+                    let query = std.bytes.to_str(req.query()) ?? ""
+                    if (std.url.query_param(query, "only") ?? "") == "turn" { return stop_turn(agent) }
+                    stop_agent(agent, std.url.query_param(query, "by") ?? "")
                     current(agent.id)
                 }
                 R_SETUP => {
@@ -460,6 +466,26 @@ priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
     }
 }
 
+/// Ctrl+C in a chat. When the person's own message waits there, only the turn makes room for it.
+priv fn stop_turn(agent: vitals.core.Agent) -> http.Response
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+{
+    let helpers = below(agent.id).filter({ h => occupied(h) }).len()
+    let all = "stops the agent${if helpers == 0 { "" } else if helpers == 1 { " and 1 helper" } else { " and $helpers helpers" }}"
+    match Queue.pressed(agent.id, vitals.core.now_ms()) {
+        .Ends => {
+            vitals.core.Hub.ask_stop(agent.id)
+            http.Response.json(200, TurnStop { note: "Ends this turn and starts your message", spares: SPARED_MS })
+        }
+        .Reads => http.Response.json(200, TurnStop { note: "Your message is just being read. Ctrl+C again $all", spares: READS_MS })
+        .Nothing => http.Response.json(200, TurnStop { note: "Your message has started. Ctrl+C again $all" })
+        .Stops => {
+            stop_agent(agent, "")
+            http.Response.json(200, TurnStop {})
+        }
+    }
+}
+
 /// Lines up an undo. A thread does it, since Git may need a moment.
 priv fn undo(req: http.Request, agent: vitals.core.Agent) -> http.Response
     needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process }
@@ -483,7 +509,7 @@ priv fn review(agent: vitals.core.Agent) -> http.Response
 {
     settle(agent)
     if occupied(agent) { return problem(409, "${agent.name} is still working. Review it when it is done") }
-    let events = vitals.core.kept_events(vitals.core.Hub.home(), agent.id, MAX_EVENTS, { e => if e.kind is "user" | "changed" { .Some(e.clone()) } else { .None } }) ?? []
+    let events = vitals.core.kept_events(vitals.core.Hub.home(), agent.id, MAX_EVENTS, { e => if e.kind is "user" | "read" | "changed" { .Some(e.clone()) } else { .None } }) ?? []
     let .Some(text) = review_prompt(events, "${vitals.core.agent_dir(vitals.core.Hub.home(), agent.id)}/saves") else { return problem(422, "${agent.name} has changed no files, so there is nothing to review") }
     let wish = NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), kind: "reviewer" }
     if !vitals.config.load(vitals.core.Hub.home()).agents.any({ k => k.name == wish.kind }) {

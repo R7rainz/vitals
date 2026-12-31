@@ -46,6 +46,17 @@ fn Story.end_turn(mut s: Story, ts: u64) -> str {
     std.text.join(facts, "   ")
 }
 
+/// What an undo of change `at` takes back. Its turn may have read more messages of the person than the one it began with.
+fn Story.change_text(s: Story, at: u64) -> str {
+    let n: u64 = 1
+    loop (i: u64 = at) {
+        if i == 0 || s.items[i - 1].kind is .Asked { break () }
+        if s.items[i - 1].kind is .Wrote && s.items[i - 1].why == "you" { n += 1 }
+        continue(i - 1)
+    }
+    if n == 1 { s.items[at].text.clone() } else { "${s.items[at].text} by $n messages together" }
+}
+
 /// Where the current turn starts.
 fn Story.first_waiting(s: Story) -> u64 {
     loop (i: u64 = s.items.len()) {

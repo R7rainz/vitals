@@ -1,0 +1,44 @@
+namespace vitals.daemon
+
+test "a login counts as gone once it was removed or switched off" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []) } {
+            let a = vitals.core.Agent { id: "a", name: "A", dir: "/", session_account: "main" }
+            for (accounts, gone) in [(r#"[{"id":"main","kind":"claude"}]"#, false), (r#"[{"id":"main","kind":"claude","enabled":false}]"#, true), (r#"[{"id":"spare","kind":"claude"}]"#, true), ("?", false)] {
+                std.sys.Fs.write("${tmp.path()}/accounts.json", std.bytes.of_str(accounts))?
+                assert login_is_gone(a) == gone
+            }
+        }
+    }
+}
+
+/// A runner that has said `line` and works on.
+priv fn runner_that_said(line: str) -> Runner needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "echo '$line'; exec sleep 60"]
+    Runner {
+        child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, awake: .None, now: Running { agent: "a", dir: "/tmp" }, setup: "", began: [],
+        pending: std.bytes.Bytes.new(), pause: FIRST_LOOK_MS, next_look: 0,
+    }
+}
+
+test "what a process had read when it was ended is known, also when the message has left the line for a turn of its own" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            vitals.core.Hub.add(vitals.core.Agent { id: "a", name: "A", dir: "/tmp" })?
+            assert Queue.submit(Job { agent: "a", prompt: "go", from: "you" })
+            assert !Queue.submit(Job { agent: "a", prompt: "one", from: "you" }) && !Queue.submit(Job { agent: "a", prompt: "two", from: "you" })
+            assert Queue.finish("a") is .Some(j) && j.prompt == "one" && j.note_id == 1
+            let line = std.json.encode(vitals.core.Event { kind: "read", call: "1" })
+            let read: Vec<str> = []
+            assert end_runner(runner_that_said(line)?, mut read).is_empty() && read == ["1"]
+            // The other one still stands there, so it leaves it and is shown as read.
+            let none: Vec<str> = []
+            assert end_runner(runner_that_said(line.replace("\"1\"", "\"2\""))?, mut none).is_empty() && none.is_empty() && !Queue.has_mail("a")
+        }
+    }
+}

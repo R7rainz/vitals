@@ -90,6 +90,23 @@ test "a lead whose helpers only wait has a flat line, and it rolls once one of t
     }
 }
 
+test "one that has answered makes no wave while its command runs on, and the top says since when" {
+    let x = vitals.core.Agent { answered: true, behind: 1, behind_what: "Serve the page", behind_from: 5000, beats: "r1x2", updated: 9000, heard: 9000, ..some_agent("a", "working") }
+    let app = App { pane: .Story }
+    app.fit(120, 30, 10_000)
+    let _ = app.on_msg(online([x.clone(), some_agent("b", "idle")]))
+    app.go("a")
+    let shown = picture_of(mut app, 120, 30)
+    assert shown.contains("A command still runs in the background: Serve the page 5s") && !shown.contains("Working")
+    assert !app.is_moving() && !shown.contains(rolled(app, SIGN)) && shown.contains(std.text.repeat("⠤", 60))
+    app.pane = .List
+    let _ = picture_of(mut app, 120, 30)
+    assert !app.is_moving() && join_text(app.list_sign(x, SIGN)).trim().is_empty()
+    // The next message sets it going again.
+    app.agents[app.find("a") ?? 0].answered = false
+    assert app.is_moving()
+}
+
 test "while Vitals starts the sign moves, and it stops once that takes too long" {
     let app = App {}
     app.fit(60, 24, 1_000)

@@ -181,7 +181,31 @@ test "Ctrl+C stops the turn, and leaves alone what waits and what is typed" {
     assert picture(mut app, 120, false).contains("Ctrl+C send it now")
     app.calls.clear()
     assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
-    assert app.calls == [Call.Stop { id: "a" }] && app.box.input.text() == "also" && picture(mut app, 80, false).contains("next: And the docs")
+    assert app.calls == [Call.StopTurn { id: "a" }] && app.box.input.text() == "also" && picture(mut app, 80, false).contains("next: And the docs")
+}
+
+test "a hasty second Ctrl+C after one that made room for a message neither closes the app nor empties the box" {
+    let app = ready(80)
+    app.go("a")
+    press(mut app, "ialso")
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
+    let _ = app.on_msg(.Answer { call: .StopTurn { id: "a" }, text: r#"{"note":"Ends this turn and starts your message","spares":3000}"# })
+    assert app.note == "Ends this turn and starts your message"
+    // The message is answered already, so nothing works here any more.
+    let _ = app.on_msg(frame("agent", std.json.encode(some_agent("a", "idle"))))
+    app.calls.clear()
+    for _ in 0..3 { assert app.on_key('c', terminal.MOD_CTRL) is .Redraw }
+    assert app.calls.len() == 3 && app.calls[0] == Call.StopTurn { id: "a" } && app.box.input.text() == "also"
+    // It says nothing about another chat, where the same keys would stop what waits for a reminder.
+    app.go("c")
+    app.calls.clear()
+    let _ = app.on_key('c', terminal.MOD_CTRL)
+    assert !app.calls.contains(Call.StopTurn { id: "c" })
+    app.go("a")
+    let _ = app.on_msg(.Answer { call: .StopTurn { id: "a" }, text: r#"{"note":"Your message has started. Ctrl+C again stops the agent and 2 helpers","spares":0}"# })
+    assert picture(mut app, 80, false).contains("Your message has started. Ctrl+C again stops the agent and 2 helpers")
+    app.now += 3000
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw && app.box.input.is_empty()
 }
 
 test "a message that no turn is lined up for says when it is read" {

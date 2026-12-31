@@ -44,7 +44,9 @@ pub struct Agent {
     pub asked_by: str = ""
     /// How many of its turns were already reported to its parent.
     pub reported: u64 = 0
-    /// Turns in a row that agents asked for, with no word from the person.
+    /// Whether it read a message of another agent in this turn. Then not all that it wants is what the person asked for.
+    pub mixed: bool = false
+    /// Turns in a row that agents asked for, and messages of theirs that it read meanwhile, with no word from the person.
     pub unattended: u64 = 0
     /// Helpers it waits for before it starts.
     pub after: Vec<str> = []
@@ -63,6 +65,12 @@ pub struct Agent {
     pub resumes: u64 = 0
     /// Whether its turn, or its command, waits because the computer is busy.
     pub held: bool = false
+    /// Commands it started that run in the background: how many, the newest, and since when in Unix milliseconds.
+    pub behind: u64 = 0
+    pub behind_what: str = ""
+    pub behind_from: u64 = 0
+    /// Whether it has answered and only those still run. Its `state` stays as it was, because its engine is there and takes messages.
+    pub answered: bool = false
     /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be
     /// listed, or empty when no file changed.
     pub proof: str = ""
@@ -158,6 +166,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT
         a.resumes = 0
     }
+    if e.kind is "user" | "woke" | "need" | "stopped" | "error" | "paused" | "done" { a.answered = e.kind == "done" && e.why == ANSWERED }
+    if e.kind is "stopped" | "error" | "paused" | "done" && !a.answered { a.behind = 0 }
     // Whoever gives it work opens it again.
     if e.kind is "user" | "message" | "opened" { a.closed = "" }
     match e.kind {
@@ -166,6 +176,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.turns += 1
             a.turn_started = e.ts
             a.turn_mode = stricter(a.mode, e.mode)
+            a.mixed = false
             // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
             // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
             let continues = a.state == "needs_you" || a.cut_off || was_paused || e.why.starts_with("reminder:")
@@ -207,6 +218,15 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             }
         }
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
+        "read" => {
+            if e.why == "you" {
+                a.unattended = 0
+                return
+            }
+            a.mixed = true
+            // Two agents that write to each other within their turns never end by themselves.
+            a.unattended += 1
+        }
         "result" => {
             let fine = e.ok || is_no(e.why, e.detail)
             if !fine { a.failed_steps += 1 }
@@ -233,6 +253,21 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.state = "queued"
             a.doing = e.text.clone()
             a.after = e.call.split(" ")
+        }
+        // A command in the background ended, and it goes on by itself with what it was asked before. A question stays open.
+        "woke" => {
+            a.turn_started = e.ts
+            if !a.is_asking() {
+                a.state = "working"
+                a.doing = "Goes on"
+            }
+        }
+        "behind" => {
+            a.behind = std.num.parse_u64(e.call) ?? 0
+            if a.behind == 0 { return }
+            a.behind_what = e.text.clone()
+            a.behind_from = std.num.parse_u64(e.detail) ?? 0
+            if a.answered && !a.is_asking() { a.doing = behind_text(a.behind, e.text) }
         }
         "wake" => a.wakes = std.num.parse_u64(e.detail) ?? 0
         "copy" => {
@@ -276,7 +311,9 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "done" => {
             // Also after an undo: the work that was cut off is taken back, so there is nothing to go on with.
             a.cut_off = false
-            if !a.is_asking() { a.finish("idle", e) }
+            if !a.is_asking() { a.finish(if a.answered { "working" } else { "idle" }, e) }
+            // Waiting is not work.
+            if a.answered { a.turn_started = 0 }
         }
         _ => {}
     }

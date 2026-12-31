@@ -72,3 +72,10 @@ test "a tab is shown as blanks and copied as a tab, and what moves the cursor is
     assert with_tabs(shown).starts_with("if x:\n\ty = ")
     assert clean("a\tb", false) == "a b"
 }
+
+test "one that has answered does not say that it works, however long its command runs" {
+    let a = vitals.core.Agent { id: "a", name: "A", dir: "/", state: "working", answered: true, behind: 1, behind_what: "Watch the CI run", updated: 1 }
+    assert sentence(a, (0, 0), 3_600_000) == ("Answered", "A command still runs in the background: Watch the CI run") && state_of(a) == "idle"
+    a.behind = 2
+    assert sentence(a, (0, 0), 0) == ("Answered", "2 commands still run in the background: Watch the CI run")
+}

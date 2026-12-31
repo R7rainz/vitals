@@ -8,6 +8,8 @@ const MAX_SAID: u64 = 600
 /// The longest that its errors wait to be taken while no answer comes, the longest wait for more of them at the end, and how
 /// long they are taken after the end in all.
 const LOOK_NS: u64 = 1_000_000_000
+/// When its last command in the background ends it goes on at once. After so many looks without a word it will not.
+const MAX_SILENT: u64 = 10
 const LAST_LOOK_NS: u64 = 200_000_000
 const LAST_LOOKS_NS: u64 = 500_000_000
 
@@ -26,7 +28,7 @@ pub fn claude_program(vars: Vec<(str, str)>) -> str needs { std.sys.Fs } {
 fn settings_count(turn: Turn) -> bool needs { std.sys.Fs } { turn.mode != vitals.core.ASK && vitals.core.trust_of(turn.home, turn.dir).on }
 
 /// One turn. Without the wanted model, which may be the choice of a kind of agent, the account's usual one does the work.
-pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+pub fn run_claude(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let trusted = settings_count(turn)
     let notes = if trusted { Notes {} } else { read_notes(turn.dir) }
     if !notes.left_out.is_empty() && turn.session.is_empty() {
@@ -37,13 +39,13 @@ pub fn run_claude(turn: Turn, account: vitals.accounts.Account) -> Ending needs 
     std.sys.Fs.write_atomic(rules, rules_text(turn, notes.text, vitals.core.is_helper(turn.home, turn.agent))) catch {
         std.sys.IoError { kind, .. } => return Ending.Failed("The instructions for Claude Code could not be saved ($kind)")
     }
-    let ending = run_once(turn, account, trusted, rules)
+    let ending = run_once(turn, account, trusted, rules, mail)
     if turn.model.is_empty() || !(ending is .Failed(why) && why.starts_with(NO_MODEL)) { return ending }
     emit(vitals.core.Event.of("note", "${account.shown()} does not have ${turn.model}, so it uses its usual model"))
-    run_once(Turn { model: "", ..turn.clone() }, account, trusted, rules)
+    run_once(Turn { model: "", ..turn.clone() }, account, trusted, rules, mail)
 }
 
-priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, rules: str) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, rules: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command(claude_program(std.sys.Env.vars()))
     cmd.args = claude_args(turn, account.id, mcp_config(turn), trusted, rules)
     let key = std.sys.Fs.read_text("${turn.home}/key") ?? ""
@@ -61,12 +63,10 @@ priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, ru
         std.sys.IoError { kind, .. } => return Ending.Failed("Claude Code could not be started ($kind). Install it, or add an API key account.")
     }
     let prompt = prompt_for(turn, account.id)
-    // Claude Code takes a first word such as `/cost` for a command of its own and asks no model. Not after a space.
-    let sent = try child.write_all(if prompt.starts_with("/") { " $prompt" } else { prompt.clone() })
-    child.close_stdin()
+    let sent = try child.write_all(input_line(prompt, ""))
     let read = ClaudeRead { account: account.id.clone() }
     // Also after a prompt that was not taken: what ended so early said why.
-    let said = pump_lines(mut child, mut read)
+    let said = pump_lines(mut child, mut read, mail)
     let _ = child.wait() ?? std.sys.Exit.Code { code: 1 }
     let _ = sent
     std.mem.take(mut read.ending) ?? classify("", 0, last_words(std.bytes.Bytes.into_str_lossy(move said)))
@@ -101,13 +101,38 @@ pub fn prompt_for(turn: Turn, account: str) -> str {
 }
 
 /// For both engines. It holds for one message, so nothing has to take it back.
-const PLAN_NOTE: str = "[Vitals: for this message the chat is in plan mode. You can read and search, but not change a file or run a command, and the tools for that are left out on purpose. Answer a question as usual. If it asks for work, read what you need and then call offer_plan with the whole plan, instead of writing the plan as your answer or into a file.]"
+const PLAN_NOTE: str = "[Vitals: until you finish your answer the chat is in plan mode. You can read and search, but not change a file or run a command, and the tools for that are left out on purpose. Answer a question as usual. If a message asks for work, read what you need and then call offer_plan with the whole plan, instead of writing the plan as your answer or into a file.]"
+
+/// A message as it takes one. It tells the `uuid` back when it reads it. It takes a first word such as `/cost` for a command of its own and
+/// asks no model. Not after a space.
+fn input_line(text: str, uuid: str) -> str { "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":${std.json.encode(if text.starts_with("/") { " $text" } else { text.clone() })}}${if uuid.is_empty() { "" } else { ",\"uuid\":\"$uuid\"" }}}\n" }
 
 /// Reads its answer to the end, and gives back the end of what it wrote as errors. Both at once, because it waits when nobody
-/// takes its errors.
-priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) -> std.bytes.Bytes needs { std.sys.Stdio, std.sys.Clock } {
+/// takes its errors. Meanwhile it gets the messages that come in, which it reads between two steps. It ends when its stdin closes: with its
+/// answer, or when no command of it runs in the background any more. Until then it says `done` with each answer and takes the next message.
+priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> std.bytes.Bytes needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let (pending, said, silent, told) = (std.bytes.Bytes.new(), std.bytes.Bytes.new(), false, Told {})
+    // Which messages it has got, and which of them it has not read.
+    let (passed, unread): (Vec<u64>, Vec<u64>) = ([], [])
+    let (open, results, looks, goes_on): (bool, u64, u64, bool) = (true, 0, 0, false)
+    // Whether it has answered and has not begun with anything else.
+    let rests = false
     loop {
+        if open {
+            for n in std.sync.Shared.with_mutex(mail, { b => b.new_since(passed) }) {
+                passed.push(n.id)
+                looks = 0
+                if (try child.write_all(input_line(n.text, note_uuid(n.id)))).is_ok() { unread.push(n.id) }
+            }
+        }
+        // It is done and has nothing to go on for. A message that it has not read can take it minutes, while it compacts or a hook runs.
+        if open && rests && read.behind == 0 && unread.is_empty() {
+            looks += 1
+            if looks > MAX_SILENT {
+                child.close_stdin()
+                open = false
+            }
+        }
         let got = try child.read_stdout_within(mut pending, LOOK_NS)
         if !silent { silent = !take_errors(mut child, mut said, 0) }
         match got {
@@ -115,12 +140,49 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead) -> std.byte
                 if n == 0 { break }
                 note_life(mut child, true, mut told)
                 for line in vitals.core.take_lines(mut pending, MAX_LINE) {
-                    for e in translate(mut read, line) { emit(e) }
+                    looks = 0
+                    for e in translate(mut read, line) {
+                        if e.kind == "session" { rests = false }
+                        if e.kind != "read" {
+                            emit(e)
+                            continue
+                        }
+                        let id = std.num.parse_u64(e.call) ?? 0
+                        unread.retain({ n => n != id })
+                        emit(std.sync.Shared.with_mutex(mail, { mut b => b.read(id) }))
+                    }
+                    if read.results == results { continue }
+                    results = read.results
+                    rests = true
+                    let fine = read.ending is .Some(.Done)
+                    if fine && (!unread.is_empty() || (open && !std.sync.Shared.with_mutex(mail, { b => b.new_since(passed) }).is_empty())) {
+                        goes_on = true
+                        read.ending = .None
+                        continue
+                    }
+                    if fine && open && read.behind > 0 {
+                        emit(vitals.core.Event { kind: "done", why: vitals.core.ANSWERED, text: vitals.core.behind_text(read.behind, read.behind_what) })
+                        read.ending = .None
+                        continue
+                    }
+                    // Nobody can go on in this process, and a command that nobody hears from may not hold up what follows.
+                    if !fine && read.behind > 0 {
+                        emit(vitals.core.Event.of("note", "A command in the background ended with this: ${read.behind_what}"))
+                        emit(vitals.core.Event { kind: "behind", call: "0" })
+                        // With the command itself, which it may leave behind.
+                        let _ = vitals.core.stop_tree(child.pid().to_u64(), [])
+                    }
+                    // Another account goes on, or nobody. It must not begin with the next message meanwhile.
+                    if !unread.is_empty() { let _ = try std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM) }
+                    child.close_stdin()
+                    open = false
                 }
             }
             .Err(e) => if e.kind is std.sys.IoKind.TimedOut { note_life(mut child, false, mut told) } else { break }
         }
     }
+    // It was done and never began with what came late, so that waits for a turn of its own.
+    if read.ending is .None && ((goes_on && !unread.is_empty()) || (!open && rests)) { read.ending = .Some(.Done) }
     // What it started may keep this open and go on writing, so neither to the end nor for as long as something comes.
     let end = std.sys.Clock.now() + LAST_LOOKS_NS
     while !silent && std.sys.Clock.now() < end && take_errors(mut child, mut said, LAST_LOOK_NS) {}

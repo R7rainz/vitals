@@ -224,3 +224,155 @@ test "a turn never allows more than the person saw when they wrote, and neither 
         }
     }
 }
+
+test "a turn that runs is told of what other agents write, once each, and of nothing that asks for more care" {
+    let s = QueueState { waiting: [
+        sent("a", "you"), sent("a", "helpers"), sent("a", "reminder:m1"), sent("a", "automation:m2"), sent("b", "a2"),
+        Job { mode: "ask", ..sent("a", "a2") }, Job { mode: "plan", ..sent("a", "a2") }, Job { mode: "auto", ..sent("a", "a3") }, sent("a", "a4"),
+    ] }
+    for i in 0..s.waiting.len() { s.waiting[i].note_id = i + 1 }
+    assert s.next_note("a", "auto", "", []) is .Some(j) && j.from == "a3" && j.note_id == 8
+    assert s.next_note("a", "auto", "", [8]) is .Some(j) && j.from == "a4" && j.note_id == 9
+    assert s.next_note("a", "auto", "", [8, 9]) is .None
+    // Until it is read it stays, and would get a turn of its own.
+    assert s.waiting.len() == 9
+    assert s.was_read("a", 9, 0) is .Some(j) && j.from == "a4" && s.waiting.len() == 8
+    // Not twice, not for another agent, and never one without a number.
+    assert s.was_read("a", 9, 0) is .None && s.was_read("b", 8, 0) is .None && s.was_read("a", 0, 0) is .None && s.waiting.len() == 8
+    // A turn that asks may read what comes from one that asks, and from `auto`, which allows it nothing more.
+    assert s.next_note("a", "ask", "", []) is .Some(j) && j.mode == "ask"
+    assert s.next_note("a", "plan", "", []) is .Some(j) && j.mode == "ask" && s.next_note("a", "plan", "", [6]) is .Some(k) && k.mode == "plan"
+}
+
+priv fn say(text: str) -> Job { Job { prompt: text.clone(), mode: "auto", ..sent("a", "you") } }
+
+/// The next message for a turn of "a", as its number, its words and who sent it.
+priv fn next(setup: str, mode: str, passed: Vec<u64>) -> str needs { Queue } {
+    if Queue.next_note("a", mode, setup, passed) is .Some(j) { "${j.note_id} ${j.prompt} ${j.from}" } else { "" }
+}
+
+test "what the person writes joins the turn that runs, in its order and only while everything is set as the turn has it" {
+    provide { Queue.Live } {
+        assert Queue.submit(say("go"))
+        Queue.begins("a", "auto m high")
+        for text in ["one", "two", "/review", "three"] { assert !Queue.submit(say(text)) }
+        assert !Queue.submit(sent("a", "a2"))
+        assert next("auto m high", "auto", []) == "1 one you" && next("auto m high", "auto", [1]) == "2 two you"
+        // A command has to be looked up, and what was written after it does not overtake it. What an agent wrote has no such order.
+        assert next("auto m high", "auto", [1, 2]).ends_with(" a2") && next("auto m high", "auto", [1, 2, 5]) == ""
+        // Another mode, model or effort counts from the next turn on, and so do the words that came after it.
+        for setup in ["ask m high", "auto n high", "auto m low"] { assert next(setup, "auto", []).ends_with(" a2") }
+        assert next("auto m high", "ask", []).ends_with(" a2")
+        // The next runner of the same turn, for example after the check failed, is told again of what nobody has read.
+        assert Queue.was_read("a", 1, 0) is .Some(j) && j.prompt == "one" && next("auto m high", "auto", []) == "2 two you"
+        // And what no runner got to has a turn of its own, once.
+        assert Queue.finish("a") is .Some(j) && j.prompt == "two" && Queue.was_read("a", 2, 0) is .None
+    }
+}
+
+test "the answer to a question that Vitals acted on never joins a turn" {
+    let s = QueueState { waiting: [Job { note: "Vitals has already done it", note_id: 1, mode: "auto", ..sent("a", "you") }] }
+    s.begun.insert("a", "x")
+    assert s.next_note("a", "auto", "x", []) is .None
+}
+
+priv fn behind(mut s: QueueState, rest: str) -> str {
+    let a = vitals.core.Agent { parent: "lead", ..in_mode("a", "auto") }
+    if s.next_behind(a, "auto m high true", rest) is .Some(j) { j.from.clone() } else { "" }
+}
+
+test "behind an answer the person's message comes next in any case, and one of others only when the engine can take it" {
+    let a = vitals.core.Agent { parent: "lead", ..in_mode("a", "auto") }
+    let line = QueueState { waiting: [sent("b", "you"), Job { mode: "ask", ..sent("a", "a2") }, Job { mode: "auto", ..sent("a", "a3") }, sent("a", "helpers"), say("one")] }
+    let s = QueueState { waiting: line.waiting.clone() }
+    assert behind(mut s, "m high true") == "a3" && behind(mut s, "m high true") == "helpers" && behind(mut s, "m high true") == "you" && behind(mut s, "m high true") == ""
+    // What waits for the command stays in the line, and so does the message for another agent.
+    assert s.waiting.len() == 2
+    // Another model is set now. Only the person may end the command for that.
+    let t = QueueState { waiting: line.waiting.clone() }
+    assert behind(mut t, "n high true") == "you" && behind(mut t, "n high true") == "" && t.waiting.len() == 4
+    // It asks the person something, so what others wrote comes with the answer.
+    let q = vitals.core.Agent { state: "needs_you", ..a.clone() }
+    let u = QueueState { waiting: line.waiting.clone() }
+    assert u.next_behind(q, "auto m high true", "m high true") is .Some(j) && j.from == "you" && u.waiting.len() == 1
+}
+
+test "after a Ctrl+C for the message that waits, more of them stop nothing until three seconds after it began" {
+    let s = QueueState { waiting: [say("one"), say("two")] }
+    assert s.pressed("a", 1000) is .Ends
+    // However long the turn takes to end.
+    assert s.pressed("a", 1200) is .Ends && s.pressed("a", 60_000) is .Ends
+    let _ = s.waiting.remove(0)?
+    s.message_begins(say("one"), 61_000)
+    assert s.pressed("a", 61_100) is .Nothing && s.pressed("a", 63_999) is .Nothing
+    // The next one that waits gets its own, and without any it is the usual stop.
+    assert s.pressed("a", 64_000) is .Ends
+    let _ = s.waiting.remove(0)?
+    s.message_begins(say("one"), 65_000)
+    assert s.pressed("a", 68_000) is .Stops && s.pressed("a", 68_001) is .Stops
+    // A message that began without such a press changes nothing, and neither does another chat.
+    s.message_begins(say("one"), 70_000)
+    assert s.pressed("a", 70_001) is .Stops && s.pressed("b", 70_001) is .Stops
+}
+
+test "a Ctrl+C right after a message that waited was read, or has begun, stops nothing, and any other one does" {
+    provide { Queue.Live } {
+        assert Queue.submit(say("go"))
+        for text in ["one", "two", "three"] { let _ = Queue.submit(say(text)) }
+        assert Queue.was_read("a", 1, 1000) is .Some(_) && Queue.pressed("a", 2499) is .Reads && Queue.pressed("b", 2499) is .Stops
+        // It is a real one after that. Then the next message that waits is what it makes room for.
+        assert Queue.pressed("a", 2500) is .Ends
+        let two = Queue.finish("a") ?? sent("", "")
+        Queue.message_begins(two, 3000)
+        assert Queue.pressed("a", 3100) is .Nothing
+        let three = Queue.finish("a") ?? sent("", "")
+        Queue.stops_all("a")
+        Queue.message_begins(three, 9000)
+        assert Queue.pressed("a", 10_499) is .Reads && Queue.pressed("a", 10_500) is .Stops
+        // What another agent sent, and what the person sent to one that had answered, waited for nothing.
+        let _ = Queue.submit(sent("a", "a2"))
+        assert Queue.was_read("a", 4, 20_000) is .Some(_) && Queue.pressed("a", 20_001) is .Stops
+        assert Queue.take() is .Some(_)
+        Queue.asks_person("a")
+        let _ = Queue.submit(say("four"))
+        let four = Queue.finish("a") ?? sent("", "")
+        Queue.message_begins(four, 30_000)
+        assert Queue.pressed("a", 30_001) is .Stops
+    }
+}
+
+test "while a turn ends for the person's message, that one goes first, even when it was just read, and the rest stays" {
+    provide { Queue.Live } {
+        for from in ["you", "helpers", "wake:1", "b", "you"] { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: from.clone(), late: true }) }
+        assert !Queue.makes_room("a") && Queue.pressed("a", 1000) is .Ends && Queue.makes_room("a")
+        assert Queue.was_read("a", 4, 0) is .None && Queue.was_read("a", 3, 0) is .Some(_)
+        assert Queue.finish("a") is .Some(j) && j.from == "you" && j.had
+        // A stop that was asked for before it began comes too late, unless it is one of everything.
+        Queue.message_begins(say("Hello"), 2000)
+        assert !Queue.makes_room("a") && Queue.spares("a", 2100) && !Queue.spares("a", 5000)
+        Queue.stops_all("a")
+        assert !Queue.spares("a", 2100)
+        assert Queue.finish("a") is .Some(j) && j.from == "helpers" && Queue.finish("a") is .Some(k) && k.from == "wake:1" && Queue.finish("a") is .None
+        // No account was free for it, so it goes with a later turn. What waits behind that one was not pressed for.
+        for _ in 0..2 { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: "you", late: true }) }
+        assert Queue.pressed("a", 9000) is .Ends
+        Queue.finish_paused("a")
+        for _ in 0..2 { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: "you", late: true }) }
+        assert !Queue.makes_room("a") && Queue.pressed("a", 9500) is .Ends
+    }
+}
+
+test "another thread is asked for when the last one that waited has got a job" {
+    provide { Queue.Live, std.tasks.PoolTasks } {
+        assert Queue.submit(sent("a", "you")) && Queue.take() is .Some(_) && Queue.needs_thread()
+        scope {
+            let asked = fork { Queue.needs_thread() }
+            let next = fork { Queue.take() }
+            let sent_it = Queue.submit(sent("b", "you"))
+            let (got, heard) = (next.join_ok(), asked.join_ok())
+            assert got is .Some(_) && sent_it && heard
+        }
+        Queue.close()
+        assert !Queue.needs_thread() && Queue.take() is .None && !Queue.needs_thread()
+    }
+}
