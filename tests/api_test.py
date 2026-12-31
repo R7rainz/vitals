@@ -55,7 +55,7 @@ def error(status, message, **headers):
     return status, headers, [json.dumps({"error": {"type": "x", "message": message}})]
 
 
-def anthropic(*blocks, stop=None, pause=0):
+def anthropic(*blocks, stop=None, pause=0, out=7):
     """A streamed Messages API reply. A block is a text, or (tool name, input)."""
     events = [{"type": "message_start", "message": {"model": "fake-1", "usage": {"input_tokens": 5, "output_tokens": 1}}}]
     for i, b in enumerate(blocks):
@@ -69,7 +69,7 @@ def anthropic(*blocks, stop=None, pause=0):
                         "delta": {"type": "input_json_delta", "partial_json": json.dumps(b[1])}}]
         events.append({"type": "content_block_stop", "index": i})
     stop = stop or ("tool_use" if any(not isinstance(b, str) for b in blocks) else "end_turn")
-    events += [{"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 7}}, {"type": "message_stop"}]
+    events += [{"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": out}}, {"type": "message_stop"}]
     lines = [f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events]
     return 200, {"content-type": "text/event-stream"}, lines[:1] + [pause] + lines[1:]
 
@@ -609,17 +609,19 @@ class Api(unittest.TestCase):
         self.accounts("first")
         Model.script["first"] = [anthropic("Noted, blue.")]
         id = self.start("The buttons are BLUE-4711")
-        self.wait(id, "idle")
+        self.assertEqual(self.wait(id, "idle")["size"], 12)
         file = f"{self.home}/agents/{id}/api-first-anthropic.jsonl"
         whole = open(file).read()
         compact = lambda wish="": self.assertEqual(self.call("POST", f"/api/agents/{id}/compact", {"wish": wish})[0], 200)
         whole_one = lambda text: anthropic(f"[begin of summary]\n{text}\n[end of summary]")
         # A summary that was cut off, a reply that wants to call a tool instead, and one that was stopped half way.
-        for n, bad in enumerate((anthropic("Half a summ", stop="max_tokens"), anthropic("I look first.", stop="tool_use"), anthropic("I'm sorry, but I can't write a summary of this conversation. " * 8)), 2):
+        for n, bad in enumerate((anthropic("Half a summ", stop="max_tokens", out=90), anthropic("I look first.", stop="tool_use", out=90), anthropic("I'm sorry, but I can't write a summary of this conversation. " * 8, out=90)), 2):
             Model.script["first"] = [bad]
             compact()
             self.until(lambda: len(Model.seen) == n)
-            self.assertIn("The agent still knows the whole conversation", self.wait(id, "failed")["doing"])
+            a = self.wait(id, "failed")
+            self.assertIn("The agent still knows the whole conversation", a["doing"])
+            self.assertEqual(a["size"], 12)  # and it is as long as before
             self.assertEqual(open(file).read(), whole)
         Model.script["first"] = [anthropic("The buttons", pause=30)]
         compact()
@@ -629,7 +631,7 @@ class Api(unittest.TestCase):
         self.assertEqual(open(file).read(), whole)
         Model.script["first"] = [whole_one("They want blue buttons on every page."), anthropic("Blue.")]
         compact("keep the colour")
-        self.wait(id, "idle")
+        self.assertEqual(self.wait(id, "idle")["size"], 7)
         asked, end = Model.seen[-1]["body"], self.events(id)[-1]
         self.assertIn("keep the colour", json.dumps(asked["messages"][-1]))
         self.assertEqual(asked["tools"], Model.seen[0]["body"]["tools"])  # what the provider has in its cache still counts

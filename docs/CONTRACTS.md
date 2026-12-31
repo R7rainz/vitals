@@ -186,7 +186,7 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 
 - **`size` is that of the newest request with its answer, never the sum of a turn.** A turn asks many times and sends everything each time, so `tokens_in`
   says nothing about how full it is. It comes on `usage`, on the `phase` `asks` before the next request of a Claude Code turn, and on the `done` or
-  `note` with `why` = `shortened`, where it is the size of the short one.
+  `note` with `why` = `shortened`, where it is the size of the short one. The `usage` of a `/compact` has none: its summary may still be refused.
 - **`window` is only ever what somebody said:** Claude Code in the totals of the model that answered, a service in its list of models, which is asked for
   once per chat and model (`engines/window.blood`). 0 is unknown, and then the app shows the tokens without a share. Another model makes it unknown again.
 - `Turn.counted` and `Turn.window` carry to the next runner what is known, so it does not ask again.
