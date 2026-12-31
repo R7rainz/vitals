@@ -136,6 +136,7 @@ the dots for it the heartbeat is drawn with lines.
 
 `vitals resume` and `/resume`. A page of its own, at the edge of a chat, and the last row says what the keys do.
 
+- Who goes on wants this folder, so only its chats show. Tab shows all, and what was typed stays. Ctrl+F looks everywhere from the start.
 - One row for each: title, where it is from, branch, messages, size, how long ago. Only the title is not soft. The cursor and the state stand in the margin.
 - Under the one the cursor is on stand the last words of the person, the last answer, and what no column says, then a blank row. The words have the
   accent only when they are certainly the person's.
