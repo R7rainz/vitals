@@ -4,7 +4,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## 0.1.2 (2027-01-01)
 
-Long conversations made short, your MCP servers, files with `@`, and your own commands with `!`.
+Long conversations made short, your MCP servers, and your files and commands right in a message.
 
 ### New
 
