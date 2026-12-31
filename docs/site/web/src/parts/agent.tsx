@@ -1,5 +1,5 @@
 /// The pieces of an agent's panel on the first screen: how far it is, what it wrote, its question, and the field to write to it.
-import { useMemo, useRef, useState } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { CornerDownLeft, GitBranch } from "lucide-react"
 import { type Entry, type Helper, type Live, stepOf } from "./story"
 
@@ -17,14 +17,22 @@ export function Line({ e }: { e: Entry }) {
   return <p className="step"><span>{e.tag}</span><b>{e.what}</b><em>{e.more}</em></p>
 }
 
+/// The words in a field. They begin with what stands there already: on a slow phone somebody writes before the script has come, and
+/// some browsers bring words back. `found` hears once, when the page wakes up, what is there and whether the cursor is in it.
+export function useWords<T extends HTMLInputElement | HTMLTextAreaElement>(label: string, usual: string, found: (text: string, here: boolean) => void) {
+  const box = useRef<T>(null), [text, setText] = useState(() => (typeof document === "undefined" ? usual : (document.querySelector<T>(`[aria-label="${label}"]`)?.value ?? usual)))
+  useLayoutEffect(() => { const b = box.current!; setText(b.value); found(b.value, b === document.activeElement) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  return { box, text, setText }
+}
+
 /// Where the visitor writes to an agent. While it has the focus or holds words, the page keeps still around it.
 export function Answer({ h, id, asks, send, hold }: { h: Helper; id: string; asks: boolean; send: (text: string) => void; hold: (id: string, on: boolean) => void }) {
-  const [text, setText] = useState("")
+  const label = `Write to ${h.name}`, words = (t: string) => hold(id + "text", !!t.trim()), { box, text, setText } = useWords<HTMLInputElement>(label, "", (t, here) => { words(t); hold(id, here) })
   return (
-    <form className="field" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; send(text.trim()); setText(""); hold(id + "text", false) }}>
+    <form className="field" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; send(text.trim()); setText(""); words("") }}>
       <input
-        value={text} onChange={(e) => { setText(e.target.value); hold(id + "text", !!e.target.value.trim()) }} onFocus={() => hold(id, true)} onBlur={() => hold(id, false)}
-        aria-label={`Write to ${h.name}`} placeholder={asks ? "or write what you want" : `Write to ${h.name}`} autoComplete="off" spellCheck={false}
+        ref={box} value={text} onChange={(e) => { setText(e.target.value); words(e.target.value) }} onFocus={() => hold(id, true)} onBlur={() => hold(id, false)}
+        aria-label={label} placeholder={asks ? "or write what you want" : label} autoComplete="off" spellCheck={false}
       />
       <button type="submit" aria-label={`Send to ${h.name}`}><CornerDownLeft /></button>
     </form>
