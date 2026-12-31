@@ -64,9 +64,9 @@ pub struct ClaudeRead {
     pub asks: bool = false
     /// It works on a prompt.
     pub begun: bool = false
-    /// The calls without a result so far, and the numbers of those commands among them that Claude Code has named.
+    /// The calls without a result so far, and those commands among them that Claude Code has named: its number, and its call.
     pub open: Vec<str> = []
-    pub commands: Vec<str> = []
+    pub commands: Vec<(str, str)> = []
     /// Its model is in the middle of a reply, so it reads nothing until that has ended.
     pub writes: bool = false
     /// It makes room in a conversation that got too long.
@@ -120,7 +120,7 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
 pub fn rules_text(turn: Turn, notes: str, helper: bool = false) -> str { std.text.join([s.trim() for s in [house_rules(helper), turn.role.clone(), notes.clone()] if !s.is_empty()], "\n\n") }
 
 /// It ended, or runs in the background now.
-priv fn ClaudeRead.no_command(mut read: ClaudeRead, id: str) { read.commands.retain({ c => c != id }) }
+priv fn ClaudeRead.no_command(mut read: ClaudeRead, id: str) { read.commands.retain({ c => c.0 != id }) }
 
 /// Turns one output line into events. Unknown lines give none: the format grows over time.
 pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
@@ -146,7 +146,7 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                     read.ended = clip(text_at(v, "summary"), 300)
                     read.no_command(text_at(v, "task_id"))
                 }
-                "task_started" => if v.get_view("is_backgrounded") is .Some(b) && b.as_bool() == .Some(false) { read.commands.push(text_at(v, "task_id")) }
+                "task_started" => if v.get_view("is_backgrounded") is .Some(b) && b.as_bool() == .Some(false) { read.commands.push((text_at(v, "task_id"), text_at(v, "tool_use_id"))) }
                 "task_updated" => if v.get_view("patch") is .Some(p) && p.get_view("is_backgrounded") is .Some(_) { read.no_command(text_at(v, "task_id")) }
                 "background_tasks_changed" => read_behind(mut read, v, mut out)
                 "api_retry" => out.push(vitals.core.Event.retry(number_at(v, "error_status"), number_at(v, "retry_delay_ms"), number_at(v, "attempt"), number_at(v, "max_retries")))
@@ -243,6 +243,7 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
                 let bad = if block.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
                 let (id, said) = (text_at(block, "tool_use_id"), result_text(block))
                 read.open.retain({ o => o != id })
+                read.commands.retain({ c => c.1 != id })
                 let refused = bad && (read.refused.contains(id) || said.starts_with(vitals.core.SAID_NO))
                 out.push(vitals.core.Event {
                     kind: "result", tool: read.tools.get_cloned(id) ?? "", ok: !bad, detail: clip(said, MAX_DETAIL),
