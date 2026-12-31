@@ -228,3 +228,5 @@ start one.
   so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.
 - **A test failed about once in three full runs and never alone.** The stray `s` in the failed screen was the clue: the first letter of a sent message was
   still on disk as a draft, and a second window took it for new writing. Read every letter of a failed screen before you blame the load.
+- **A list of 100,000 files was let go, and the app stayed 30 MB bigger, also after `trim_heap`.** macOS keeps freed blocks of some megabytes for the
+  program, which 20 lines of C show too. What needs much memory for a moment belongs in a short process of its own, as `vitals files` does it.

@@ -166,6 +166,9 @@ pub struct App {
     /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
     pub offer_at: Option<u64> = .None
     pub offer_off: bool = false
+    /// Whether the last key changed the text, so that a word with `@` at the caret is being typed. See named_files.blood.
+    pub names_file: bool = false
+    pub hunt: FileHunt = FileHunt {}
     /// The dot under the mouse, and the message that is lit after a jump until a moment.
     pub card: Option<u64> = .None
     /// Minutes the person's clock is ahead of UTC.
@@ -650,6 +653,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         // What changed is an event of the agent.
         .OpenFile { .. } => {}
         .Picture { of } => a.picture_came(of, text)
+        .Files { dir, word } => a.files_came(dir, word, text)
         .Look { key, .. } => a.looked_at(key, .Some(std.json.decode<Shot>(text) ?? return), "")
         .Copy { text: what } => {
             let by_terminal = !text.is_empty()

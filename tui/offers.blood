@@ -23,6 +23,8 @@ pub enum Run {
     Widget { name: str }
     /// An MCP server, on or off.
     Server { from: str, name: str, on: bool }
+    /// Named in the message, in place of the word with `@`.
+    File { path: str }
     /// Lights that agent on the overview, so what is typed goes there.
     Light { id: str }
 }
@@ -49,6 +51,7 @@ fn App.command_line(a: App) -> str { if a.asked.is_empty() { a.box.input.text() 
 /// What fits the line that is being typed, best first. Empty when it is no command.
 pub fn App.offered(a: App) -> Vec<Offer> {
     if a.asked.is_empty() && (a.offer_off || !a.is_writing()) { return [] }
+    if a.file_word() is .Some((_, word)) { return a.offer_files(word) }
     let text = a.command_line()
     if a.is_overview() && a.asked.is_empty() && text.starts_with("@") { return a.offer_people(text[1..].clone()) }
     if !text.starts_with("/") || text.contains("\n") { return [] }
@@ -354,12 +357,14 @@ fn App.ghost(a: App) -> str {
 
 /// A key while a command is typed. Returns whether it was one for the list.
 fn App.offer_key(mut a: App, code: u32, mods: u8) -> bool {
+    a.hunt_files()
     let text = a.command_line()
-    let to_agent = a.is_overview() && a.asked.is_empty() && text.starts_with("@")
-    if !text.starts_with("/") && !to_agent { return false }
+    let to_file = a.file_word() is .Some(_)
+    let to_agent = !to_file && a.is_overview() && a.asked.is_empty() && text.starts_with("@")
+    if !text.starts_with("/") && !to_agent && !to_file { return false }
     let in_box = a.asked.is_empty()
     // Back to the list before, not letter by letter through a name that was picked.
-    if !to_agent && code == terminal.KEY_BACKSPACE && text.len() > 1 && text.ends_with(" ") && (!in_box || a.box.input.caret() == text.len()) {
+    if !to_agent && !to_file && code == terminal.KEY_BACKSPACE && text.len() > 1 && text.ends_with(" ") && (!in_box || a.box.input.caret() == text.len()) {
         let words = text.trim()
         let to: u64 = 0
         for i in 0..words.len() { if words.byte(i) == ' ' { to = i + 1 } }
@@ -374,6 +379,7 @@ fn App.offer_key(mut a: App, code: u32, mods: u8) -> bool {
     else if rows.is_empty() { return a.asked_key(code, mods) }
     else if code == terminal.KEY_DOWN || ctrl && (code == 'n' || code == 'j') { a.offer_at = .Some((at + 1) % rows.len()) }
     else if code == terminal.KEY_UP || ctrl && (code == 'p' || code == 'k') { a.offer_at = .Some((at + rows.len() - 1) % rows.len()) }
+    else if code == terminal.KEY_TAB && mods == 0 && rows[at].run is .File { path } { a.name_file(path, path.ends_with("/")) }
     else if code == terminal.KEY_TAB && mods == 0 && !to_agent { a.write_line(rows[at].fill, in_box) }
     else if (code == terminal.KEY_ENTER || code == terminal.KEY_TAB) && mods == 0 { a.take_offer(rows[at], in_box) }
     else { return a.asked_key(code, mods) }
@@ -400,6 +406,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
         // The list stays, for the next one.
         .Widget { name } => return a.switch_widget(name)
         .Server { from, name, on } => return a.switch_server(from, name, on)
+        .File { path } => return a.name_file(path, false)
         .Line { text } => {
             if in_box {
                 a.put_in_box(text)
@@ -444,7 +451,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
                 _ => Call.SetAutomation { body: std.json.encode(Switch { id: id.clone(), enabled: what == "on" }) }
             })
         }
-        .Write { .. } | .Line { .. } | .Widget { .. } | .Server { .. } => {}
+        .Write { .. } | .Line { .. } | .Widget { .. } | .Server { .. } | .File { .. } => {}
     }
 }
 

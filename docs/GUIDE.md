@@ -188,6 +188,7 @@ missing before you send it.
 | Send a message | Enter |
 | Start a new line | Alt+Enter, or `\` at the end of the line and then Enter |
 | Say more while it works | Type and send. Your message waits and starts right after the turn |
+| Name a file | [`@` and some letters](#name-a-file-of-the-project) |
 | Stop it | Ctrl+C. What it did so far stays |
 | Send a message now, also while it thinks for long | Send it, then Ctrl+C once. That ends the turn, and your message starts. The helpers go on |
 | See what it did | Ctrl+O, or click the row that sums it up. The same closes it |
@@ -358,6 +359,17 @@ Ctrl+V takes a picture you copied, such as a screenshot (on a Mac). Vitals keeps
 
 Pictures show in the chat itself: those you send, those an agent made or read, and those it puts into an answer with `![caption](path)`. Click one to
 open it. This needs a terminal that can draw pictures, such as Rex, Ghostty or kitty. In others, in tmux and over ssh, you see its name and size.
+
+### Name a file of the project
+
+Type `@` and some letters of a name: **`look at @appbl`** lists the files and folders that fit, the best first. The arrows choose, Enter puts the
+name into your message. Tab on a folder shows what is in it. Without letters you see what lies in the folder of the chat.
+
+- An agent with a Claude login gets the content of that file right with your message, or the list of what is in that folder. With an API key it
+  gets the name, and reads the file itself.
+- What Git ignores is not in the list. In a folder without Git everything is, but for `node_modules`.
+- A name that no list knows is sent as you typed it. Esc closes the list, for a word such as `@media`.
+- On the screen with all agents, `@` at the start of your message still names an agent.
 
 ### Paste
 
@@ -837,7 +849,7 @@ names.
 | `Alt+Enter` | A new line. `\` and then Enter does the same in every terminal |
 | `Up` | Brings back your messages and commands, one by one |
 | `Shift+Tab` | The next mode: `auto`, `plan`, `ask` |
-| `Tab` | Completes a command. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
+| `Tab` | Completes a command, or goes into a folder after `@`. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
 | `Ctrl+C` | Stops the agent. If your next message is already waiting, only this turn ends and your message starts. The helpers go on. When the agent does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |

@@ -1,0 +1,71 @@
+namespace vitals.tui
+
+const LIST: str = "src/app.blood\nsrc/app_tests.blood\nsrc/ui/map.blood\ndocs/My notes.md\nREADME.md\n.github/ci.yml\n"
+
+test "each folder of the files is in the list once" {
+    assert std.text.lines(with_folders(LIST)[LIST.len()..]) == ["src/", "src/ui/", "docs/", ".github/"]
+    assert with_folders("") == ""
+}
+
+test "the best name comes first, and a folder can be looked into" {
+    let all = with_folders(LIST)
+    assert found_files(all, "") == ["README.md", "docs/", "src/", ".github/"]
+    assert found_files(all, "src/") == ["src/app.blood", "src/app_tests.blood", "src/ui/"]
+    // The name counts more than the folder, its beginning more than its middle, and of two such the shorter.
+    assert found_files(all, "app") == ["src/app.blood", "src/app_tests.blood"]
+    assert found_files(all, "ap")[2] == "src/ui/map.blood"
+    assert found_files(all, "smap") == ["src/ui/map.blood"] && found_files(all, "ui/m") == ["src/ui/map.blood"]
+    assert found_files(all, "readme") == ["README.md"] && found_files(all, "zzz").is_empty()
+}
+
+/// What our other process would have found.
+priv fn answer(mut a: App, word: str) {
+    a.files_came("/p", word, std.text.join(found_files(with_folders(LIST), word), "\n"))
+    a.hunt_files()
+}
+
+priv fn name_by_keys(mut a: App, keys: str) { for c in keys.chars() { a.box_key(c, 0); a.hunt_files() } }
+
+test "a word with @ offers files, and the name takes its place" {
+    let app = App { here: "/p", fresh: true, pane: .Story, writing: true, width: 100, height: 40 }
+    name_by_keys(mut app, "look at @ap")
+    // One search at a time, and the next one is for all that was typed by then.
+    assert app.calls == [Call.Files { dir: "/p", word: "" }] && app.offered().len() == 1 && app.offered()[0].text == "looking"
+    // Enter does nothing yet, and above all does not send half a name.
+    app.box_key(terminal.KEY_ENTER, 0)
+    assert app.box.input.text() == "look at @ap"
+    answer(mut app, "")
+    assert app.calls[1] == Call.Files { dir: "/p", word: "ap" } && app.offered()[0].text == "looking"
+    answer(mut app, "ap")
+    assert app.offered()[0].text == "app.blood" && app.offered()[0].about == "src/"
+    app.box_key(terminal.KEY_ENTER, 0)
+    assert app.box.input.text() == "look at @src/app.blood " && app.offered().is_empty()
+    app.hunt_files()
+    assert app.hunt.dir.is_empty() && app.hunt.found.is_empty()
+}
+
+test "tab goes into a folder, and blanks get quotes" {
+    let app = App { here: "/p", fresh: true, pane: .Story, writing: true, width: 100, height: 40 }
+    name_by_keys(mut app, "@sr")
+    answer(mut app, "sr")
+    app.box_key(terminal.KEY_TAB, 0)
+    assert app.box.input.text() == "@src/"
+    app.hunt_files()
+    answer(mut app, "src/")
+    assert [o.text.clone() for o in app.offered()] == ["app.blood", "app_tests.blood", "ui/"]
+    app.put_in_box("")
+    name_by_keys(mut app, "@note")
+    answer(mut app, "note")
+    app.box_key(terminal.KEY_ENTER, 0)
+    assert app.box.input.text() == "@\"docs/My notes.md\" "
+}
+
+test "only a word that is being typed opens the list" {
+    let app = App { here: "/p", fresh: true, pane: .Story, writing: true, width: 100, height: 40 }
+    name_by_keys(mut app, "me@home")
+    assert app.offered().is_empty() && app.calls.is_empty()
+    app.put_in_box("see @src/app.blood")
+    assert app.offered().is_empty()
+    app.box_key(terminal.KEY_LEFT, 0)
+    assert app.offered().is_empty() && app.calls.is_empty()
+}
