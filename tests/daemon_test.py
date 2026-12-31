@@ -39,8 +39,10 @@ class Daemon(unittest.TestCase):
         self.proc.kill()
         self.proc.wait()
 
+    shell = ""
+
     def start(self, umask=-1):
-        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home), "JCODE_HOME": f"{self.home}/jcode", "CLAUDE_CONFIG_DIR": f"{self.home}/usual"}  # never the real chats of whoever runs this
+        env = {**os.environ, "VITALS_HOME": self.home, "PATH": computer.pretend(self.home), "JCODE_HOME": f"{self.home}/jcode", "CLAUDE_CONFIG_DIR": f"{self.home}/usual", "SHELL": self.shell}  # never the real chats or programs of whoever runs this
         with open(f"{self.home}/log", "a") as log:
             self.proc = subprocess.Popen([f"{ROOT}/vitals", "serve", "--port", str(PORT)], env=env, stderr=log, umask=umask)
         for _ in range(600):
@@ -376,6 +378,15 @@ esac
         self.call("POST", f"/api/agents/{id}/stop")
         self.wait(id, "stopped", seconds=3)
         self.assertEqual(alive(started), [])
+
+    def test_stop_sends_the_message_that_waited_for_a_stuck_turn(self):
+        id = self.new("spawn")
+        self.until(lambda: len(running("sleep 6[12]", self.proc.pid)) == 3)
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "step instead"})
+        self.assertEqual([e["text"] for e in self.events(id, "user")], ["spawn"])
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.wait(id, "idle", seconds=5)
+        self.assertEqual([e["text"] for e in self.events(id, "user")], ["spawn", "step instead"])
 
     def test_runners_end_when_the_daemon_is_gone(self):
         self.wait(self.new("slow step slow step slow step slow step"), "working")
@@ -2034,6 +2045,22 @@ exit 1
             self.wait(o, "stopped")
         time.sleep(0.5)
         self.assertEqual((self.kinds(id).count("stopped"), self.kinds(id).count("tool")), (1, 0))
+
+    def test_an_agent_finds_the_programs_of_the_persons_own_shell(self):
+        own = f"{self.home}/own tools"
+        os.mkdir(own)
+        for name, does in (("own-program", "echo found > own.txt"), ("own-shell", f"echo Welcome; echo '{own}:/usr/bin'")):
+            with open(f"{own}/{name}", "w") as f:
+                f.write(f"#!/bin/sh\n{does}\n")
+            os.chmod(f"{own}/{name}", 0o755)
+        self.proc.terminate()
+        self.proc.wait(20)
+        self.shell = f"{own}/own-shell"
+        self.start()
+        repo, _ = self.project()
+        id = self.in_project(repo, "sh own-program")
+        self.wait(id, "idle")
+        self.assertTrue(os.path.exists(f"{repo}/own.txt"))
 
     def test_closing_during_a_save_starts_no_engine(self):
         """A Git that needs three seconds stands for a big project or a slow disk."""

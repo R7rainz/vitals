@@ -34,6 +34,34 @@ flowchart LR
 | 6 | Claude Code starts lean (no user plugins, connectors or skills) | Measured on 2026-12-29: 180,896 input tokens by default, 23,461 lean, same one-word answer |
 | 7 | The daemon listens on 127.0.0.1 only and needs a token | It can run commands on this machine |
 | 8 | Appearance and behaviour are set in `vitals.lua` | Blood ships a sandboxed Lua, so a config file cannot touch the system |
+| 9 | The text of an answer is kept as the agent wrote it, and only drawn in another way | A new width, theme or look applies to old chats too, and copying gives back the original |
+
+## From an answer to the screen
+
+```mermaid
+flowchart LR
+  E[Event `say`: Markdown] --> M[markdown.blood: parts]
+  M --> T[table.blood: columns or records]
+  M --> C[code.blood: words of the language]
+  T --> L[Lines with inks]
+  C --> L
+  M --> L
+  L --> K[kept.blood: rows in sight]
+  K --> P[panes.blood: margin, thin lines, selection]
+  P --> S[Terminal]
+```
+
+Up to `Lines` everything is pure: text and width in, lines out. That is why a test can say how an answer looks. An ink says what a piece is, and
+`look.blood` alone knows its colour. How each part looks and why is in [LOOK.md](LOOK.md#answers).
+
+What others do, looked at in December 2026, and what we took from it:
+
+| Where | What they do | Here |
+|---|---|---|
+| jcode (its code) | bold names, lines between columns and under the names, a frame for code | the same without lines between columns: they take room, and get in the way of copying |
+| [Codex](https://www.vincentschmalbach.com/codex-cli-responsive-terminal-tables/), Claude Code | a grid while it fits, else each row on its own | the same, and the first cell is the title of the row |
+| [Designing smarter data tables](https://uxdesign.cc/designing-smarter-data-tables-8cb15b5371a8) | numbers right, names over their data, lines across only where they help | taken over |
+| [Command Line Interface Guidelines](https://clig.dev/) | long cells may break for people, scripts need something else | `vitals show` and the events stay plain |
 
 ## Event
 

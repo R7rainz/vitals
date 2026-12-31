@@ -134,6 +134,7 @@ fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
             Offer { group: "Close", text: "helpers", about: "those of this chat that have finished", run: .Line { text: "/close helpers" }, fill: "/close helpers" }
         ], typed, 0)
         .Setting => a.offer_settings(line, typed)
+        .Theme => a.offer_themes(line, typed)
         .Chat | .Helper | .Pane => {
             let pane = c.takes is .Pane
             let rows: Vec<Offer> = []
@@ -228,6 +229,16 @@ priv fn App.offer_settings(a: App, line: str, typed: str) -> Vec<Offer> {
     if is_picked(name, now) { ranked(rows, word, 0) } else { rows }
 }
 
+/// The ready colours. What stands in the row that is lit, the whole app wears.
+priv fn App.offer_themes(a: App, line: str, typed: str) -> Vec<Offer> {
+    let now = a.settings.theme.name
+    let rows: Vec<Offer> = [Offer {
+        group: if t.is_ours() { "Vitals" } else { "Well known, each on its own background" }, text: t.name.clone(),
+        run: .Line { text: "$line${t.name}" }, fill: "$line${t.name}", now: t.name == now || now.is_empty() && t.name == vitals.config.theme_called("").name,
+    } for t in vitals.config.themes()]
+    ranked(rows, typed.trim(), 0)
+}
+
 /// While the person goes through the themes, the whole app wears the one whose row is lit. Afterwards it has its own look again. Runs before
 /// every frame.
 fn App.try_theme(mut a: App) {
@@ -236,14 +247,14 @@ fn App.try_theme(mut a: App) {
         a.own_look = .None
     }
     let line = if a.asked.is_empty() { a.box.input.text() } else { a.asked.clone() }
-    if !line.starts_with(THEMES) { return }
+    if !line.starts_with(THEMES) && !line.starts_with("/theme ") && !line.starts_with("/themes ") { return }
     let rows = a.offered()
     if rows.is_empty() { return }
     let word = rows[a.lit_offer(rows)].text.clone()
     let theme = vitals.config.Theme { name: if word == USUAL { "" } else { word }, ..a.settings.theme.clone() }
-    let (l, _) = Look.of(vitals.config.Settings { theme, ..a.settings.clone() })
+    let (l, _) = Look.of(vitals.config.Settings { theme, ..a.settings.clone() }, a.seen)
     a.own_look = .Some(a.look.clone())
-    a.look = Look { ground: l.ground, text: l.text, strong: l.strong, soft: l.soft, mark: l.mark, live: l.live, need: l.need, bad: l.bad, selected: l.selected, ..a.look.clone() }
+    a.look = Look { ground: l.ground, paints: l.paints, text: l.text, strong: l.strong, soft: l.soft, mark: l.mark, live: l.live, need: l.need, bad: l.bad, cool: l.cool, warm: l.warm, selected: l.selected, ..a.look.clone() }
 }
 
 /// What a line begins with that picks a theme.

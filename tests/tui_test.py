@@ -57,8 +57,9 @@ def fresh_terminal():
 
 
 class App:
-    def __init__(self, home, width=80, height=24, env=None, caught=False, words=()):
-        self.size, self.out = (height, width), ""
+    def __init__(self, home, width=80, height=24, env=None, caught=False, words=(), colours=None):
+        """`colours` are those of the ground and the text that the terminal tells when it is asked, such as ("1e1e2e", "cdd6f4")."""
+        self.size, self.out, self.colours = (height, width), "", colours
         self.before = fresh_terminal()
         path = computer.pretend(home)  # not in the child, which should do nothing but become the app
         self.pid, self.fd = pty.fork()
@@ -77,12 +78,20 @@ class App:
         while time.time() < end:
             if select.select([self.fd], [], [], 0.05)[0]:
                 try:
-                    got += os.read(self.fd, 65536).decode("utf-8", "replace")
+                    piece = os.read(self.fd, 65536).decode("utf-8", "replace")
                 except OSError:  # Linux says this once the app has let go of the terminal, a moment before it has ended
                     time.sleep(max(0, end - time.time()))
                     break
+                got += piece
+                self.answer(piece)
         self.out += got
         return got
+
+    def answer(self, asked):
+        if self.colours:
+            ground, text = ("rgb:{}/{}/{}".format(*re.findall("..", c)) for c in self.colours)
+            for q in re.findall(r"\x1b\]1[01];\?|\x1b\[c", asked):
+                os.write(self.fd, {"\x1b]11;?": f"\x1b]11;{ground}\x1b\\", "\x1b]10;?": f"\x1b]10;{text}\x1b\\", "\x1b[c": "\x1b[?62c"}[q].encode())
 
     def keys(self, *keys):
         for k in keys:
@@ -629,7 +638,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
         self.see(app, "2 of 3")
         app.keys(ESC)
         app = self.open(words=["resume"])
-        self.see(app, "Continue a chat")
+        self.see(app, "Chats in this folder")
         app.keys(ENTER, "/resume painter", ENTER)  # the name it has in other apps
         self.see(app, "step mauve")
         app.keys("/exit", ENTER)
@@ -790,10 +799,14 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app.end()
         self.assertGreater(app.out.rfind("\x1b]112"), app.out.rfind("\x1b]12;"))
 
-    def test_ground_is_black_and_settings_win(self):
-        app = self.open(env={"COLORTERM": "truecolor"})
+    def test_the_ground_is_the_terminals_own_and_settings_win(self):
+        app = self.open(env={"COLORTERM": "truecolor"}, colours=("000000", "e3e5e7"))
         self.see(app, "No agents yet")
-        self.assertIn("48;2;0;0;0", app.out)
+        app.keys("/")
+        self.see(app, "/plan")
+        # Only a list over the chat has a ground of its own, made from the terminal's: on black nearly the same.
+        self.assertEqual(set(re.findall(r"48;2;(\d+;\d+;\d+)", app.out)), {"1;1;1"})
+        self.assertNotIn("\x1b]12;", app.out)
         named = re.sub(r"[34]8;2;\d+;\d+;\d+", "", app.out)  # 93 in there is a part of another colour
         self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:33|43|93|103)[;m]", named), "yellow was used")
         with open(f"{self.home}/data/vitals.lua", "w") as f:
@@ -801,6 +814,24 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         second = self.open(env={"COLORTERM": "truecolor"})
         self.see(second, "No agents yet")
         self.assertIn("48;2;1;2;3", second.out)
+        os.remove(f"{self.home}/data/vitals.lua")
+        silent = self.open(env={"COLORTERM": "truecolor"})  # it could be white
+        self.see(silent, "No agents yet")
+        self.assertIn("48;2;0;0;0", silent.out)
+
+    def test_the_colours_suit_what_the_terminal_says_it_has(self):
+        for ground, text, accent, words in (("fdf6e3", "657b83", "38;2;0;108;77", "38;2;36;39;43"), ("1e1e2e", "cdd6f4", "38;2;131;232;195", "38;2;205;214;244")):
+            app = self.open(env={"COLORTERM": "truecolor"}, colours=(ground, text))
+            self.see(app, "No agents yet")
+            self.see(app, "auto")
+            self.assertIn(accent, app.out)
+            self.assertIn(words, app.out)
+            self.assertNotRegex(app.out, r"\x1b\[(?:\d+;)*48[;:]", "a ground was painted")
+            # The first picture has them already.
+            self.assertNotIn("38;2;131;232;195" if ground == "fdf6e3" else "38;2;0;108;77", app.out)
+            app.keys("\x04")
+            app.close()
+            self.apps.remove(app)
 
     def test_no_colour_and_narrow(self):
         app = self.open(width=60, env={"NO_COLOR": "1"})

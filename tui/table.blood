@@ -1,10 +1,10 @@
 /// Tables of Markdown. A cell that is too long goes on inside its column, and where the window is too narrow for columns each row
-/// becomes a few lines of `name: value`. No lines are drawn, space does it.
+/// becomes a few lines of `name: value`. One thin line stands under the names. When a row is taller than a line, a blank one parts the rows.
 namespace vitals.tui
 
 /// The blanks between two columns, and where they are short of room.
 const CELL_GAP: u64 = 4
-const SMALL_GAP: u64 = 2
+const SMALL_GAP: u64 = 3
 /// A column that has to be broken is never narrower than this.
 const NARROW: u64 = 14
 
@@ -97,7 +97,7 @@ fn Table.read(lines: [str]) -> Table {
         for c in 0..columns {
             let text = all[r].get_cloned(c) ?? ""
             let parts = [part.trim().clone() for part in std.text.split(text.replace("<br/>", "<br>").replace("<br />", "<br>"), "<br>")]
-            row.push([if r == 0 { [Piece { text: unmarked(p), ink: .Soft }] } else { inline(p) } for p in parts])
+            row.push([if r == 0 { [Piece { text: unmarked(p), ink: .Strong }] } else { inline(p) } for p in parts])
         }
         rows.push(row)
     }
@@ -163,6 +163,10 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
     for w in wants { sum += w }
     let gap = if sum + CELL_GAP * std.u64.saturating_sub(wants.len(), 1) <= room { CELL_GAP } else { SMALL_GAP }
     let .Some(widths) = shared(wants, room, gap) else { return t.draw_listed(width, indent, mut out) }
+    let across = gap * std.u64.saturating_sub(widths.len(), 1)
+    for w in widths { across += w }
+    let drawn: Vec<Vec<Line>> = []
+    let parted = false
     for r in 0..t.rows.len() {
         let cells: Vec<Vec<Line>> = []
         let tall: u64 = 1
@@ -172,6 +176,8 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
             tall = std.num.max<u64>(tall, lines.len())
             cells.push(lines)
         }
+        if r > 0 && tall > 1 { parted = true }
+        let row: Vec<Line> = []
         for n in 0..tall {
             let pieces: Vec<Piece> = []
             // Blanks wait until something follows them, so a row ends with its text.
@@ -188,17 +194,29 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
                 }
                 blank += spare - before + if c + 1 < widths.len() { gap } else { 0 }
             }
-            out.push(Line { indent, pieces })
+            row.push(Line { indent, pieces })
         }
+        drawn.push(row)
+    }
+    for r in 0..drawn.len() {
+        // Rows of one line are easy to follow without, and stay close enough to compare.
+        if r == 1 { out.push(ruled(indent + across, indent)) } else if r > 1 && parted { out.push(Line { mute: true }) }
+        for l in drawn[r] { out.push(l.clone()) }
     }
 }
 
-/// Each row as lines of `name: value`, a blank line between two rows. An empty cell says nothing.
+/// Each row under its first cell, as lines of `name: value`, and a blank line between two rows. An empty cell says nothing.
 priv fn Table.draw_listed(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
     if t.rows.len() == 1 { return wrap([Piece { text: std.text.join([std.text.join([join_text(l) for l in c], " ") for c in t.rows[0]], ", "), ink: .Soft }], width, indent, indent + 2, mut out) }
+    // Where even that is too much, the rows stand at the edge.
+    let left = if width < indent + 20 { indent } else { indent + 2 }
     for r in 1..t.rows.len() {
-        if r > 1 { out.push(Line {}) }
-        for c in 0..t.sides.len() {
+        if r > 1 { out.push(Line { mute: true }) }
+        let title: Vec<Piece> = [Piece { text: std.text.join([join_text(l) for l in t.rows[r][0]], " "), ink: .Strong }]
+        let named = !join_text(title).trim().is_empty()
+        if named { wrap(title, width, indent, indent, mut out) }
+        let from: u64 = if named { 1 } else { 0 }
+        for c in from..t.sides.len() {
             let name = std.text.join([join_text(l) for l in t.rows[0][c]], " ")
             let pieces: Vec<Piece> = if name.is_empty() { [] } else { [Piece { text: "$name: ", ink: .Soft }] }
             let empty = true
@@ -208,7 +226,7 @@ priv fn Table.draw_listed(t: Table, width: u64, indent: u64, mut out: Vec<Line>)
                 empty = false
                 for p in l { pieces.push(p.clone()) }
             }
-            if !empty { wrap(pieces, width, indent, indent + 2, mut out) }
+            if !empty { wrap(pieces, width, left, left + 2, mut out) }
         }
     }
 }

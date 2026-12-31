@@ -7,7 +7,7 @@ const LEAST: u64 = 2
 
 pub fn App.open_picker(mut a: App, seek: Seek) {
     a.picker = .Some(match seek {
-        .Agents => Picker.open(seek, "Continue a chat", a.agent_choices())
+        .Agents => Picker.open(seek, "Chats in all folders", a.agent_choices(false))
         .Folders => Picker.open(seek, "Pick a folder", a.folder_choices())
         .Histories => Picker.open(seek, "Search every history", [])
         .Messages => Picker.open(seek, "Your messages", a.message_choices())
@@ -39,6 +39,7 @@ fn App.newest_first(a: App) -> Vec<u64> {
 
 pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
     if p.seek is .Messages && a.message_key(p, code, mods) || p.seek is .Deleted && a.erase_key(p, code, mods) { return }
+    if p.seek is .Agents && code == terminal.KEY_TAB { return a.show_here(!p.here) }
     let held = p.held()
     let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
     p.top = p.first(a.picker_rows())
@@ -140,7 +141,7 @@ pub fn App.start_typing(mut a: App) {
 }
 
 pub fn App.search_key(mut a: App, move t: tui.TextInputState, code: u32, mods: u8) {
-    let act = t.handle_key(tui.KeyEvent { code, mods })
+    let act = typed(mut t, code, mods)
     a.typing = if act is .Submit | .Cancel { .None } else { .Some(t.clone()) }
     if !(act is .Submit) { return }
     a.reader.search = t.text().trim().clone()
