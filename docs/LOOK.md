@@ -104,6 +104,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 - **It moves ten times a second at most** (`FRAME_MS`), and only while it is in sight (`App.is_moving`). When the person is in another window, which many
   terminals tell, it moves with the clock, once a second. At rest nothing is drawn.
 - `vitals.motion = false` keeps it still. In a place under 50 cells it stands closer, and where its words would have no room it goes first.
+- Who waits for nothing hears how to end it: after 10 s without a word, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where the chat has 72 cells or more.
 - A question has no sign. The question itself is the last thing in the chat, in its own colour.
 
 ## The heartbeat

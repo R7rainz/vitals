@@ -181,10 +181,15 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     if !live { out.push(pulse_row(item, false, "", now, width)) } else {
         let x = a.agents[k]
         let (doing, more) = words_now(x, item.text, now)
+        // Who waits for nothing may want to end it.
+        if width >= HAS_WAY_OUT && (x.phase == "retries" || x.phase == "asks" && !more.is_empty()) { more.push(". Ctrl+C stops it") }
         out.push(pulse_row(item, true, doing, now, width, more, a.moving_sign(x)))
     }
     out
 }
+
+/// From here on there is room for the key that stops it.
+const HAS_WAY_OUT: u64 = 72
 
 /// Letters that have room beside the sign, or there is none.
 const LEAST_WORDS: u64 = 8
