@@ -59,7 +59,7 @@ export const on = {
 
 export const old = {
   title: "Your old chats come along.",
-  text: "`/resume` shows your chats from jcode and Claude Code beside your own. Press Enter on one: Vitals makes a copy with its history, and you write the next message. The original stays as it is.",
+  text: "`/resume` shows the chats of the folder you are in, also those from jcode and Claude Code. `Tab` shows all folders. Press Enter on one of theirs: Vitals makes a copy with its history, and you write the next message. The original stays as it is.",
   note: "The copy starts in ask, because text in an old chat could give orders. When a part of it is missing, the chat says so.",
 }
 
@@ -68,16 +68,16 @@ export const computer = {
   text: "While the computer is busy, the agents take turns. Up to 8 of them work at once, and the others wait for a place. One that is done is a file on the disk without a process. A Mac with its lid open stays awake while an agent works.",
 }
 
-/// The colours are those of config/themes.blood.
+/// A few of config/themes.blood, with the colours from there. A test compares them, and counts all.
 export const themes = {
-  title: "Five looks, or your own.",
-  text: "`/settings theme.name` shows each of them on the whole app while you choose. You can set single colours too, or tell an agent: “take the rose theme”.",
+  title: "Fourteen looks, or your own.",
+  text: "`/theme` shows each of them on the whole app while you choose, also catppuccin, dracula, onedark, rosepine, kanagawa and solarized. You can set single colours too, or tell an agent: “take the nord theme”.",
   all: [
+    { name: "gruvbox", accent: "#B8BB26", need: "#FABD2F", background: "#282828", text: "#EBDBB2", strong: "#FBF1C7", soft: "#928374" },
     { name: "mint", accent: "#83E8C3", need: "#FFB066", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
-    { name: "blue", accent: "#7FC5FF", need: "#FFB066", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
-    { name: "orange", accent: "#FFA657", need: "#7FC5FF", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
-    { name: "rose", accent: "#FFB3CB", need: "#FFB066", background: "#000000", text: "#E3E5E7", strong: "#FFFFFF", soft: "#7B7D82" },
-    { name: "light", accent: "#006C4D", need: "#8A5A00", background: "#FFFFFF", text: "#24272B", strong: "#000000", soft: "#656970" },
+    { name: "tokyonight", accent: "#7AA2F7", need: "#FF9E64", background: "#1A1B26", text: "#C0CAF5", strong: "#FFFFFF", soft: "#737AA2" },
+    { name: "nord", accent: "#88C0D0", need: "#EBCB8B", background: "#2E3440", text: "#D8DEE9", strong: "#FFFFFF", soft: "#7B88A1" },
+    { name: "light", accent: "#006C4D", need: "#A06000", background: "#FFFFFF", text: "#24272B", strong: "#000000", soft: "#656970" },
   ],
 }
 

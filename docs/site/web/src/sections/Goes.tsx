@@ -1,4 +1,4 @@
-/// What goes on without you: after the app is closed, at a limit, from an old chat, and beside your own programs. And the five looks.
+/// What goes on without you: after the app is closed, at a limit, from an old chat, and beside your own programs. And the looks.
 import { useRef, useState } from "react"
 import { cn } from "cn"
 import { computer, old, on, themes } from "@/content"
@@ -51,7 +51,7 @@ export function Old() {
     <section className="grid grid-cols-1 items-center gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
       <div ref={ref} className="max-lg:order-last md:pr-10">
         <App className="p-5 pb-28 md:p-8 md:pb-32">
-          <div className={cn(COLUMNS, "mb-1 text-(--soft)")}><span>This folder</span><span>from</span><span className="max-sm:hidden">branch</span><span className="text-right max-sm:hidden">messages</span><span className="text-right">used</span></div>
+          <div className={cn(COLUMNS, "mb-1 text-(--soft)")}><span className="truncate">Chats in this folder</span><span>from</span><span className="max-sm:hidden">branch</span><span className="text-right max-sm:hidden">messages</span><span className="text-right">used</span></div>
           {CHATS.map(([name, from, branch, count, when, asked, answer], i) => (
             <div key={name} className="relative">
               {i === at && <span className="absolute -left-4 text-(--you)">›</span>}
@@ -123,7 +123,7 @@ function Themes() {
         </App>
         <div role="group" aria-label="Themes" className="mt-7 flex justify-between gap-1 sm:justify-start sm:gap-2">
           {themes.all.map((x, i) => (
-            <button key={x.name} type="button" aria-pressed={i === at} onClick={() => choose(i)} className="button h-10 px-[min(12px,2.4vw)] font-mono text-[min(15px,3.5vw)]">
+            <button key={x.name} type="button" aria-pressed={i === at} onClick={() => choose(i)} className="button h-10 px-[min(12px,1.8vw)] font-mono text-[min(15px,3.5vw)]">
               <i className="size-2.5 rounded-full max-sm:hidden" style={{ background: x.background === "#FFFFFF" ? "#FFFFFF" : x.accent }} />{x.name}
             </button>
           ))}

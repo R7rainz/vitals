@@ -3,8 +3,9 @@ import type { CSSProperties, ReactNode, Ref } from "react"
 import { cn } from "cn"
 import { themes } from "@/content"
 
+const USUAL = themes.all.find((t) => t.name === "mint")!
 /// The ground of the app in one of its themes. Whatever stands in it takes its colours from these variables.
-export const App = ({ theme = themes.all[0], className, children, ref }: { theme?: (typeof themes.all)[number]; className?: string; children: ReactNode; ref?: Ref<HTMLDivElement> }) => (
+export const App = ({ theme = USUAL, className, children, ref }: { theme?: (typeof themes.all)[number]; className?: string; children: ReactNode; ref?: Ref<HTMLDivElement> }) => (
   <div
     ref={ref} className={cn("term font-mono text-[13px] leading-[1.75] md:text-[14px]", className)}
     style={{ background: theme.background, color: theme.text, "--you": theme.accent, "--asks": theme.need, "--strong": theme.strong, "--soft": theme.soft } as CSSProperties}
