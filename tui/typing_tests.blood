@@ -27,7 +27,10 @@ test "Option and Backspace take back a word, however the terminal says it" {
 test "Option moves by words and D takes the next one" {
     assert after("alpha beta", "\x1bb") == "alpha |beta"
     assert after("alpha beta", "\x1b[1;3D") == "alpha |beta"
-    assert after("alpha beta", "\x1bb\x1bb\x1bf").contains("|")
+    // To the start or the end of the word: both are fine, but a letter and an arrow must agree.
+    let right = after("alpha beta", "\x1bb\x1bb\x1bf")
+    assert right == "alpha| beta" || right == "alpha |beta"
+    assert right == after("alpha beta", "\x1bb\x1bb\x1b[1;3C")
     assert after("alpha beta", "\x1bb\x1bd") == "alpha |"
     assert after("alpha", "\x1bd") == "alpha|"
 }
