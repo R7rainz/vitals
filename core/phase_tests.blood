@@ -57,3 +57,21 @@ test "a command that the person runs is no sign of life" {
     let (a, _) = went([Event.phase("asks"), Event { kind: "ran", text: "make", why: GOING }, Event { kind: "ran", text: "make" }])
     assert a.phase == "asks" && a.heard == 1000 && a.updated == 1000 && a.last_seq == 3
 }
+
+test "what happens to the project before the engine starts is said only while the turn has not begun" {
+    let saves = Event.phase("prepares", "Saves it first")
+    let line = Agent { id: "a", name: "A", dir: "/", state: "idle" }
+    line.apply(Event { seq: 1, ts: 1000, ..Event.of("user", "Go") })
+    assert line.state == "queued" && line.doing == NO_SLOT && line.phase == ""
+    line.apply(Event { ts: 2000, ..Event.phase("prepares", "Copies it first") })
+    line.apply(Event { ts: 5000, ..saves.clone() })
+    assert line.state == "queued" && line.phase == "prepares" && line.doing == "Saves it first" && line.phase_from == 5000
+    // Stopped a moment before the word came.
+    let stopped = line.clone()
+    stopped.apply(Event { seq: 2, ts: 5500, ..Event.of("stopped", "Stopped before it started") })
+    stopped.apply(Event { ts: 5600, ..saves.clone() })
+    assert stopped.state == "stopped" && stopped.phase == "" && stopped.doing == "Stopped before it started"
+    line.apply(Event { seq: 2, ts: 6000, kind: "status", text: "Starting with main", account: "main" })
+    line.apply(Event { ts: 6100, ..saves })
+    assert line.state == "working" && line.phase == "starts" && line.doing == "Starting with main"
+}

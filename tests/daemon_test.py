@@ -1520,15 +1520,37 @@ stay()
         self.assertIn("The end of its login ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
         self.assertEqual(self.read(f"{self.home}/cfg-asked").split(), ["go"])
 
-    def test_a_ctrl_c_for_a_message_between_the_answer_and_the_check_is_not_lost(self):
-        repo, _ = self.project()
-        # The one save after the answer takes long.
+    def saves_slowly(self):
+        """The next save of a project takes 4 seconds once there is a file `slow`. It is called `saving` from then on."""
         with open(f"{self.home}/system/git", "w") as f:
             f.write(f"""#!/bin/sh
 case " $* " in *" --exec-path "*) echo {self.home}/system; exit;; *" write-tree "*) if [ -e {self.home}/slow ]; then mv {self.home}/slow {self.home}/saving; sleep 4; fi;; esac
 exec {shutil.which('git')} "$@"
 """)
         os.chmod(f"{self.home}/system/git", 0o755)
+
+    def test_while_the_project_is_saved_before_a_turn_it_says_so_and_a_stop_is_heard(self):
+        repo, _ = self.project()
+        self.saves_slowly()
+        for stop in (True, False):
+            open(f"{self.home}/slow", "w").close()
+            chat = self.in_project(repo, "step")
+            self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/saving"), seconds=20))
+            os.remove(f"{self.home}/saving")
+            a = self.agent(chat)
+            self.assertEqual((a["state"], a["phase"], a["doing"]), ("queued", "prepares", "Saving the state of the project first"))
+            if stop:
+                self.call("POST", f"/api/agents/{chat}/stop")
+                self.assertTrue(self.until(lambda: self.agent(chat)["state"] == "stopped", seconds=2))
+                time.sleep(4.5)  # until the save is over
+                self.assertEqual((self.agent(chat)["state"], self.agent(chat)["doing"]), ("stopped", "Stopped before it started"))
+                self.assertEqual(self.events(chat, "status"), [])
+            else:
+                self.assertEqual(self.wait(chat, "idle")["phase"], "")
+
+    def test_a_ctrl_c_for_a_message_between_the_answer_and_the_check_is_not_lost(self):
+        repo, _ = self.project()
+        self.saves_slowly()  # the one save after the answer
         self.claude_that(self.HEARS + f"""
 sys.stdout.flush()
 if prompt == "lead": open("work.txt", "a").write("x"), until("go"), open({self.home!r} + "/slow", "w").close()
