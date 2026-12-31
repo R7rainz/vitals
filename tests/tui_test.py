@@ -764,6 +764,9 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.see(app, "Test answer")
         self.assertIn("typed", app.screen())
         self.assertEqual(self.said(id)[1:], ["step later"])
+        app.keys("\x03")  # does nothing so soon after one that made room
+        self.assertIn("typed", app.screen())
+        time.sleep(3)
         app.keys("\x03")  # empties the box, and does not close the app
         self.assertNotIn("typed", app.screen())
 
