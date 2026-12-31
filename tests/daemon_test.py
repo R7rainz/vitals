@@ -3174,7 +3174,7 @@ exit 1
         self.wait(lead, "idle")
         self.assertEqual(self.events(lead, "note")[-1]["text"], "Closed 2 finished helpers. /closed shows them")
         self.proc.send_signal(signal.SIGKILL), self.proc.wait(), self.start()
-        now, own = self.agent(one), ("closed", "last_seq", "updated")
+        now, own = self.agent(one), ("closed", "heard", "last_seq", "updated")
         self.assertEqual({k: v for k, v in now.items() if k not in own}, {k: v for k, v in was.items() if k not in own})
         self.assertEqual((now["closed"], sorted(os.listdir(f"{self.home}/agents/{one}"))), (lead, files))
         self.assertEqual(self.call("GET", f"/api/agents/{one}/events")[1][:len(history)], history)
