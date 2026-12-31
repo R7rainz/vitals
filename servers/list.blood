@@ -34,6 +34,8 @@ pub struct Server {
     pub is_program: bool
     /// `off`, `trust` when the project is not trusted, `other` when one of the same name counts instead, or a sentence. Empty: it counts.
     pub why_not: str = ""
+    /// Of one that a project brings: what it starts or opens, see shown.blood.
+    pub what: str = ""
 }
 
 @derive(std.Json)
@@ -72,10 +74,16 @@ pub fn servers_in(home: str, lists: str, dir: str) -> Vec<Server> needs { std.sy
         out.push(Server {
             name: f.name.clone(), from: f.from.clone(), id: vitals.core.server_seal(key, "${f.from} $project ${f.name} ${f.value.encode()}")
             is_program: wish is .Ok(w) && w.url.is_empty(), why_not: why
+            what: if f.from == PROJECT && wish is .Ok(w) { w.shown() } else { "" }
         })
     }
     out.sort_by({ a, b => a.name.cmp(b.name) })
     out
+}
+
+/// What the project of `dir` would start or open once it is trusted, as `name: what`.
+pub fn starts_of(home: str, lists: str, dir: str) -> Vec<str> needs { std.sys.Fs } {
+    [if s.what.is_empty() { "${one_word(s.name)}: ${s.why_not}" } else { "${one_word(s.name)}: ${s.what}" } for s in servers_in(home, lists, dir) if s.from == PROJECT]
 }
 
 /// Those that count.

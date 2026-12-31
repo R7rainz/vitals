@@ -16,7 +16,7 @@ def offered(tools):
                        "annotations": {"readOnlyHint": reads}} for n, reads, about in tools]}
 
 
-def stand_in(log, only_reads=""):
+def stand_in(log, only_reads="", *_):
     """A server that is a program. It writes what happens to it into the file `log`."""
     def note(*words):
         with open(log, "a") as f:
@@ -357,12 +357,16 @@ class Servers(unittest.TestCase):
 
     def test_a_project_brings_servers_only_after_a_yes(self):
         with open(f"{self.dir}/.mcp.json", "w") as f:
-            json.dump({"mcpServers": {"notes": self.program()}}, f)
+            json.dump({"mcpServers": {"notes": self.program("", "--token", SECRET)}}, f)
         id = self.new()
         self.assertNotIn("find_tool", Engine(self, id).tools)
         self.assertEqual([(s["name"], s["why_not"]) for s in self.servers()], [("notes", "trust")])
         self.assertTrue(any("/trust" in e.get("text", "") for e in self.call("GET", f"/api/agents/{id}/events")[1]))
         trust = self.call("GET", f"/api/agents/{id}/trust")[1]
+        # What a yes would start is there to see before it, but for the secret in it.
+        what = self.servers()[0]["what"]
+        self.assertTrue(what.startswith(sys.executable) and "--token [hidden]" in what and SECRET not in what, what)
+        self.assertEqual(trust["starts"], [f"notes: {what}"])
         self.assertTrue(self.call("POST", f"/api/agents/{id}/trust", {"trust": True, "seen": trust["seen"]})[1]["on"])
         engine = Engine(self, id)
         self.assertTrue(engine.use("read_with_tool", server="notes", tool="get_note", input={})[1])

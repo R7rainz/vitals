@@ -663,7 +663,8 @@ in Vitals. `/mcp` is the same.
   With an API key there is no such check, so the agent then calls every tool by itself. **In `plan`** it gets only tools that change nothing.
   **In `ask`** you say yes to each call, and see the server, the tool and all that it is given.
 - **Whether a tool changes nothing is what its server says.** Vitals cannot check that. Switch a server off when you do not trust it.
-- **The servers of a project** run only after your `/trust`, and are off again when its `.mcp.json` changes.
+- **The servers of a project** run only after your `/trust`, and are off again when its `.mcp.json` changes. The question and `/servers` show what each
+  one would start, or which address it opens. Passwords in it show as `[hidden]`.
 - **Passwords** in the settings of a server reach only that server. They are taken out of what it answers.
 - **A server that can change things runs once for each agent**, so that no agent works in the page or the account that another one opened. One that
   only reads is shared by the agents in a folder.

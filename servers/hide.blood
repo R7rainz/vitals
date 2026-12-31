@@ -11,11 +11,29 @@ const SIGNS: Vec<u8> = [' ', ':', '@', '/', '?', '&', '=', ',', ';', '"']
 /// A secret and its name in the settings.
 struct Secret { name: str, value: str }
 
-/// The values of `env` and `headers`, filled in or not, that could be secrets. The longest first, because one may be a part of another.
+/// A name with one of these in it is that of a secret.
+const SECRET_NAMES: Vec<str> = ["key", "token", "secret", "password", "auth"]
+
+priv fn names_secret(name: str) -> bool { std.text.split_whitespace(name).len() == 1 && SECRET_NAMES.any({ s => std.text.ascii_lower_str(name).contains(s) }) }
+
+/// The name of the secret in `args[i]` and where it begins: behind `--token=` or `Authorization: `, or all of it after a `--token`.
+fn secret_in(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    let arg = args[i].clone()
+    let at: u64 = 0
+    while at < arg.len() && !(arg.byte(at) is '=' | ':') { at += 1 }
+    if at < arg.len() && names_secret(arg[0..at]) { return .Some((arg[0..at].clone(), if arg[at + 1..arg.len()].starts_with(" ") { at + 2 } else { at + 1 })) }
+    if i == 0 || !args[i - 1].starts_with("-") || args[i - 1].contains("=") || !names_secret(args[i - 1]) { return .None }
+    .Some((args[i - 1].clone(), 0))
+}
+
+/// The values of `env`, `headers` and `args`, filled in or not, that could be secrets. The longest first, because one may be a part of another.
 fn secrets_of(w: Wish) -> Vec<Secret> {
     let out: Vec<Secret> = []
     let all = w.env.entries()
     all.append_move(w.headers.entries())
+    for i in 0..w.args.len() {
+        if secret_in(w.args, i) is .Some(s) { all.push((s.0, w.args[i][s.1..w.args[i].len()].clone())) } else if w.args[i].contains("://") && (w.args[i].contains("?") || w.args[i].contains("@")) { all.push(("address", w.args[i].clone())) }
+    }
     // An address can carry a password too.
     if w.url.contains("?") || w.url.contains("@") { all.push(("address", w.url.clone())) }
     for (name, value) in all {

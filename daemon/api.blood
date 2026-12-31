@@ -295,7 +295,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                 R_OPEN_CHAT => open_chat(agent)
                 R_CHECK | R_CHECK_SET => check(meta.route_id, req, agent)
                 R_TRUST | R_TRUST_SET => {
-                    let done = trust(meta.route_id, req, agent)
+                    let done = trust(meta.route_id, req, agent, lists)
                     // Those of the project run no longer when it was a no, and any other starts again when it is needed.
                     if meta.route_id == R_TRUST_SET && !vitals.core.trust_of(vitals.core.Hub.home(), agent.dir).on { Keepers.end("", agent.dir) }
                     done
@@ -475,7 +475,7 @@ priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
 }
 
 /// Whether the project's own Claude settings count. Each answer is on record, because an agent on this machine could do this as well.
-priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.Response
+priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent, lists: str) -> http.Response
     needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio }
 {
     let home = vitals.core.Hub.home()
@@ -487,7 +487,9 @@ priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
             vitals.core.set_trust(home, dir, answer.trust, answer.seen)?
             tell(agent.id, "note", answered_trust(answer.trust, vitals.core.trust_of(home, dir).on))
         }
-        http.Response.json(200, vitals.core.trust_of(home, dir))
+        let now = vitals.core.trust_of(home, dir)
+        if now.servers { now.starts = vitals.servers.starts_of(home, lists, dir) }
+        http.Response.json(200, now)
     } catch {
         http.Answered { .. } => problem(422, "The request is not in the expected form")
         std.sys.IoError { kind, .. } => problem(500, "The answer could not be saved ($kind)")

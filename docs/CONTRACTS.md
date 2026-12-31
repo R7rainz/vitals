@@ -369,7 +369,10 @@ flowchart LR
 - **One keeper for each server that runs**, started by the daemon and ended with it: its stdin closes then. It ends its server after 10 minutes
   without a call, and when no agent that is still there has used it. It writes `rests` or `works` whenever that changes: of more than 6 that rest,
   the daemon ends the one that did so for the longest time. Agents in one folder share it only when each tool says that it changes nothing.
-- **Only the keeper reads `env` and `headers`.** They go to a program as its environment and to `curl` through stdin. What a server says is cleaned of
+- **Before a yes the person sees what a project's server would start,** in the question and in `/servers`. The value behind a name with `key`, `token`,
+  `secret`, `password` or `auth` in it, a password in an address and all of `env` and `headers` show as `[hidden]`. A value with a sign that a shell
+  acts on is shown all the same, so that no command can hide there.
+- **Only the keeper uses `env` and `headers`.** They go to a program as its environment and to `curl` through stdin. What a server says is cleaned of
   them before anybody gets it. The daemon and the tools know a server by its name and `id`.
 - **A keeper speaks one line of JSON for each call** on a port of 127.0.0.1, with a password that the daemon made for it. `taken N` comes back first: from
   then on it may have been done and is never sent a second time by us. A connection that closes is a call that was stopped, unless the tool said
@@ -542,10 +545,10 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
-| `GET /api/servers?dir=FOLDER` | | `[{name,from,is_program,why_not,runs,users:[name],tools?,problem}]`, the MCP servers for agents in that folder. `from` is `you`, `here` or `project`. `why_not` is empty when it counts, else `off`, `trust`, `other` for one whose name is taken, or a sentence |
+| `GET /api/servers?dir=FOLDER` | | `[{name,from,is_program,why_not,runs,users:[name],tools?,problem,what}]`, the MCP servers for agents in that folder. `what` = what one of a project starts or opens. `from` is `you`, `here` or `project`. `why_not` is empty when it counts, else `off`, `trust`, `other` for one whose name is taken, or a sentence |
 | `POST /api/servers` | `{dir,from,name,on}` | the same list. Off ends it at once |
 | `POST /api/agents/{id}/server` | `{id,lists?,bad?}`, only from a tool of an agent at work | `{port,pass,why}`, the way to the keeper of that server, which starts if need be. `port` 0 without a `why`: ask again in a moment. `bad` is the `pass` of a way that led nowhere |
-| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed,servers}`, see "A project's own Claude settings" |
+| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed,servers,starts:[text]}`, see "A project's own Claude settings". `starts` = what each MCP server of the project starts or opens, as `name: what`, from `servers/shown.blood` |
 | `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
 | `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |

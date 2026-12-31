@@ -42,17 +42,19 @@ priv fn server_group(from: str) -> str {
 
 /// What it does now, and what Enter does.
 fn server_state(s: vitals.daemon.ServerView) -> str {
+    let what = if s.what.is_empty() { "" } else { ".  ${bare(s.what)}" }
     let tools = if s.tools is .Some(n) { if n == 1 { ", 1 tool" } else { ", $n tools" } } else { "" }
     match s.why_not {
         "" => {}
-        "off" => return "off$tools.  Enter switches it on"
-        "trust" => return "off until you trust this project.  Enter asks you"
+        "off" => return "off$tools.  Enter switches it on$what"
+        // First what a yes is about, because a narrow window shows only the beginning.
+        "trust" => return "needs your yes: ${bare(s.what)}"
         "other" => return "not used: another one has the same name"
         why => return clean(why, false)
     }
     let users = std.text.join([clean(u, false) for u in s.users], ", ")
     let now = if s.runs { "runs for $users$tools" } else if !s.problem.is_empty() { "did not work the last time: ${clean(s.problem, false)}" } else { "ready, starts when an agent needs it$tools" }
-    "$now.  Enter switches it off"
+    "$now.  Enter switches it off$what"
 }
 
 /// The list stays, for the next one.
