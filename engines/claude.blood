@@ -67,6 +67,8 @@ pub struct ClaudeRead {
     /// The calls without a result so far, and the numbers of those commands among them that Claude Code has named.
     pub open: Vec<str> = []
     pub commands: Vec<str> = []
+    /// Its model is in the middle of a reply, so it reads nothing until that has ended.
+    pub writes: bool = false
     /// It makes room in a conversation that got too long.
     pub sums_up: bool = false
     /// The request from claude_now.blood that it does not know.
@@ -161,6 +163,11 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         }
         "stream_event" => {
             let .Some(ev) = v.get_view("event") else { return out }
+            match text_at(ev, "type") {
+                "message_start" => read.writes = true
+                "message_stop" => read.writes = false
+                _ => {}
+            }
             if ev.get_view("delta") is .Some(d) {
                 let piece = text_at(d, "text")
                 if !piece.is_empty() { out.push(vitals.core.Event.of("delta", piece)) }
@@ -311,6 +318,7 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     read.ended = ""
     read.open = []
     read.commands = []
+    read.writes = false
     read.was_cut = text_at(v, "subtype") == "error_during_execution"
     if v.get_view("usage") is .Some(u) {
         let total = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }

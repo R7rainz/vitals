@@ -11,7 +11,7 @@ const CUT: str = "interrupt"
 const READS_BY_ITSELF_MS: u64 = 500
 /// How long a step may go on that cannot be moved. Claude Code names a command only about 3 seconds after its start.
 const STEP_ENDS_MS: u64 = 5_000
-/// How long it may take to let itself be cut off.
+/// How long it may take to let itself be cut off, and then to say that it has read the message.
 const CUT_TAKES_MS: u64 = 10_000
 
 struct Rush {
@@ -20,6 +20,8 @@ struct Rush {
     moved: Vec<str> = []
     /// It was told to stop what it does, and has not said yet that it did.
     cut: bool = false
+    /// It did stop for this message, which it reads next.
+    was_cut: bool = false
     gave_up: bool = false
 }
 
@@ -45,7 +47,8 @@ fn Rush.next(mut r: Rush, read: ClaudeRead, cuts: bool, now: u64) -> Nudge {
         r.gave_up = true
         return .GiveUp
     }
-    if quiet < (if read.open.is_empty() { READS_BY_ITSELF_MS } else { STEP_ENDS_MS }) { return .Wait }
+    let enough: u64 = if r.was_cut { CUT_TAKES_MS } else if !read.open.is_empty() { STEP_ENDS_MS } else if read.writes { 0 } else { READS_BY_ITSELF_MS }
+    if quiet < enough { return .Wait }
     r.cut = true
     r.at = now
     .Cut
