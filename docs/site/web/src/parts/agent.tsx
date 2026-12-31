@@ -1,14 +1,14 @@
 /// The pieces of an agent's panel on the first screen: how far it is, what it wrote, its question, and the field to write to it.
 import { useMemo, useRef, useState } from "react"
 import { CornerDownLeft, GitBranch } from "lucide-react"
-import type { Entry, Helper, Live } from "./story"
+import { type Entry, type Helper, type Live, stepOf } from "./story"
 
 /// Twelve dots, as in the app: the bright ones are done, and the last of them is the newest step.
 export const Dots = ({ of, at }: { of: number; at: number }) => {
   const on = Math.round((at / of) * 12)
   return <span className="dots" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <i key={i} data-on={i < on} />)}</span>
 }
-export const doing = (h: Helper, l: Live) => (l.state === "done" ? h.done : h.steps[Math.min(l.at, h.steps.length - 1)].does)
+export const doing = (h: Helper, l: Live) => (l.state === "done" ? h.done : stepOf(h, l).does)
 export const far = (h: Helper, l: Live) => (l.state === "done" ? "done" : h.list === false ? "" : `${l.at} of ${h.steps.length}`)
 
 export function Line({ e }: { e: Entry }) {

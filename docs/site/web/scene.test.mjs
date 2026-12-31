@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { runnerImport } from "vite"
 
 const load = async (path) => (await runnerImport(fileURLToPath(new URL("src/" + path, import.meta.url)), { configFile: false, resolve: { alias: { "@": fileURLToPath(new URL("src", import.meta.url)) } } })).module
-const { Space, WARM } = await load("space/space.ts"), { DRAWN, NAMES, STOP, corner } = await load("scene/stops.ts"), { TEAM, later, share } = await load("parts/story.ts"), { lens, plate } = await load("space/lens.ts")
+const { Space, WARM } = await load("space/space.ts"), { DRAWN, NAMES, STOP, corner } = await load("scene/stops.ts"), { OWN, TEAM, begin, change, later, share, stepOf } = await load("parts/story.ts"), { lens, plate } = await load("space/lens.ts")
 
 /// The page as large as its drawings, with the scene in it.
 function page(kind) {
@@ -84,4 +84,17 @@ test("a helper that was called comes while somebody writes, and all else waits",
   const due = [{ at: 100, act: { do: "come", k: 0 } }, { at: 100, act: { do: "step", k: 2 } }]
   assert.deepEqual(later(due, 125, false).map((d) => d.at), [100, 225])
   assert.deepEqual(later(due, 125, true).map((d) => d.at), [225, 225])
+})
+
+test("a No counts, and words are taken for neither a yes nor a no", () => {
+  for (const team of [TEAM, OWN]) {
+    const k = team.findIndex((h) => h.ask), h = team[k], yes = h.steps[h.begin]
+    const next = (a) => { const w = change(begin(team), { do: "answer", k, ...a }), did = change(w, { do: "step", k }); return [stepOf(h, w.live[k]), did.live[k].log.at(-1), stepOf(h, did.live[k])] }
+    for (const [a, step] of [[{ option: 0 }, yes], [{ option: 1 }, h.ask.other[0]], [{ option: 0, text: "No, leave them" }, h.ask.other[1]]]) {
+      const [does, did, then] = next(a)
+      assert.equal(does, step); assert.equal(did.what, step.what); assert.equal(then, h.steps[h.begin + 1])
+    }
+    for (const s of h.ask.other) assert.notEqual(s.what, yes.what, "the old test stays as it is")
+    assert.equal(h.ask.other[1].tag, "read")
+  }
 })

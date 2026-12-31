@@ -7,7 +7,8 @@ export type Step = { does: string; tag: Tag; what: string; more?: string }
 export type Entry = { id: number } & ({ you: string } | { says: string } | { tag: Tag; what: string; more?: string })
 export type Helper = {
   name: string; branch?: boolean; /** Keeps no list of its tasks, so nobody can say how far it is. */ list?: false; pace: number; begin: number; done: string; steps: Step[]
-  ask?: { text: string; options: [string, string]; then: [string, string] }
+  /** `then` answers a yes and a no. `other` is the step after a no, and the one after words: nobody knows what they mean, so it only reads. */
+  ask?: { text: string; options: [string, string]; then: [string, string]; other: [Step, Step] }
 }
 export const TASK = "Build the card payment, and split the work."
 export const LEAD = 1
@@ -19,7 +20,8 @@ export const TEAM: Helper[] = [
       { does: "Reads card_test.py", tag: "read", what: "card_test.py" }, { does: "Tests a refused card", tag: "changed", what: "card_test.py", more: "+14 -0" },
       { does: "Changes both tests", tag: "changed", what: "pay_test.py", more: "+2 -2" }, { does: "Runs npm test card", tag: "proved", what: "npm test card", more: "5s" },
     ],
-    ask: { text: "Two old tests expect “declined”. Change them?", options: ["Yes", "No"], then: ["Both will say “refused”. Then the tests run again.", "They stay. I add the new word beside the old one."] },
+    ask: { text: "Two old tests expect “declined”. Change them?", options: ["Yes", "No"], then: ["Both will say “refused”. Then the tests run again.", "They stay. The new word gets a test of its own."],
+      other: [{ does: "Adds a new test", tag: "changed", what: "card_test.py", more: "+6 -0" }, { does: "Does what you wrote", tag: "read", what: "card_test.py" }] },
   },
   { name: "Lead", pace: 0, begin: 0, done: "", steps: [] },
   {
@@ -49,7 +51,8 @@ export const OWN: Helper[] = [
   {
     name: "Tests", branch: true, pace: 4200, begin: 2, done: "All of them pass",
     steps: [{ does: "Reads the old tests", tag: "read", what: "tests/" }, { does: "Writes a new one", tag: "changed", what: "new_test.py", more: "+21 -0" }, { does: "Changes the old test", tag: "changed", what: "old_test.py", more: "+1 -1" }, { does: "Runs all of them", tag: "proved", what: "npm test", more: "9s" }],
-    ask: { text: "One old test says the opposite. Change it?", options: ["Yes", "No"], then: ["I change it. Then all tests run again.", "It stays. I tell the lead about it."] },
+    ask: { text: "One old test says the opposite. Change it?", options: ["Yes", "No"], then: ["I change it. Then all tests run again.", "It stays. I write another one beside it."],
+      other: [{ does: "Adds another test", tag: "changed", what: "new_test.py", more: "+6 -0" }, { does: "Does what you wrote", tag: "read", what: "new_test.py" }] },
   },
   { name: "Lead", pace: 0, begin: 0, done: "", steps: [] },
   { name: "Build", pace: 5100, begin: 2, done: "It works here", steps: [{ does: "Reads the project", tag: "read", what: "README.md" }, { does: "Finds the right place", tag: "found", what: "main", more: "in 2 files" }, { does: "Changes the files", tag: "changed", what: "main.py", more: "+32 -6" }, { does: "Runs it once", tag: "ran", what: "npm start", more: "3s" }] },
@@ -57,19 +60,22 @@ export const OWN: Helper[] = [
   { name: "Reviewer", list: false, pace: 5600, begin: 2, done: "Nothing found", steps: [{ does: "Reads the changes", tag: "read", what: "main.py" }, { does: "Looks for mistakes", tag: "read", what: "new_test.py" }, { does: "Tries it", tag: "ran", what: "npm start", more: "3s" }, { does: "Reads them once more", tag: "read", what: "main.py" }] },
 ]
 
-/// `soon` is a helper that the lead has not started yet.
-export type Live = { at: number; state: "soon" | "works" | "asks" | "done"; log: Entry[] }
+/// `soon` is a helper that the lead has not started yet. `other` is the step it takes after a no or your words, in place of the one after a yes.
+export type Live = { at: number; state: "soon" | "works" | "asks" | "done"; log: Entry[]; other?: Step }
 type World = { team: Helper[]; live: Live[]; next: number }
 type Act = { do: "step"; k: number } | { do: "come"; k: number } | { do: "answer"; k: number; option: number; text?: string } | { do: "write"; k: number; text: string } | { do: "again"; team: Helper[] }
 /// How much of a helper's work is done, for its string.
 export const share = (h: Helper, at: number) => (h.steps.length ? at / h.steps.length : 1)
 
+/// The step it is at.
+export const stepOf = (h: Helper, l: Live) => (l.at === h.begin && l.other) || h.steps[Math.min(l.at, h.steps.length - 1)]
+
 const entry = (s: Step) => ({ tag: s.tag, what: s.what, more: s.more })
-function begin(team: Helper[]): World {
+export function begin(team: Helper[]): World {
   let next = 0
   return { team, next: 1000, live: team.map((h) => ({ at: h.begin, state: h.ask ? "asks" : "works", log: h.steps.slice(0, h.begin).map((s) => ({ id: next++, ...entry(s) })) })) }
 }
-function change(w: World, a: Act): World {
+export function change(w: World, a: Act): World {
   if (a.do === "again") return { team: a.team, next: w.next, live: a.team.map((_, k) => ({ at: 0, state: k === LEAD ? "works" : "soon", log: [] })) }
   const live = [...w.live], l = live[a.k], h = w.team[a.k]
   let next = w.next
@@ -77,9 +83,9 @@ function change(w: World, a: Act): World {
   if (a.do === "come") live[a.k] = { ...l, state: "works" }
   else if (a.do === "step") {
     const at = Math.min(l.at + 1, h.steps.length)
-    live[a.k] = { at, state: at === h.steps.length ? "done" : h.ask && at === h.begin ? "asks" : "works", log: log(entry(h.steps[at - 1])) }
+    live[a.k] = { ...l, at, state: at === h.steps.length ? "done" : h.ask && at === h.begin ? "asks" : "works", log: log(entry(stepOf(h, l))) }
   } else if (a.do === "write") live[a.k] = { ...l, log: log({ you: a.text }, { says: l.state === "done" ? "I look at it now." : "I do that after this step." }) }
-  else live[a.k] = { ...l, state: "works", log: log({ you: a.text ?? h.ask!.options[a.option] }, { says: a.text ? "Good. I do it that way." : h.ask!.then[a.option] }) }
+  else live[a.k] = { ...l, state: "works", other: a.text ? h.ask!.other[1] : a.option ? h.ask!.other[0] : undefined, log: log({ you: a.text ?? h.ask!.options[a.option] }, { says: a.text ? "Good. I do it that way." : h.ask!.then[a.option] }) }
   return { ...w, live, next }
 }
 
