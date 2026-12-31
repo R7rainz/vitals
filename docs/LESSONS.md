@@ -162,6 +162,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **`git rerere` can solve a clash with lines from a third branch.** Worktrees share what it remembers, and a merge of two branches got code
   that was in neither. Read every file it says it resolved, and compare it with both sides before you commit.
+- **Three pull requests in a row were red for things a run here would have shown.** Only the tests near the change had run: a new command was missing
+  in the guide, and app tests still expected the old behaviour. Before a push, run `site`, `tui`, `api`, `daemon`, `install` and `update` in `tests/` too.
 
 ## macOS
 

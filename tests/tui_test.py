@@ -734,7 +734,8 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app = self.open()
         self.see(app, "No agents yet")
         app.keys("step step", ENTER)
-        self.assertNotIn("notes.txt", self.see(app, "Read 1 file"))
+        self.see(app, "Read 1 file")
+        self.gone(app, "notes.txt")  # the moving sign names it for as long as it is being read
         app.keys("\x0f")
         self.see(app, "notes.txt")
         app.keys("\x0f")
