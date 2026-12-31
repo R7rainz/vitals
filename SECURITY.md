@@ -11,6 +11,15 @@ that lets an agent say yes in the person's name, or that runs a command nobody a
 **What is known and meant to be so:** an agent works with your rights in your folders. Vitals is not a sandbox. An agent with a shell can
 read the key in `~/.vitals` and then do what you can do. See [Safety](README.md#safety).
 
+## What was checked for 0.1.2
+
+Agents can use MCP servers now, and a project can bring its own. Those start only after your `/trust`, and we attacked that question several
+times, with made-up servers and settings: names that hide what really starts, passwords in odd places, lists too long for the window. What we
+found is closed, but for two small gaps: a plain word after `--password` can stay readable with some launchers, such as `uvx`, and a yes also
+counts when the lines of one very long server are cut in a low window. Real servers from the internet were not tried.
+
+A chat that you switch to `plan` or `ask` keeps none of the wider rights it had before, also when its last turn left something running.
+
 ## What was checked for 0.1.1
 
 Chats from jcode and Claude Code hold text that is not yours, such as a web page an agent once read. We attacked that part three times.
