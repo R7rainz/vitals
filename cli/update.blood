@@ -38,14 +38,16 @@ priv fn check_update(other: str) -> u8 needs { std.sys.Process, std.sys.Stdio } 
     3
 }
 
-/// Becomes the new version, with the chat `id` open. The old program would stay in memory if it only started that.
-priv fn open_again(id: str, port: u16) -> u8 needs { std.sys.Host, std.sys.ProcSys } {
+/// Becomes the new version, with the same chat open. The old program would stay in memory if it only started that.
+priv fn open_again(to: vitals.tui.Again, port: u16) -> u8 needs { std.sys.Host, std.sys.ProcSys } {
     try {
         let program = vitals.core.own_program()?
         let words: Vec<str> = [program.clone()]
-        words.append_move(if id.is_empty() { ["new"].to_vec() } else { ["resume", id.clone()].to_vec() })
+        words.append_move(if to.id.is_empty() { ["new"].to_vec() } else { ["resume", to.id.clone()].to_vec() })
         words.append_move(["--port", "$port"])
-        std.sys.exec_replace(program, words, std.sys.EnvMap.from(std.sys.Env.vars())?)?
+        let vars = std.sys.EnvMap.from(std.sys.Env.vars())?.set(vitals.tui.FOLLOWS, to.told(std.sys.Process.pid().to_u64()))?
+        if to.keeps && std.sys.Env.var(vitals.panes.MARK) is .Some(mark) { vars = (move vars).set(vitals.panes.MARK, vitals.panes.as_kept(mark))? }
+        std.sys.exec_replace(program, words, vars)?
         0
     } catch { _ => no("the update is installed. Open it with: vitals") }
 }

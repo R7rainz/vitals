@@ -145,6 +145,7 @@ pub struct App {
     pub last_version: str = ""
     /// Opens again after it left, as the new version.
     pub reopen: bool = false
+    pub follow: Follow = Follow {}
     /// The card of a login that goes on. See login.blood.
     pub login: Option<Login> = .None
     pub tips: Vec<vitals.insight.Suggestion> = []
@@ -439,8 +440,10 @@ priv fn App.start_from(mut a: App, state: str) {
     let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
     let before = a.row_at()
     a.set_link(.Online)
+    if !a.opening { a.came_back() }
     a.agents = [x.clone() for x in now.agents if x.closed.is_empty()]
     a.closed = [x.clone() for x in now.agents if !x.closed.is_empty()]
+    a.keep_panes_as_they_are()
     a.slots = now.slots
     a.cut_seen = false
     a.list_changed(before)
@@ -642,6 +645,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
         .Updates | .LookForUpdate => a.updates_came(text, false)
         .Install => a.installed(text)
+        .LookAtProgram { .. } => a.program_is(text)
         .Tips => a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
         .TakeTip { accept, .. } => {
             a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
@@ -706,6 +710,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
     if call is .OpenPane { id, most } { return a.pane_refused(id, most == 0, why) }
     if call is .Install { return a.not_installed(why) }
+    if call is .LookAtProgram { .. } { return a.program_fails() }
     if call is .LookForUpdate { a.updating.looks = false }
     if call is .Look { key, .. } { return a.looked_at(key, .None, why) }
     // What was typed for it comes back.
