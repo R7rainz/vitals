@@ -1079,11 +1079,12 @@ if seen["mode"] == "manual":
     seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"]
 if "hold" in prompt: __import__("time").sleep(600)
 """)
-        lead = self.new("go")
-        self.wait(lead, "idle")
-        def helper(prompt, mode="auto"):
-            return self.call("POST", "/api/agents", {"name": "Helper", "dir": "/tmp", "prompt": prompt, "mode": mode, "parent": lead})[1]["id"]
-        asks = helper("go", "ask")
+        lead, careful = self.new("go"), self.new("go")
+        self.wait(lead, "idle"), self.wait(careful, "idle")
+        # A helper works in the mode of its lead.
+        self.assertEqual(self.call("POST", f"/api/agents/{careful}", {"mode": "ask"})[0], 200)
+        helper = lambda prompt, of=lead: self.helper(of, prompt)
+        asks = helper("go", careful)
         question = self.wait(asks, "needs_you")["question"]
         holds = helper("hold")
         self.wait(holds, "working")
@@ -1095,7 +1096,7 @@ if "hold" in prompt: __import__("time").sleep(600)
         self.call("POST", f"/api/agents/{holds}/stop")
         self.wait(holds, "stopped")
         # A stop while it asks gives nothing back twice: there is one slot as before, and no second one.
-        again = helper("go", "ask")
+        again = helper("go", careful)
         self.wait(again, "needs_you")
         self.call("POST", f"/api/agents/{again}/stop")
         self.wait(again, "stopped")
@@ -2586,23 +2587,28 @@ out(type="result", is_error=False, result="Done")
         id = self.in_project(repo, "edit")
         self.wait(id, "idle")
         seq = self.events(id, "changed")[0]["seq"]
-        for how in (signal.SIGKILL, signal.SIGTERM):
-            others = [self.new("slow slow slow slow slow slow") for _ in range(9)]
-            for o in others:  # every slot is taken and the one place more too, so the undo has to wait
-                self.wait(o, "working")
-            self.call("POST", f"/api/agents/{id}/undo", {"seq": seq})
-            self.proc.send_signal(how)
-            self.proc.wait(60)
-            self.start()
-            a = self.agent(id)
-            self.assertEqual((a["state"], a["cut_off"]), ("failed", False), a["doing"])
-            self.assertIn("ress it again", a["doing"])
+        # An undo starts at once, so only a kill in that very moment leaves one behind. What is on record then:
+        self.proc.kill(), self.proc.wait()
+        path = f"{self.home}/agents/{id}/events.jsonl"
+        last = json.loads(self.read(path).splitlines()[-1])
+        with open(path, "a") as f:
+            f.write(json.dumps({**last, "seq": last["seq"] + 1, "kind": "status", "text": "Putting the files back"}) + "\n")
+        self.start()
+        a = self.agent(id)
+        self.assertEqual((a["state"], a["cut_off"]), ("failed", False), a["doing"])
+        self.assertIn("ress it again", a["doing"])
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/undo", {"seq": seq})[0], 200)
+        self.assertIn("Undone", self.wait(id, "idle")["doing"])
 
     def test_work_that_waited_for_a_slot_goes_on_after_a_shutdown(self):
+        with open(f"{self.home}/vitals.lua", "a") as f:
+            f.write("\nvitals.slots = 1\n")
+        self.proc.terminate(), self.proc.wait(20), self.start()
+        lead = self.wait(self.new("step"), "idle")["id"]
         for how in (signal.SIGKILL, signal.SIGTERM):
-            for o in [self.new("slow slow slow slow slow slow") for _ in range(9)]:  # one more than the slots, for the person
-                self.wait(o, "working")
-            id = self.new("step")
+            self.wait(self.helper(lead, "slow slow slow slow slow slow"), "working")
+            id = self.helper(lead, "step")
+            self.assertEqual(self.agent(id)["doing"], "Waiting for a free slot")
             self.proc.send_signal(how)
             self.proc.wait(60)
             self.start()
