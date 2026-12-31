@@ -952,7 +952,7 @@ ones the longest. `/usage` has all of them at any time.
 
 ### Colours
 
-Type `/theme`. Go through the list with the arrows, and the whole app shows the one you are on. Enter keeps it, Esc leaves all as it was.
+Type `/theme` or `/themes`. Go through the list with the arrows, and the whole app shows the one you are on. Enter keeps it, Esc leaves all as it was.
 
 | Theme | What it is |
 |---|---|
