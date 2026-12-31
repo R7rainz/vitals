@@ -440,7 +440,7 @@ their order. The thread for it always waits, which costs about 0.05 MB.
 
 A turn in `ask` that waits for the person's yes takes no slot. With the answer it goes on at once, also when all slots are taken, so then more
 turns than the slots run. That uses up the one turn more: the person's next message waits until no more turns run than there are slots.
-Such a turn keeps its thread, so there are as many threads again as slots. When more questions are open than that, each further one takes a place.
+Such a turn keeps its thread. Another one starts whenever none is left to wait for work.
 
 ## While the computer is busy
 

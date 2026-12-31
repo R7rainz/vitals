@@ -296,3 +296,18 @@ test "behind an answer the person's message comes next in any case, and one of o
     let u = QueueState { waiting: line.waiting.clone() }
     assert u.next_behind(q, "auto m high true", "m high true") is .Some(j) && j.from == "you" && u.waiting.len() == 1
 }
+
+test "another thread is asked for when the last one that waited has got a job" {
+    provide { Queue.Live, std.tasks.PoolTasks } {
+        assert Queue.submit(sent("a", "you")) && Queue.take() is .Some(_) && Queue.needs_thread()
+        scope {
+            let asked = fork { Queue.needs_thread() }
+            let next = fork { Queue.take() }
+            let sent_it = Queue.submit(sent("b", "you"))
+            let (got, heard) = (next.join_ok(), asked.join_ok())
+            assert got is .Some(_) && sent_it && heard
+        }
+        Queue.close()
+        assert !Queue.needs_thread() && Queue.take() is .None && !Queue.needs_thread()
+    }
+}
