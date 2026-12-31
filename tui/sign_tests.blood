@@ -36,3 +36,30 @@ test "one picture is close to the next one, so nothing flickers" {
         }
     }
 }
+
+test "the right arm is as long as what the helpers brought back" {
+    let arms = ["⠀⠀", "⡀⠀", "⡠⠀", "⡠⠂", "⡠⠊"]
+    // At the start of a round the next dot is dark.
+    for n in 0u64..5 { assert join_text(sign("helps", 0, true, true, n.to_f64() / 4.0)) == "⠑⢄${arms[n]}" }
+}
+
+test "a lead that rests while its helpers work has the sign at its name, and one whose helpers are done has none" {
+    for (state, moves) in [("working", true), ("idle", false)] {
+        let app = App { pane: .Story }
+        app.fit(100, 30, 10_000)
+        let _ = app.on_msg(online([some_agent("a", "idle"), vitals.core.Agent { parent: "a", ..some_agent("h", state) }]))
+        app.go("a")
+        let shown = picture_of(mut app, 100, 30)
+        assert shown.contains("Agent a   ⠑⢄⡠⠊  Waiting for 1 of 1 helper") == moves && app.is_moving() == moves
+    }
+}
+
+test "while Vitals starts the sign moves, and it stops once that takes too long" {
+    let app = App {}
+    app.fit(60, 24, 1_000)
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    app.fit(60, 24, app.link_since + 500)
+    assert app.is_moving() && app.trouble().starts_with("Starting Vitals")
+    app.fit(60, 24, app.link_since + START_MS + 1)
+    assert !app.is_moving() && app.trouble().contains("does not start")
+}

@@ -19,10 +19,11 @@ const LIT: f64 = 0.5
 /// Waits for a place to work in. The engine has not even started.
 pub const NO_PLACE: str = "waits"
 
-/// The sign for `phase`, which began `ms` ago. `plain` is for a terminal with few colours or none: there an unlit dot is left out.
-pub fn sign(phase: str, ms: u64, dots: bool, plain: bool) -> Vec<Piece> {
+/// The sign for `phase`, which began `ms` ago. `plain` is for a terminal with few colours or none: there an unlit dot is left out. Of what was
+/// given to others the share `back` has come back.
+pub fn sign(phase: str, ms: u64, dots: bool, plain: bool, back: f64 = 0.0) -> Vec<Piece> {
     let out: Vec<Piece> = []
-    let lit = [dot_light(phase, ms, i) for i in 0..DOTS]
+    let lit = [dot_light(phase, ms, i, back) for i in 0..DOTS]
     for c in 0..SIGN {
         let (a, b) = (lit[2 * c], lit[2 * c + 1])
         let (left, right) = (!plain || a >= LIT, !plain || b >= LIT)
@@ -33,7 +34,7 @@ pub fn sign(phase: str, ms: u64, dots: bool, plain: bool) -> Vec<Piece> {
 }
 
 /// How bright dot `i` is, from 0 to 1.
-fn dot_light(phase: str, ms: u64, i: u64) -> f64 {
+fn dot_light(phase: str, ms: u64, i: u64, back: f64 = 0.0) -> f64 {
     let left = i < HALF
     // How far a dot is from the point of the V on its own side.
     let up = (if left { HALF - 1 - i } else { i - HALF }).to_f64()
@@ -50,6 +51,8 @@ fn dot_light(phase: str, ms: u64, i: u64) -> f64 {
         "writes" | "calls" => if left { 0.6 } else { flowing(at_of(ms, 800, 5.0), up) }
         // A beat goes through all of it, as through the line under the message.
         "runs" | "shortens" => passing(at_of(ms, 1600, 12.0), i.to_f64())
+        // The work is with the helpers. The right arm is as long as what came back, and its next dot waits.
+        "helps" => if left { 0.6 } else if up + 1.0 <= back * 4.0 { 0.8 } else if up <= back * 4.0 { 0.9 * swell(ms, 2200) } else { 0.0 }
         // What was sent is there, faint, and nothing is on the right.
         "retries" => if left && i != 2 { 0.5 + 0.2 * swell(ms, 3000) } else { 0.0 }
         // All of it.
@@ -77,14 +80,34 @@ fn passing(at: f64, i: f64) -> f64 {
 }
 
 /// The sign of an agent at work.
-fn App.moving_sign(a: App, x: vitals.core.Agent) -> Vec<Piece> { sign(phase_shown(x), if a.settings.motion { since(x.phase_from, a.now) } else { STILL_MS }, a.look.dots, a.look.plain) }
+fn App.moving_sign(a: App, x: vitals.core.Agent) -> Vec<Piece> { a.sign_since(phase_shown(x), x.phase_from) }
+
+fn App.sign_since(a: App, phase: str, from: u64, back: f64 = 0.0) -> Vec<Piece> { sign(phase, if a.settings.motion { since(from, a.now) } else { STILL_MS }, a.look.dots, a.look.plain, back) }
+
+/// The sign in the top row, of a chat that rests while its helpers work. Empty when it does not.
+fn App.top_sign(a: App) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    if !a.shows_chat() || a.lost_at > 0 { return out }
+    let x = a.agents[a.find(a.chat_id()) ?? return out]
+    let (busy, all) = a.helpers_of(x.id)
+    if busy == 0 || x.state != "idle" || x.cut_off { return out }
+    a.sign_since("helps", 0, (all - busy).to_f64() / all.to_f64())
+}
+
+/// Vitals itself is not there yet, and nothing is wrong so far.
+fn App.is_starting(a: App) -> bool { a.link is .Connecting | .Starting && since(a.link_since, a.now) <= START_MS }
+
+/// It installs a new version, and the page about that is open.
+fn App.is_installing(a: App) -> bool { a.page is .Some(_) && a.sheet is .Update && !a.updating.installs.is_empty() }
 
 /// The moment of each phase that says most, for who wants less movement.
 const STILL_MS: u64 = 900
 
 /// Whether a sign moves on the screen, so another picture is wanted soon. Who looks at another window gets one with the clock only.
 fn App.is_moving(a: App) -> bool {
-    if !a.settings.motion || a.away || a.lost_at > 0 || a.page is .Some(_) || a.accounts is .Some(_) || a.shows_list() && (a.overview || !a.has_both()) { return false }
+    if !a.settings.motion || a.away { return false }
+    if a.is_starting() || a.is_installing() || !a.top_sign().is_empty() { return true }
+    if a.lost_at > 0 || a.page is .Some(_) || a.accounts is .Some(_) || a.shows_list() && (a.overview || !a.has_both()) { return false }
     if a.moves_in(a.reader, a.focus) { return true }
     for i in 0..a.columns.len() { if i != a.focus && a.moves_in(a.columns[i], i) { return true } }
     false

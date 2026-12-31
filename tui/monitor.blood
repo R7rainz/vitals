@@ -45,9 +45,17 @@ fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     // Who leads it gives way first, then what else there is to say. Of the name something always stays.
     let before = if lead.is_empty() || lead.str_width() + 2 + title.str_width() > rest { "" } else { "$lead  " }
     let name = ui.tokens.fit(title, rest, .Right)
-    let said = pad(if more.is_empty() { "" } else { "   $more" }, rest - before.str_width() - name.str_width())
+    let left = rest - before.str_width() - name.str_width()
+    let mark = if left >= SIGN + APART + LEAST_WORDS { a.top_sign() } else { [] }
+    let parts: Vec<Piece> = [Piece { text: "${a.edge()}$before", ink: .Soft }, Piece { text: name, ink: .Strong }]
+    if !mark.is_empty() {
+        parts.push(Piece { text: std.text.repeat(" ", APART) })
+        parts.append_cloned(mark)
+        left -= SIGN + APART
+    }
+    parts.push(Piece { text: pad(if more.is_empty() { "" } else { "${if mark.is_empty() { "   " } else { "  " }}$more" }, left), ink: .Soft })
     v.row(width: wide(a.main_width()), height: .fixed(1)) { mut v =>
-        a.line(mut v, t, a.margin() + rest, false, [Piece { text: "${a.edge()}$before", ink: .Soft }, Piece { text: name, ink: .Strong }, Piece { text: said, ink: .Soft }])
+        a.line(mut v, t, a.margin() + rest, false, parts)
         if asks is .Some(w) {
             a.line(mut v, t, APART + w.words.str_width(), false, [Piece { text: "${std.text.repeat(" ", APART)}${w.words}", ink: w.ink }])
             v.on_click(Msg.Click { on: .Asking })
