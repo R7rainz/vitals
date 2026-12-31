@@ -34,12 +34,12 @@ Vitals is early. See [what works today](STATUS.md) and [how it is built](ARCHITE
 curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh
 ```
 
-You need a Mac with Apple silicon or Linux, `git`, and Claude Code or an API key.
+You need a Mac with Apple silicon or Linux, `git`, and one of these: a Claude login, which needs Claude Code, or an API key, which does not.
 
 <details><summary>Which systems, and what to do when vitals is not found</summary>
 
 - A Mac needs macOS 15 or newer. Linux needs glibc 2.34 or newer (such as Ubuntu 22.04 or Debian 12), and nobody has used it there by hand yet.
-- You need one of these: Claude Code, installed and logged in, or an API key.
+- For a Claude login, Claude Code has to be installed and logged in. With an API key you do not need it.
 - The line checks the download and puts two programs into `~/.local/bin`, nothing else.
 - Would you rather build it yourself? [CONTRIBUTING.md](../CONTRIBUTING.md) shows how.
 - If your terminal says `command not found: vitals`, run this, and add the same line to `~/.zshrc` (Bash: `~/.bashrc`), so that new windows know it too:
@@ -59,7 +59,7 @@ vitals
 
 ![Somebody types: Fix the invoice total. Enter sends it. While a small wave rolls, the agent reads the file, changes one line and runs the test. Then it says what was wrong.](media/guide/ask.gif)
 
-Type what you want done and press Enter. The agent works in this folder. It changes files and runs commands without asking you, and `Shift+Tab` changes that.
+Type what you want done and press Enter. The agent works in this folder. It changes files and runs commands without asking you, and Shift+Tab changes that.
 
 <details><summary>More about your first chat</summary>
 
@@ -513,7 +513,7 @@ vitals resume
 
 ### Go on with a chat from jcode or Claude Code
 
-![/resume lists the chats of this folder, marked Vitals, jcode and Claude. Enter on one from Claude Code opens a copy of it, and the chat says that the original stays as it is.](media/guide/old.gif)
+![/resume lists the chats of this folder, also those from jcode and Claude Code. Enter on one from Claude Code opens a copy of it, and the chat says that the original stays as it is.](media/guide/old.gif)
 
 `/resume` lists your chats of this folder, also those from [jcode](https://github.com/1jehuang/jcode) and Claude Code. Tab shows all folders. Enter opens a copy with all of its history. The original stays as it is.
 

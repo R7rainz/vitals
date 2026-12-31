@@ -110,10 +110,10 @@ function Themes() {
       <Text className="mt-5">{themes.text}</Text>
       <div className="mt-10">
         <App theme={t} className="p-5 md:p-7">
-          <p className="flex items-center gap-[1.5ch] whitespace-nowrap"><b className="font-semibold text-(--strong)">Card payment</b><Wave /><span className="text-(--soft) max-sm:hidden">Waiting for 2 of 3 helpers</span><b className="ml-auto font-semibold text-(--asks)">1 asks you</b></p>
+          <p className="flex items-center gap-[1.5ch] whitespace-nowrap"><b className="font-semibold text-(--strong)">Card payment</b><Wave /><span className="text-(--soft) max-sm:hidden lg:max-xl:hidden">Waiting for 2 of 3 helpers</span><b className="ml-auto font-semibold text-(--asks)">1 asks you</b></p>
           <div className="mt-4 grid grid-cols-[7.4em_minmax(0,1fr)_auto] items-center gap-x-3">
             <span className="font-semibold text-(--asks)">Tests</span><span className="truncate font-semibold text-(--asks)">May I change two old tests?</span><span className="text-right text-(--asks)">asks you</span>
-            <span className="font-semibold text-(--strong)">Page</span><span className="flex items-center gap-3 text-(--soft)"><Wave /><Share of={4} done={3} className="text-(--you) max-sm:hidden" />3 of 4</span><span className="text-right text-(--soft)">3m</span>
+            <span className="font-semibold text-(--strong)">Page</span><span className="flex items-center gap-3 text-(--soft)"><Wave /><Share of={4} done={3} className="text-(--you) max-sm:hidden lg:max-xl:hidden" />3 of 4</span><span className="text-right text-(--soft)">3m</span>
             <span className="text-(--soft)">Translations</span><span className="text-(--soft)">Both are in</span><span className="text-right text-(--soft)">done</span>
           </div>
           <Row className="mt-6" look="you" end="12:03">Build the card payment, and split the work.</Row>
@@ -121,7 +121,7 @@ function Themes() {
           <Row className="mt-2" look="soft" end="38s">Read 12 files, started 3 helpers</Row>
           <Beat count={120} steps={5} className="mt-6" />
         </App>
-        <div role="group" aria-label="Themes" className="mt-7 flex justify-between gap-1 sm:justify-start sm:gap-2">
+        <div role="group" aria-label="Themes" className="mt-7 flex flex-wrap justify-between gap-1 sm:justify-start sm:gap-2">
           {themes.all.map((x, i) => (
             <button key={x.name} type="button" aria-pressed={i === at} onClick={() => choose(i)} className="button h-10 px-[min(12px,1.8vw)] font-mono text-[min(15px,3.5vw)]">
               <i className="size-2.5 rounded-full max-sm:hidden" style={{ background: x.background === "#FFFFFF" ? "#FFFFFF" : x.accent }} />{x.name}

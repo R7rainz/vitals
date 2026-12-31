@@ -89,7 +89,9 @@ export const early = {
     "Linux by hand. The tests pass there, but nobody has used it.",
     "Plan and ask in long work. We tried each of them once, on small tasks.",
     "API keys with a real provider. They work with a made-up one.",
-    "The move from one real Claude Code login to another.",
+    "The move from one real Claude Code login to another, and a real login from inside the app.",
+    "The update from one release to the next.",
+    "Going on after the power was really cut.",
     "Automations through a whole night.",
     "Its safety, by somebody from outside.",
   ],
@@ -99,7 +101,7 @@ export const early = {
 export const start = {
   title: "Open a project and type vitals.",
   text: "This line checks the download and puts two programs into `~/.local/bin`, nothing else. The first start says whether you are logged in, and helps when you are not.",
-  need: "You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer, such as Ubuntu 22.04. Also Git, and one of these: Claude Code with a login, or an API key.",
+  need: "You need a Mac with Apple silicon and macOS 15 or newer, or Linux with glibc 2.34 or newer, such as Ubuntu 22.04. Also Git, and one of these: a Claude login, which needs Claude Code, or an API key, which does not.",
   guide: "Read the guide",
 }
 
@@ -107,9 +109,9 @@ export const credits = {
   title: "Whose work this is",
   all: [
     ["Vitals", "Made by [R7rainz](https://github.com/R7rainz) with the help of AI agents, and written in [Blood](https://blood-lang.org)."],
-    ["Works with", "Vitals runs [Claude Code](https://claude.com/product/claude-code) with your login or key. It is a program you talk to, like Claude Code and [jcode](https://github.com/1jehuang/jcode). It does not belong to Anthropic and is not endorsed by it."],
+    ["Works with", "With a Claude login, Vitals runs [Claude Code](https://claude.com/product/claude-code). With an API key it does not need it. It is a program you talk to, like Claude Code and [jcode](https://github.com/1jehuang/jcode). It does not belong to Anthropic and is not endorsed by it."],
     ["This page", "[three.js](https://threejs.org), [GSAP](https://gsap.com), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com) and the icons of [Lucide](https://lucide.dev)."],
-    ["Fonts", "[Mona Sans](https://github.com/github/mona-sans) by GitHub and Degarism Studio, [Onest](https://github.com/simpals/onest) by Dmitri Voloshin and Andrey Kudryavtsev, [Geist Mono](https://github.com/vercel/geist-font) by the Geist project of Vercel. All three under the [SIL Open Font License](https://openfontlicense.org)."],
+    ["Fonts", "[Mona Sans](https://github.com/github/mona-sans) by GitHub and Degarism Studio, [Onest](https://github.com/simpals/onest) by Dmitri Voloshin and Andrey Kudryavtsev, [Geist Mono](https://github.com/vercel/geist-font) by Vercel with [Basement Studio](https://basement.studio). All three under the [SIL Open Font License](https://openfontlicense.org)."],
   ],
 }
 

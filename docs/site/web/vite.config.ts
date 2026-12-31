@@ -45,6 +45,6 @@ export default defineConfig({
   build: {
     outDir: "../public", emptyOutDir: true, license: { fileName: "packages.txt" },
     // The guide uses the fonts too, by these names.
-    rolldownOptions: { output: { assetFileNames: (a) => (a.names[0]?.endsWith(".woff2") ? "fonts/[name][extname]" : "assets/[name]-[hash][extname]") } },
+    rolldownOptions: { output: { comments: { legal: true }, assetFileNames: (a) => (a.names[0]?.endsWith(".woff2") ? "fonts/[name][extname]" : "assets/[name]-[hash][extname]") } },
   },
 })

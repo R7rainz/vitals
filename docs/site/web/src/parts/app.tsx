@@ -6,11 +6,12 @@ import { still, useFrames } from "@/lib/play"
 import { FRAME, ROLL, wave } from "@/lib/wave"
 
 const USUAL = themes.all.find((t) => t.name === "mint")!
-/// The ground of the app in one of its themes. Whatever stands in it takes its colours from these variables.
+/// The ground of the app in one of its themes. Whatever stands in it takes its colours from these variables. Quiet words are a little brighter than
+/// in the app where they would be hard to read at this size: a page needs 4.5 to 1.
 export const App = ({ theme = USUAL, className, children, ref }: { theme?: (typeof themes.all)[number]; className?: string; children: ReactNode; ref?: Ref<HTMLDivElement> }) => (
   <div
     ref={ref} className={cn("term font-mono text-[13px] leading-[1.75] md:text-[14px]", className)}
-    style={{ background: theme.background, color: theme.text, "--you": theme.accent, "--asks": theme.need, "--strong": theme.strong, "--soft": theme.soft } as CSSProperties}
+    style={{ background: theme.background, color: theme.text, "--you": theme.accent, "--asks": theme.need, "--strong": theme.strong, "--soft": theme === USUAL ? theme.soft : `color-mix(in srgb, ${theme.soft} 75%, ${theme.text})` } as CSSProperties}
   >
     {children}
   </div>
