@@ -1,0 +1,25 @@
+/// What is known about a server without asking it: its tools as they were when it last ran, in `<home>/servers/<id>.json`. So a search
+/// starts nothing. Its settings are part of the id, so after a change of them nothing old is believed.
+namespace vitals.servers
+
+@derive(std.Json)
+pub struct Known {
+    pub tools: Vec<ToolText> = []
+    /// What it says about itself.
+    pub hint: str = ""
+    /// Why it did not start or answer the last time.
+    pub problem: str = ""
+}
+
+/// Whether one process can serve several agents: when it says of every tool that it changes nothing, so that no agent can change what
+/// another one sees, such as the page of a browser.
+pub fn Known.is_shared(k: Known) -> bool { !k.tools.is_empty() && k.tools.all({ t => t.reads }) }
+
+/// `.None` when it never ran with these settings.
+pub fn known(home: str, id: str) -> Option<Known> needs { std.sys.Fs } { (try std.json.decode<Known>(std.sys.Fs.read_text("$home/servers/$id.json") ?? "")).ok() }
+
+/// A failure leaves the tools of the last time alone.
+fn keep_known(home: str, id: str, k: Known) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$home/servers") ?? false) { std.sys.Fs.create_dir_mode("$home/servers", 448) ?? () } // 0700: only the owner
+    std.sys.Fs.write_atomic("$home/servers/$id.json", std.json.encode(k)) ?? ()
+}

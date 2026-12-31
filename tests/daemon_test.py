@@ -1686,8 +1686,13 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
         told = lambda: [json.loads(line) for line in self.read(f"{self.home}/told").splitlines()]
         chat = self.new("Hello")
         self.wait(chat, "idle")
+        # What the person ran before it stays with it, and is never said twice.
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}/run", {"command": "echo a$((40 + 2))b"})[0], 200)
+        self.assertTrue(self.until(lambda: self.events(chat, "ran")))
         self.answer(chat, "BIG TASK")
         self.assertTrue(self.until(lambda: len(told()) == 2))
+        big = told()[1]
+        self.assertTrue(big.startswith("BIG TASK\n\n[Vitals: ") and big.endswith("a42b\n(exit status 0)"), big)
         self.put("hangs", "yes")
         for i, words in enumerate(("Use cents", "Use dots")):
             time.sleep(3.5 * i)  # so soon after the last one Ctrl+C does nothing
@@ -1695,7 +1700,7 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
             self.call("POST", f"/api/agents/{chat}/stop?only=turn")
             self.assertTrue(self.until(lambda: len(told()) == 3 + i, seconds=15))
         earlier = "You may not have read these earlier messages yet. Do what the person asks in them as well, unless it is done or a newer one takes it back:\n\n"
-        self.assertEqual(told()[2:], [f"{earlier}BIG TASK\n\nThe newest message:\nUse cents", f"{earlier}BIG TASK\n\nUse cents\n\nThe newest message:\nUse dots"])
+        self.assertEqual(told()[2:], [f"{earlier}{big}\n\nThe newest message:\nUse cents", f"{earlier}{big}\n\nUse cents\n\nThe newest message:\nUse dots"])
         self.proc.kill(), self.proc.wait(20)
         os.remove(f"{self.home}/hangs")
         os.environ["VITALS_CLAUDE"] = fake
@@ -1705,7 +1710,7 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
         self.wait(chat, "idle")
         last = told()[-1]
         self.assertTrue(last.index("BIG TASK") < last.index("Use cents") < last.index("Use dots"), last)
-        self.assertEqual([last.count(words) for words in ("BIG TASK", "Use cents", "Use dots")], [1, 1, 1], last)
+        self.assertEqual([last.count(words) for words in ("BIG TASK", "a42b", "Use cents", "Use dots")], [1, 1, 1, 1], last)
 
     def test_what_was_lost_when_claude_had_to_be_ended_is_told_to_the_next_turn(self):
         """One that goes on writing is not ended. One that says nothing any more is, and the next turn hears what that ended."""

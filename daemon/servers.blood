@@ -1,0 +1,283 @@
+/// The person's own MCP servers while agents use them: starts a keeper (`servers/keeper.blood`) when a tool first needs one, tells the tool
+/// the way to it, and ends it with the last agent that used it. It never talks to a server and never sees its secrets. On a thread of its
+/// own, which sleeps while no server runs.
+namespace vitals.daemon
+
+/// How often it looks whether the agents of a server were stopped. Only while one runs.
+const LOOK_AFTER_NS: u64 = 2_000_000_000
+/// While a keeper starts, which takes some milliseconds.
+const STARTS_NS: u64 = 3_000_000
+/// How long a keeper may take to end its server before it is killed with it.
+const ENDS_MS: u64 = 3_000
+/// So many may wait without work. Each costs what its server takes, and some take hundreds of megabytes.
+const MOST_RESTING: u64 = 6
+/// A tool that got the way to a server this short ago is about to call it.
+const JUST_SENT_MS: u64 = 10_000
+const MAX_WORD: u64 = 4096
+
+/// Where the server can be reached. `port` 0 means that it starts: ask again in a moment.
+@derive(std.Json)
+pub struct Way { pub port: u64 = 0, pub pass: str = "", pub why: str = "" }
+
+/// What a tool asks for. `bad` is the password of a way that led nowhere.
+@derive(std.Json)
+struct NeedServer { id: str, lists: bool = false, bad: str = "" }
+
+/// One row of the page about servers.
+@derive(std.Json)
+pub struct ServerView {
+    pub name: str
+    /// See `vitals.servers.Server.from`.
+    pub from: str
+    pub is_program: bool
+    pub why_not: str = ""
+    pub runs: bool = false
+    /// The names of the agents that use it now.
+    pub users: Vec<str> = []
+    /// `.None` when it never ran.
+    pub tools: Option<u64> = .None
+    pub problem: str = ""
+    /// See `vitals.servers.Server.what`.
+    pub what: str = ""
+}
+
+@derive(std.Json)
+struct SwitchServer { dir: str, from: str, name: str, on: bool }
+
+pub struct KeeperJob { number: u64, id: str, dir: str, pass: str }
+
+pub struct Kept {
+    number: u64
+    id: str
+    dir: str
+    /// The agent that has it for itself, empty when any agent in this folder may use it.
+    owner: str
+    agents: Vec<str>
+    pass: str
+    port: u64 = 0
+    why: str = ""
+    ends: bool = false
+    /// When a tool last asked for it, and since when it has nothing to do. 0 while it works.
+    asked: u64 = 0
+    rests: u64 = 0
+}
+
+pub shareable service Keepers {
+    /// The way to server `id` for `agent`, which works in `dir`. `shared` is whether agents in one folder can use the same process.
+    fn need(agent: str, id: str, dir: str, shared: bool, bad: str, pass: str, now: u64) -> Way;
+    fn all() -> Vec<Kept>;
+    /// Ends those with this id, and those in this folder.
+    fn end(id: str, dir: str);
+    fn leave(agent: str);
+    /// The other side: the next one to start, waiting `wait_ns` at most, or for as long as it takes. `.None` without one.
+    fn take(wait_ns: Option<u64>) -> Option<KeeperJob>;
+    fn is_open(number: u64, port: u64);
+    fn is_over(number: u64, why: str);
+    /// That one has nothing to do since `since`, or works again with 0.
+    fn rests(number: u64, since: u64);
+    fn end_resting(now: u64);
+    fn is_closed() -> bool;
+    fn close();
+}
+
+priv struct KeepersState { last: u64 = 0, all: Vec<Kept> = [], closed: bool = false }
+
+pub layer Keepers.Live: Keepers {
+    let state: std.sync.Shared<std.sync.Mutex<KeepersState>> = no_keepers()
+    let line: std.sync.Channel<KeeperJob> = new_keeper_line()
+    defer release_keeper_line(move line)
+
+    fn need(agent: str, id: str, dir: str, shared: bool, bad: str, pass: str, now: u64) -> Way {
+        let (way, job) = std.sync.Shared.with_mutex(state, { mut s => way_for(mut s, agent, id, dir, shared, bad, pass, now) })
+        if job is .Some(j) { let _ = line.try_send(j.clone()) }
+        way
+    }
+    fn all() -> Vec<Kept> { std.sync.Shared.with_mutex(state, { s => s.all.clone() }) }
+    fn end(id: str, dir: str) { std.sync.Shared.with_mutex(state, { mut s => for k in mut s.all { if k.id == id || k.dir == dir { k.ends = true } } }) }
+    fn leave(agent: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            for k in mut s.all {
+                k.agents.retain({ a => a != agent })
+                if k.agents.is_empty() { k.ends = true }
+            }
+        })
+    }
+    fn take(wait_ns: Option<u64>) -> Option<KeeperJob> { match wait_ns { .None => (try line.recv()).ok(), .Some(ns) => line.recv_timeout(ns).ok() } }
+    fn is_open(number: u64, port: u64) { std.sync.Shared.with_mutex(state, { mut s => for k in mut s.all { if k.number == number { k.port = port } } }) }
+    fn is_over(number: u64, why: str) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            // One that never came up stays for a moment, to say why.
+            for k in mut s.all { if k.number == number { k.why = why.clone(); k.ends = true } }
+            if why.is_empty() { s.all.retain({ k => k.number != number }) }
+        })
+    }
+    fn rests(number: u64, since: u64) { std.sync.Shared.with_mutex(state, { mut s => for k in mut s.all { if k.number == number { k.rests = since } } }) }
+    fn end_resting(now: u64) { std.sync.Shared.with_mutex(state, { mut s => end_longest_resting(mut s, now) }) }
+    fn is_closed() -> bool { std.sync.Shared.with_mutex(state, { s => s.closed }) }
+    fn close() {
+        std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
+        std.sync.Channel.close(line)
+    }
+}
+
+priv fn no_keepers() -> std.sync.Shared<std.sync.Mutex<KeepersState>> { std.sync.Shared.new_mutex(KeepersState {}) }
+priv fn new_keeper_line() -> std.sync.Channel<KeeperJob> { std.sync.Channel.new(0) }
+priv fn release_keeper_line(move line: std.sync.Channel<KeeperJob>) { std.sync.Channel.release(move line) }
+
+/// Which keeper this agent gets, and what to start for it.
+priv fn way_for(mut s: KeepersState, agent: str, id: str, dir: str, shared: bool, bad: str, pass: str, now: u64) -> (Way, Option<KeeperJob>) {
+    if s.closed { return (Way { why: "Vitals is closing" }, .None) }
+    if !bad.is_empty() { for k in mut s.all { if k.pass == bad { k.ends = true } } }
+    for i in 0..s.all.len() {
+        if s.all[i].id != id || s.all[i].dir != dir { continue }
+        // It failed before it could say its port. That is told once, and the next one who asks starts it anew.
+        if !s.all[i].why.is_empty() {
+            let why = s.all[i].why.clone()
+            let _ = s.all.try_remove(i)
+            return (Way { why }, .None)
+        }
+        if s.all[i].ends { continue }
+        let alone = s.all[i].agents.all({ a => a == agent })
+        if s.all[i].owner != agent && !(s.all[i].owner.is_empty() && (shared || alone)) { continue }
+        // Until now only this one used it, so from now on nobody else can change what it sees there.
+        if !shared { s.all[i].owner = agent.clone() }
+        if !s.all[i].agents.contains(agent) { s.all[i].agents.push(agent.clone()) }
+        s.all[i].asked = now
+        return (Way { port: s.all[i].port, pass: s.all[i].pass.clone() }, .None)
+    }
+    s.last += 1
+    s.all.push(Kept { number: s.last, id: id.clone(), dir: dir.clone(), owner: if shared { "" } else { agent.clone() }, agents: [agent.clone()], pass: pass.clone(), asked: now })
+    (Way { pass: pass.clone() }, .Some(KeeperJob { number: s.last, id: id.clone(), dir: dir.clone(), pass: pass.clone() }))
+}
+
+/// While too many rest, the one that did so for the longest time ends. One in a call does not rest.
+priv fn end_longest_resting(mut s: KeepersState, now: u64) {
+    loop {
+        let (count, oldest): (u64, u64) = (0, 0)
+        for i in 0..s.all.len() {
+            let k = s.all[i]
+            if k.ends || k.rests == 0 || now < k.asked + JUST_SENT_MS { continue }
+            if count == 0 || k.rests < s.all[oldest].rests { oldest = i }
+            count += 1
+        }
+        if count <= MOST_RESTING { return }
+        s.all[oldest].ends = true
+    }
+}
+
+priv struct KeeperRun { number: u64, child: std.sys.IoChild, said: std.bytes.Bytes = std.bytes.Bytes.new(), open: bool = false, until: u64 = 0 }
+
+/// `vars` is the environment of the daemon, and `lists` Claude Code's own file.
+pub fn keeper_loop(vars: Vec<(str, str)>, lists: str) needs { Keepers, vitals.core.Hub, std.sys.Process, std.sys.Clock } {
+    let all = Vec.new_linear<KeeperRun>()
+    let program = vitals.core.own_program() ?? ""
+    loop {
+        let starts = all.view_linear().any({ r => !r.open })
+        let job = Keepers.take(if all.is_empty_linear() { Option<u64>.None } else { Option<u64>.Some(if starts { STARTS_NS } else { LOOK_AFTER_NS }) })
+        if Keepers.is_closed() { break }
+        if job is .Some(j) {
+            match start_keeper(program, vars, lists, vitals.core.Hub.home(), j) {
+                .Ok(child) => all.push_linear(KeeperRun { number: j.number, child })
+                .Err(why) => Keepers.is_over(j.number, why)
+            }
+        }
+        look_after(mut all)
+    }
+    // Their stdin closes together, so they end their servers at the same time.
+    for i in 0..all.len_linear() { all[i].child.close_stdin() }
+    let until = vitals.core.now_ms() + ENDS_MS
+    std.Vec.drain_with(move all, { move r =>
+        let KeeperRun { child, .. } = move r
+        let now = vitals.core.now_ms()
+        let _ = try child.wait_within(if until > now { (until - now) * 1_000_000 } else { 0 })
+        child.abort()
+    })
+}
+
+priv fn start_keeper(program: str, vars: Vec<(str, str)>, lists: str, home: str, job: KeeperJob) -> std.Result<std.sys.IoChild, str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = ["keep", home.clone(), lists.clone(), job.dir.clone(), job.id.clone()]
+    cmd.env = .Some(["$k=$v" for (k, v) in vars])
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = std.sys.Stream.MergeStdout
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { kind, .. } => return .Err("Vitals could not start the server ($kind)") }
+    // It cannot be full: this is the first that goes in.
+    let _ = try child.write_all("${job.pass}\n")
+    .Ok(move child)
+}
+
+/// Hears the ports of new ones, and lets those go that nobody uses or that have ended.
+priv fn look_after(mut all: Vec<KeeperRun>) needs { Keepers, vitals.core.Hub, std.sys.Process, std.sys.Clock } {
+    let kept = Keepers.all()
+    for k in kept {
+        for id in k.agents {
+            let a = vitals.core.Hub.find(id)
+            if a is .None || (a is .Some(x) && (x.state == "stopped" || !x.closed.is_empty())) { Keepers.leave(id) }
+        }
+    }
+    let kept = Keepers.all()
+    let now = vitals.core.now_ms()
+    let i: u64 = 0
+    while i < all.len_linear() {
+        let number = all[i].number
+        let got = try all[i].child.read_stdout_within(mut all[i].said, 0)
+        // Its port first, and from then on whether it has something to do.
+        for word in vitals.core.take_lines(mut all[i].said, MAX_WORD) {
+            if all[i].open {
+                Keepers.rests(number, if word == vitals.servers.RESTS { now } else { 0 })
+                continue
+            }
+            let port = std.num.parse_u64(word) ?? 0
+            if port == 0 { continue }
+            all[i].open = true
+            Keepers.is_open(number, port)
+        }
+        if !all[i].open && got is .Ok(0) { Keepers.is_over(number, "Vitals could not start the server") }
+        if all[i].until == 0 && !(kept.any({ k => k.number == number && !k.ends })) {
+            all[i].child.close_stdin()
+            all[i].until = now + ENDS_MS
+        }
+        let ended = (try all[i].child.wait_within(0)) is .Ok(.Some(_))
+        if !ended && (all[i].until == 0 || now < all[i].until) {
+            i += 1
+            continue
+        }
+        let KeeperRun { child, open, .. } = all.remove(i) ?? return
+        child.abort()
+        if open { Keepers.is_over(number, "") }
+    }
+    Keepers.end_resting(now)
+}
+
+fn need_server(req: http.Request, agent: vitals.core.Agent) -> http.Response needs { Keepers, vitals.core.Hub, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let ask = req.json<NeedServer>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+    if !agent.is_busy() { return problem(403, "This turn is over, so the server was not started") }
+    let pass = vitals.core.random_hex(32) catch { _ => return problem(500, "This computer gives no random numbers") }
+    // To read the list of its tools changes nothing, so that can be shared before it is known what they are.
+    let shared = ask.lists || (vitals.servers.known(vitals.core.Hub.home(), ask.id) ?? vitals.servers.Known {}).is_shared()
+    http.Response.json(200, Keepers.need(agent.id, ask.id, agent.dir, shared, ask.bad, pass, vitals.core.now_ms()))
+}
+
+fn servers_view(req: http.Request, lists: str, switches: bool) -> http.Response needs { Keepers, vitals.core.Hub, std.sys.Fs } {
+    let home = vitals.core.Hub.home()
+    let dir = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "dir") ?? ""
+    if switches {
+        let ask = req.json<SwitchServer>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+        dir = real_folder(ask.dir) ?? return problem(422, "This folder does not exist: ${ask.dir}")
+        vitals.servers.switch(home, dir, ask.from, ask.name, ask.on) catch { std.sys.IoError { kind, .. } => return problem(500, "The change could not be saved ($kind)") }
+        if !ask.on { for s in vitals.servers.servers_in(home, lists, dir) { if s.name == ask.name && s.from == ask.from { Keepers.end(s.id, "") } } }
+    } else { dir = real_folder(dir) ?? return problem(422, "This folder does not exist: $dir") }
+    let kept = Keepers.all().filter { k => !k.ends && k.port > 0 }
+    let out: Vec<ServerView> = []
+    for s in vitals.servers.servers_in(home, lists, dir) {
+        let known = vitals.servers.known(home, s.id)
+        let mine = kept.filter { k => k.id == s.id }
+        let users: Vec<str> = []
+        for k in mine { for id in k.agents { if vitals.core.Hub.find(id) is .Some(a) && !users.contains(a.name) { users.push(a.name.clone()) } } }
+        out.push(ServerView {
+            name: s.name.clone(), from: s.from.clone(), is_program: s.is_program, why_not: s.why_not.clone(), what: s.what.clone(), runs: !mine.is_empty(), users
+            tools: if known is .Some(k) && !k.tools.is_empty() { Option<u64>.Some(k.tools.len()) } else { Option<u64>.None }, problem: if known is .Some(k) { k.problem.clone() } else { "" }
+        })
+    }
+    http.Response.json(200, out)
+}

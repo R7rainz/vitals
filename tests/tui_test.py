@@ -858,7 +858,8 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
             self.see(app, "auto")
             self.assertIn(accent, app.out)
             self.assertIn(words, app.out)
-            self.assertNotRegex(app.out, r"\x1b\[(?:\d+;)*48[;:]", "a ground was painted")
+            letters = re.sub(r"38;2;\d+;\d+;\d+", "", app.out)  # 48 in there is a part of another colour
+            self.assertNotRegex(letters, r"\x1b\[(?:\d+;)*48[;:]", "a ground was painted")
             # The first picture has them already.
             self.assertNotIn("38;2;131;232;195" if ground == "fdf6e3" else "38;2;0;108;77", app.out)
             app.keys("\x04")

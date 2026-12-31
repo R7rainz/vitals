@@ -33,6 +33,9 @@ priv struct Talk {
     elsewhere: bool = false
     /// An agent started this one.
     helper: bool = false
+    /// The file with the person's MCP servers, and those that count here. They stay the same for the whole turn, for the provider's cache.
+    lists: str = ""
+    servers: Vec<str> = []
 }
 
 pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host, std.tasks.Tasks } {
@@ -56,11 +59,13 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shar
     }
     messages.push("{\"role\":\"user\",\"content\":${quoted(prompt_for(known, account.id))}}")
     let helper = vitals.core.is_helper(turn.home, turn.agent)
+    let lists = vitals.accounts.profile_path("", std.sys.Env.vars())
     let talk = Talk {
         turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir, turn.role, helper),
         model: if turn.model.is_empty() { account.model.clone() } else { turn.model.clone() },
         last: turn.accounts.get_cloned(turn.accounts.len() - 1) == .Some(account.id.clone()), messages, file,
         skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents, helper, elsewhere: vitals.tools.began_elsewhere(turn.home, turn.agent),
+        lists, servers: vitals.tools.own_servers(turn.home, lists, turn.dir),
     }
     let beside = Beside.new()
     let ending = try {
@@ -186,7 +191,7 @@ priv fn user_line(text: str) -> str { "{\"role\":\"user\",\"content\":${quoted(t
 priv fn run_call(t: Talk, call: Block, skip: bool, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) -> Outcome needs { std.sys.Host, std.tasks.Tasks } {
     let (text, why) = describe(call.name, call.text)
     emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_INPUT), call: call.id.clone() })
-    let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port, mode: t.turn.mode.clone(), call: call.id.clone() }
+    let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port, mode: t.turn.mode.clone(), call: call.id.clone(), lists: t.lists.clone() }
     let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
     // The daemon's own API is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
@@ -266,7 +271,7 @@ priv fn ask_model(mut t: Talk, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, 
 }
 
 priv fn request_for(t: Talk) -> Request {
-    let tools = vitals.tools.all_tools(t.skills, t.kinds, t.turn.mode, t.helper, t.elsewhere)
+    let tools = vitals.tools.all_tools(t.skills, t.kinds, t.turn.mode, t.helper, t.elsewhere, t.servers)
     let dir = vitals.core.agent_dir(t.turn.home, t.turn.agent)
     if t.openai {
         return Request {

@@ -1,0 +1,168 @@
+/// `@` in a message: the files and folders of the project, to name one of them. A short process of ours searches them for each word and gives
+/// back the few that are shown. The whole list can be megabytes, and macOS keeps such blocks for a program that had them once. What the name
+/// does for the agent is not decided here.
+namespace vitals.tui
+
+const FILES_SHOWN: u64 = 50
+
+/// What stands for a search that is going on.
+pub struct FileHunt {
+    /// The folder that is searched, empty for none.
+    dir: str = ""
+    /// The word that is being searched for, and the one that was, with what came: each path on its own line, folders with `/` at the end.
+    asks: Option<str> = .None
+    asked: Option<str> = .None
+    found: str = ""
+    /// Those of them that fit what is typed by now.
+    word: Option<str> = .None
+    rows: Vec<Offer> = []
+}
+
+/// Where the word begins that names a file, and what is typed of it. Only while it is being typed: going over an old one opens nothing.
+fn App.file_word(a: App) -> Option<(u64, str)> {
+    if !a.names_file || a.offer_off || !a.asked.is_empty() || !a.is_writing() { return .None }
+    let (text, caret) = (a.box.input.text(), a.box.input.caret())
+    let at = caret
+    while at > 0 && !(text.byte(at - 1) is ' ' | '\n' | '\t' | '(') { at -= 1 }
+    // At the start of a line on the overview it names an agent.
+    if at == caret || text.byte(at) != '@' || at == 0 && a.is_overview() { return .None }
+    .Some((at, text[at + 1..caret].clone()))
+}
+
+/// Runs before every frame and before a key for the list, so its rows belong to what is typed.
+fn App.hunt_files(mut a: App) {
+    let .Some((_, word)) = a.file_word() else {
+        if !a.hunt.dir.is_empty() { a.hunt = FileHunt {} }
+        return
+    }
+    let dir = a.dir_now()
+    if a.hunt.dir != dir { a.hunt = FileHunt { dir: dir.clone() } }
+    // One at a time. What is typed meanwhile is searched for next.
+    if a.hunt.asks is .None && a.hunt.asked != .Some(word.clone()) {
+        a.hunt.asks = .Some(word.clone())
+        a.calls.push(.Files { dir, word: word.clone() })
+    }
+    if a.hunt.word == .Some(word.clone()) { return }
+    let group = "Files in ${short_dir(a.hunt.dir, a.user_home)}"
+    a.hunt.rows = [file_row(path, word, group) for path in found_files(a.hunt.found, word)]
+    a.hunt.word = .Some(word.clone())
+}
+
+fn App.files_came(mut a: App, dir: str, word: str, found: str) {
+    if a.hunt.dir != dir { return }
+    if a.hunt.asks == .Some(word.clone()) { a.hunt.asks = .None }
+    a.hunt.asked = .Some(word.clone())
+    a.hunt.found = found.clone()
+    a.hunt.word = .None
+}
+
+fn App.offer_files(a: App, word: str) -> Vec<Offer> {
+    if a.hunt.word == .Some(word.clone()) && (!a.hunt.rows.is_empty() || a.hunt.asked == .Some(word.clone())) { return a.hunt.rows.clone() }
+    [Offer { group: "Files", text: "looking", about: "in ${short_dir(a.dir_now(), a.user_home)}", run: .File { path: "" }, fill: "" }]
+}
+
+/// `vitals files <dir> <word>`: writes what fits, the best first.
+pub fn print_files(dir: str, word: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    for path in found_files(with_folders(vitals.tools.paths_below(dir) ?? ""), word) { std.sys.Stdio.write_out("$path\n") catch { _ => return 1 } }
+    0
+}
+
+priv fn file_row(path: str, word: str, group: str) -> Offer {
+    let at = name_at(path)
+    let name = clean(path[at..].clone(), false)
+    let part = word[std.num.min<u64>(name_at(word), word.len())..].clone()
+    Offer { group: group.clone(), text: name.clone(), about: clean(path[0..at].clone(), false), run: .File { path: path.clone() }, fill: "", places: if part.is_empty() { [] } else { matched(part, name) } }
+}
+
+/// Where the name begins in a path. The `/` at the end of a folder belongs to its name.
+priv fn name_at(path: str) -> u64 {
+    let at = std.u64.saturating_sub(path.len(), 1)
+    while at > 0 && path.byte(at - 1) != '/' { at -= 1 }
+    at
+}
+
+/// Writes the name in place of the word. `inside` goes on with what is in that folder.
+fn App.name_file(mut a: App, path: str, inside: bool) {
+    if path.is_empty() { return }
+    let (at, _) = a.file_word() ?? return
+    // Claude Code reads a name with blanks in it only like this.
+    let blank = path.contains(" ")
+    let name = if blank { "@\"$path\"" } else { "@$path" }
+    let goes_on = inside && !blank
+    let _ = a.box.input.replace_range(at, a.box.input.caret(), if goes_on { name } else { "$name " })
+    a.names_file = goes_on
+    a.offer_at = .None
+    a.keep_box()
+}
+
+/// `paths` with a line for each folder in them.
+fn with_folders(paths: str) -> str {
+    let seen: Set<str> = []
+    let out = paths.clone()
+    let last = ""
+    for path in std.text.split_views(paths, "\n") {
+        let end = name_at(path)
+        // Files of one folder often follow each other.
+        if end == 0 || path[0..end] == last { continue }
+        last = path[0..end].clone()
+        while end > 0 && seen.insert(path[0..end].clone()) {
+            out.push("${path[0..end]}\n")
+            end = name_at(path[0..end])
+        }
+    }
+    out
+}
+
+/// The paths that fit `word`, best first. Without a word, or after a `/`, those that lie in that folder.
+fn found_files(all: str, word: str) -> Vec<str> {
+    if word.is_empty() || word.ends_with("/") {
+        let inside = files_inside(all, word)
+        if !inside.is_empty() || word.is_empty() { return inside }
+    }
+    let hits: Vec<fuzzy.ScanHit> = []
+    let m = fuzzy.Matcher.new(.Smart)
+    let _ = m.scan_ascii_records(word, all, 0, all.len(), '\n', fuzzy.fold_of(.Smart, word), .Score, 0, 0, 0, mut hits)
+    let low = std.text.ascii_lower_str(word)
+    // The best so far, in order. Most hits are worse than the last of them.
+    let best: Vec<(i64, u64, u64)> = []
+    for h in hits {
+        let end = h.start + h.len_cr / 2
+        let rank = (how_well(all[h.start..end], low) * 1_000_000 + h.score) * 1_000 - std.num.min<u64>(end - h.start, 999).to_i64()
+        if best.len() == FILES_SHOWN && rank <= best[FILES_SHOWN - 1].0 { continue }
+        let i = best.len()
+        while i > 0 && best[i - 1].0 < rank { i -= 1 }
+        best.insert(i, (rank, h.start, end)) ?? ()
+        best.truncate(FILES_SHOWN)
+    }
+    [all[from..to].clone() for (_, from, to) in best]
+}
+
+/// 3 when the name begins with the word, 2 when it is in the name, 1 when it is in the path, else 0: only its letters are, in that order.
+priv fn how_well(path: str, low: str) -> i64 {
+    let (at, from): (u64, u64) = (name_at(path), 0)
+    let best: i64 = 0
+    while from + low.len() <= path.len() {
+        let i: u64 = 0
+        while i < low.len() && std.text.ascii_lower(path.byte(from + i)) == low.byte(i) { i += 1 }
+        if i == low.len() {
+            if from == at { return 3 }
+            best = if from > at { 2 } else { 1 }
+        }
+        from += 1
+    }
+    best
+}
+
+/// What lies right in the folder `under`, by name, and what is hidden last.
+priv fn files_inside(all: str, under: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in std.text.split_views(all, "\n") {
+        if path.len() > under.len() && path.starts_with(under) && name_at(path) == under.len() { out.push(path.to_owned()) }
+    }
+    out.sort_by({ (x: str, y: str) -> std.Ordering =>
+        let (hidden, other) = (x.byte(under.len()) == '.', y.byte(under.len()) == '.')
+        if hidden != other { if hidden { .Greater } else { .Less } } else { x.cmp(y) }
+    })
+    out.truncate(FILES_SHOWN)
+    out
+}

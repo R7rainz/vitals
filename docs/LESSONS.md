@@ -233,3 +233,7 @@ start one.
   still on disk as a draft, and a second window took it for new writing. Read every letter of a failed screen before you blame the load.
 - **A shorter wait for an engine that hangs lost a whole request.** It was ended before it had read anything, and the next turn only got the new message,
   while the chat said that the work goes on. Before you end something sooner, ask what it had been given, and hand that on until somebody has used it.
+- **A list of 100,000 files was let go, and the app stayed 30 MB bigger, also after `trim_heap`.** macOS keeps freed blocks of some megabytes for the
+  program, which 20 lines of C show too. What needs much memory for a moment belongs in a short process of its own, as `vitals files` does it.
+- **After any `!` the person's messages no longer reached the turn that ran.** The output went into `Job.note`, and a job with a note never joins a
+  turn, a rule made for something else. Before you fill a field that is already there, read everything that decides by it.

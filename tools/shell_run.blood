@@ -9,7 +9,7 @@ const MAX_READS: u64 = 256
 const REFILL_NS: u64 = 1_000_000
 
 /// Keeps the start and the end of a long output, which is where the useful parts are.
-priv struct Kept {
+pub struct Kept {
     head: std.bytes.Bytes
     tail: std.bytes.Bytes
     dropped: u64
@@ -17,7 +17,15 @@ priv struct Kept {
     max_tail: u64
 }
 
-priv fn Kept.push(mut k: Kept, more: [u8]) {
+pub fn Kept.new(max_head: u64, max_tail: u64) -> Kept { Kept { head: std.bytes.Bytes.new(), tail: std.bytes.Bytes.new(), dropped: 0, max_head, max_tail } }
+
+/// The last `most` bytes until now.
+pub fn Kept.end(k: Kept, most: u64) -> str {
+    let all = if k.tail.is_empty() { k.head.view_of() } else { k.tail.view_of() }
+    std.text.from_utf8_lossy(all[std.u64.saturating_sub(all.len, most)..all.len])
+}
+
+pub fn Kept.push(mut k: Kept, more: [u8]) {
     let fits = std.num.min(k.max_head - k.head.len(), more.len())
     k.head.push_bytes(more[0..fits])
     k.tail.push_bytes(more[fits..more.len()])
@@ -32,7 +40,7 @@ priv fn Kept.cut(mut k: Kept) {
     k.dropped += extra
 }
 
-priv fn Kept.text(mut k: Kept) -> str {
+pub fn Kept.text(mut k: Kept) -> str {
     k.cut()
     let head = std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(std.mem.take(mut k.head)))
     let tail = std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(std.mem.take(mut k.tail)))
@@ -61,8 +69,7 @@ pub struct Running {
 priv fn start(cmd: std.sys.Command, options: std.sys.SpawnOptions, seconds: u64, max_head: u64, max_tail: u64) -> Running
     needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
-    let kept = Kept { head: std.bytes.Bytes.new(), tail: std.bytes.Bytes.new(), dropped: 0, max_head, max_tail }
-    Running { child: std.sys.spawn_io(cmd, options)?, kept, began: std.sys.Clock.now(), seconds }
+    Running { child: std.sys.spawn_io(cmd, options)?, kept: Kept.new(max_head, max_tail), began: std.sys.Clock.now(), seconds }
 }
 
 pub fn Running.is_over(r: Running) -> bool { r.over }

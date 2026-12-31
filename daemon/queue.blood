@@ -7,6 +7,8 @@ pub struct Job {
     pub prompt: str
     /// What its agent reads beside the prompt, see `told` in core/event.blood.
     pub note: str = ""
+    /// The part of `note` that only says what the person ran before it, see own_commands.blood.
+    pub ran: str = ""
     /// Who sent it: an agent id, `helpers`, or `you`.
     pub from: str
     /// What it may do at most, see `Event.mode`. Empty is no limit.
@@ -196,11 +198,11 @@ fn QueueState.person_waits(s: QueueState, agent: str, mode: str, setup: str) -> 
 }
 
 /// Whether a turn in `mode` may read `w`. One of another agent when it allows no less. One of the person only when `yours`: they set nothing
-/// differently since the turn began, which they expect to count from here on. Never an answer that Vitals acted on, which has a `note`, nor
-/// a command such as `/review`, which has to be looked up first.
+/// differently since the turn began, which they expect to count from here on. Never an answer that Vitals acted on, which has more in its
+/// `note` than what they ran, nor a command such as `/review`, which has to be looked up first.
 priv fn may_join(w: Job, mode: str, yours: bool) -> bool {
     if w.undo > 0 { return false }
-    if w.from == "you" { return yours && w.mode == mode && w.note.is_empty() && !w.prompt.starts_with("/") }
+    if w.from == "you" { return yours && w.mode == mode && w.note == w.ran && !w.prompt.starts_with("/") }
     is_agent(w.from) && vitals.core.stricter(mode, w.mode) == mode
 }
 
