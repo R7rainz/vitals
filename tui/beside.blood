@@ -9,6 +9,7 @@ const PLACE_MS: u64 = 2000
 /// After the terminal opened none. Perhaps nothing is on a screen then, such as with a closed lid, so it is asked again. One that never can
 /// is left alone after the last of these.
 const REFUSED_MS: Vec<u64> = [60_000, 300_000, 900_000, 3_600_000]
+const WITHOUT_PANE: str = " works on without a pane. /pane shows it beside"
 /// Without a key for this long the person was away, and what was refused meanwhile does not count.
 const AWAY_MS: u64 = 600_000
 
@@ -99,7 +100,10 @@ priv fn App.is_done_here(a: App) -> bool {
 fn App.pane_came(mut a: App, id: str, by_person: bool, what: str) {
     a.beside.busy = false
     if by_person { a.say(if what == "here" { "${a.name_of(id)} has a pane already" } else { "${a.name_of(id)} is beside this chat now" }, false) }
-    if what == "new" { a.beside.refused = 0 }
+    if what == "new" {
+        a.beside.refused = 0
+        if a.note.ends_with(WITHOUT_PANE) { a.note = "" }
+    }
     if what == "full" { return }
     if a.find(id) is .Some(i) { a.beside.had.insert(id.clone(), a.agents[i].turns) }
     a.beside.tried = 0
@@ -111,7 +115,7 @@ fn App.pane_refused(mut a: App, id: str, by_person: bool, why: str) {
     if by_person { return a.say(why, true) }
     a.beside.tried = a.now
     a.beside.refused += 1
-    if a.beside.refused == 1 && a.note.is_empty() { a.say("${a.name_of(id)} works on without a pane. /pane shows it beside", false) }
+    if a.beside.refused == 1 && a.note.is_empty() { a.say("${a.name_of(id)}$WITHOUT_PANE", false) }
 }
 
 /// Closes this app, whose terminal then closes the pane, unless something happened meanwhile.
@@ -157,11 +161,12 @@ fn keep_panes(o: vitals.panes.Opener, calls: std.sync.Channel<Call>, move inbox:
     needs { terminal.TermWakeSys, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks }
 {
     defer std.sync.Sink.release(move inbox)
+    let opener = o.clone()
     loop {
         let call = calls.recv() ?? return
         let msg = try {
             let text = if call is .OpenPane { id, most } {
-                match vitals.panes.open(o, id, most)? { .New => "new", .Here => "here", .Full => "full" }
+                match vitals.panes.open(mut opener, id, most)? { .New => "new", .Here => "here", .Full => "full" }
             } else { "" }
             Msg.Answer { call: call.clone(), text }
         } catch { vitals.panes.NotOpened { why } => Msg.Refused { call: call.clone(), why: clean(why, false) } }

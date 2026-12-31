@@ -11,7 +11,16 @@ const START_MS: u64 = 10_000
 const SPLIT_NS: u64 = 15_000_000_000
 
 /// Who opens panes, and from where.
-pub struct Opener { pub place: Place, pub home: str, pub port: u64, pub dir: str, pub program: str, pub path: str }
+pub struct Opener {
+    pub place: Place
+    pub home: str
+    pub port: u64
+    pub dir: str
+    pub program: str
+    pub path: str
+    /// The agent whose pane is there, but no Vitals runs in it.
+    pub lost: str = ""
+}
 
 /// `panes/<agent>` while the app in it runs.
 @derive(std.Json, std.Eq, std.Show)
@@ -24,20 +33,26 @@ pub enum Opened { New, Here, Full }
 pub struct NotOpened { pub why: str }
 
 /// Opens agent `id` beside the app. `most` is how many it may have beside it, 0 for no limit: a pane the person asked for always
-/// opens, and it stays when its agent is done.
-pub fn open(o: Opener, id: str, most: u64) -> Opened needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NotOpened } {
+/// opens, and it stays when its agent is done. After one in which no Vitals started none opens by itself, or there would be one more each time.
+pub fn open(mut o: Opener, id: str, most: u64) -> Opened needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { NotOpened } {
     if !vitals.core.is_safe_id(id) { fail NotOpened { why: "This chat cannot have a pane" } }
     let now = open_now(o.home)
     if now.any({ p => p.agent == id }) { return .Here }
+    if now.any({ p => p.agent == o.lost }) { o.lost = "" }
+    if most > 0 && !o.lost.is_empty() { fail NotOpened { why: "Vitals did not start in the last pane" } }
     let beside = [p.at.clone() for p in now if p.opener == o.place.key()]
     if most > 0 && beside.len() >= most { return .Full }
     run(words_for(o.place, beside, o.dir, command_for(o, id, most > 0)))?
     if !words_after(o.place).is_empty() { let _ = try run(words_after(o.place)) }
     let end = vitals.core.now_ms() + START_MS
     while vitals.core.now_ms() < end {
-        if is_open(o.home, id) { return .New }
+        if is_open(o.home, id) {
+            o.lost = ""
+            return .New
+        }
         let _ = try std.tasks.sleep(std.time.millis(100))
     }
+    o.lost = id.clone()
     fail NotOpened { why: "The pane was asked for, but Vitals did not start in it" }
 }
 

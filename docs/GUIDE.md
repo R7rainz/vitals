@@ -270,7 +270,7 @@ Shift+Tab changes the mode. The last row begins with it.
 
 In `ask` the agent asks you before each file it changes and each command it runs. That is several times even for a small task, so nobody would want to work an hour like that. For everything else take `plan`, where you say yes once, or `auto`.
 
-The question shows the command, or the file and the text that changes. After a yes the same turn goes on. Anything else is a no: that step does not run, and the agent reads what you wrote.
+The question shows the command, or the file and the text that changes. After a yes the same turn goes on. Anything else is a no: that step does not run, and the agent reads what you wrote. A message you sent before the question is read after your answer, also when you press Ctrl+C.
 
 A long text is cut in the question, and it says so. Ctrl+O shows the step above with more of it, up to about 32,000 characters. Of a change that is longer it shows nothing. Say no to that one and ask for smaller steps.
 
@@ -323,8 +323,8 @@ Esc and then `y` carries the plan out in `auto`. Anything else you write changes
 
 | You want to | Do this |
 |---|---|
-| Say more while it works | Type and press Enter. It reads that after its current step |
-| Send it at once, also while it thinks for long | Send it, then Ctrl+C once |
+| Say more while it works | Type and press Enter. It reads that soon, also while a command runs |
+| Have it read that at once, also while it thinks for long | Send it, then Ctrl+C once |
 | Stop it | Ctrl+C |
 | Go on after a stop | `/continue` |
 | Start a new line | Alt+Enter |
@@ -333,8 +333,10 @@ Esc and then `y` carries the plan out in `auto`. Anything else you write changes
 <details><summary>More about stopping</summary>
 
 - What the agent did so far stays. `/continue` also goes on with work that a crash cut off.
+- Your message costs no work. A command that runs goes on in the background, and the agent does what you ask and then goes on where it was. While it thinks or writes, it finishes that first.
 - Over the text field stands `next` until the agent has read your message. After you changed the mode, the model or the effort it waits for the next turn, and so does a command such as `/review`.
-- Ctrl+C while your message waits ends only that turn, and your message starts. The helpers go on. Without a message waiting it stops the helpers at work too, and the chat says how many.
+- Ctrl+C while your message waits cuts off only what the agent thinks at that moment. It reads your message and goes on with its work, and its helpers and commands go on too. Only a Claude Code that does not react any more is ended for that, with what runs in it, and the chat says so.
+- Without a message waiting Ctrl+C stops the helpers at work too, and the chat says how many.
 - An agent that has answered takes your next message at once, also while a command of it still runs in the background. The command goes on, unless you changed the mode, the model or the effort: then it ends.
 - The chat is there when you come back. `/quit` closes Vitals too.
 - Alt+Enter does nothing in your terminal? Type `\` at the end of the line and then Enter.
@@ -993,7 +995,7 @@ Skills and commands you already made for Claude Code are in the list too. Vitals
 | `Up` | Brings back your messages and commands, one by one |
 | `Shift+Tab` | The next mode: `auto`, `plan`, `ask` |
 | `Tab` | Completes a command, or goes into a folder after `@`. Otherwise it goes to the [helpers of this chat](#answer-a-helper) and back |
-| `Ctrl+C` | Ends [your own command](#run-a-command-yourself) when one runs. Else stops the agent. When your next message already waits, only this turn ends and your message starts. When no agent works, it empties the box. Twice closes the app |
+| `Ctrl+C` | Ends [your own command](#run-a-command-yourself) when one runs. Else stops the agent and its helpers. When a message of yours waits, the agent reads that now instead, and goes on with its work. When no agent works, it empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |
 | `Ctrl+H` `Ctrl+J` `Ctrl+K` `Ctrl+L` | Left to the list, down to the message box, up to the chat, right again, as between windows in Vim. While you type, `Ctrl+J` stays a new line |
