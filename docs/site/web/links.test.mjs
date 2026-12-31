@@ -48,6 +48,13 @@ test("every link and file is there", () => {
   }
 })
 
+test("a posted link has words and a picture", () => {
+  const tag = (name) => pages["index.html"].match(new RegExp(`<meta (?:property|name)="${name}" content="([^"]+)"`))?.[1]
+  for (const name of ["og:title", "og:description", "og:image:alt", "twitter:card"]) assert.ok(tag(name), name)
+  const png = readFileSync(at(tag("og:image").replace(tag("og:url"), "")))
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [+tag("og:image:width"), +tag("og:image:height")])
+})
+
 test("the words are in the front page without JavaScript", () => {
   const text = pages["index.html"].replace(/<script[^]*?<\/script>/g, "").replace(/<[^>]+>/g, "")
   for (const words of ["Vitals is early", "made with the help of AI agents", "Your old chats come along", "curl -fsSL https://raw.githubusercontent.com/R7rainz/vitals/main/install.sh | sh"]) assert.ok(text.includes(words), words)
