@@ -34,6 +34,8 @@ pub struct Item {
     /// All it was given, when the diff does not say it.
     pub input: str = ""
     pub output: str = ""
+    /// The colours it was sent with, if any.
+    pub tints: Vec<Tint> = []
     pub state: StepState = .Running
     pub took: u64 = 0
     /// Unfolded by the person.
@@ -316,7 +318,9 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
         if s.items[i].kind is .Step && s.items[i].state is .Running && mine {
             s.items[i].state = if e.ok { .Ok } else { .Failed }
             s.items[i].why = e.why.clone()
-            s.items[i].output = clean(e.detail, true)
+            let (output, tints) = untinted(e.detail)
+            s.items[i].output = output
+            s.items[i].tints = tints
             s.items[i].took = since(s.items[i].ts, e.ts)
             s.items[i].pictures = pictures_of_step(s.items[i], s.dir)
             s.end_beat(i, e.ok)

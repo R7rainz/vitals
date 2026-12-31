@@ -13,7 +13,9 @@ fn Story.show_own(mut s: Story, e: vitals.core.Event) {
         s.end_live()
         s.push(Item { kind: .Note, name: OWN_LINE, seq: e.seq, ts: e.ts, call: e.call.clone(), text: clean(e.text, true) })
     }
-    s.items[at].output = clean(e.detail, true)
+    let (output, tints) = untinted(e.detail)
+    s.items[at].output = output
+    s.items[at].tints = tints
     if going {
         if !s.own.contains(e.call) { s.own.push(e.call.clone()) }
     } else {
@@ -37,7 +39,10 @@ priv fn own_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
     let end = match item.state { .Running => "running", .Unknown => "Vitals ended before it did", _ => item.why.clone() }
     wrap([Piece { text: "! ", ink: .Soft }, Piece { text: item.text.clone(), ink: .Called }, Piece { text: if end.is_empty() { "" } else { "  $end" }, ink: if item.state is .Failed { .Bad } else { .Soft } }], width, 0, 2, mut out)
     let lines: Vec<Line> = []
-    plain(item.output.trim(), .Text, width, 2, mut lines)
+    printed_lines(item, Printed.of(item.text, .Text), item.output.len(), width, 2, mut lines)
+    while !lines.is_empty() && lines[lines.len() - 1].pieces.is_empty() { lines.truncate(lines.len() - 1) }
+    let first = lines.find_index({ l => !l.pieces.is_empty() }) ?? 0
+    if first > 0 { lines = lines[first..].to_vec() }
     if item.state is .Running && lines.len() > OWN_ROWS { lines = lines[lines.len() - OWN_ROWS..].to_vec() }
     folded(move lines, OWN_ROWS, item.open, 2, mut out)
 }

@@ -1,0 +1,104 @@
+/// The colours a program sent with its output, each as the nearest ink of the theme. The codes themselves are thrown away here and reach no
+/// terminal: what is left is clean text, and a list of places where another ink begins.
+namespace vitals.tui
+
+/// From byte `at` of the output on, up to the next one. `Ink.Quiet` is what most of the output has.
+@derive(Copy, std.Eq, std.Show)
+pub struct Tint { pub at: u64, pub ink: Ink }
+
+/// What the codes so far add up to.
+@derive(Copy)
+struct Shade { hue: Ink = .Quiet, bold: bool = false, dim: bool = false }
+
+/// `text` without anything that a terminal obeys, as `clean` has it, and its colours.
+fn untinted(text: str) -> (str, Vec<Tint>) {
+    let tints: Vec<Tint> = []
+    if !text.contains("\u{1b}[") { return (clean(text, true), tints) }
+    let out = ""
+    let shade = Shade {}
+    let from: u64 = 0
+    let at: u64 = 0
+    loop {
+        let i = text.find_from("\u{1b}[", at) ?? break
+        let end = i + 2
+        while end < text.len() && (std.text.is_ascii_digit(text.byte(end)) || text.byte(end) is ';' | ':') { end += 1 }
+        at = end
+        if end >= text.len() || text.byte(end) != 'm' { continue }
+        out.push(clean(text[from..i].clone(), true))
+        shade.take(text[i + 2..end].clone())
+        at = end + 1
+        from = at
+        let ink = shade.ink()
+        if (if tints.is_empty() { Ink.Quiet } else { tints[tints.len() - 1].ink }) != ink { tints.push(Tint { at: out.len(), ink }) }
+    }
+    out.push(clean(text[from..].clone(), true))
+    (out, tints)
+}
+
+priv fn Shade.ink(s: Shade) -> Ink { if s.dim { .Soft } else if s.hue is .Quiet && s.bold { .Strong } else { s.hue } }
+
+/// `1;31`, `38;5;208` or `38;2;255;128;0`. Grounds, lines under a text and what nobody knows change nothing.
+priv fn Shade.take(mut s: Shade, codes: str) {
+    let all = [std.num.parse_u64(c) ?? 0 for c in std.text.split(codes.replace(":", ";"), ";")]
+    let i: u64 = 0
+    while i < all.len() {
+        let c = all[i]
+        i += 1
+        if c == 38 || c == 48 {
+            let (kind, first) = (all.get_cloned(i) ?? 0, all.get_cloned(i + 1) ?? 0)
+            let hue = if kind == 5 { ink_of_number(first) } else { ink_of_mix(first, all.get_cloned(i + 2) ?? 0, all.get_cloned(i + 3) ?? 0) }
+            if c == 38 { s.hue = hue }
+            i += if kind == 5 { 2 } else { 4 }
+            continue
+        }
+        match c {
+            0 => s = Shade {}
+            1 => s.bold = true
+            2 => s.dim = true
+            22 => {
+                s.bold = false
+                s.dim = false
+            }
+            39 => s.hue = .Quiet
+            _ => if c >= 30 && c < 38 { s.hue = ink_of_number(c - 30) } else if c >= 90 && c < 98 { s.hue = ink_of_number(c - 82) }
+        }
+    }
+}
+
+/// One of the 256 colours that terminals have by number.
+priv fn ink_of_number(n: u64) -> Ink {
+    if n >= 232 { return if n < 244 { .Soft } else { .Text } }
+    // Six steps each of red, green and blue.
+    if n >= 16 { return ink_of_mix((n - 16) / 36 * 51, (n - 16) / 6 % 6 * 51, (n - 16) % 6 * 51) }
+    if n == 8 { return .Soft }
+    match n % 8 { 0 => .Soft, 1 => .Bad, 2 => .Good, 3 => .Warn, 4 => .Func, 5 => .Word, 6 => .Path, _ => .Text }
+}
+
+/// The one whose place on the wheel of colours is nearest. One with hardly any colour is as light as it is.
+priv fn ink_of_mix(r: u64, g: u64, b: u64) -> Ink {
+    let (red, green, blue) = (std.num.min<u64>(r, 255), std.num.min<u64>(g, 255), std.num.min<u64>(b, 255))
+    let high = std.num.max<u64>(red, std.num.max<u64>(green, blue))
+    let low = std.num.min<u64>(red, std.num.min<u64>(green, blue))
+    let far = high - low
+    if far * 5 < high || high < 32 { return if high < 140 { .Soft } else { .Text } }
+    // Degrees, from red over yellow, green and blue back to red.
+    let turn = if high == red { (360 * far + 60 * green - 60 * blue) / far % 360 } else if high == green { (120 * far + 60 * blue - 60 * red) / far } else { (240 * far + 60 * red - 60 * green) / far }
+    if turn < 15 || turn >= 340 { .Bad } else if turn < 42 { .Num } else if turn < 72 { .Warn } else if turn < 160 { .Good } else if turn < 200 { .Path } else if turn < 255 { .Func } else { .Word }
+}
+
+/// `line`, which begins at byte `from` of its output, in the colours it was sent with. `ink` is what most of it has.
+fn tinted(line: str, from: u64, tints: Vec<Tint>, ink: Ink) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let next = tints.find_index({ t => t.at > from }) ?? tints.len()
+    let now = if next == 0 { Ink.Quiet } else { tints[next - 1].ink }
+    let at: u64 = 0
+    while at < line.len() {
+        let end = if next < tints.len() { std.num.min<u64>(line.len(), tints[next].at - from) } else { line.len() }
+        if end > at { out.push(Piece { text: line[at..end].clone(), ink: if now is .Quiet { ink } else { now } }) }
+        if next < tints.len() { now = tints[next].ink }
+        next += 1
+        at = end
+    }
+    if out.is_empty() { out.push(Piece { text: "", ink }) }
+    out
+}

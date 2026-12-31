@@ -17,7 +17,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    has it. Red stays for what went wrong.
    Two calmer ones only sort what agents write: `cool` for headings, links and the words of a language, `warm` for names and numbers in code. A colour never says something alone: a word, a sign or a number stands with it.
 4. **One heartbeat, one wave.** The line under the text field moves when a step comes. The wave beside the words of a turn rolls while it goes on.
-5. **What the agent says is the brightest text.** What it did is one soft sentence, closed. Nobody has to read a command to follow a chat.
+5. **What the agent says is the brightest text.** What it did is one sentence, closed, each part in the colour of its kind. Nobody has to read a command to follow a chat.
 6. **Words at the left, numbers at the right edge.**
 7. **Never made up.** What nobody knows is not drawn: no share without a list of tasks, no 0 for an unknown number.
 8. **Plain words.** What a command is for comes before the command.
@@ -250,8 +250,14 @@ Numbers that people compare are drawn, and the number itself always stands besid
   90% on. Parts of a week are darker, without the line.
 - **Days are columns**, fine to an eighth of a row: today in the full accent, the days before darker, a day without use a flat line. `/usage` has
   tokens and money for each of the 7 days, side by side from about 140 columns on, else one under the other.
-- **Changed lines** keep their sign. New ones are in the accent, gone ones soft with a red sign. The words that differ are bold. Lines are compared word by word,
+- **Changed lines** keep their sign. New ones are green, gone ones red. The words that differ are bold. Lines are compared word by word,
   and only when at least a third is the same. While heights are measured, and in lines that start folded, nothing gets a colour.
+- **A step** has the colour of its kind on its first word: reading blue, changing green, commands orange, searching aqua, other agents purple, red when it
+  failed. Files are aqua wherever they stand. In a command the programs are blue, options soft and texts green (`tui/shell.blood`).
+- **What a command printed** is mostly quiet (`tui/printed.blood`). A line that says it went wrong is red, a warning yellow, and of what went well only the
+  word is green. Files, numbers, texts, JSON, `git diff` and `git status` have their usual colours. It looks at words, so output that only shows
+  files, as from `cat` or `grep`, never counts as gone wrong. When the program sent colours itself, those are used, each as the nearest one of the
+  theme (`tui/tints.blood`). Its codes never reach the terminal.
 - **Code** is calm: words of the language between soft and accent, names of what is called white, text in the accent, comments soft. It goes by the name
   after the three backticks or the ending of the file. `tui/code.blood` knows twelve families of languages. It looks at words, it does not parse: what
   it cannot tell stays plain. Without a language only text, numbers and comments have a colour.

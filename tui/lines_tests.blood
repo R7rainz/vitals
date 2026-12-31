@@ -88,6 +88,28 @@ test "a command says what it is for, then itself, and gives way first" {
     assert join_text(lines_of(Item { kind: .Step, name: "make_a_chart", text: "sales", state: .Ok }, "", Look {}, 60)[0].pieces) == "used      make a chart  sales"
 }
 
+test "each step has the colour of its kind, and what it worked on that of a file, a text or a command" {
+    for (name, on, word, first, ink) in [("Read", "a.py", Ink.Read, "a.py", Ink.Path), ("Edit", "Makefile", Ink.Change, "Makefile", Ink.Path), ("Grep", "to do  in src", Ink.Search, "to do", Ink.Str), ("Bash", "npm test", Ink.Run, "npm", Ink.Func), ("WebFetch", "https://a.b/c", Ink.Search, "https://a.b/c", Ink.Link)] {
+        let row = lines_of(Item { kind: .Step, name: name.clone(), text: on.clone(), state: .Ok }, "", Look {}, 60)[0].pieces
+        assert row[0].ink == word && row[1] == Piece { text: first.clone(), ink }
+    }
+    let asks = Item { kind: .Step, name: "Bash", text: "npm test", wants_yes: true, state: .Running }
+    assert lines_of(asks, "", Look {}, 60)[0].pieces[0].ink is .Need
+    // A no is nothing that went wrong.
+    assert lines_of(Item { state: .Failed, why: vitals.core.REFUSED, output: vitals.core.SAID_NO, ..asks }, "", Look {}, 60)[0].pieces[0].ink is .Soft
+}
+
+test "output has the colours that its program sent, else ours, and copies as it was" {
+    let (output, tints) = untinted("\u{1b}[31mred\u{1b}[0m 1 error\nplain")
+    let sent = Item { kind: .Step, name: "Bash", text: "make", output, tints, state: .Ok }
+    let lines = lines_of(sent, "", Look {}, 60)
+    assert lines[1].pieces == [Piece { text: "red", ink: .Bad }, Piece { text: " 1 error", ink: .Quiet }] && text_of(lines).ends_with("red 1 error\n          plain")
+    let ours = lines_of(Item { tints: [], output: "1 error in 2 files\ndiff", ..sent.clone() }, "", Look {}, 60)
+    assert ours[1].pieces[0] == Piece { text: "1", ink: .Bad }
+    // A change shows more than its head.
+    assert lines_of(Item { output: std.text.repeat("diff --git a b\n", 30), text: "git diff", ..sent.clone() }, "", Look {}, 60).len() == 14
+}
+
 test "the end of a turn is one row for each result" {
     let check = Item { kind: .Note, name: "check", text: "Proved: `npm test` passed", output: "9 passed" }
     assert text_of(lines_of(check, "", Look {}, 60)) == "proved    npm test passed  ▸"

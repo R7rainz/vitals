@@ -106,16 +106,16 @@ priv fn add_bar(mut row: Vec<Piece>, bar: str, ink: Ink) {
 
 priv fn many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
 
-/// `read 2 files`, `changed 1`, `ran 4 commands`: the parts of the sentence about a turn.
+/// `read 2 files`, `changed 1`, `ran 4 commands`: the parts of the sentence about a turn, each in the ink of its kind.
 pub fn words_of(t: Tally) -> Vec<Piece> {
     let out: Vec<Piece> = []
-    if t.looked > 0 { out.push(Piece { text: "read ${many(t.looked, "file", "files")}", ink: .Soft }) }
-    if t.searched > 0 { out.push(Piece { text: if t.searched == 1 { "searched once" } else { "searched ${t.searched} times" }, ink: .Soft }) }
+    if t.looked > 0 { out.push(Piece { text: "read ${many(t.looked, "file", "files")}", ink: .Read }) }
+    if t.searched > 0 { out.push(Piece { text: if t.searched == 1 { "searched once" } else { "searched ${t.searched} times" }, ink: .Search }) }
     // Files were named already.
-    if t.changed > 0 { out.push(Piece { text: if t.looked > 0 { "changed ${t.changed}" } else { "changed ${many(t.changed, "file", "files")}" }, ink: .Soft }) }
-    if t.ran > 0 { out.push(Piece { text: "ran ${many(t.ran, "command", "commands")}", ink: .Soft }) }
-    if t.helpers > 0 { out.push(Piece { text: "started ${many(t.helpers, "helper", "helpers")}", ink: .Soft }) }
-    if t.others > 0 { out.push(Piece { text: "used ${many(t.others, "other tool", "other tools")}", ink: .Soft }) }
+    if t.changed > 0 { out.push(Piece { text: if t.looked > 0 { "changed ${t.changed}" } else { "changed ${many(t.changed, "file", "files")}" }, ink: .Change }) }
+    if t.ran > 0 { out.push(Piece { text: "ran ${many(t.ran, "command", "commands")}", ink: .Run }) }
+    if t.helpers > 0 { out.push(Piece { text: "started ${many(t.helpers, "helper", "helpers")}", ink: .Team }) }
+    if t.others > 0 { out.push(Piece { text: "used ${many(t.others, "other tool", "other tools")}", ink: .Team }) }
     if t.no > 0 { out.push(Piece { text: if t.no == 1 { "you said no" } else { "you said no ${t.no} times" }, ink: .Soft }) }
     if t.failed > 0 { out.push(Piece { text: "${t.failed} failed", ink: .Bad }) }
     if t.asks is .Some(kind) { out.push(Piece { text: "asks for 1 ${match kind { .Run => "command", .Change => "change", _ => "step" }}", ink: .Ask }) }
@@ -124,8 +124,8 @@ pub fn words_of(t: Tally) -> Vec<Piece> {
 
 /// The row of a turn in `width` cells: what it came to, as one sentence, with the time at the right edge. While it runs, `doing` comes
 /// first, after its sign, and `more` of that is never cut. `hint` stands behind them where all of it fits, or with `keep` where a few letters of
-/// `doing` do. With its steps in sight it also says what it used.
-pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64, more: str = "", mark: Vec<Piece> = [], hint: str = "", keep: bool = false) -> Line {
+/// `doing` do. With its steps in sight it also says what it used. `ink` is that of `doing`.
+pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64, more: str = "", mark: Vec<Piece> = [], hint: str = "", keep: bool = false, ink: Ink = .Text) -> Line {
     let time = if live { span(since(item.ts, now)) } else if item.took > 0 { span(item.took) } else { "" }
     // Without its start nobody knows how long it took.
     if item.ts == 0 { time = "" }
@@ -147,7 +147,7 @@ pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64, more:
         let alone = left == 0 || left < std.num.min<u64>(LEAST_WORDS, doing.str_width())
         let text = ui.tokens.fit(doing, if alone { room - used } else { left }, .Right)
         used += text.str_width()
-        pieces.push(Piece { text, ink: .Text })
+        pieces.append_move(with_files(text, ink))
         if !alone && !said.is_empty() {
             used += said.str_width()
             pieces.push(Piece { text: said, ink: .Soft })
@@ -190,8 +190,10 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
         // Who waits for nothing may want to end it. And nobody should end helpers without knowing it.
         let others = a.stopped_with(x.id)
         let hint = if a.lost_at == 0 && !a.runs_own() && !a.has_it_read() && (others > 0 || phase_shown(x, now) is "retries" | "tries" | "quiet" | "silent") { ". Ctrl+C stops it${if others > 0 { " and ${plural(others, "helper")}" } else { "" }}" } else { "" }
+        // Something is not as it should be, but it needs nobody.
+        let ink: Ink = if a.lost_at > 0 || phase_shown(x, now) is "retries" | "tries" | "quiet" | "silent" { .Warn } else { .Text }
         // Nobody should end helpers without knowing it, so there what happens is cut before the hint goes.
-        out.push(pulse_row(item, true, doing, now, width, more, if a.lost_at > 0 { [] } else { a.wave(phase_shown(x, now), wave_in(width)) }, hint, others > 0))
+        out.push(pulse_row(item, true, doing, now, width, more, if a.lost_at > 0 { [] } else { a.wave(phase_shown(x, now), wave_in(width)) }, hint, others > 0, ink))
     }
     out
 }

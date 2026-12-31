@@ -1,0 +1,85 @@
+namespace vitals.tui
+
+/// The parts of a line that are not in the ink of most of it, as `Bad:error`.
+priv fn shown_by(command: str, text: str) -> str {
+    let p = Printed.of(command, .Quiet)
+    let out: Vec<str> = []
+    for line in clean(text, true).lines() {
+        let row = p.line(line)
+        assert join_text(row) == line
+        for one in row { if !(one.ink is .Quiet) && !one.text.replace(TAB, "").trim().is_empty() { out.push("${name_of(one.ink)}:${one.text.replace(TAB, "").trim()}") } }
+    }
+    std.text.join(out, " ")
+}
+
+priv fn name_of(ink: Ink) -> str {
+    match ink { .Bad => "Bad", .Good => "Good", .Warn => "Warn", .Path => "Path", .Num => "Num", .Str => "Str", .Func => "Name", .Word => "Word", .Kind => "Kind", .Link => "Link", .Soft => "Soft", .Search => "Place", .Strong => "Strong", _ => "other" }
+}
+
+test "a line that says it went wrong is red, a warning yellow, and only the word of what went well is green" {
+    assert shown_by("make", "error: no such option") == "Bad:error Bad:: no such option"
+    assert shown_by("make", "src/price.c:12:5: error: expected ';'").starts_with("Path:src/price.c Bad::")
+    assert shown_by("make", "warning: unused name") == "Warn:warning Warn:: unused name"
+    assert shown_by("python3 -m unittest", "Ran 4 tests in 0.001s\n\nOK") == "Num:4 Num:0.001s Good:OK"
+    assert shown_by("cargo test", "test price ... ok\ntest above ... FAILED") == "Good:ok Bad:test above ... Bad:FAILED"
+    assert shown_by("npm test", "Tests:  1 failed, 9 passed, 10 total") == "Bad:1 Bad:failed Good:9 Good:passed Num:10"
+    assert shown_by("npm test", "✓ caps it\n✗ rounds it") == "Good:✓ Bad:✗ Bad:rounds it"
+    assert shown_by("python3 a.py", "AssertionError: 0.0 != 0").starts_with("Bad:AssertionError")
+    assert shown_by("npm test", "Exit code 1") == "Bad:Exit code Bad:1" && shown_by("npm test", "Exit code 0") == "Num:0"
+}
+
+test "what did not go wrong is not red" {
+    assert shown_by("npm test", "0 failed, no errors") == "Num:0"
+    assert shown_by("echo", "The page says how an error is shown") == "" && shown_by("echo", "if (error) print(error.message)") == "" && shown_by("echo", "--fail-fast and error-free") == ""
+    // It only shows what stands in a file.
+    assert shown_by("cat notes.txt", "Error: this is an example") == "" && shown_by("cd web && grep -n error a.py", "Error: 1") == "Num:1" && shown_by("git log", "Fix: failed login") == ""
+    assert shown_by("npm test | tail -5", "Error: broken") == "Bad:Error Bad:: broken"
+}
+
+test "files, numbers, texts and addresses have their own colours" {
+    assert shown_by("ls", "README.md src/ build.sh and/or 3.5") == "Path:README.md Path:src/ Path:build.sh Num:3.5"
+    assert shown_by("ls", "See ./run, /usr/bin and std.text.join.") == "Path:./run Path:/usr/bin"
+    assert shown_by("x", "open 'my file' at https://a.b/c?d=1.") == "Str:'my file' Link:https://a.b/c?d=1" && shown_by("x", "it doesn't, he's") == ""
+    assert shown_by("x", "File \"shop/price.py\", line 3") == "Path:\"shop/price.py\" Num:3"
+    assert shown_by("x", "2026-12-31T19:20:03Z took 12ms, 40%") == "Soft:2026-12-31T19:20:03Z Num:12ms Num:40%"
+    assert shown_by("git log --oneline", "da96c13 Give every theme 2 colours") == "Kind:da96c13 Num:2" && shown_by("x", "accessed defaced") == ""
+    assert shown_by("x", "----------\n│ ─── │") == "Soft:---------- Soft:│ ─── │"
+}
+
+test "JSON has its names, texts, numbers and words" {
+    assert shown_by("curl a.b", "{\"name\": \"shop\", \"port\": 8080, \"open\": true, \"x\": null}") == "Name:\"name\" Str:\"shop\" Name:\"port\" Num:8080 Name:\"open\" Word:true Name:\"x\" Word:null"
+    assert shown_by("node a.js", "  \"error\": \"failed\"") == "Name:\"error\" Str:\"failed\""
+}
+
+test "changes and states of git look as people know them" {
+    assert shown_by("git diff", "diff --git a/x.py b/x.py\nindex 12..34 100644\n--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@ def a():\n same\n-old error\n+new")
+        == "Strong:diff --git a/x.py b/x.py Soft:index 12..34 100644 Soft:--- a/x.py Soft:+++ b/x.py Place:@@ -1,2 +1,2 @@ Soft:def a(): Bad:-old error Good:+new"
+    assert shown_by("git diff --stat", " price.py | 12 ++++--\n 1 file changed") == "Path:price.py Soft:| Good:++++ Bad:-- Num:1"
+    assert shown_by("git status", "On branch main\nChanges to be committed:\n  (use \"git restore\")\n\tnew file:   a b\nUntracked files:\n\tMakefile")
+        == "Good:Changes to be committed: Soft:(use \"git restore\") Good:new file: Path:a b Bad:Untracked files: Path:Makefile"
+    assert shown_by("git status -sb", "## main\nM  a\n M b\n?? c") == "Soft:## Good:main Good:M Path:a Bad:M Path:b Bad:? Bad:? Path:c"
+    // What comes after a diff is no part of it.
+    assert shown_by("git log -p", "@@ -1 +1 @@\n+a\ncommit da96c13") == "Place:@@ -1 +1 @@ Good:+a Kind:da96c13"
+}
+
+test "what an agent does names its files in their colour, and nothing else has one" {
+    assert with_files("Reads 3 files, a.py and \"b\"", .Text) == [Piece { text: "Reads 3 files, " }, Piece { text: "a.py", ink: .Path }, Piece { text: " and \"b\"" }]
+}
+
+test "no letter is lost, whatever a program prints" {
+    let parts = ["\"", "'", "`", "\\", "é", "漢", "✓", "\u{a0}", " ", ":", "/", ".", "error", "0", "12", "a.py", "@@ -", " @@", "+", "-", "|", " | 3 +", "http://", "#", "$(", "&&", "=", "\u{301}", "🙂", "ß"]
+    let seed: u64 = 7
+    for _ in 0..4000 {
+        let line = ""
+        for _ in 0..12 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            line.push(parts[seed / 65536 % parts.len()])
+        }
+        for command in ["make", "git status", "cat x"] {
+            let p = Printed.of(command, .Text)
+            p.changes = seed % 2 == 0
+            assert join_text(p.line(line)) == line
+        }
+        assert join_text(commanded(line, .Quiet)) == line
+    }
+}
