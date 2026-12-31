@@ -483,7 +483,7 @@ priv fn review(agent: vitals.core.Agent) -> http.Response
 {
     settle(agent)
     if occupied(agent) { return problem(409, "${agent.name} is still working. Review it when it is done") }
-    let events = vitals.core.kept_events(vitals.core.Hub.home(), agent.id, MAX_EVENTS, { e => if e.kind is "user" | "changed" { .Some(e.clone()) } else { .None } }) ?? []
+    let events = vitals.core.kept_events(vitals.core.Hub.home(), agent.id, MAX_EVENTS, { e => if e.kind is "user" | "read" | "changed" { .Some(e.clone()) } else { .None } }) ?? []
     let .Some(text) = review_prompt(events, "${vitals.core.agent_dir(vitals.core.Hub.home(), agent.id)}/saves") else { return problem(422, "${agent.name} has changed no files, so there is nothing to review") }
     let wish = NewAgent { name: "Review of ${agent.name}", dir: agent.dir.clone(), prompt: text, parent: agent.id.clone(), kind: "reviewer" }
     if !vitals.config.load(vitals.core.Hub.home()).agents.any({ k => k.name == wish.kind }) {

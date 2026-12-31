@@ -230,15 +230,48 @@ test "a turn that runs is told of what other agents write, once each, and of not
         sent("a", "you"), sent("a", "helpers"), sent("a", "reminder:m1"), sent("a", "automation:m2"), sent("b", "a2"),
         Job { mode: "ask", ..sent("a", "a2") }, Job { mode: "plan", ..sent("a", "a2") }, Job { mode: "auto", ..sent("a", "a3") }, sent("a", "a4"),
     ] }
-    assert s.next_note("a", "auto") is .Some(j) && j.from == "a3" && j.note_id == 1
-    assert s.next_note("a", "auto") is .Some(j) && j.from == "a4" && j.note_id == 2
-    assert s.next_note("a", "auto") is .None
+    for i in 0..s.waiting.len() { s.waiting[i].note_id = i + 1 }
+    assert s.next_note("a", "auto", "", []) is .Some(j) && j.from == "a3" && j.note_id == 8
+    assert s.next_note("a", "auto", "", [8]) is .Some(j) && j.from == "a4" && j.note_id == 9
+    assert s.next_note("a", "auto", "", [8, 9]) is .None
     // Until it is read it stays, and would get a turn of its own.
     assert s.waiting.len() == 9
-    assert s.was_read("a", 2) is .Some(j) && j.from == "a4" && s.waiting.len() == 8
-    // Not twice, not for another agent, and never one that nobody was told of.
-    assert s.was_read("a", 2) is .None && s.was_read("b", 1) is .None && s.was_read("a", 0) is .None && s.was_read("b", 0) is .None && s.waiting.len() == 8
+    assert s.was_read("a", 9) is .Some(j) && j.from == "a4" && s.waiting.len() == 8
+    // Not twice, not for another agent, and never one without a number.
+    assert s.was_read("a", 9) is .None && s.was_read("b", 8) is .None && s.was_read("a", 0) is .None && s.waiting.len() == 8
     // A turn that asks may read what comes from one that asks, and from `auto`, which allows it nothing more.
-    assert s.next_note("a", "ask") is .Some(j) && j.mode == "ask" && s.next_note("a", "ask") is .None
-    assert s.next_note("a", "plan") is .Some(j) && j.mode == "plan" && s.next_note("a", "plan") is .None
+    assert s.next_note("a", "ask", "", []) is .Some(j) && j.mode == "ask"
+    assert s.next_note("a", "plan", "", []) is .Some(j) && j.mode == "ask" && s.next_note("a", "plan", "", [6]) is .Some(k) && k.mode == "plan"
+}
+
+priv fn say(text: str) -> Job { Job { prompt: text.clone(), mode: "auto", ..sent("a", "you") } }
+
+/// The next message for a turn of "a", as its number, its words and who sent it.
+priv fn next(setup: str, mode: str, passed: Vec<u64>) -> str needs { Queue } {
+    if Queue.next_note("a", mode, setup, passed) is .Some(j) { "${j.note_id} ${j.prompt} ${j.from}" } else { "" }
+}
+
+test "what the person writes joins the turn that runs, in its order and only while everything is set as the turn has it" {
+    provide { Queue.Live } {
+        assert Queue.submit(say("go"))
+        Queue.begins("a", "auto m high")
+        for text in ["one", "two", "/review", "three"] { assert !Queue.submit(say(text)) }
+        assert !Queue.submit(sent("a", "a2"))
+        assert next("auto m high", "auto", []) == "1 one you" && next("auto m high", "auto", [1]) == "2 two you"
+        // A command has to be looked up, and what was written after it does not overtake it. What an agent wrote has no such order.
+        assert next("auto m high", "auto", [1, 2]).ends_with(" a2") && next("auto m high", "auto", [1, 2, 5]) == ""
+        // Another mode, model or effort counts from the next turn on, and so do the words that came after it.
+        for setup in ["ask m high", "auto n high", "auto m low"] { assert next(setup, "auto", []).ends_with(" a2") }
+        assert next("auto m high", "ask", []).ends_with(" a2")
+        // The next runner of the same turn, for example after the check failed, is told again of what nobody has read.
+        assert Queue.was_read("a", 1) is .Some(j) && j.prompt == "one" && next("auto m high", "auto", []) == "2 two you"
+        // And what no runner got to has a turn of its own, once.
+        assert Queue.finish("a") is .Some(j) && j.prompt == "two" && Queue.was_read("a", 2) is .None
+    }
+}
+
+test "the answer to a question that Vitals acted on never joins a turn" {
+    let s = QueueState { waiting: [Job { note: "Vitals has already done it", note_id: 1, mode: "auto", ..sent("a", "you") }] }
+    s.begun.insert("a", "x")
+    assert s.next_note("a", "auto", "x", []) is .None
 }

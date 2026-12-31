@@ -144,7 +144,7 @@ test "a stop while it waits for an account leaves the person's words for the nex
         let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Milk", "you"), waiting.clone(), waits("Eggs", "you"), end.clone()]
         assert has_unread_words(events)
         events.push(past("user", "Next"))
-        assert with_unread("Next", events) == "You have not read these earlier messages yet:\n\nMilk\n\nEggs\n\nThe newest message:\nNext"
+        assert with_unread("Next", events) == "You may not have read these earlier messages yet:\n\nMilk\n\nEggs\n\nThe newest message:\nNext"
         events.push(past("say", "Done"))
         events.push(past("done", "Finished"))
         events.push(past("user", "And then"))
@@ -238,4 +238,28 @@ test "what was read in the middle of a turn is not unread, and after a cut the a
     events.push(ended(CUT_OFF))
     let told = resume_prompt(events)
     assert told.contains("- You read this from the agent a2, not from the person: Use cents") && told.contains("Paint") && told.contains("Milk")
+}
+
+test "what the person added in the middle of a turn stays part of the request after a cut, however much was done since" {
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("In blue", "you"), vitals.core.Event { kind: "read", text: "In blue", why: "you" }]
+    for _ in 0..MAX_STEPS_TOLD + 5 { events.push(past("tool", "Editing a")) }
+    events.push(ended(CUT_OFF))
+    let told = resume_prompt(events)
+    assert told.contains("Paint\n\nWhile you worked, the person added this, and you read it:\nIn blue") && !told.contains("not have read")
+}
+
+/// What the agent is told with "Go on" after it read a message and then `more` happened.
+priv fn told_after(more: Vec<vitals.core.Event>) -> str {
+    let read = vitals.core.Event { kind: "read", text: "In blue", why: "you" }
+    let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("tool", "Editing a"), waits("In blue", "you"), read]
+    events.append_cloned(more)
+    events.push(past("user", "Go on"))
+    with_unread("Go on", events)
+}
+
+test "a message read just before a crash is told again, and after a step or a stop it is not" {
+    let crash = past("error", "The turn ended unexpectedly")
+    assert told_after([crash.clone()]).contains("In blue")
+    assert told_after([past("tool", "Editing b"), crash]) == "Go on"
+    assert told_after([past("stopped", "Stopped")]) == "Go on" && told_after([past("done", "Finished")]) == "Go on"
 }

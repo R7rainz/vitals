@@ -101,7 +101,10 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
             }
             "tool" => steps.push("- ${e.text}${if e.why.is_empty() { "" } else { " (${vitals.engines.clip(e.why, 200)})" }}")
             "say" => steps.push("- You said: ${vitals.engines.clip(e.text, 600)}")
-            "read" => steps.push("- You read this from the agent ${e.why}, not from the person: ${vitals.engines.clip(vitals.core.told(e.text, e.detail), 2_000)}")
+            // As much a part of the request as its first words, so it is never among the steps that are left out.
+            "read" => if e.why == "you" { request.push("\n\nWhile you worked, the person added this, and you read it:\n${e.text}") } else {
+                steps.push("- You read this from the agent ${e.why}, not from the person: ${vitals.engines.clip(vitals.core.told(e.text, e.detail), 2_000)}")
+            }
             "check" => if !e.ok { steps.push("- Then the project's check failed. Fix the cause in the work, not the check:\n${vitals.engines.clip(e.detail, 2_000)}") }
             // Finished before the cut. Only the unread messages are left to do.
             "done" => {
@@ -123,7 +126,8 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
     let from = if steps.len() > MAX_STEPS_TOLD { steps.len() - MAX_STEPS_TOLD } else { 0 }
     let done = if steps.is_empty() { "Nothing yet." } else { std.text.join(steps.slice(from, steps.len()), "\n") }
     let more = ""
-    for m in unread(events) { more.push("\n\nThis message came in while you worked, and you have not read it yet:\n$m") }
+    // It may have read one just before the cut, and nobody was left to note that.
+    for m in unread(events) { more.push("\n\nThis message came in while you worked, and you may not have read it yet:\n$m") }
     if request.is_empty() && !more.is_empty() { return "Vitals or the computer stopped before you could read this.$more" }
     """
     $why
@@ -154,7 +158,7 @@ pub fn with_unread(prompt: str, events: Vec<vitals.core.Event>) -> str {
     let (due, told) = ([text.clone() for (text, _, _) in m.due], "$prompt${brought(m.held)}")
     if due.is_empty() { return told }
     let why = if m.cut { "Before this you were cut off, because Vitals or the computer stopped. " } else { "" }
-    "${why}You have not read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
+    "${why}You may not have read these earlier messages yet:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
 }
 
 /// What the newest `limit` saved events say about messages and turns, which is all that `sort_mail` looks at.
@@ -229,6 +233,8 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
     let m = Mail { waiting: [], held: [], left: [], due: [], given: [], cut: false }
     // Whether it asks the person something, and whether it waits for an account.
     let (asks, rests) = (false, false)
+    // Read in the middle of the turn, with no step after it. An engine that is killed then forgets them, though it said that it read them.
+    let fresh: Vec<(str, str, str)> = []
     for e in events {
         let pauses = e.kind == "paused" || (e.kind == "need" && e.why == vitals.core.NO_ACCOUNT)
         let ends = e.kind == "stopped" || e.kind == "error"
@@ -236,6 +242,8 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         if pauses || vitals.core.is_go_on(e) || (rests && ends) { m.left.append_move(std.mem.take(mut m.waiting)) }
         rests = pauses || (rests && !ends && e.kind != "user")
         if pauses || ends { m.cut = e.why == CUT_OFF }
+        if e.kind == "error" { m.left.append_cloned(fresh) }
+        if e.kind != "read" { fresh = [] }
         match if pauses { "error" } else { e.kind.clone() } {
             "session" | "say" | "tool" => m.given = []
             // It ended before its engine began, so nobody has read them.
@@ -254,7 +262,12 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         match e.kind {
             "need" => asks = !pauses
             "message" => if e.mail() is .Some(text) { m.waiting.push((vitals.core.told(text, e.detail), e.why.clone(), e.mode.clone())) }
-            "read" => for i in 0..m.waiting.len() { if m.waiting[i].0 == vitals.core.told(e.text, e.detail) && m.waiting[i].1 == e.why { let _ = try m.waiting.remove(i); break } }
+            "read" => for i in 0..m.waiting.len() {
+                if m.waiting[i].0 == vitals.core.told(e.text, e.detail) && m.waiting[i].1 == e.why {
+                    if (try m.waiting.remove(i)) is .Ok(w) { fresh.push(w.clone()) }
+                    break
+                }
+            }
             "stopped" => {
                 if m.cut { m.left.append_move(std.mem.take(mut m.waiting)) } else {
                     // As `Queue.forget` does.

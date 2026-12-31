@@ -22,7 +22,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
-| `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. Only one from another agent. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note |
+| `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
 | `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
 | `note` | something the person should know. Changes nothing | `text` |
@@ -43,11 +43,18 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 `vitals runner` reads one line with a JSON object on stdin, then prints one event per line on stdout and exits.
 Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
 
-After that line it takes notes, one `{"id","text"}` per line, at any time. They are what other agents write to this one meanwhile. The engine reads
+After that line it takes notes, one `{"id","text"}` per line, at any time. They are what somebody writes to this agent meanwhile. The engine reads
 each between two steps, or before the turn ends, and the runner says so with a `read` event. A note that comes too late is not read and no error:
-the daemon keeps the message in the line until `read`, and otherwise starts a turn with it. The daemon passes on only messages of other agents, never
-one that allows less than the turn (`Event.mode`), and none while the agent asks the person something. What the person writes, reminders and the
-results of helpers still wait for the end of the turn.
+the daemon keeps the message in the line until `read`, and otherwise starts a turn with it. So a message that starts with `Will read this after the
+current turn: ` may be read earlier. The daemon passes on (`may_join` in `daemon/queue.blood`):
+
+- what the person writes, in their order, as long as mode, model and effort are those of the turn. Not a text that starts with `/`, which can be a
+  command, and nothing that they wrote after a message that has to wait
+- what another agent writes, when its `Event.mode` allows no less than the turn. The agent is told that this is not from the person
+
+Nothing is passed on while the agent asks the person something. Reminders and the results of helpers still wait for the end of the turn. A Stop ends
+Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
+again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
 
 Claude Code gets the prompt and the notes as `--input-format stream-json`. With `--replay-user-messages` it sends each back when it has read it.
 While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,

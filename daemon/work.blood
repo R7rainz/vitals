@@ -5,6 +5,8 @@ namespace vitals.daemon
 const MAX_LINE: u64 = 16 * 1024 * 1024
 /// How often a silent runner is checked for a stop request.
 const POLL_NS: u64 = 200_000_000
+/// For what a runner wrote before it was ended. Its end closes the line, so only a process that could not be ended makes this wait.
+const LAST_WORD_NS: u64 = 100_000_000
 /// When to note what a turn has started: soon after each step, because a command starts then, and after that ever more
 /// rarely. One look takes about 20 ms of work.
 const FIRST_LOOK_MS: u64 = 200
@@ -175,7 +177,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
     tell_trust(home, agent)
     let prompt = with_undo_note(with_unread(vitals.core.told(vitals.skills.with_skill(job.prompt, home, user, agent.dir), job.note), recent), recent)
     // Before the last look for a Stop. So whoever pressed it and saw that nothing had begun is heard here, and nothing starts.
-    Queue.begins(agent.id)
+    Queue.begins(agent.id, setup_of(found))
     defer Queue.ended(agent.id)
     // Pressed while the files were being saved.
     let late = vitals.core.Hub.take_stop(agent.id)
@@ -372,16 +374,22 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
     let home = vitals.core.Hub.home()
     let (runner, now) = (child.pid().to_u64(), Running { agent: turn.agent.clone(), dir: turn.dir.clone() })
     let (pause, next_look) = (FIRST_LOOK_MS, vitals.core.now_ms() + FIRST_LOOK_MS)
+    let passed: Vec<u64> = []
     if sent is .Ok(_) {
         loop {
             // The command that decides about an automation has no agent anyone could stop.
             if vitals.core.Hub.take_stop(turn.agent) || Queue.is_closed() {
                 let stuck = end_running(home, now, runner)
+                // What it had read by then may not come a second time.
+                while (try child.read_stdout_within(mut pending, LAST_WORD_NS)) is .Ok(n) && n > 0 {}
+                for line in vitals.core.take_lines(mut pending, MAX_LINE) {
+                    if (try vitals.core.Event.from_line(line)) is .Ok(e) && e.kind == "read" { heard(turn.agent, e) }
+                }
                 child.abort()
                 return (RunnerEnd.Stopped, stuck)
             }
             look_if_due()
-            if turn.check.is_empty() { pass_notes(mut child, turn) }
+            if turn.check.is_empty() { pass_notes(mut child, turn, mut passed) }
             if vitals.core.now_ms() >= next_look {
                 let seen = vitals.core.look(runner, now.seen)
                 if seen != now.seen {
@@ -400,9 +408,7 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
             for line in vitals.core.take_lines(mut pending, MAX_LINE) {
                 let e = vitals.core.Event.from_line(line) ?? continue
                 if e.kind == "read" {
-                    // After a Stop, or when the chat was deleted, it is no longer there.
-                    let was = Queue.was_read(turn.agent, std.num.parse_u64(e.call) ?? 0) ?? continue
-                    publish(vitals.core.Event { kind: "read", agent: turn.agent.clone(), text: was.prompt.clone(), detail: was.note.clone(), why: was.from.clone(), mode: was.mode.clone() })
+                    heard(turn.agent, e)
                     continue
                 }
                 if e.kind == "tool" {
@@ -434,12 +440,25 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
     (if ended is .Some(e) { RunnerEnd.Clean(e.clone()) } else { RunnerEnd.Crashed(exit_text(exit)) }, stuck)
 }
 
-/// Hands the runner what other agents have written to this one since. Not while it asks the person something: then that waits for the answer.
-priv fn pass_notes(mut child: std.sys.IoChild, turn: vitals.engines.Turn) needs { Queue, vitals.core.Hub } {
-    let asks = if vitals.core.Hub.find(turn.agent) is .Some(a) { a.is_asking() } else { true }
-    while !asks && Queue.next_note(turn.agent, turn.mode) is .Some(job) {
+/// The settings of a chat that count for a whole turn.
+priv fn setup_of(a: vitals.core.Agent) -> str { "${a.mode} ${a.model} ${a.effort}" }
+
+/// Its engine has read this message, so it leaves the line and gets no turn of its own.
+priv fn heard(agent: str, e: vitals.core.Event) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    // When the chat was deleted, it is no longer there.
+    let was = Queue.was_read(agent, std.num.parse_u64(e.call) ?? 0) ?? return
+    publish(vitals.core.Event { kind: "read", agent: agent.clone(), text: was.prompt.clone(), detail: was.note.clone(), why: was.from.clone(), mode: was.mode.clone() })
+}
+
+/// Hands the runner what was written to this agent since. Not while it asks the person something: what they write then is the answer, and
+/// the rest waits for it.
+priv fn pass_notes(mut child: std.sys.IoChild, turn: vitals.engines.Turn, mut passed: Vec<u64>) needs { Queue, vitals.core.Hub } {
+    let .Some(me) = vitals.core.Hub.find(turn.agent) else { return }
+    while !me.is_asking() && Queue.next_note(turn.agent, turn.mode, setup_of(me), passed) is .Some(job) {
+        passed.push(job.note_id)
         let who = if vitals.core.Hub.find(job.from) is .Some(a) { "${a.name} (${a.id})" } else { job.from.clone() }
-        let note = vitals.engines.Note { id: job.note_id, text: vitals.engines.note_text(who, vitals.core.told(job.prompt, job.note)) }
+        let text = vitals.core.told(job.prompt, job.note)
+        let note = vitals.engines.Note { id: job.note_id, text: if job.from == "you" { text } else { vitals.engines.note_text(who, text) } }
         // A runner that is ending does not take it. Then it stays in the line and gets a turn of its own.
         let _: Option<()> = (try child.write_all("${std.json.encode(note)}\n")).ok()
     }

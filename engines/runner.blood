@@ -170,13 +170,16 @@ priv layer Overhear(done: std.sync.Shared<std.sync.Mutex<Heard>>): std.sys.Stdio
     ..
 }
 
+/// Starts the line about a message that was read in the middle of the turn.
+const READ: str = "Read this message: "
+
 /// One line about a finished piece of work, or empty for events that are not work.
 priv fn note_of(e: vitals.core.Event) -> str {
     match e.kind {
         "tool" => "Step: ${e.text} ${clip(e.detail, 300)}"
         "result" => "${if e.ok { "It worked" } else { "It failed" }}: ${clip(e.detail, 300)}"
         "say" => "Said: ${clip(e.text, 600)}"
-        "read" => "Read this message: ${clip(e.text, 2_000)}"
+        "read" => "$READ${e.text}"
         _ => ""
     }
 }
@@ -196,7 +199,10 @@ priv fn told_about(turn: Turn, account: str, steps: Vec<str>, told: u64) -> Turn
         return next
     }
     let from = if steps.len() > MAX_NOTES { steps.len() - MAX_NOTES } else { 0 }
-    let new = "Done just now for this request, by another account:\n${std.text.join(steps.slice(from, steps.len()), "\n")}"
+    // A message can change what is asked for, however long ago it was.
+    let kept = steps.slice(0, from).filter { s => s.starts_with(READ) }
+    kept.append_move(steps.slice(from, steps.len()))
+    let new = "Done just now for this request, by another account:\n${std.text.join(kept, "\n")}"
     if knows {
         next.prompt = "$new\n\nDo not repeat finished steps. The request:\n${turn.prompt}"
     } else {

@@ -355,3 +355,12 @@ test "a message that was read in the middle of a turn stands there, and waits no
     let said = s.items.find_index({ i => i.kind is .Say })
     assert read is .Some(r) && said is .Some(x) && r < x && s.pulse is .Some(p) && s.items[p].state is .Running
 }
+
+test "an undo says when it takes back the work of more than one message" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), ev(2, "changed", "1 file changed"), ev(3, "done", "Finished"), ev(4, "user", "Again")])
+    let mine = vitals.core.Event { why: "you", ..ev(5, "read", "And the docs") }
+    let _ = s.fill([mine, vitals.core.Event { why: "a2", ..ev(6, "read", "Use cents") }, ev(7, "changed", "1 file changed")])
+    let texts = [s.change_text(i) for i in 0..s.items.len() if s.items[i].can_undo]
+    assert texts == ["1 file changed", "1 file changed by 2 messages together"]
+}

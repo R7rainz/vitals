@@ -19,6 +19,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - Your own messages are white beside a line in your colour, so you find them again while you scroll.
+- What you write while an agent works is read after its current step, not only after the whole turn. Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
 - Agents of a team can talk while they work. A message is read after the current step, not only after the whole turn.
 
 ## 0.1.1 (2026-12-31)

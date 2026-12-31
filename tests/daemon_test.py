@@ -1111,6 +1111,135 @@ if prompt.startswith("deaf"): __import__("time").sleep(3)
         # A turn in which another agent had a say may not change settings in the person's name.
         self.assertTrue(self.agent(listens)["mixed"])
 
+    # What a stand-in for Claude Code can do with messages that come while it works: read one and say so, and wait for a file.
+    HEARS = """
+import os, signal, time
+folder = os.environ["CLAUDE_CONFIG_DIR"]
+def hear():
+    note = json.loads(sys.stdin.readline())
+    seen.setdefault("notes", []).append(note["message"]["content"])
+    print(json.dumps({"type": "user", "isReplay": True, "uuid": note["uuid"], "message": note["message"]}), flush=True)
+    open(folder + "-heard", "a").close()
+def until(name):
+    while not os.path.exists(folder + "-" + name): time.sleep(0.02)
+"""
+
+    def said(self, id):
+        """What the person wrote, with how it came to the agent: as a turn of its own or in the middle of one."""
+        return [(e["kind"], e["text"]) for e in self.call("GET", f"/api/agents/{id}/events")[1] if e["kind"] in ("user", "read") and e["why"] == "you"]
+
+    def test_what_the_person_writes_is_read_in_the_turn_that_runs(self):
+        runs = self.claude_that(self.HEARS + """
+if prompt == "listen": hear(), hear()
+if prompt == "deaf": until("go")
+""")
+        chat = self.new("listen")
+        self.wait(chat, "working")
+        self.answer(chat, "Use cents"), self.answer(chat, "And round up")
+        a = self.wait(chat, "idle")
+        self.assertEqual(self.said(chat), [("user", "listen"), ("read", "Use cents"), ("read", "And round up")])
+        self.assertEqual((a["turns"], a["mixed"], a["unattended"], runs()[0]["notes"]), (1, False, 0, ["Use cents", "And round up"]))
+        # One that the turn did not get to, one that came after another effort was set, and a command have a turn of their own, once.
+        for words, setup in (("Use cents", {}), ("Think less", {"effort": "low"}), ("/nothing", {})):
+            self.put("cfg-go", "")
+            chat = self.new("deaf")
+            self.wait(chat, "working")
+            if setup: self.assertEqual(self.call("POST", f"/api/agents/{chat}", setup)[0], 200)
+            self.answer(chat, words)
+            time.sleep(0.5)
+            self.assertEqual((self.said(chat), self.kinds(chat).count("message")), ([("user", "deaf")], 1))
+            self.put("cfg-go", "yes")
+            self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 2 and self.agent(chat)["state"] == "idle"), words)
+            self.assertEqual(self.said(chat), [("user", "deaf"), ("user", words)])
+
+    def test_a_message_is_neither_lost_nor_read_twice_when_a_turn_ends_badly(self):
+        runs = self.claude_that(self.HEARS + """
+if prompt.startswith("hear"): hear()
+if prompt in ("hear, crash", "deaf, crash"): until("go"), os.kill(os.getpid(), signal.SIGKILL)
+if prompt in ("hear, stop", "deaf, stop"): until("never")
+""")
+        for how, state in (("stop", "stopped"), ("crash", "failed")):
+            self.put("cfg-heard", ""), self.put("cfg-go", "yes" if how == "stop" else "")
+            hears = self.new("hear, " + how)
+            self.wait(hears, "working")
+            self.answer(hears, "Use cents")
+            # In the very moment in which it has read it.
+            self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/cfg-heard")))
+            self.call("POST", f"/api/agents/{hears}/stop") if how == "stop" else self.put("cfg-go", "yes")
+            self.wait(hears, state)
+            time.sleep(0.5)
+            self.assertEqual((self.said(hears), self.agent(hears)["turns"]), ([("user", "hear, " + how), ("read", "Use cents")], 1))
+            self.answer(hears, "go on")
+            self.wait(hears, "idle")
+            # Claude Code forgets what it read just before somebody kills it, and not after a stop.
+            self.assertEqual(runs()[-1]["prompt"].count("Use cents"), 1 if how == "crash" else 0, runs()[-1]["prompt"])
+            # Nobody has read it, so it starts a turn, as it did before.
+            self.put("cfg-go", "")
+            deaf = self.new("deaf, " + how)
+            self.wait(deaf, "working")
+            self.answer(deaf, "Use cents")
+            time.sleep(0.5)
+            self.call("POST", f"/api/agents/{deaf}/stop") if how == "stop" else self.put("cfg-go", "yes")
+            self.assertTrue(self.until(lambda: self.agent(deaf)["turns"] == 2 and self.agent(deaf)["state"] == "idle"))
+            self.assertEqual(self.said(deaf), [("user", "deaf, " + how), ("user", "Use cents")])
+        # Vitals itself is killed. What was read is part of the request then, and what was not is told as unread.
+        self.put("cfg-heard", "")
+        chat = self.new("hear, stop")
+        self.wait(chat, "working")
+        self.answer(chat, "Use cents")
+        self.assertTrue(self.until(lambda: "read" in self.kinds(chat)))
+        self.answer(chat, "Use dots")
+        self.proc.kill(), self.proc.wait()
+        before = len(runs())
+        self.again(f"{self.home}/fake-claude")
+        self.assertTrue(self.until(lambda: self.agent(chat)["state"] in ("stopped", "idle")))
+        if self.agent(chat)["state"] == "stopped": self.answer(chat, "go on")
+        self.assertTrue(self.until(lambda: len(runs()) > before))
+        told = runs()[before]["prompt"]
+        self.assertEqual((told.count("Use cents") <= 1, told.count("Use dots")), (True, 1), told)
+
+    def test_a_message_moves_to_the_next_account_once(self):
+        runs = self.claude_that(self.HEARS + """
+first = folder.endswith("cfg")
+if first and prompt == "hear": hear()
+if first: until("go"), print(json.dumps({"type": "result", "is_error": True, "result": "You've hit your limit"})), p.kill(), sys.exit(1)
+if "deaf" in prompt: hear()
+""")
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": n, "kind": "claude", "config_dir": f"{self.home}/{n}"} for n in ("cfg", "spare")], f)
+        for prompt in ("hear", "deaf"):
+            if os.path.exists(f"{self.home}/health.json"): os.remove(f"{self.home}/health.json")
+            self.put("cfg-go", ""), self.again(f"{self.home}/fake-claude")
+            chat = self.new(prompt)
+            self.wait(chat, "working")
+            self.answer(chat, "Use cents")
+            time.sleep(0.5)
+            self.put("cfg-go", "yes")
+            a = self.wait(chat, "idle")
+            self.assertEqual((a["account"], a["turns"], self.said(chat)), ("spare", 1, [("user", prompt), ("read", "Use cents")]))
+            # Either it stands in what the second account is told, or that one reads it itself.
+            run = runs()[-1]
+            self.assertEqual((run["prompt"].count("Use cents"), run.get("notes")), (1, None) if prompt == "hear" else (0, ["Use cents"]), run["prompt"])
+
+    def test_a_yes_that_was_written_before_a_question_does_not_answer_it(self):
+        runs = self.claude_that(self.HEARS + """
+until("go")
+step = {"tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "t"}
+seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "arguments": step})["content"][0]["text"])["behavior"]
+hear()
+""")
+        chat = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
+        self.wait(chat, "working")
+        self.answer(chat, "yes")
+        time.sleep(0.5)
+        self.put("cfg-go", "yes")
+        question = self.wait(chat, "needs_you")["question"]
+        time.sleep(0.5)
+        self.assertEqual((self.agent(chat)["state"], self.agent(chat)["question"]), ("needs_you", question))
+        self.answer(chat, "no", question=question)
+        self.wait(chat, "idle")
+        self.assertEqual((runs()[0]["answer"], runs()[0]["notes"], self.said(chat)), ("deny", ["yes"], [("user", "go"), ("read", "yes")]))
+
     def test_a_stop_takes_the_open_step_along(self):
         runs = self.claude_that("""
 ask(3, "tools/call", {"name": "allow_step", "arguments": {"tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "t"}})
