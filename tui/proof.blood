@@ -71,12 +71,16 @@ pub fn App.confirm_check(mut a: App, f: Form) {
 }
 
 /// Whether the window is too small for all that a yes would save, run or allow. Then a yes does not count.
-pub fn App.hides_command(a: App) -> bool {
+pub fn App.hides_command(a: App) -> bool { a.is_cut() || a.long_question(std.num.min<u64>(a.width, 80) - 4) is .Some(q) && q.2.is_empty() }
+
+/// Whether such a question has no room in the window at all.
+fn App.is_cut(a: App) -> bool {
     if !(a.confirm is .Some(.Check { .. } | .Tmux { .. } | .Trust { .. })) { return false }
     if a.long_question(std.num.min<u64>(a.width, 80) - 4) is .Some(q) { q.1.len() + QUESTION > a.height - 1 } else { false }
 }
 
-/// The question on the screen as a title, what there is to read, and what a yes does. Short ones need only the bottom line.
+/// The question on the screen as a title, what there is to read, and what a yes does. That is empty while a yes does not count. Short ones need only
+/// the bottom line.
 pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
     let lines: Vec<Line> = []
     match a.confirm {
@@ -106,21 +110,23 @@ pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
             lines.push(Line {})
             wrap([Piece { text: "Vitals asks again when the Claude settings or the servers are other ones at the start of a turn. It does not look at the scripts they start, at the filters again, or at changes during a turn.", ink: .Soft }], width, 0, 0, mut lines)
             // They get the rows that the rest leaves, so that no long list takes the answer away.
+            let yes = "trust it"
             if servers {
-                fit_starts(starts, width, std.u64.saturating_sub(a.height, QUESTION + 2 + lines.len() + own.len()), mut own)
+                if !fit_starts(starts, width, std.u64.saturating_sub(a.height, QUESTION + 2 + lines.len() + own.len()), mut own) { yes = "" }
                 own.push(Line {})
             }
             own.append_move(lines)
             lines = own
-            .Some(("Trust this project?", lines, "trust it"))
+            .Some(("Trust this project?", lines, yes))
         }
         .Some(.Tmux { install }) => .Some(tmux_question(install, width))
         _ => .None
     }
 }
 
-/// What each server starts, in `rows`. All of them get their first row before any gets a second, because that says what it is.
-fn fit_starts(starts: Vec<str>, width: u64, rows: u64, mut out: Vec<Line>) {
+/// What each server starts, in `rows`. All of them get their first row before any gets a second, because that says what it is. Returns whether each
+/// has one: a yes counts only then, or a project could put a bad one behind many good ones.
+fn fit_starts(starts: Vec<str>, width: u64, rows: u64, mut out: Vec<Line>) -> bool {
     let parts: Vec<Vec<Line>> = []
     let all: u64 = 0
     for s in starts {
@@ -129,13 +135,20 @@ fn fit_starts(starts: Vec<str>, width: u64, rows: u64, mut out: Vec<Line>) {
         all += lines.len()
         parts.push(move lines)
     }
+    let note: Vec<Line> = []
+    if all > rows && parts.len() >= rows { out_of_sight(parts.len(), width, mut note) }
     // One server is there in any case, even when the question is too long for the window then.
-    let left = if all <= rows { all } else { std.num.max<u64>(rows, 2) - 1 }
-    let more = all - left
+    let left = if all <= rows { all } else { std.num.max<u64>(std.u64.saturating_sub(rows, std.num.max<u64>(note.len(), 1)), 1) }
+    let (more, missing) = (all - left, std.u64.saturating_sub(parts.len(), left))
     let get: Vec<u64> = [0 for _ in starts]
     while left > 0 { for i in 0..parts.len() { if left > 0 && get[i] < parts[i].len() { get[i] += 1; left -= 1 } } }
     for i in 0..parts.len() { for line in 0..get[i] { out.push(parts[i][line].clone()) } }
-    if more > 0 { out.push(Line { pieces: [Piece { text: "and ${plural(more, "more line")}. A taller window shows them", ink: .Soft }] }) }
+    if missing > 0 { out_of_sight(missing, width, mut out) } else if more > 0 { out.push(Line { pieces: [Piece { text: "and ${plural(more, "more line")}. A taller window shows them", ink: .Soft }] }) }
+    missing == 0
+}
+
+fn out_of_sight(count: u64, width: u64, mut out: Vec<Line>) {
+    wrap([Piece { text: "and ${plural(count, "more server")}. A yes counts only when each of them has a row here. Make this window taller for that. To read them all, there is /servers.", ink: .Need }], width, 0, 0, mut out)
 }
 
 /// The end of a sentence that there is nothing to undo: what another program did before the chat came here stays as it is.
