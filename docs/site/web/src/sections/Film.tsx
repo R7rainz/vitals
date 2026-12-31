@@ -15,8 +15,8 @@ import { clamp } from "@/space/lens"
 /// A phone gets a recording of the app in a narrow window, so that its words can be read there.
 type Told = { src: string; team: number; asks: [number, number]; steps: [number, number, number][] }
 const TOLD: Record<"wide" | "narrow", Told> = {
-  wide: { src: "film", team: 7.2, asks: [11.4, 15], steps: [[9.7, 3, 0.2], [10, 2, 0.25], [11, 0, 0.33], [11.2, 4, 0.5], [12.4, 3, 0.4], [13.1, 2, 0.5], [15.2, 4, 1], [18.4, 2, 0.75], [18.6, 3, 0.6], [19, 0, 0.67], [22.5, 3, 0.8]] },
-  narrow: { src: "film-phone", team: 9, asks: [13.7, 18.6], steps: [[11.4, 3, 0.2], [11.7, 2, 0.25], [12.9, 0, 0.33], [12.9, 4, 0.5], [14.6, 3, 0.4], [15.1, 2, 0.5], [17, 4, 1], [20, 2, 0.75], [20, 3, 0.6], [22.2, 0, 0.67], [24.8, 3, 0.8]] },
+  wide: { src: "film", team: 7.3, asks: [12.8, 17.8], steps: [[10.7, 2, 0.25], [10.7, 3, 0.2], [12, 0, 0.33], [12, 4, 0.5], [13.8, 3, 0.4], [14.1, 2, 0.5], [16.2, 4, 1], [17.5, 2, 0.75], [17.7, 3, 0.6], [21.8, 0, 0.67], [22.4, 3, 0.8]] },
+  narrow: { src: "film-phone", team: 7.3, asks: [12.6, 17.2], steps: [[10.5, 2, 0.25], [10.5, 3, 0.2], [11.7, 0, 0.33], [11.7, 4, 0.5], [13.6, 3, 0.4], [14, 2, 0.5], [15.6, 4, 1], [17.5, 2, 0.75], [17.5, 3, 0.6], [21, 0, 0.67], [22.1, 3, 0.8]] },
 }
 const RUN = 1.7
 const GROWS = Object.fromEntries((["wide", "narrow"] as const).map((w) => {

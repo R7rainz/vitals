@@ -193,6 +193,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   as the page moves itself. When a test and a picture disagree, find out which of them is wrong before you repair.
 - **WebKit's `screenshot()` leaves out the depth of `matrix3d`, its screen does not.** Panels in it were too narrow, with their edges beside them, and a
   repair was made for a fault of the picture. Film the page (`recordVideo`) and look at a frame before you believe such a picture. See `plate` in `lens.ts`.
+- **A film of the app that asked tmux for the screen again and again caught 4 of 14 pictures a second**, and the wave jerked. Let `tmux pipe-pane` write down all
+  that the app puts out, with the time of each piece, and give it to a second terminal afterwards, as slowly as it takes.
 
 ## Starting and closing
 
