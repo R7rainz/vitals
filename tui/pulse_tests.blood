@@ -196,3 +196,16 @@ test "vitals.work opens the work of every turn" {
     let _ = app.on_msg(.Answer { call: .Settings, text: std.json.encode(vitals.config.Settings {}) })
     assert !picture(mut app, 80, false).contains("make test")
 }
+
+test "a step is only said to be done once its result is there" {
+    let s = Story.new("a1", 0)
+    let read = vitals.core.Event { tool: "Read", call: "r", detail: "{\"file_path\":\"/p/a.txt\"}", ..ev(2, "tool", "Reading a.txt") }
+    let _ = s.fill([ev(1, "user", "Go"), read.clone(), vitals.core.Event { tool: "Grep", call: "g", detail: "{\"pattern\":\"x\"}", ..ev(3, "tool", "Searches") }])
+    assert words_of(s.items[pulse_in(s)].tally).is_empty()
+    let _ = s.fill([vitals.core.Event { tool: "Read", call: "r", ok: true, ..ev(4, "result", "") }])
+    assert join_text(words_of(s.items[pulse_in(s)].tally)) == "read 1 file"
+    // The same file again is no second one, and what was not let through never happened.
+    let _ = s.fill([vitals.core.Event { seq: 5, call: "s", ..read.clone() }, vitals.core.Event { tool: "Read", call: "s", ok: true, ..ev(6, "result", "") }])
+    let _ = s.fill([vitals.core.Event { tool: "Grep", call: "g", why: vitals.core.REFUSED, ..ev(7, "result", "") }])
+    assert s.items[pulse_in(s)].tally.looked == 1 && s.items[pulse_in(s)].tally.searched == 0
+}

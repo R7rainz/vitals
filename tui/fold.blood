@@ -35,19 +35,24 @@ fn Story.add_thought(mut s: Story, e: vitals.core.Event) {
 }
 
 fn Story.count(mut s: Story, e: vitals.core.Event, name: str, on: str) {
-    let ink = ink_of_tool(name)
     let said = first_words(clean(e.text, false), 200)
-    s.add_beat(Beat { seq: e.seq, ink, from: e.ts }, step_words(name, said, on))
+    s.add_beat(Beat { seq: e.seq, ink: ink_of_tool(name), from: e.ts }, step_words(name, said, on))
+}
+
+/// Step `i` is over, so the sentence of its turn may say it. Before that it may still wait for a yes and get a no.
+fn Story.count_done(mut s: Story, i: u64) {
     let p = s.pulse ?? return
-    match ink {
-        .Read => if !s.looked.contains(on) {
-            s.looked.push(on.clone())
+    if s.items[i].quiet { return }
+    match ink_of_tool(s.items[i].name) {
+        .Read => if !s.looked.contains(s.items[i].text) {
+            s.looked.push(s.items[i].text.clone())
             s.items[p].tally.looked += 1
         }
         .Search => s.items[p].tally.searched += 1
-        // Counted once they are done, because they may wait for a yes and get a no.
-        .Run | .Change => {}
-        _ => if std.text.ascii_lower_str(name) is "start_helper" | "task" | "agent" { s.items[p].tally.helpers += 1 } else { s.items[p].tally.others += 1 }
+        .Run => s.items[p].tally.ran += 1
+        // Only one that worked, see `end_beat`.
+        .Change => {}
+        _ => if std.text.ascii_lower_str(s.items[i].name) is "start_helper" | "task" | "agent" { s.items[p].tally.helpers += 1 } else { s.items[p].tally.others += 1 }
     }
 }
 
@@ -67,7 +72,7 @@ fn Story.end_beat(mut s: Story, i: u64, ok: bool) {
     }
     let no = s.items[i].is_no()
     if no { s.items[p].tally.no += 1 } else if !ok && !s.items[i].quiet { s.items[p].tally.failed += 1 }
-    if s.items[i].why != vitals.core.REFUSED && ink_of_tool(s.items[i].name) is .Run { s.items[p].tally.ran += 1 }
+    if s.items[i].why != vitals.core.REFUSED { s.count_done(i) }
     if ok && ink_of_tool(s.items[i].name) is .Change && !s.edited.contains(s.items[i].text) {
         s.edited.push(s.items[i].text.clone())
         s.items[p].tally.changed += 1

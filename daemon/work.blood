@@ -165,6 +165,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
     if Queue.is_closed() { return cut_off(agent.id, "Vitals closed before this started. It can go on from here.") }
     if asked { return say_stopped(agent.id) }
     if agent.own_copy && agent.branch.is_empty() {
+        prepares(agent.id, "Making its own copy of the project first")
         let (dir, branch) = make_copy(vitals.core.Hub.home(), agent) catch {
             CopyError { message } => return tell(agent.id, "error", message)
         }
@@ -193,6 +194,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
     if job.undo > 0 { return undo_change(agent, job.undo, root) }
     let unsure = ""
     let began = vitals.core.now_ms()
+    if !root.is_empty() { prepares(agent.id, "Saving the state of the project first") }
     let before = save_files(home, agent, true) catch {
         CopyError { message } => {
             if !root.is_empty() { unsure = message } else if agent.turns == 1 { tell(agent.id, "note", "Work here cannot be undone or checked: $message") }
@@ -555,6 +557,11 @@ priv fn exit_text(e: std.sys.Exit) -> str {
         .Signal { number } => "signal $number"
         .Unknown => "unknown reason"
     }
+}
+
+/// Says what happens to the project before the engine starts. With many files that can take many seconds.
+priv fn prepares(agent: str, what: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    publish(vitals.core.Event { agent: agent.clone(), ..vitals.core.Event.phase("prepares", what) })
 }
 
 pub fn tell(agent: str, kind: str, text: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
