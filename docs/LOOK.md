@@ -107,7 +107,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 | Making the conversation shorter | The engine says so (`compacting`) | Rolls |
 | Checking the work with `make test` | `status` without an account. The words are the daemon's | Rolls |
 | Finishing | `usage` came: the model is through, and what changed is looked at | Rolls |
-| A command still runs in the background: Serve the page 3m | It has answered (`done` with `answered`), and what it started goes on. In the top row, for the chat has the answer. A next message is taken at once | None, and the line under the text field lies flat: the agent works on nothing |
+| Answered. A command still runs in the background: Serve the page | It has answered (`done` with `answered`), and what it started goes on. It is the last line of the chat, and in the lists, and at the top while you scroll up, it has the time too. A next message is taken at once | None, and the line under the text field lies flat: the agent works on nothing |
 | Waiting for 3 of 4 helpers | Its turn is over and theirs are not. It stands in the top row | Rolls while one of them works. Flat when all of them only wait, for the person, an account or a place |
 
 - **It rolls while work goes on, and is a flat, dark line where nothing does for now**: in a wait for a place or for the next try, and when the engine
