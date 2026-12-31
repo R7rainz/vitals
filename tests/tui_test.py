@@ -782,7 +782,7 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.assertIn("\u2581" * 20, app.screen())
         self.assertNotIn("\u2824", app.screen())
 
-    def test_the_sign_moves_only_while_an_agent_works_and_somebody_looks(self):
+    def test_the_wave_rolls_only_while_an_agent_works_and_somebody_looks(self):
         def pictures(seconds=3):
             """How many tenths of a second brought something new to the screen."""
             return sum(bool(app.read(0.1)) for _ in range(seconds * 10))
@@ -790,7 +790,7 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         id = self.new("Long one", "slow " * 60)
         app = self.open()
         self.chat(app, "Long one")
-        self.see(app, "\u2811\u2884\u2860\u280a")
+        self.see(app, "\u281b")  # a crest. The line under the text field has no such form
         app.read(0.5)
         moving = pictures()
         app.keys("\x1b[O")  # another window has the focus now
