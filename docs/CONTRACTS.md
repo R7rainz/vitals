@@ -38,7 +38,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message. What other agents sent stays then and gets its turn after that |
-| `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `over` when the last of them ended and nothing followed, or was ended |
+| `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `shortened` when it was `/compact` and a summary took the place of the conversation: `text` has the tokens before and after, and `Agent.shortened` is true from then on. A `note` with that `why` says that Claude Code did it by itself. `why` = `over` when the last of them ended and nothing followed, or was ended |
 | `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds |
 | `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended |
 
@@ -97,7 +97,7 @@ Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane
 `stop_helper`, and no word of them in their instructions), `settings` (lane E:
 `change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
 `automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone), `progress` (`show_progress`, only for helpers,
-see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program), `servers` (see
+see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program or whose conversation was shortened, see `can_look_back`), `servers` (see
 [The person's MCP servers](#the-persons-mcp-servers)). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
@@ -144,6 +144,20 @@ A kind is a named way to work: which model, how much effort, which extra instruc
 - When an account does not have the model of a kind, its usual one is used, and a `note` says so. It is never a failure. A model
   that the caller names is checked as always.
 - `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
+
+## Shortening a conversation
+
+`/compact` is a turn of its own with `Turn.shortens`. `daemon/shorten.blood` decides when, `engines/shorten.blood` how. It has no `user` event, so
+no reader of the history takes it for a message, and no message is passed to it.
+
+- **Until everything went well the agent keeps the whole conversation.** Claude Code gets `/compact` with `--fork-session`, so it works on a copy under
+  a new id. Only when it named a `compact_boundary` and ended well does the `session` event with that id come. With a key, the file with the
+  conversation is replaced at once, at the very end, and only by a whole summary: no reply that was cut off or wants to call a tool, and no few words
+  for a long conversation.
+- Its own word that all went well is not enough: Claude Code says `success` also when it did nothing.
+- The request for the summary has the same tools and instructions as every turn, so the provider still has most of it in its cache. No tool runs.
+- What it used is in the `usage` event. Claude Code has the tokens only in its totals for the whole conversation, so those from before are taken off. When nobody says what that was, there is no such event, and the text says that it is not known.
+- With a key, a conversation too long to be summed up is let go. The agent then goes on from the record of the chat, as when an account takes over.
 
 ## Modes
 
@@ -539,6 +553,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `GET /api/agents/{id}/step?question=N` | | `{waits,yes,said}`. `waits` until the person has answered. A question that ended with its turn is a no |
 | `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it. `?only=turn` is Ctrl+C in its chat: when a message of the person waits for it, only its turn ends, and that message starts. Until 3 seconds after that another one does nothing, and neither does one within 1.5 seconds after a message that waited was read | Agent. Its helpers stop too, and its reminders are gone. With `?only=turn`: `{note, spares}`, `note` is what to tell the person when it was not the usual stop |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits or another agent's work: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
+| `POST /api/agents/{id}/compact` | `{wish?}`, what the person wants of the summary | Agent. While it works this waits for the end of the turn, and a `note` says so. 409 with a sentence when there is nothing to shorten or something comes first: a question, a command in the background, work that was cut off. Ends in `done` with `why` = `shortened`, or in `error` or `stopped`, and then the agent has the whole conversation as before |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
 | `POST /api/close` | | `{}`, and Vitals ends as in a normal shutdown. 409 with a sentence while an agent works. `vitals restart` calls it and then starts Vitals again |

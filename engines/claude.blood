@@ -54,12 +54,19 @@ pub struct ClaudeRead {
     pub refused: Vec<str> = []
     /// How often it has said that it is done. A message that came during its last answer makes it go on, and then it says so again.
     pub results: u64 = 0
-    /// What the conversation had cost by the last one, in millionths of a dollar. Each counts from its start, see `cost_before`.
-    pub counted: u64 = 0
+    /// What the conversation had used by the last one. Each counts from its start, see `spent_before`.
+    pub counted: Spent = Spent {}
     /// How many commands run in the background, the newest of them, and what was said about the last one that ended.
     pub behind: u64 = 0
     pub behind_what: str = ""
     pub ended: str = ""
+    /// Whether all it has to do is to shorten the conversation. Then what it says about that is kept for `ended_short`: that it did, under
+    /// which id the short one goes on, whether it said what that used, and its last words.
+    pub shortens: bool = false
+    pub told_use: bool = false
+    pub shortened: str = ""
+    pub session: str = ""
+    pub said: str = ""
 }
 
 /// Without the first part a command that only looks would run without a question, and without the last one a command would start in the
@@ -75,9 +82,11 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
     let (reads, asks) = (vitals.core.only_reads(turn.mode), turn.mode == vitals.core.ASK)
     let args: Vec<str> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--input-format", "stream-json", "--replay-user-messages",
-        "--strict-mcp-config", "--setting-sources", if trusted { "project" } else { "" }, "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
+        "--strict-mcp-config", "--setting-sources", if trusted { "project" } else { "" }, "--tools", if reads { READS_ONLY } else { BUILT_IN },
         "--permission-mode", if reads { "plan" } else if asks { "manual" } else { "auto" }, "--append-system-prompt-file", rules.clone(),
     ]
+    // With this `/compact` would do nothing, and still end well.
+    if !turn.shortens { args.push("--disable-slash-commands") }
     if asks { args.push("--settings"); args.push(ASK_ALWAYS.clone()) }
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
@@ -94,7 +103,8 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
     if turn.goes_on_with(account) {
         args.push("--resume")
         args.push(turn.session.clone())
-        if turn.theirs { args.push("--fork-session") }
+        // One that is stopped while it is being shortened has to stay as it was.
+        if turn.theirs || turn.shortens { args.push("--fork-session") }
         // The person may have gone on with it there since, which the chat here does not show.
         if !turn.held_at.is_empty() { args.push("--resume-session-at"); args.push(turn.held_at.clone()) }
     }
@@ -115,22 +125,28 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                 // `none` is a subscription login.
                 let key = text_at(v, "apiKeySource")
                 read.pays = !key.is_empty() && key != "none" && key != "oauth"
-                out.push(vitals.core.Event {
+                read.session = text_at(v, "session_id")
+                if !read.shortens { out.push(vitals.core.Event {
                     kind: "session", detail: text_at(v, "session_id"),
                     account: read.account.clone(), model: text_at(v, "model"), text: std.mem.take(mut read.ended),
-                })
+                }) }
             }
             match text_at(v, "subtype") {
                 "permission_denied" => read.refused.push(text_at(v, "tool_use_id"))
                 // It goes on by itself then, and says so with another `init`.
                 "task_notification" => read.ended = clip(text_at(v, "summary"), 300)
                 "background_tasks_changed" => read_behind(mut read, v, mut out)
+                "compact_boundary" => {
+                    let (before, after): (u64, u64) = if v.get_view("compact_metadata") is .Some(m) { (count_at(m, "pre_tokens"), count_at(m, "post_tokens")) } else { (0, 0) }
+                    read.shortened = shortened_text(before, after)
+                    if !read.shortens { out.push(vitals.core.Event { kind: "note", why: vitals.core.SHORTENED, text: read.shortened.clone() }) }
+                }
                 "api_retry" => out.push(vitals.core.Event.retry(number_at(v, "error_status"), number_at(v, "retry_delay_ms"), number_at(v, "attempt"), number_at(v, "max_retries")))
                 // It says so as it sends the request.
                 "status" => match text_at(v, "status") {
                     "requesting" => out.push(vitals.core.Event.phase("asks"))
                     "compacting" => out.push(vitals.core.Event.phase("shortens"))
-                    _ => {}
+                    _ => read.said = text_at(v, "compact_error")
                 }
                 _ => {}
             }
@@ -285,18 +301,22 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     read.results += 1
     read.ended = ""
     if v.get_view("usage") is .Some(u) {
-        let total = micros_at(v, "total_cost_usd")
-        // Less than before means that it began anew.
-        let cost = if total >= read.counted { total - read.counted } else { total }
+        let total = spent_at(v, "total_cost_usd")
+        let now = total.since(read.counted)
         read.counted = total
         let cached = count_at(u, "cache_read_input_tokens")
-        out.push(vitals.core.Event {
+        let used = vitals.core.Event {
             kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },
             tokens_in: count_at(u, "input_tokens") + count_at(u, "cache_creation_input_tokens") + cached,
             tokens_out: count_at(u, "output_tokens"), tokens_cached: cached,
-            cost_micros: cost,
-        })
+            cost_micros: now.cost,
+        }
+        if !read.shortens { out.push(used) } else if with_tokens(used, now) is .Some(e) {
+            read.told_use = true
+            out.push(e)
+        }
     }
+    if read.said.is_empty() { read.said = text_at(v, "result") }
     if read.ending is .Some(_) { return }
     let bad = if v.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
     let why = text_at(v, "result")

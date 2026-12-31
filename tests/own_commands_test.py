@@ -1,6 +1,6 @@
-"""What the person does by hand in a chat: `!` runs a command, `@` names a file, `/servers` shows the MCP servers. With the real ./vitals, over
-HTTP and in a pretend terminal. Usage: ./build.sh && python3 tests/own_commands_test.py"""
-import json, os, signal, subprocess, time, unittest
+"""What the person does by hand in a chat: `!` runs a command, `@` names a file, `/servers` shows the MCP servers, `/compact` shortens the
+conversation. With the real ./vitals, over HTTP and in a pretend terminal. Usage: ./build.sh && python3 tests/own_commands_test.py"""
+import json, os, signal, subprocess, sys, time, unittest
 
 import daemon_test, tui_test
 from tui_test import ENTER
@@ -120,6 +120,124 @@ if prompt == "deaf": sys.stdout.flush(), until("go")
         self.assertEqual([self.run_own(id, "sleep 50")[0] for _ in range(9)], [200] * 8 + [409])
         self.call("DELETE", f"/api/agents/{id}/run")
         self.ran(id, 9)
+
+
+# A stand-in for Claude Code that keeps its conversations as that does, and shortens one as the file `how` says. HOME is the test's folder.
+CLAUDE = """#!PYTHON
+import json, os, sys, time, uuid
+args, words = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"]
+say = lambda **line: print(json.dumps(line), flush=True)
+old = args[args.index("--resume") + 1] if "--resume" in args else ""
+new = old if old and "--fork-session" not in args else str(uuid.uuid4())
+folder = os.environ["CLAUDE_CONFIG_DIR"] + "/projects/-p"
+os.makedirs(folder, exist_ok=True)
+with open("HOME/runs", "a") as f: f.write(json.dumps({"args": args, "words": words, "old": old, "new": new}) + "\\n")
+if words.startswith("/compact"):
+    how = open("HOME/how").read()
+    say(type="system", subtype="status", status="compacting", session_id=new)
+    say(type="stream_event", event={"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "The summary"}})
+    with open(f"{folder}/{new}.jsonl", "w") as f: f.write("half")
+    say(type="system", subtype="init", session_id=new, model="m")
+    if how == "hangs": time.sleep(60)
+    if how == "works": say(type="system", subtype="compact_boundary", session_id=new, compact_metadata={"trigger": "manual", "pre_tokens": 155000, "post_tokens": 4570})
+    say(type="result", is_error=False, result="" if how == "works" else "Error: No messages to compact", total_cost_usd=0.02, usage={"input_tokens": 0, "output_tokens": 0},
+        modelUsage={"m": {"inputTokens": 155000, "outputTokens": 800}})
+else:
+    say(type="system", subtype="init", session_id=new, model="m")
+    with open(f"{folder}/{new}.jsonl", "a") as f: f.write(words + "\\n")
+    if words == "long": time.sleep(2)
+    say(type="assistant", message={"content": [{"type": "text", "text": "ok"}]})
+    say(type="result", is_error=False, result="ok", usage={"input_tokens": 5, "output_tokens": 1})
+"""
+
+
+class Compact(unittest.TestCase):
+    for name in ("tearDown", "start", "shell", "call", "agent", "until", "wait"):
+        locals()[name] = DAEMON[name]
+    new, events = Commands.new, Commands.events
+
+    def setUp(self):
+        DAEMON["setUp"](self)
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write(CLAUDE.replace("PYTHON", sys.executable).replace("HOME", self.home))
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        os.environ["VITALS_CLAUDE"] = fake
+        self.addCleanup(os.environ.pop, "VITALS_CLAUDE", None)
+        self.proc.terminate(), self.proc.wait(20)
+        self.start()
+
+    def runs(self): return [json.loads(line) for line in open(f"{self.home}/runs")]
+
+    def compact(self, id, how, wish=""):
+        with open(f"{self.home}/how", "w") as f:
+            f.write(how)
+        return self.call("POST", f"/api/agents/{id}/compact", {"wish": wish})
+
+    def talk(self, words):
+        id = self.new(prompt=words)
+        self.wait(id, "idle")
+        return id, self.agent(id)["session"]
+
+    def test_the_agent_goes_on_from_the_summary(self):
+        id, old = self.talk("The number is 4711")
+        whole = open(f"{self.home}/cfg/projects/-p/{old}.jsonl").read()
+        self.assertEqual(self.compact(id, "works", "keep\nthe number")[0], 200)
+        self.assertTrue(self.until(lambda: self.agent(id)["shortened"]))
+        a, end, run = self.wait(id, "idle"), self.events(id, "done")[-1], self.runs()[-1]
+        self.assertEqual((run["words"], run["old"], a["session"]), ("/compact keep the number", old, run["new"]))
+        self.assertNotEqual(a["session"], old)
+        self.assertEqual(open(f"{self.home}/cfg/projects/-p/{old}.jsonl").read(), whole)
+        self.assertEqual((end["why"], a["turns"]), ("shortened", 1))
+        self.assertIn("about 4,570 tokens in place of 155,000", end["text"])
+        self.assertEqual((self.events(id, "usage")[-1]["tokens_in"], self.events(id, "usage")[-1]["cost_micros"]), (155000, 20000))
+        self.assertEqual([e["text"] for e in self.events(id, "say")], ["ok"])  # the summary is no answer
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Which number?"})
+        self.assertTrue(self.until(lambda: len(self.runs()) == 3))
+        self.wait(id, "idle")
+        run = self.runs()[-1]
+        self.assertEqual((run["old"], run["new"], "--disable-slash-commands" in run["args"]), (a["session"], a["session"], True))
+        # Now it can look up what is not in the summary.
+        server = json.loads(run["args"][run["args"].index("--mcp-config") + 1])["mcpServers"]["vitals"]
+        lines = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}},
+                 {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list", "params": {}}]
+        said = subprocess.run([server["command"], *server["args"]], input="".join(json.dumps({"jsonrpc": "2.0", **x}) + "\n" for x in lines), capture_output=True, text=True, timeout=20)
+        self.assertIn('"look_back"', said.stdout)
+
+    def test_whatever_goes_wrong_the_agent_keeps_the_whole_conversation(self):
+        self.assertEqual(self.compact(self.new(), "works")[0], 409)  # nothing was said yet
+        id, old = self.talk("The number is 4711")
+        self.assertEqual(self.compact(id, "does nothing")[0], 200)
+        a = self.wait(id, "failed")
+        self.assertIn("No messages to compact", a["doing"])
+        ends = [(lambda: self.call("POST", f"/api/agents/{id}/stop", {}), "stopped", "Stopped"), (lambda: self.proc.terminate(), "failed", "Vitals closed"),
+                (lambda: self.proc.send_signal(signal.SIGKILL), "failed", "Vitals stopped")]
+        for i, (end, state, why) in enumerate(ends):
+            before = len(self.runs())
+            self.assertEqual(self.compact(id, "hangs")[0], 200)
+            self.assertTrue(self.until(lambda: len(self.runs()) > before and os.path.exists(f"{self.home}/cfg/projects/-p/{self.runs()[-1]['new']}.jsonl")))
+            self.assertEqual(self.compact(id, "hangs")[0], 409)  # it is at it already
+            end()
+            if i > 0:
+                self.proc.wait(20)
+                self.start()
+            a = self.wait(id, state)
+            self.assertTrue(why in a["doing"] and a["doing"].endswith("The agent still knows the whole conversation"), a["doing"])
+            self.assertEqual((a["session"], a["shortened"]), (old, False))
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Which number?"})
+        self.wait(id, "idle")
+        self.assertEqual(self.runs()[-1]["old"], old)
+
+    def test_it_waits_for_the_turn_and_is_never_read_as_a_message(self):
+        id, _ = self.talk("hello")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "long"})
+        self.wait(id, "working")
+        self.assertEqual([self.compact(id, "works")[0] for _ in range(2)], [200, 200])
+        self.assertTrue(self.until(lambda: self.agent(id)["shortened"]))
+        self.wait(id, "idle")
+        self.assertEqual([r["words"] for r in self.runs()], ["hello", "long", "/compact"])
 
 
 class Hands(unittest.TestCase):

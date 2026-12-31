@@ -15,6 +15,8 @@ pub struct Job {
     pub mode: str = ""
     /// Number of the `changed` event to take back. 0 for an ordinary turn.
     pub undo: u64 = 0
+    /// Only makes the conversation shorter, see shorten.blood. `prompt` is then what the person wants of the summary.
+    pub shortens: bool = false
     /// So far it was only shown as a message. The `user` event is still to come when its turn starts.
     pub late: bool = false
     /// Its number while it waits behind a turn, see `next_note`.
@@ -73,8 +75,9 @@ pub shareable service Queue {
     /// The same for an agent that asks the person something. Only an answer goes on, from them or from `lead`. What other
     /// agents sent leaves the line, because it comes with the answer: see `with_unread`.
     fn finish_asking(agent: str, lead: str) -> Option<Job>;
-    /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`.
-    fn finish_paused(agent: str);
+    /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`. Only a wish to shorten
+    /// the conversation is not, so it is `true` when one of those is dropped.
+    fn finish_paused(agent: str) -> bool;
     /// Somebody pressed Ctrl+C in the chat of `agent`. After one that ended a turn more of them do nothing until `SPARED_MS` after
     /// `message_begins`.
     fn pressed(agent: str, now: u64) -> Press;
@@ -165,6 +168,11 @@ fn QueueState.give_way(mut s: QueueState, job: Job) -> bool { !s.is_yours(job) &
 fn QueueState.give_back(mut s: QueueState, job: Job) -> bool { !s.is_yours(job) && s.running > s.slots && s.put_back(job) }
 
 fn QueueState.wait(mut s: QueueState, job: Job) {
+    // Twice is once, with the newest words for it.
+    if job.shortens && s.waiting.find_index({ w => w.agent == job.agent && w.shortens }) is .Some(i) {
+        if !job.prompt.trim().is_empty() { s.waiting[i].prompt = job.prompt.clone() }
+        return
+    }
     s.notes += 1
     s.waiting.push(Job { note_id: s.notes, waited: !s.asking.contains(job.agent), ..job.clone() })
 }
@@ -184,7 +192,7 @@ fn QueueState.next_note(s: QueueState, agent: str, mode: str, setup: str, passed
 /// differently since the turn began, which they expect to count from here on. Never an answer that Vitals acted on, which has more in its
 /// `note` than what they ran, nor a command such as `/review`, which has to be looked up first.
 priv fn may_join(w: Job, mode: str, yours: bool) -> bool {
-    if w.undo > 0 { return false }
+    if w.undo > 0 || w.shortens { return false }
     if w.from == "you" { return yours && w.mode == mode && w.note == w.ran && !w.prompt.starts_with("/") }
     is_agent(w.from) && vitals.core.stricter(mode, w.mode) == mode
 }
@@ -199,7 +207,8 @@ fn QueueState.was_read(mut s: QueueState, agent: str, note_id: u64, now: u64) ->
     (try s.waiting.remove(i)).ok()
 }
 
-priv fn QueueState.has_yours(s: QueueState, agent: str) -> bool { s.waiting.any({ w => w.agent == agent && w.from == "you" }) }
+/// A message, for which a turn can make room.
+priv fn QueueState.has_yours(s: QueueState, agent: str) -> bool { s.waiting.any({ w => w.agent == agent && w.from == "you" && !w.shortens }) }
 fn QueueState.makes_room(s: QueueState, agent: str) -> bool { s.spared.get_cloned(agent) == .Some(std.u64.MAX) && s.has_yours(agent) }
 fn QueueState.spares(s: QueueState, agent: str, now: u64) -> bool { s.spared.get_cloned(agent) is .Some(until) && until != std.u64.MAX && now < until }
 
@@ -227,7 +236,8 @@ priv fn QueueState.is_read(mut s: QueueState, job: Job, now: u64) { if job.from 
 
 fn QueueState.next_behind(mut s: QueueState, a: vitals.core.Agent, setup: str, rest: str) -> Option<Job> {
     let asks = a.is_asking()
-    let at = s.waiting.find_index { w => w.agent == a.id && (w.from == "you" || ((!asks || w.from == a.parent) && with_mode(vitals.core.stricter(a.mode, w.mode), rest) == setup)) }
+    // An engine that is there cannot shorten its own conversation, so that waits until it is gone.
+    let at = s.waiting.find_index { w => w.agent == a.id && !w.shortens && (w.from == "you" || ((!asks || w.from == a.parent) && with_mode(vitals.core.stricter(a.mode, w.mode), rest) == setup)) }
     let next = if at is .Some(i) { (try s.waiting.remove(i)).ok() } else { Option<Job>.None }
     // As in `finish_asking`: it comes with the answer.
     if asks { s.waiting = s.waiting.filter { w => w.agent != a.id || w.from == "you" } }
@@ -295,7 +305,7 @@ pub layer Queue.Live: Queue {
         std.sync.Shared.with_mutex(state, { mut s =>
             let yours = s.makes_room(agent)
             for i in 0..s.waiting.len() {
-                if s.waiting[i].agent == agent && (!yours || s.waiting[i].from == "you") { return (try s.waiting.remove(i)).ok() }
+                if s.waiting[i].agent == agent && (!yours || (s.waiting[i].from == "you" && !s.waiting[i].shortens)) { return (try s.waiting.remove(i)).ok() }
             }
             let _ = s.busy.remove(agent)
             s.needs_no_room(agent)
@@ -321,11 +331,13 @@ pub layer Queue.Live: Queue {
         })
     }
 
-    fn finish_paused(agent: str) {
+    fn finish_paused(agent: str) -> bool {
         std.sync.Shared.with_mutex(state, { mut s =>
+            let drops = s.waiting.any { j => j.agent == agent && j.shortens }
             s.waiting = s.waiting.filter { j => j.agent != agent }
             let _ = s.busy.remove(agent)
             s.needs_no_room(agent)
+            drops
         })
     }
 

@@ -6,7 +6,7 @@ import http.server, json, os, subprocess, tempfile, threading, time, urllib.requ
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = os.environ.get("VITALS_TEST_PORT", "7803")
 EACH = 150  # millionths of a dollar for the 1000 tokens in and 100 out that each request uses
-slow = []
+slow, asked = [], []
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -16,6 +16,7 @@ class Model(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("content-length") or 0))
+        asked.append(self.path)
         events = [{"type": "message_start", "message": {"id": f"m{time.time_ns()}", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-5-5",
                                                         "stop_reason": None, "usage": {"input_tokens": 1000, "output_tokens": 1}}},
                   {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
@@ -81,8 +82,9 @@ def until(id, happened):
 
 
 def check(what, a, requests):
-    print(f"{'ok ' if a['cost_micros'] == requests * EACH else 'BAD'} {what}: booked {a['cost_micros']}, used {requests * EACH}")
-    return a["cost_micros"] == requests * EACH
+    booked, used = (a["cost_micros"], a["tokens_in"], a["tokens_out"]), (requests * EACH, requests * 1000, requests * 100)
+    print(f"{'ok ' if booked == used else 'BAD'} {what}: booked {booked}, used {used}")
+    return booked == used
 
 
 daemon, fine = start(), []
@@ -102,6 +104,14 @@ try:
     call(f"/api/agents/{id}/stop", {})
     until(id, lambda a: a["state"] == "stopped")
     fine.append(check("one more after a turn that was stopped, which counts nowhere", turn(id), 8))
+    asked.pop()  # that of the stopped turn
+    for what in ("a summary in place of the conversation", "another summary after one more turn"):
+        before = agent(id)["cost_micros"]
+        call(f"/api/agents/{id}/compact", {})
+        a = until(id, lambda a: a["state"] == "idle" and a["cost_micros"] > before)
+        # Claude Code asks a second time for a summary as short as this one.
+        fine.append(check(what, a, len(asked)))
+        turn(id)
     # A conversation that the person had without Vitals.
     talk = ["claude", "-p", "--model", "claude-haiku-5-5", "--output-format", "json"]
     session = json.loads(subprocess.run([*talk, "one"], cwd=f"{home}/work", env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout)["session_id"]

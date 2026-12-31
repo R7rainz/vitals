@@ -29,8 +29,8 @@ priv struct Talk {
     file: str
     skills: Vec<vitals.skills.Skill>
     kinds: Vec<vitals.config.Kind> = []
-    /// The chat began in another program.
-    elsewhere: bool = false
+    /// See `can_look_back`.
+    looks_back: bool = false
     /// An agent started this one.
     helper: bool = false
     /// The file with the person's MCP servers, and those that count here. They stay the same for the whole turn, for the provider's cache.
@@ -57,17 +57,19 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shar
         known.session = ""
         if known.handoff.is_empty() { known.handoff = history(turn) }
     }
-    messages.push("{\"role\":\"user\",\"content\":${quoted(prompt_for(known, account.id))}}")
+    if turn.shortens && messages.is_empty() { return Ending.Failed("There is no conversation to shorten") }
+    messages.push(user_message(if turn.shortens { summary_wish(turn.prompt) } else { prompt_for(known, account.id) }))
     let helper = vitals.core.is_helper(turn.home, turn.agent)
     let lists = vitals.accounts.profile_path("", std.sys.Env.vars())
     let talk = Talk {
         turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir, turn.role, helper),
         model: if turn.model.is_empty() { account.model.clone() } else { turn.model.clone() },
         last: turn.accounts.get_cloned(turn.accounts.len() - 1) == .Some(account.id.clone()), messages, file,
-        skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents, helper, elsewhere: vitals.tools.began_elsewhere(turn.home, turn.agent),
+        skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents, helper, looks_back: vitals.tools.can_look_back(turn.home, turn.agent),
         lists, servers: vitals.tools.own_servers(turn.home, lists, turn.dir),
     }
     try {
+        if turn.shortens { return provide { HideKey(talk.key.clone()) } { sum_up(mut talk)? } }
         // Rewritten once per turn, which also drops a line that a crash left half written.
         std.sys.Fs.write_atomic(talk.file, "${std.text.join(talk.messages, "\n")}\n")?
         provide { HideKey(talk.key.clone()) } { converse(mut talk, session, mail)? }
@@ -115,7 +117,7 @@ priv fn Talk.remember(mut t: Talk, lines: Vec<str>) needs { std.sys.Fs } fails {
 priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) needs { std.sys.Host } fails { Halt, std.sys.IoError } {
     for step in 0..MAX_STEPS {
         for n in std.sync.Shared.with_mutex(mail, { b => b.unread.clone() }) {
-            t.remember(["{\"role\":\"user\",\"content\":${quoted(n.text)}}"])?
+            t.remember([user_message(n.text)])?
             emit(std.sync.Shared.with_mutex(mail, { mut b => b.read(n.id) }))
         }
         let reply = ask_model(mut t)?
@@ -149,6 +151,24 @@ priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex
         t.remember(kept)?
     }
     fail Halt { ending: .Failed("Stopped after $MAX_STEPS steps without finishing. Send \"continue\" to go on") }
+}
+
+fn user_message(text: str) -> str { "{\"role\":\"user\",\"content\":${quoted(text)}}" }
+
+/// Asks for a summary and puts it in the place of the conversation, at the very end and at once. The request has the same tools as ever,
+/// so the provider still has most of it in its cache. A call that comes back is not run.
+priv fn sum_up(mut t: Talk) -> Ending needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { Halt, std.sys.IoError } {
+    let reply = ask_model(mut t)?
+    let used = reply.tokens_in + reply.tokens_out > 0
+    if used {
+        emit(vitals.core.Event { kind: "usage", account: t.account.id.clone(), model: t.model.clone(), tokens_in: reply.tokens_in, tokens_out: reply.tokens_out, tokens_cached: reply.tokens_cached })
+    }
+    let summary = text_of_reply(reply).trim().clone()
+    let size: u64 = 0
+    for m in t.messages { size += m.len() }
+    if !is_summary(reply, size) { fail Halt { ending: .Failed("${t.account.shown()} gave no whole summary") } }
+    std.sys.Fs.write_atomic(t.file, "${user_message(summary_message(summary))}\n")?
+    .Shortened("${shortened_text(reply.tokens_in, reply.tokens_out)}${if used { "" } else { NOT_KNOWN }}")
 }
 
 /// Runs one tool and shows it to the person.
@@ -201,7 +221,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
             .Forget(ending) => {
                 // An empty session makes the next turn start over from a summary.
                 emit(vitals.core.Event { kind: "session", account: t.account.id.clone() })
-                fail Halt { ending: ending.clone() }
+                fail Halt { ending: if t.turn.shortens { .Shortened("The conversation was too long for this model to sum up, so the agent goes on from the record of this chat, and can look up the rest") } else { ending.clone() } }
             }
             .Over(ending) => fail Halt { ending: ending.clone() }
         }
@@ -209,7 +229,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
 }
 
 priv fn request_for(t: Talk) -> Request {
-    let tools = vitals.tools.all_tools(t.skills, t.kinds, t.turn.mode, t.helper, t.elsewhere, t.servers)
+    let tools = vitals.tools.all_tools(t.skills, t.kinds, t.turn.mode, t.helper, t.looks_back, t.servers)
     let dir = vitals.core.agent_dir(t.turn.home, t.turn.agent)
     if t.openai {
         return Request {

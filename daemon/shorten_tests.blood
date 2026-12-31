@@ -1,0 +1,35 @@
+namespace vitals.daemon
+
+test "a conversation is shortened only when nothing comes first" {
+    let a = vitals.core.Agent { id: "a", name: "A", dir: "/", session: "s-1", state: "idle" }
+    assert cannot_shorten(a) == ""
+    assert cannot_shorten(vitals.core.Agent { session: "", ..a.clone() }).contains("no conversation")
+    assert cannot_shorten(vitals.core.Agent { behind: 1, behind_what: "npm start", ..a.clone() }).contains("npm start")
+    assert cannot_shorten(vitals.core.Agent { state: "needs_you", ..a.clone() }).contains("asks you")
+    assert cannot_shorten(vitals.core.Agent { cut_off: true, state: "stopped", ..a.clone() }).contains("cut off")
+    assert cannot_shorten(vitals.core.Agent { paused: true, state: "queued", ..a.clone() }).contains("account")
+}
+
+test "whatever ends it early, the chat hears that nothing is lost" {
+    let done = vitals.core.Event { kind: "done", why: vitals.core.SHORTENED, text: "The agent works from a summary now" }
+    assert after_shortening(done, false).to_line() == done.to_line()
+    for (kind, closed) in [("stopped", false), ("stopped", true), ("paused", false), ("error", false)] {
+        let e = after_shortening(vitals.core.Event.of(kind, "The disk is full."), closed)
+        assert e.text.ends_with(STILL_KNOWS) && !e.text.contains("..") && e.kind == if kind == "stopped" && !closed { "stopped" } else { "error" }
+    }
+}
+
+test "a wish to shorten waits once, is never read as a message, and Ctrl+C makes no room for it" {
+    let s = QueueState {}
+    let wish = Job { agent: "a", prompt: "keep the numbers", from: "you", shortens: true }
+    s.wait(Job { prompt: "keep the names", ..wish.clone() })
+    // The newest words count, and one without words takes none away.
+    s.wait(wish)
+    s.wait(Job { prompt: " ", ..wish.clone() })
+    assert s.waiting.len() == 1 && s.waiting[0].prompt == "keep the numbers" && s.next_note("a", "auto", "", []) is .None && s.pressed("a", 1000) is .Stops
+    // An engine that stays for a command in the background takes the message behind it, and leaves the wish.
+    s.wait(Job { agent: "a", prompt: "hello", from: "you" })
+    let a = vitals.core.Agent { id: "a", name: "A", dir: "/" }
+    assert s.next_behind(a, "", "") is .Some(j) && j.prompt == "hello"
+    assert s.next_behind(a, "", "") is .None && s.waiting.len() == 1
+}

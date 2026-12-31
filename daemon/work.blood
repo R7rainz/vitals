@@ -121,9 +121,9 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Addresses
 }
 
 /// What an agent does next, now that its turn has ended.
-priv fn next_job(id: str) -> Option<Job> needs { Queue, vitals.core.Hub } {
+priv fn next_job(id: str) -> Option<Job> needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     if vitals.core.Hub.find(id) is .Some(a) && a.paused {
-        Queue.finish_paused(id)
+        if Queue.finish_paused(id) { tell(id, "note", not_shortened(cannot_shorten(a)).text) }
         return .None
     }
     if vitals.core.Hub.find(id) is .Some(a) && a.is_asking() { Queue.finish_asking(id, a.parent) } else { Queue.finish(id) }
@@ -133,15 +133,17 @@ priv fn next_job(id: str) -> Option<Job> needs { Queue, vitals.core.Hub } {
 fn stop_asked(id: str) -> bool needs { Queue, vitals.core.Hub, std.sys.Clock } { vitals.core.Hub.take_stop(id) && !Queue.spares(id, vitals.core.now_ms()) }
 
 /// See `NEXT` in core/event.blood.
-priv fn why_stopped(id: str) -> str needs { Queue } { if Queue.makes_room(id) { vitals.core.NEXT } else { "" } }
+fn why_stopped(id: str) -> str needs { Queue } { if Queue.makes_room(id) { vitals.core.NEXT } else { "" } }
 
 /// The end of a job while Vitals closes. What waits behind it stays a message, which `go_on` passes on. As a turn of
 /// its own it would push the request before it out of sight.
 priv fn close_job(job: Job) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    let waits = next_job(job.agent) is .Some(_)
+    let next = next_job(job.agent)
+    if next is .Some(n) && n.shortens { next = next_job(job.agent) }
+    let waits = next is .Some(_)
     let .Some(a) = vitals.core.Hub.find(job.agent) else { return }
     if a.cut_off { return }
-    let undo = if job.undo > 0 { "${a.doing}. " } else { "" }
+    let undo = if job.undo > 0 || job.shortens { "${a.doing}${dot(a.doing)} " } else { "" }
     if waits { return cut_off(a.id, "${undo}Vitals closed before it read your last message. It can go on from here.") }
     report_to_lead(a.id)
 }
@@ -165,6 +167,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
     // Read in this order: closing presses Stop for everyone, after it has closed the queue. So this tells who pressed it.
     let asked = stop_asked(agent.id) || gave_up
     if Queue.is_closed() && job.undo > 0 { return tell(agent.id, "error", "The undo did not happen, because Vitals closed. Press it again.") }
+    if job.shortens && (!asked || Queue.is_closed()) && !may_shorten(found) { return }
     if Queue.is_closed() { return cut_off(agent.id, "Vitals closed before this started. It can go on from here.") }
     if asked { return say_stopped(agent.id) }
     if agent.own_copy && agent.branch.is_empty() {
@@ -195,6 +198,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
     let blocked = clear_place(home, agent.dir)
     if !blocked.is_empty() { return tell(agent.id, "error", blocked) }
     if job.undo > 0 { return undo_change(agent, job.undo, root) }
+    if job.shortens { return shorten_chat(agent, job.prompt, setup, port, vars, mut held) }
     let unsure = ""
     let began = vitals.core.now_ms()
     if !root.is_empty() { prepares(agent.id, "Saving the state of the project first") }
@@ -301,7 +305,7 @@ pub const CHECKING: str = "Checking the work with "
 const MAX_SENT_BACK: u64 = 3
 
 /// The events below `before` are what happened before `prompt`.
-priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, before: u64) -> vitals.engines.Turn needs { std.sys.Fs, std.sys.Clock, vitals.core.Hub } {
+fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, before: u64) -> vitals.engines.Turn needs { std.sys.Fs, std.sys.Clock, vitals.core.Hub } {
     let settings = vitals.config.load(vitals.core.Hub.home())
     let model = picked(agent.model, settings.model)
     vitals.engines.Turn {
@@ -315,7 +319,7 @@ priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, before: u64) 
 
 /// Runs one runner and returns the event that ended it, not yet published, so what follows from it can come first. `began` is who was
 /// logged in before it. The rest is for `run_runner`.
-priv fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, path: str, mut held: Vec<Runner>) -> vitals.core.Event
+fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, path: str, mut held: Vec<Runner>) -> vitals.core.Event
     needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
     match (try run_runner(turn, began, setup, note_id, path, mut held)) {
@@ -344,7 +348,7 @@ fn run_check(turn: vitals.engines.Turn, path: str) -> vitals.core.Event
     e
 }
 
-priv fn failed_with(text: str) -> vitals.core.Event { vitals.core.Event { kind: "error", ok: false, text: text.clone() } }
+fn failed_with(text: str) -> vitals.core.Event { vitals.core.Event { kind: "error", ok: false, text: text.clone() } }
 
 pub fn publish_unsure(id: str, why: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     publish(vitals.core.Event { kind: "changed", ok: false, agent: id.clone(), text: "The files this turn changed could not be listed: $why" })
@@ -444,7 +448,7 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
         if stop_asked(turn.agent) || Queue.is_closed() { return (RunnerEnd.Stopped, end_runner(move r, mut [])) }
         look_if_due()
         // Not into a process that still has the mode of before.
-        if turn.check.is_empty() && r.setup == setup { pass_notes(mut r.child, turn, mut r.passed) }
+        if turn.check.is_empty() && !turn.shortens && r.setup == setup { pass_notes(mut r.child, turn, mut r.passed) }
         r.look_if_due()
         // What came with an answer before is dealt with first.
         if r.lines.is_empty() { open = r.read_more(POLL_NS) }

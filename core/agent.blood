@@ -78,6 +78,8 @@ pub struct Agent {
     /// The engine's own conversation id. Only valid on `session_account`.
     pub session: str = ""
     pub session_account: str = ""
+    /// Whether that conversation was ever shortened. Then its engine does not know all of this chat word for word.
+    pub shortened: bool = false
     pub created: u64 = 0
     pub updated: u64 = 0
     pub turn_started: u64 = 0
@@ -175,6 +177,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     }
     if e.kind is "user" | "woke" | "need" | "stopped" | "error" | "paused" | "done" { a.answered = e.kind == "done" && e.why == ANSWERED }
     if e.kind is "stopped" | "error" | "paused" | "done" && !a.answered { a.behind = 0 }
+    if e.why == SHORTENED && e.kind is "done" | "note" { a.shortened = true }
     // Whoever gives it work opens it again.
     if e.kind is "user" | "message" | "opened" { a.closed = "" }
     match e.kind {
@@ -207,6 +210,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "status" => {
             // A question stays open while the turn that asked it goes on, also on another account.
             if a.state == "needs_you" { return }
+            // Work without a message, such as an undo.
+            if !a.is_busy() { a.turn_started = e.ts }
             a.state = "working"
             a.doing = e.text.clone()
         }

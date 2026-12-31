@@ -28,8 +28,8 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
         if !a.is_busy() && a.state != "needs_you" { continue }
         let events = mail_events(home, a.id, 200)
         let waiting = unread(events)
-        if a.is_busy() && a.doing == UNDOING {
-            let how = if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
+        if a.is_busy() && (a.doing == UNDOING || a.doing == vitals.engines.SHORTENING) {
+            let how = if a.doing != UNDOING { not_shortened("Vitals stopped").text } else if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
             // With a message waiting it can go on, but only with that: see `resume_prompt`.
             if waiting.is_empty() { tell(a.id, "error", how) } else { cut_off(a.id, "$how Your last message is kept, and it can go on with that.") }
             continue

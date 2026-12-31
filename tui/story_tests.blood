@@ -379,3 +379,18 @@ test "an answer ends its turn although a command still runs, and what follows by
     let _ = s.fill([ev(6, "say", "Green"), ev(7, "done", "Finished")])
     assert shown(s).contains("Note: It ended | Say: Green") && !s.items.any({ i => i.kind is .Pulse && i.state is .Running })
 }
+
+test "a turn that only shortens the conversation shows that it goes on, then how it ended and what it used" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "hi"), vitals.core.Event { tokens_in: 900, ..ev(2, "usage", "") }, ev(3, "done", "Finished"), ev(60, "status", vitals.engines.SHORTENING)])
+    assert s.pulse is .Some(p) && s.items[p].state is .Running && !s.items[p].hidden && !shown(s).contains(vitals.engines.SHORTENING)
+    let _ = s.fill([vitals.core.Event { tokens_in: 5000, ..ev(61, "usage", "") }, vitals.core.Event { why: vitals.core.SHORTENED, ..ev(72, "done", "The agent works from a summary now") }])
+    let last = s.items[s.items.len() - 1].clone()
+    assert s.pulse is .None && last.text == "The agent works from a summary now"
+    assert last.why == "12s   5.0k tokens"
+    // What comes after a turn does not say again what that turn used.
+    let later = Story.new("a1", 0)
+    let _ = later.fill([ev(1, "user", "hi"), vitals.core.Event { tokens_in: 900, ..ev(2, "usage", "") }, ev(3, "done", "Finished"), ev(90, "status", "Putting the files back"), ev(91, "done", "Undone")])
+    let next = later.items[later.items.len() - 1].clone()
+    assert next.text == "Undone" && next.why == ""
+}
