@@ -336,6 +336,7 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
         match s {
             .Online { state } => {
                 a.start_from(state)
+                a.reader.story.forget_own()
                 changed = true
             }
             .Offline { foreign } => { if a.lose(foreign) { changed = true } }
@@ -570,6 +571,8 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.load_box()
             if !more.is_empty() { a.put_in_box(more) }
         }
+        .Run { .. } => { let _ = a.message_done(call, true) }
+        .EndRun { .. } => {}
         .Prompt { id, .. } => {
             let _ = a.message_done(call, true)
             if a.is_overview() { a.say("Sent to ${a.name_of(id)}", false) }

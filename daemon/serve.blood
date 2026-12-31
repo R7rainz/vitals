@@ -79,7 +79,7 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
     let planned = vitals.automations.load(home, vitals.core.now_ms()) catch {
         _ => fail CannotStart { message: "The list of automations ($home/automations.json) cannot be read. Fix or delete it" }
     }
-    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, Monitor.Live, Logins.Live, Keepers.Live, Others.Live, Addresses.Live, Schedule.Live(home, planned), Updates.Live(home, version, source), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
+    provide { vitals.core.Hub.Live(home, agents), Queue.Live, Notices.Live, Monitor.Live, Logins.Live, Keepers.Live, OwnCommands.Live, Others.Live, Addresses.Live, Schedule.Live(home, planned), Updates.Live(home, version, source), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
         let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port }) catch {
             _ => fail CannotStart { message: "Port $port is taken. Choose another with --port" }
         }
@@ -101,6 +101,7 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
             let machine = fork { machine_loop() }
             let logins = fork { login_loop(vars) }
             let keepers = fork { keeper_loop(vars, lists) }
+            let own = fork { own_loop(vars) }
             let addresses = fork { address_loop(vars) }
             let updates = fork { update_loop(releases) }
             let others = fork { others_loop(places) }
@@ -117,6 +118,8 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
             logins.join_ok()
             Keepers.close()
             keepers.join_ok()
+            OwnCommands.close()
+            own.join_ok()
             Addresses.close()
             addresses.join_ok()
             Monitor.close()

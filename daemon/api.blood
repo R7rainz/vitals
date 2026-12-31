@@ -62,6 +62,8 @@ const R_FACTS: u32 = 59
 const R_SERVERS: u32 = 60
 const R_SERVER_SWITCH: u32 = 61
 const R_SERVER_NEED: u32 = 62
+const R_RUN: u32 = 63
+const R_RUN_END: u32 = 64
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -158,6 +160,8 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Get, "/api/agents/{id}/trust", R_TRUST)?
     b.add(.Post, "/api/agents/{id}/trust", R_TRUST_SET)?
     b.add(.Post, "/api/agents/{id}/server", R_SERVER_NEED)?
+    b.add(.Post, "/api/agents/{id}/run", R_RUN)?
+    b.add(.Delete, "/api/agents/{id}/run", R_RUN_END)?
     b.add(.Get, "/api/servers", R_SERVERS)?
     b.add(.Post, "/api/servers", R_SERVER_SWITCH)?
     b.add(.Post, "/api/agents/{id}/undo", R_UNDO)?
@@ -179,7 +183,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 
 /// `user` is the person's own folder, `places` where other programs keep their chats, and `lists` the file with the person's MCP servers.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str, places: vitals.elsewhere.Places, lists: str): http.Exchange
-    needs { Keepers, Others, Addresses, Logins, Monitor, Room, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Room, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
 
@@ -202,7 +206,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str, places: vital
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str, places: vitals.elsewhere.Places, lists: str) -> http.Response
-    needs { Keepers, Others, Addresses, Logins, Monitor, Room, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Room, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
         // No web page: a browser would send its key to other programs on this machine.
@@ -257,7 +261,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
         R_ELSEWHERE | R_TAKE_OVER | R_FACTS => elsewhere(meta.route_id, req, places)
         R_SERVERS | R_SERVER_SWITCH => servers_view(req, lists, meta.route_id == R_SERVER_SWITCH)
         R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
-        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED => {
+        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
@@ -276,6 +280,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                 R_STOP => {
                     let query = std.bytes.to_str(req.query()) ?? ""
                     if (std.url.query_param(query, "only") ?? "") == "turn" { return stop_turn(agent) }
+                    OwnCommands.end(agent.id)
                     stop_agent(agent, std.url.query_param(query, "by") ?? "")
                     current(agent.id)
                 }
@@ -296,6 +301,15 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                     done
                 }
                 R_SERVER_NEED => need_server(req, agent)
+                R_RUN => {
+                    let ask = req.json<NewCommand>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+                    run_own(agent, ask.command) catch { No { status, message } => return problem(status, message) }
+                    current(agent.id)
+                }
+                R_RUN_END => {
+                    OwnCommands.end(agent.id)
+                    current(agent.id)
+                }
                 R_UNDO => undo(req, agent)
                 R_REVIEW => review(agent)
                 R_SHOW => http.Response.json(200, Shown { apps: http.SseHub.publish("all", http.SseFrame { event: "show", data: agent.id.clone() }) })
@@ -366,10 +380,11 @@ priv fn skills(dir: str, user: str) -> http.Response needs { vitals.core.Hub, st
 }
 
 priv fn create(req: http.Request) -> http.Response
-    needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { OwnCommands, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     let ask = req.json<NewAgent>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     let made = start_agent(ask) catch { No { status, message } => return problem(status, message) }
+    if !ask.run.is_empty() { run_own(made, ask.run) catch { No { status, message } => return problem(status, message) } }
     http.Response.json(200, made)
 }
 
@@ -417,14 +432,14 @@ priv fn insights(route: u32, req: http.Request) -> http.Response needs { vitals.
 }
 
 priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
-    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    needs { OwnCommands, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
 {
     let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
     try {
         let shown = if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? }
         if ask.from.is_empty() && answered(agent, ask.text, ask.question, shown)? { return current(agent.id) }
-        send(agent.id, ask.text, ask.from, "", shown)?
+        send(agent.id, ask.text, ask.from, if ask.from.is_empty() { told_own(vitals.core.Hub.home(), agent.id) } else { "" }, shown)?
         if agent.paused && ask.from.is_empty() {
             // Whatever they write, they are here, and may have fixed a login without telling Vitals.
             vitals.accounts.try_logins_again(vitals.core.Hub.home()) ?? ()

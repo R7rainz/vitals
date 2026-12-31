@@ -189,6 +189,7 @@ missing before you send it.
 | Start a new line | Alt+Enter, or `\` at the end of the line and then Enter |
 | Say more while it works | Type and send. Your message waits and starts right after the turn |
 | Name a file | [`@` and some letters](#name-a-file-of-the-project) |
+| Run a command yourself | [`!` and the command](#run-a-command-yourself) |
 | Stop it | Ctrl+C. What it did so far stays |
 | Send a message now, also while it thinks for long | Send it, then Ctrl+C once. That ends the turn, and your message starts. The helpers go on |
 | See what it did | Ctrl+O, or click the row that sums it up. The same closes it |
@@ -370,6 +371,18 @@ name into your message. Tab on a folder shows what is in it. Without letters you
 - What Git ignores is not in the list. In a folder without Git everything is, but for `node_modules`.
 - A name that no list knows is sent as you typed it. Esc closes the list, for a word such as `@media`.
 - On the screen with all agents, `@` at the start of your message still names an agent.
+
+### Run a command yourself
+
+**`!git status`** runs at once in the folder of the chat, without a question, in every mode and also while the agent works. It is your command and
+runs with your rights. You see what it prints while it runs, and the agent gets the command and its output with your next message.
+
+- **Ctrl+C ends it.** The agent goes on. A second Ctrl+C stops the agent, as always. A command also ends when you stop or close the chat, and when
+  Vitals ends.
+- Up brings it back, to run it again.
+- It runs in your own shell, but without your aliases, and it cannot ask you anything: a program that waits for keys gets none. Each one starts in
+  the folder of the chat, so a `cd` counts only within its own line.
+- Of a long output the start and the end are kept, 30,000 letters in all. Up to 8 can run at the same time in one chat.
 
 ### Paste
 
@@ -850,7 +863,7 @@ names.
 | `Up` | Brings back your messages and commands, one by one |
 | `Shift+Tab` | The next mode: `auto`, `plan`, `ask` |
 | `Tab` | Completes a command, or goes into a folder after `@`. Otherwise it goes to the [helpers of this chat](#watch-the-helpers-and-talk-to-them) and back |
-| `Ctrl+C` | Stops the agent. If your next message is already waiting, only this turn ends and your message starts. The helpers go on. When the agent does not work, empties the box. Twice closes the app |
+| `Ctrl+C` | Ends [your own command](#run-a-command-yourself) when one runs. Else stops the agent. If your next message is already waiting, only this turn ends and your message starts. The helpers go on. When the agent does not work, empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
 | `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |
 | `Ctrl+H` `Ctrl+J` `Ctrl+K` `Ctrl+L` | Left to the list, down to the message box, up to the chat, right again, as between windows in Vim. While you type, `Ctrl+J` stays a new line |
