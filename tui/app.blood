@@ -389,7 +389,7 @@ priv fn App.dress(mut a: App, settings: str) {
 }
 
 /// Puts on the look of the settings, on the ground of the terminal. Names the first colour that cannot be read.
-priv fn App.put_on(mut a: App) -> str {
+fn App.put_on(mut a: App) -> str {
     let (look, wrong) = Look.of(a.settings, a.seen)
     // What the terminal told is no setting, and it is asked only once.
     a.own_look = .None
@@ -405,10 +405,8 @@ fn App.learn_colours(mut a: App, ev: terminal.Event) {
     match ev {
         .Background { rgb: .Some(c), .. } => a.seen.ground = .Some(ui.tokens.PackedColor.hex(c))
         .Foreground { rgb } => a.seen.text = .Some(ui.tokens.PackedColor.hex(rgb))
-        .DeviceAttrs => {
-            a.answers += 1
-            return
-        }
+        // A terminal that told nothing gets a ground of ours.
+        .DeviceAttrs => a.answers += 1
         _ => return
     }
     let _ = a.put_on()

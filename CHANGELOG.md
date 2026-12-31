@@ -12,7 +12,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Changed
 
-- Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
+- Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. Only a terminal that does not tell its colours gets a painted ground, as before. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
 - `vitals resume`, `vitals --resume` and `/resume` show the chats of the folder you are in, also those from jcode and Claude Code. `Tab` shows all folders.
 - While your message waits for a turn, the last row says that `Ctrl+C` sends it now.
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
