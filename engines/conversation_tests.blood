@@ -1,6 +1,6 @@
 namespace vitals.engines
 
-test "a conversation is copied to the other login, and only that one" {
+test "a conversation is copied to the other login under a new id, and only that one" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -10,18 +10,23 @@ test "a conversation is copied to the other login, and only that one" {
         std.sys.Fs.write("$from/projects/-my-app/s-1.jsonl", std.bytes.of_str("one\n"))?
         std.sys.Fs.write("$from/projects/-my-app/s-2.jsonl", std.bytes.of_str("private\n"))?
         std.sys.Fs.write("$from/.credentials.json", std.bytes.of_str("secret"))?
-        assert copy_conversation(from, to, "s-1")
-        assert std.sys.Fs.read_text("$to/projects/-my-app/s-1.jsonl")? == "one\n"
+        let new = copy_conversation(from, to, "s-1")
+        assert new != "s-1" && new.len() == 36 && std.sys.Fs.read_text("$to/projects/-my-app/$new.jsonl")? == "one\n"
         assert std.sys.Fs.list("$to/projects/-my-app")?.len() == 1 && std.sys.Fs.list(to)?.len() == 1 && std.sys.Fs.list("$to/projects")?.len() == 1
-        assert std.sys.Fs.stat("$to/projects/-my-app/s-1.jsonl")?.mode & 511 == std.sys.Fs.stat("$from/projects/-my-app/s-1.jsonl")?.mode & 511
+        assert std.sys.Fs.stat("$to/projects/-my-app/$new.jsonl")?.mode & 511 == std.sys.Fs.stat("$from/projects/-my-app/s-1.jsonl")?.mode & 511
         // It went on there, and comes back with more.
-        std.sys.Fs.write("$to/projects/-my-app/s-1.jsonl", std.bytes.of_str("one\ntwo\n"))?
-        assert copy_conversation(to, from, "s-1")
-        assert std.sys.Fs.read_text("$from/projects/-my-app/s-1.jsonl")? == "one\ntwo\n"
-        assert std.sys.Fs.read_text("$to/projects/-my-app/s-1.jsonl")? == "one\ntwo\n"
+        std.sys.Fs.write("$to/projects/-my-app/$new.jsonl", std.bytes.of_str("one\ntwo\n"))?
+        let back = copy_conversation(to, from, new)
+        assert std.sys.Fs.read_text("$from/projects/-my-app/$back.jsonl")? == "one\ntwo\n"
+        // Every file that was there is as it was.
+        assert std.sys.Fs.read_text("$from/projects/-my-app/s-1.jsonl")? == "one\n" && std.sys.Fs.read_text("$to/projects/-my-app/$new.jsonl")? == "one\ntwo\n"
+        // No copy goes over a file, whatever its name.
+        assert (try copy_new("$from/projects/-my-app/s-1.jsonl", "$from/projects/-my-app/s-2.jsonl")).is_err() && std.sys.Fs.read_text("$from/projects/-my-app/s-2.jsonl")? == "private\n"
+        drop_copy(from, back)
+        assert !(std.sys.Fs.exists("$from/projects/-my-app/$back.jsonl")?) && std.sys.Fs.list("$from/projects/-my-app")?.len() == 2
         // Nothing to copy, no folder, or a name that leads somewhere else.
-        assert !copy_conversation(from, to, "s-3") && !copy_conversation("$from/none", to, "s-1") && !copy_conversation(from, to, "../-my-app/s-2")
-        assert copy_conversation(from, from, "s-3")
+        assert [copy_conversation(from, to, "s-3"), copy_conversation("$from/none", to, "s-1"), copy_conversation(from, to, "../-my-app/s-2")] == ["", "", ""]
+        assert copy_conversation(from, from, "s-3") == "s-3"
     }
 }
 

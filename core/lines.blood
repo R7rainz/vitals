@@ -10,7 +10,7 @@ pub fn take_lines(mut pending: std.bytes.Bytes, max: u64) -> Vec<str> {
     let from: u64 = 0
     for i in 0..data.len() {
         if data[i] == '\n' {
-            if i > from { out.push(std.bytes.to_str(data[from..i]) ?? mended(data[from..i])) }
+            if i > from { out.push(text_of(data[from..i])) }
             from = i + 1
         }
     }
@@ -20,7 +20,9 @@ pub fn take_lines(mut pending: std.bytes.Bytes, max: u64) -> Vec<str> {
     out
 }
 
-priv fn mended(line: [u8]) -> str {
+/// A byte that is no text becomes a sign for that.
+pub fn text_of(line: [u8]) -> str {
+    if (try std.bytes.to_str(line)) is .Ok(s) { return s }
     let b = std.bytes.Bytes.new()
     b.push_bytes(line)
     std.bytes.Bytes.into_str_lossy(move b)

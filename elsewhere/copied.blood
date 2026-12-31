@@ -1,0 +1,38 @@
+/// Finds what an old text copies of the words with which Vitals leads an agent through a record, so that a page cannot end the record itself or
+/// speak for the person. It is no wall, because the next page finds other words: that is what `ask` is for. It only quotes, and leaves nothing out.
+namespace vitals.elsewhere
+
+const COPIED: str = "(a line that copies Vitals' own words)"
+
+const HEADINGS: Vec<str> = ["The person wrote", "The person or a program wrote", "The record of an older chat", "The newest messages", "How to read it"]
+/// With anything behind it, because a word of its own stands there.
+const END: str = "The end of the record"
+
+/// The word in the headings of this record. Every line of an old text in it begins with `| `, so only ours can say it.
+pub fn word_of(record: str) -> str {
+    for line in record.split("\n") { if (try std.text.strip_prefix(line, "## $END: END-")) is .Ok(word) { return word.trim().clone() } }
+    ""
+}
+
+/// `text` as `quoted` writes it, with such lines marked.
+pub fn foreign(text: str) -> str {
+    let rules = [letters_of(l) for l in BEHIND.split("\n") if !l.is_empty()]
+    let heads = [letters_of(h) for h in HEADINGS]
+    let out: Vec<str> = []
+    for line in vitals.core.quoted(text).split("\n") {
+        let all = letters_of(line)
+        if all.starts_with(letters_of(END)) || rules.contains(all) { out.push("| $COPIED"); continue }
+        // Behind a heading can stand something that nothing else tells.
+        let (head, rest) = if (try line.split_once(":")) is .Ok(at) { (at.before.clone(), at.after.clone()) } else { (line.clone(), "") }
+        let name = if (try head.split_once("(")) is .Ok(at) { at.before.clone() } else { head.clone() }
+        out.push(if heads.contains(letters_of(name)) { "| $COPIED$rest" } else { line.clone() })
+    }
+    std.text.join(out, "\n")
+}
+
+/// Its letters alone, so no sign, blank or capital makes another line of it.
+priv fn letters_of(line: str) -> str {
+    let out = ""
+    for c in std.text.ascii_lower_str(line).chars() { if c >= 97 && c <= 122 { out.push(std.text.from_scalar(c)) } }
+    out
+}

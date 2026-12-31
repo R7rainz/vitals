@@ -21,12 +21,13 @@ fn App.jump_to_number(mut a: App, row: u64) {
     a.write_here()
 }
 
-/// The next agent below that asks something or failed, going round at the end.
+/// The next agent below that asks something or failed, going round at the end. Also one that its lead hides in the list.
 fn App.jump_to_waiting(mut a: App) {
-    let n = a.rows.len()
+    let all = [a.agents[r.at].id.clone() for r in a.all_rows()]
+    let (n, from) = (all.len(), all.index_of(a.cursor) ?? 0)
     for i in 1..n + 1 {
-        let row = (a.row_at() + i) % n
-        if a.agents[a.rows[row].at].state is "needs_you" | "failed" { return a.jump_to(row) }
+        let id = all[(from + i) % n].clone()
+        if a.find(id) is .Some(k) && a.agents[k].state is "needs_you" | "failed" { return a.go(id) }
     }
     a.say("No agent asks something or has failed", false)
 }

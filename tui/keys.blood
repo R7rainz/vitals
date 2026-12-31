@@ -108,6 +108,7 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.search_key(t.clone(), code, mods)
         return .Redraw
     }
+    if a.form is .None && !a.only_writes(code, mods) && a.holds_back() { return .Redraw }
     if a.form is .None && a.accounts is .None && mods & terminal.MOD_ALT != 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
         if a.reader.is_open() { a.next_message(code == terminal.KEY_DOWN) }
         return .Redraw
@@ -140,6 +141,11 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     }
     if mods & terminal.MOD_CTRL != 0 && code == 'g' {
         if a.overview { a.start_reading() } else { a.open_overview() }
+        return .Redraw
+    }
+    // Like the key for the list, but also while a message is typed.
+    if mods & terminal.MOD_CTRL != 0 && code == 'l' {
+        a.flip_list()
         return .Redraw
     }
     if mods & terminal.MOD_CTRL != 0 && code == 'o' && a.accounts is .None && !a.is_overview() {
@@ -272,6 +278,8 @@ pub fn way_of(code: u32) -> Way {
 
 priv fn App.list_key(mut a: App, code: u32) {
     let page = std.num.max<u64>(a.list_rows(), 2).to_i64() - 1
+    // To the left a lead takes its helpers in, to the right it shows them again.
+    if (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT) && a.fold_team(code == terminal.KEY_LEFT) { return }
     match way_of(code) {
         .Up => a.move_cursor(-1)
         .Down => a.move_cursor(1)
@@ -344,7 +352,10 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
         let next = p.clone()
         let to = std.num.clamp<i64>(p.at.to_i64() + by, 0, std.num.max<i64>(p.shown.len().to_i64() - 1, 0))
         next.at = to.to_u64()
+        next.moved = true
+        next.top = next.first(a.picker_rows())
         a.picker = .Some(next)
+        a.want_facts()
         return .Redraw
     }
     if a.form is .Some(_) || a.accounts is .Some(_) || a.has_layer() { return .None }
@@ -401,6 +412,8 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
             if at < rows.len() { a.take_offer(rows[at], a.asked.is_empty()) }
         }
         .Key { code } => return a.on_key(code, 0)
+        // As a key it would be a letter of what is being typed.
+        .List => a.flip_list()
     }
     .Redraw
 }

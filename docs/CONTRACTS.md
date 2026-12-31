@@ -8,7 +8,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 | Kind | Meaning | Uses |
 |---|---|---|
-| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
+| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. In the part of a chat that came from another program also `another` (another agent), `through` (through another program, most likely the person) and `unsure` (nobody can tell). Only `you` is certainly the person. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
 | `say` | the full answer text | `text` |
@@ -50,6 +50,7 @@ Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no te
 | `agent`, `dir`, `prompt` | who, where, what |
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
+| `origin`, `origin_at` | the chat of another program that this one goes on with, and the last line of it that came along |
 | `role` | extra instructions of its kind, empty for none |
 | `before` | the agent's events numbered below this happened before the prompt. The runner reads them when an account has to be told what happened |
 | `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
@@ -75,7 +76,7 @@ Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane
 `stop_helper`, and no word of them in their instructions), `settings` (lane E:
 `change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
 `automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone), `progress` (`show_progress`, only for helpers,
-see [How far a helper is](#how-far-a-helper-is)). They are joined in
+see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
@@ -226,8 +227,9 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 
 - **Order.** A new chat starts on the first account that is healthy and at most 97% full for its model. After that a chat stays where it
   is as long as that holds, because its conversation is cached there. Fuller accounts come last, and are still used.
-- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on under the
-  same id. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
+- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on there
+  under a new id, so it never lies over a file that is there. A copy that nothing went on with is removed. A chat that the person has in Claude Code
+  is not touched in either folder. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
   wrote since, the changed files and the newest steps.
 - **All used up.** The agent is `queued`, with `Agent.paused` true, `Agent.resumes` the time in Unix milliseconds and `doing` the text of
   the `paused` event. It takes no slot. It goes on by itself at that time, or at once when an account is added, saved, switched on or
@@ -379,6 +381,37 @@ The person can close every chat in which no turn runs. An open question stays in
 runs, so that turn has to end first. The mode stays too, and a change of the lead's mode goes on to its closed helpers. A lead no longer waits
 for a helper that the person closed, and hears how far it came. One that waits for the result of that helper does not start.
 
+## Chats of other programs
+
+`elsewhere/` reads them, and only reads. A program is a constant such as `JCODE`, a line in `source_name`, its folder in `Places`, and one file with
+three functions, which `files_in`, `file_of`, `look_at` and `read_chat` in `elsewhere/chats.blood` call: all its files with time and size, what the list
+says about one from the beginning and the end of its file, and all that happened as events, a few at a time. No file is held as a whole. What cannot be read
+is left out. What these files hold is foreign text: nothing in it runs or answers a question.
+Only plain files are read, and `value_of` and `each_line` leave out what is broken or takes too much memory, count it, and the chat says so.
+
+`copy_chat` makes a chat of ours out of one: `events.jsonl` with the times of the original, then a `note` with `why` = `elsewhere`, where what happened there ends.
+A chat of Claude Code keeps its id as `session` when an account of ours has the folder it lies in. The first turn then runs with `--resume` and
+`--fork-session`, which gives it an id of its own and leaves the file of the person alone, and with `--resume-session-at` and `Agent.origin_at`, the last
+line that came along, because the person may have gone on there since. When that conversation or that line is gone, `before.md` does it, and a `note` says so.
+The id of a chat of Claude Code in any login folder but the first is `<its id>.<8 letters that stand for the folder>`, because the same conversation can lie
+in two of them with more in one. `conversation_of` gives the id itself.
+
+Who wrote what is decided in `elsewhere/voices.blood` by the rules of the program that wrote the file. What fits none of them is `unsure`: never a wish of
+the person, and never left out in silence. The agent gets only the number of such a text. `elsewhere/way.blood` finds what the person took back in
+Claude Code or wrote in a second window: two of their messages behind the same line, of which one leads to the end. The other does not come along, and the
+note says how many. `logicalParentUuid` of a `compact_boundary` leads on, but not with `messagesSummarized`: then it names the line before a part.
+
+**Such a chat starts in `ask`**, whatever the usual mode is, because no rule in words keeps every model from what an old text asks for. A second `note` says
+so. Only the person changes that. `hold_unused` does the same at the start for one that an earlier Vitals took over and nobody has used.
+
+`before.md` beside it is what the agent is told: the newest 160,000 bytes, and the summary of the other program. Whatever others wrote goes through
+`quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up, nor the reason that was once given for a step. A word made for this one copy stands in every heading and at the end, so no text knows it (`look_back` uses
+the same one), `foreign` marks lines that copy a heading, and the rules stand once more behind that, where a model reads them last. `history` in `engines/runner.blood` hands it over like the
+summary for another account, so there is no second way for that. It grows in `<home>/coming` and moves in one step. `Agent.origin` is `<source>:<id>`, and
+the same chat is never taken over twice, also not when it is closed.
+
+Reading a whole chat can take seconds, so one thread does it, one after the other: taking over first, then counting what is on somebody's screen.
+
 ## Slots
 
 At most `vitals.slots` turns run at once, the others wait in one line. What the person sent goes first in it, and when no slot is free, one
@@ -461,6 +494,9 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |
 | `POST /api/agents/{id}/open` | | the Agent, in the lists again |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
+| `GET /api/elsewhere?from=N` | | `{chats:[{source,id,title,also,name,helper,dir,branch,model,when,bytes,asked,answer,omitted,original}],next}`, a page of the chats of other programs, the newest first, without those that go on here. `name` is what jcode calls it, and `also` its other titles. `helper` is one that only another agent wrote to: the app shows it to somebody who searches. `next` is the `from` of the next page, 0 after the last. A page can be empty. What nobody knows is empty. `omitted` is how many older messages jcode left out when it took the chat over from Claude Code, and `original` whether that one is in the list too |
+| `POST /api/elsewhere` | `{source,id}` | takes one over. 200 with `{of,id,problem,changed}` when it is here already, `changed` when the original did since, else 202, and `event: taken` tells the rest: `of` is `<source>:<id>`, `id` the new agent, or `problem` why there is none. 404 when it is not there any more |
+| `GET /api/facts?of=KEY,KEY` | | `[{of,messages,bytes,when,asked,answer}]` for chats here (their id) and elsewhere (`<source>:<id>`), 100 at most. Only those that are known. The others are counted now, each comes as `event: facts`, and the next call forgets those that wait |
 | `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |
 | `POST /api/deleted/{id}` | | the Agent, back with its history. What did not come back with it, such as a reminder, is a `note` in the chat. 404 when it is not there any more, 422 when it cannot be read. Open apps get `event: agent` |
 | `DELETE /api/deleted/{id}` | | deletes it for good. The same answer as `DELETE /api/agents/{id}`. Only for the person: no tool of an agent calls it |
@@ -495,8 +531,9 @@ The full list, with what each one does and its default, is `config/catalog.blood
 
 - `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
-- `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
-  `rgb(r, g, b)`. Empty is the app's own colour.
+- `vitals.team`: `top`, `rows` or `beside`. `vitals.widgets`: names of widgets with blanks between, or `none`.
+- `vitals.theme.name`: `mint`, `blue`, `orange`, `rose` or `light`. `vitals.theme.<part>` for `accent need bad background text strong soft live
+  selected`: `#rgb`, `#rrggbb` or `rgb(r, g, b)`, and it wins over the theme. Empty is the theme's own. `panel you line hit ran` are read and do nothing.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the
   arrows, `j`, `k` and `1` to `9` stay with the app, and two actions on one screen cannot share a key.
 

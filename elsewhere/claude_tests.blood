@@ -1,0 +1,260 @@
+namespace vitals.elsewhere
+
+const ID: str = "0a1b2c3d-1111-4222-8333-444455556666"
+
+/// A line of a session: `more` stands beside the message.
+priv fn line_of(kind: str, content: str, second: u64, more: str) -> str {
+    let model = if kind == "assistant" { ",\"model\":\"claude-opus-5-6\"" } else { "" }
+    "{\"parentUuid\":null,\"type\":\"$kind\",\"message\":{\"role\":\"$kind\"$model,\"content\":$content},\"cwd\":\"/work/shop\",\"gitBranch\":\"till\",\"entrypoint\":\"cli\",\"timestamp\":\"2026-12-01T10:00:0${second}Z\"$more}\n"
+}
+
+priv fn a_talk_of_claude() -> str {
+    std.text.join([
+        "{\"type\":\"mode\",\"mode\":\"normal\"}\n"
+        line_of("user", "\"Look at this: <b>\"", 0, ",\"isMeta\":true")
+        line_of("user", "\"Fix the till\"", 1, "")
+        "{\"type\":\"ai-title\",\"aiTitle\":\"Till rounding\"}\n"
+        line_of("assistant", "[{\"type\":\"thinking\",\"thinking\":\"Hm\",\"signature\":\"x\"}]", 2, "")
+        line_of("assistant", "[{\"type\":\"text\",\"text\":\"I look.\"}]", 2, "")
+        line_of("assistant", "[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"npm test\",\"description\":\"Run the tests\"}}]", 3, "")
+        line_of("user", "[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"1 failed\",\"is_error\":true}]", 4, "")
+        line_of("assistant", "[{\"type\":\"text\",\"text\":\"Somewhere else\"}]", 4, ",\"isSidechain\":true")
+        line_of("user", "\"This session is being continued. The till rounds.\"", 5, ",\"isCompactSummary\":true")
+        line_of("user", "\"<command-name>/compact</command-name>\"", 5, "")
+        line_of("user", "[{\"type\":\"text\",\"text\":\"[Request interrupted by user]\"}]", 6, "")
+        line_of("user", "[{\"type\":\"image\",\"source\":{}},{\"type\":\"text\",\"text\":\"[Image #1] Go on\"}]", 7, "").replace("/work/shop", "/work/shop/src")
+        line_of("assistant", "[{\"type\":\"text\",\"text\":\"Done.\"}]", 8, "")
+        line_of("assistant", "[{\"type\":\"text\",\"text\":\"API Error: 429\"}]", 9, "").replace("claude-opus-5-6", NO_REAL_MODEL)
+        "{\"type\":\"user\",\"mess"
+    ], "")
+}
+
+priv fn kept_as(text: str, name: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    let home = "/tmp/vitals-elsewhere-${vitals.core.random_hex(6) ?? "x"}"
+    std.sys.Fs.make_dir_all("$home/projects/-work-shop") ?? ()
+    std.sys.Fs.write("$home/projects/-work-shop/$name.jsonl", std.bytes.of_str(text)) ?? ()
+    home
+}
+
+test "a chat of Claude Code is listed with what its file says, under the name the person gave it" {
+    provide { std.sys.Host } {
+        for (own, title) in [("", "Till rounding"), ("{\"type\":\"custom-title\",\"customTitle\":\"My till\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"Till rounding\"}\n", "My till")] {
+            let home = kept_as("$own${a_talk_of_claude()}", ID)
+            let places = Places { claude: ["/nowhere", home.clone()] }
+            let f = files_in(places)[0]
+            let c = look_at(f) ?? Chat { source: "", id: "" }
+            assert c.title == title && conversation_of(c.id) == ID && c.source == CLAUDE && c.dir == "/work/shop" && c.branch == "till" && c.model == "claude-opus-5-6" && !c.helper
+            assert c.asked == "[Image #1] Go on" && c.answer == "Done."
+            // It lies in the second folder, and the plain id is for the first.
+            assert file_of(places, CLAUDE, c.id) is .Some(x) && x.path == f.path && file_of(places, CLAUDE, ID) is .None && file_of(places, CLAUDE, "../${c.id}") is .None
+            std.sys.Fs.remove_tree(home) ?? ()
+        }
+    }
+}
+
+test "what happened in a chat of Claude Code comes in our words, also before it was made shorter" {
+    provide { std.sys.Host } {
+        let home = kept_as(a_talk_of_claude(), ID)
+        let all: Vec<vitals.core.Event> = []
+        let told = read_chat(file_of(Places { claude: [home.clone()] }, CLAUDE, ID) ?? Found { source: "", id: "", path: "" }, { _, some => all.append_move(some.clone()); true })?
+        assert std.text.join([e.kind.clone() for e in all], " ") == "user think say tool result stopped user say done"
+        assert all[0].text == "Fix the till" && all[0].ts == 1_796_119_201_000 && all[3].text == "Run the tests" && all[3].why == "npm test" && !all[4].ok
+        assert all[6].text.contains("a picture that did not come along") && told.summary.contains("The till rounds.")
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}
+
+test "what programs and side agents did with Claude Code is no chat of a person, and neither is one without a word" {
+    provide { std.sys.Host } {
+        for (text, name) in [
+            // Vitals starts it like this too.
+            (a_talk_of_claude().replace("\"entrypoint\":\"cli\"", "\"entrypoint\":\"sdk-cli\""), ID.clone())
+            (a_talk_of_claude(), "agent-a1b2c3d4")
+            ("{\"type\":\"mode\",\"mode\":\"normal\"}\n", ID.clone())
+            (line_of("user", "\"<command-name>/clear</command-name>\"", 1, ""), ID.clone())
+        ] {
+            let home = kept_as(text, name)
+            let found = [look_at(f) is .Some(_) for f in files_in(Places { claude: [home.clone()] })]
+            assert found.all({ x => !x })
+            std.sys.Fs.remove_tree(home) ?? ()
+        }
+    }
+}
+
+test "a command of the project counts as what the person wrote, and one of Claude Code itself does not" {
+    assert as_typed("<command-message>ship</command-message>\n<command-name>/ship</command-name>\n<command-args>the till</command-args>") == "/ship the till"
+    assert as_typed("<command-message>ship</command-message>\n<command-name>/ship</command-name>") == "/ship"
+    let m = std.json.Value.parse("{\"role\":\"user\",\"content\":\"<command-name>/model</command-name>\\n<command-message>model</command-message>\\n<command-args>opus</command-args>\"}")?
+    assert heard_in(m).person.is_empty()
+}
+
+test "a chat that jcode took over from Claude Code never hides the original, which has more in it" {
+    provide { std.sys.Host } {
+        let home = kept_as(a_talk_of_claude(), ID)
+        std.sys.Fs.make_dir_all("$home/jcode/sessions") ?? ()
+        let places = Places { jcode: "$home/jcode", claude: [home.clone()] }
+        assert [f.source.clone() for f in files_in(places)] == [CLAUDE.clone()]
+        std.sys.Fs.write("$home/jcode/sessions/imported_cc_$ID.json", std.bytes.of_str("{}")) ?? ()
+        let both = files_in(places)
+        assert both.len() == 2
+        for f in both { assert (original_of(places, f) is .Some(x) && x.source == CLAUDE) == (f.source == JCODE) }
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}
+
+test "what the person wrote while Claude Code was at work comes too, and what other agents wrote does not" {
+    provide { std.sys.Host } {
+        let queued = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"commandMode\":\"prompt\",\"prompt\":\"And the docs\"MORE},\"timestamp\":\"2026-12-01T10:00:02Z\"}\n"
+        let text = std.text.join([
+            line_of("user", "\"Fix the till\"", 1, ",\"origin\":{\"kind\":\"human\"}")
+            queued.replace("MORE", ",\"origin\":{\"kind\":\"human\"}")
+            queued.replace("docs", "bill").replace("MORE", "")
+            queued.replace("MORE", ",\"origin\":{\"kind\":\"peer\"}")
+            queued.replace("MORE", ",\"isMeta\":true")
+            queued.replace("\"prompt\",\"prompt\"", "\"task-notification\",\"prompt\"").replace("MORE", "")
+            line_of("user", "\"The build is done\"", 3, ",\"origin\":{\"kind\":\"task-notification\"},\"uuid\":\"l3\"")
+            line_of("user", "\"A side agent\"", 4, ",\"isSidechain\":true,\"uuid\":\"l4\"")
+            "{\"type\":\"system\",\"uuid\":\"l5\"}\n"
+        ], "")
+        let home = kept_as(text, ID)
+        let f = file_of(Places { claude: [home.clone()] }, CLAUDE, ID) ?? Found { source: "", id: "", path: "" }
+        let said: Vec<str> = []
+        let told = read_chat(f, { _, some => for e in some { if e.kind == "user" { said.push(e.text.clone()) } }; true })?
+        assert told.last == "l3"
+        assert said == ["Fix the till", "And the docs", "And the bill"] && look_at(f) is .Some(c) && c.asked == "And the bill"
+        std.sys.Fs.remove_tree(home) ?? ()
+    }
+}
+
+/// A line that names the one before it. `n` is its number, and `before` 0 for the first one.
+priv fn linked(n: u64, before: u64, who: str, text: str, more: str = "") -> str {
+    let line = line_of(who, text, n % 10, ",\"uuid\":\"${uuid_of(n)}\"$more")
+    if before == 0 { line } else { line.replace("\"parentUuid\":null", "\"parentUuid\":\"${uuid_of(before)}\"") }
+}
+
+priv fn uuid_of(n: u64) -> str { "${10_000_000 + n}-1111-4222-8333-444455556666" }
+
+/// What comes along of a file with these lines, how many messages of the person do not, and what the agent and the person are told.
+priv fn brought(lines: Vec<str>) -> (str, u64, str, str) needs { std.sys.Host } {
+    let home = kept_as(std.text.join(lines, ""), ID)
+    let f = file_of(Places { claude: [home.clone()] }, CLAUDE, ID) ?? Found { source: "", id: "", path: "" }
+    let all: Vec<str> = []
+    let told = read_chat(f, { anew, some =>
+        if anew { all = [] }
+        for e in some { if e.kind is "user" | "say" { all.push("${if e.why == "you" { "" } else { e.why.clone() }}${e.text}") } }
+        true
+    }) ?? Told {}
+    let _ = try copy_chat(home, vitals.core.Agent { id: "a1", name: "x", dir: "/work", created: 1 }, f, "")
+    let record = std.sys.Fs.read_text(vitals.core.before_file(home, "a1")) ?? ""
+    record = record.replace(" (${word_of(record)}):", ":")
+    let events = vitals.core.read_events(home, "a1", 0, 0, 100) ?? []
+    std.sys.Fs.remove_tree(home) ?? ()
+    // The copy has what the reader gave, and nothing twice.
+    assert [e.text.clone() for e in events if e.kind is "user" | "say"].len() == all.len()
+    (std.text.join(all, ", "), told.taken_back, record, std.text.join([e.text.clone() for e in events if e.kind == "note"], "\n"))
+}
+
+test "what the person took back in Claude Code does not come along, and they are told" {
+    provide { std.sys.Host } {
+        let (one, two) = (linked(1, 0, "user", "\"One\""), linked(2, 1, "assistant", "\"Yes\""))
+        // The word of a program stands between, as after every turn there.
+        let turn = "{\"parentUuid\":\"${uuid_of(2)}\",\"type\":\"system\",\"uuid\":\"${uuid_of(3)}\"}\n"
+        let (gone, its) = (linked(4, 3, "user", "\"Delete it\""), linked(5, 4, "assistant", "\"Soon\""))
+        let (other, end) = (linked(6, 3, "user", "\"Count it\""), linked(7, 6, "assistant", "\"Three\""))
+        let (said, n, record, note) = brought([one.clone(), two.clone(), turn.clone(), gone.clone(), its.clone(), other.clone(), end.clone()])
+        assert said == "One, Yes, Count it, Three" && n == 1 && !record.contains("Delete it") && record.contains("has all messages of it")
+        assert note.contains("1 message is only in the original, because you took it back there or wrote it in another window. The agent knows the others")
+        // Back to before the first message, twice.
+        let (said, n, _, _) = brought([one.clone(), two.clone(), linked(4, 0, "user", "\"Uno\""), linked(5, 4, "assistant", "\"Si\""), linked(6, 0, "user", "\"Un\"")])
+        assert said == "Un" && n == 2
+        // Claude Code made room, and does not say after which line. All before it was said, except what was taken back there.
+        let room = "{\"parentUuid\":null,\"type\":\"system\",\"subtype\":\"compact_boundary\",\"uuid\":\"${uuid_of(8)}\"}\n"
+        let (said, n, _, _) = brought([one.clone(), two.clone(), turn.clone(), gone.clone(), its.clone(), other.clone(), end.clone(), room, linked(9, 8, "user", "\"Go on\"")])
+        assert said == "One, Yes, Count it, Three, Go on" && n == 1
+    }
+}
+
+priv fn room(n: u64, named: u64, more: str = "") -> str { "{\"parentUuid\":null,\"logicalParentUuid\":\"${uuid_of(named)}\",\"type\":\"system\",\"subtype\":\"compact_boundary\",\"uuid\":\"${uuid_of(n)}\",\"compactMetadata\":{\"trigger\":\"manual\"$more}}\n" }
+
+test "what the person took back does not come along when Claude Code made room right after, or when only a command followed" {
+    provide { std.sys.Host } {
+        let start = std.text.join([linked(1, 0, "user", "\"One\""), linked(2, 1, "assistant", "\"Yes\""), linked(3, 2, "user", "\"Delete it\""), linked(4, 3, "assistant", "\"Soon\"")], "")
+        let after = linked(6, 5, "user", "\"Go on\"")
+        let (said, n, record, _) = brought([start.clone(), room(5, 2), after.clone()])
+        assert said == "One, Yes, Go on" && n == 1 && !record.contains("Delete it") && record.contains("1 message is only in the original, because the person took it back there")
+        // A part that the person has summed up was not taken back, though the line before it is named. Nor is anything when nobody knows that line.
+        for (named, more) in [(2u64, ",\"messagesSummarized\":2"), (77, "")] {
+            let (said, n, _, note) = brought([start.clone(), room(5, named, more), after.clone()])
+            assert said == "One, Yes, Delete it, Soon, Go on" && n == 0 && note.contains("Some of these messages may be ones that you took back there. The agent knows every message")
+        }
+        for typed in ["<bash-input>ls</bash-input>", "<command-name>/init</command-name>"] {
+            let (said, n, _, _) = brought([start.clone(), linked(5, 2, "user", "\"$typed\""), linked(6, 5, "assistant", "\"Seen\"")])
+            assert said == "One, Yes, Seen" && n == 1
+        }
+        // It begins where Claude Code made room, so what was before is nowhere.
+        let (said, _, _, note) = brought([room(5, 2), after.clone()])
+        assert said == "Go on" && note.contains("not in the original either, only a summary of it. The agent knows the others")
+    }
+}
+
+test "what the person wrote in a second window is told as that when both went on at once, and never as taken back for certain" {
+    provide { std.sys.Host } {
+        let start = std.text.join([linked(1, 0, "user", "\"One\""), linked(2, 1, "assistant", "\"Yes\"")], "")
+        let (two, answer, three) = (linked(3, 2, "user", "\"In two\""), linked(4, 3, "assistant", "\"Ok\""), linked(5, 2, "user", "\"In one\""))
+        let (said, n, _, note) = brought([start.clone(), two.clone(), answer.clone(), three.clone(), linked(6, 4, "user", "\"More in two\""), linked(7, 5, "assistant", "\"Fine\"")])
+        assert said == "One, Yes, In one, Fine" && n == 0 && note.contains("2 messages are only in the original, because you wrote them in another window there. The agent knows the others")
+        // One after the other looks the same as going back.
+        let (_, n, _, note) = brought([start.clone(), two.clone(), answer.clone(), three.clone()])
+        assert n == 1 && note.contains("because you took it back there or wrote it in another window")
+    }
+}
+
+priv fn step(n: u64, before: u64) -> str { linked(n, before, "assistant", "[{\"type\":\"tool_use\",\"id\":\"t$n\",\"name\":\"Read\",\"input\":{}}]") }
+priv fn brings(n: u64, before: u64) -> str { linked(n, before, "user", "[{\"type\":\"tool_result\",\"tool_use_id\":\"t$before\",\"content\":\"x\"}]") }
+
+test "what only stands beside the way to the end is not taken for something taken back" {
+    provide { std.sys.Host } {
+        let one = linked(1, 0, "user", "\"One\"")
+        // Two steps at once, and the person wrote in between.
+        let (said, n, _, _) = brought([one.clone(), step(2, 1), step(3, 2), brings(4, 2), linked(5, 4, "user", "\"And this\""), brings(6, 3), linked(7, 6, "assistant", "\"Done\"")])
+        assert said == "One, And this, Done" && n == 0
+        // News of a program and a message of the person at the same moment.
+        let news = linked(3, 2, "user", "\"The build is done\"", ",\"origin\":{\"kind\":\"task-notification\"}")
+        let (said, n, _, _) = brought([one.clone(), linked(2, 1, "assistant", "\"Yes\""), linked(4, 2, "user", "\"Now the bill\""), news, linked(5, 3, "user", "\"Good\"")])
+        assert said == "One, Yes, Now the bill, Good" && n == 0
+        // Files that do not say which line came before.
+        let (said, n, _, _) = brought([l.replace("\"parentUuid\":null,", "") for l in [one.clone(), linked(2, 0, "assistant", "\"Yes\""), linked(3, 0, "user", "\"Two\"")]])
+        assert said == "One, Yes, Two" && n == 0
+        let (said, _, _, _) = brought([one.clone(), linked(2, 77, "assistant", "\"Yes\""), linked(3, 2, "user", "\"Two\"")])
+        assert said == "One, Yes, Two"
+    }
+}
+
+test "what the person wrote with a no is theirs, and the same words in what a step brought are not" {
+    provide { std.sys.Host } {
+        let no = "Error: The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:\\nUse the bin\\nplease"
+        let result = "[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"$no\",\"is_error\":true}]"
+        let one = linked(1, 0, "user", "\"One\"")
+        for (more, said) in [
+            (",\"toolDenialKind\":\"user-rejected\",\"toolUseResult\":\"$no\"", "One, Use the bin\nplease")
+            (",\"toolDenialKind\":\"user-rejected\",\"toolUseResult\":\"$no\\n\\nNote: The user's next message may contain a correction.\"", "One, Use the bin\nplease")
+            (",\"toolDenialKind\":\"user-rejected\",\"toolUseResult\":\"User rejected tool use\"", "One")
+            (",\"toolUseResult\":\"$no\"", "One")
+        ] {
+            let (all, _, record, _) = brought([one.clone(), linked(2, 1, "user", result, more)])
+            assert all == said && record.contains("The person wrote:\n| Use the bin\n| please\n") == (said != "One")
+        }
+    }
+}
+
+test "what came to Claude Code through another program is told as that" {
+    provide { std.sys.Host } {
+        let (said, _, record, _) = brought([linked(1, 0, "user", "\"One\"", ",\"promptSource\":\"typed\""), linked(2, 1, "user", "\"Two\"", ",\"promptSource\":\"sdk\"")])
+        for (source, theirs) in [("typed", true), ("sdk", false)] {
+            let home = kept_as(linked(1, 0, "user", "\"One\"", ",\"promptSource\":\"$source\""), ID)
+            assert file_of(Places { claude: [home.clone()] }, CLAUDE, ID) is .Some(f) && look_at(f) is .Some(c) && c.asked == "One" && c.theirs == theirs
+            std.sys.Fs.remove_tree(home) ?? ()
+        }
+        assert said == "One, throughTwo" && record.contains("\nThe person or a program wrote:\n| Two\n") && record.contains("\nThe person wrote:\n| One\n")
+    }
+}

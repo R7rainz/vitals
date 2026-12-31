@@ -60,12 +60,13 @@ class App:
     def __init__(self, home, width=80, height=24, env=None, caught=False, words=()):
         self.size, self.out = (height, width), ""
         self.before = fresh_terminal()
+        path = computer.pretend(home)  # not in the child, which should do nothing but become the app
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
             as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
-                      {"PATH": computer.pretend(home), "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+                      {"PATH": path, "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
 
     def resize(self, height):
@@ -108,8 +109,9 @@ class App:
     def close(self):
         if self.pid:
             os.kill(self.pid, signal.SIGKILL)
+        os.close(self.fd)  # first: on a Mac a program does not end while what it wrote to its terminal waits for a reader
+        if self.pid:
             os.waitpid(self.pid, 0)
-        os.close(self.fd)
 
 
 class Tui(unittest.TestCase):
@@ -211,12 +213,12 @@ class Tui(unittest.TestCase):
         app.keys("step mauve", ENTER)
         self.see(app, "Test answer from one", 15)
         other = self.open()
-        self.see(other, "1 agent")
+        self.see(other, "Test answer from one")
         app.keys(ESC, "x")
         self.see(app, 'Delete "step mauve"? /deleted brings it back')
         app.keys("y")
         self.see(app, "step mauve is deleted. /deleted brings it back")
-        self.gone(other, "1 agent")
+        self.gone(other, "Test answer from one")
         app.keys("/deleted", ENTER)  # letters go into the box of the new chat already
         self.see(app, "Deleted chats,")
         app.keys("\x18")  # Ctrl+X, and then no
@@ -232,10 +234,10 @@ class Tui(unittest.TestCase):
         app.keys("step mauve", ENTER)
         self.see(app, "Test answer from one", 15)
         other = self.open()
-        self.see(other, "1 agent")
+        self.see(other, "Test answer from one")
         app.keys("/close", ENTER)
         self.see(app, "step mauve is closed. /closed shows it")
-        self.gone(other, "1 agent")
+        self.gone(other, "Test answer from one")
         app.keys("/closed", ENTER)
         self.see(app, "Closed chats")
         app.keys(ENTER)
@@ -297,10 +299,11 @@ class Tui(unittest.TestCase):
         id = self.new("Asker", "step")
         self.until(lambda: self.agent(id)["state"] == "idle")
         self.call("POST", f"/api/agents/{id}/need", {"text": "Which **colour**?"})
-        self.see(app, "Asker asks: Which colour?")
-        self.see(app, "Esc, then a to answer")
-        app.keys(ESC, "a")
-        self.assertNotIn(squeeze("Asker asks"), self.see(app, "Your answer"))  # its chat shows the question
+        self.see(app, "1 asks you")
+        app.keys(ESC)
+        self.see(app, "a answer")
+        app.keys("a")
+        self.assertIn(squeeze("Which colour?"), self.see(app, "Answer Asker"))  # its chat shows the question
         app.keys("Blue", ENTER)
         self.gone(app, "asks you")
         self.see(app, "Blue")
@@ -365,7 +368,7 @@ class Tui(unittest.TestCase):
         app.keys(ESC, "S")
         self.see(app, "1 agent was cut off", 12)
         self.chat(app, "Painter")
-        self.see(app, "CHANGED new half.txt")
+        self.see(app, "new half.txt")
         app.keys(ESC, "u", "y")
         shown = self.see(app, "undo anyway")
         self.assertIn(squeeze("edits you made yourself"), shown)
@@ -384,7 +387,7 @@ class Tui(unittest.TestCase):
         id = self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})["id"]
         self.see(app, "1 agent")
         self.chat(app, "Painter")
-        self.see(app, "CHANGED work.txt")
+        self.see(app, "work.txt")
         app.keys(ESC, "p")
         self.see(app, "Command that proves the work")
         app.keys("grep -q line work.txt", ENTER)
@@ -395,7 +398,7 @@ class Tui(unittest.TestCase):
         self.see(app, "is checked from now on")
         self.assertEqual(self.call("GET", f"/api/agents/{id}/check")["command"], "grep -q line work.txt")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
-        self.see(app, "PROVED")
+        self.see(app, "proved")
         app.keys("R", "y")
         self.see(app, "Review of")
 
@@ -507,7 +510,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
         self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})
         self.see(app, "1 agent")
         self.chat(app, "Painter")
-        self.see(app, "CHANGED work.txt")
+        self.see(app, "work.txt")
         app.keys(ESC, "u", "n")
         with open(f"{repo}/work.txt") as f:
             self.assertNotEqual(f.read(), "mine\n")
@@ -530,7 +533,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
         os.kill(app.pid, signal.SIGKILL)
         self.assertEqual(os.stat(f"{self.home}/data/drafts.json").st_mode & 0o777, 0o600)
         again = self.open()
-        self.see(again, "1 agent")
+        self.see(again, "Baker")
         self.chat(again, "Baker")
         self.see(again, "half a thought")
         again.keys(" more", ENTER)
@@ -626,7 +629,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
         self.see(app, "2 of 3")
         app.keys(ESC)
         app = self.open(words=["resume"])
-        self.see(app, "Find an agent")
+        self.see(app, "Continue a chat")
         app.keys(ENTER, "/resume painter", ENTER)  # the name it has in other apps
         self.see(app, "step mauve")
         app.keys("/exit", ENTER)
@@ -696,6 +699,8 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
             json.dump([{"id": "fake", "kind": "claude", "config_dir": cfg}], f)
         with open(f"{self.home}/data/vitals.lua", "w") as f:
             f.write('vitals.updates = "off"')
+        with open(f"{self.home}/data/view.json", "w") as f:  # who has found the commands sees the numbers in the last row instead of keys
+            json.dump({"told": ["welcome", "steps", "agents"], "used": [{"name": "help", "n": 1}]}, f)
         app = self.open(height=40, env={"VITALS_CLAUDE": fake})
         self.see(app, "one@example.com")
         # In another terminal. By itself the app looks after up to a minute, and at once when the list opens.
@@ -719,7 +724,7 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app = self.open()
         self.see(app, "No agents yet")
         app.keys("step step", ENTER)
-        self.assertNotIn("notes.txt", self.see(app, "looked at 1 file"))
+        self.assertNotIn("notes.txt", self.see(app, "Read 1 file"))
         app.keys("\x0f")
         self.see(app, "notes.txt")
         app.keys("\x0f")
@@ -738,7 +743,7 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app = self.open()
         self.see(app, "No agents yet")
         app.keys("step " + "slow " * 30, ENTER)
-        self.see(app, "1 working")
+        self.see(app, "Ctrl+C stop")
         id = self.call("GET", "/api/state")["agents"][0]["id"]
         app.keys("step later", ENTER)
         self.see(app, "next: step later")
@@ -760,6 +765,30 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.chat(app, "Evil")
         self.see(app, "Test answer")
         self.assertNotIn("\x1b]0;hacked", app.out)
+
+    def test_a_console_without_dots_gets_a_line(self):
+        app = self.open(env={"TERM": "linux"})
+        self.see(app, "No agents yet")
+        self.see(app, "Ready to work")  # the settings are there by then
+        self.assertIn("\u2581" * 20, app.screen())
+        self.assertNotIn("\u2824", app.screen())
+
+    def test_the_caret_stays_in_the_text_field_while_commands_are_offered(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("/")
+        self.see(app, "/plan")
+        self.until(lambda: app.screen() and re.findall(r"\x1b\[\?25([hl])", app.out)[-1:] == ["h"])
+
+    def test_the_caret_has_the_colour_of_the_theme_until_the_app_ends(self):
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.theme.name = "light"')
+        app = self.open(env={"COLORTERM": "truecolor"})
+        self.see(app, "No agents yet")
+        self.until(lambda: app.screen() and re.findall(r"\x1b\]12;([^\x07\x1b]*)", app.out)[-1:] == ["#000000"])
+        os.kill(app.pid, signal.SIGSEGV)
+        app.end()
+        self.assertGreater(app.out.rfind("\x1b]112"), app.out.rfind("\x1b]12;"))
 
     def test_ground_is_black_and_settings_win(self):
         app = self.open(env={"COLORTERM": "truecolor"})
@@ -859,26 +888,26 @@ if os.fork() == 0:
         app = self.open(width=142, height=43)
         self.see(app, "No agents yet")
         lead = self.new("Lead", "step")
-        self.see(app, "AGENTS 1")  # in a tall window the label stands over the number
+        self.see(app, "1 agent")
         self.chat(app, "Lead")
         ids = {name: self.helper(lead, name) for name in ("Baker", "Miller")}
         self.see(app, "Tab helpers")
         # The one that asks comes into the light, and the keys stay with the chat.
         self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
         shown = self.see(app, "Which bread?")
-        self.assertIn(squeeze("Baker  Asks you"), shown)
+        self.assertIn(squeeze("Baker  Which bread?  asks you"), shown)
         self.assertIn("Testanswer", shown)  # the chat is still there
         app.keys("\t")
-        self.see(app, "Baker  Your answer")
+        self.see(app, "Answer Baker")
         app.keys("Rye", ENTER)
         # The arrow goes to the next one, and what is typed there is for that one.
         app.keys(DOWN)
-        self.see(app, "› ● Miller")
+        self.see(app, "› Miller")
         app.keys("More flour", ENTER)
         app.keys("\t")
         self.see(app, "Tab helpers")
-        app.size = (24, 80)  # no room beside the chat, so the rows stand above the message line
-        shown = self.see(app, "● Miller")
+        app.size = (24, 80)
+        shown = self.see(app, "Miller")
         self.assertIn("Testanswer", shown)
         app.size = (43, 142)
         self.finish("Baker")

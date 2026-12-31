@@ -1,0 +1,264 @@
+/// Messages in the form of Anthropic's API, which jcode and Claude Code both keep: what was said in one, by whom, and what happened in it.
+/// And what a list says about a chat, put together from a few of its messages.
+namespace vitals.elsewhere
+
+/// jcode writes the name of a picture behind the result of the step that looked at it.
+const PICTURE_NAME: str = "[Attached image associated with the preceding tool result: "
+const INTERRUPTED: str = "[Request interrupted by user"
+
+/// jcode's names for tools that we show in a way of their own.
+const SAME_TOOL: Vec<(str, str)> = [("bash", "Bash"), ("read", "Read"), ("write", "Write"), ("edit", "MultiEdit"), ("grep", "Grep"), ("glob", "Glob"), ("webfetch", "WebFetch")]
+
+/// What stands beside the messages.
+struct About {
+    title: str = ""
+    /// The one the person gave it, and all other titles it has, for whoever searches.
+    named: str = ""
+    also: str = ""
+    dir: str = ""
+    branch: str = ""
+    model: str = ""
+    /// Whether a program started it, and no person.
+    by_program: bool = false
+    summary: str = ""
+}
+
+/// Takes a better title. The one before can still be searched for.
+fn About.name_it(mut a: About, title: str) {
+    if title == a.title { return }
+    if !a.title.is_empty() { a.also = "${a.also} ${a.title}".trim().clone() }
+    a.title = title.clone()
+}
+
+/// A chat as the list needs it: from the beginning of its file, then from the end. What comes later counts. `began` is what the person wrote
+/// first, and `task` what another agent asked for, when this is a helper's. `by` is as in `Reading`, and `theirs` about `asked`.
+struct Glimpse { about: About = About {}, began: str = "", asked: str = "", answer: str = "", task: str = "", name: str = "", omitted: u64 = 0, by: str = "you", theirs: bool = false }
+
+fn Glimpse.hear(mut g: Glimpse, m: std.json.Value) {
+    if vitals.engines.text_at(m, "role") != "user" {
+        let said: Vec<str> = []
+        for t in texts_in(m) { for e in said_in_words(t) { if e.kind == "say" { said.push(e.text.clone()) } } }
+        if !said.is_empty() { g.answer = glance(std.text.join(said, "\n\n"), MAX_GLANCE) }
+        return
+    }
+    let h = heard_in(m)
+    g.omitted = std.num.max(g.omitted, h.omitted)
+    if !h.task.is_empty() { g.task = glance(h.task, MAX_GLANCE) } else if !h.person.is_empty() { g.hear_words(h.person) }
+}
+
+fn Glimpse.hear_words(mut g: Glimpse, said: str) {
+    g.asked = glance(said, MAX_GLANCE)
+    g.theirs = g.by == "you"
+    if g.began.is_empty() { g.began = g.asked.clone() }
+}
+
+/// `.None` when nobody asked for anything in it.
+fn Glimpse.chat(g: Glimpse, f: Found) -> Option<Chat> {
+    let asked = if g.asked.is_empty() { g.began.clone() } else { g.asked.clone() }
+    if g.about.by_program || asked.is_empty() && g.task.is_empty() { return .None }
+    let first = if g.began.is_empty() { g.task.clone() } else { g.began.clone() }
+    .Some(Chat {
+        source: f.source.clone(), id: f.id.clone(), when: f.when, bytes: f.bytes,
+        title: if g.about.title.is_empty() { glance(first, MAX_TITLE) } else { g.about.title.clone() }, also: g.about.also.clone(), name: g.name.clone(),
+        // When a person wrote to it after its task, it is theirs all the same.
+        helper: asked.is_empty(), asked: if asked.is_empty() { g.task.clone() } else { asked },
+        dir: g.about.dir.clone(), branch: g.about.branch.clone(), model: g.about.model.clone(), answer: g.answer.clone(), omitted: g.omitted,
+        theirs: !g.asked.is_empty() && g.theirs,
+    })
+}
+
+/// What is known while a chat is read from its beginning.
+fn Reading.of(f: Found) -> Reading { Reading { turns: Turns { until: f.when + DAY_MS } } }
+
+struct Reading {
+    /// Who wrote what stands on the person's side.
+    by: str = "you"
+    turns: Turns = Turns {}
+    /// Tools by the id of the call, because a result only carries that.
+    tools: Map<str, str> = Map.new()
+    /// See `Heard`.
+    omitted: u64 = 0
+    summary: str = ""
+}
+
+/// One message as what happened in it. Unknown parts give nothing: the formats grow over time.
+fn Reading.take(mut r: Reading, m: std.json.Value, ts: u64, mut out: Vec<vitals.core.Event>) {
+    let theirs = vitals.engines.text_at(m, "role") == "user"
+    if !theirs && vitals.engines.text_at(m, "role") != "assistant" { return }
+    if theirs {
+        if texts_in(m).any({ t => t.starts_with(INTERRUPTED) }) { r.turns.stop(ts, mut out) }
+        let h = heard_in(m)
+        r.omitted += h.omitted
+        if !h.summary.is_empty() { r.summary = h.summary.clone() }
+        for (ok, text) in h.results { r.turns.add(vitals.core.Event { kind: "result", ok, detail: vitals.engines.clip(text, vitals.engines.MAX_DETAIL) }, ts, mut out) }
+        let own = if h.unsure.is_empty() && h.task.is_empty() { with_pictures(h.person, m) } else { "" }
+        for (said, by) in [(own, r.by.clone()), (h.unsure.clone(), vitals.core.UNSURE), (h.task.clone(), vitals.core.ANOTHER)] { if !said.is_empty() { r.turns.prompt(said, by, ts, mut out) } }
+    }
+    let .Some(content) = m.get_view("content") else { return }
+    if !theirs && content.as_str() is .Some(s) { for e in said_in_words(s) { r.turns.add(e, ts, mut out) } }
+    for i in 0..content.len() {
+        let .Some(block) = content.at_view(i) else { continue }
+        if !theirs && vitals.engines.text_at(block, "type") == "text" { for e in said_in_words(vitals.engines.text_at(block, "text")) { r.turns.add(e, ts, mut out) } }
+        if r.event_of(block) is .Some(e) { r.turns.add(e, ts, mut out) }
+        // The picture itself does not come along.
+        let last = out.len()
+        if theirs && last > 0 && out[last - 1].kind == "result" && picture_named(vitals.engines.text_at(block, "text")) is .Some(name) { out[last - 1].detail.push("\n[a picture that did not come along: $name]") }
+    }
+}
+
+priv fn picture_named(text: str) -> Option<str> {
+    let rest = (try std.text.strip_prefix(text.trim(), PICTURE_NAME)).ok() ?? return .None
+    .Some(glance((try std.text.strip_suffix(rest, "]")).ok() ?? rest, MAX_GLANCE))
+}
+
+/// Of every part but a text, which is somebody's words.
+fn Reading.event_of(mut r: Reading, block: std.json.Value) -> Option<vitals.core.Event> {
+    match vitals.engines.text_at(block, "type") {
+        "anthropic_thinking" | "thinking" => {
+            let thought = vitals.engines.text_at(block, "thinking")
+            if thought.trim().is_empty() { .None } else { .Some(vitals.core.Event.of("think", thought)) }
+        }
+        "tool_use" => {
+            let (name, id) = (vitals.engines.text_at(block, "name"), vitals.engines.text_at(block, "id"))
+            let e = step_of(name, if block.get_view("input") is .Some(x) { with_reason(x) } else { "" }, id)
+            r.tools.insert(id, e.tool.clone())
+            .Some(e)
+        }
+        "tool_result" => {
+            let id = vitals.engines.text_at(block, "tool_use_id")
+            let bad = block.get_view("is_error") is .Some(b) && b.as_bool() == .Some(true)
+            .Some(vitals.core.Event { kind: "result", ok: !bad, call: id.clone(), tool: r.tools.remove(id) ?? "", detail: vitals.engines.clip(vitals.engines.result_text(block), vitals.engines.MAX_DETAIL) })
+        }
+        _ => .None
+    }
+}
+
+priv fn step_of(name: str, input: str, call: str) -> vitals.core.Event {
+    let known = SAME_TOOL.find({ t => t.0 == name })
+    let tool = if known is .Some(t) { t.1.clone() } else { name.clone() }
+    let (text, why) = vitals.engines.describe(tool, input)
+    vitals.core.Event { kind: "tool", text, why, tool, detail: vitals.engines.clip(input, vitals.engines.MAX_INPUT), call: call.clone() }
+}
+
+/// What the agent said in a text. When jcode took the chat over from Claude Code, the steps between are in there too.
+fn said_in_words(text: str) -> Vec<vitals.core.Event> {
+    let (out, words, step): (Vec<vitals.core.Event>, Vec<str>, str) = ([], [], "")
+    for line in std.text.split(text, "\n") {
+        // The line behind the name has all that the step was given.
+        if !step.is_empty() { out.push(step_of(step, line, "")); step = ""; continue }
+        if imported_call(line) is .Some(name) {
+            let said = std.text.join(words, "\n")
+            if !said.trim().is_empty() { out.push(vitals.core.Event.of("say", said.trim())) }
+            words = []
+            step = name
+            continue
+        }
+        words.push(line.clone())
+    }
+    if !step.is_empty() { out.push(step_of(step, "", "")) }
+    if out.is_empty() { return if text.trim().is_empty() { [] } else { [vitals.core.Event.of("say", text)] } }
+    let said = std.text.join(words, "\n")
+    if !said.trim().is_empty() { out.push(vitals.core.Event.of("say", said.trim())) }
+    out
+}
+
+/// jcode calls the reason of a step `intent`, and we `description`.
+fn with_reason(input: std.json.Value) -> str {
+    let why = vitals.engines.text_at(input, "intent")
+    if why.is_empty() || input.get_view("description") is .Some(_) { return input.encode() }
+    let .Object { keys, values } = input else { return input.encode() }
+    let (k, v) = (keys.clone(), values.clone())
+    k.push("description")
+    v.push(std.json.Value.parse(std.json.encode(why)) ?? return input.encode())
+    std.json.Value.Object { keys: k, values: v }.encode()
+}
+
+/// The texts of a message. Its content is one text, or a list of parts.
+fn texts_in(m: std.json.Value) -> Vec<str> { [t.trim().clone() for t in raw_texts_in(m)] }
+
+fn raw_texts_in(m: std.json.Value) -> Vec<str> {
+    let .Some(content) = m.get_view("content") else { return [] }
+    if content.as_str() is .Some(s) { return [s] }
+    let out: Vec<str> = []
+    for i in 0..content.len() {
+        if content.at_view(i) is .Some(b) && vitals.engines.text_at(b, "type") == "text" { out.push(vitals.engines.text_at(b, "text")) }
+    }
+    out
+}
+
+fn has_kind(m: std.json.Value, kind: str) -> bool {
+    let .Some(content) = m.get_view("content") else { return false }
+    for i in 0..content.len() { if content.at_view(i) is .Some(b) && vitals.engines.text_at(b, "type") == kind { return true } }
+    false
+}
+
+/// Pictures do not come along, and the person sees where one was. Those beside what a step brought are the step's.
+fn with_pictures(said: str, m: std.json.Value) -> str {
+    let n: u64 = 0
+    if m.get_view("content") is .Some(content) {
+        for i in 0..content.len() {
+            let .Some(b) = content.at_view(i) else { continue }
+            let kind = vitals.engines.text_at(b, "type")
+            if kind == "tool_result" { return said.clone() }
+            if kind is "image" | "video" || PICTURE_GONE.any({ s => vitals.engines.text_at(b, "text").trim().starts_with(s) }) { n += 1 }
+        }
+    }
+    if n == 0 { said.clone() } else { "$said\n\n[${if n == 1 { "a picture that" } else { "$n pictures that" }} did not come along]".trim().clone() }
+}
+
+/// More parts than this in one value, such as a list of numbers, take a hundred times the memory of their text.
+const MAX_PARTS: u64 = 200_000
+
+/// One value of a file. `.None` for what is broken, and for what nobody should hold in memory.
+fn value_of(text: str) -> Option<std.json.Value> {
+    if text.len() > MAX_PARTS && parts_in(std.bytes.of_str(text)) > MAX_PARTS { return .None }
+    (try std.json.Value.parse(text)).ok()
+}
+
+/// How many commas stand outside of texts.
+priv fn parts_in(data: [u8]) -> u64 {
+    let (n, at, in_text): (u64, u64, bool) = (0, 0, false)
+    while at < data.len() {
+        at = if in_text { std.bytes.find_byte2(data, at, data.len(), '"', '\\') } else { std.bytes.find_byte2(data, at, data.len(), '"', ',') }
+        if at >= data.len() { break }
+        match data[at] {
+            '\\' => at += 1
+            '"' => in_text = !in_text
+            _ => n += 1
+        }
+        at += 1
+    }
+    n
+}
+
+/// Gives `take` the JSON objects of a file that has one in each line, a few at a time, until it says `false`. Returns whether it never did, and
+/// how many lines are broken or too much. A last line that is still being written is left out. `start` is how each object begins: a crash can
+/// leave half a line, and then the next one stands right behind it.
+fn each_line(fd: std.os.Fd, start: str, take: Vec<std.json.Value> -> bool) -> (bool, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (at, pending): (u64, std.bytes.Bytes) = (0, std.bytes.Bytes.new())
+    let (left_out, skips): (u64, bool) = (0, false)
+    loop {
+        let piece = piece_of(fd, at, BLOCK)?
+        if piece.is_empty() { return (true, left_out) }
+        at += piece.len()
+        let data = piece.view_of()
+        let from: u64 = 0
+        let ends = std.bytes.find_byte_opt(data, '\n')
+        // Looked for only where one can end, because a line of many MB comes in many pieces.
+        if ends is .None && !skips {
+            pending.push_bytes(data)
+            if pending.len() > MAX_VALUE { pending = std.bytes.Bytes.new(); skips = true }
+        }
+        let first = ends ?? continue
+        if skips { skips = false; left_out += 1; from = first + 1 }
+        pending.push_bytes(data[from..])
+        let all: Vec<std.json.Value> = []
+        for line in vitals.core.take_lines(mut pending, MAX_VALUE) {
+            if value_of(line) is .Some(v) { all.push(v); continue }
+            left_out += 1
+            let behind = std.text.rfind(line, start) ?? 0
+            if behind > 0 && value_of(line[behind..]) is .Some(v) { all.push(v) }
+        }
+        if !take(all) { return (false, left_out) }
+    }
+}

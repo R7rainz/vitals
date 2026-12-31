@@ -8,15 +8,23 @@ test "colours from the settings are read, and others are named" {
     assert l.mark == ui.tokens.PackedColor.hex(0xFF0000) && l.ground == Look {}.ground
 }
 
-test "the list of settings tells the colours as they are, and no accent looks like another" {
+test "the list of settings tells the colours as they are, and old names are still taken" {
     let l = Look {}
-    let all = [l.live, l.bad, l.need, l.mark, l.hit, l.ran]
-    for i in 0..all.len() {
-        for j in 0..i { assert all[i] != all[j] }
-    }
-    for (name, c) in [("accent", l.mark), ("panel", l.panel), ("you", l.you), ("text", l.text), ("strong", l.strong), ("soft", l.soft), ("line", l.line), ("live", l.live), ("bad", l.bad), ("need", l.need), ("hit", l.hit), ("ran", l.ran)] {
+    for (name, c) in [("accent", l.mark), ("text", l.text), ("strong", l.strong), ("soft", l.soft), ("bad", l.bad), ("need", l.need), ("background", l.ground)] {
         assert vitals.config.knobs().any({ k => k.name == "theme.$name" && colour_of(k.default) == .Some(c) })
     }
+    for name in ["panel", "you", "line", "hit", "ran"] { assert !vitals.config.knobs().any({ k => k.name == "theme.$name" }) }
+}
+
+test "the accent is for what is alive too, and a colour of the person wins over the theme" {
+    let (l, wrong) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { name: "light", accent: "#aa0000" } })
+    let light = vitals.config.theme_called("light")
+    assert wrong.is_empty() && l.mark == ui.tokens.PackedColor.hex(0xAA0000) && l.live == l.mark && colour_of(light.background) == .Some(l.ground)
+    let (own, _) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { accent: "#aa0000", live: "#00aa00" } })
+    assert own.live != own.mark && own.need == Look {}.need
+    // A name nobody knows is said when the file is read. Here it is the usual look.
+    let (none, _) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { name: "nope" } })
+    assert none.mark == Look {}.mark
 }
 
 test "the key to close a chat gives way to one the person picked" {
@@ -42,33 +50,38 @@ test "every key and colour in the list of settings has its place here" {
     }
 }
 
-/// The light colours in docs/GUIDE.md.
-priv fn light_look() -> Look {
-    let (l, wrong) = Look.of(vitals.config.Settings { theme: vitals.config.Theme {
-        background: "#FFFFFF", text: "#1E2423", strong: "#000000", soft: "#56615E", panel: "#F1F3F2", line: "#E3E8E6", you: "#DCE9FB", selected: "#B9D4F7"
-        accent: "#0A56C8", live: "#006B4B", ran: "#633AC6", hit: "#00667E", need: "#B0186A", bad: "#B81427"
-    } })
-    assert wrong.is_empty()
-    l
-}
-
 priv fn contrast(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> f32 { ui.tokens.contrast_ratio(a.raw() & 0xFFFFFF, b.raw() & 0xFFFFFF) }
 
-test "every text can be read on its ground, on black and on white" {
-    assert contrast(Look {}.ground, Look {}.strong) > 20.9
-    for l in [Look {}, light_look()] {
-        let t = l.theme(.Truecolor)
-        for ground in [Ground.Plus, .Minus, .Panel, .You, .Ask] {
-            for ink in [Ink.Text, .Soft, .Word, .Called, .Code, .Live, .Bad] { assert contrast(l.pen(ink, t).foreground, l.ground_of(ground, t)) >= 4.5 }
-        }
-        // These bring their own ground.
-        for ink in [Ink.New, .Gone, .Need, .Proved, .Wrong, .Tag { of: .Looked }, .Tag { of: .Changed }, .Tag { of: .Ran }, .Tag { of: .Others }, .Tag { of: .Quiet }, .Tag { of: .Bad }] {
-            let s = l.pen(ink, t)
-            assert contrast(s.foreground, s.background) >= 4.5
-        }
-        for n in 0..6u64 {
-            for ground in [l.ground, l.panel, l.line] { assert contrast(l.pen(.Voice { n }, t).foreground, ground) >= 4.5 }
-            for m in 0..n { assert l.pen(.Voice { n }, t).foreground != l.pen(.Voice { n: m }, t).foreground }
-        }
+/// How much `a` and `b` differ in their share of red, green and blue, whatever their brightness.
+priv fn apart(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> u64 {
+    let far: u64 = 0
+    for s in [16u32, 8, 0] {
+        let (x, y) = ((a.raw() >> s & 255).to_i64(), (b.raw() >> s & 255).to_i64())
+        far = std.num.max<u64>(far, if x > y { (x - y).to_u64() } else { (y - x).to_u64() })
     }
+    far
+}
+
+test "in every theme every text can be read, and what needs the person has a colour of its own" {
+    assert contrast(Look {}.ground, Look {}.strong) > 20.9
+    for theme in vitals.config.themes() {
+        let (l, wrong) = Look.of(vitals.config.Settings { theme: vitals.config.Theme { name: theme.name.clone() } })
+        assert wrong.is_empty()
+        let t = l.theme(.Truecolor)
+        for ink in [Ink.Text, .Quiet, .Soft, .Strong, .Live, .Bad, .Need, .Ask, .Mark, .You, .Hit, .Code, .Link, .Word, .Called, .New, .Gone, .Change] { assert contrast(l.pen(ink, t).foreground, l.ground) >= 4.5 }
+        let chosen = l.chosen(l.pen(.Text, t), t)
+        assert contrast(chosen.foreground, chosen.background) >= 4.5
+        assert apart(l.need, l.mark) >= 60 && apart(l.need, l.bad) >= 60 && apart(l.mark, l.bad) >= 60
+        // Rank comes from these three, so they must not look alike.
+        assert contrast(l.strong, l.ground) > contrast(l.text, l.ground) && contrast(l.text, l.ground) > contrast(l.pen(.Quiet, t).foreground, l.ground) && contrast(l.pen(.Quiet, t).foreground, l.ground) > contrast(l.soft, l.ground)
+        // Nothing has a ground of its own.
+        for ink in [Ink.Need, .Ask, .New, .Gone, .You] { assert l.pen(ink, t).background == ui.tokens.PackedColor.default() }
+    }
+}
+
+test "without colour, bold and underline say what colours say" {
+    let l = Look {}
+    let t = l.theme(.Mono)
+    for ink in [Ink.Text, .Soft, .Need, .You, .Link, .Bad] { assert l.pen(ink, t).foreground == ui.tokens.PackedColor.default() }
+    assert l.pen(.Need, t).bold && l.pen(.You, t).bold && l.pen(.Soft, t).dim && l.pen(.Hit, t).underline
 }

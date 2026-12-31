@@ -13,6 +13,15 @@ test "helpers follow their lead, and teams at work come first" {
     assert order(agents.to_vec()) == "0lead 1h1 1h2 0new 0old"
 }
 
+test "helpers of one lead stand by what matters, and with the keys in the list everybody keeps the place" {
+    let agents = [agent("lead", "", "idle", 1), agent("done", "lead", "idle", 2), agent("runs", "lead", "working", 3), agent("asks", "lead", "needs_you", 4), agent("broke", "lead", "failed", 5), agent("other", "", "working", 6)]
+    assert order(agents.to_vec()) == "0lead 1asks 1broke 1runs 1done 0other"
+    let held: Map<str, u64> = Map.new()
+    for id in ["other", "lead", "done", "runs", "asks"] { held.insert(id.clone(), held.len()) }
+    // A new one comes first among its own.
+    assert std.text.join([agents[r.at].id.clone() for r in arrange(agents.to_vec(), held)], " ") == "other lead broke done runs asks"
+}
+
 test "a long queue does not hide who asks or works" {
     let agents = [agent("asks", "", "needs_you", 1), agent("works", "", "working", 2), agent("q1", "", "queued", 3), agent("q2", "", "queued", 4), agent("rests", "", "idle", 5)]
     assert order(agents.to_vec()) == "0asks 0works 0q2 0q1 0rests"

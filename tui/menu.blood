@@ -71,7 +71,7 @@ pub fn App.groups(a: App) -> Vec<Group> {
     let find: Vec<Hint> = []
     if searching { find.append_move([letter(k.previous_hit, "hit before"), letter(k.next_hit, "next hit")]) }
     if !a.rows.is_empty() {
-        find.append_move([letter(k.find, "find an agent"), letter(k.search, "in this timeline"), letter(k.search_all, "in every history")])
+        find.append_move([letter(k.find, "find a chat"), letter(k.search, "in this timeline"), letter(k.search_all, "in every history")])
     }
 
     let view: Vec<Hint> = []
@@ -113,7 +113,7 @@ priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.
 fn App.menu_size(a: App) -> (u64, u64) {
     let rows: u64 = 0
     for c in a.menu_columns() { rows = std.num.max<u64>(rows, c.len()) }
-    (std.num.min<u64>(rows, a.height - a.menu_air() - 2), rows)
+    (std.num.min<u64>(rows, a.height - a.menu_air() - 1 - a.foot_rows()), rows)
 }
 
 /// Blank rows above and below.
@@ -139,7 +139,7 @@ fn App.draw_menu(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let top = std.num.min<u64>(a.menu_top, rows - seen)
     let width = std.num.min<u64>((a.width - a.margin() + 1) / columns.len(), 40)
     // Above the bottom line.
-    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 1 - a.menu_air()).to_i16(), width: wide(a.width), height: wide(seen + a.menu_air()), background: t.overlay, backdrop: false) { mut v =>
+    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - a.foot_rows() - a.menu_air()).to_i16(), width: wide(a.width), height: wide(seen + a.menu_air()), background: t.overlay, backdrop: false) { mut v =>
         if a.is_roomy() { a.line(mut v, t, a.width, false, []) }
         for r in top..top + seen {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>

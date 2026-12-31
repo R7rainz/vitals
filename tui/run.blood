@@ -40,6 +40,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
     provide { http.DnsLookup, http.ClientFetch(local), http.TlsNone } {
         let config = tui.RunConfig { title: "Vitals", tick_ms: TICK_MS }
         let screen = tui.Runtime.new<Msg>(80, 24, .Dark, terminal.caps_from_env(), config)
+        // On the heartbeat a bar shows where letters go, and hides none of them.
+        screen.set_cursor_shape(.Bar)
         let wake = terminal.WakeChannel.open()
         defer terminal.WakeChannel.close(move wake)
         let inbox = std.sync.Channel.new<Msg>(64)
@@ -62,7 +64,9 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         let waker = wake.waker()
         let view = load_view(at.home)
         let drafts = load_drafts(at.home)
-        let app = App { start, port: port.to_u64(), here, user_home, old_draft: drafts.get_cloned("") ?? "", drafts, list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
+        // The console of Linux without a desktop has no dots in its letters. No other terminal says so.
+        let look = Look { dots: (std.sys.Env.var("TERM") ?? "") != "linux" }
+        let app = App { look, start, port: port.to_u64(), here, user_home, old_draft: drafts.get_cloned("") ?? "", drafts, list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
@@ -81,6 +85,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     learn_zone(mut a)
                     // Before the frame, so a picture is there when its cells are.
                     tell_terminal(a.picture_codes())
+                    a.colour_caret(v.color_depth())
                     a.draw(mut v)
                     // A new size can open a timeline.
                     send_calls(mut a, calls, panes, files)
@@ -128,6 +133,18 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         if status != 0 && app.now == 0 { std.sys.Stdio.eprintln("vitals: the app needs a terminal. In a script, use: vitals run \"what you want done\"") }
         Ended { status: if status == 0 { 0 } else { 1 }, next: app.beside.next, again: if app.reopen { .Some(app.cursor.clone()) } else { .None } }
     }
+}
+
+/// Gives the caret the colour of bold text, for a terminal with a dark ground has a bright one, which a light theme would hide. Every way out,
+/// also a crash, gives the terminal its own again.
+priv fn App.colour_caret(mut a: App, depth: std.sys.ColorDepth) needs { std.os.Libc, std.os.ExitCleanup } {
+    if depth is .Mono || a.caret == .Some(a.look.strong) { return }
+    a.caret = .Some(a.look.strong)
+    let c = a.look.strong.raw()
+    let on = std.bytes.Bytes.with_capacity(16)
+    terminal.write_cursor_color(mut on, (c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8())
+    // 1 is the place of this colour among what the way out puts back.
+    let _ = std.os.term_exit_set_prop_for(1, 1, 1, on.view_of(), b"\x1b]112\x07")
 }
 
 /// The clock on the wall, looked at once a minute, because people travel and clocks change.

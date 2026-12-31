@@ -1,9 +1,6 @@
-/// The pulse of a turn: one bar for each step, and the one row that stands for all of the agent's work. How the row looks
-/// and what it says. Which items are folded behind it is in story.blood, the colours and signs are in look.blood.
+/// The heartbeat of an agent, one beat for each step, and the one sentence that stands for all it did in a turn. How they look
+/// and what they say. Which items are folded behind it is in story.blood, the colours and signs are in look.blood.
 namespace vitals.tui
-
-/// More steps than this share bars.
-const MOST_BARS: u64 = 40
 
 /// One step of a turn: what kind it was and how long it took.
 @derive(Copy, std.Eq, std.Show)
@@ -24,55 +21,86 @@ pub struct Tally {
     pub no: u64 = 0, pub asks: Option<Ink> = .None
 }
 
-/// The bars, at most `most`. Neighbours that share one give it the height of the longest, and a failure gives it the colour.
-/// `now` is the clock for a step that still runs.
-pub fn bars_of(beats: Vec<Beat>, most: u64, now: u64) -> Vec<Piece> {
-    let n = beats.len()
-    let wide = std.num.min<u64>(n, most)
+/// Cells from one beat to the next in the line under the message, and in a list. The first cell of a beat there.
+const APART_BEATS: u64 = 12
+const BEAT_AT: u64 = 4
+pub const SMALL: u64 = 6
+/// How much of its colour the oldest beat has, of 255.
+const OLDEST: f64 = 60.0
+
+/// The newest steps of an agent as a heartbeat in one row of `wide` cells: one beat for each, `every` cells apart and `at` cells into its
+/// part, the higher the longer the step took. The newest is at the right and in full colour. `beats` is `Agent.beats`: a letter and a height
+/// for each step, and a dot instead while it runs, for `took` milliseconds by now.
+pub fn heart(beats: str, wide: u64, every: u64, at: u64, took: u64, dots: bool) -> Vec<Piece> {
+    let n = beats.len() / 2
     let out: Vec<Piece> = []
+    let shade = if wide > every { every / 2 } else { 2 }
     for c in 0..wide {
-        let longest: u64 = 0
-        let ink: Ink = beats[c * n / wide].ink
-        let bad = false
-        for i in c * n / wide..(c + 1) * n / wide {
-            let b = beats[i]
-            let took = if b.state is .Running { since(b.from, now) } else { b.took }
-            if took > longest {
-                longest = took
-                ink = b.ink
-            }
-            if b.state is .Failed { bad = true }
-        }
-        if bad { ink = .Bad }
-        let bar = BARS[vitals.core.height_of(longest)]
-        add_bar(mut out, bar, ink)
+        let right = wide - 1 - c
+        let (step, cell) = (right / every, every - 1 - right % every)
+        let drawn = if step < n && cell >= at {
+            let height = beats.byte(2 * (n - 1 - step) + 1)
+            beat_cell(if height >= '0' && height <= '7' { (height - '0').to_u64() } else { vitals.core.height_of(took) }, cell - at, dots)
+        } else { flat_cell(dots) }
+        let part = (wide - right / shade * shade).to_f64() / wide.to_f64()
+        add_bar(mut out, drawn, .Beat { n: (OLDEST + (255.0 - OLDEST) * part * part).to_u8() })
     }
     out
 }
 
-/// The newest steps of a chat as two rows of bars, or one, the newest at the right on a flat line. `beats` is `Agent.beats`: a
-/// letter and a height for each step, and a dot instead while it runs, for `took` milliseconds by now. While the agent works
-/// its last bar is green.
-pub fn trace(beats: str, wide: u64, tall: bool, live: bool, took: u64) -> (Vec<Piece>, Vec<Piece>) {
-    let n = beats.len() / 2
-    let shown = std.num.min<u64>(n, wide)
-    let (upper, lower): (Vec<Piece>, Vec<Piece>) = ([], [])
-    let flat = wide - shown
-    if flat > 0 {
-        upper.push(Piece { text: std.text.repeat(" ", flat) })
-        lower.push(Piece { text: std.text.repeat(BARS[0], flat), ink: .Faint })
-    }
-    for i in n - shown..n {
-        let (kind, height) = (beats.byte(2 * i), beats.byte(2 * i + 1))
-        let level = if height >= '0' && height <= '7' { (height - '0').to_u64() } else { vitals.core.height_of(took) }
-        let ink: Ink = if live && i + 1 == n { .Live } else { match kind { 'r' => .Read, 'e' => .Change, 'x' => .Run, 's' => .Search, 'f' => .Bad, _ => .Team } }
-        // Sixteen steps of height in two rows.
-        let high = if tall { 2 * level + 2 } else { level + 1 }
-        add_bar(mut upper, if high > 8 { BARS[high - 9].clone() } else { " " }, ink)
-        add_bar(mut lower, BARS[std.num.min<u64>(high, 8) - 1], ink)
-    }
-    (upper, lower)
+fn flat_cell(dots: bool) -> str { if dots { "⠤" } else { BARS[0].clone() } }
+
+/// Cell `i` of a beat. It goes up from the line, falls a little below it and comes back, and a long step swings on after that. Dots are only
+/// four rows high, so several heights share one form.
+priv fn beat_cell(level: u64, i: u64, dots: bool) -> str {
+    if !dots { return if i == 0 { BARS[level].clone() } else { BARS[0].clone() } }
+    let form: [str; 5] = if level < 2 { ["⠴", "⣦", "⠤", "⠤", "⠤"] } else if level < 5 { ["⠼", "⣦", "⠤", "⠤", "⠤"] } else { ["⠼", "⣧", "⠤", "⠴", "⠦"] }
+    if i < form.len() { form[i].clone() } else { flat_cell(dots) }
 }
+
+/// The line under the message: it beats while the agent that gets it works, or its helpers do, lies flat while that one rests or nobody knows,
+/// and is pink when it asks.
+fn App.heartbeat(a: App, wide: u64) -> Vec<Piece> {
+    let still = std.text.repeat(flat_cell(a.look.dots), wide)
+    let x = a.agents[a.addressed() ?? return [Piece { text: still, ink: .Faint }]]
+    if a.fresh && !a.is_overview() { return [Piece { text: still, ink: .Faint }] }
+    if x.state == "needs_you" { return [Piece { text: still, ink: .Need }] }
+    if a.lost_at > 0 { return [Piece { text: still, ink: .Faint }] }
+    let (beats, from) = if x.state == "working" { (x.beats.clone(), x.beat_from) } else { a.team_beats(x.id) }
+    if beats.is_empty() && x.state != "working" { [Piece { text: still, ink: .Faint }] } else { heart(beats, wide, APART_BEATS, BEAT_AT, since(from, a.now), a.look.dots) }
+}
+
+/// The newest steps of everybody under agent `lead` who works, and when the last one began. Who did something last comes last, so the line
+/// moves on with each step. Of the others only their order is known, so they take turns.
+fn App.team_beats(a: App, lead: str) -> (str, u64) {
+    let under: Set<str> = []
+    under.insert(lead.clone())
+    let busy: Vec<u64> = []
+    for i in 0..a.agents.len() {
+        // A helper is always newer than who started it.
+        if !under.contains(a.agents[i].parent) { continue }
+        under.insert(a.agents[i].id.clone())
+        if a.agents[i].state == "working" && !a.agents[i].beats.is_empty() { busy.push(i) }
+    }
+    if busy.is_empty() { return ("", 0) }
+    busy.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[x].beat_from.cmp(a.agents[y].beat_from) })
+    let out = ""
+    loop (back: u64 = TEAM_STEPS) {
+        if back == 0 { break () }
+        for i in busy {
+            let b = a.agents[i].beats
+            if b.len() >= 2 * back { out.push(b[b.len() - 2 * back..b.len() - 2 * back + 2]) }
+        }
+        continue(back - 1)
+    }
+    (out, a.agents[busy[busy.len() - 1]].beat_from)
+}
+
+/// Steps of each helper in the line of its lead.
+const TEAM_STEPS: u64 = 6
+
+/// The same in the few cells of a list. Where the beat is changes with every step, so it is seen to move.
+fn App.small_heart(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> { if x.state == "working" && a.lost_at == 0 { heart(x.beats, wide, SMALL, x.beat_from % (SMALL - 1), since(x.beat_from, a.now), a.look.dots) } else { [Piece { text: std.text.repeat(" ", wide) }] } }
 
 priv fn add_bar(mut row: Vec<Piece>, bar: str, ink: Ink) {
     let last = row.len()
@@ -81,65 +109,69 @@ priv fn add_bar(mut row: Vec<Piece>, bar: str, ink: Ink) {
 
 priv fn many(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
 
-/// `looked at 2 files`, `changed 1`, `ran 4 commands`: each part in the colour of its bars where the design gives it one.
+/// `read 2 files`, `changed 1`, `ran 4 commands`: the parts of the sentence about a turn.
 pub fn words_of(t: Tally) -> Vec<Piece> {
     let out: Vec<Piece> = []
-    if t.looked > 0 { out.push(Piece { text: "looked at ${many(t.looked, "file", "files")}", ink: .Soft }) }
+    if t.looked > 0 { out.push(Piece { text: "read ${many(t.looked, "file", "files")}", ink: .Soft }) }
     if t.searched > 0 { out.push(Piece { text: if t.searched == 1 { "searched once" } else { "searched ${t.searched} times" }, ink: .Soft }) }
     // Files were named already.
-    if t.changed > 0 { out.push(Piece { text: if t.looked > 0 { "changed ${t.changed}" } else { "changed ${many(t.changed, "file", "files")}" }, ink: .Change }) }
-    if t.ran > 0 { out.push(Piece { text: "ran ${many(t.ran, "command", "commands")}", ink: .Run }) }
-    if t.helpers > 0 { out.push(Piece { text: "started ${many(t.helpers, "helper", "helpers")}", ink: .Team }) }
-    if t.others > 0 { out.push(Piece { text: "used ${many(t.others, "other tool", "other tools")}", ink: .Team }) }
+    if t.changed > 0 { out.push(Piece { text: if t.looked > 0 { "changed ${t.changed}" } else { "changed ${many(t.changed, "file", "files")}" }, ink: .Soft }) }
+    if t.ran > 0 { out.push(Piece { text: "ran ${many(t.ran, "command", "commands")}", ink: .Soft }) }
+    if t.helpers > 0 { out.push(Piece { text: "started ${many(t.helpers, "helper", "helpers")}", ink: .Soft }) }
+    if t.others > 0 { out.push(Piece { text: "used ${many(t.others, "other tool", "other tools")}", ink: .Soft }) }
     if t.no > 0 { out.push(Piece { text: if t.no == 1 { "you said no" } else { "you said no ${t.no} times" }, ink: .Soft }) }
     if t.failed > 0 { out.push(Piece { text: "${t.failed} failed", ink: .Bad }) }
     if t.asks is .Some(kind) { out.push(Piece { text: "asks for 1 ${match kind { .Run => "command", .Change => "change", _ => "step" }}", ink: .Ask }) }
     out
 }
 
-/// The row of a turn in `width` cells. While it runs, `doing` stands beside the bars, otherwise what it came to.
+/// The row of a turn in `width` cells: what it came to, as one sentence, with the time at the right edge. While it runs, `doing` comes
+/// first. With its steps in sight it also says what it used.
 pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64) -> Line {
     let time = if live { span(since(item.ts, now)) } else if item.took > 0 { span(item.took) } else { "" }
     // Without its start nobody knows how long it took.
     if item.ts == 0 { time = "" }
-    let pieces = bars_of(item.beats, std.num.clamp<u64>(width / 3, 6, MOST_BARS), now)
-    let used = join_text(pieces).str_width()
-    let room = std.u64.saturating_sub(width, used + time.str_width() + 2)
+    if item.open && !item.why.is_empty() { time = "${item.why}   $time".trim().clone() }
+    let pieces: Vec<Piece> = []
+    let used: u64 = 0
+    let room = std.u64.saturating_sub(width, time.str_width() + 2)
     if live {
-        let gap = if used == 0 { 0 } else { 3 }
-        if room > gap + 4 {
-            let text = ui.tokens.fit(doing, room - gap, .Right)
-            used += gap + text.str_width()
-            pieces.push(Piece { text: "${std.text.repeat(" ", gap)}$text", ink: .Strong })
-        }
-    } else {
-        let words = words_of(item.tally)
-        // What went wrong, or what it waits for, is said before anything else when not all of it fits.
-        let kept = if item.tally.failed > 0 || item.tally.asks is .Some(_) { 3 + words[words.len() - 1].text.str_width() } else { 0 }
-        for i in 0..words.len() {
-            let last = i + 1 == words.len() && kept > 0
-            let need = 3 + words[i].text.str_width()
-            if need + (if last { 0 } else { kept }) > room { continue }
-            room -= need
-            used += need
-            pieces.push(Piece { text: "   ${words[i].text}", ink: words[i].ink })
-        }
+        let text = ui.tokens.fit(doing, room, .Right)
+        used = text.str_width()
+        pieces.push(Piece { text, ink: .Quiet })
     }
-    if used + time.str_width() < width { pieces.push(Piece { text: "${std.text.repeat(" ", width - used - time.str_width())}$time", ink: if live { .Live } else { .Soft } }) }
+    let words = words_of(item.tally)
+    if words.is_empty() && !live { words.push(Piece { text: "thought", ink: .Soft }) }
+    // What went wrong, or what it waits for, is said before anything else when not all of it fits.
+    let kept = if !live && (item.tally.failed > 0 || item.tally.asks is .Some(_)) { 2 + words[words.len() - 1].text.str_width() } else { 0 }
+    let first = true
+    for i in 0..words.len() {
+        let last = i + 1 == words.len() && kept > 0
+        let gap = if !first { ", " } else if used > 0 { "   " } else { "" }
+        let need = gap.len() + words[i].text.str_width()
+        if used + need + (if last { 0 } else { kept }) > room { continue }
+        used += need
+        let text = words[i].text.clone()
+        let said = if first { "$gap${std.text.ascii_upper_str(text[0..1].clone())}${text[1..]}" } else { text }
+        if !first { pieces.push(Piece { text: gap, ink: .Soft }) }
+        pieces.push(Piece { text: said, ink: words[i].ink })
+        first = false
+    }
+    if used + time.str_width() < width { pieces.push(Piece { text: "${std.text.repeat(" ", width - used - time.str_width())}$time", ink: .Soft }) }
     Line { pieces, mute: true }
 }
 
 /// The lines of the pulse in item `i`, as many as `lines_of` counts for it.
 fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     let item = r.story.items[i]
-    let out = lines_of(item, Name {}, a.look, width)
+    let out = lines_of(item, "", a.look, width)
     if out.is_empty() { return out }
     out.truncate(out.len() - 1)
     let agent = a.find(r.story.id)
     let live = item.state is .Running && !r.story.is_past && agent is .Some(k) && a.agents[k].is_busy()
     // Before it has a place to work in, the daemon says what it waits for.
     let doing = if live && agent is .Some(k) && a.agents[k].held { "Waiting $TOO_BUSY" } else if agent is .Some(k) && a.agents[k].state == "queued" { first_words(clean(a.agents[k].doing, false), 200) } else { item.text.clone() }
-    out.push(pulse_row(item, live, doing, a.now, width))
+    out.push(pulse_row(item, live, doing, a.known_at(), width))
     out
 }
 

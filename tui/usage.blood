@@ -101,17 +101,17 @@ priv fn sum_cells(width: u64) -> u64 { if width < HAS_NAMES { SUM_CELLS - 4 } el
 
 pub fn usage_lines(w: vitals.daemon.Widgets, now: u64, width: u64) -> Vec<Line> {
     let names = name_cells(width)
-    let out: Vec<Line> = [title("LIMITS")]
+    let out: Vec<Line> = [title("Limits")]
     if w.limits.is_empty() { out.push(Line { indent: 2, pieces: [Piece { text: "No accounts yet. /login adds one" }] }) }
     for a in w.limits { limit_lines(a, now, width, mut out) }
     day_lines(w.spend, width, mut out)
     out.push(Line {})
     let has_parts = width >= HAS_PARTS
-    out.push(title("${fill("USED", 2 + names + if has_parts { PART + 2 } else { 0 })}${pad_left("TODAY", sum_cells(width))}${pad_left("7 DAYS", sum_cells(width))}"))
+    out.push(title("${fill("Used", 2 + names + if has_parts { PART + 2 } else { 0 })}${pad_left("Today", sum_cells(width))}${pad_left("7 days", sum_cells(width))}"))
     let by_money = money(w.spend.week) > 0
     let whole: Option<u64> = if has_parts { .Some(weight(w.spend.week, by_money)) } else { .None }
     out.push(used_line("everything", w.spend.today, w.spend.week, .Strong, .None, whole, width))
-    for (name, parts) in [("BY ACCOUNT", w.spend.accounts.clone()), ("BY MODEL", w.spend.models.clone()), ("BY CHAT", w.spend.chats.clone())] {
+    for (name, parts) in [("By account", w.spend.accounts.clone()), ("By model", w.spend.models.clone()), ("By chat", w.spend.chats.clone())] {
         if parts.is_empty() { continue }
         out.push(Line {})
         out.push(title(name))
@@ -123,7 +123,7 @@ pub fn usage_lines(w: vitals.daemon.Widgets, now: u64, width: u64) -> Vec<Line> 
     }
     if w.machine is .Some(m) {
         out.push(Line {})
-        out.push(title("THIS COMPUTER"))
+        out.push(title("This computer"))
         if m.cpu is .Some(x) { out.push(gauge("processor", names, x, GAUGE, "")) }
         if m.memory is .Some(x) { out.push(gauge("memory", names, x, GAUGE, "")) }
         if m.battery is .Some(b) { out.push(Line { indent: 2, pieces: [Piece { text: fill("battery", names) }, Piece { text: percent(b.level), ink: .Strong }, Piece { text: if b.plugged { "  charging" } else { "" }, ink: .Soft }] }) }
@@ -197,10 +197,10 @@ priv fn day_lines(s: vitals.insight.Spend, width: u64, mut out: Vec<Line>) {
     // Without cents where they do not fit on their column.
     let cents = !s.days.any({ d => "$sign${dollars(money(d.sum))}".str_width() > thick_of(wide) })
     let right = if money(s.week) == 0 { [] } else { chart([Column { n: money(s.days[i].sum), says: "$sign${if cents { dollars(money(s.days[i].sum)) } else { short_dollars(money(s.days[i].sum)) }}", name: named[i].clone() } for i in 0..n], wide, CHART_ROWS) }
-    let price = if sign.is_empty() { "PAID PER DAY" } else { "WORTH PER DAY" }
+    let price = if sign.is_empty() { "Paid per day" } else { "Worth per day" }
     out.push(Line {})
     let beside = !right.is_empty() && 2 * n * wide + BESIDE + 2 <= width
-    out.push(title(if beside { "${fill("TOKENS PER DAY", n * wide + BESIDE)}$price" } else { "TOKENS PER DAY" }))
+    out.push(title(if beside { "${fill("Tokens per day", n * wide + BESIDE)}$price" } else { "Tokens per day" }))
     for i in 0..left.len() {
         let line = Line { indent: 2, ..left[i].clone() }
         if beside {

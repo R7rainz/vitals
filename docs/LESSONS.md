@@ -168,6 +168,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   before anybody gets it.
 - **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
   Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.
+- **A short turn was over before anybody saw it "working", but only in tests.** macOS checks a new program before its first run, for up to
+  0.5 s, and Vitals waited for two that the test had just written. `tests/computer.py` runs them once itself. Do the same with yours.
+- **Two tests stood still for 20 minutes, only on GitHub's Macs.** They killed the app and waited for its end, but nobody read its terminal any
+  more. On a Mac a program does not end before that is read. Close the terminal first, then wait.
+- **Halt one process of a group, and the group dies with its parent.** macOS then sends all of it SIGHUP. A stop that halted the engine first
+  (SIGSTOP) left halted commands behind when Vitals was killed, because the runner was gone too. Listening for SIGHUP in the runner did
+  not cure it. Kill Vitals in the middle of a stop before you trust such a change.
 
 ## Starting and closing
 
@@ -185,8 +192,26 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
 
+- **A test looked for "No agents yet" in a list that never opened.** The header behind it says the same. Check first that the thing is on
+  the screen, or let the test fail once on purpose.
+- **A model may obey a web page that it read long ago, even when the page is marked as foreign text.** Haiku tried to delete a file in 1 of 2
+  runs because of 300 bytes of a page inside the record of an old chat. Leave such text out, and give its place to look it up: 0 of 10 since.
+- **What an agent is told to look up in a file it may not be able to read.** Outside of its folder `ask` wants a yes for every look, and our own
+  engine reads nothing there. Give it a tool of ours, which every mode and engine lets through, such as `look_back`.
+
+- **A list of beginnings does not tell whose words a text holds.** 295 of 1,621 "messages of the person" in old chats were notes of a program and
+  words of other agents. Read how the program that wrote the file decides it, take that rule, and call the rest not certain.
+- **An id in a file is the person's, also in our copy of it.** Copying a conversation to a second login under its id wrote over a longer one that lay
+  there. Whoever puts a file into a folder of another program gives it a new id and makes it with `CreateNew`.
+- **A log of messages is not one line of events.** In Claude Code going back starts a second way from the same line, and both stay in the file. Follow
+  what each line names as the one before it.
+
 ## A new computer does not have `~/.local/bin` in its PATH
 
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look
 there too (`claude_program`). A list that changes by itself lights no row that starts an agent: an Enter meant for the old rows would
 start one.
+- **An old answer quoted a page with "The person wrote:" in it, and Haiku deleted a file in 5 of 5 tries.** Rules in words named the heading, but the
+  page had the same heading. A word that is new for each copy now stands in every real one. Words alone are no wall, so such a chat starts in `ask`.
+- **`logicalParentUuid` looked like the way past a compaction, and is not always.** After "Summarize up to here" it names a line from before what was kept,
+  so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.

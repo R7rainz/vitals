@@ -10,7 +10,6 @@ pub struct Piece { pub text: str, pub ink: Ink = .Text, pub lit: bool = false }
 pub struct Line {
     pub indent: u64 = 0
     pub pieces: Vec<Piece> = []
-    pub ground: Ground = .None
     /// For copying. What was left out where the line before was broken, when this one goes on with it.
     pub glue: Option<str> = .None
     /// Blanks at the start that belong to the text and not to our layout.
@@ -25,29 +24,33 @@ pub struct Line {
     pub opens: str = ""
 }
 
-/// Who wrote something, in the colour of that agent.
-@derive(std.Eq, std.Show)
-pub struct Name { pub text: str = "", pub ink: Ink = .Soft }
-
 /// Longer messages start folded.
 const FOLDED: u64 = 8
 /// Lines of a change, of what a command printed, and of what went wrong, before the rest folds.
 const DIFF: u64 = 12
 const PRINTED: u64 = 4
 const WRONG: u64 = 8
+/// Changed files that show by themselves at the end of a turn.
+const FILES: u64 = 5
+/// Letters of a question that is a question from its first word to its last.
+const SHORT: u64 = 400
 
-/// Room for a tag and the gap after it. What a step worked on, changed and printed stands behind it, in one column.
-const TOOL: u64 = 11
-/// Letters in a tag.
+/// Room for the word that says what a step was. What it worked on, changed and printed stands behind it, in one column.
+const TOOL: u64 = 10
+/// Letters in such a word.
 const WORD: u64 = 7
+/// Left free beside the person's words for the time, where the text is as wide as `HAS_TIMES`.
+const TIME_ROOM: u64 = 8
 /// Narrower text has no room for that column under the first line.
 const SLIM: u64 = 50
 
-/// The lines of `item`. `who` is behind `item.why`.
-pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
+/// The lines of `item`. `who` is the name behind `item.why`.
+pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     if item.hidden || item.shut { return out }
     if item.gap { out.push(Line {}) }
+    let mine = item.kind is .Asked && item.why is "" | "you"
+    if mine && item.gap && !look.tight { out.push(Line {}) }
     match item.kind {
         // What stands in it needs the clock, so `App.pulse_lines` puts it there.
         .Pulse => out.push(Line { mute: true })
@@ -57,55 +60,57 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
             item.picture_lines(look, width, item.picture_indent(width), mut out)
         }
         .Think => if item.open {
-            out.push(Line { pieces: tagged("thought", .Tag { of: .Quiet }) })
+            out.push(Line { pieces: [tagged("thought", .Soft)] })
             out.append_move(formatted(item.text, width, if width < SLIM { 2 } else { TOOL }, [], look.counting))
         } else {
-            let pieces = tagged("thought", .Tag { of: .Quiet })
-            pieces.push(Piece { text: first_words(item.text, width - TOOL), ink: .Soft })
-            out.push(Line { pieces })
+            out.push(Line { pieces: [tagged("thought", .Soft), Piece { text: first_words(item.text, width - TOOL), ink: .Soft }] })
         }
         .Asked | .Wrote => {
-            // From another agent it looks different, and has its name on a line of its own.
-            let named = !(item.why is "" | "you")
-            let ground: Ground = if named { .Panel } else { .You }
-            let body: Vec<Line> = []
-            if named { body.push(Line { mute: true, pieces: [Piece { text: ui.tokens.fit(if who.text.is_empty() { item.why } else { who.text }, width, .Right), ink: who.ink }] }) }
+            // From another agent it has its name on a line of its own, and not the colour of the person.
+            let named = !mine && !(item.why is "" | "you")
+            if named { out.push(Line { mute: true, pieces: [Piece { text: ui.tokens.fit(if who.is_empty() { item.why } else { who }, width, .Right), ink: .Soft }] }) }
             let text: Vec<Line> = []
-            plain(item.said(), if named { .Text } else { .You }, width, 0, mut text)
-            folded(move text, FOLDED, item.open, 0, mut body)
-            // A band as high as its text. The air around it is black.
-            for l in body { out.push(Line { ground, ..l.clone() }) }
+            plain(item.said(), if named { .Quiet } else { .You }, if width < HAS_TIMES { width } else { width - TIME_ROOM }, 0, mut text)
+            folded(move text, FOLDED, item.open, 0, mut out)
             item.picture_lines(look, width, 0, mut out)
+            // Each of the person's messages begins something new.
+            if mine && !look.tight { out.push(Line {}) }
         }
+        // Where the part from another program ends. Vitals says it, so it may not look like the words of the agent.
+        .Told if item.why == vitals.core.ELSEWHERE => wrap([Piece { text: item.text.clone(), ink: .Soft }], width, 0, 0, mut out)
         .Say | .Live | .Told => out.append_move(formatted(item.text, width, 0, [(p.written.clone(), p.lines(look, width, 0)) for p in item.pictures], look.counting))
         .Question => {
             let folded = item.is_answered() && !item.open
             let body: Vec<Line> = []
             // What a yes does is shown to the letter, so no text in it can hide or dress up as another part. A plan is only read.
-            if folded { body.push(Line { pieces: [Piece { text: ui.tokens.fit(item.answer_row(), width - 2, .Right), ink: .Soft }] }) } else if item.wants_yes && item.name != "plan" { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 2, [], look.counting) }
-            if !body.is_empty() {
-                let sign = if folded { "▸" } else if item.is_answered() { "▾" } else { look.needs_you.clone() }
-                body[0].indent = std.u64.saturating_sub(body[0].indent, 2)
-                body[0].pieces.insert(0, Piece { text: "$sign ", ink: if item.state is .Running { .Ask } else { .Soft } }) ?? ()
-            }
+            if folded { body.push(Line { pieces: [Piece { text: ui.tokens.fit("▸ ${item.answer_row()}", width, .Right), ink: .Soft }] }) } else if item.wants_yes && item.name != "plan" { to_the_letter(item.text, width, mut body) } else { body = formatted(item.text, width, 0, [], look.counting) }
+            if !folded && item.state is .Running { item.light_question(mut body) }
             out.append_move(move body)
             // Any other text than a yes closes it, and nobody else says what that means. After a plain no everybody knows.
-            if item.state is .Failed && item.why != "no" { out.push(Line { indent: 2, mute: true, pieces: [Piece { text: "Nothing was changed", ink: .Strong }] }) }
+            if item.state is .Failed && item.why != "no" { out.push(Line { mute: true, pieces: [Piece { text: "Nothing was changed", ink: .Strong }] }) }
         }
         .Note | .Warning => if item.name == "check" {
             let good = item.kind is .Note
-            let pieces = tagged(if good { "proved" } else { "failed" }, if good { .Proved } else { .Wrong })
+            let pieces: Vec<Piece> = [tagged(if good { "proved" } else { "failed" }, if good { .Live } else { .Bad })]
             let sign = if item.output.is_empty() { "" } else if item.open { "  ▾" } else { "  ▸" }
             pieces.push(Piece { text: unmarked(item.text.replace("Not proved: ", "").replace("Proved: ", "")) })
             pieces.push(Piece { text: sign, ink: .Soft })
             wrap(pieces, width, 0, TOOL, mut out)
             if item.open { plain(item.output, .Text, width, if width < SLIM { 2 } else { TOOL }, mut out) }
         } else if item.can_undo && !item.open {
-            // All files on one row, those that were only changed by name alone.
-            let pieces = tagged("changed", .Tag { of: .Changed })
-            let names = std.text.join([l.replace("changed  ", "").replace("new      ", "new ").replace("deleted  ", "deleted ") for l in item.output.lines()], "   ")
-            pieces.push(Piece { text: ui.tokens.fit(if names.is_empty() { item.text.clone() } else { names }, std.u64.saturating_sub(width, TOOL), .Right) })
-            out.push(Line { pieces })
+            // A row for each file, those that were only changed by name alone, and at the right edge how many lines are new and gone.
+            let (files, counts) = (item.output.lines(), item.count.split("\n"))
+            let shown = if files.len() > FILES + 1 { FILES } else { files.len() }
+            for i in 0..shown {
+                let tail = counted(if i < counts.len() { counts[i] } else { "" })
+                let name = files[i].replace("changed  ", "").replace("new      ", "new ").replace("deleted  ", "deleted ")
+                let room = std.u64.saturating_sub(width, join_text(tail).str_width())
+                // Of a long path its end says most.
+                let row: Vec<Piece> = [Piece { text: pad(ui.tokens.fit(name, room, .Left), room), ink: .Called }]
+                row.append_move(move tail)
+                out.push(Line { pieces: row })
+            }
+            if shown < files.len() { out.push(Line { mute: true, pieces: [Piece { text: "▸ ${files.len() - shown} more files", ink: .Soft }] }) } else if files.is_empty() { out.push(Line { pieces: [Piece { text: item.text.clone(), ink: .Called }] }) }
         } else {
             // A small change is what people want to see. A long list folds.
             let small = item.can_undo && item.output.lines().len() <= DIFF
@@ -117,7 +122,7 @@ pub fn lines_of(item: Item, who: Name, look: Look, width: u64) -> Vec<Line> {
             let bad = item.kind is .Failed
             let said: Vec<Piece> = []
             if bad {
-                said = tagged("failed", .Wrong)
+                said.push(tagged("failed", .Bad))
                 said.push(Piece { text: unmarked(item.text) })
             } else if !item.text.is_empty() { said.push(Piece { text: item.text.clone(), ink: .Soft }) }
             // Numbers stand at the right edge.
@@ -155,23 +160,40 @@ fn verb_of(name: str, live: bool) -> str {
     if live { now.clone() } else { then.clone() }
 }
 
-/// ` CHANGED ` and the gap after it.
-fn tagged(word: str, ink: Ink) -> Vec<Piece> { [Piece { text: " ${fill(std.text.ascii_upper_str(word), WORD)} ", ink }, Piece { text: std.text.repeat(" ", TOOL - WORD - 2) }] }
+/// `changed` and the gap after it.
+fn tagged(word: str, ink: Ink) -> Piece { Piece { text: fill(word, TOOL), ink } }
 
-priv fn hue_of(name: str) -> Hue { match ink_of_tool(name) { .Read | .Search => .Looked, .Change => .Changed, .Run => .Ran, _ => .Others } }
+/// `  +2 -1`: the lines that are new, and those that are gone.
+priv fn counted(count: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for part in std.text.split(count, " ") { if !part.is_empty() { out.push(Piece { text: "${if out.is_empty() { "  " } else { " " }}$part", ink: if part.starts_with("+") { .Live } else { .Bad } }) } }
+    out
+}
 
-/// ` CHANGED   README.md` with `+2 -1` and `right` at the edge. For a command, what it is for and then the command itself, which
+/// Gives a question its colour: the first words of one that a yes acts on or of a plan, all of a short one, and the end of a long one, where
+/// the agent asks. What Vitals adds at the end about how to answer is quiet.
+priv fn Item.light_question(i: Item, mut body: Vec<Line>) {
+    let n = body.len()
+    let (from, to): (u64, u64) = (0, n)
+    if i.wants_yes { to = body.find_index({ l => l.pieces.is_empty() }) ?? n } else if i.text.len() > SHORT { for k in 0..n { if body[k].pieces.is_empty() { from = k } } }
+    for k in from..to { for p in mut body[k].pieces { if p.ink is .Text | .Strong { p.ink = .Ask } } }
+    if !i.wants_yes { return }
+    let k = n
+    while k > to && !body[k - 1].pieces.is_empty() { k -= 1 }
+    if k > to && k < n && join_text(body[k].pieces).starts_with("Answer yes ") { for j in k..n { for p in mut body[j].pieces { p.ink = .Soft } } }
+}
+
+/// `changed   README.md` with `+2 -1` and `right` at the edge. For a command, what it is for and then the command itself, which
 /// gives way first where that is too long.
 priv fn headline(item: Item, right: str, width: u64) -> Line {
     let live = item.kind is .Step && item.state is .Running
     let bad = item.kind is .Step && item.state is .Failed
-    let tail: Vec<Piece> = []
-    for part in std.text.split(item.count, " ") { if !part.is_empty() { tail.push(Piece { text: "${if tail.is_empty() { "  " } else { " " }}$part", ink: if part.starts_with("+") { .Live } else { .Bad } }) } }
+    let tail = counted(item.count)
     if !right.is_empty() { tail.push(Piece { text: "  $right", ink: if bad && !item.is_no() { .Bad } else { .Soft } }) }
     let verb = if !item.wants_yes || bad { verb_of(item.name, live) } else if live { "asks" } else { "asked" }
-    // The name of a tool nobody here knows does not fit into a tag.
+    // The name of a tool nobody here knows does not fit into that column.
     let known = verb.len() <= WORD && verb != item.name.replace("_", " ")
-    let pieces = tagged(if bad && item.why == vitals.core.REFUSED { "refused" } else if bad { "failed" } else if known { verb } else { "used" }, .Tag { of: if item.is_no() { .Quiet } else if bad { .Bad } else { hue_of(item.name) } })
+    let pieces: Vec<Piece> = [tagged(if bad && item.why == vitals.core.REFUSED { "refused" } else if bad { "failed" } else if known { verb } else { "used" }, if live { .Live } else if bad && !item.is_no() { .Bad } else { .Soft })]
     let name = join_text(pieces)
     let text = if known { item.text.clone() } else { "$verb  ${item.text}".trim() }
     let room = std.u64.saturating_sub(width, name.str_width())
@@ -182,7 +204,7 @@ priv fn headline(item: Item, right: str, width: u64) -> Line {
     if room > 2 && !said.is_empty() {
         let shown = ui.tokens.fit(said, room, .Right)
         let main = if item.about.is_empty() { shown.len() } else { std.num.min<u64>(shown.floor_char_boundary(std.num.min<u64>(item.about.len(), shown.len())), shown.len()) }
-        pieces.push(Piece { text: shown[0..main].clone(), ink: if live { .Strong } else { .Text } })
+        pieces.push(Piece { text: shown[0..main].clone(), ink: if live { .Strong } else if ink_of_tool(item.name) is .Change { .Called } else { .Quiet } })
         if main < shown.len() { pieces.push(Piece { text: shown[main..].clone(), ink: .Soft }) }
         if !tail.is_empty() { pieces.push(Piece { text: std.text.repeat(" ", room - shown.str_width()) }) }
     }
@@ -204,7 +226,7 @@ priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
     }
     if !item.diff.is_empty() {
         let lines: Vec<Line> = []
-        changed_lines(item.diff, tongue_of(item.text), width, under, if look.counting { 0 } else if item.open { item.diff.len() } else { DIFF + 1 }, mut lines)
+        changed_lines(item.diff, width, under, if look.counting { 0 } else if item.open { item.diff.len() } else { DIFF + 1 }, mut lines)
         folded(move lines, DIFF, item.open, under, mut out)
     }
     // What a tool only read is its own business. What a command printed is what happened.
@@ -249,7 +271,7 @@ pub fn plain(text: str, ink: Ink, width: u64, indent: u64, mut out: Vec<Line>) {
 priv fn to_the_letter(text: str, width: u64, mut out: Vec<Line>) {
     for line in text.lines() {
         let at: u64 = 0
-        let left: u64 = 2
+        let left: u64 = 0
         loop {
             let rest: view str = line[at..]
             let end = byte_at(rest, std.num.max<u64>(std.u64.saturating_sub(width, left), 8))

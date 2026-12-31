@@ -2,12 +2,31 @@
 
 What changed for people who use Vitals, the newest version first. In Vitals: `/changelog`.
 
-## Unreleased
+## 0.1.1 (2026-12-31)
 
-- The top of a chat shows the mail address of the login it works with, next to its limits. `/account` and `/usage` show it for each login. It is saved nowhere, and `/widgets account` hides it. If you chose your own numbers with `/widgets` before, switch `account` on there.
-- Log in to another Claude account when yours is used up, and your chats go on with it, also when you did that in a terminal or while Vitals was closed. Before, the new login could be taken for used up as well, and everything waited for days.
+A new look, and your chats from jcode and Claude Code.
+
+### New
+
+- A new look: black, quiet, and one line that beats while an agent works. What an agent says stands out, and what it did is one row that `Ctrl+O` opens.
+- When an agent leads helpers, they stand under the name of the chat: who they are, how far they are and what they do now. `/settings team beside` puts them back at the side.
+- `Ctrl+L` opens and closes the list of your agents, also while you type.
+- Five themes, `mint`, `blue`, `orange`, `rose` and `light`: `/settings theme.name` shows each on the whole app while you choose. Your own colours still win.
+- Go on with a chat from jcode or Claude Code. `vitals resume`, `vitals --resume` and `/resume` show those chats beside your own, with branch, messages and size. Enter brings a copy here, and the original stays as it is. The chat says when a part of it is missing, and which messages may not be yours. One from Claude Code goes on as the same conversation when its login is an account here.
+- A chat from there starts in `ask`: it asks you before it changes a file or runs a command, because text in an old chat could give orders. `Shift+Tab` changes that when you trust it.
+- The foot of the list shows the mail address of the login the open chat works with, over its limits. With the list closed it stands at the bottom right. `/account` and `/usage` show it for each login. It is saved nowhere, and `/widgets account` hides it.
+
+### Changed
+
+- The numbers moved from the top to the foot of the list, and show only your login and its limits until you choose more with `/widgets`. If you chose your own numbers before, switch `account` on there.
 - When work moves on to another account, the chat says that it is a login: "Goes on with the login work, because the login main is used up until 15:40".
-- Stop pressed right after you sent a message no longer says "Stopped" while a command still runs for a moment.
+- After this update the limits of a login are empty until its next answer.
+
+### Repaired
+
+- Log in to another Claude account when yours is used up, and your chats go on with it, also when you did that in a terminal or while Vitals was closed. Before, the new login could be taken for used up as well, and everything waited for days.
+- "Stopped" now appears after the agent's command has ended, not before.
+- `Tab` goes straight to the helper that asks you. Before, it could stop at another one that then got your answer.
 
 ## 0.1.0 (2026-12-30)
 

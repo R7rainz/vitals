@@ -77,7 +77,7 @@ priv fn part_of(l: Line, from: u64, to: u64) -> str {
 fn App.lines_in(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     let item = r.story.items[i]
     if item.kind is .Pulse { return a.pulse_lines(r, i, width) }
-    lines_of(item, if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width)
+    lines_of(item, if item.kind is .Asked | .Wrote { a.who(item.why) } else { "" }, a.look, width)
 }
 
 /// Row `n` of item `i` in the timeline in focus.
@@ -130,7 +130,7 @@ fn App.spot_at(a: App, col: u64, row: u64) -> Option<Spot> {
     if r.story.items.is_empty() { return .None }
     let range = r.heights.visible_range(r.page, 0)
     let y = range.offset_y + std.num.min<i64>(std.u64.saturating_sub(row, a.talk_top()).to_i64(), r.page - 1)
-    let col = std.u64.saturating_sub(col, a.story_left() + a.before_in(a.focus))
+    let col = std.u64.saturating_sub(col, a.story_left() + a.margin_in(a.focus))
     let last: Option<Spot> = .None
     for i in range.first..range.end {
         let (top, tall) = (r.heights.top(i), r.heights.height(i))
@@ -362,7 +362,7 @@ priv fn App.whole_chat(a: App) -> str {
     let voice = ""
     for x in a.reader.story.items {
         let who = match x.kind {
-            .Asked | .Wrote => if x.why is "" | "you" { "You" } else { a.who(x.why).text }
+            .Asked | .Wrote => if x.why is "" | "you" { "You" } else { a.who(x.why) }
             .Say | .Live | .Question | .Step => a.name_of(a.reader.story.id)
             _ => continue
         }

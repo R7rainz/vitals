@@ -6,6 +6,10 @@ namespace vitals.core
 pub struct Agent {
     pub id: str
     pub name: str
+    /// The chat of another program that this one goes on with, such as `jcode:<its id>`. Empty for one that began here.
+    pub origin: str = ""
+    /// The last line of it that came along, where its program can be told to go on from there.
+    pub origin_at: str = ""
     /// Folder the agent works in.
     pub dir: str
     /// The agent that started this one, or empty when a person did.
@@ -101,6 +105,9 @@ pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "que
 pub fn Agent.is_running(a: Agent) -> bool { a.is_busy() || a.asks_step }
 
 /// Whether it is at rest and nothing is left to do: no question, no reminder, nothing that failed or can go on.
+/// Whether its conversation is still the person's own in Claude Code. Then no turn of this chat ended yet, and none may write into it.
+pub fn Agent.has_theirs(a: Agent) -> bool { !a.session.is_empty() && a.origin.starts_with("claude:${a.session}") }
+
 pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "stopped") && !a.cut_off && a.wakes == 0 }
 
 /// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does.

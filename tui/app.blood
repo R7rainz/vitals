@@ -43,6 +43,8 @@ pub struct App {
     pub link: Link = .Connecting
     /// When the link last changed.
     pub link_since: u64 = 0
+    /// When the daemon went away. 0 while it is there. What the agents did since then nobody here knows.
+    pub lost_at: u64 = 0
     pub slots: u64 = 0
     pub agents: Vec<vitals.core.Agent> = []
     /// Those that were closed. They are in no list, see closed.blood.
@@ -50,6 +52,14 @@ pub struct App {
     /// What the daemon can see of `shown`.
     pub shown_told: str = ""
     pub rows: Vec<Row> = []
+    /// The agents in `rows` by their names, because an agent that goes moves the others in `agents`.
+    pub row_ids: Vec<str> = []
+    /// The colour the caret of the terminal has.
+    pub caret: Option<ui.tokens.PackedColor> = .None
+    /// The look the person has, while another theme is only tried on.
+    pub own_look: Option<Look> = .None
+    /// Leads whose helpers the person put out of sight in the list.
+    pub folded: Set<str> = []
     /// Id of the agent the cursor is on.
     pub cursor: str = ""
     /// First row of the list on the screen.
@@ -76,6 +86,7 @@ pub struct App {
     pub before: str = ""
     pub read: str = ""
     pub picker: Option<Picker> = .None
+    pub abroad: Abroad = Abroad {}
     /// Words of the last search in all histories that was sent, until its answer is there.
     pub searching: str = ""
     /// The words being typed for a search in the open timeline.
@@ -326,6 +337,12 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 changed = true
             }
             .Frame { name: "login", data } => a.login_news(data)
+            .Frame { name: "facts", data } => if (try std.json.decode<vitals.daemon.Facts>(data)) is .Ok(f) && a.facts_came([f.clone()]) { changed = true }
+            .Frame { name: "taken", data } => {
+                // It opens the chat, so that has to be in the list by then.
+                if listed { a.list_changed(a.row_at()) }
+                if a.taken(data) { changed = true }
+            }
             .Frame { name: "accounts", .. } => {
                 a.accounts_changed()
                 changed = true
@@ -359,7 +376,8 @@ priv fn App.dress(mut a: App, settings: str) {
     let s = std.json.decode<vitals.config.Settings>(settings) ?? return
     let (look, wrong) = Look.of(s)
     // What the terminal told is no setting, and it is asked only once.
-    a.look = Look { pictures: a.look.pictures, cell_wide: a.look.cell_wide, cell_high: a.look.cell_high, tight: a.look.tight, ..look }
+    a.own_look = .None
+    a.look = Look { dots: a.look.dots, pictures: a.look.pictures, cell_wide: a.look.cell_wide, cell_high: a.look.cell_high, tight: a.look.tight, ..look }
     a.settings = s.clone()
     a.beside.ready = true
     if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
@@ -367,9 +385,13 @@ priv fn App.dress(mut a: App, settings: str) {
 }
 
 priv fn App.set_link(mut a: App, link: Link) {
+    if link is .Online { a.lost_at = 0 } else if a.link is .Online { a.lost_at = a.now }
     a.link = link
     a.link_since = a.now
 }
+
+/// The time up to which the records of the agents count. It stands still while the daemon is away.
+fn App.known_at(a: App) -> u64 { if a.lost_at > 0 { a.lost_at } else { a.now } }
 
 priv fn App.start_from(mut a: App, state: str) {
     let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
@@ -393,6 +415,7 @@ priv fn App.start_from(mut a: App, state: str) {
     a.calls.push(.Updates)
     a.tell_own_version()
     a.look_at_start()
+    a.ask_for_taken()
     a.searching = ""
     a.in_each { mut a =>
         a.reader.waiting = .None
@@ -429,6 +452,7 @@ fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
     if a.find(new.id) is .Some(i) {
         if new.last_seq < a.agents[i].last_seq { return false }
         a.agents[i] = new.clone()
+        if new.state == "stopped" && a.note == "${a.name_of(new.id)} is being stopped" { a.note = "" }
     } else {
         a.agents.push(new.clone())
     }
@@ -442,10 +466,23 @@ priv fn App.forget(mut a: App, id: str) {
     a.list_changed(before)
 }
 
+/// Every agent in the order of the list, also those that their lead hides. While the keys are in it they keep their order. On the screen with
+/// all agents who needs the person goes to the top at once.
+fn App.all_rows(a: App) -> Vec<Row> {
+    let held: Map<str, u64> = Map.new()
+    if a.pane is .List && !a.overview { for i in 0..a.row_ids.len() { held.insert(a.row_ids[i].clone(), i) } }
+    arrange(a.agents, held)
+}
+
+fn App.lay_rows(mut a: App) {
+    a.rows = fold(a.agents, a.all_rows(), a.folded)
+    a.row_ids = [a.agents[r.at].id.clone() for r in a.rows]
+}
+
 /// The order after agents came, went or changed. The cursor stays on its agent, or near `before`, the row it was
 /// on. That has to be asked for before an agent goes, because `rows` points into `agents`.
 pub fn App.list_changed(mut a: App, before: u64) {
-    a.rows = arrange(a.agents)
+    a.lay_rows()
     a.check_team()
     if a.rows.is_empty() && !a.fresh { return a.new_chat() }
     if !a.fresh && a.find(a.cursor) is .None {
@@ -470,6 +507,9 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Start => {}
         .Load { id, .. } | .Part { id, .. } => a.loaded(call, id, text)
         .Search { words } => a.found(words, std.json.decode<Vec<vitals.core.Event>>(text) ?? [])
+        .Elsewhere { .. } => a.others_came(text)
+        .Facts { .. } => { let _ = a.facts_came(std.json.decode<Vec<vitals.daemon.Facts>>(text) ?? []) }
+        .TakeOver { .. } => { let _ = a.taken(text) }
         .Create => {
             let from_box = a.message_done(call, true)
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
@@ -607,7 +647,10 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    if call is .Elsewhere { .. } { return a.no_others() }
+    if call is .Facts { .. } | .Models | .Automations | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    // While the line is cut it is asked for again.
+    if call is .TakeOver { .. } && a.link is .Online { a.end_taking() }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
     if call is .OpenPane { .. } { a.pane_refused() }
     if call is .Install { return a.not_installed(why) }
