@@ -15,7 +15,11 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
         a.held = kind == terminal.KEY_REPEAT || code == a.last_key && !vitals.core.has_passed(a.typed_at, a.now, PAUSE_MS)
         a.last_key = code
     }
-    if a.by_key { a.typed_at = a.now }
+    if a.by_key {
+        // Back after a while: a terminal that opened no pane perhaps does now, such as with the lid open again.
+        if a.beside.refused > 1 && vitals.core.has_passed(a.typed_at, a.now, AWAY_MS) { a.beside.refused = 1 }
+        a.typed_at = a.now
+    }
     if ev is .Key { .. } | .Paste { .. } || ev is .Mouse { kind, .. } && kind != terminal.MOUSE_MOVE { a.beside.touched = true }
     match ev {
         // A key held down is never an answer to a question.
