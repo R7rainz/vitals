@@ -787,8 +787,9 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
             """How many tenths of a second brought something new to the screen."""
             return sum(bool(app.read(0.1)) for _ in range(seconds * 10))
 
-        id = self.new("Long one", "slow " * 60)
         app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Long one", "slow " * 60)
         self.chat(app, "Long one")
         self.see(app, "\u281b")  # a crest. The line under the text field has no such form
         app.read(0.5)
