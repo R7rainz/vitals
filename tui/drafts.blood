@@ -7,6 +7,8 @@ namespace vitals.tui
 const SAVE_EVERY: u64 = 1000
 /// Between keys there is time. The screen is drawn once a second at least, so nothing typed is only in memory for longer.
 const SAVE_IDLE: u64 = 250
+/// What was sent goes from the disk soon: a window that opens in between would take the rest of it for something the person still writes.
+const SAVE_GONE: u64 = 100
 
 pub fn load_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
     std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/drafts.json") ?? "{}") ?? Map.new()
@@ -20,7 +22,8 @@ pub fn App.set_draft(mut a: App, id: str, text: str) {
 
 /// Whether it is time to write what changed. Runs with every drawing.
 fn App.saves_now(mut a: App) -> bool {
-    let wait = if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
+    let gone = a.unsaved.items_view().any({ id => !a.drafts.contains(id) })
+    let wait = if gone { SAVE_GONE } else if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
     a.by_key = false
     !a.unsaved.is_empty() && vitals.core.has_passed(a.saved_at, a.now, wait)
 }
