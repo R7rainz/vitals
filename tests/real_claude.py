@@ -261,7 +261,8 @@ def write():
         left = open(f"{work}/{name}.txt").read().strip() if os.path.exists(f"{work}/{name}.txt") else ""
         show(id)
         a = next(a for a in agents() if a["id"] == id)
-        print(f"{name}: read after {read[0]['ts'] / 1000 - sent:.1f} s, answered after {told[0]['ts'] / 1000 - sent:.1f} s, before the command ended: {early if name == 'command' else '-'}, "
+        after = lambda found: f"after {found[0]['ts'] / 1000 - sent:.1f} s" if found else "never"
+        print(f"{name}: read {after(read)}, answered {after(told)}, before the command ended: {early if name == 'command' else '-'}, "
               f"old task finished: {left == ('1347' if name == 'command' else 'ready')} ({left!r}), turns {a['turns']}, stopped {len(events('stopped'))}", flush=True)
 
 

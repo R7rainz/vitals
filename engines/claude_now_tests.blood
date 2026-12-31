@@ -33,6 +33,13 @@ test "what it thinks is cut off when the person presses for it, and another step
     assert r.next(thinks, true, 1000) is .Wait && r.next(thinks, true, 1499) is .Wait && r.next(thinks, true, 1500) is .Cut && r.next(thinks, true, 9000) is .Wait
     // It does not react.
     assert r.next(thinks, true, 11_500) is .GiveUp && r.next(thinks, true, 60_000) is .Wait
+    // In the middle of a reply it reads nothing by itself, so there is nothing to wait for. Then the message comes next, and once is enough.
+    let (writes, w) = (at_work([r#"{"type":"stream_event","event":{"type":"message_start"}}"#]), Rush {})
+    assert w.next(writes, false, 900) is .Wait && w.next(writes, true, 1000) is .Cut
+    let after = Rush { was_cut: true }
+    assert after.next(at_work([]), true, 1100) is .Wait && after.next(at_work([]), true, 11_099) is .Wait && after.next(at_work([]), true, 11_100) is .Cut
+    let _ = translate(mut writes, r#"{"type":"stream_event","event":{"type":"message_stop"}}"#)
+    assert !writes.writes
     let (fetches, s) = (at_work([CALLED.replace("Bash", "mcp__vitals__fetch_page")]), Rush {})
     assert s.next(fetches, true, 1000) is .Wait && s.next(fetches, true, 5999) is .Wait && s.next(fetches, true, 6000) is .Cut
 }
