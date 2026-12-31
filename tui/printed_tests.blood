@@ -28,6 +28,64 @@ test "a line that says it went wrong is red, a warning yellow, and only the word
     assert shown_by("npm test", "Exit code 1") == "Bad:Exit code Bad:1" && shown_by("npm test", "Exit code 0") == "Num:0"
 }
 
+/// The inks of what `line` says about how it went: that of the whole line, then of the words that have their own.
+priv fn went(line: str) -> str {
+    let p = Printed.of("make", .Quiet)
+    let row = p.line(clean(line, false))
+    assert join_text(row) == clean(line, false)
+    let out: Vec<str> = []
+    for one in row { if one.ink is .Good | .Bad | .Warn && !one.text.trim().is_empty() { out.push("${name_of(one.ink)}:${one.text.trim()}") } }
+    std.text.join(out, " ")
+}
+
+test "no line of a run in which all went well has red, or yellow without a warning" {
+    let wrong: Vec<str> = []
+    for line in [
+        "# fail 0", "ℹ fail 0", "Tests run: 5, Failures: 0, Errors: 0, Skipped: 0", "Failed:  0, Passed:  5", "errors: 0", "Failures: 0", "failures 0", "5 tests passed, 0 tests failed.", "No tests failed"
+        "none failed", "Finished without any errors", "0/5 failed", "test error::tests::parses ... ok", "warnings: 0", "0 errors, 0 warnings", "error: 0", "failures=0", "Errors: none", "failed: false"
+        // node --test, spec and tap
+        "✔ caps the price (0.306375ms)", "✔ shows an error when it failed (0.04125ms)", "ℹ pass 2", "ℹ cancelled 0", "# Subtest: shows an error when it failed", "ok 2 - shows an error when it failed", "# Subtest: what failed", "# pass 2"
+        // pytest
+        "tests/test_price.py .....                                          [100%]", "tests/test_price.py::test_error PASSED                       [ 50%]", "============================== 5 passed in 0.03s ==============================", "collected 5 items"
+        // jest and vitest
+        "PASS src/error.test.js", "  ✓ locks the login after 3 failed (3 ms)", "    ✓ says what failed: nothing", "Test Suites: 1 passed, 1 total", "Tests:       5 passed, 5 total", " ✓ src/price.test.ts (5 tests) 3ms", " Test Files  1 passed (1)", "      Tests  5 passed (5)"
+        // go and cargo
+        "ok  \tshop\t0.348s", "--- PASS: TestError (0.00s)", "=== RUN   TestFailed", "PASS", "running 5 tests", "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        // mocha, eslint, tsc, gradle, make and git
+        "    ✔ throws an error", "  5 passing (8ms)", "Found 0 errors. Watching for file changes.", "BUILD SUCCESSFUL in 2s", "TotalTest > shows errors PASSED", "make: Nothing to be done for `all'.", "Everything up-to-date", "nothing to commit, working tree clean"
+        // Only words
+        "The page says how an error is shown", "Errors are shown in red", "Failed requests are tried again", "Note: errors are logged", "Prints each error", "LOG_LEVEL=ERROR", "It locks after 3 failed logins", "for err != nil", "error handling ... ok"
+    ] { if went(line).contains("Bad") || went(line).contains("Warn") { wrong.push("$line => ${went(line)}") } }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+test "no line of a run in which something failed is green, or has green for none" {
+    let wrong: Vec<str> = []
+    for line in [
+        "not ok 1 - rounds the price", "success: false", "ok: false", "Build was not successful", "Passed: 0", "0/5 passed", "0 passed", "# pass 0", "0 of 5 passed", "not ok 3 - says ok", "✖ says ok", "FAILED tests/test_a.py::test_ok - assert 1 == 2"
+        "FAIL src/ok.test.js", "ok = false", "No tests passed", "The arguments that are passed", "Press ok to go on", "Passed arguments are checked", "passed: none"
+    ] { if went(line).contains("Good") { wrong.push("$line => ${went(line)}") } }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+test "what tools say about how it went has its colour" {
+    let wrong: Vec<str> = []
+    for (line, inks) in [
+        ("not ok 3 - rounds the price", "Bad:not Bad:ok Bad:3 Bad:- rounds the price"), ("✖ rounds the price (0.3ms)", "Bad:✖ Bad:rounds the price ( Bad:0.3ms Bad:)"), ("ℹ pass 2", "Good:pass Good:2"), ("ℹ fail 1", "Bad:fail Bad:1"), ("# fail 1", "Bad:fail Bad:1"), ("✖ failing tests:", "Bad:✖ Bad:failing tests:")
+        ("  AssertionError [ERR_ASSERTION]: 1 == 2", "Bad:AssertionError Bad:[ERR_ASSERTION]: Bad:1 Bad:== Bad:2")
+        ("========================= 1 failed, 4 passed in 0.12s =========================", "Bad:1 Bad:failed Good:4 Good:passed"), ("FAILED tests/test_price.py::test_rounds", "Bad:FAILED Bad:::test_rounds"), ("E       ValueError: bad price", "Bad:E Bad:ValueError Bad:: bad price")
+        ("FAIL src/price.test.js", "Bad:FAIL"), ("Tests:       1 failed, 4 passed, 5 total", "Bad:1 Bad:failed Good:4 Good:passed"), ("   × rounds 3ms", "Bad:× Bad:rounds Bad:3ms"), ("      Tests  1 failed | 4 passed (5)", "Bad:1 Bad:failed Good:4 Good:passed"), (" ❯ src/price.test.ts (5 tests | 1 failed) 5ms", "Bad:1 Bad:failed")
+        ("--- FAIL: TestRounds (0.00s)", "Bad:--- Bad:FAIL Bad:: TestRounds ( Bad:0.00s Bad:)"), ("FAIL\tshop\t0.139s", "Bad:FAIL Bad:shop Bad:0.139s"), ("ok  \tshop\t0.348s", "Good:ok"), ("test price ... ok", "Good:ok"), ("test price ... FAILED", "Bad:test price ... Bad:FAILED")
+        ("test result: FAILED. 4 passed; 1 failed; 0 ignored", "Bad:test result: Bad:FAILED Bad:. Good:4 Good:passed Bad:; Bad:1 Bad:failed Bad:; Bad:0 Bad:ignored"), ("error[E0308]: mismatched types", "Bad:error Bad:[E0308]: mismatched types"), ("thread 'main' panicked at src/a.rs:3:5:", "Bad:thread Bad:'main' Bad:panicked Bad:at Bad:: Bad:3 Bad:: Bad:5 Bad::")
+        ("  1 failing", "Bad:1 Bad:failing"), ("  4 passing (8ms)", "Good:4 Good:passing"), ("  12:5  error  'x' is never used  no-unused-vars", "Bad:12 Bad:: Bad:5 Bad:error Bad:'x' Bad:is never used  no-unused-vars"), ("  12:5  warning  too long", "Warn:12 Warn:: Warn:5 Warn:warning Warn:too long")
+        ("✖ 3 problems (2 errors, 1 warning)", "Bad:✖ Bad:3 Bad:problems ( Bad:2 Bad:errors, Bad:1 Bad:warning)"), ("✖ 1 problem (0 errors, 1 warning)", "Warn:1 Warn:warning"), ("a.ts(3,5): error TS2322: no", "Bad:( Bad:3 Bad:, Bad:5 Bad:): Bad:error Bad:TS2322: no"), ("Found 1 error in a.ts:3", "Bad:1 Bad:error")
+        ("BUILD FAILED in 2s", "Bad:BUILD Bad:FAILED Bad:in Bad:2s"), ("5 tests completed, 1 failed", "Bad:1 Bad:failed"), ("> Task :test FAILED", "Bad:> Task :test Bad:FAILED"), ("BUILD SUCCESSFUL in 2s", "Good:SUCCESSFUL"), ("make: *** [bad] Error 1", "Bad:make: *** [bad] Bad:Error Bad:1")
+        ("fatal: No configured push destination.", "Bad:fatal Bad:: No configured push destination."), ("error: pathspec 'nothing' did not match any file(s) known to git", "Bad:error Bad:: pathspec Bad:'nothing' Bad:did not match any file(s) known to git"), ("npm error code 1", "Bad:npm Bad:error Bad:code Bad:1"), ("Build failed", "Bad:Build Bad:failed"), ("Command failed with exit code 1.", "Bad:Command Bad:failed Bad:with exit code Bad:1 Bad:.")
+        ("Tests run: 5, Failures: 2, Errors: 0, Skipped: 0", "Bad:Failures Bad:2"), ("Failed:  1, Passed:  4", "Bad:Failed Bad:1 Good:Passed Good:4"), ("3/5 failed", "Bad:3 Bad:5 Bad:failed"), ("5 tests passed, 0 tests failed.", "Good:5 Good:passed"), ("warnings: 2", "Warn:warnings Warn:2"), ("success: true", "Good:success"), ("AssertionError: 0 != 1", "Bad:AssertionError Bad:: Bad:0 Bad:!= Bad:1"), ("All 4 tests passed", "Good:passed")
+    ] { if went(line) != inks { wrong.push("$line => ${went(line)}") } }
+    assert wrong == []
+}
+
 test "what did not go wrong is not red" {
     assert shown_by("npm test", "0 failed, no errors") == "Num:0"
     assert shown_by("echo", "The page says how an error is shown") == "" && shown_by("echo", "if (error) print(error.message)") == "" && shown_by("echo", "--fail-fast and error-free") == ""
