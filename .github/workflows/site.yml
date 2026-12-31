@@ -1,32 +1,45 @@
-# Puts docs/GUIDE.md on the web as one page. https://r7rainz.github.io/vitals/
-# Started by hand with each release: main is ahead of what people have installed.
+# The website: the page in front (docs/site/web) and the guide, which is docs/GUIDE.md with the newest part of CHANGELOG.md.
+# https://r7rainz.github.io/vitals/ It goes online when somebody starts this by hand with each release, because main is ahead of what people
+# have installed. A pull request only builds and checks it.
 name: site
 on:
+  pull_request:
+    paths: [docs/GUIDE.md, CHANGELOG.md, docs/media/**, docs/site/**, .github/workflows/site.yml]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: site
+  group: site-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  site:
+  # Packages of others run here, so this job may do nothing but read.
+  build:
+    name: build the website
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+        working-directory: docs/site/web
+      # The guide is refused when a command or setting is missing in it, or when an old link leads nowhere.
+      - run: npm run check && npm run build && npm test
+        working-directory: docs/site/web
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: docs/site/public
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # The page is refused when a command or setting is missing in the guide.
-      - run: python3 docs/site/build.py && mkdir public && cp docs/site/index.html public/
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: public
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -21,6 +21,8 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Changed
 
+- Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
+- The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
 - Agents no longer wait because the computer is busy. All of them work at the same time, however many commands run, and still behind your own programs. Before, a busy or warm computer held each command for up to 4 minutes.
 - What you send starts at once, always. It no longer needs a free slot, so `slots` counts only what agents and automations start.
 - When memory is almost full, one line says so, with the program that takes most and how much your agents take. Nothing is held back.
