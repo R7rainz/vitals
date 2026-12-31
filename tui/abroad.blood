@@ -23,6 +23,8 @@ pub struct Abroad {
     pub taking: str = ""
     pub left: str = ""
     pub had: str = ""
+    /// When it ended with the person still in the former chat.
+    pub stayed: u64 = 0
 }
 
 /// Asks for all of them again, because other programs write while nobody looks.
@@ -159,17 +161,22 @@ fn App.take_over(mut a: App, key: str) {
     a.say("Bringing the chat here from ${vitals.elsewhere.source_name(at.before)}", false)
 }
 
-/// Whether a yes has nobody to go to: the person chose another chat, and the one that still shows would get it.
-fn App.is_leaving(mut a: App) -> bool {
-    if a.abroad.taking.is_empty() || a.cursor != a.abroad.left { return false }
-    a.say("Another chat is opening, so your yes went nowhere", false)
+/// Whether nothing may be sent now, and says so: the person chose another chat, and the one that still shows would get what is
+/// meant for that. For a moment also after it did not come, because who writes blindly does not know yet.
+fn App.holds_back(mut a: App) -> bool {
+    if a.cursor != a.abroad.left { return false }
+    if !a.abroad.taking.is_empty() {
+        a.say("Another chat is opening. Nothing was sent yet", false)
+        return true
+    }
+    if a.abroad.stayed == 0 || vitals.core.has_passed(a.abroad.stayed, a.now, PAUSE_MS) { return false }
+    a.say("You are still in the chat from before. Do it again to answer here", false)
     true
 }
 
-/// It is here, or it is not coming. Where the person stays, a yes that was begun before counts only after another look at the question.
 fn App.end_taking(mut a: App) {
     a.abroad.taking = ""
-    a.sight = Sight {}
+    a.abroad.stayed = a.now
 }
 
 /// The daemon's word about it: that it is on its way, that it is here, or why not.
@@ -197,6 +204,7 @@ priv fn App.arrive(mut a: App, id: str) {
     // Not when the person went on to something else.
     if a.is_asking_more() || a.cursor != a.abroad.left || !a.cursor.is_empty() && !typed.starts_with(a.abroad.had) { return a.say("${a.name_of(id)} is here. /chats shows it", false) }
     a.say("", false)
+    a.abroad.stayed = 0
     if a.cursor.is_empty() { return a.enter(i) }
     // What was typed since the choice was meant for this chat. An older draft stays where it was.
     let more = typed[a.abroad.had.len()..].clone()

@@ -137,25 +137,37 @@ test "a chat that comes does not take the screen when the person went on to anot
     }
 }
 
-test "no yes reaches the question of the chat that is being left" {
-    // Before the other one is here, with letters and with one key.
-    for written in [true, false] {
+/// What was sent, and to whom.
+priv fn sent_to(a: App) -> str {
+    let out: Vec<str> = []
+    for c in a.calls { if message_of(c) is .Some((id, text)) { out.push("$id: $text") } }
+    std.text.join(out, ", ")
+}
+
+test "nothing reaches the chat that is being left, and what was typed waits in the one that opens" {
+    for text in ["yes", "2", "go on and delete it", "/close"] {
         let app = with_question(4)
         app.now += PAUSE_MS
+        app.write()
         app.take_over("jcode:s1")
         app.calls.clear()
-        if written {
-            app.write()
-            press(mut app, "yes")
-            enter(mut app)
-        } else { let _ = app.on_key('y', 0) }
-        assert app.note.contains("went nowhere") && app.box.input.is_empty()
-        // A second Enter has nothing left to send.
+        press(mut app, text)
         enter(mut app)
-        assert app.outbox.is_empty() && yes_to(app).is_empty()
+        assert app.note.contains("Nothing was sent yet") && app.box.text() == text
+        enter(mut app)
+        assert sent_to(app).is_empty() && !app.calls.any({ c => c is .Close { .. } }) && app.outbox.is_empty() && app.find("b") is .Some(_)
         arrives(mut app)
-        assert app.cursor == "new"
+        assert app.cursor == "new" && app.box.text() == text && app.unsent("b").is_empty()
+        app.calls.clear()
+        enter(mut app)
+        assert app.find("b") is .Some(_) && if text == "/close" { app.calls.contains(Call.Close { id: "new", only: false }) } else { sent_to(app) == "new: $text" }
     }
+    // With one key.
+    let app = with_question(4)
+    app.now += PAUSE_MS
+    app.take_over("jcode:s1")
+    let _ = app.on_key('y', 0)
+    assert yes_to(app).is_empty() && app.outbox.is_empty() && app.note.contains("Nothing was sent yet")
     // Begun before it is here and ended after.
     let app = with_question(4)
     app.now += PAUSE_MS
@@ -166,23 +178,25 @@ test "no yes reaches the question of the chat that is being left" {
     press(mut app, "s")
     app.calls.clear()
     enter(mut app)
-    assert app.cursor == "new" && app.calls.len() == 1 && app.calls[0] is .Prompt { id, .. } && id == "new"
-    // It does not come.
-    for refused in [true, false] {
-        let app = with_question(4)
-        app.now += PAUSE_MS
-        app.write()
-        app.take_over("jcode:s1")
-        press(mut app, "ye")
-        let _ = app.on_msg(if refused { .Refused { call: .TakeOver { source: "jcode", id: "s1" }, why: "No" } } else { .News { items: [.Frame { name: "taken", data: "{\"of\":\"jcode:s1\",\"problem\":\"No\"}" }] } })
-        press(mut app, "s")
-        app.calls.clear()
-        enter(mut app)
-        assert yes_to(app).is_empty() && app.note.starts_with("This came up just now")
-        app.fit(80, 24, app.now)
-        app.now += PAUSE_MS
-        enter(mut app)
-        assert yes_to(app) == [4]
+    assert sent_to(app) == "new: yes"
+}
+
+test "when the other chat does not come, an answer begun before waits a moment and then counts" {
+    for text in ["yes", "2"] {
+        for refused in [true, false] {
+            let app = with_question(4)
+            app.now += PAUSE_MS
+            app.write()
+            app.take_over("jcode:s1")
+            press(mut app, text)
+            let _ = app.on_msg(if refused { .Refused { call: .TakeOver { source: "jcode", id: "s1" }, why: "No" } } else { .News { items: [.Frame { name: "taken", data: "{\"of\":\"jcode:s1\",\"problem\":\"No\"}" }] } })
+            app.calls.clear()
+            enter(mut app)
+            assert app.calls.is_empty() && app.note.contains("still in the chat from before") && app.box.text() == text
+            app.now += PAUSE_MS
+            enter(mut app)
+            assert sent_to(app) == "b: $text"
+        }
     }
 }
 
