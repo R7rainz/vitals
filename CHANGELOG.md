@@ -2,6 +2,12 @@
 
 What changed for people who use Vitals, the newest version first. In Vitals: `/changelog`.
 
+## Unreleased
+
+### New
+
+- In every box you type in, `Option+Backspace` takes back a word, `Option+Left` and `Option+Right` move by words, `Option+D` takes the next word, and `Cmd+Backspace` takes back the line, in terminals that send these keys.
+
 ## 0.1.1 (2026-12-31)
 
 A new look, and your chats from jcode and Claude Code.
