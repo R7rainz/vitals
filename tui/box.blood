@@ -12,13 +12,13 @@ const HEART_FROM: u64 = 14
 /// Widest name of a command.
 const NAMES: u64 = 20
 
-/// Messages the agent has not read yet: those on their way, then those that wait for the turn to end.
-priv fn App.unread(a: App) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = []
+/// Messages the agent has not read yet: those on their way, then those that wait for the turn to end. The last says whether the person wrote it.
+priv fn App.unread(a: App) -> Vec<(str, str, bool)> {
+    let out: Vec<(str, str, bool)> = []
     let goes_on = if a.find(a.cursor) is .Some(i) { a.agents[i].paused || a.agents[i].cut_off } else { false }
     let when = if !a.reader.story.waits_long { "next" } else if goes_on { "when it goes on" } else { "with your next message" }
-    for w in a.reader.story.waiting { out.push((if w.from == "you" { when.clone() } else { "$when, from ${a.who(w.from)}" }, w.text.clone())) }
-    for o in a.outbox { if o.id == a.cursor { out.push((if a.link is .Online { "sending" } else { "waits for Vitals" }, o.text.clone())) } }
+    for w in a.reader.story.waiting { out.push((if w.from == "you" { when.clone() } else { "$when, from ${a.who(w.from)}" }, w.text.clone(), w.from == "you")) }
+    for o in a.outbox { if o.id == a.cursor { out.push((if a.link is .Online { "sending" } else { "waits for Vitals" }, o.text.clone(), true)) } }
     out
 }
 
@@ -42,6 +42,12 @@ priv fn App.has_heart(a: App) -> bool { a.height >= HEART_FROM }
 /// A small window keeps some of the conversation in sight.
 priv fn App.most_rows(a: App) -> u64 { std.num.clamp<u64>(a.height / 5, 1, BOX_ROWS) }
 
+/// The free cells before a row, with the sign for what the person wrote where the chat has it.
+priv fn App.own_edge(a: App, t: tui.Theme) -> str {
+    let before = std.u64.saturating_sub(a.margin(), 2)
+    "${std.text.repeat(" ", before)}${own_sign(t)}${std.text.repeat(" ", std.u64.saturating_sub(a.margin(), before + 1))}"
+}
+
 fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let on = a.is_writing()
     let to = a.recipient()
@@ -50,9 +56,9 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     a.draw_helpers(mut v, t, width)
     let unread = a.unread()
     for i in 0..a.unread_rows() {
-        let (state, text) = unread[i].clone()
+        let (state, text, own) = unread[i].clone()
         let more = if i + 1 == WAITING_ROWS && unread.len() > WAITING_ROWS { "  and ${unread.len() - WAITING_ROWS} more" } else { "" }
-        a.line(mut v, t, width, false, [Piece { text: "${a.edge()}$state: ", ink: .Soft }, Piece { text: first_words(text, std.u64.saturating_sub(inner, state.str_width() + more.str_width() + 2)), ink: .You }, Piece { text: more, ink: .Soft }])
+        a.line(mut v, t, width, false, [Piece { text: if own { a.own_edge(t) } else { a.edge() }, ink: .Mark }, Piece { text: "$state: ", ink: .Soft }, Piece { text: first_words(text, std.u64.saturating_sub(inner, state.str_width() + more.str_width() + 2)), ink: if own { .Said } else { .Quiet } }, Piece { text: more, ink: .Soft }])
     }
     let (text, caret) = a.box.shown()
     let (lines, row, col) = laid_out(text, caret, inner)

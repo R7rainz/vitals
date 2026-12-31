@@ -26,7 +26,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
 - What waits for you is a warm orange instead of pink. In the `orange` theme, and beside an orange accent of your own, it is blue.
-- Your own messages are white beside a line in your colour, so you find them again while you scroll.
+- Your own messages are white beside a line in your colour, so you find them again while you scroll. They look the same everywhere: in `/resume`, while they wait over the box, and when you point at their time.
 - An agent that has answered takes your next message at once, also while a command of it still runs in the background. It says so then, instead of "thinking". Before, your message waited until that command ended, which could take an hour. The command goes on, unless you changed the mode, the model or the effort.
 - `Ctrl+C` while your own message waits ends only that turn and starts your message. The helpers go on. Pressing it again right away stops nothing, and neither does pressing it just when the agent begins to read your message. Without a message waiting it stops the helpers too, as before.
 - In a project with very many files, a new agent says that the state of the project is being saved, or that it makes its own copy. Before, it said for many seconds that it waited for a free slot.

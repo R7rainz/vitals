@@ -328,11 +328,11 @@ test "a chat that jcode shortened says so in its row, also beside one of the sam
     assert a.row_of_other(vitals.elsewhere.Chat { original: false, ..c.clone() }).words.ends_with("older messages are missing")
 }
 
-test "the last words have the person's colour only when they are certainly theirs" {
+test "the last words look like the person's only when they are certainly theirs" {
     let a = App { user_home: "/Users/me" }
     let c = other("s1", "Till", "/work", 5)
     assert glimpse_of(a.row_of_other(c), 60)[0].ink is .Quiet
-    assert glimpse_of(a.row_of_other(vitals.elsewhere.Chat { theirs: true, ..c.clone() }), 60)[0].ink is .You
+    assert glimpse_of(a.row_of_other(vitals.elsewhere.Chat { theirs: true, ..c.clone() }), 60)[0].ink is .Said
     // What was counted knows better than the first look.
     a.abroad.facts.insert("jcode:s1", vitals.daemon.Facts { of: "jcode:s1", asked: "Go on", theirs: false })
     assert glimpse_of(a.row_of_other(vitals.elsewhere.Chat { theirs: true, ..c.clone() }), 60)[0].ink is .Quiet
@@ -347,4 +347,19 @@ test "the list leaves the last row with its keys in sight, however many chats th
         let text = picture_of(mut app, width, height)
         assert text.contains("Enter open") && text.contains("Chat number") && app.picker is .Some(p) && p.held() is .Some(c) && app.row_called(c.key) is .Some(r) && r.title.starts_with("Chat number") && text.contains(r.title)
     }
+}
+
+test "in the list of chats the person's last words stand beside the line they have in a chat" {
+    let app = at_home(120)
+    app.open_picker(.Agents)
+    comes(mut app, [other("s1", "Plan the launch", "/Users/me/work", 8000)], 0)
+    app.abroad.facts.insert("jcode:s1", vitals.daemon.Facts { of: "jcode:s1", messages: 2, asked: "Which day is best?", answer: "Friday", theirs: true })
+    // It was used last, so it stands above the chat of the window.
+    let _ = app.on_key(terminal.KEY_UP, 0)
+    assert held_now(app) == "jcode:s1"
+    let text = picture_of(mut app, 120, 36)
+    assert text.contains("┃ Which day is best?") && !text.contains("┃ Friday")
+    app.abroad.facts.insert("jcode:s1", vitals.daemon.Facts { of: "jcode:s1", messages: 2, asked: "Which day is best?", answer: "Friday", theirs: false })
+    let text = picture_of(mut app, 120, 36)
+    assert text.contains("Which day is best?") && !text.contains("┃ Which")
 }
