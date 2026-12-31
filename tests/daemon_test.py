@@ -1746,7 +1746,8 @@ say(type="user", isReplay=True, uuid=note["uuid"], message=note["message"]), beg
     def test_a_hasty_second_ctrl_c_stops_nothing(self):
         self.claude_that(self.HEARS + """
 print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "On it"}]}}), flush=True)
-if prompt.startswith(("work", "help")): until("never")
+# After a full stop the next message can bring the report of the stopped helper in front.
+if prompt.rsplit("The newest message:\\n", 1)[-1].startswith(("work", "help")): until("never")
 """)
         lead = self.new("work")
         self.wait(lead, "working")
