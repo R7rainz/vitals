@@ -160,7 +160,7 @@ if words.startswith("/compact"):
     if how == "slow": time.sleep(3)
     if how in ("works", "slow", "says little"):
         say(type="system", subtype="compact_boundary", session_id=new, compact_metadata={"trigger": "manual", "pre_tokens": 155000, "post_tokens": 4570})
-        summary = "Done." if how == "says little" else "[begin of summary]\\nThe number.\\n[end of summary]"
+        summary = "Done." if how == "says little" else "[begin of summary]\\nThe number, and that they want to keep it.\\n[end of summary]"
         say(type="user", message={"role": "user", "content": "This session is being continued from a previous conversation.\\nSummary:\\n" + summary + "\\n\\nIf you need more"})
     say(type="result", is_error=False, result="" if how in ("works", "slow", "says little") else "Error: No messages to compact", total_cost_usd=0.02, usage={"input_tokens": 0, "output_tokens": 0},
         modelUsage={"m": {"inputTokens": 155000, "outputTokens": 800}})

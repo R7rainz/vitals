@@ -16,7 +16,7 @@ class Model(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         asks = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
-        says = "[begin of summary]\nThey said more.\n[end of summary]" if "CRITICAL: Respond with TEXT ONLY" in asks else "Done."
+        says = "[begin of summary]\nThey said more, and I said yes to all of it.\n[end of summary]" if "CRITICAL: Respond with TEXT ONLY" in asks else "Done."
         asked.append(self.path)
         events = [{"type": "message_start", "message": {"id": f"m{time.time_ns()}", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-5-5",
                                                         "stop_reason": None, "usage": {"input_tokens": 1000, "output_tokens": 1}}},

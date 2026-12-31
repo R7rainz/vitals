@@ -594,7 +594,7 @@ class Api(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/stop", {})
         self.wait(id, "stopped")
         self.assertEqual(open(file).read(), whole)
-        Model.script["first"] = [whole_one("They want blue buttons."), anthropic("Blue.")]
+        Model.script["first"] = [whole_one("They want blue buttons on every page."), anthropic("Blue.")]
         compact("keep the colour")
         self.wait(id, "idle")
         asked, end = Model.seen[-1]["body"], self.events(id)[-1]
@@ -607,18 +607,18 @@ class Api(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Which colour?"})
         self.until(lambda: len(Model.seen) == 7)
         self.wait(id, "idle")
-        self.assertIn("They want blue buttons.", Model.seen[-1]["raw"])
+        self.assertIn("They want blue buttons on every page.", Model.seen[-1]["raw"])
         self.assertNotIn("BLUE-4711", Model.seen[-1]["raw"])
         self.assertIn("look_back", [t["name"] for t in Model.seen[-1]["body"]["tools"]])
         # The whole one went when nobody needed it any more, and the short one can be shortened again.
         self.assertEqual((os.path.exists(file), end["call"]), (False, "api-first-anthropic-2"))
-        Model.script["first"] = [whole_one("Blue it is."), anthropic("Yes.")]
+        Model.script["first"] = [whole_one("Blue it is, on every page of the shop."), anthropic("Yes.")]
         compact()
         self.until(lambda: self.events(id)[-1].get("call") == "api-first-anthropic-3")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Sure?"})
         self.until(lambda: self.events(id)[-1]["kind"] == "done" and "Sure?" in Model.seen[-1]["raw"])
-        self.assertIn("Blue it is.", Model.seen[-1]["raw"])
-        self.assertNotIn("They want blue buttons.", Model.seen[-1]["raw"])
+        self.assertIn("Blue it is, on every page of the shop.", Model.seen[-1]["raw"])
+        self.assertNotIn("They want blue buttons on every page.", Model.seen[-1]["raw"])
 
 
 if __name__ == "__main__":
