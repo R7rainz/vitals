@@ -422,7 +422,7 @@ Ctrl+L opens the list. Whoever asks you something is on top.
 
 ### See what everyone does
 
-![All agents on one screen. Under the name of each one stands what it does now, and at the right for how long. A small wave marks those at work. The one called Logo asks a question and is chosen, and the line at the bottom holds the answer for it.](media/guide/agents.png)
+![All agents on one screen. Under the name of each one stands what it does now, and at the right for how long. In a wide window a small wave marks those at work. The one called Logo asks a question and is chosen, and the line at the bottom holds the answer for it.](media/guide/agents.png)
 
 Ctrl+G shows them all. What you type goes to the one you chose.
 
@@ -555,7 +555,7 @@ The new agent then works on a Git branch of its own. It is called `vitals/` and 
 
 ### Let helpers share the work
 
-![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows a wave, how far that helper is and what it does now.](media/guide/team.gif)
+![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows how far that helper is and what it does now. A small wave rolls while they work.](media/guide/team.gif)
 
 With `/team` in front, the agent plans the parts, starts a helper for each and checks the result.
 
