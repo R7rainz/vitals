@@ -47,10 +47,9 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shar
         return Ending.AccountDown { reason: "login", until: 0 }
     }
     let openai = account.api == "openai"
-    let session = "api-${account.id}-${if openai { "openai" } else { "anthropic" }}"
-    let number = if turn.session_account == account.id { number_of(turn.session, session) } else { Option<u64>.None }
-    let after = "$session-${(number ?? 1) + 1}"
-    if number is .Some(_) { session = turn.session.clone() }
+    let usual = "api-${account.id}-${if openai { "openai" } else { "anthropic" }}"
+    let number = if turn.session_account == account.id { number_of(turn.session, usual) } else { Option<u64>.None }
+    let session = name_of(usual, number ?? 1)
     let file = "${vitals.core.agent_dir(turn.home, turn.agent)}/$session.jsonl"
     let known = turn.clone()
     let messages = if number is .Some(_) { saved_messages(file) } else { [] }
@@ -59,6 +58,8 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shar
         known.session = ""
         if known.handoff.is_empty() { known.handoff = history(turn) }
     }
+    // This one counts, so nobody needs the one that it is the summary of.
+    if number is .Some(n) && n > 1 && !messages.is_empty() { std.sys.Fs.remove("${vitals.core.agent_dir(turn.home, turn.agent)}/${name_of(usual, n - 1)}.jsonl") ?? () }
     if turn.shortens && messages.is_empty() { return Ending.Failed("There is no conversation to shorten") }
     messages.push(user_line(if turn.shortens { summary_wish(turn.prompt) } else { prompt_for(known, account.id) }))
     let helper = vitals.core.is_helper(turn.home, turn.agent)
@@ -72,7 +73,7 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shar
     }
     let beside = Beside.new()
     let ending = try {
-        if turn.shortens { provide { HideKey(talk.key.clone()) } { sum_up(mut talk, after, mail, mut beside)? } } else {
+        if turn.shortens { provide { HideKey(talk.key.clone()) } { sum_up(mut talk, name_of(usual, (number ?? 1) + 1), mail, mut beside)? } } else {
             // Rewritten once per turn, which also drops a line that a crash left half written.
             std.sys.Fs.write_atomic(talk.file, "${std.text.join(talk.messages, "\n")}\n")?
             provide { HideKey(talk.key.clone()) } { converse(mut talk, session, mail, mut beside)? }
@@ -185,10 +186,8 @@ priv fn sum_up(mut t: Talk, after: str, mail: std.sync.Shared<std.sync.Mutex<Not
     let .Some(reply) = ask_model(mut t, mail, mut beside)? else { fail not_whole }
     let used = reply.tokens_in + reply.tokens_out > 0
     if used { emit(t.used(reply)) }
-    let size: u64 = 0
-    for m in t.messages { size += m.len() }
-    if !is_summary(reply, size) { fail not_whole }
-    std.sys.Fs.write_atomic("${vitals.core.agent_dir(t.turn.home, t.turn.agent)}/$after.jsonl", "${user_line(summary_message(text_of_reply(reply).trim()))}\n")?
+    let summary = whole_summary(reply) ?? fail not_whole
+    std.sys.Fs.write_atomic("${vitals.core.agent_dir(t.turn.home, t.turn.agent)}/$after.jsonl", "${user_line(summary_message(summary))}\n")?
     shortened("${shortened_text(reply.tokens_in, reply.tokens_out)}${if used { "" } else { NOT_KNOWN }}", after, t.account.id, t.model)
 }
 

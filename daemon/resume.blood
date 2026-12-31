@@ -13,6 +13,7 @@ const MAX_STEPS_TOLD: u64 = 60
 pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let home = vitals.core.Hub.home()
     for a in vitals.core.Hub.all() {
+        if a.will_shorten && a.doing != vitals.engines.SHORTENING { note_not_shortened("Vitals ended before it came to that. Send /compact again", a) }
         // It had not started, and still waits for others.
         if !a.after.is_empty() || a.paused { continue }
         let before = turn_start(home, a)
@@ -29,9 +30,9 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
         let events = mail_events(home, a.id, 200)
         let waiting = unread(events)
         if a.is_busy() && (a.doing == UNDOING || a.doing == vitals.engines.SHORTENING) {
-            let how = if a.doing != UNDOING { not_shortened("Vitals stopped").text } else if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
+            let how = if a.doing != UNDOING { not_shortened("Vitals stopped", a).text } else if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
             // With a message waiting it can go on, but only with that: see `resume_prompt`.
-            if waiting.is_empty() { publish(vitals.core.Event { agent: a.id.clone(), detail: if a.doing == UNDOING { "" } else { vitals.core.SHORTENED }, ..failed_with(how) }) } else { cut_off(a.id, "$how Your last message is kept, and it can go on with that.") }
+            if waiting.is_empty() { publish(vitals.core.Event { agent: a.id.clone(), detail: if a.doing == UNDOING { "" } else { vitals.core.SHORTENED }, ..failed_with(how) }) } else { cut_off(a.id, "$how${dot(how)} Your last message is kept, and it can go on with that.") }
             continue
         }
         // It had answered, so there is nothing to go on with. A message that came in that moment is.

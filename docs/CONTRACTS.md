@@ -25,7 +25,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note, and `ok` = false when it was wanted at once and the engine cannot do that |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
 | `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
-| `note` | something the person should know. Changes nothing | `text` |
+| `note` | something the person should know. Changes nothing, but for the two of `/compact`: `why` = `will_shorten` and `shortened` | `text` |
 | `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `why` = `you`, empty when it came from its lead, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
@@ -179,9 +179,14 @@ no reader of the history takes it for a message, and no message is passed to it.
   `/compact`. A message of the person can end one with Ctrl+C, with `why` = `next` as in any turn.
 - **The agent keeps the whole conversation until the `done` with the name of the short one is saved.** That is one event, so a stop or a crash never comes
   between "it was shortened" and "this one counts now", and nothing is ever written over the whole one. Claude Code gets `/compact` with
-  `--fork-session`, so it works on a copy under a new id, and counts only when it named a `compact_boundary` and ended well. With a key the summary is a
-  file of its own, `api-<account>-<kind>-2.jsonl` and so on, and only a whole one: no reply that was cut off or wants to call a tool, and no few words for
-  a long conversation.
+  `--fork-session`, so it works on a copy under a new id. With a key the summary is a file of its own, `api-<account>-<kind>-2.jsonl` and so on, and the turn after that
+  removes the one before.
+- **Only a whole summary counts, and `summary_in` says for both ways what that is.** We ask for a fixed first and last line and take what has both. So no
+  answer, apology, error text or half summary passes, in any language. Claude Code takes whatever the model says and calls it `success`, so we read the
+  summary from its `user` line after the `compact_boundary`.
+- **`/compact` gets no settings of the project,** also when the person trusts it: a command or skill `compact` in there would run in its place, with all
+  tools. The request to the model is the same without them, because the rules of the project are in the conversation.
+- **One that waits is gone when Vitals ends.** `Agent.will_shorten` remembers it from its `note` with `why` = `will_shorten`, and the next start says so.
 - Its own word that all went well is not enough: Claude Code says `success` also when it did nothing.
 - The request for the summary has the same tools and instructions as every turn, so the provider still has most of it in its cache. No tool runs.
 - What it used is in the `usage` event. Claude Code has the tokens only in its totals for the whole conversation, so those from before are taken off. When nobody says what that was, there is no such event, and the text says that it is not known.

@@ -131,6 +131,8 @@ old = args[args.index("--resume") + 1] if "--resume" in args else ""
 new = old if old and "--fork-session" not in args else str(uuid.uuid4())
 folder = os.environ["CLAUDE_CONFIG_DIR"] + "/projects/-p"
 os.makedirs(folder, exist_ok=True)
+MARKS = " The first line of the summary is [begin of summary] and the last one is [end of summary]."
+if words.startswith("/compact"): words = "/compact" + words.split(MARKS)[1]
 with open("HOME/runs", "a") as f: f.write(json.dumps({"args": args, "words": words, "old": old, "new": new}) + "\\n")
 if words.startswith("/compact"):
     how = open("HOME/how").read()
@@ -140,8 +142,11 @@ if words.startswith("/compact"):
     say(type="system", subtype="init", session_id=new, model="m")
     if how == "hangs": time.sleep(60)
     if how == "slow": time.sleep(3)
-    if how in ("works", "slow"): say(type="system", subtype="compact_boundary", session_id=new, compact_metadata={"trigger": "manual", "pre_tokens": 155000, "post_tokens": 4570})
-    say(type="result", is_error=False, result="" if how in ("works", "slow") else "Error: No messages to compact", total_cost_usd=0.02, usage={"input_tokens": 0, "output_tokens": 0},
+    if how in ("works", "slow", "says little"):
+        say(type="system", subtype="compact_boundary", session_id=new, compact_metadata={"trigger": "manual", "pre_tokens": 155000, "post_tokens": 4570})
+        summary = "Done." if how == "says little" else "[begin of summary]\\nThe number.\\n[end of summary]"
+        say(type="user", message={"role": "user", "content": "This session is being continued from a previous conversation.\\nSummary:\\n" + summary + "\\n\\nIf you need more"})
+    say(type="result", is_error=False, result="" if how in ("works", "slow", "says little") else "Error: No messages to compact", total_cost_usd=0.02, usage={"input_tokens": 0, "output_tokens": 0},
         modelUsage={"m": {"inputTokens": 155000, "outputTokens": 800}})
 else:
     if words.startswith("BIG"): time.sleep(60)
@@ -207,6 +212,9 @@ class Compact(unittest.TestCase):
                  {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list", "params": {}}]
         said = subprocess.run([server["command"], *server["args"]], input="".join(json.dumps({"jsonrpc": "2.0", **x}) + "\n" for x in lines), capture_output=True, text=True, timeout=20)
         self.assertIn('"look_back"', said.stdout)
+        # From now on it no longer knows the whole one, whatever happens to another try.
+        self.compact(id, "does nothing")
+        self.assertTrue(self.wait(id, "failed")["doing"].endswith("The agent goes on from its last summary, as before"))
 
     def test_whatever_goes_wrong_the_agent_keeps_the_whole_conversation(self):
         self.assertEqual(self.compact(self.new(), "works")[0], 409)  # nothing was said yet
@@ -214,6 +222,10 @@ class Compact(unittest.TestCase):
         self.assertEqual(self.compact(id, "does nothing")[0], 200)
         a = self.wait(id, "failed")
         self.assertIn("No messages to compact", a["doing"])
+        # Claude Code takes any words for a summary.
+        self.compact(id, "says little")
+        self.assertTrue(self.until(lambda: "Claude Code gave no whole summary. The agent still knows the whole conversation" in self.wait(id, "failed")["doing"]))
+        self.assertEqual((self.agent(id)["session"], os.listdir(f"{self.home}/cfg/projects/-p")), (old, [f"{old}.jsonl"]))
         ends = [(lambda: self.call("POST", f"/api/agents/{id}/stop", {}), "stopped", "Stopped"), (lambda: self.proc.terminate(), "failed", "Vitals closed"),
                 (lambda: self.proc.send_signal(signal.SIGKILL), "failed", "Vitals stopped")]
         for i, (end, state, why) in enumerate(ends):
@@ -231,6 +243,21 @@ class Compact(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Which number?"})
         self.wait(id, "idle")
         self.assertEqual(self.runs()[-1]["old"], old)
+
+    def test_one_that_still_waits_when_vitals_ends_is_not_forgotten_in_silence(self):
+        id, _ = self.talk("hello")
+        said = lambda: [e["text"] for e in self.events(id, "note") if "Nothing was shortened" in e["text"]]
+        for end in (self.proc.kill, self.proc.terminate):
+            before = len(said())
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "BIG TASK"})
+            self.wait(id, "working")
+            self.assertEqual(self.compact(id, "works")[0], 200)
+            getattr(self.proc, end.__name__)()
+            self.proc.wait(20)
+            self.start()
+            self.assertEqual(said()[before:], ["Nothing was shortened. Vitals ended before it came to that. Send /compact again. The agent still knows the whole conversation"])
+            self.proc.kill(), self.proc.wait(20), self.start()
+            self.assertEqual(len(said()), before + 1)
 
     def idle_after(self, id, runs):
         self.assertTrue(self.until(lambda: len(self.runs()) == runs, seconds=15), [r["words"] for r in self.runs()])
@@ -255,7 +282,7 @@ class Compact(unittest.TestCase):
         # It is told nothing of work that was put aside, because there was none.
         again = self.idle_after(id, 5)
         self.assertEqual((again["words"], again["old"]), ("And now?", run["new"]))
-        self.assertIn("The agent still knows the whole conversation", self.events(id, "stopped")[-1]["text"])
+        self.assertIn("The agent goes on from its last summary, as before", self.events(id, "stopped")[-1]["text"])
         self.assertEqual([e["text"] for e in self.events(id, "user")], ["hello", "Which number?", "And now?"])
 
     def test_ctrl_c_is_for_messages_and_what_was_put_aside_comes_once(self):

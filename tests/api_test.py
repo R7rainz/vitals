@@ -561,8 +561,9 @@ class Api(unittest.TestCase):
         file = f"{self.home}/agents/{id}/api-first-anthropic.jsonl"
         whole = open(file).read()
         compact = lambda wish="": self.assertEqual(self.call("POST", f"/api/agents/{id}/compact", {"wish": wish})[0], 200)
+        whole_one = lambda text: anthropic(f"[begin of summary]\n{text}\n[end of summary]")
         # A summary that was cut off, a reply that wants to call a tool instead, and one that was stopped half way.
-        for n, bad in enumerate((anthropic("Half a summ", stop="max_tokens"), anthropic("I look first.", stop="tool_use"), anthropic("")), 2):
+        for n, bad in enumerate((anthropic("Half a summ", stop="max_tokens"), anthropic("I look first.", stop="tool_use"), anthropic("I'm sorry, but I can't write a summary of this conversation. " * 8)), 2):
             Model.script["first"] = [bad]
             compact()
             self.until(lambda: len(Model.seen) == n)
@@ -574,13 +575,14 @@ class Api(unittest.TestCase):
         self.call("POST", f"/api/agents/{id}/stop", {})
         self.wait(id, "stopped")
         self.assertEqual(open(file).read(), whole)
-        Model.script["first"] = [anthropic("They want blue buttons."), anthropic("Blue.")]
+        Model.script["first"] = [whole_one("They want blue buttons."), anthropic("Blue.")]
         compact("keep the colour")
         self.wait(id, "idle")
         asked, end = Model.seen[-1]["body"], self.events(id)[-1]
         self.assertIn("keep the colour", json.dumps(asked["messages"][-1]))
         self.assertEqual(asked["tools"], Model.seen[0]["body"]["tools"])  # what the provider has in its cache still counts
         self.assertEqual((end["kind"], end["why"]), ("done", "shortened"))
+        self.assertEqual(open(file).read(), whole)  # nothing is written over it
         self.assertIn("about 7 tokens in place of 5", end["text"])
         self.assertEqual([e["text"] for e in self.events(id) if e["kind"] == "say"], ["Noted, blue."])
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Which colour?"})
@@ -589,13 +591,13 @@ class Api(unittest.TestCase):
         self.assertIn("They want blue buttons.", Model.seen[-1]["raw"])
         self.assertNotIn("BLUE-4711", Model.seen[-1]["raw"])
         self.assertIn("look_back", [t["name"] for t in Model.seen[-1]["body"]["tools"]])
-        # The whole one is still there, and the short one can be shortened again.
-        self.assertEqual((open(file).read(), end["call"]), (whole, "api-first-anthropic-2"))
-        Model.script["first"] = [anthropic("Blue it is."), anthropic("Yes.")]
+        # The whole one went when nobody needed it any more, and the short one can be shortened again.
+        self.assertEqual((os.path.exists(file), end["call"]), (False, "api-first-anthropic-2"))
+        Model.script["first"] = [whole_one("Blue it is."), anthropic("Yes.")]
         compact()
-        self.assertTrue(self.until(lambda: self.events(id)[-1].get("call") == "api-first-anthropic-3"))
+        self.until(lambda: self.events(id)[-1].get("call") == "api-first-anthropic-3")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "Sure?"})
-        self.assertTrue(self.until(lambda: self.events(id)[-1]["kind"] == "done" and "Sure?" in Model.seen[-1]["raw"]))
+        self.until(lambda: self.events(id)[-1]["kind"] == "done" and "Sure?" in Model.seen[-1]["raw"])
         self.assertIn("Blue it is.", Model.seen[-1]["raw"])
         self.assertNotIn("They want blue buttons.", Model.seen[-1]["raw"])
 

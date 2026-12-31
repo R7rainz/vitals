@@ -7,7 +7,7 @@ const SHORT_LINES: Vec<str> = [
     r#"{"type":"system","subtype":"status","status":null,"compact_result":"success","session_id":"new-1"}"#
     r#"{"type":"system","subtype":"init","session_id":"new-1","model":"claude-haiku-5-5"}"#
     r#"{"type":"system","subtype":"compact_boundary","session_id":"new-1","compact_metadata":{"trigger":"manual","pre_tokens":155000,"post_tokens":4570}}"#
-    r#"{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation"},"session_id":"new-1"}"#
+    r#"{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation.\nSummary:\n[begin of summary]\nBlue buttons.\n[end of summary]\n\nIf you need more"},"session_id":"new-1"}"#
     r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"isReplay":true}"#
 ]
 const SHORT_END: str = r#"{"type":"result","is_error":false,"total_cost_usd":0.02,"usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{"claude-haiku-5-5":{"inputTokens":20,"outputTokens":800,"cacheReadInputTokens":150000,"cacheCreationInputTokens":4980}}}"#
@@ -46,7 +46,7 @@ test "a conversation counts as shortened only when all went well, and nothing of
         assert left == ["new-1.jsonl", "old-1.jsonl"]
         assert ending is .Shortened(e) && e.call == "new-1" && e.account == "main" && e.text.contains("about 4,570 tokens in place of 155,000") && !e.text.contains("not known")
         // Without any number it says so, and claims no zero.
-        let (quiet, bare, _) = shortens([r#"{"type":"system","subtype":"init","session_id":"new-1"}"#, r#"{"type":"system","subtype":"compact_boundary"}"#, r#"{"type":"result","is_error":false}"#])?
+        let (quiet, bare, _) = shortens([r#"{"type":"system","subtype":"init","session_id":"new-1"}"#, r#"{"type":"system","subtype":"compact_boundary"}"#, SHORT_LINES[5].clone(), r#"{"type":"result","is_error":false}"#])?
         assert quiet.is_empty() && bare is .Shortened(e) && e.text.ends_with(NOT_KNOWN) && !e.text.contains("0")
     }
 }
@@ -63,18 +63,41 @@ test "a summary is booked with what it used, and not with what the conversation 
 
 priv fn reply_of(text: str, end: str) -> Reply { Reply { openai: true, end: end.clone(), blocks: [Block { kind: "text", text: text.clone() }] } }
 
-test "with a key, only a whole summary takes the place of a conversation" {
-    let whole = "They want blue buttons. ".repeat(10)
-    assert is_summary(reply_of(whole, "done"), 1_000_000) && is_summary(reply_of("They said hi.", "done"), 500)
-    for end in ["tools", "length", "refused", ""] { assert !is_summary(reply_of(whole, end), 500) }
-    for text in ["", " \n", "Done.", "I will look at the files first."] { assert !is_summary(reply_of(text, "done"), 1_000_000) }
+// What a model said in place of a summary, each time taken for one before.
+const NO_SUMMARIES: Vec<str> = [
+    "", " \n", "Done.", "I will look at the files first.", "API Error: 529 Overloaded", "I can't help with that.", "[begin of summary]\nThey want blue", "[end of summary]\n[begin of summary]", "[begin of summary]\n\n[end of summary]"
+    "I am asked to begin with [begin of summary] and to end with [end of summary], but I cannot.", "Blue buttons.\n[end of summary]",
+]
+
+test "only a whole summary takes the place of a conversation, however long or short it is" {
+    let whole = "[begin of summary]\nThey want blue buttons.\n[end of summary]"
+    for text in [whole.clone(), "Here it is:\n**[begin of summary]**\nThey said hi.\n**[end of summary]**\n"] { assert whole_summary(reply_of(text, "done")) is .Some(s) && s.contains("They ") }
+    assert whole_summary(reply_of(whole, "done")) == .Some("They want blue buttons.")
+    for end in ["tools", "length", "refused", ""] { assert whole_summary(reply_of(whole, end)) is .None }
+    for text in NO_SUMMARIES { assert whole_summary(reply_of(text, "done")) is .None }
+    assert whole_summary(reply_of("I'm sorry, but I can't write a summary of this conversation. ".repeat(8), "done")) is .None
     let calls = reply_of(whole, "done")
     calls.blocks.push(Block { kind: "tool", name: "run_command" })
-    assert !is_summary(calls, 500)
+    assert whole_summary(calls) is .None
+}
+
+test "Claude Code takes anything for a summary, and we do not" {
+    provide { std.sys.Host } {
+        for text in NO_SUMMARIES {
+            let lines = SHORT_LINES.clone()
+            lines[5] = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":${std.json.encode("This session is being continued.\nSummary:\n$text\n\nIf you need more")}}}"
+            lines.push(SHORT_END.clone())
+            let (events, ending, left) = shortens(lines)?
+            // It was paid for all the same.
+            assert [e.kind.clone() for e in events if e.kind != "phase"] == ["usage"] && left == ["old-1.jsonl"]
+            assert ending is .Failed(why) && why == "Claude Code gave no whole summary"
+        }
+    }
 }
 
 test "with a key each summary is a conversation of its own, and no other name is taken for one" {
     assert number_of("api-a-openai", "api-a-openai") == .Some(1) && number_of("api-a-openai-12", "api-a-openai") == .Some(12)
+    assert name_of("api-a-openai", 1) == "api-a-openai" && name_of("api-a-openai", 12) == "api-a-openai-12"
     for other in ["", "api-b-openai", "api-a-openai-", "api-a-openai-x", "api-a-openai-2/../../x", "api-a-openai2"] { assert number_of(other, "api-a-openai") is .None }
 }
 
@@ -98,11 +121,12 @@ test "when anything goes wrong the old conversation stays, and only the half cop
 
 test "Claude Code gets its own command, on a copy, and an ordinary turn never does" {
     let turn = Turn { agent: "a", dir: "/", prompt: "keep\nthe numbers ", home: "/", session: "old-1", session_account: "main", shortens: true }
-    let args = claude_args(turn, "main", "", false, "/r")
-    assert args.contains("--fork-session") && args.contains("--resume") && !args.contains("--disable-slash-commands")
-    let usual = claude_args(Turn { shortens: false, ..turn.clone() }, "main", "", false, "/r")
-    assert !usual.contains("--fork-session") && usual.contains("--disable-slash-commands")
-    assert shorten_command(turn.prompt) == "/compact keep the numbers" && shorten_command("") == "/compact"
+    // Also in a project that the person trusts: it could bring a `/compact` of its own.
+    let args = claude_args(turn, "main", "", true, "/r")
+    assert !args.contains("project") && args.contains("--fork-session") && args.contains("--resume") && !args.contains("--disable-slash-commands")
+    let usual = claude_args(Turn { shortens: false, ..turn.clone() }, "main", "", true, "/r")
+    assert usual.contains("project") && !usual.contains("--fork-session") && usual.contains("--disable-slash-commands")
+    assert shorten_command(turn.prompt) == "/compact $MARKS keep the numbers" && shorten_command("") == "/compact $MARKS"
     assert input_line("/compact", "", true).contains("\"content\":\"/compact\"") && input_line("/compact", "").contains("\"content\":\" /compact\"")
 }
 

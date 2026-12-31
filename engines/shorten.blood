@@ -7,12 +7,21 @@ pub const SHORTENING: str = "Shortening the conversation"
 
 const NOT_KNOWN: str = ". What that used is not known"
 
-/// In bytes. From `LONG` on a conversation has more in it than fits into less than `LEAST`.
-const LONG: u64 = 20_000
-const LEAST: u64 = 200
+/// Only a summary has both, so no answer, no apology and no error passes for one, and none that broke off.
+const BEGINS: str = "[begin of summary]"
+const ENDS: str = "[end of summary]"
+const MARKS: str = "The first line of the summary is $BEGINS and the last one is $ENDS."
 
 /// Claude Code's own command. A second line would be lost, so the wish is one.
-fn shorten_command(wish: str) -> str { "/compact ${std.text.join(std.text.split_whitespace(wish), " ")}".trim().clone() }
+fn shorten_command(wish: str) -> str { "/compact $MARKS ${std.text.join(std.text.split_whitespace(wish), " ")}".trim().clone() }
+
+/// What stands between the two marks. `.None` when it is no whole summary. One that only talks about them has both in one line.
+fn summary_in(text: str) -> Option<str> {
+    let from = ((try text.find(BEGINS)).ok() ?? return .None) + BEGINS.len()
+    let to = (try text.rfind(ENDS)).ok() ?? return .None
+    if to <= from || !text[from..to].contains("\n") || text[from..to].trim().is_empty() { return .None }
+    .Some(text[from..to].trim().clone())
+}
 
 /// The end of it, in words for the person. `session` is the short conversation, empty when the agent begins a new one. That is in the same event,
 /// so whoever stops Vitals at any moment finds either the whole conversation or this one, and the chat says which.
@@ -26,6 +35,8 @@ fn number_of(session: str, usual: str) -> Option<u64> {
     (try std.num.parse_u64(std.text.strip_prefix(session, "$usual-") ?? return .None)).ok()
 }
 
+fn name_of(usual: str, number: u64) -> str { if number <= 1 { usual.clone() } else { "$usual-$number" } }
+
 /// Tokens before and after, 0 when nobody said.
 fn shortened_text(before: u64, after: u64) -> str {
     let size = if before > 0 && after > 0 { ": about ${vitals.elsewhere.grouped(after)} tokens in place of ${vitals.elsewhere.grouped(before)}" } else { "" }
@@ -35,7 +46,7 @@ fn shortened_text(before: u64, after: u64) -> str {
 /// For a model behind an API key. It stands where the next message would.
 fn summary_wish(wish: str) -> str {
     let more = if wish.trim().is_empty() { "" } else { "\n\nThe person wants this from the summary: ${wish.trim()}" }
-    "[Vitals: the person wants this conversation shortened. Do no work now and call no tool. Write a summary that takes the place of everything above, so that you can go on from it alone: what the person asked for and decided, what was done and in which files, what was found out, what failed and why, and what is still open. Leave out what no longer matters.]$more"
+    "[Vitals: the person wants this conversation shortened. Do no work now and call no tool. Write a summary that takes the place of everything above, so that you can go on from it alone: what the person asked for and decided, what was done and in which files, what was found out, what failed and why, and what is still open. Leave out what no longer matters. $MARKS]$more"
 }
 
 fn summary_message(summary: str) -> str { "[Vitals: this conversation was shortened. Here is your own summary of all that came before. The tool look_back finds the exact words.]\n\n$summary" }
@@ -47,19 +58,21 @@ fn with_tokens(e: vitals.core.Event, now: Spent) -> Option<vitals.core.Event> {
     if e.tokens_in + e.tokens_out + e.cost_micros == 0 { .None } else { .Some(e) }
 }
 
-/// For a model behind an API key: whether `reply` can take the place of a conversation of `size` bytes. One that wants to call a tool has
-/// not begun with it, and a few words for a long one are an answer and no summary.
-fn is_summary(reply: Reply, size: u64) -> bool {
-    let text = text_of_reply(reply)
-    reply.end == "done" && !reply.blocks.any({ b => b.kind == "tool" }) && !text.trim().is_empty() && (size < LONG || text.trim().len() >= LEAST)
+/// The summary of a model behind an API key. One that wants to call a tool has not begun with it.
+fn whole_summary(reply: Reply) -> Option<str> {
+    if reply.end != "done" || reply.blocks.any({ b => b.kind == "tool" }) { return .None }
+    summary_in(text_of_reply(reply))
 }
 
 /// How such a run of Claude Code ended. It worked on a copy. It also says that all is well when it did
 /// nothing, so only its word that something was shortened is taken. `folder` is that of the login.
 fn ended_short(read: ClaudeRead, ending: Ending, before: str, folder: str) -> Ending needs { std.sys.Fs, std.sys.Stdio } {
-    if ending is .Done && !read.shortened.is_empty() && !read.session.is_empty() { return shortened("${read.shortened}${if read.told_use { "" } else { NOT_KNOWN }}", read.session, read.account, read.model) }
+    let made = ending is .Done && !read.shortened.is_empty() && !read.session.is_empty()
+    if made && read.whole { return shortened("${read.shortened}${if read.told_use { "" } else { NOT_KNOWN }}", read.session, read.account, read.model) }
     // Half a copy is of no use to anybody. Never the conversation itself.
     if read.session != before { drop_copy(folder, read.session) }
+    // It takes whatever the model says for one.
+    if made { return .Failed("Claude Code gave no whole summary") }
     if ending is .Done { .Failed(if read.said.is_empty() { "Claude Code does not say why" } else { std.text.strip_prefix(read.said, "Error: ") ?? read.said.clone() }) } else { ending.clone() }
 }
 

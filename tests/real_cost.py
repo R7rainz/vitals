@@ -15,12 +15,13 @@ class Model(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("content-length") or 0))
+        asks = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+        says = "[begin of summary]\nThey said more.\n[end of summary]" if "CRITICAL: Respond with TEXT ONLY" in asks else "Done."
         asked.append(self.path)
         events = [{"type": "message_start", "message": {"id": f"m{time.time_ns()}", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-5-5",
                                                         "stop_reason": None, "usage": {"input_tokens": 1000, "output_tokens": 1}}},
                   {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-                  {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}}, {"type": "content_block_stop", "index": 0},
+                  {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": says}}, {"type": "content_block_stop", "index": 0},
                   {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 100}}, {"type": "message_stop"}]
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")

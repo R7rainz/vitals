@@ -78,6 +78,8 @@ pub struct Agent {
     pub session_account: str = ""
     /// Whether that conversation was ever shortened. Then its engine does not know all of this chat word for word.
     pub shortened: bool = false
+    /// The person wants that after the turn that runs.
+    pub will_shorten: bool = false
     pub created: u64 = 0
     pub updated: u64 = 0
     pub turn_started: u64 = 0
@@ -172,6 +174,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     if e.kind is "user" | "woke" | "need" | "stopped" | "error" | "paused" | "done" { a.answered = e.kind == "done" && e.why == ANSWERED }
     if e.kind is "stopped" | "error" | "paused" | "done" && !a.answered { a.behind = 0 }
     if e.why == SHORTENED && e.kind is "done" | "note" { a.shortened = true }
+    if e.why == WILL_SHORTEN { a.will_shorten = true } else if e.detail == SHORTENED { a.will_shorten = false }
     // Whoever gives it work opens it again.
     if e.kind is "user" | "message" | "opened" { a.closed = "" }
     match e.kind {

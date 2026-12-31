@@ -256,9 +256,11 @@ test "work without a message counts its own time, and that a conversation was sh
     a.apply(at(3000, 2, "done", "Finished"))
     a.apply(at(90_000, 3, "status", "Shortening the conversation"))
     assert a.state == "working" && a.turn_started == 90_000 && !a.shortened
+    a.apply(Event { kind: "note", why: WILL_SHORTEN })
+    assert a.will_shorten
     // Whether that went well and which conversation counts is one event, so no crash comes between the two.
-    a.apply(Event { why: SHORTENED, call: "new-1", account: "main", ..at(95_000, 4, "done", "The agent works from a summary now") })
-    assert a.state == "idle" && a.worked_ms == 7000 && a.shortened && a.turns == 1 && a.session == "new-1" && a.session_account == "main"
+    a.apply(Event { why: SHORTENED, detail: SHORTENED, call: "new-1", account: "main", ..at(95_000, 4, "done", "The agent works from a summary now") })
+    assert a.state == "idle" && a.worked_ms == 7000 && a.shortened && !a.will_shorten && a.turns == 1 && a.session == "new-1" && a.session_account == "main"
     a.apply(at(96_000, 5, "user", "go on"))
     assert a.shortened
 }

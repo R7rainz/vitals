@@ -11,11 +11,15 @@ test "a conversation is shortened only when nothing comes first" {
 }
 
 test "whatever ends it early, the chat hears that nothing is lost" {
+    let a = vitals.core.Agent { id: "a", name: "A", dir: "/", session: "s-1", state: "working" }
     let done = vitals.core.Event { kind: "done", why: vitals.core.SHORTENED, text: "The agent works from a summary now" }
-    assert after_shortening(done, false).to_line() == done.to_line()
+    assert after_shortening(done, false, a).to_line() == done.to_line()
     for (kind, closed) in [("stopped", false), ("stopped", true), ("paused", false), ("error", false)] {
-        let e = after_shortening(vitals.core.Event.of(kind, "The disk is full."), closed)
+        let e = after_shortening(vitals.core.Event.of(kind, "The disk is full."), closed, a)
         assert e.text.ends_with(STILL_KNOWS) && !e.text.contains("..") && e.kind == if kind == "stopped" && !closed { "stopped" } else { "error" }
+        // After an earlier summary it does not know all of it.
+        let again = after_shortening(vitals.core.Event.of(kind, "The disk is full."), closed, vitals.core.Agent { shortened: true, ..a.clone() })
+        assert again.text.ends_with("The agent goes on from its last summary, as before") && !again.text.contains(STILL_KNOWS)
     }
 }
 
