@@ -25,12 +25,16 @@ pub enum Ink {
     New, Gone
     /// In code: words of the language, and names of what is called or set.
     Word, Called
+    /// In code and in what a command printed: texts, numbers, kinds of things, and names of functions.
+    Str, Num, Kind, Func
+    /// Sorts what is on the screen, wherever it stands: files and folders, what went well, a warning that needs nobody, and a model.
+    Path, Good, Warn, Model
     /// Thin lines that part a table, a heading, code or a quote from the rest. And words that are leant on.
     Rule, Slant
     /// The person's own words, wherever they stand. A line in the accent stands beside them.
     Said
-    /// A heading of an answer.
-    Head
+    /// A heading of an answer, and one below it.
+    Head, Below
 }
 
 /// The bars of a pulse, from the lowest.
@@ -54,6 +58,11 @@ pub struct Look {
     /// In what agents write: headings, links and words of a language, and then names and numbers in code.
     pub cool: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x7FB8FF)
     pub warm: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xE8C4A0)
+    /// They sort too, and never say something alone. docs/LOOK.md has the list.
+    pub green: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x83E8C3)
+    pub aqua: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0x7ADCE6)
+    pub yellow: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xF0D68A)
+    pub purple: ui.tokens.PackedColor = ui.tokens.PackedColor.hex(0xB9BEFF)
     /// Ground of text selected with the mouse. Made from the accent, unless the person set one.
     pub selected: Option<ui.tokens.PackedColor> = .None
     /// The terminal has dots for the heartbeat. Else it is drawn with lines.
@@ -203,10 +212,10 @@ const CHOSEN: u8 = 70
 pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
     if t.depth is .Mono {
         return match ink {
-            .Text | .Quiet | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } | .Past | .Word | .Called | .Beat { .. } => tui.Style {}
+            .Text | .Quiet | .Live | .Read | .Change | .Run | .Search | .Team | .Shown { .. } | .Past | .Word | .Called | .Str | .Num | .Kind | .Func | .Path | .Good | .Warn | .Model | .Beat { .. } => tui.Style {}
             .Soft | .Faint | .Rule => tui.Style { dim: true }
             .Slant => tui.Style { italic: true }
-            .Strong | .Bad | .Need | .Ask | .Mark | .Said | .Head | .Code => tui.Style { bold: true }
+            .Strong | .Bad | .Need | .Ask | .Mark | .Said | .Head | .Below | .Code => tui.Style { bold: true }
             .Link | .New | .Gone => tui.Style { underline: true }
             .Hit => tui.Style { underline: true, bold: true }
         }
@@ -216,21 +225,27 @@ pub fn Look.pen(l: Look, ink: Ink, t: tui.Theme) -> tui.Style {
         .Quiet => tui.Style { foreground: ui.tokens.PackedColor.tint(l.soft, l.text, QUIET) }
         .Soft => tui.Style { foreground: l.soft }
         .Strong => tui.Style { foreground: l.strong, bold: true }
-        .Live | .Change => tui.Style { foreground: l.live }
+        .Live => tui.Style { foreground: l.live }
+        .Change | .Good | .Str => tui.Style { foreground: l.green }
+        .Read | .Func => tui.Style { foreground: l.cool }
+        .Run | .Num => tui.Style { foreground: l.warm }
+        .Search | .Path => tui.Style { foreground: l.aqua }
+        .Team | .Model | .Word => tui.Style { foreground: l.purple }
+        .Warn | .Kind => tui.Style { foreground: l.yellow }
         .Bad | .Gone => tui.Style { foreground: l.bad, bold: ink is .Gone }
         .Need => tui.Style { foreground: l.need }
         .Ask => tui.Style { foreground: l.need, bold: true }
         .Mark => tui.Style { foreground: l.mark, bold: true }
         .Hit => tui.Style { foreground: l.strong, bold: true, underline: true }
         .Link => tui.Style { foreground: l.cool, underline: true }
-        .Head => tui.Style { foreground: l.cool, bold: true }
+        .Head => tui.Style { foreground: l.yellow, bold: true }
+        .Below => tui.Style { foreground: l.aqua, bold: true }
         .Faint => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, FAINT) }
         .Beat { n } => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, n) }
-        .Read | .Run | .Search | .Team | .Past => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, PAST) }
-        .New => tui.Style { foreground: l.live, bold: true }
+        .Past => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.live, PAST) }
+        .New => tui.Style { foreground: l.green, bold: true }
         .Shown { id } => tui.Style { foreground: ui.tokens.PackedColor.hex(id) }
         .Code => tui.Style { foreground: l.warm }
-        .Word => tui.Style { foreground: l.cool }
         .Called | .Said => tui.Style { foreground: l.strong }
         .Rule => tui.Style { foreground: ui.tokens.PackedColor.tint(l.ground, l.text, RULE) }
         .Slant => tui.Style { foreground: l.text, italic: true }
@@ -265,6 +280,10 @@ pub fn Look.of(s: vitals.config.Settings, seen: Seen = Seen {}) -> (Look, str) {
     l.bad = readable(l.bad, l.strong, l.ground)
     l.cool = readable(l.cool, l.strong, l.ground)
     l.warm = readable(l.warm, l.strong, l.ground)
+    l.green = readable(l.green, l.strong, l.ground)
+    l.aqua = readable(l.aqua, l.strong, l.ground)
+    l.yellow = readable(l.yellow, l.strong, l.ground)
+    l.purple = readable(l.purple, l.strong, l.ground)
     let wrong = l.wear(s.theme)
     // An accent of the person's own may be too near to it.
     if s.theme.need.is_empty() {
@@ -333,7 +352,7 @@ priv fn Look.wear(mut l: Look, t: vitals.config.Theme) -> str {
     for (name, value) in [
         ("accent", t.accent.clone()), ("background", t.background.clone()), ("text", t.text.clone()), ("strong", t.strong.clone()), ("soft", t.soft.clone())
         ("selected", t.selected.clone()), ("live", t.live.clone()), ("bad", t.bad.clone()), ("need", t.need.clone())
-        ("cool", t.cool.clone()), ("warm", t.warm.clone())
+        ("cool", t.cool.clone()), ("warm", t.warm.clone()), ("green", t.green.clone()), ("aqua", t.aqua.clone()), ("yellow", t.yellow.clone()), ("purple", t.purple.clone())
     ] {
         if value.is_empty() { continue }
         let c = colour_of(value) ?? {
@@ -354,6 +373,10 @@ priv fn Look.wear(mut l: Look, t: vitals.config.Theme) -> str {
             "bad" => l.bad = c
             "cool" => l.cool = c
             "warm" => l.warm = c
+            "green" => l.green = c
+            "aqua" => l.aqua = c
+            "yellow" => l.yellow = c
+            "purple" => l.purple = c
             _ => l.need = c
         }
     }
