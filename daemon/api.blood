@@ -263,7 +263,11 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                     current(agent.id)
                 }
                 R_STOP => {
-                    stop_agent(agent, std.url.query_param(std.bytes.to_str(req.query()) ?? "", "by") ?? "")
+                    let query = std.bytes.to_str(req.query()) ?? ""
+                    // The person's own message goes on right after it, so only this turn makes room.
+                    if (std.url.query_param(query, "only") ?? "") == "turn" && Queue.is_yours(Job { agent: agent.id.clone(), prompt: "", from: "" }) {
+                        vitals.core.Hub.ask_stop(agent.id)
+                    } else { stop_agent(agent, std.url.query_param(query, "by") ?? "") }
                     current(agent.id)
                 }
                 R_SETUP => {

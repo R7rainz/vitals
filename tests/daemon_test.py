@@ -1369,6 +1369,30 @@ if prompt == "go": stay()
             self.assertEqual((a["state"], a["cut_off"], a["answered"]), ("idle", False, False), a["doing"])
             self.assertIn("the command in the background: Watch the CI run", a["doing"])
 
+    def test_a_stop_for_the_persons_next_message_leaves_the_helpers_at_work(self):
+        self.claude_that(self.BEHIND + """
+if prompt == "lead": behind("Watch the CI run"), until("never")
+if prompt.startswith("help"): until("never")
+""")
+        lead = self.new("lead")
+        self.wait(lead, "working")
+        helpers = [self.helper(lead, f"help {n}") for n in range(3)]
+        for id in helpers: self.wait(id, "working")
+        self.assertTrue(self.until(lambda: self.agent(lead)["behind"] == 1))
+        self.answer(lead, "Use cents")
+        time.sleep(0.5)
+        self.assertEqual(self.agent(lead)["turns"], 1)
+        self.call("POST", f"/api/agents/{lead}/stop?only=turn")
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "idle", seconds=20))
+        self.assertEqual(self.said(lead), [("user", "lead"), ("user", "Use cents")])
+        self.assertEqual([e["text"] for e in self.events(lead, "stopped")], ["Stopped. That also ended the command in the background: Watch the CI run"])
+        self.assertEqual({self.agent(id)["state"] for id in helpers}, {"working"})
+        # With nothing of the person's waiting it stops them too, as before.
+        self.answer(lead, "lead")
+        self.wait(lead, "working")
+        self.call("POST", f"/api/agents/{lead}/stop?only=turn")
+        for id in [lead, *helpers]: self.wait(id, "stopped", seconds=20)
+
     def test_a_yes_that_was_written_before_a_question_does_not_answer_it(self):
         runs = self.claude_that(self.HEARS + """
 until("go")
