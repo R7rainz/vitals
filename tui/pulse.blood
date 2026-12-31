@@ -142,9 +142,9 @@ pub fn pulse_row(item: Item, live: bool, doing: str, now: u64, width: u64, more:
             pieces.push(Piece { text: std.text.repeat(" ", gap) })
             used = SIGN + gap
         }
-        let text = "${ui.tokens.fit(doing, std.u64.saturating_sub(room - used, more.str_width()), .Right)}$more"
-        // In a very narrow place the time beside it says enough.
-        if used + text.str_width() > room { text = ui.tokens.fit(doing, room - used, .Right) }
+        // In a very narrow place the time beside it says enough, and what happens goes before how long.
+        let left = std.u64.saturating_sub(room - used, more.str_width())
+        let text = if left == 0 || left < std.num.min<u64>(LEAST_WORDS, doing.str_width()) { ui.tokens.fit(doing, room - used, .Right) } else { "${ui.tokens.fit(doing, left, .Right)}$more" }
         used += text.str_width()
         pieces.push(Piece { text, ink: .Quiet })
     }
@@ -191,7 +191,7 @@ fn App.pulse_lines(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
 /// From here on there is room for the key that stops it.
 const HAS_WAY_OUT: u64 = 72
 
-/// Letters that have room beside the sign, or there is none.
+/// Letters of what happens that always have room: the sign and how long it takes give way to them.
 const LEAST_WORDS: u64 = 8
 
 /// Opens the work of the newest turn, or closes it again.

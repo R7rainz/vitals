@@ -85,3 +85,17 @@ test "of several steps at once, what is said is about one that still runs" {
     let _ = s.take(vitals.core.Event { call: "b", ..ev(4, "result", "") })
     assert s.items[pulse_in(s)].text == "Builds it"
 }
+
+test "in every place, however narrow, each phase says how it begins, and the row never gets too wide" {
+    let retry = vitals.core.Event.retry(529, 90_000, 9, 10).detail
+    for (phase, of) in [("starts", ""), ("asks", ""), ("thinks", ""), ("writes", ""), ("calls", "Edit"), ("runs", ""), ("retries", retry), ("shortens", ""), ("ends", ""), ("checks", "")] {
+        let x = vitals.core.Agent { doing: "Checks it with make test", ..in_phase(phase, of) }
+        let (words, more) = words_now(x, "Runs the tests of the shop and of all that hangs on it", 3_700_000)
+        for width in 12..160 {
+            let row = pulse_row(Item { kind: .Pulse, ts: 1000 }, true, words, 3_700_000, width, more, sign(phase_shown(x), 700, true, false))
+            let text = join_text(row.pieces)
+            assert text.str_width() <= width
+            assert text.contains(words[0..4]) || width < 16
+        }
+    }
+}
