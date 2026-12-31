@@ -89,7 +89,7 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Addresses
                 break
             }
             if job.late {
-                if job.from == "you" { Queue.message_begins(id, vitals.core.now_ms()) }
+                if job.from == "you" { Queue.message_begins(job, vitals.core.now_ms()) }
                 // Helpers that finished between a Stop and this message found nobody to tell.
                 report_helpers(id)
             }
@@ -498,9 +498,9 @@ fn take_in(agent: str, move e: vitals.core.Event, began: Vec<vitals.accounts.Hol
 priv fn setup_of(a: vitals.core.Agent) -> str { "${a.mode} ${a.model} ${a.effort}" }
 
 /// Its engine has read this message, so it leaves the line and gets no turn of its own. `false` when it had left it already.
-fn heard(agent: str, e: vitals.core.Event) -> bool needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+fn heard(agent: str, e: vitals.core.Event) -> bool needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     // When the chat was deleted, it is no longer there.
-    let was = Queue.was_read(agent, std.num.parse_u64(e.call) ?? 0) ?? return false
+    let was = Queue.was_read(agent, std.num.parse_u64(e.call) ?? 0, vitals.core.now_ms()) ?? return false
     publish(vitals.core.Event { kind: "read", agent: agent.clone(), text: was.prompt.clone(), detail: was.note.clone(), why: was.from.clone(), mode: was.mode.clone() })
     true
 }

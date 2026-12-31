@@ -471,12 +471,14 @@ priv fn stop_turn(agent: vitals.core.Agent) -> http.Response
     needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
 {
     let helpers = below(agent.id).filter({ h => occupied(h) }).len()
+    let all = "stops the agent${if helpers == 0 { "" } else if helpers == 1 { " and 1 helper" } else { " and $helpers helpers" }}"
     match Queue.pressed(agent.id, vitals.core.now_ms()) {
         .Ends => {
             vitals.core.Hub.ask_stop(agent.id)
             http.Response.json(200, TurnStop { note: "Ends this turn and starts your message", spares: SPARED_MS })
         }
-        .Nothing => http.Response.json(200, TurnStop { note: "Your message has started. Ctrl+C again stops the agent${if helpers == 0 { "" } else if helpers == 1 { " and 1 helper" } else { " and $helpers helpers" }}" })
+        .Reads => http.Response.json(200, TurnStop { note: "Your message is just being read. s $all", spares: READS_MS })
+        .Nothing => http.Response.json(200, TurnStop { note: "Your message has started. Ctrl+C again $all" })
         .Stops => {
             stop_agent(agent, "")
             http.Response.json(200, TurnStop {})

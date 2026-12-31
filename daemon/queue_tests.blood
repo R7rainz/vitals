@@ -236,9 +236,9 @@ test "a turn that runs is told of what other agents write, once each, and of not
     assert s.next_note("a", "auto", "", [8, 9]) is .None
     // Until it is read it stays, and would get a turn of its own.
     assert s.waiting.len() == 9
-    assert s.was_read("a", 9) is .Some(j) && j.from == "a4" && s.waiting.len() == 8
+    assert s.was_read("a", 9, 0) is .Some(j) && j.from == "a4" && s.waiting.len() == 8
     // Not twice, not for another agent, and never one without a number.
-    assert s.was_read("a", 9) is .None && s.was_read("b", 8) is .None && s.was_read("a", 0) is .None && s.waiting.len() == 8
+    assert s.was_read("a", 9, 0) is .None && s.was_read("b", 8, 0) is .None && s.was_read("a", 0, 0) is .None && s.waiting.len() == 8
     // A turn that asks may read what comes from one that asks, and from `auto`, which allows it nothing more.
     assert s.next_note("a", "ask", "", []) is .Some(j) && j.mode == "ask"
     assert s.next_note("a", "plan", "", []) is .Some(j) && j.mode == "ask" && s.next_note("a", "plan", "", [6]) is .Some(k) && k.mode == "plan"
@@ -264,9 +264,9 @@ test "what the person writes joins the turn that runs, in its order and only whi
         for setup in ["ask m high", "auto n high", "auto m low"] { assert next(setup, "auto", []).ends_with(" a2") }
         assert next("auto m high", "ask", []).ends_with(" a2")
         // The next runner of the same turn, for example after the check failed, is told again of what nobody has read.
-        assert Queue.was_read("a", 1) is .Some(j) && j.prompt == "one" && next("auto m high", "auto", []) == "2 two you"
+        assert Queue.was_read("a", 1, 0) is .Some(j) && j.prompt == "one" && next("auto m high", "auto", []) == "2 two you"
         // And what no runner got to has a turn of its own, once.
-        assert Queue.finish("a") is .Some(j) && j.prompt == "two" && Queue.was_read("a", 2) is .None
+        assert Queue.finish("a") is .Some(j) && j.prompt == "two" && Queue.was_read("a", 2, 0) is .None
     }
 }
 
@@ -303,26 +303,52 @@ test "after a Ctrl+C for the message that waits, more of them do nothing until t
     // However long the turn takes to end.
     assert s.pressed("a", 1200) is .Nothing && s.pressed("a", 60_000) is .Nothing
     let _ = s.waiting.remove(0)?
-    s.message_begins("a", 61_000)
+    s.message_begins(say("one"), 61_000)
     assert s.pressed("a", 61_100) is .Nothing && s.pressed("a", 63_999) is .Nothing
     // The next one that waits gets its own, and without any it is the usual stop.
     assert s.pressed("a", 64_000) is .Ends && s.pressed("a", 64_100) is .Nothing
     let _ = s.waiting.remove(0)?
-    s.message_begins("a", 65_000)
+    s.message_begins(say("one"), 65_000)
     assert s.pressed("a", 68_000) is .Stops && s.pressed("a", 68_001) is .Stops
     // A message that began without such a press changes nothing, and neither does another chat.
-    s.message_begins("a", 70_000)
+    s.message_begins(say("one"), 70_000)
     assert s.pressed("a", 70_001) is .Stops && s.pressed("b", 70_001) is .Stops
+}
+
+test "a Ctrl+C right after a message that waited was read, or has begun, stops nothing, and any other one does" {
+    provide { Queue.Live } {
+        assert Queue.submit(say("go"))
+        for text in ["one", "two", "three"] { let _ = Queue.submit(say(text)) }
+        assert Queue.was_read("a", 1, 1000) is .Some(_) && Queue.pressed("a", 2499) is .Reads && Queue.pressed("b", 2499) is .Stops
+        // It is a real one after that. Then the next message that waits is what it makes room for.
+        assert Queue.pressed("a", 2500) is .Ends
+        let two = Queue.finish("a") ?? sent("", "")
+        Queue.message_begins(two, 3000)
+        assert Queue.pressed("a", 3100) is .Nothing
+        let three = Queue.finish("a") ?? sent("", "")
+        Queue.stops_all("a")
+        Queue.message_begins(three, 9000)
+        assert Queue.pressed("a", 10_499) is .Reads && Queue.pressed("a", 10_500) is .Stops
+        // What another agent sent, and what the person sent to one that had answered, waited for nothing.
+        let _ = Queue.submit(sent("a", "a2"))
+        assert Queue.was_read("a", 4, 20_000) is .Some(_) && Queue.pressed("a", 20_001) is .Stops
+        assert Queue.take() is .Some(_)
+        Queue.asks_person("a")
+        let _ = Queue.submit(say("four"))
+        let four = Queue.finish("a") ?? sent("", "")
+        Queue.message_begins(four, 30_000)
+        assert Queue.pressed("a", 30_001) is .Stops
+    }
 }
 
 test "while a turn ends for the person's message, that one goes first, even when it was just read, and the rest stays" {
     provide { Queue.Live } {
         for from in ["you", "helpers", "wake:1", "b", "you"] { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: from.clone(), late: true }) }
         assert !Queue.makes_room("a") && Queue.pressed("a", 1000) is .Ends && Queue.makes_room("a")
-        assert Queue.was_read("a", 4) is .None && Queue.was_read("a", 3) is .Some(_)
+        assert Queue.was_read("a", 4, 0) is .None && Queue.was_read("a", 3, 0) is .Some(_)
         assert Queue.finish("a") is .Some(j) && j.from == "you" && j.had
         // A stop that was asked for before it began comes too late, unless it is one of everything.
-        Queue.message_begins("a", 2000)
+        Queue.message_begins(say("Hello"), 2000)
         assert !Queue.makes_room("a") && Queue.spares("a", 2100) && !Queue.spares("a", 5000)
         Queue.stops_all("a")
         assert !Queue.spares("a", 2100)

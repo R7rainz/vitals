@@ -1509,6 +1509,32 @@ stay()
         self.assertIn("The end of its login ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
         self.assertEqual(self.read(f"{self.home}/cfg-asked").split(), ["go"])
 
+    def test_a_ctrl_c_right_after_the_waiting_message_was_read_stops_nothing(self):
+        self.claude_that(self.HEARS + """
+sys.stdout.flush()
+if prompt.startswith("hear"): until("go"), hear(), until("never")
+if prompt.startswith("ends"): until("go")
+if prompt.startswith(("help", "Use")): until("never")
+""")
+        # Read in the turn that runs, and as a turn of its own because that one ended by itself.
+        for prompt, kind in (("hear", "read"), ("ends", "user")):
+            self.put("cfg-go", "")
+            lead = self.new(prompt)
+            self.wait(lead, "working")
+            helper = self.helper(lead, "help")
+            self.wait(helper, "working")
+            press = lambda: self.call("POST", f"/api/agents/{lead}/stop?only=turn")[1]
+            self.answer(lead, "Use cents")
+            time.sleep(0.5)
+            self.assertEqual(self.said(lead), [("user", prompt)])
+            self.put("cfg-go", "yes")
+            self.assertTrue(self.until(lambda: len(self.said(lead)) == 2))
+            self.assertEqual(press(), {"note": "Your message is just being read. s stops the agent and 1 helper", "spares": 1500})
+            time.sleep(1.6)
+            self.assertEqual((self.agent(lead)["state"], self.agent(helper)["state"], self.said(lead)), ("working", "working", [("user", prompt), (kind, "Use cents")]))
+            self.assertEqual(press(), {"note": "", "spares": 0})
+            for id in (lead, helper): self.wait(id, "stopped", seconds=20)
+
     def test_a_hasty_second_ctrl_c_stops_nothing(self):
         self.claude_that(self.HEARS + """
 sys.stdout.flush()
