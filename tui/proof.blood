@@ -99,22 +99,15 @@ pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
         }
         .Some(.Trust { project, servers, starts, .. }) => {
             let own: Vec<Line> = []
-            if servers {
-                wrap([Piece { text: "Its ${vitals.core.OWN_SERVERS} names MCP servers. Agents can use them after your yes. Programs then run on this computer with your rights:" }], width, 0, 0, mut own)
-                for s in starts { wrap([Piece { text: bare(s), ink: .Mark }], width, 2, 4, mut own) }
-                own.push(Line {})
-            }
+            if servers { wrap([Piece { text: "Its ${vitals.core.OWN_SERVERS} names MCP servers. Agents can use them after your yes. Programs then run on this computer with your rights:" }], width, 0, 0, mut own) }
             wrap([Piece { text: "Its ${vitals.core.OWN_SETTINGS} can run commands on this computer with your rights, and send your Claude login to another address. File filters in its own Git settings run a program when an agent gets its own copy. Say yes only when you know who made this project." }], width, 0, 0, mut lines)
             lines.push(Line {})
             wrap([Piece { text: project.clone(), ink: .Strong }], width, 2, 2, mut lines)
             lines.push(Line {})
             wrap([Piece { text: "Vitals asks again when the Claude settings or the servers are other ones at the start of a turn. It does not look at the scripts they start, at the filters again, or at changes during a turn.", ink: .Soft }], width, 0, 0, mut lines)
             // They get the rows that the rest leaves, so that no long list takes the answer away.
-            let room = std.num.max<u64>(std.u64.saturating_sub(a.height, QUESTION + 1 + lines.len()), 3)
-            if own.len() > room {
-                let more = own.len() - room + 1
-                own.truncate(room - 2)
-                own.push(Line { pieces: [Piece { text: "and ${plural(more, "more line")}. A taller window shows them", ink: .Soft }] })
+            if servers {
+                fit_starts(starts, width, std.u64.saturating_sub(a.height, QUESTION + 2 + lines.len() + own.len()), mut own)
                 own.push(Line {})
             }
             own.append_move(lines)
@@ -124,6 +117,25 @@ pub fn App.long_question(a: App, width: u64) -> Option<(str, Vec<Line>, str)> {
         .Some(.Tmux { install }) => .Some(tmux_question(install, width))
         _ => .None
     }
+}
+
+/// What each server starts, in `rows`. All of them get their first row before any gets a second, because that says what it is.
+fn fit_starts(starts: Vec<str>, width: u64, rows: u64, mut out: Vec<Line>) {
+    let parts: Vec<Vec<Line>> = []
+    let all: u64 = 0
+    for s in starts {
+        let lines: Vec<Line> = []
+        wrap([Piece { text: bare(s), ink: .Mark }], width, 2, 4, mut lines)
+        all += lines.len()
+        parts.push(move lines)
+    }
+    // One server is there in any case, even when the question is too long for the window then.
+    let left = if all <= rows { all } else { std.num.max<u64>(rows, 2) - 1 }
+    let more = all - left
+    let get: Vec<u64> = [0 for _ in starts]
+    while left > 0 { for i in 0..parts.len() { if left > 0 && get[i] < parts[i].len() { get[i] += 1; left -= 1 } } }
+    for i in 0..parts.len() { for line in 0..get[i] { out.push(parts[i][line].clone()) } }
+    if more > 0 { out.push(Line { pieces: [Piece { text: "and ${plural(more, "more line")}. A taller window shows them", ink: .Soft }] }) }
 }
 
 /// The end of a sentence that there is nothing to undo: what another program did before the chat came here stays as it is.

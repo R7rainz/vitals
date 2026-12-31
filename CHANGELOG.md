@@ -38,6 +38,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Repaired
 
+- The question whether you trust a project hides passwords better and shows better what its servers start. A long password after `--password`, `--secret` or `--token` is hidden whatever it looks like, and so is one within options such as `JAVA_OPTS`, while the rest of them stays readable. Names such as `KEYCLOAK_URL` and `XCODE_PATH` are no longer taken for secrets. However long the settings are, you see the program and the package of a server, and how much was left out. In a small window, a server with many settings no longer pushes the next one out of sight.
 - `/usage` counts what a chat with a Claude login cost only once. Before, each message was booked with the cost of the whole conversation so far, so a long chat showed several times too much. The tokens were right. What was booked wrongly stays, and is gone from `/usage` after 7 days.
 - When your terminal cannot open a pane for a helper just then, such as with the lid closed, that no longer looks as if the helper had failed. It works on, and Vitals tries again after a minute, then more and more rarely. Before, no helper got a pane any more until you opened Vitals again.
 - An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later. What its helpers and other agents had told it by then is no longer lost: it reads that with your next message, and until then the chat shows it.

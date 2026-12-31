@@ -253,7 +253,16 @@ test "the question for trust shows what the servers of the project would start, 
     let _ = app.on_msg(.Answer { call: ask.clone(), text: std.json.encode(t) })
     let text = picture(mut app, 80, false)
     assert text.contains("mail: npx -y @acme/mail") && text.contains("db: sh -c \\u{1b}[2Jrm") && text.contains("/work/shop")
-    // A long list says that there is more, and leaves room for the answer.
+    // A long list says that there is more, and leaves room for the answer. The first one takes no row from what the second starts.
+    t.starts[0] = "mail: npx -y @acme/mail  with ${std.text.repeat("NAME=value, ", 60)}"
+    app.confirm = .None
+    let _ = app.on_msg(.Answer { call: ask.clone(), text: std.json.encode(t) })
+    app.fit(80, 24, app.now)
+    let text = picture(mut app, 80, false)
+    assert text.contains("mail: npx") && text.contains("db: sh -c") && text.contains(" more lines. A taller window shows them") && !app.hides_command()
+    // A yes without any server in sight would be blind.
+    app.fit(80, 18, app.now)
+    assert app.hides_command()
     for i in 0..60 { t.starts.push("more$i: run") }
     app.confirm = .None
     let _ = app.on_msg(.Answer { call: ask, text: std.json.encode(t) })

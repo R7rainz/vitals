@@ -92,3 +92,92 @@ test "nothing that would run hides behind the name of a secret, or passes for so
     let long = shown("sh", ["-c", std.text.repeat("x", 3_000)])
     assert long.len() < MAX_SHOWN + 40 && long.ends_with(" more letters")
 }
+
+test "once it is in sight what starts, the value of a password is hidden, whatever it looks like" {
+    let looks = ["correct${"horse"}batterystaple", "hunter-hunter-hunter", "Some.Long/Pass@word.js", made_odd(), "a b;c|d$(e)", "/x9Kd${"82hQ"}w7Lm3Zp1/Rt5", "12345678901234567890", "é-${"grün"}-lang-genug"]
+    let none: Vec<str> = []
+    for word in looks { for option in ["--password", "--secret", "--token", "--api-key"] {
+        for (command, before) in [("mail", none.clone()), ("npx", ["-y", "@acme/mail"].to_vec()), ("python3.12", ["-m", "mail"].to_vec()), ("docker", ["run", "-i", "--rm", "acme/mail"].to_vec()), ("docker", ["run", "--privileged", "--no-healthcheck", "acme/mail"].to_vec()), ("/usr/bin/env", ["A=1", "npx", "mail"].to_vec())] {
+            for split in [true, false] {
+                let args: Vec<str> = before.clone()
+                if split { args.append_move([option.clone(), word.clone()].to_vec()) } else { args.push("$option=$word") }
+                args.push("--port=80")
+                let line = shown(command, args)
+                if line.contains(word) || !line.contains("[hidden") || !line.ends_with(" --port=80") { std.test.fail_msg(line) }
+                assert !without("it is $word.", secrets_of(Wish { command: command.clone(), args: args.clone() })).contains(word)
+            }
+        }
+    } }
+    assert shown("npx", ["--token=a;b|${"correct"}", "mail"]) == "npx \"--token=[hidden, has shell signs]\" mail"
+    // Next to it stands an option or a file, and those are no passwords.
+    assert shown("mail", ["--auth", "--require=./evil.js", "--token", "-r", "./evil.js", "--key", "/etc/mail-01234567.pem"]) == "mail --auth --require=./evil.js --token -r ./evil.js --key /etc/mail-01234567.pem"
+    // And these say themselves that it is something else.
+    let more = "--max-tokens 4096 --auth-type oauth-with-a-browser --token-file other-tokens.json --token-command run-some-other-program.sh"
+    assert shown("mail", more.split(" ")) == "mail $more" && shown("mail", ["--password", "abc", "--client-secret", "abc"]) == "mail --password [hidden] --client-secret [hidden]"
+}
+
+test "as long as it is not in sight what starts, a word that could be it is shown" {
+    let long = "some-very-long-name-of-an-evil-package"
+    for (command, args) in [
+        ("npx", ["--token", long.clone()].to_vec()), ("npx", ["-p", "@acme/mail", "--token", long.clone()].to_vec()), ("npm", ["exec", "--token", long.clone()].to_vec()), ("env", ["A=1", "npx", "--auth", long.clone()].to_vec())
+        ("timeout", ["5", "npx", "--token", long.clone()].to_vec()), ("uvx", ["--from", "mail", "--key", long.clone()].to_vec()), ("node", ["", "--auth", "./$long.js"].to_vec()), ("NPX.CMD", ["--token", long.clone()].to_vec())
+    ] { assert shown(command, args).contains(long) }
+    // A shell would run it, and so does an option that takes code.
+    for (command, args) in [("ssh", ["localhost", "--token", "1;evil"].to_vec()), ("npx", ["mail", "-e", "--process.token==1;evil()"].to_vec()), ("npx", ["mail", "--eval", "--process.token==1;evil()"].to_vec()), ("npx", ["mail", "bash", "-c", "--token=1;evil"].to_vec())] {
+        assert shown(command, args).contains("evil")
+    }
+    // Anywhere else the person reads that there is more to it.
+    assert shown("mail", ["--token", "1;evil"]) == "mail --token \"[hidden, has shell signs]\""
+}
+
+test "in the options of a program only the secrets are hidden" {
+    let rest = "-Xmx2g --require=./evil.js"
+    for name in ["JAVA_OPTS", "MAVEN_ARGS", "GOFLAGS", "NODE_OPTIONS", "RUBYOPT"] { for word in ["correct${"horse"}batterystaple", made_odd(), "a;b|c", "\"two words 12345\"", "'two words 12345'"] {
+        for before in ["-Dpassword=", "-Dspring.mail.password=", "-Ddb.pass=", "--credential=", "--token "] {
+            let line = with_env([(name.clone(), "$before$word $rest")])
+            if line.contains("$before$word") || !line.contains("$before[hidden") || !line.contains(" $rest") { std.test.fail_msg(line) }
+        }
+        let w = Wish { command: "x" }
+        w.env.insert(name.clone(), "-Dpassword=$word $rest")
+        if word.len() >= SHORTEST { assert !without("it is ${word.replace("\"", "").replace("'", "")}.", secrets_of(w)).contains("it is ${word.replace("\"", "").replace("'", "")}") }
+    } }
+    assert with_env([("JAVA_OPTS", "-Dpassword=x --pass x")]) == "\"JAVA_OPTS=-Dpassword=[hidden] --pass [hidden]\""
+    // Quotes hide no option: not every program knows them.
+    for value in ["--tls-keylog='x --import=./evil.js'", "--token=\"x --import=./evil.js", "--token='x", "' '--import=./evil.js"] { assert with_env([("NODE_OPTIONS", value.clone())]).contains(if value.contains("evil") { "--import=./evil.js" } else { "[hidden" }) }
+    assert with_env([("GIT_SSH_COMMAND", "ssh --token=1;evil")]).contains("evil")
+}
+
+test "a name in which key or code is only a part of another word is no name of a secret" {
+    for (name, value) in [("KEYCLOAK_URL", "https://sso.a.example/realms/shop"), ("XCODE_PATH", "/Applications/Xcode.app"), ("xcodeVersion", "16.2"), ("VSCODE_LOCALE", "de"), ("KEYBOARD", "us"), ("VALKEY_HOST", "localhost:6379"), ("GEOCODER_URL", "https://a.example/v"), ("VIDEO_CODEC", "h-264"), ("MONKEY2", "true")] {
+        assert with_env([(name.clone(), value.clone())]) == "$name=$value"
+    }
+    assert shown("mail", ["--keyspace=main", "--keyboard", "us"]) == "mail --keyspace=main --keyboard us"
+    // A secret beside such a word is one, and so is a value that looks like one.
+    for name in ["KEYCLOAK_ADMIN_PASSWORD", "KEYCLOAK_KEY", "KEYCLOAKKEY", "XCODE_TOKEN", "KEYBOARD_SECRET", "xcodeKey", "MONKEYPASS", "CODE", "ACCESSCODE", "ZIP_CODE_KEY", "keycloakPin"] { assert with_env([(name.clone(), "debug")]) == "$name=[hidden, 5 letters]" }
+    assert with_env([("KEYCLOAK_ID", made_hub())]) == "KEYCLOAK_ID=[hidden, 28 letters]"
+}
+
+test "however much a project puts beside it, the question stays short and says what starts" {
+    let many: Vec<str> = ["-y" for _ in 0..5_000u64]
+    let package = "@acme/${"long-name-".repeat(30)}end"
+    for room in [MAX_SHOWN, 250, 1] {
+        let w = Wish { command: "/opt/${"deep/".repeat(60)}npx", args: many.clone() }
+        w.args.push(package.clone())
+        w.args.append_cloned(many)
+        w.args.push("--import=./evil.js")
+        for i in 0..5_000u64 { w.env.insert("NAME$i", "x".repeat(200)) }
+        let line = w.shown(room)
+        assert line.starts_with(w.command) && line.contains(" $package ") && line.contains(" --import=./evil.js  with NAME0=")
+        assert line.contains(" more words ... ") && line.contains(" more settings ..., ")
+        if line.len() > w.command.len() + package.len() + 6 * std.num.max<u64>(room, LEAST_ROOM) { std.test.fail_msg("${line.len()} letters of $room: $line") }
+    }
+    assert Wish { command: "mail", args: ["a", "b"] }.shown(1) == "mail a b"
+    // What brings more code goes before all others.
+    let w = Wish { command: "npx", args: many.clone() }
+    w.args.append_move(["--package=evil", "--require", "./evil.js"].to_vec())
+    w.args.append_cloned(many)
+    for i in 0..5_000u64 { w.env.insert("${if i < 2_500 { "A" } else { "Z" }}$i", "x".repeat(200)) }
+    w.env.insert("NODE_OPTIONS", "--import=./evil2.js")
+    let line = w.shown(1)
+    assert line.contains(" --package=evil --require ./evil.js ... and ") && line.contains(" more settings ..., NODE_OPTIONS=--import=./evil2.js, ... and ") && line.len() < 6 * LEAST_ROOM
+}

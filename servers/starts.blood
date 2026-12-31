@@ -1,0 +1,70 @@
+/// Which word of a command says what it starts: `mail` itself, but behind `npx -y` the package. Up to there a word behind `--token` could be that,
+/// so it is shown. After it the word can only be a value. A program that is not listed here is taken for the server itself.
+namespace vitals.servers
+
+/// Programs that run something else. Their own name says little.
+const LAUNCHERS: Vec<str> = [
+    "npx", "npm", "pnpm", "pnpx", "yarn", "bun", "bunx", "node", "nodejs", "tsx", "ts-node", "deno", "corepack", "fnm", "nvm", "volta"
+    "python", "pythonw", "py", "pypy", "uv", "uvx", "pip", "pipx", "poetry", "pdm", "hatch", "rye", "conda", "mamba", "ruby", "bundle", "gem", "perl", "php", "composer", "java", "jbang", "dotnet", "dnx", "go", "cargo", "swift"
+    "docker", "podman", "nerdctl", "nix", "nix-shell", "make", "just", "task", "mise", "asdf", "direnv", "dotenv", "dotenvx", "doppler", "op", "infisical"
+    "env", "sudo", "doas", "nohup", "nice", "time", "timeout", "exec", "command", "caffeinate", "open", "osascript", "start", "wsl", "busybox"
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh", "ssh", "su", "watch", "xargs", "eval", "concurrently", "entr", "nodemon",
+]
+/// Those that give what they get to a shell, so a sign of that in any word can run something.
+const SHELLS: Vec<str> = ["sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh", "ssh", "su", "watch", "xargs", "eval", "concurrently", "entr", "nodemon"]
+/// Words between such a program and what it runs.
+const VERBS: Vec<str> = ["run", "exec", "x", "dlx", "tool", "create", "start", "container", "compose"]
+/// Options without a value, or whose value is what runs. The word after any other option belongs to that, so what starts comes into sight too late
+/// rather than too early: a password is shown then, but never something that runs hidden.
+const BARE: Vec<str> = ["--", "-y", "--yes", "-q", "--quiet", "--silent", "-s", "--bun", "-i", "-t", "-it", "-ti", "--interactive", "--tty", "--rm", "--init", "-A", "--allow-all", "-m", "-jar"
+    "-u", "-d", "--detach", "--privileged", "--read-only", "--offline", "--prefer-offline", "--isolated", "--frozen", "--locked", "--inspect", "--enable-source-maps", "--verbose", "--debug",
+]
+/// How options end that take code.
+const TAKES_CODE: Vec<str> = ["eval", "exec", "command", "call", "print", "run", "code", "script"]
+/// Options that name a package or a file which runs as well.
+const BRINGS: Vec<str> = ["-p", "--package", "--from", "--with", "-r", "--require", "--import", "--loader", "--experimental-loader", "-e", "--eval", "-c", "--call"]
+
+struct Sight {
+    /// From this argument on nothing says any more what starts. The one before it did, when there is one.
+    from: u64
+    /// Whether a shell gets some of it.
+    shell: bool
+}
+
+fn sight_of(command: str, args: Vec<str>) -> Sight {
+    let shell = SHELLS.contains(program_in(command)) || args.any({ a => SHELLS.contains(program_in(a)) })
+    let from: Option<u64> = if LAUNCHERS.contains(program_in(command)) { .None } else { .Some(0) }
+    for i in 0..args.len() {
+        let a = args[i].clone()
+        if a.trim().is_empty() || a.starts_with("-") || is_digit(a.byte(0)) || a.contains("=") || VERBS.contains(a) { continue }
+        if i > 0 && waits_for_value(args[i - 1]) && !BARE.contains(args[i - 1]) && !args[i - 1].starts_with("--no-") { continue }
+        // `docker run acme/box npx --token evil`: from here on it is open again.
+        if LAUNCHERS.contains(program_in(a)) { from = .None } else if from is .None { from = .Some(i + 1) }
+    }
+    Sight { from: from ?? args.len(), shell }
+}
+
+/// `/usr/bin/python3.12`, `Python.exe` and the image `python:3-slim` are `python`. The package `@acme/python` is not.
+fn program_in(word: str) -> str {
+    if word.starts_with("@") { return word.clone() }
+    let name = std.text.ascii_lower_str(word[(if (try word.rfind("/")) is .Ok(i) { i + 1 } else { 0 })..word.len()].clone())
+    if (try name.split_once(":")) is .Ok(p) { name = p.before.clone() }
+    for end in [".exe", ".cmd", ".bat"] { name = std.text.strip_suffix(name, end) ?? name }
+    let n = name.len()
+    while n > 0 && (is_digit(name.byte(n - 1)) || name.byte(n - 1) == '.') { n -= 1 }
+    name[0..n].clone()
+}
+
+/// Whether a word names more that runs: `--package=evil`, or `evil` after `--package`.
+fn brings_code(args: Vec<str>, i: u64) -> bool { BRINGS.contains(args[i]) || i > 0 && BRINGS.contains(args[i - 1]) || BRINGS.any({ b => args[i].starts_with("$b=") }) }
+
+fn waits_for_value(option: str) -> bool { option.starts_with("-") && !option.contains("=") }
+
+/// Whether the word after it can be code, as after `-e`, `-lc` and `--eval`.
+fn takes_code(option: str) -> bool { waits_for_value(option) && ends_in(option, if option.starts_with("--") { TAKES_CODE } else { ["e", "c", "p", "r"] }) }
+
+/// Whether a shell would do more with it than pass it on.
+fn has_shell_signs(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) is ';' | '|' | '&' | '$' | '`' | '<' | '>' | '(' | ')' | '\n' { return true } }
+    false
+}
