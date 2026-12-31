@@ -320,6 +320,21 @@ class Servers(unittest.TestCase):
         self.assertLess(time.time() - began, 3.8)  # at the same time
         self.assertEqual((len(self.started()), self.servers()[0]["users"]), (3, ["Three", "Four"]))
 
+    def test_only_six_rest_at_once(self):
+        self.set_up(**{f"n{i}": self.program(f"{i}") for i in range(9)})
+        id = self.new()
+        busy, engine = Engine(self, id), Engine(self, id)
+        busy.start("read_with_tool", server="n0", tool="slow", input={"id": "30"})
+        self.assertTrue(self.until(self.started))
+        for i in range(1, 9):
+            self.assertTrue(engine.use("read_with_tool", server=f"n{i}", tool="get_note", input={})[1])
+        self.assertEqual(len(self.keepers()), 9)
+        self.assertTrue(self.until(lambda: len(self.keepers()) == 7, 25), self.servers())
+        time.sleep(3)
+        # The first of those that rest are gone, and the one at work is none of them.
+        self.assertEqual([s["name"] for s in self.servers() if not s["runs"]], ["n1", "n2"])
+        self.assertIn("slow did", busy.answer(40)["result"]["content"][0]["text"])
+
     def test_a_server_at_an_address(self):
         web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web)
         threading.Thread(target=web.serve_forever, daemon=True).start()

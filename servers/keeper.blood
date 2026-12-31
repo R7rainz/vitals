@@ -19,6 +19,9 @@ const GRACE_NS: u64 = 1_500_000_000
 const MOST_CALLS: u64 = 64
 /// One that failed waits this long for whoever wanted it, to say why.
 const TELL_MS: u64 = 10_000
+/// What the daemon reads after the port, each time that changes. Too many at rest cost too much, so it ends some of them.
+pub const RESTS: str = "rests"
+const WORKS: str = "works"
 
 /// What a tool wants. Without a tool's name it is the list, which is saved when the answer comes, or with `again` the answer to the call
 /// of this number that was left before.
@@ -89,7 +92,7 @@ priv fn serve(listener: i32, pass: str, mut c: Client, mut conns: Vec<Conn>, hom
     std.sys.Poll.register(mut poll, listener, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { _ => return }
     std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable)) catch { _ => return }
     let events: Vec<std.sys.PollEvent> = []
-    let (used, asked) = (vitals.core.now_ms(), false)
+    let (used, asked, rested) = (vitals.core.now_ms(), false, false)
     loop {
         let now = vitals.core.now_ms()
         let busy = conns.any({ k => !(k.left && k.over) }) || c.stage is .Greets | .Lists
@@ -120,6 +123,10 @@ priv fn serve(listener: i32, pass: str, mut c: Client, mut conns: Vec<Conn>, hom
             vitals.tools.close_fd(k.fd)
         }
         conns.retain({ k => !k.dead })
+        // An answer that somebody comes back for is work too.
+        let rests = conns.is_empty() && !(c.stage is .Greets | .Lists)
+        if rests != rested { std.sys.Stdio.write_out("${if rests { RESTS } else { WORKS }}\n") ?? () }
+        rested = rests
     }
 }
 

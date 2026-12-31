@@ -366,8 +366,9 @@ flowchart LR
   `ask` each call asks first. In `auto` `use_tool` is not on Claude Code's list of allowed tools, so its safety check judges it.
 - **Nothing starts before a tool needs it.** `<home>/servers/<id>.json` keeps the tools of the last time and the last problem. The `id` is a seal over the
   settings of a server, so other settings are another server.
-- **One keeper for each server that runs**, started by the daemon and ended with it: its stdin closes then. It ends its server after 10 minutes without a
-  call, and when no agent that is still there has used it. Agents in one folder share it only when each tool says that it changes nothing.
+- **One keeper for each server that runs**, started by the daemon and ended with it: its stdin closes then. It ends its server after 10 minutes
+  without a call, and when no agent that is still there has used it. It writes `rests` or `works` whenever that changes: of more than 6 that rest,
+  the daemon ends the one that did so for the longest time. Agents in one folder share it only when each tool says that it changes nothing.
 - **Only the keeper reads `env` and `headers`.** They go to a program as its environment and to `curl` through stdin. What a server says is cleaned of
   them before anybody gets it. The daemon and the tools know a server by its name and `id`.
 - **A keeper speaks one line of JSON for each call** on a port of 127.0.0.1, with a password that the daemon made for it. `taken N` comes back first: from

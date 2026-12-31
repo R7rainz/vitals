@@ -9,6 +9,11 @@ const LOOK_AFTER_NS: u64 = 2_000_000_000
 const STARTS_NS: u64 = 3_000_000
 /// How long a keeper may take to end its server before it is killed with it.
 const ENDS_MS: u64 = 3_000
+/// So many may wait without work. Each costs what its server takes, and some take hundreds of megabytes.
+const MOST_RESTING: u64 = 6
+/// A tool that got the way to a server this short ago is about to call it.
+const JUST_SENT_MS: u64 = 10_000
+const MAX_WORD: u64 = 4096
 
 /// Where the server can be reached. `port` 0 means that it starts: ask again in a moment.
 @derive(std.Json)
@@ -50,11 +55,14 @@ pub struct Kept {
     port: u64 = 0
     why: str = ""
     ends: bool = false
+    /// When a tool last asked for it, and since when it has nothing to do. 0 while it works.
+    asked: u64 = 0
+    rests: u64 = 0
 }
 
 pub shareable service Keepers {
     /// The way to server `id` for `agent`, which works in `dir`. `shared` is whether agents in one folder can use the same process.
-    fn need(agent: str, id: str, dir: str, shared: bool, bad: str, pass: str) -> Way;
+    fn need(agent: str, id: str, dir: str, shared: bool, bad: str, pass: str, now: u64) -> Way;
     fn all() -> Vec<Kept>;
     /// Ends those with this id, and those in this folder.
     fn end(id: str, dir: str);
@@ -63,6 +71,9 @@ pub shareable service Keepers {
     fn take(wait_ns: Option<u64>) -> Option<KeeperJob>;
     fn is_open(number: u64, port: u64);
     fn is_over(number: u64, why: str);
+    /// That one has nothing to do since `since`, or works again with 0.
+    fn rests(number: u64, since: u64);
+    fn end_resting(now: u64);
     fn is_closed() -> bool;
     fn close();
 }
@@ -74,8 +85,8 @@ pub layer Keepers.Live: Keepers {
     let line: std.sync.Channel<KeeperJob> = new_keeper_line()
     defer release_keeper_line(move line)
 
-    fn need(agent: str, id: str, dir: str, shared: bool, bad: str, pass: str) -> Way {
-        let (way, job) = std.sync.Shared.with_mutex(state, { mut s => way_for(mut s, agent, id, dir, shared, bad, pass) })
+    fn need(agent: str, id: str, dir: str, shared: bool, bad: str, pass: str, now: u64) -> Way {
+        let (way, job) = std.sync.Shared.with_mutex(state, { mut s => way_for(mut s, agent, id, dir, shared, bad, pass, now) })
         if job is .Some(j) { let _ = line.try_send(j.clone()) }
         way
     }
@@ -98,6 +109,8 @@ pub layer Keepers.Live: Keepers {
             if why.is_empty() { s.all.retain({ k => k.number != number }) }
         })
     }
+    fn rests(number: u64, since: u64) { std.sync.Shared.with_mutex(state, { mut s => for k in mut s.all { if k.number == number { k.rests = since } } }) }
+    fn end_resting(now: u64) { std.sync.Shared.with_mutex(state, { mut s => end_longest_resting(mut s, now) }) }
     fn is_closed() -> bool { std.sync.Shared.with_mutex(state, { s => s.closed }) }
     fn close() {
         std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
@@ -110,7 +123,7 @@ priv fn new_keeper_line() -> std.sync.Channel<KeeperJob> { std.sync.Channel.new(
 priv fn release_keeper_line(move line: std.sync.Channel<KeeperJob>) { std.sync.Channel.release(move line) }
 
 /// Which keeper this agent gets, and what to start for it.
-priv fn way_for(mut s: KeepersState, agent: str, id: str, dir: str, shared: bool, bad: str, pass: str) -> (Way, Option<KeeperJob>) {
+priv fn way_for(mut s: KeepersState, agent: str, id: str, dir: str, shared: bool, bad: str, pass: str, now: u64) -> (Way, Option<KeeperJob>) {
     if s.closed { return (Way { why: "Vitals is closing" }, .None) }
     if !bad.is_empty() { for k in mut s.all { if k.pass == bad { k.ends = true } } }
     for i in 0..s.all.len() {
@@ -127,11 +140,27 @@ priv fn way_for(mut s: KeepersState, agent: str, id: str, dir: str, shared: bool
         // Until now only this one used it, so from now on nobody else can change what it sees there.
         if !shared { s.all[i].owner = agent.clone() }
         if !s.all[i].agents.contains(agent) { s.all[i].agents.push(agent.clone()) }
+        s.all[i].asked = now
         return (Way { port: s.all[i].port, pass: s.all[i].pass.clone() }, .None)
     }
     s.last += 1
-    s.all.push(Kept { number: s.last, id: id.clone(), dir: dir.clone(), owner: if shared { "" } else { agent.clone() }, agents: [agent.clone()], pass: pass.clone() })
+    s.all.push(Kept { number: s.last, id: id.clone(), dir: dir.clone(), owner: if shared { "" } else { agent.clone() }, agents: [agent.clone()], pass: pass.clone(), asked: now })
     (Way { pass: pass.clone() }, .Some(KeeperJob { number: s.last, id: id.clone(), dir: dir.clone(), pass: pass.clone() }))
+}
+
+/// While too many rest, the one that did so for the longest time ends. One in a call does not rest.
+priv fn end_longest_resting(mut s: KeepersState, now: u64) {
+    loop {
+        let (count, oldest): (u64, u64) = (0, 0)
+        for i in 0..s.all.len() {
+            let k = s.all[i]
+            if k.ends || k.rests == 0 || now < k.asked + JUST_SENT_MS { continue }
+            if count == 0 || k.rests < s.all[oldest].rests { oldest = i }
+            count += 1
+        }
+        if count <= MOST_RESTING { return }
+        s.all[oldest].ends = true
+    }
 }
 
 priv struct KeeperRun { number: u64, child: std.sys.IoChild, said: std.bytes.Bytes = std.bytes.Bytes.new(), open: bool = false, until: u64 = 0 }
@@ -189,14 +218,19 @@ priv fn look_after(mut all: Vec<KeeperRun>) needs { Keepers, vitals.core.Hub, st
     let i: u64 = 0
     while i < all.len_linear() {
         let number = all[i].number
-        if !all[i].open {
-            let got = try all[i].child.read_stdout_within(mut all[i].said, 0)
-            let port = std.num.parse_u64((all[i].said.to_str() ?? "").trim()) ?? 0
-            if port > 0 && all[i].said.view_of()[all[i].said.len() - 1] == '\n' {
-                all[i].open = true
-                Keepers.is_open(number, port)
-            } else if got is .Ok(0) { Keepers.is_over(number, "Vitals could not start the server") }
+        let got = try all[i].child.read_stdout_within(mut all[i].said, 0)
+        // Its port first, and from then on whether it has something to do.
+        for word in vitals.core.take_lines(mut all[i].said, MAX_WORD) {
+            if all[i].open {
+                Keepers.rests(number, if word == vitals.servers.RESTS { now } else { 0 })
+                continue
+            }
+            let port = std.num.parse_u64(word) ?? 0
+            if port == 0 { continue }
+            all[i].open = true
+            Keepers.is_open(number, port)
         }
+        if !all[i].open && got is .Ok(0) { Keepers.is_over(number, "Vitals could not start the server") }
         if all[i].until == 0 && !(kept.any({ k => k.number == number && !k.ends })) {
             all[i].child.close_stdin()
             all[i].until = now + ENDS_MS
@@ -210,15 +244,16 @@ priv fn look_after(mut all: Vec<KeeperRun>) needs { Keepers, vitals.core.Hub, st
         child.abort()
         if open { Keepers.is_over(number, "") }
     }
+    Keepers.end_resting(now)
 }
 
-fn need_server(req: http.Request, agent: vitals.core.Agent) -> http.Response needs { Keepers, vitals.core.Hub, std.sys.Fs, std.sys.Random } {
+fn need_server(req: http.Request, agent: vitals.core.Agent) -> http.Response needs { Keepers, vitals.core.Hub, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let ask = req.json<NeedServer>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     if !agent.is_busy() { return problem(403, "This turn is over, so the server was not started") }
     let pass = vitals.core.random_hex(32) catch { _ => return problem(500, "This computer gives no random numbers") }
     // To read the list of its tools changes nothing, so that can be shared before it is known what they are.
     let shared = ask.lists || (vitals.servers.known(vitals.core.Hub.home(), ask.id) ?? vitals.servers.Known {}).is_shared()
-    http.Response.json(200, Keepers.need(agent.id, ask.id, agent.dir, shared, ask.bad, pass))
+    http.Response.json(200, Keepers.need(agent.id, ask.id, agent.dir, shared, ask.bad, pass, vitals.core.now_ms()))
 }
 
 fn servers_view(req: http.Request, lists: str, switches: bool) -> http.Response needs { Keepers, vitals.core.Hub, std.sys.Fs } {

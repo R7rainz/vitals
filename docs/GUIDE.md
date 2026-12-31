@@ -656,7 +656,7 @@ own. To add one, use `claude mcp add` in a terminal. The next message knows it.
 in Vitals. `/mcp` is the same.
 
 - **Nothing starts before an agent needs it.** Servers do not make Vitals or your first answer slower. One ends when no agent has called it for
-  10 minutes, when its agent is stopped, and when Vitals ends.
+  10 minutes, when its agent is stopped, and when Vitals ends. At most 6 wait without work: with a seventh, the one that has waited longest ends.
 - **In `auto`** an agent uses tools that only read by itself. Claude Code's safety check looks at every other call, as it does with a command.
   With an API key there is no such check, so the agent then calls every tool by itself. **In `plan`** it gets only tools that change nothing.
   **In `ask`** you say yes to each call, and see the server, the tool and all that it is given.

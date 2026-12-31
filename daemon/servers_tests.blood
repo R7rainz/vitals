@@ -2,7 +2,7 @@ namespace vitals.daemon
 
 /// The way that `agent` gets, as its password or what went wrong, and whether a server is started for it.
 priv fn wants(mut s: KeepersState, agent: str, dir: str, shared: bool, pass: str, bad: str = "") -> (str, bool) {
-    let (way, job) = way_for(mut s, agent, "id", dir, shared, bad, pass)
+    let (way, job) = way_for(mut s, agent, "id", dir, shared, bad, pass, 1_000)
     (if way.why.is_empty() { way.pass } else { way.why }, job is .Some(_))
 }
 
@@ -33,4 +33,19 @@ test "a way that led nowhere is not given again, and a failed start is told once
     for k in mut s.all { if k.pass == "p2" { k.why = "No"; k.ends = true } }
     assert wants(mut s, "a", "/w", true, "p3") == ("No", false)
     assert wants(mut s, "a", "/w", true, "p4") == ("p4", true)
+}
+
+test "six may rest, then the one that did so the longest ends, and never one at work" {
+    let s = KeepersState {}
+    for i in 0u64..9 {
+        let _ = wants(mut s, "a$i", "/w", false, "p$i")
+        s.all[i].rests = 2_000 + i
+    }
+    s.all[1].rests = 0
+    s.all[2].asked = 95_000
+    end_longest_resting(mut s, 100_000)
+    let ended: Vec<str> = [k.pass.clone() for k in s.all if k.ends]
+    assert ended == ["p0"]
+    end_longest_resting(mut s, 105_000)
+    assert [k.pass.clone() for k in s.all if k.ends] == ["p0", "p2"]
 }
