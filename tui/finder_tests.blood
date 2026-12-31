@@ -57,12 +57,14 @@ test "an agent deleted while the finder is open leaves it, and Enter opens the o
 test "the finder is in sight at 80 by 24, with nothing in it too" {
     let app = App {}
     let _ = app.on_msg(online([]))
-    press(mut app, "f")
-    assert picture(mut app, 80, false).contains("No agents yet")
+    app.open_picker(.Agents)
+    assert picture(mut app, 80, false).contains("Looking for chats")
+    comes(mut app, [], 0)
+    assert picture(mut app, 80, false).contains("No chats yet")
     let full = ready(80)
     press(mut full, "fagent")
     let text = picture(mut full, 80, false)
-    assert text.contains("Find an agent") && text.contains("3 of 3") && text.contains("Agent a")
+    assert text.contains("Chats in all folders") && text.contains("3 of 3") && text.contains("Agent a")
 }
 
 test "a folder picked for a new agent lands in the form, Esc keeps the old one" {
@@ -199,11 +201,11 @@ test "undo asks first, and is sure only after the daemon's warning was read" {
     }
     let _ = app.on_event(.Key { code: 'y', mods: 0, kind: terminal.KEY_REPEAT }, [])
     assert app.calls.len() == 1 && app.confirm is .Some(_)
-    app.now += 500
+    app.now += PAUSE_MS
     press(mut app, "n")
     assert app.calls.len() == 1 && app.confirm is .None
     let _ = app.on_msg(.Unsure { call: first.clone(), why: warning.clone() })
-    app.now += 500
+    app.now += PAUSE_MS
     press(mut app, "y")
     assert app.calls[1] == Call.Undo { id: "a", seq: 2, sure: true }
     press(mut app, "r")
@@ -223,22 +225,41 @@ test "a project is trusted only after the question for it was on the screen" {
     let _ = app.on_msg(.Answer { call: ask.clone(), text: answer.clone() })
     let text = picture(mut app, 80, false)
     assert text.contains("Trust this project?") && text.contains("/work/shop") && text.contains(vitals.core.OWN_SETTINGS)
-    // Any other key is a no, and a window too small to show it all takes no yes.
-    app.now += 500
+    // It comes up by itself, so what was typed meanwhile is no answer. Any other key is a no, and a window too small to show it all takes
+    // no yes.
+    press(mut app, "y")
+    assert app.confirm is .Some(_) && app.calls.is_empty()
+    app.now += PAUSE_MS
     press(mut app, "n")
     assert app.confirm is .None && app.calls.is_empty()
     let _ = app.on_msg(.Answer { call: ask, text: answer.clone() })
-    app.now += 500
-    app.fit(80, 12, 10_000)
+    app.fit(80, 12, app.now)
+    app.now += PAUSE_MS
     press(mut app, "y")
     assert app.calls.is_empty() && app.confirm is .Some(_)
-    app.fit(80, 24, 10_000)
+    app.fit(80, 24, app.now)
     app.calls.clear()
     press(mut app, "y")
     assert app.calls == [Call.SetTrust { id: "c", trust: true, seen: "abc" }]
     app.calls.clear()
     let _ = app.on_msg(.Answer { call: .Trust { id: "c", off: true }, text: answer })
     assert app.calls == [Call.SetTrust { id: "c", trust: false, seen: "abc" }]
+}
+
+test "the question for trust shows what the servers of the project would start, as far as there is room" {
+    let app = writing_to("c")
+    let ask = Call.Trust { id: "c", off: false }
+    let t = vitals.core.Trust { project: "/work/shop", seen: "abc", open: true, servers: true, starts: ["mail: npx -y @acme/mail", "db: sh -c \u{1b}[2Jrm"] }
+    let _ = app.on_msg(.Answer { call: ask.clone(), text: std.json.encode(t) })
+    let text = picture(mut app, 80, false)
+    assert text.contains("mail: npx -y @acme/mail") && text.contains("db: sh -c \\u{1b}[2Jrm") && text.contains("/work/shop")
+    // A long list says that there is more, and leaves room for the answer.
+    for i in 0..60 { t.starts.push("more$i: run") }
+    app.confirm = .None
+    let _ = app.on_msg(.Answer { call: ask, text: std.json.encode(t) })
+    app.fit(80, 24, app.now)
+    let text = picture(mut app, 80, false)
+    assert text.contains("mail: npx") && text.contains(" more lines. A taller window shows them") && !text.contains("more59") && !app.hides_command()
 }
 
 test "a check is saved only after the whole command and the project were on the screen" {

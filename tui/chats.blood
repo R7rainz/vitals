@@ -1,0 +1,245 @@
+/// The one list of all chats, ours and those of other programs, as the finder shows it: its order, its columns, and a look at the one under the
+/// cursor. Only draws and sorts. Where the others come from is in abroad.blood.
+namespace vitals.tui
+
+/// Lines of the look at the chat under the cursor, with the blank one below. A window lower than `LOWEST` shows none.
+const GLIMPSE: u64 = 4
+const LOWEST: u64 = 20
+/// Of a title that several chats have, so much stands before what tells them apart.
+const TWIN: u64 = 26
+
+/// The parts of the list, in their order.
+@derive(Copy, std.Eq, std.Show)
+enum ChatPart { Here, Elsewhere, Closed }
+
+/// A chat as the list shows it. What nobody knows is empty or 0.
+struct ChatRow {
+    key: str
+    title: str
+    from: str
+    branch: str = ""
+    dir: str = ""
+    model: str = ""
+    /// What it does right now, for one of ours, or what its own program calls it.
+    words: str = ""
+    /// Of another agent. Quiet, and only there for somebody who searches.
+    helper: bool = false
+    used: u64 = 0
+    messages: u64 = 0
+    bytes: u64 = 0
+    group: ChatPart = .Here
+    sign: str = " "
+    ink: Ink = .Soft
+    asked: str = ""
+    answer: str = ""
+    /// Whether the person certainly wrote `asked`.
+    theirs: bool = false
+}
+
+/// Cells of each column, 0 for one there is no room for. The title takes the rest.
+@derive(Copy, std.Eq, std.Show)
+struct Columns { from: u64 = 6, branch: u64 = 12, messages: u64 = 8, size: u64 = 8, used: u64 = 4 }
+
+fn Columns.title(c: Columns, room: u64) -> u64 {
+    let taken: u64 = 0
+    for w in [c.from, c.branch, c.messages, c.size, c.used] { if w > 0 { taken += w + 2 } }
+    std.u64.saturating_sub(room, taken)
+}
+
+/// The least useful goes first where it is narrow. `branches` is whether any is known.
+fn columns_in(room: u64, branches: bool) -> Columns {
+    let c = Columns {}
+    if !branches { c.branch = 0 }
+    if c.title(room) < 24 { c.size = 0 }
+    if c.title(room) < 24 { c.branch = 0 }
+    if c.title(room) < 24 { c.from = 0 }
+    c
+}
+
+/// Whether work in `dir` belongs to the folder the person is in. The home folder and `/` hold everything, so there only they themselves count.
+fn App.is_here(a: App, dir: str) -> bool { dir == a.here || !a.is_too_wide() && dir.starts_with("${a.here}/") }
+
+/// The list for somebody who wants to go on in this folder. In one that holds everything there is nothing to leave out.
+fn App.open_here(mut a: App) {
+    a.open_picker(.Agents)
+    a.show_here(!a.is_too_wide())
+}
+
+/// Leaves out what belongs to other folders, or shows it again. What was typed stays.
+fn App.show_here(mut a: App, here: bool) {
+    let next = (a.picker ?? return).clone()
+    next.here = here
+    next.title = if here { "Chats in this folder" } else { "Chats in all folders" }
+    next.all = a.agent_choices(here)
+    next.typed()
+    a.picker = .Some(next)
+    a.want_facts()
+}
+
+/// Ours and the others in one order: first this folder, then the rest, then those that were closed. In each the one used last is on top.
+pub fn App.agent_choices(a: App, here: bool) -> Vec<Choice> {
+    let rows = [a.row_of_ours(x) for x in a.agents]
+    for c in a.abroad.chats { rows.push(a.row_of_other(c)) }
+    rows.sort_by({ (x: ChatRow, y: ChatRow) -> std.Ordering => if x.group == y.group { y.used.cmp(x.used) } else if x.group is .Here { .Less } else { .Greater } })
+    let out = [r.choice() for r in rows if !here || r.group is .Here]
+    for c in a.closed_choices() { if !here || a.closed_at(c.key) is .Some(i) && a.is_ours_here(a.closed[i]) { out.push(c.clone()) } }
+    out
+}
+
+priv fn App.is_ours_here(a: App, x: vitals.core.Agent) -> bool { a.is_here(project_dir(x)) || a.is_here(x.dir) }
+
+fn App.row_of_ours(a: App, x: vitals.core.Agent) -> ChatRow {
+    let (word, doing) = sentence(x, a.helpers_of(x.id), a.known_at())
+    let open = x.closed.is_empty()
+    let facts = a.abroad.facts.get_cloned(x.id) ?? vitals.daemon.Facts { of: "" }
+    ChatRow {
+        key: x.id.clone(), title: clean(x.name, false), from: "Vitals", branch: clean(x.branch, false), dir: short_dir(project_dir(x), a.user_home), model: model_name(x.model)
+        words: if open { "$word $doing".trim().clone() } else { "Closed" }, used: if x.updated > 0 { x.updated } else { x.created }
+        group: if !open { .Closed } else if a.is_ours_here(x) { .Here } else { .Elsewhere }, sign: a.sign_of(x), ink: if open { ink_of(state_of(x)) } else { .Soft }
+        messages: facts.messages, bytes: facts.bytes, asked: clean(facts.asked, false), answer: clean(facts.answer, false), theirs: facts.theirs,
+    }
+}
+
+fn App.row_of_other(a: App, c: vitals.elsewhere.Chat) -> ChatRow {
+    let key = vitals.daemon.key_of(c.source, c.id)
+    let source = vitals.elsewhere.source_name(c.source)
+    // The last words can stand far before the end, where the list does not look at first.
+    let facts = a.abroad.facts.get_cloned(key) ?? vitals.daemon.Facts { of: "" }
+    let asked = clean(if facts.asked.is_empty() { c.asked } else { facts.asked }, false)
+    let title = clean(c.title, false)
+    // Two that are called the same differ by what was written last. On a narrow screen the end of it is not to be seen.
+    let twin = (a.abroad.titles.get_cloned(c.title) ?? 0) > 1
+    if twin || c.omitted > 0 { title = ui.tokens.fit(title, std.num.min<u64>(title.str_width(), TWIN), .Right) }
+    if c.omitted > 0 { title = "$title (newest part)" }
+    if twin { title = "$title: $asked" }
+    let words = if c.helper { "a helper in $source ${c.name}".trim().clone() } else if c.name.is_empty() { "" } else { "${clean(c.name, false)} in $source" }
+    if !c.also.is_empty() { words = "$words, also called ${clean(c.also, false)}" }
+    if c.omitted > 0 { words = "${if words.is_empty() { "" } else { "$words, " }}${vitals.elsewhere.grouped(c.omitted)} older messages are ${if c.original { "only in the one from Claude" } else { "missing" }}" }
+    ChatRow {
+        messages: facts.messages
+        key, title, words, from: if c.helper { "helper" } else if c.source == vitals.elsewhere.CLAUDE { "Claude" } else { source.clone() }, helper: c.helper, branch: clean(c.branch, false), dir: short_dir(c.dir, a.user_home), model: model_name(c.model)
+        used: c.when, bytes: c.bytes, group: if a.is_here(c.dir) { .Here } else { .Elsewhere }, asked, answer: clean(c.answer, false), theirs: if facts.asked.is_empty() { c.theirs } else { facts.theirs },
+    }
+}
+
+/// What can be searched. The first three have a column.
+fn ChatRow.cells(r: ChatRow) -> [str; 6] { [r.title.clone(), r.from.clone(), r.branch.clone(), r.dir.clone(), r.model.clone(), r.words.clone()] }
+
+fn ChatRow.choice(r: ChatRow) -> Choice { Choice { key: r.key.clone(), hidden: r.helper, text: std.text.join(r.cells().to_vec(), "  ") } }
+
+fn App.row_called(a: App, key: str) -> Option<ChatRow> {
+    if a.find(key) is .Some(i) { return .Some(a.row_of_ours(a.agents[i])) }
+    if a.closed_at(key) is .Some(i) { return .Some(a.row_of_ours(a.closed[i])) }
+    let i = a.abroad.chats.find_index({ c => vitals.daemon.key_of(c.source, c.id) == key }) ?? return .None
+    .Some(a.row_of_other(a.abroad.chats[i]))
+}
+
+/// Lines that may be needed beside the chats: the names of the groups, and the look at one.
+fn App.around_chats(a: App) -> u64 { 5 + if a.height < LOWEST { 0 } else { GLIMPSE } }
+
+/// Blank rows above the list and below it, and those between its parts.
+priv fn App.air(a: App) -> (u64, u64) { if a.is_tall() { (2, 1) } else if a.is_roomy() { (1, 1) } else { (0, 0) } }
+
+/// Rows for chats. The list takes the window down to the last row, which says what the keys do.
+fn App.chat_rows(a: App) -> u64 {
+    let (above, between) = a.air()
+    std.num.max<u64>(std.u64.saturating_sub(a.height, a.foot_rows() + 2 * (above + between + 1) + a.around_chats()), 3)
+}
+
+fn App.draw_chats(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
+    let (above, between) = a.air()
+    // The words stand at the edge of a chat, and what stands before them in the margin.
+    let left = if a.is_roomy() { AIR - 3 } else { 0 }
+    let inner = std.num.min<u64>(a.width - left - if a.is_roomy() { AIR } else { 1 }, 150)
+    v.overlay("picker", anchor: .Absolute, offset_x: 0, offset_y: 0, width: wide(a.width), height: wide(a.height - a.foot_rows()), background: t.overlay, padding: .xy(left.to_u8(), above.to_u8()), backdrop: false) { mut v =>
+        let count = if p.input.text().trim().is_empty() { plural(p.shown.len(), "chat") } else { "${p.shown.len()} of ${p.all.len()}" }
+        a.line(mut v, t, inner, false, [Piece { text: pad("   ${p.title}", std.u64.saturating_sub(inner, count.str_width())), ink: .Strong }, Piece { text: count, ink: .Soft }])
+        for _ in 0..between { a.line(mut v, t, inner, false, []) }
+        a.draw_line_input(mut v, t, " > ", p.input, inner)
+        for _ in 0..between { a.line(mut v, t, inner, false, []) }
+        a.draw_chat_rows(mut v, t, p, inner)
+    }
+}
+
+priv fn App.draw_chat_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker, inner: u64) {
+    // The cursor, the state and a blank stand before the title.
+    let room = std.u64.saturating_sub(inner, 3)
+    let c = columns_in(room, a.agents.any({ x => !x.branch.is_empty() }) || a.abroad.chats.any({ x => !x.branch.is_empty() }))
+    let left = a.picker_rows() + a.around_chats()
+    if p.shown.is_empty() { return a.line(mut v, t, inner, false, [Piece { text: "   ${a.why_empty(p)}", ink: .Soft }]) }
+    // The best hits come first, from wherever they are.
+    let grouped = p.input.text().trim().is_empty()
+    let before: Option<ChatPart> = .None
+    for i in p.first(a.picker_rows())..p.shown.len() {
+        let r = a.row_called(p.all[p.shown[i]].key) ?? continue
+        if before is .None {
+            let names = "${column_of("from", c.from)}${column_of("branch", c.branch)}${number_of("messages", c.messages)}${number_of("size", c.size)}${number_of("used", c.used)}"
+            a.line(mut v, t, inner, false, [Piece { text: "   ${pad(if grouped { group_name(r.group) } else { "chat" }, c.title(room))}$names", ink: .Soft }])
+            left -= 1
+        } else if grouped && before != .Some(r.group) {
+            if left < 3 { return }
+            a.line(mut v, t, inner, false, [])
+            a.line(mut v, t, inner, false, [Piece { text: "   ${group_name(r.group)}", ink: .Soft }])
+            left -= 2
+        }
+        before = .Some(r.group)
+        if left == 0 { return }
+        a.line(mut v, t, inner, i == p.at, a.chat_cells(r, c, room, p.input.text(), i == p.at))
+        v.on_click(Msg.Click { on: .Choice { at: i } })
+        left -= 1
+        if i != p.at || a.height < LOWEST { continue }
+        for l in glimpse_of(r, std.u64.saturating_sub(inner, 3)) { if left > 0 { a.line(mut v, t, inner, false, [Piece { text: if l.ink is .Said && !l.text.is_empty() { " ${own_sign(t)} " } else { "   " }, ink: .Mark }, l.clone()]); left -= 1 } }
+    }
+}
+
+priv fn group_name(g: ChatPart) -> str {
+    match g {
+        .Here => "This folder"
+        .Elsewhere => "Other folders"
+        .Closed => "Closed"
+    }
+}
+
+priv fn column_of(text: str, width: u64) -> str { if width == 0 { "" } else { "  ${pad(text, width)}" } }
+
+priv fn number_of(text: str, width: u64) -> str { if width == 0 { "" } else { "  ${pad_left(text, width)}" } }
+
+priv fn App.chat_cells(a: App, r: ChatRow, c: Columns, room: u64, query: str, held: bool) -> Vec<Piece> {
+    let out: Vec<Piece> = [Piece { text: if held { a.look.cursor.clone() } else { " " }, ink: .Mark }, Piece { text: r.sign.clone(), ink: r.ink }, Piece { text: " " }]
+    let cells = r.cells()
+    let places = matched(query, std.text.join(cells.to_vec(), "  "))
+    let widths: [u64; 3] = [c.title(room), c.from, c.branch]
+    let begins: u64 = 0
+    for k in 0..3 {
+        let text = ui.tokens.fit(cells[k], widths[k], .Right)
+        // A cut text ends in a sign of its own, which must not light up.
+        let end = begins + if text == cells[k] { text.len() } else { std.u64.saturating_sub(text.len(), "…".len()) }
+        if widths[k] > 0 {
+            if k > 0 { out.push(Piece { text: "  " }) }
+            out.append_move(lit_up(text, [x - begins for x in places if x >= begins && x < end], if k > 0 || r.helper && !held { .Soft } else if held { .Strong } else { .Text }))
+            out.push(Piece { text: std.text.repeat(" ", std.u64.saturating_sub(widths[k], text.str_width())) })
+        }
+        begins += cells[k].len() + 2
+    }
+    let count = if r.messages == 0 { "" } else { vitals.elsewhere.grouped(r.messages) }
+    let size = if r.bytes == 0 { "" } else { size_of(r.bytes) }
+    out.push(Piece { text: "${number_of(count, c.messages)}${number_of(size, c.size)}${number_of(used_ago(since(r.used, a.known_at())), c.used)}", ink: .Soft })
+    out
+}
+
+/// `now`, `2m`, `5h` or `8d`, as in the list of agents.
+fn used_ago(ms: u64) -> str {
+    let m = ms / 60_000
+    if m < 1 { "now" } else if m < 60 { "${m}m" } else if m < 1440 { "${m / 60}h" } else { "${m / 1440}d" }
+}
+
+/// What the person wrote last, the last answer, and what no column says. Always as many lines, so the rows below move by the same.
+fn glimpse_of(r: ChatRow, width: u64) -> [Piece; 4] {
+    let about = std.text.join([s.clone() for s in ["In ${r.dir}", r.model.clone(), r.words.clone()] if !s.is_empty()], ", ")
+    [
+        Piece { text: ui.tokens.fit(r.asked, width, .Right), ink: if r.theirs { .Said } else { .Quiet } }
+        Piece { text: ui.tokens.fit(r.answer, width, .Right), ink: .Text }
+        Piece { text: ui.tokens.fit(about, width, .Right), ink: .Soft }
+        Piece { text: "" }
+    ]
+}

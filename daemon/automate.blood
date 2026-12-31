@@ -12,10 +12,12 @@ const MAX_REMINDERS: u64 = 5
 const CONDITION_SECONDS: u64 = 60
 const TRY_AGAIN_MS: u64 = 60_000
 
-/// `user` is the person's own folder.
-pub fn schedule_loop(user: str) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+/// `user` is the person's own folder, `vars` our own environment.
+pub fn schedule_loop(user: str, vars: Vec<(str, str)>) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     // After a restart the person knows already.
     let standing = Standing { told: vitals.core.Hub.all().any({ a => a.paused }) }
+    // Somebody else may have logged in while Vitals was closed.
+    let _ = vitals.accounts.settle(vitals.core.Hub.home(), vars)
     look_at_paused(user, mut standing)
     while Schedule.sleep() {
         look_at_paused(user, mut standing)
@@ -120,12 +122,12 @@ priv fn start_run(due: vitals.automations.Automation, by_hand: bool)
 /// How many commands that decide run at once.
 pub const MAX_COMMANDS: u64 = 2
 
-/// One thread's life: take a command that decides, run it, repeat.
-pub fn command_loop(port: u64)
-    needs { Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+/// One thread's life: take a command that decides, run it, repeat. `path` is where they look for programs.
+pub fn command_loop(port: u64, path: str)
+    needs { Monitor, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     while Queue.take_command() is .Some(job) {
-        run_condition(job.agent[AUTOMATION.len()..job.agent.len()], port)
+        run_condition(job.agent[AUTOMATION.len()..job.agent.len()], port, path)
         let _ = Queue.finish(job.agent)
     }
 }
@@ -134,8 +136,8 @@ pub fn command_loop(port: u64)
 priv fn stop_command(id: str) needs { Queue, vitals.core.Hub } { if Queue.is_busy("$AUTOMATION$id") { vitals.core.Hub.ask_stop("$AUTOMATION$id") } }
 
 /// Runs the command that decides, and starts the run when it says yes.
-priv fn run_condition(id: str, port: u64)
-    needs { Schedule, Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+priv fn run_condition(id: str, port: u64, path: str)
+    needs { Monitor, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     // Meant for the command before this one.
     let _ = vitals.core.Hub.take_stop("$AUTOMATION$id")
@@ -144,9 +146,9 @@ priv fn run_condition(id: str, port: u64)
     let dir = if vitals.core.Hub.find(a.agent) is .Some(chat) { chat.dir.clone() } else { a.dir.clone() }
     let blocked = clear_place(vitals.core.Hub.home(), dir)
     if !blocked.is_empty() { return update(id, .Skipped(blocked)) }
-    let ended = run_part(vitals.engines.Turn {
+    let ended = run_check(vitals.engines.Turn {
         agent: "$AUTOMATION$id", dir, prompt: "", check: a.only_if.clone(), check_seconds: CONDITION_SECONDS, home: vitals.core.Hub.home(), port,
-    })
+    }, path)
     let now = vitals.core.now_ms()
     // Closing is not an answer. It is asked again at the next start.
     if Queue.is_closed() { return update(id, .Later { until: now, note: "Vitals closed before it started" }) }

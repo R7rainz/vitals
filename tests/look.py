@@ -4,7 +4,7 @@ Usage: python3 tests/look.py [WIDTHxHEIGHT] [--agents N] [--cut] [--busy] [--che
   --helpers N  instead of these: one chat with N helpers that have worked for 3 minutes. The 2nd asks, the 4th waits for the first, the 5th failed, the 6th is done
   --colour     print the colours too, for a program that makes a picture of it
   --cut        Vitals is killed while agents work, and started again
-  --busy       the computer is busy, so agents have to wait. Otherwise it is calm, whatever this one does
+  --busy       the computer is busy, hot and short of memory. Otherwise it is calm, whatever this one does
   --chat       begin with a made-up conversation that has an edit and commands, as Claude Code reports them
   --check X    the project's check, for example `false` for one that fails"""
 import argparse, json, os, random, shlex, signal, socket, subprocess, tempfile, time, urllib.request
@@ -137,7 +137,7 @@ def show(title):
     print(f"\n----- {title}\n" + tmux("capture-pane", "-p", *(["-e", "-N"] if want.colour else []), "-t", "v"), flush=True)
 
 
-tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], "-c", repo, f"PATH={shlex.quote(computer.pretend(home, computer.BUSY if want.busy else computer.CALM))} VITALS_HOME={home} {ROOT}/vitals --port {PORT}")
+tmux("new-session", "-d", "-s", "v", "-x", size[0], "-y", size[1], "-c", repo, f"PATH={shlex.quote(computer.pretend(home, computer.BUSY if want.busy else computer.CALM))} VITALS_HOME={home} JCODE_HOME={home}/none CLAUDE_CONFIG_DIR={home}/none {ROOT}/vitals --port {PORT}")
 try:
     time.sleep(2.5)
     if want.helpers:

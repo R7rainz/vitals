@@ -12,23 +12,22 @@ pub struct Notify {
     pub helpers: bool = false
 }
 
-/// The colours of the terminal app, one for each meaning. An empty one keeps the app's own.
-@derive(std.Json)
+/// The colours of the terminal app: a ready theme by its name, see themes.blood, and the person's own, which win over it. An empty
+/// one keeps the theme's.
+@derive(std.Json, std.Eq)
 pub struct Theme {
+    pub name: str = ""
     pub accent: str = ""
     pub background: str = ""
-    pub panel: str = ""
-    pub you: str = ""
     pub selected: str = ""
     pub text: str = ""
     pub strong: str = ""
     pub soft: str = ""
-    pub line: str = ""
     pub live: str = ""
     pub bad: str = ""
     pub need: str = ""
-    pub hit: str = ""
-    pub ran: str = ""
+    pub cool: str = ""
+    pub warm: str = ""
 }
 
 /// What `GET /api/config` answers. An empty `model` or `effort` means the account's default.
@@ -37,18 +36,22 @@ pub struct Settings {
     pub slots: u64 = 8
     pub model: str = ""
     pub effort: str = ""
+    /// How much a new chat may do by itself, see `core/mode.blood`.
+    pub mode: str = "auto"
     /// Whether the Mac is kept from falling asleep while an agent works.
     pub awake: bool = true
-    /// Whether agents give way: at a lower priority, and one after the other while the computer is busy.
+    /// Whether agents run at a lower priority than the person's own programs.
     pub calm: bool = true
     /// Whether the app shows its line of keys.
     pub hints: bool = true
+    /// Whether the sign of a chat at work moves. Else it stands still.
+    pub motion: bool = true
     /// Whether the app shows the steps of a turn `open` or `closed` behind its pulse.
     pub work: str = "closed"
-    /// Which numbers stand at the top of the app, as names with blanks between. Empty is the usual choice, `none` is none.
+    /// Which numbers stand under the list of agents, as names with blanks between. Empty is the usual choice, `none` is none.
     pub widgets: str = ""
-    /// Where the helpers of the open chat show: `beside` it, or as `rows` above the message line.
-    pub team: str = "beside"
+    /// Where the helpers of the open chat show: at the `top`, as `rows` above the message line, or `beside` it.
+    pub team: str = "top"
     /// Whether helpers get a pane of the terminal: `auto`, `ask` or `off`, and how many at once beside their lead.
     pub panes: str = "off"
     pub panes_most: u64 = 2
@@ -77,9 +80,11 @@ fn settings_of(value: lua.Value) -> Settings fails { Wrong } {
             "slots" => out.slots = whole(e.value, 1, 64, "vitals.slots")?
             "model" => out.model = model_name(e.value, "vitals.model")?
             "effort" => out.effort = effort_name(e.value, "vitals.effort")?
+            "mode" => out.mode = mode_name(e.value)?
             "awake" => out.awake = yes_no(e.value, "vitals.awake")?
             "calm" => out.calm = yes_no(e.value, "vitals.calm")?
             "hints" => out.hints = yes_no(e.value, "vitals.hints")?
+            "motion" => out.motion = yes_no(e.value, "vitals.motion")?
             // The dots beside the chat are gone. A file that still names them stays good.
             "rail" => { let _ = yes_no(e.value, "vitals.rail")? }
             "work" => out.work = work_name(e.value)?
@@ -139,20 +144,20 @@ priv fn theme_of(value: lua.Value) -> Theme fails { Wrong } {
     for e in table_of(value, "vitals.theme must stay a table, such as vitals.theme.accent = \"#0a7\"")? {
         let name = key_of(e, "vitals.theme")?
         match name {
+            "name" => out.name = theme_name(e.value)?
             "accent" => out.accent = colour(e.value, "vitals.theme.accent")?
             "background" => out.background = colour(e.value, "vitals.theme.background")?
-            "panel" => out.panel = colour(e.value, "vitals.theme.panel")?
-            "you" => out.you = colour(e.value, "vitals.theme.you")?
             "selected" => out.selected = colour(e.value, "vitals.theme.selected")?
             "text" => out.text = colour(e.value, "vitals.theme.text")?
             "strong" => out.strong = colour(e.value, "vitals.theme.strong")?
             "soft" => out.soft = colour(e.value, "vitals.theme.soft")?
-            "line" => out.line = colour(e.value, "vitals.theme.line")?
             "live" => out.live = colour(e.value, "vitals.theme.live")?
             "bad" => out.bad = colour(e.value, "vitals.theme.bad")?
             "need" => out.need = colour(e.value, "vitals.theme.need")?
-            "hit" => out.hit = colour(e.value, "vitals.theme.hit")?
-            "ran" => out.ran = colour(e.value, "vitals.theme.ran")?
+            "cool" => out.cool = colour(e.value, "vitals.theme.cool")?
+            "warm" => out.warm = colour(e.value, "vitals.theme.warm")?
+            // Nothing has these colours any more. A file that still names them stays good.
+            "panel" | "you" | "line" | "hit" | "ran" => { let _ = colour(e.value, "vitals.theme.$name")? }
             _ => fail unknown("vitals.theme.$name")
         }
     }
@@ -205,6 +210,14 @@ fn effort_name(value: lua.Value, name: str) -> str fails { Wrong } {
     word
 }
 
+priv fn mode_name(value: lua.Value) -> str fails { Wrong } {
+    let word = text_of(value) ?? fail Wrong { why: "vitals.mode must be in quotes" }
+    if word.is_empty() { return vitals.core.AUTO.clone() }
+    let why = vitals.core.mode_problem(word)
+    if !why.is_empty() { fail Wrong { why: "vitals.mode is wrong: $why" } }
+    word
+}
+
 priv fn work_name(value: lua.Value) -> str fails { Wrong } {
     match text_of(value) ?? "?" {
         "open" => "open"
@@ -226,11 +239,19 @@ priv fn widget_words(value: lua.Value) -> str fails { Wrong } {
     std.text.join(out, " ")
 }
 
+priv fn theme_name(value: lua.Value) -> str fails { Wrong } {
+    let word = std.text.ascii_lower_str(text_of(value) ?? "?")
+    let known = [t.name.clone() for t in themes()]
+    if !word.is_empty() && !known.contains(word) { fail Wrong { why: "vitals.theme.name must be one of ${std.text.join(known, ", ")}" } }
+    word
+}
+
 priv fn team_name(value: lua.Value) -> str fails { Wrong } {
     match text_of(value) ?? "?" {
-        "beside" | "" => "beside"
+        "top" | "" => "top"
+        "beside" => "beside"
         "rows" => "rows"
-        _ => fail Wrong { why: "vitals.team must be \"beside\" or \"rows\"" }
+        _ => fail Wrong { why: "vitals.team must be \"top\", \"rows\" or \"beside\"" }
     }
 }
 
@@ -255,7 +276,7 @@ priv fn updates_name(value: lua.Value) -> str fails { Wrong } {
 /// Only what the terminal app can read: `#rgb`, `#rrggbb`, `rgb(r, g, b)` or empty.
 priv fn colour(value: lua.Value, name: str) -> str fails { Wrong } {
     if text_of(value) is .Some(s) && is_colour(s) { return s.clone() }
-    fail Wrong { why: "$name must be a colour in quotes, such as \"#ff69b4\" or \"rgb(255, 105, 180)\"" }
+    fail Wrong { why: "$name must be a colour in quotes, such as \"#7fc5ff\" or \"rgb(127, 197, 255)\"" }
 }
 
 priv fn is_colour(text: str) -> bool {

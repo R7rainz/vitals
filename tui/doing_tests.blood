@@ -1,0 +1,287 @@
+namespace vitals.tui
+
+priv fn in_phase(phase: str, of: str = "") -> vitals.core.Agent { vitals.core.Agent { phase: phase.clone(), phase_of: of.clone(), phase_from: 1000, updated: 1000, heard: 1000, ..some_agent("a", "working") } }
+
+priv fn now_said(x: vitals.core.Agent, now: u64) -> str {
+    let (words, more) = words_now(x, "Runs the tests", now)
+    "$words$more"
+}
+
+test "each phase has its own words, and says for how long" {
+    for (phase, soon, late) in [
+        ("starts", "Starting", "Starting 20s"), ("asks", "Waiting for the model", "Waiting for the model 20s"), ("thinks", "Thinking", "Thinking 20s")
+        ("writes", "Writing", "Writing 20s"), ("runs", "Runs the tests", "Runs the tests 20s"), ("ends", "Finishing", "Finishing 20s"), ("checks", "Doing a", "Doing a 20s"), ("", "Doing a", "Doing a")
+    ] { assert now_said(in_phase(phase), 1900) == soon && now_said(in_phase(phase), 21_000) == late }
+    assert [now_said(in_phase("calls", tool), 1900) for tool in ["Edit", "Bash", "mcp__vitals__start_helper"]] == ["Writing a change", "Writing a command", "Writing the next step"]
+}
+
+test "without an answer it says why, when the next try comes and which one that is" {
+    let e = vitals.core.Event.retry(0, 8000, 2, 10)
+    assert now_said(in_phase("retries", e.detail), 3000) == "No answer from the model. Next try in 6s, 2 of 10"
+    assert now_said(in_phase("retries", e.detail), 9000) == "No answer from the model. Trying again, 2 of 10"
+    assert now_said(in_phase("retries", e.detail), 8900) == "No answer from the model. Next try in 1s, 2 of 10" && now_said(in_phase("retries", e.detail), 21_000) == "No answer from the model. Trying again 12s, 2 of 10"
+    // The wait lies flat, the try itself rolls.
+    assert !rolls(phase_shown(in_phase("retries", e.detail), 8900)) && rolls(phase_shown(in_phase("retries", e.detail), 9000))
+    assert now_said(in_phase("retries", vitals.core.Event.retry(529, 0, 1, 0).detail), 1000) == "The model has too much to do. Trying again"
+    assert now_said(in_phase("retries", "no json"), 1000) == "The model has trouble. Trying again"
+}
+
+test "one that waits for its place never says that it works" {
+    let sent = vitals.core.Agent { doing: vitals.core.NO_SLOT, updated: 1000, ..some_agent("a", "queued") }
+    assert now_said(sent, 1500) == "Sent" && row_words(sent, (0, 0), 1500) == "Sent" && now_said(sent, 3000) == "Waiting for a free slot"
+    let starts = vitals.core.Agent { doing: vitals.core.STARTING, ..sent.clone() }
+    assert now_said(starts, 1500) == "Sent" && now_said(starts, 3000) == "Starting" && row_words(starts, (0, 0), 3000) == "Starting"
+    let queued = vitals.core.Agent { doing: "Waits for main, free again at 15:40", ..some_agent("a", "queued") }
+    assert now_said(queued, 99_000) == "Waits for main, free again at 15:40" && phase_shown(queued, 99_000) == NO_PLACE
+}
+
+priv fn live(mut a: App, e: vitals.core.Event) { let _ = a.on_msg(frame("event", vitals.core.Event { agent: "a", seq: a.reader.story.last, ts: if e.ts > 0 { e.ts } else { 9000 }, ..e.clone() }.to_line())) }
+
+test "the open chat follows what the model is at, and its wave rolls on where another window has the keys" {
+    let app = ready(120)
+    app.go("a")
+    has_said(mut app, [ev(1, "user", "Fix the price"), vitals.core.Event { tool: "Bash", call: "c", ..ev(2, "tool", "Runs the tests") }])
+    app.agents[app.find("a") ?? 0].beats = "x0"
+    for (e, words) in [(vitals.core.Event.phase("asks"), "Waiting for the model"), (vitals.core.Event.phase("thinks"), "Thinking"), (vitals.core.Event.phase("calls", "Edit"), "Writing a change"), (vitals.core.Event.of("delta", "The pri"), "Writing")] {
+        live(mut app, e)
+        assert picture(mut app, 120, false).contains("${rolled(app, WAVE)}  $words") && app.is_moving()
+    }
+    // Nothing of that became text of the chat.
+    assert picture(mut app, 120, false).contains("The pri") && !picture(mut app, 120, false).contains("thinks")
+    for gained in [false, true] {
+        let _ = app.on_event(.Focus { gained }, b"")
+        assert app.is_moving() && app.away == !gained
+    }
+    app.settings.motion = false
+    let still = picture(mut app, 120, false)
+    app.fit(120, 24, 14_000)
+    assert !app.is_moving() && still.contains("${rolled(app, WAVE)}  Writing")
+    app.settings.motion = true
+    // Who waits for nothing hears how to end it, where that has room.
+    assert !still.contains("Ctrl+C stops it")
+    live(mut app, vitals.core.Event.retry(0, 8000, 2, 10))
+    assert picture(mut app, 160, false).contains("No answer from the model. Next try in 7s, 2 of 10. Ctrl+C stops it")
+    // With a message waiting the key only has that read.
+    app.reader.story.waiting = [Waiting { text: "Use cents", from: "you" }]
+    assert !picture(mut app, 160, false).contains("Ctrl+C stops it")
+    app.reader.story.waiting = []
+    let narrow = picture(mut app, 120, false)
+    assert narrow.contains("Next try in 7s, 2 of 10") && !narrow.contains("Ctrl+C stops it")
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    assert !app.is_moving()
+}
+
+test "a chat at rest asks for no pictures, and one that works says so at the top while its last row is out of sight" {
+    let app = ready(80)
+    app.go("c")
+    has_said(mut app, [ev(1, "user", "Fix the price"), ev(2, "say", "Done."), ev(3, "done", "")])
+    // The list beside it shows one that works.
+    let _ = picture(mut app, 80, false)
+    assert app.is_moving()
+    app.pane = .Story
+    let _ = picture(mut app, 80, false)
+    assert !app.is_moving()
+    app.go("a")
+    app.pane = .Story
+    let long: Vec<vitals.core.Event> = [ev(1, "user", "Tell me all"), ev(2, "say", std.text.repeat("one more line\n\n", 60)), ev(3, "user", "And now?")]
+    has_said(mut app, long)
+    let _ = picture(mut app, 80, false)
+    assert app.is_moving()
+    app.agents[app.find("a") ?? 0].phase = "thinks"
+    app.agents[app.find("a") ?? 0].phase_from = 4000
+    assert !picture(mut app, 80, false).lines().any({ l => l.contains("Agent a") && l.contains("Thinking") })
+    app.reader.to_start()
+    assert picture(mut app, 80, false).lines().any({ l => l.contains("Agent a   ${rolled(app, SIGN)}  Thinking 6s") }) && app.is_moving()
+}
+
+/// How it looks ten minutes later, when the runner said until then that the engine is there.
+priv fn after_ten_minutes(x: vitals.core.Agent) -> (str, str) { (now_said(vitals.core.Agent { updated: 598_000, ..x.clone() }, 601_000), phase_shown(vitals.core.Agent { updated: 598_000, ..x.clone() }, 601_000)) }
+
+test "healthy work that is quiet for long is never called without a sign of life" {
+    // A command without output, and the check of the project.
+    assert after_ten_minutes(in_phase("runs")) == ("Runs the tests 10m 0s", "runs") && now_said(in_phase("runs"), 601_000) == "Runs the tests 10m 0s"
+    assert now_said(in_phase("checks"), 601_000) == "Doing a 10m 0s" && now_said(in_phase("ends"), 601_000) == "Finishing 10m 0s"
+    // Thinking that says something, and thinking that does not while the process is there.
+    assert after_ten_minutes(vitals.core.Agent { heard: 590_000, ..in_phase("thinks") }) == ("Thinking 10m 0s", "thinks")
+    assert after_ten_minutes(in_phase("thinks")) == ("Quiet for 10m 0s, still running", "quiet")
+    // The wait before the next try, however long.
+    let limit = vitals.core.Event.retry(429, 900_000, 3, 10).detail
+    assert after_ten_minutes(in_phase("retries", limit)) == ("Too many requests at once. Next try in 5m 0s, 3 of 10", "retries")
+    assert now_said(in_phase("retries", limit), 901_000) == "Too many requests at once. Trying again, 3 of 10" && phase_shown(in_phase("retries", limit), 962_000) == "silent"
+    // Waiting for a yes, for helpers and for an account is no work at all.
+    for state in ["needs_you", "idle", "queued"] { assert !(phase_shown(vitals.core.Agent { phase: "", ..some_agent("a", state) }, 601_000) is "quiet" | "silent") }
+    // Not even the runner says something any more.
+    assert now_said(in_phase("thinks"), 91_000) == "No sign of life for 1m 30s" && phase_shown(in_phase("thinks"), 91_000) == "silent"
+    // An older Vitals does not tell, so nothing is claimed.
+    assert now_said(vitals.core.Agent { heard: 0, ..in_phase("thinks") }, 601_000) == "Thinking 10m 0s"
+}
+
+test "one without a sign of life does not look as if it worked, and says how to end it" {
+    let app = ready(120)
+    app.go("a")
+    has_said(mut app, [ev(1, "user", "Fix the price"), vitals.core.Event { tool: "Read", call: "c", ..ev(2, "tool", "Reads the page") }, vitals.core.Event { call: "c", ..ev(3, "result", "") }])
+    let k = app.find("a") ?? 0
+    for x in mut app.agents { x.state = if x.id == "a" { "working" } else { "idle" } }
+    app.agents[k].phase = "thinks"
+    app.agents[k].phase_from = 5000
+    app.agents[k].updated = 5000
+    app.agents[k].heard = 5000
+    let t = tui.TestApp.new<Msg>(160, 24)
+    for (now, words, moves) in [(60_000u64, "Thinking 55s", true), (75_000, "No sign of life for 1m 10s. Ctrl+C stops it", false)] {
+        app.fit(160, 24, now)
+        t.draw { mut v => app.draw(mut v) }
+        assert t.text().contains(words) && app.is_moving() == moves
+    }
+    // The engine says anything, and it goes on.
+    live(mut app, vitals.core.Event { ts: 76_000, ..vitals.core.Event.alive(true) })
+    app.fit(160, 24, 77_000)
+    t.draw { mut v => app.draw(mut v) }
+    assert t.text().contains("Thinking 1m 12s") && !t.text().contains("Ctrl+C stops") && app.is_moving()
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    app.fit(160, 24, 80_000)
+    t.draw { mut v => app.draw(mut v) }
+    assert t.text().contains("Not known while Vitals is away 3s") && !t.text().contains("Thinking") && !app.is_moving()
+    app.reader.to_start()
+    assert app.news_of(app.agents[k]).is_empty()
+}
+
+test "who can end helpers with a key is told so, also those of helpers, and while only they work" {
+    let deep = vitals.core.Agent { parent: "h1", ..helper("h3", "working", 4000) }
+    let app = leading([helper("h1", "working", 2000), helper("h2", "idle", 3000), deep], 120, 40)
+    app.agents[app.find("a") ?? 0].state = "working"
+    assert app.stopped_with("a") == 2 && app.stopped_with("h1") == 1 && app.stopped_with("h2") == 0
+    app.agents[app.find("a") ?? 0].state = "idle"
+    let _ = picture_of(mut app, 120, 40)
+    assert app.news_of(app.agents[app.find("a") ?? 0]) == "Waiting for 1 of 2 helpers. Ctrl+C stops them"
+}
+
+test "in a window of 80 columns too the row says how many helpers Ctrl+C stops, and what happens is cut for it" {
+    for width in [80u64, 100, 160] {
+        let app = leading([helper("h1", "working", 2000), helper("h2", "working", 3000)], width, 40)
+        app.settings.team = "top"
+        app.agents[app.find("a") ?? 0].phase = "runs"
+        app.reader.story.items[app.reader.story.pulse ?? 0].text = "Runs all the tests of the shop and of the page"
+        let shown = picture_of(mut app, width.to_u16(), 40)
+        assert shown.contains("Ctrl+C stops it and 2 helpers") && shown.contains("Runs all the")
+        assert shown.contains("Runs all the tests of the shop and of the page") == (width == 160)
+    }
+}
+
+test "the list hears what agents are at whose chat is closed" {
+    let app = ready(120)
+    app.go("c")
+    app.list_open = true
+    let _ = app.on_msg(frame("event", vitals.core.Event { agent: "a", ts: 9000, ..vitals.core.Event.phase("thinks") }.to_line()))
+    let k = app.find("a") ?? 0
+    assert app.agents[k].phase == "thinks" && picture(mut app, 120, false).contains(rolled(app, SIGN)) && app.is_moving()
+    app.list_open = false
+    app.pane = .Story
+    let _ = picture(mut app, 120, false)
+    assert !app.is_moving()
+}
+
+test "of several steps at once, what is said is about one that still runs" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), vitals.core.Event { tool: "Bash", call: "a", detail: "{\"command\":\"make\",\"description\":\"Builds it\"}", ..ev(2, "tool", "Builds it") }, vitals.core.Event { tool: "Bash", call: "b", detail: "{\"command\":\"make test\"}", ..ev(3, "tool", "Tests it") }])
+    assert s.items[pulse_in(s)].text == "Tests it"
+    let _ = s.take(vitals.core.Event { call: "b", ..ev(4, "result", "") })
+    assert s.items[pulse_in(s)].text == "Builds it"
+}
+
+test "in every place, however narrow, each phase says how it begins, and the row never gets too wide" {
+    let retry = vitals.core.Event.retry(529, 90_000, 9, 10).detail
+    for (phase, of) in [("starts", ""), ("asks", ""), ("thinks", ""), ("writes", ""), ("calls", "Edit"), ("runs", ""), ("retries", retry), ("shortens", ""), ("ends", ""), ("checks", "")] {
+        let x = vitals.core.Agent { doing: "Checks it with make test", updated: 3_699_000, ..in_phase(phase, of) }
+        let (words, more) = words_now(x, "Runs the tests of the shop and of all that hangs on it", 3_700_000)
+        for width in 12..160 {
+            let row = pulse_row(Item { kind: .Pulse, ts: 1000 }, true, words, 3_700_000, width, more, wave(phase_shown(x, 3_700_000), 700, wave_in(width), true, false))
+            let text = join_text(row.pieces)
+            assert text.str_width() <= width
+            assert text.contains(words[0..4]) || width < 16
+        }
+    }
+}
+
+test "an older Vitals that sends no signs of life is never said to give none" {
+    for (heard, silent) in [(0u64, false), (9000, true)] {
+        let app = ready(120)
+        app.go("a")
+        app.agents[app.find("a") ?? 0].heard = heard
+        has_said(mut app, [ev(1, "user", "Fix the price")])
+        // It sends the text as it comes, and no `phase`.
+        live(mut app, vitals.core.Event { ts: 20_000, ..vitals.core.Event.of("delta", "Now I write") })
+        app.fit(120, 24, 95_000)
+        let t = tui.TestApp.new<Msg>(120, 24)
+        t.draw { mut v => app.draw(mut v) }
+        assert t.text().contains("No sign of life") == silent && app.is_moving() == !silent
+    }
+}
+
+test "when the next try comes stays in any width, the hint goes first and then the reason is cut" {
+    let item = Item { kind: .Pulse, ts: 1000, beats: [Beat { seq: 1, ink: .Run, from: 1000 }], tally: Tally { ran: 3, changed: 2, failed: 1 } }
+    let (whole, hint) = ("No answer from the model. Next try in 6s, 2 of 10", ". Ctrl+C stops it and 5 helpers")
+    for width in 1u64..140 {
+        let text = join_text(pulse_row(item, true, "No answer from the model", 66_000, width, ". Next try in 6s, 2 of 10", wave("retries", 0, wave_in(width), true, false), hint).pieces)
+        assert text.str_width() <= width
+        if width >= 50 { assert text.contains("Next try in 6s, 2 of 10") }
+        if width >= 72 { assert text.contains(whole) }
+        assert !text.contains("Ctrl") || text.contains("$whole$hint")
+    }
+}
+
+/// Whether a wave rolls, and what the screen says, a moment after saved event `e`. The daemon sends the record that it changed as well.
+priv fn screen_after(mut a: App, seq: u64, e: vitals.core.Event) -> (bool, str) {
+    a.agents[a.find("a") ?? 0].apply(e)
+    let _ = a.on_msg(frame("event", vitals.core.Event { agent: "a", seq, ..e.clone() }.to_line()))
+    a.fit(120, 30, e.ts + 900)
+    let t = tui.TestApp.new<Msg>(120, 30)
+    t.draw { mut v => a.draw(mut v) }
+    (a.is_moving(), t.text())
+}
+
+test "the wave goes when the answer is there though a command still runs, and rolls again when the agent goes on" {
+    let app = App { pane: .Story }
+    app.fit(120, 30, 9000)
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    app.go("a")
+    has_said(mut app, [])
+    let _ = screen_after(mut app, 1, vitals.core.Event { ts: 10_000, why: "you", ..vitals.core.Event.of("user", "Serve it") })
+    let _ = screen_after(mut app, 2, vitals.core.Event { ts: 10_100, account: "main", ..vitals.core.Event.of("status", "Starts") })
+    let _ = screen_after(mut app, 3, vitals.core.Event { ts: 11_000, ..vitals.core.Event.of("say", "It is served") })
+    let (at_work, _) = screen_after(mut app, 4, vitals.core.Event { ts: 12_000, call: "1", detail: "10150", ..vitals.core.Event.of("behind", "Serve the page") })
+    assert at_work
+    let (rests, answered) = screen_after(mut app, 5, vitals.core.Event { ts: 13_000, why: vitals.core.ANSWERED, ..vitals.core.Event.of("done", vitals.core.behind_text(1, "Serve the page")) })
+    assert !rests && answered.contains("It is served")
+    // Once, as the last line of the chat.
+    assert answered.split("A command still runs in the background: Serve the page").len() == 2
+    let (again, _) = screen_after(mut app, 6, vitals.core.Event { ts: 200_000, ..vitals.core.Event.of("woke", "It ended") })
+    assert again
+}
+
+test "with helpers the hint stands from the width on where a few letters of what happens do, also after an hour and with the steps open" {
+    let hint = ". Ctrl+C stops it and 12 helpers"
+    for why in ["", "38.6k tokens"] {
+        let item = Item { kind: .Pulse, ts: 1000, open: !why.is_empty(), why: why.clone() }
+        for width in 1u64..140 {
+            let text = join_text(pulse_row(item, true, "Runs all the tests of the shop", 3_700_000, width, " 59m 12s", wave("runs", 0, wave_in(width), true, false), hint, true).pieces)
+            assert text.str_width() <= width && (width < 40 || text.contains("Runs"))
+            if width >= 68 && why.is_empty() || width >= 85 { assert text.contains(" 59m 12s$hint") }
+        }
+    }
+}
+
+test "who has a place never waits for a free one, and a project that is saved in a blink is not worth a word" {
+    let x = vitals.core.Agent { state: "queued", doing: "Saving the state of the project first", ..in_phase("prepares") }
+    assert now_said(x, 1900) == "Starting" && row_words(x, (0, 0), 1900) == "Starting"
+    assert now_said(x, 15_000) == "Saving the state of the project first 14s" && row_words(x, (0, 0), 15_000) == now_said(x, 15_000)
+    assert rolls(phase_shown(x, 15_000)) && works(x) && state_of(x) == "working"
+    // With many files Git may take minutes without a word.
+    assert now_said(x, 200_000) == "Saving the state of the project first 3m 19s"
+    let app = App { pane: .Story }
+    app.fit(120, 30, 15_000)
+    let _ = app.on_msg(online([x.clone()]))
+    // In the lists too it counts as one at work.
+    assert join_text(app.list_sign(x, SIGN)).trim() == rolled(app, SIGN) && app.sign_of(x) == app.look.sign("working")
+    let line = vitals.core.Agent { state: "queued", doing: vitals.core.NO_SLOT, ..in_phase("") }
+    assert now_said(line, 15_000) == vitals.core.NO_SLOT && !rolls(phase_shown(line, 15_000)) && !works(line)
+}

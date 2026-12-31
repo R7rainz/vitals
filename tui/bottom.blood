@@ -12,8 +12,9 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
                 let (busy, _) = a.helpers_of(id)
                 "Stop ${a.name_of(id)}${if busy > 0 { " and its helpers" } else { "" }}?"
             }
-            .Delete { id } => "Delete \"${ui.tokens.fit(a.name_of(id), name_room(room, 34), .Right)}\"? /deleted brings it back"
+            .Delete { name, .. } => "Delete \"${ui.tokens.fit(name, name_room(room, 34), .Right)}\"? /deleted brings it back"
             .Erase { name, .. } => "Delete \"${ui.tokens.fit(name, name_room(room, 19), .Right)}\" for good?"
+            .Close { id, count, only } => if only { "Close ${count_of(count, "finished helper")}? ${where_closed(count)}" } else { "Close \"${ui.tokens.fit(a.name_of(id), name_room(room, 27), .Right)}\" and its ${count_of(count, "helper")}?" }
             .DeleteAccount { id } => "Remove the account $id?"
             .DeleteAutomation { name, .. } => "Delete \"$name\"?"
             .Tmux { install } => if install.is_empty() { "Go on in tmux?" } else { "Run ${std.text.join(install, " ")}?" }
@@ -30,34 +31,40 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     if !a.note.is_empty() {
         return a.line(mut v, t, width, false, [Piece { text: "$edge${ui.tokens.fit(a.note, width - edge.len() - 1, .Right)}", ink: if a.note_is_bad { .Bad } else { .Strong } }])
     }
-    // The person can put away the keys, not those of something that opened.
-    let hints: Vec<Hint> = if !a.settings.hints && !(a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_)) { [] } else { a.hints() }
-    let left: Vec<(Piece, Option<Target>)> = if a.has_box() { a.tags() } else { [(Piece { text: edge.clone() }, .None)] }
-    let taken = a.margin()
+    // Keys help where single letters are keys, and until somebody has found the commands. Who writes needs no more than the text. The person
+    // can put them away for good, but not those of something that opened.
+    let opened = a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_)
+    let wanted = a.settings.hints && (!a.is_writing() || a.used.is_empty() || a.is_overview() || a.is_lit() || !a.offered().is_empty())
+    // That a line runs in the shell is no help for beginners: nobody may do that without knowing it.
+    let hints: Vec<Hint> = if opened || wanted { a.hints() } else if a.runs_box() { [hint("Enter", terminal.KEY_ENTER, IN_SHELL)] } else { [] }
+    // What the next message goes to says nothing about what has opened, and its keys need the room.
+    let facts = a.has_box() && !opened
+    let numbers = if facts && hints.is_empty() { a.foot_numbers(width / 2) } else { [] }
+    let left: Vec<(Piece, Option<Target>)> = if facts { a.tags() } else { [] }
+    let taken = 2 * a.margin()
     for (p, _) in left { taken += p.text.str_width() }
     let room = std.u64.saturating_sub(width, taken)
-    if a.has_box() {
-        let least = if hints.is_empty() { 0 } else if a.is_writing() { cells_of([hints[0].clone()]) + KEYS_APART } else { cells_of([hints[0].clone(), hints[hints.len() - 1].clone()]) + KEYS_APART }
+    if facts {
+        let least = if hints.is_empty() { wide_of(numbers) } else if a.is_writing() { cells_of([hints[0].clone()]) } else { cells_of([hints[0].clone(), hints[hints.len() - 1].clone()]) }
         // While single keys work, the first of them and the one that shows all come before every fact.
-        while !a.is_writing() && room < least && left.len() > 1 {
-            room += left[left.len() - 1].0.text.str_width()
-            left.truncate(left.len() - 1)
-        }
+        while room < least && left.len() > 1 { room += (left.pop() ?? break).0.text.str_width() }
         // The folder and the branch take what is left.
-        let place = a.place(std.u64.saturating_sub(room, least + 2))
+        let place = a.place(std.u64.saturating_sub(room, if least == 0 { 0 } else { least + KEYS_APART }))
         if !place.is_empty() {
-            left.push((Piece { text: "  $place", ink: .Soft }, .None))
-            room -= place.str_width() + 2
+            left.push((Piece { text: place.clone(), ink: .Soft }, .None))
+            room -= place.str_width()
         }
     }
-    let shown = hints_that_fit(hints, std.u64.saturating_sub(room, if a.has_box() { KEYS_APART } else { 0 }), a.look.keys.menu)
+    let shown = hints_that_fit(hints, std.u64.saturating_sub(room, if facts { KEYS_APART } else { 0 }), a.look.keys.menu)
     v.row(width: wide(width), height: .fixed(1), clip: true) { mut v =>
+        a.line(mut v, t, a.margin(), false, [])
         for (p, target) in left {
             a.line(mut v, t, p.text.str_width(), false, [p.clone()])
             if target is .Some(on) { v.on_click(Msg.Click { on: on.clone() }) }
         }
         // Beside the facts they stand at the right.
-        if a.has_box() { v.spacer(wide(std.u64.saturating_sub(room, cells_of(shown))), .fixed(1)) }
+        if facts { v.spacer(wide(std.u64.saturating_sub(room, if shown.is_empty() { wide_of(numbers) } else { cells_of(shown) })), .fixed(1)) }
+        v.row(height: .fixed(1), gap: APART.to_u8()) { mut v => for w in numbers { a.line(mut v, t, w.row().str_width(), false, [Piece { text: w.row(), ink: w.ink }]) } }
         v.row(height: .fixed(1), gap: KEYS_APART.to_u8()) { mut v =>
             for h in shown {
                 v.rich(width: .Hug, height: .fixed(1)) { mut v =>
@@ -70,17 +77,16 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     }
 }
 
-/// Which model answers and how hard it thinks, each a tag to click. Where letters do not go into the box, a word says so.
+/// What it may do, which model answers and how hard it thinks when that is not the usual, each to click. In that order, because where it is
+/// narrow the last ones go first.
 priv fn App.tags(a: App) -> Vec<(Piece, Option<Target>)> {
     let (model, effort) = (model_name(a.model_now()), clean(a.effort_now(), false))
-    let mode = if a.is_writing() { "" } else { "keys" }
-    let lead = if a.has_times() { "${std.text.repeat(" ", a.margin())}${pad(mode, a.before() - a.margin() - 1)}" } else { "${std.text.repeat(" ", a.margin() - 1)}${if mode.is_empty() { "" } else { " $mode  " }}" }
-    [
-        (Piece { text: lead, ink: .Strong }, .None)
-        (Piece { text: " ${if model.is_empty() { "default model" } else { model }} ", ink: .Tag { of: .Ran } }, .Some(Target.Model))
-        (Piece { text: " " }, .None)
-        (Piece { text: " ${if effort.is_empty() { "default effort" } else { effort }} ", ink: .Tag { of: .Ran } }, .Some(Target.Effort))
+    let out: Vec<(Piece, Option<Target>)> = [
+        (Piece { text: "${clean(a.mode_now(), false)}   ", ink: .Live }, .Some(Target.Mode))
+        (Piece { text: "${if model.is_empty() { "default model" } else { model }}${if effort.is_empty() { "   " } else { " " }}", ink: .Soft }, .Some(Target.Model))
     ]
+    if !effort.is_empty() { out.push((Piece { text: "$effort   ", ink: .Soft }, .Some(Target.Effort))) }
+    out
 }
 
 /// The folder and the branch in at most `width` cells. Nothing where not even the folder fits.
@@ -88,13 +94,13 @@ priv fn App.place(a: App, width: u64) -> str {
     let dir = a.dir_now()
     let branch = ""
     if a.find(a.cursor) is .Some(i) {
-        dir = a.agents[i].dir.clone()
-        branch = a.agents[i].branch.clone()
+        dir = project_dir(a.agents[i])
+        branch = branch_word(a.agents[i])
     }
     if branch.is_empty() { branch = a.branches.get_cloned(dir) ?? "" }
     let path = short_dir(dir, a.user_home)
     let folder = clean(path[(path.rfind("/") ?? 0) + if path.contains("/") { 1 } else { 0 }..].clone(), false)
-    if folder.str_width() > width { "" } else if branch.is_empty() { folder } else { ui.tokens.fit("$folder  ${clean(branch, false)}", width, .Right) }
+    if folder.str_width() > width { "" } else if branch.is_empty() { folder } else { ui.tokens.fit("$folder   ${clean(branch, false)}", width, .Right) }
 }
 
 /// Cells between two keys.
@@ -123,6 +129,9 @@ priv fn hints_that_fit(hints: Vec<Hint>, width: u64, menu: u32) -> Vec<Hint> {
 /// Most keys in sight besides the one that shows all.
 const FEW: u64 = 5
 
+/// What Enter does with a line that begins with `!`.
+const IN_SHELL: str = "run in your shell"
+
 /// The few keys that matter most right now. All of them are in the menu.
 pub fn App.hints(a: App) -> Vec<Hint> {
     let k = a.look.keys
@@ -139,6 +148,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
         if p.seek is .Deleted { return [hint("Enter", terminal.KEY_ENTER, "bring back"), hint("Ctrl+X", 0, "delete for good")] }
         out.push(hint("Enter", terminal.KEY_ENTER, if p.seek is .Folders { "use" } else if p.seek is .Messages { "stay there" } else { "open" }))
         if p.seek is .Messages { return [out[0].clone(), hint("Ctrl+E", 0, "write it again"), hint("Ctrl+Y", 0, "copy"), hint("Ctrl+Z", 0, "undo its files"), hint("Esc", terminal.KEY_ESCAPE, "back")] }
+        if p.seek is .Agents { out.push(hint("Tab", terminal.KEY_TAB, if p.here { "all folders" } else { "this folder" })) }
         out.push(hint("↑↓", 0, "choose"))
         out.push(hint("Esc", terminal.KEY_ESCAPE, "close"))
         return out
@@ -157,17 +167,22 @@ pub fn App.hints(a: App) -> Vec<Hint> {
     }
     if a.can_install() { return [hint("Enter", terminal.KEY_ENTER, "install"), hint("↑↓", 0, "read"), hint("Esc", terminal.KEY_ESCAPE, "not now")] }
     let rows = a.offered()
-    if !rows.is_empty() { return [hint("Enter", terminal.KEY_ENTER, if rows[a.lit_offer(rows)].run is .Write { .. } { "go on" } else { "run" }), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
+    if !rows.is_empty() { return [hint("Enter", terminal.KEY_ENTER, match rows[a.lit_offer(rows)].run { .Write { .. } => "go on", .File { .. } => "pick", _ => "run" }), hint("Tab", terminal.KEY_TAB, "complete"), hint("↑↓", 0, "choose"), hint("Esc", terminal.KEY_ESCAPE, "close")] }
     if a.is_overview() && a.is_writing() {
-        out.push(hint("Enter", terminal.KEY_ENTER, if !a.box.input.is_empty() { "send" } else if a.fresh { "new chat" } else { "open" }))
+        out.push(hint("Enter", terminal.KEY_ENTER, if a.runs_box() { IN_SHELL } else if !a.box.input.is_empty() { "send" } else if a.fresh { "new chat" } else { "open" }))
         return [out[0].clone(), hint("↑↓", 0, "choose"), hint("@", '@', "write to"), hint("Esc", terminal.KEY_ESCAPE, "stop, undo, delete")]
     }
     if a.is_lit() && a.accounts is .None { return a.team_hints() }
     if a.is_writing() {
+        if a.runs_box() { out.push(hint("Enter", terminal.KEY_ENTER, IN_SHELL)) }
         // The first one always has room, and that row of bars beside the chat is new to people.
         if a.has_team() { out.push(hint("Tab", terminal.KEY_TAB, "helpers")) }
         out.push(hint("/", '/', "commands"))
-        out.push(if a.find(a.cursor) is .Some(i) && a.agents[i].is_busy() { hint("Ctrl+C", 0, "stop") } else { hint("Ctrl+G", 0, "agents") })
+        if a.used.is_empty() { out.push(hint("Esc", terminal.KEY_ESCAPE, "keys")) }
+        // Pressed at a question while a message waits, it does neither.
+        if a.runs_own() { out.push(hint("Ctrl+C", 0, "end your command")) } else if a.find(a.cursor) is .Some(i) && a.agents[i].is_running() && !(a.asks_step_here() && a.has_it_read()) { out.push(hint("Ctrl+C", 0, if a.has_it_read() { "read it now" } else { "stop" })) }
+        // The open list says it itself.
+        if !a.shows_list() { out.push(hint("Ctrl+L", 0, "agents")) }
         if a.reader.is_open() { out.push(hint("Ctrl+O", 0, "work")) }
         return out
     }

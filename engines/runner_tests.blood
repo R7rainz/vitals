@@ -20,6 +20,20 @@ test "steps an engine reports are noted, and still reach the daemon's side" {
     assert notes.session == "s9" && notes.steps == ["Step: Reading notes.txt {}", "It failed: no such file"]
 }
 
+test "what was done before the newest request is no part of it, and what ended in the background is" {
+    let done = std.sync.Shared.new_mutex<Heard>(Heard {})
+    provide { std.sys.Stdio.Null, Overhear(done) } {
+        emit(vitals.core.Event.of("say", "The first answer"))
+        emit(vitals.core.Event { kind: "read", call: "7", text: "Use cents", why: REQUEST })
+        assert std.sync.Shared.with_mutex(done, { d => d.since().is_empty() && d.steps.len() == 1 })
+        emit(vitals.core.Event { kind: "session", detail: "s9", text: "The build completed" })
+        emit(vitals.core.Event { kind: "read", call: "8", text: "And round up" })
+    }
+    let heard = std.sync.Shared.with_mutex(done, { d => d.clone() })
+    std.sync.Shared.release_mutex(move done)
+    assert heard.since() == ["After that answer this ended in the background: The build completed", "${READ}And round up"]
+}
+
 test "an account is told what another one did, whether or not it knows the conversation" {
     provide { std.sys.Host } {
         let steps: Vec<str> = ["Step: Reading notes.txt"]
@@ -42,4 +56,35 @@ test "nothing changes when no work was done, and very long work is cut to the ne
         assert many.contains("number 100\n")
         assert many.contains("number 399")
     }
+}
+
+test "an agent that takes a chat over from another program is told what was written down then, and what came after it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        std.sys.Fs.make_dir_all(vitals.core.agent_dir(home, "a1"))?
+        let lines = ""
+        for e in [
+            vitals.core.Event { seq: 1, agent: "a1", kind: "user", text: "Fix the till" }
+            vitals.core.Event { seq: 2, agent: "a1", kind: "note", why: vitals.core.ELSEWHERE, text: "This chat goes on here" }
+            vitals.core.Event { seq: 3, agent: "a1", kind: "user", text: "And the docs" }
+            vitals.core.Event { seq: 4, agent: "a1", kind: "say", text: "Both are done" }
+        ] { lines.push("${std.json.encode(e)}\n") }
+        std.sys.Fs.write("${vitals.core.agent_dir(home, "a1")}/events.jsonl", std.bytes.of_str(lines))?
+        let turn = Turn { home: home.clone(), handoff: "", before: 3, ..a_turn() }
+        // Without the file the events are all there is.
+        assert history(turn).contains("Fix the till")
+        std.sys.Fs.write(vitals.core.before_file(home, "a1"), std.bytes.of_str("It began in jcode"))?
+        assert history(turn) == "It began in jcode"
+        let later = history(Turn { before: 5, ..turn.clone() })
+        assert later.starts_with("It began in jcode") && later.contains("And the docs") && later.contains("Both are done") && !later.contains("Fix the till")
+    }
+}
+
+test "that an engine is only there never hides that it spoke" {
+    let (told, s): (Told, u64) = (Told {}, 1_000_000_000)
+    assert told.is_due(false, 100 * s) && !told.is_due(false, 104 * s) && told.is_due(false, 105 * s)
+    // It says one word every ten seconds, and each of them right after a look that found nothing.
+    assert told.is_due(true, 106 * s) && !told.is_due(true, 107 * s) && !told.is_due(false, 110 * s) && told.is_due(false, 111 * s)
 }

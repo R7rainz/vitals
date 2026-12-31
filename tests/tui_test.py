@@ -21,6 +21,7 @@ def free_port():
 
 PORT = int(os.environ.get("VITALS_TEST_PORT") or free_port())
 ESC, ENTER, DOWN = "\x1b", "\r", "\x1b[B"
+LOOK = 0.8  # what comes up takes no yes in its first moment, see PAUSE_MS in tui/keys.blood
 # What must be undone when the app ends: other screen, mouse, focus, paste, hidden cursor.
 MODES = {"1049": "l", "1003": "l", "1006": "l", "1004": "l", "2004": "l", "25": "h"}
 
@@ -56,15 +57,17 @@ def fresh_terminal():
 
 
 class App:
-    def __init__(self, home, width=80, height=24, env=None, caught=False, words=()):
-        self.size, self.out = (height, width), ""
+    def __init__(self, home, width=80, height=24, env=None, caught=False, words=(), colours=None):
+        """`colours` are those of the ground and the text that the terminal tells when it is asked, such as ("1e1e2e", "cdd6f4")."""
+        self.size, self.out, self.colours = (height, width), "", colours
         self.before = fresh_terminal()
+        path = computer.pretend(home)  # not in the child, which should do nothing but become the app
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
             as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
-                      {"PATH": computer.pretend(home), "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+                      {"PATH": path, "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
         self.resize(height)
 
     def resize(self, height):
@@ -75,12 +78,20 @@ class App:
         while time.time() < end:
             if select.select([self.fd], [], [], 0.05)[0]:
                 try:
-                    got += os.read(self.fd, 65536).decode("utf-8", "replace")
+                    piece = os.read(self.fd, 65536).decode("utf-8", "replace")
                 except OSError:  # Linux says this once the app has let go of the terminal, a moment before it has ended
                     time.sleep(max(0, end - time.time()))
                     break
+                got += piece
+                self.answer(piece)
         self.out += got
         return got
+
+    def answer(self, asked):
+        if self.colours:
+            ground, text = ("rgb:{}/{}/{}".format(*re.findall("..", c)) for c in self.colours)
+            for q in re.findall(r"\x1b\]1[01];\?|\x1b\[c", asked):
+                os.write(self.fd, {"\x1b]11;?": f"\x1b]11;{ground}\x1b\\", "\x1b]10;?": f"\x1b]10;{text}\x1b\\", "\x1b[c": "\x1b[?62c"}[q].encode())
 
     def keys(self, *keys):
         for k in keys:
@@ -107,8 +118,9 @@ class App:
     def close(self):
         if self.pid:
             os.kill(self.pid, signal.SIGKILL)
+        os.close(self.fd)  # first: on a Mac a program does not end while what it wrote to its terminal waits for a reader
+        if self.pid:
             os.waitpid(self.pid, 0)
-        os.close(self.fd)
 
 
 class Tui(unittest.TestCase):
@@ -210,12 +222,12 @@ class Tui(unittest.TestCase):
         app.keys("step mauve", ENTER)
         self.see(app, "Test answer from one", 15)
         other = self.open()
-        self.see(other, "1 agent")
+        self.see(other, "Test answer from one")
         app.keys(ESC, "x")
         self.see(app, 'Delete "step mauve"? /deleted brings it back')
         app.keys("y")
         self.see(app, "step mauve is deleted. /deleted brings it back")
-        self.gone(other, "1 agent")
+        self.gone(other, "Test answer from one")
         app.keys("/deleted", ENTER)  # letters go into the box of the new chat already
         self.see(app, "Deleted chats,")
         app.keys("\x18")  # Ctrl+X, and then no
@@ -225,6 +237,34 @@ class Tui(unittest.TestCase):
         self.see(other, "1 agent")
         app.keys("step again", ENTER)
         self.until(lambda: self.said(self.call("GET", "/api/state")["agents"][0]["id"]) == ["step mauve", "step again"])
+
+    def test_a_closed_chat_leaves_every_window_and_opens_again(self):
+        app = self.open()
+        app.keys("step mauve", ENTER)
+        self.see(app, "Test answer from one", 15)
+        other = self.open()
+        self.see(other, "Test answer from one")
+        app.keys("/close", ENTER)
+        self.see(app, "step mauve is closed. /closed shows it")
+        self.gone(other, "Test answer from one")
+        app.keys("/closed", ENTER)
+        self.see(app, "Closed chats")
+        app.keys(ENTER)
+        self.see(app, "Test answer from one")
+        self.see(other, "1 agent")
+        # The window holds the lock of the chat it shows, so no lead closes that. It lets go when a list covers the chat.
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+
+        def held():
+            with open(f"{self.home}/data/agents/{id}/.shown.lock") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return False
+                except BlockingIOError:
+                    return True
+        self.until(held)
+        app.keys("\x07")  # Ctrl+G
+        self.until(lambda: not held())
 
     def test_find_an_agent_and_search_every_history(self):
         app = self.open()
@@ -268,10 +308,11 @@ class Tui(unittest.TestCase):
         id = self.new("Asker", "step")
         self.until(lambda: self.agent(id)["state"] == "idle")
         self.call("POST", f"/api/agents/{id}/need", {"text": "Which **colour**?"})
-        self.see(app, "Asker asks: Which colour?")
-        self.see(app, "Esc, then a to answer")
-        app.keys(ESC, "a")
-        self.assertNotIn(squeeze("Asker asks"), self.see(app, "Your answer"))  # its chat shows the question
+        self.see(app, "1 asks you")
+        app.keys(ESC)
+        self.see(app, "a answer")
+        app.keys("a")
+        self.assertIn(squeeze("Which colour?"), self.see(app, "Answer Asker"))  # its chat shows the question
         app.keys("Blue", ENTER)
         self.gone(app, "asks you")
         self.see(app, "Blue")
@@ -293,6 +334,25 @@ class Tui(unittest.TestCase):
         self.gone(app, "waits for Vitals", 12)
         self.see(app, "step typed meanwhile")
         self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
+
+    def test_a_mode_picked_without_a_connection_counts_for_the_message_that_waits(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Survivor", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Survivor")
+        self.see(app, "Test answer")
+        self.kill_daemon()
+        self.see(app, "Vitals is not running", 12)
+        app.keys("\x1b[Z")
+        self.see(app, "plan default model")
+        app.keys("step typed meanwhile", ENTER)
+        self.see(app, "waits for Vitals: step typed meanwhile")
+        app.read(1)  # longer than the app waits before it sends a picked mode
+        app.keys(ESC, "S")
+        self.until(lambda: self.said(id) == ["step", "step typed meanwhile"])
+        a = self.agent(id)
+        self.assertEqual((a["mode"], a["turn_mode"]), ("plan", "plan"))
 
     def project(self):
         # Longer than one line of the window, as on some build machines.
@@ -317,13 +377,13 @@ class Tui(unittest.TestCase):
         app.keys(ESC, "S")
         self.see(app, "1 agent was cut off", 12)
         self.chat(app, "Painter")
-        self.see(app, "CHANGED new half.txt")
+        self.see(app, "new half.txt")
         app.keys(ESC, "u", "y")
         shown = self.see(app, "undo anyway")
         self.assertIn(squeeze("edits you made yourself"), shown)
         self.assertIn(squeeze("new half.txt"), shown)
         self.assertTrue(os.path.exists(f"{repo}/half.txt"))
-        app.read(0.6)  # the warning takes no answer in its first half second
+        app.read(LOOK)
         app.keys("y")
         self.see(app, "Undone")
         self.see(app, f"{self.home}/data/undone")
@@ -336,7 +396,7 @@ class Tui(unittest.TestCase):
         id = self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})["id"]
         self.see(app, "1 agent")
         self.chat(app, "Painter")
-        self.see(app, "CHANGED work.txt")
+        self.see(app, "work.txt")
         app.keys(ESC, "p")
         self.see(app, "Command that proves the work")
         app.keys("grep -q line work.txt", ENTER)
@@ -347,9 +407,59 @@ class Tui(unittest.TestCase):
         self.see(app, "is checked from now on")
         self.assertEqual(self.call("GET", f"/api/agents/{id}/check")["command"], "grep -q line work.txt")
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "edit"})
-        self.see(app, "PROVED")
+        self.see(app, "proved")
         app.keys("R", "y")
         self.see(app, "Review of")
+
+    def test_shift_tab_lets_a_chat_only_plan_and_a_yes_lets_it_work(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        self.see(app, "auto default model")
+        app.keys("\x1b[Z")
+        self.see(app, "plan default model")
+        app.keys("step", ENTER)
+        self.see(app, "Test answer")
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        self.assertEqual(self.agent(id)["mode"], "plan")
+        self.call("POST", f"/api/agents/{id}/plan", {"text": "**Goal** one button"})
+        self.see(app, "Carry out this plan?")
+        self.see(app, "Goal one button")
+        app.read(LOOK)
+        app.keys("yes", ENTER)
+        self.until(lambda: self.said(id) == ["step", "yes"])
+        self.assertEqual(self.agent(id)["mode"], "auto")
+        self.see(app, "auto default model")
+        app.keys("\x1b[Z")
+        self.until(lambda: self.agent(id)["mode"] == "plan")
+
+    def test_a_step_is_asked_about_in_the_chat_and_one_word_lets_it_go_on(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("\x1b[Z", "\x1b[Z")
+        self.see(app, "ask default model")
+        app.keys("spawn", ENTER)
+        self.until(lambda: any(a["state"] == "working" for a in self.call("GET", "/api/state")["agents"]))
+        id = self.call("GET", "/api/state")["agents"][0]["id"]
+        asks = lambda command: self.call("POST", f"/api/agents/{id}/step", {"tool": "Bash", "input": json.dumps({"command": command})})["question"]
+        answer = lambda question: self.call("GET", f"/api/agents/{id}/step?question={question}")
+        first = asks("npm test")
+        self.see(app, "Run this command?")
+        self.see(app, "npm test")
+        self.assertTrue(answer(first)["waits"])
+        app.read(LOOK)
+        app.keys("yes", ENTER)
+        self.until(lambda: answer(first) == {"waits": False, "yes": True, "said": "yes"})
+        second = asks("rm notes")
+        self.see(app, "rm notes")
+        app.keys("keep them", ENTER)
+        self.until(lambda: answer(second) == {"waits": False, "yes": False, "said": "keep them"})
+        self.see(app, "You said: keep them")
+        self.assertEqual(self.said(id), ["spawn"])
+        # It still works, so one key stops it, also while it asks.
+        asks("ls")
+        self.see(app, "Command: ls")
+        app.keys("\x03")
+        self.until(lambda: self.agent(id)["state"] == "stopped")
 
     def test_a_question_without_a_yes_says_that_nothing_was_changed(self):
         app = self.open()
@@ -366,12 +476,13 @@ class Tui(unittest.TestCase):
     def test_an_answer_before_the_turn_has_ended_stays_as_written_and_the_agent_hears_what_it_did(self):
         fake, read, busy = (f"{self.home}/{name}" for name in ("fake-claude", "read", "busy"))
         with open(fake, "w") as f:  # Claude Code that keeps what it was sent, and works as long as the file `busy` is there
-            f.write(f"""#!/bin/sh
-[ "$1" = auth ] && exit 1
-cat > '{read}'
-while [ -e '{busy}' ]; do sleep 0.1; done
-echo '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Understood"}}]}}}}'
-echo '{{"type":"result","is_error":false,"result":"Understood"}}'
+            f.write(f"""#!{sys.executable}
+import json, os, sys, time
+if sys.argv[1] == "auth": sys.exit(1)
+with open({read!r}, "w") as f: f.write(json.loads(sys.stdin.readline())["message"]["content"])
+while os.path.exists({busy!r}): time.sleep(0.1)
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "Understood"}}]}}}}))
+print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}))
 """)
         os.chmod(fake, 0o755)
         with open(f"{self.home}/data/accounts.json", "w") as f:
@@ -386,6 +497,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
                 self.until(lambda: os.path.exists(read) and open(read).read().endswith("bake"))
                 self.call("POST", "/api/config", {"by": id, "name": "notify.helpers", "value": "true"})
                 self.see(app, "Change this setting?")
+                app.read(LOOK)
                 app.keys(answer, ENTER)
                 self.until(lambda: any(e["kind"] == "message" for e in self.call("GET", f"/api/agents/{id}/events")))
                 self.assertEqual(self.agent(id)["turns"], 1)
@@ -408,7 +520,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
         self.call("POST", "/api/agents", {"name": "Painter", "dir": repo, "prompt": "edit"})
         self.see(app, "1 agent")
         self.chat(app, "Painter")
-        self.see(app, "CHANGED work.txt")
+        self.see(app, "work.txt")
         app.keys(ESC, "u", "n")
         with open(f"{repo}/work.txt") as f:
             self.assertNotEqual(f.read(), "mine\n")
@@ -431,7 +543,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
         os.kill(app.pid, signal.SIGKILL)
         self.assertEqual(os.stat(f"{self.home}/data/drafts.json").st_mode & 0o777, 0o600)
         again = self.open()
-        self.see(again, "1 agent")
+        self.see(again, "Baker")
         self.chat(again, "Baker")
         self.see(again, "half a thought")
         again.keys(" more", ENTER)
@@ -527,7 +639,7 @@ echo '{{"type":"result","is_error":false,"result":"Understood"}}'
         self.see(app, "2 of 3")
         app.keys(ESC)
         app = self.open(words=["resume"])
-        self.see(app, "Find an agent")
+        self.see(app, "Chats in this folder")
         app.keys(ENTER, "/resume painter", ENTER)  # the name it has in other apps
         self.see(app, "step mauve")
         app.keys("/exit", ENTER)
@@ -577,11 +689,53 @@ esac
         with open(f"{self.home}/data/logins/work/who") as f:
             self.assertEqual(f.read(), "good-secret\n")
 
+    def test_the_address_of_the_login_shows_follows_and_can_be_hidden(self):
+        fake, cfg = f"{self.home}/fake-claude", f"{self.home}/cfg"
+        with open(fake, "w") as f:
+            f.write("""#!/bin/sh
+[ "$1 $2" = "auth status" ] || exit 1
+echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"orgId\\":\\"o\\"}"
+""")
+        os.chmod(fake, 0o755)
+        os.mkdir(cfg)
+
+        def log_in(address):
+            for name, text in (("who", address), (".claude.json", json.dumps({"oauthAccount": {"emailAddress": address, "organizationUuid": "o"}}))):
+                with open(f"{cfg}/{name}", "w") as f:
+                    f.write(text)
+
+        log_in("one@example.com")
+        with open(f"{self.home}/data/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": cfg}], f)
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.updates = "off"')
+        with open(f"{self.home}/data/view.json", "w") as f:  # who has found the commands sees the numbers in the last row instead of keys
+            json.dump({"told": ["welcome", "steps", "agents"], "used": [{"name": "help", "n": 1}]}, f)
+        app = self.open(height=40, env={"VITALS_CLAUDE": fake})
+        self.see(app, "one@example.com")
+        # In another terminal. By itself the app looks after up to a minute, and at once when the list opens.
+        log_in("two@example.com")
+        app.keys("/account ")
+        self.see(app, "two@example.com  Ready")
+        self.gone(app, "one@example.com")
+        app.keys(*["\x7f"] * 9, "/widgets account", ENTER)
+        self.until(lambda: self.call("GET", "/api/config")["widgets"])  # empty until somebody chooses
+        self.assertNotIn("account", self.call("GET", "/api/config")["widgets"])
+        app.keys(*["\x7f"] * 16)
+        self.gone(app, "@example.com")
+        app.keys("/usage", ENTER)
+        self.see(app, "two@example.com")
+        for folder, _, files in os.walk(f"{self.home}/data"):
+            for name in files:
+                with open(f"{folder}/{name}", errors="replace") as f:
+                    self.assertNotIn("@example.com", f.read(), name)
+
     def test_the_work_of_a_turn_opens_and_closes(self):
         app = self.open()
         self.see(app, "No agents yet")
         app.keys("step step", ENTER)
-        self.assertNotIn("notes.txt", self.see(app, "looked at 1 file"))
+        self.see(app, "Read 1 file")
+        self.gone(app, "notes.txt")  # the moving sign names it for as long as it is being read
         app.keys("\x0f")
         self.see(app, "notes.txt")
         app.keys("\x0f")
@@ -600,7 +754,7 @@ esac
         app = self.open()
         self.see(app, "No agents yet")
         app.keys("step " + "slow " * 30, ENTER)
-        self.see(app, "1 working")
+        self.see(app, "Ctrl+C stop")
         id = self.call("GET", "/api/state")["agents"][0]["id"]
         app.keys("step later", ENTER)
         self.see(app, "next: step later")
@@ -611,6 +765,9 @@ esac
         self.see(app, "Test answer")
         self.assertIn("typed", app.screen())
         self.assertEqual(self.said(id)[1:], ["step later"])
+        app.keys("\x03")  # does nothing so soon after one that made room
+        self.assertIn("typed", app.screen())
+        time.sleep(3)
         app.keys("\x03")  # empties the box, and does not close the app
         self.assertNotIn("typed", app.screen())
 
@@ -623,10 +780,65 @@ esac
         self.see(app, "Test answer")
         self.assertNotIn("\x1b]0;hacked", app.out)
 
-    def test_ground_is_black_and_settings_win(self):
+    def test_a_console_without_dots_gets_a_line(self):
+        app = self.open(env={"TERM": "linux"})
+        self.see(app, "No agents yet")
+        self.see(app, "Ready to work")  # the settings are there by then
+        self.assertIn("\u2581" * 20, app.screen())
+        self.assertNotIn("\u2824", app.screen())
+
+    def test_the_wave_rolls_only_while_an_agent_works_and_also_without_the_keys(self):
+        def pictures(seconds=3):
+            """How many tenths of a second brought something new to the screen."""
+            return sum(bool(app.read(0.1)) for _ in range(seconds * 10))
+
+        app = self.open()
+        self.see(app, "No agents yet")
+        id = self.new("Long one", "slow " * 60)
+        self.chat(app, "Long one")
+        self.see(app, "\u281b")  # a crest. The line under the text field has no such form
+        app.read(0.5)
+        moving = pictures()
+        app.keys("\x1b[O")  # another window has the focus now
+        away = pictures()
+        app.keys("\x1b[I", "/settings motion false", ENTER)
+        self.see(app, "motion")
+        app.read(1)
+        still = pictures()
+        self.assertGreater(moving, 12)
+        self.assertGreater(away, 8)  # a pane beside the active one is still in sight
+        self.assertLessEqual(still, 5)  # the clock beside it goes on, once a second
+        self.call("POST", f"/api/agents/{id}/stop")
+        self.until(lambda: self.agent(id)["state"] == "stopped")
+        app.keys("/settings motion true", ENTER)
+        app.read(12)  # what the app says in its last row goes away by itself
+        self.assertEqual(app.read(3), "", "something is drawn while everything rests")
+
+    def test_the_caret_stays_in_the_text_field_while_commands_are_offered(self):
+        app = self.open()
+        self.see(app, "No agents yet")
+        app.keys("/")
+        self.see(app, "/plan")
+        self.until(lambda: app.screen() and re.findall(r"\x1b\[\?25([hl])", app.out)[-1:] == ["h"])
+
+    def test_the_caret_has_the_colour_of_the_theme_until_the_app_ends(self):
+        with open(f"{self.home}/data/vitals.lua", "w") as f:
+            f.write('vitals.theme.name = "light"')
         app = self.open(env={"COLORTERM": "truecolor"})
         self.see(app, "No agents yet")
-        self.assertIn("48;2;0;0;0", app.out)
+        self.until(lambda: app.screen() and re.findall(r"\x1b\]12;([^\x07\x1b]*)", app.out)[-1:] == ["#000000"])
+        os.kill(app.pid, signal.SIGSEGV)
+        app.end()
+        self.assertGreater(app.out.rfind("\x1b]112"), app.out.rfind("\x1b]12;"))
+
+    def test_the_ground_is_the_terminals_own_and_settings_win(self):
+        app = self.open(env={"COLORTERM": "truecolor"}, colours=("000000", "e3e5e7"))
+        self.see(app, "No agents yet")
+        app.keys("/")
+        self.see(app, "/plan")
+        # Only a list over the chat has a ground of its own, made from the terminal's: on black nearly the same.
+        self.assertEqual(set(re.findall(r"48;2;(\d+;\d+;\d+)", app.out)), {"1;1;1"})
+        self.assertNotIn("\x1b]12;", app.out)
         named = re.sub(r"[34]8;2;\d+;\d+;\d+", "", app.out)  # 93 in there is a part of another colour
         self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:33|43|93|103)[;m]", named), "yellow was used")
         with open(f"{self.home}/data/vitals.lua", "w") as f:
@@ -634,6 +846,25 @@ esac
         second = self.open(env={"COLORTERM": "truecolor"})
         self.see(second, "No agents yet")
         self.assertIn("48;2;1;2;3", second.out)
+        os.remove(f"{self.home}/data/vitals.lua")
+        silent = self.open(env={"COLORTERM": "truecolor"})  # it could be white
+        self.see(silent, "No agents yet")
+        self.assertIn("48;2;0;0;0", silent.out)
+
+    def test_the_colours_suit_what_the_terminal_says_it_has(self):
+        for ground, text, accent, words in (("fdf6e3", "657b83", "38;2;0;108;77", "38;2;36;39;43"), ("1e1e2e", "cdd6f4", "38;2;131;232;195", "38;2;205;214;244")):
+            app = self.open(env={"COLORTERM": "truecolor"}, colours=(ground, text))
+            self.see(app, "No agents yet")
+            self.see(app, "auto")
+            self.assertIn(accent, app.out)
+            self.assertIn(words, app.out)
+            letters = re.sub(r"38;2;\d+;\d+;\d+", "", app.out)  # 48 in there is a part of another colour
+            self.assertNotRegex(letters, r"\x1b\[(?:\d+;)*48[;:]", "a ground was painted")
+            # The first picture has them already.
+            self.assertNotIn("38;2;131;232;195" if ground == "fdf6e3" else "38;2;0;108;77", app.out)
+            app.keys("\x04")
+            app.close()
+            self.apps.remove(app)
 
     def test_no_colour_and_narrow(self):
         app = self.open(width=60, env={"NO_COLOR": "1"})
@@ -721,26 +952,26 @@ if os.fork() == 0:
         app = self.open(width=142, height=43)
         self.see(app, "No agents yet")
         lead = self.new("Lead", "step")
-        self.see(app, "AGENTS 1")  # in a tall window the label stands over the number
+        self.see(app, "1 agent")
         self.chat(app, "Lead")
         ids = {name: self.helper(lead, name) for name in ("Baker", "Miller")}
         self.see(app, "Tab helpers")
         # The one that asks comes into the light, and the keys stay with the chat.
         self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
         shown = self.see(app, "Which bread?")
-        self.assertIn(squeeze("Baker  Asks you"), shown)
+        self.assertIn(squeeze("Baker  Which bread?  asks you"), shown)
         self.assertIn("Testanswer", shown)  # the chat is still there
         app.keys("\t")
-        self.see(app, "Baker  Your answer")
+        self.see(app, "Answer Baker")
         app.keys("Rye", ENTER)
         # The arrow goes to the next one, and what is typed there is for that one.
         app.keys(DOWN)
-        self.see(app, "› ● Miller")
+        self.see(app, "› Miller")
         app.keys("More flour", ENTER)
         app.keys("\t")
         self.see(app, "Tab helpers")
-        app.size = (24, 80)  # no room beside the chat, so the rows stand above the message line
-        shown = self.see(app, "● Miller")
+        app.size = (24, 80)
+        shown = self.see(app, "Miller")
         self.assertIn("Testanswer", shown)
         app.size = (43, 142)
         self.finish("Baker")
@@ -752,6 +983,25 @@ if os.fork() == 0:
         self.see(app, "✓ Baker", 20)
         app.keys("\t")
         self.see(app, "Enter open")
+
+    def test_a_terminal_that_opens_no_pane_is_no_failure_of_the_helper(self):
+        self.fake("rex", "sys.exit('no window to split')")
+        with open(f"{self.home}/data/vitals.lua", "a") as f:
+            f.write('\nvitals.panes = "auto"\n')
+        app = self.open(env={"REX_BLOCK": "block:me", "PATH": f"{self.home}/bin:{os.environ['PATH']}"})
+        self.see(app, "No agents yet")
+        lead = self.new("Lead", "step")
+        self.see(app, "1 agent")
+        self.chat(app, "Lead")
+        self.helper(lead, "Baker")
+        self.see(app, "Baker works on without a pane")
+        app.read(4)
+        self.assertEqual(len(self.ran()), 1)
+        self.assertNotIn(squeeze("rex did not open a pane"), squeeze(app.out))
+        # Asked for by hand it says why not.
+        app.keys("/pane Baker", ENTER)
+        self.see(app, "rex did not open a pane: no window to split")
+        self.finish("Baker")
 
     def test_helpers_get_panes_beside_their_lead(self):
         self.fake_panes("rex", "REX_BLOCK")

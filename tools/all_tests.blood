@@ -2,7 +2,7 @@ namespace vitals.tools
 
 test "what is sent with every request stays under 2,000 tokens" {
     let size: u64 = 0
-    for t in shared_tools([], vitals.config.built_in_kinds()) {
+    for t in shared_tools([], vitals.config.built_in_kinds(), "auto") {
         size += t.name.len() + t.about.len() + t.schema.len()
         let _ = std.json.Value.parse(t.schema)?
     }
@@ -11,5 +11,76 @@ test "what is sent with every request stays under 2,000 tokens" {
     // Kinds of the person's own are listed too.
     let mine = vitals.config.built_in_kinds()
     mine.push(vitals.config.Kind { name: "tester", about: "runs the tests" })
-    assert shared_tools([], mine).any({ t => t.name == "start_helper" && t.schema.contains("tester (runs the tests)") })
+    assert shared_tools([], mine, "auto").any({ t => t.name == "start_helper" && t.schema.contains("tester (runs the tests)") })
+}
+
+test "a chat that only plans gets no tool that changes anything, and calling one all the same does nothing" {
+    let kinds = vitals.config.built_in_kinds()
+    let names = [t.name.clone() for t in all_tools([], kinds, "plan")]
+    for t in all_tools([], kinds, "auto") {
+        let changes = t.name is "write_file" | "edit_file" | "run_command" | "start_helper" | "stop_helper" | "message_agent" | "change_setting" | "remind_me" | "save_automation"
+        // A new tool has to be put on one of the two sides.
+        assert names.contains(t.name) != changes
+        assert barred(t.name, "{}", Caller { agent: "a", home: "/", port: 0, mode: "plan" }) is .Some(_) == changes
+        assert barred(t.name, "{}", Caller { agent: "a", home: "/", port: 0 }) is .None
+    }
+    // The other way round it is only in the way.
+    assert names.contains("offer_plan") && !all_tools([], kinds, "auto").any({ t => t.name == "offer_plan" })
+    // A mode that only a newer Vitals knows is no reason to let everything through.
+    assert barred("run_command", "{}", Caller { agent: "a", home: "/", port: 0, mode: "later" }) is .Some(_)
+    // One tool, and only with this it writes a file.
+    for (input, saves) in [("{\"url\":\"x\",\"picture\":true}", true), ("{\"url\":\"x\",\"picture\":false}", false), ("{\"url\":\"x\"}", false)] {
+        assert barred("open_page", input, Caller { agent: "a", home: "/", port: 0, mode: "plan" }) is .Some(_) == saves
+    }
+}
+
+test "a helper gets no tools for helpers of its own, and all others" {
+    for mode in ["auto", "ask"] {
+        let (mine, its) = ([t.name.clone() for t in shared_tools([], [], mode)], [t.name.clone() for t in shared_tools([], [], mode, true)])
+        assert [n.clone() for n in mine if !its.contains(n)] == ["start_helper", "stop_helper"] && its.contains("message_agent")
+    }
+}
+
+test "a helper can say how far it is in every mode, and a wrong list is sent back" {
+    for mode in ["auto", "plan", "ask"] {
+        assert all_tools([], [], mode, true).any({ t => t.name == vitals.core.SHOW_PROGRESS })
+        // Nobody else pays for it.
+        assert !all_tools([], [], mode).any({ t => t.name == vitals.core.SHOW_PROGRESS })
+        assert barred(vitals.core.SHOW_PROGRESS, "{}", Caller { agent: "a", home: "/", port: 0, mode: mode.clone() }) is .None
+    }
+    assert run_progress("show_progress", r#"{"tasks":["Read","Fix"],"done":1}"#) is .Some(good) && good.ok
+    assert run_progress("show_progress", r#"{"tasks":["Read"],"done":2}"#) is .Some(bad) && !bad.ok
+    assert run_progress("list_agents", "{}") is .None
+}
+
+test "a tool that is barred does not run" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let planning = Caller { agent: "a", home: tmp.path(), port: 0, mode: "plan" }
+        for (name, input) in [("run_command", "{\"command\":\"touch made\"}"), ("write_file", "{\"file_path\":\"made\",\"content\":\"x\"}")] {
+            let out = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } { run_tool(name, input, tmp.path(), [], planning) }
+            assert !out.ok && !(std.sys.Fs.exists("${tmp.path()}/made") ?? true)
+        }
+    }
+}
+
+test "in ask mode a step that nobody can be asked about does not run" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        // No Vitals answers there.
+        let asking = Caller { agent: "a", home: tmp.path(), port: 1, mode: "ask" }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {
+            let out = run_tool("run_command", "{\"command\":\"touch made\"}", tmp.path(), [], asking)
+            assert out.refused && !out.ok && !(std.sys.Fs.exists("${tmp.path()}/made") ?? true)
+            assert run_shared("allow_step", "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"ls\"}}", tmp.path(), [], asking).text.starts_with("{\"behavior\":\"deny\"")
+            assert run_shared("open_page", "{\"url\":\"https://example.com\",\"picture\":true}", tmp.path(), [], asking).refused
+            assert run_shared("allow_step", "nonsense", tmp.path(), [], asking).text.starts_with("{\"behavior\":\"deny\"")
+        }
+    }
+    // Claude Code has to find it, and a model with our own tools must not.
+    let kinds = vitals.config.built_in_kinds()
+    assert shared_tools([], kinds, "ask").any({ t => t.name == "allow_step" }) && !all_tools([], kinds, "ask").any({ t => t.name == "allow_step" })
+    assert !shared_tools([], kinds, "auto").any({ t => t.name == "allow_step" })
 }

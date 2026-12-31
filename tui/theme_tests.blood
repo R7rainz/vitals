@@ -1,0 +1,55 @@
+namespace vitals.tui
+
+/// Every colour that the terminal gets for the whole of `a`, in `w` by `h` cells.
+priv fn colours_on(mut a: App, w: u16, h: u16) -> Vec<u32> {
+    let t = tui.TestApp.new<Msg>(w, h)
+    // As in run.blood: the package paints no ground of its own.
+    t.rt.set_ground_follow(true)
+    a.fit(w.to_u64(), h.to_u64(), 10_000)
+    t.draw { mut v => a.draw(mut v) }
+    let out: Vec<u32> = []
+    for part in t.ansi_str().split("\u{1b}[") {
+        let codes = std.text.split(std.text.split(part, "m")[0], ";")
+        for k in 0..codes.len() {
+            if k + 4 >= codes.len() || !(codes[k] is "38" | "48") || codes[k + 1] != "2" { continue }
+            let sum: u32 = 0
+            for c in codes[k + 2..k + 5] { sum = sum << 8 | (std.num.parse_u32(c) ?? 0) }
+            if !out.contains(sum) { out.push(sum) }
+        }
+    }
+    out
+}
+
+/// Whether `c` is one of the colours in `own`, or a mix of two of them. What is mixed twice on the way may be one off by rounding.
+priv fn is_mixed(c: u32, own: Vec<ui.tokens.PackedColor>) -> bool {
+    for a in own { for b in own { for n in 0u32..256 { if apart(ui.tokens.PackedColor.tint(a, b, n.to_u8()), ui.tokens.PackedColor.hex(c)) <= 1 { return true } } } }
+    false
+}
+
+test "in every theme the whole screen has only its colours and mixes of two of them, and so has the wave" {
+    let screens = [ready(120), at_work(100, 40, "working"), at_work(100, 40, "failed"), side_by_side(160), answered_chat(), stuck(), first_time("/Users/me/shop"), with_question(4), numbered(.None), busy_team()]
+    let wrong: Vec<str> = []
+    for theme in vitals.config.themes() {
+        let own: Vec<ui.tokens.PackedColor> = []
+        for c in [theme.accent.clone(), theme.need.clone(), theme.cool.clone(), theme.warm.clone(), theme.bad.clone(), theme.background.clone(), theme.text.clone(), theme.strong.clone(), theme.soft.clone()] {
+            assert colour_of(c) is .Some(_)
+            own.push(colour_of(c) ?? continue)
+        }
+        let seen: Vec<u32> = []
+        for k in 0..screens.len() {
+            screens[k].settings.theme = vitals.config.Theme { name: theme.name.clone() }
+            let _ = screens[k].put_on()
+            for c in colours_on(mut screens[k], 160, 50) { if !seen.contains(c) { seen.push(c) } }
+        }
+        let look = screens[0].look
+        assert seen.contains(look.mark.raw() & 0xFFFFFF) && seen.contains(look.need.raw() & 0xFFFFFF)
+        for ms in 0u64..1150 {
+            for p in wave("runs", ms, WAVE, true, false) {
+                let c = look.pen(p.ink, look.theme(.Truecolor)).foreground.raw() & 0xFFFFFF
+                if !seen.contains(c) { seen.push(c) }
+            }
+        }
+        for c in seen { if !is_mixed(c, own) { wrong.push("${theme.name} ${hex(c)}") } }
+    }
+    assert wrong == []
+}

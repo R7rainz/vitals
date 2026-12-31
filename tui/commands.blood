@@ -5,7 +5,7 @@ namespace vitals.tui
 
 /// What follows a name. `Words` have to, `Maybe` can.
 @derive(Copy, std.Eq, std.Show)
-pub enum Takes { Nothing, Words, Maybe, Model, Effort, Account, Setting, Chat, Helper, Pane, Message, Change, Folder, Automation, Part, Tip, Login, Widget }
+pub enum Takes { Nothing, Words, Maybe, Model, Effort, Mode, Account, Setting, Chat, Helper, Pane, Theme, Message, Change, Folder, Automation, Part, Tip, Login, Widget, Closing, Server }
 
 pub struct Command {
     pub name: str
@@ -40,33 +40,39 @@ pub fn our_commands() -> Vec<Command> {
         Command { group: TEAM.clone(), name: "team", about: "helpers build it, then somebody else checks it", takes: .Words, example: "build the export page with tests", skill: true }
         Command { group: TEAM.clone(), name: "plan", about: "a plan first, nothing changes until you say yes", takes: .Words, example: "add a discount from 20 items on", skill: true }
         Command { group: TEAM.clone(), name: "review", about: "a second agent looks for faults in the changes" }
-        Command { group: TEAM.clone(), name: "agents", about: "all of them, and what each one does. Ctrl+G too" }
+        Command { group: TEAM.clone(), name: "agents", about: "all of them on one screen, and what each one does" }
         Command { group: TEAM.clone(), name: "helpers", about: "the helpers of this chat, and what each one did. Tab too", takes: .Helper }
         Command { group: TEAM.clone(), name: "pane", about: "a helper or chat in a pane beside this one", takes: .Pane }
-        Command { group: TEAM.clone(), name: "chats", about: "go to another chat", takes: .Chat, also: ["resume"] }
+        Command { group: TEAM.clone(), name: "chats", about: "go to another chat", takes: .Chat }
         Command { group: LATER.clone(), name: "automate", about: "something that runs by itself, again and again", takes: .Words, example: "every weekday 09:00 look at new issues", skill: true }
         Command { group: LATER.clone(), name: "remind", about: "comes back to something later in this chat", takes: .Words, example: "20m check the build", skill: true }
         Command { group: LATER.clone(), name: "automations", about: "what runs by itself: start, switch off, delete", takes: .Automation }
         Command { group: CHAT.clone(), name: "improve", about: "checks a prompt and sets it out better", takes: .Words, example: "make the page faster" }
         Command { group: CHAT.clone(), name: "model", about: "which model answers here", takes: .Model }
-        Command { group: CHAT.clone(), name: "effort", about: "how long it thinks. Shift+Tab does it too", takes: .Effort }
-        Command { group: CHAT.clone(), name: "agent", about: "name, model and effort on one screen" }
+        Command { group: CHAT.clone(), name: "effort", about: "how long it thinks", takes: .Effort }
+        Command { group: CHAT.clone(), name: "mode", about: "auto, plan first, or ask before each change. Shift+Tab does it too", takes: .Mode }
+        Command { group: CHAT.clone(), name: "agent", about: "name, model, effort and mode on one screen" }
         Command { group: CHAT.clone(), name: "timeline", about: "go back to one of your messages", takes: .Message }
         Command { group: CHAT.clone(), name: "undo", about: "take back the files a message changed", takes: .Change }
         Command { group: CHAT.clone(), name: "continue", about: "go on with work that stopped halfway" }
         Command { group: CHAT.clone(), name: "copy", about: "the last answer, its code, or the whole chat", takes: .Part }
         Command { group: CHAT.clone(), name: "check", about: "the command that proves the work is right" }
+        Command { group: CHAT.clone(), name: "close", about: "off every list, with nothing lost", takes: .Closing }
         Command { group: CHAT.clone(), name: "trust", about: "let the project's own Claude settings and Git filters run, or off" }
         Command { group: CHAT.clone(), name: "name", about: "another name for this chat", takes: .Words, example: "Invoice bug", also: ["rename"] }
         Command { group: APP.clone(), name: "new", about: "an empty chat, or one that starts with your words", takes: .Folder, also: ["clear"] }
+        Command { group: APP.clone(), name: "resume", about: "chats of this folder, also from jcode and Claude Code" }
+        Command { group: APP.clone(), name: "closed", about: "find a chat you closed" }
         Command { group: APP.clone(), name: "deleted", about: "bring back a chat you deleted" }
         Command { group: APP.clone(), name: "setup", about: "an agent fits Vitals to you and your project", takes: .Maybe, example: "calmer colours and fewer notifications", skill: true }
         Command { group: APP.clone(), name: "settings", about: "how Vitals looks and works", takes: .Setting, also: ["config"] }
+        Command { group: APP.clone(), name: "theme", about: "ready colours, shown while you choose", takes: .Theme, also: ["themes"] }
         Command { group: APP.clone(), name: "usage", about: "limits, tokens, money, and this computer", also: ["cost", "stats"] }
         Command { group: APP.clone(), name: "widgets", about: "which numbers stand at the top", takes: .Widget }
         Command { group: APP.clone(), name: "suggestions", about: "what Vitals would change, from how you use it", takes: .Tip, also: ["tips"] }
         Command { group: APP.clone(), name: "account", about: "your logins and keys", takes: .Account }
         Command { group: APP.clone(), name: "login", about: "log in to Claude Code, again or once more", takes: .Login }
+        Command { group: APP.clone(), name: "servers", about: "your MCP servers: which run, and on or off", takes: .Server, also: ["mcp"] }
         Command { group: APP.clone(), name: "update", about: "what is new in Vitals, and installing it" }
         Command { group: APP.clone(), name: "changelog", about: "what changed in this version and before" }
         Command { group: APP.clone(), name: "help", about: "every key that works right now" }
@@ -79,7 +85,8 @@ priv fn App.can_use(a: App, c: Command) -> bool {
     if c.skill { return a.skills.any({ s => s.name == c.name }) }
     let there = a.find(a.cursor) is .Some(_)
     match c.name {
-        "review" | "copy" | "check" | "trust" => there
+        "review" | "copy" | "check" | "trust" | "close" => there
+        "closed" => !a.closed.is_empty()
         "pane" => a.agents.len() > if there { 1 } else { 0 } || !a.beside.place.has_panes()
         "timeline" => there && !a.reader.story.asks.is_empty()
         "undo" => there && a.reader.change() is .Some(_)
@@ -161,7 +168,7 @@ fn App.obey(mut a: App, text: str) -> bool {
         // One that was pasted, or typed faster than the list came.
         let late = !a.skills_here
         a.ask_skills()
-        a.say(if late { "Looking for /$name. Press Enter again in a moment" } else if command_called(our_commands(), name) is .Some(_) { "/$name has nothing to do here yet" } else { "There is no /$name. Put a blank before it to send it as text" }, true)
+        a.say(if late { "Looking for /$name. Press Enter again in a moment" } else if command_called(our_commands(), name) is .Some(_) { "/$name has nothing to do here yet${if name == "undo" { a.but_elsewhere() } else { "" }}" } else { "There is no /$name. Put a blank before it to send it as text" }, true)
         return true
     }
     name = c.name.clone()
@@ -190,9 +197,10 @@ fn App.obey(mut a: App, text: str) -> bool {
                 a.send()
             }
         }
-        "model" | "effort" => if !a.choose(name, rest) { a.write_line("/$name ", in_box) }
+        "model" | "effort" | "mode" => if !a.choose(name, rest) { a.write_line("/$name ", in_box) }
         "name" => { let _ = a.choose(name, rest) }
         "settings" => if !a.set_by_line(rest) { a.write_line(text, in_box) }
+        "theme" => if rest.is_empty() || !a.set_by_line("theme.name $rest") { a.write_line("/theme ", in_box) }
         "login" => if std.text.ascii_lower_str(rest) == "another" { a.start_login("") } else { a.login_named(rest) }
         "agent" => a.form = .Some(a.setup_form())
         "copy" => a.copy_command(rest)
@@ -205,6 +213,9 @@ fn App.obey(mut a: App, text: str) -> bool {
         "quit" => a.leaving = true
         "agents" => a.open_overview()
         "deleted" => a.open_deleted()
+        "close" => a.close_chat(rest)
+        "closed" => a.open_picker(.Closed)
+        "resume" => if rest.is_empty() { a.open_here() } else if !a.enter_called(rest) { a.look_for(rest) }
         // Without a team to show there is still the list of all it ever had.
         "helpers" if rest.is_empty() => if !a.switch_team() { a.write_line("/helpers ", in_box) }
         // Says why there is nothing to choose.
@@ -241,7 +252,7 @@ priv fn App.improve(mut a: App, text: str) {
 /// Lets the open chat go on, whatever ended its last turn.
 priv fn App.carry_on(mut a: App) {
     let i = a.find(a.cursor) ?? return
-    if a.agents[i].cut_off { return a.calls.push(.GoOn { id: a.cursor.clone() }) }
+    if a.agents[i].cut_off { return a.go_on() }
     a.load_box()
     a.put_in_box("Go on where you stopped.")
     a.send()

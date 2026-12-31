@@ -98,11 +98,11 @@ test "letters go into the box or are keys, and the screen says which" {
     let app = ready(80)
     app.go("a")
     press(mut app, "i")
-    assert app.is_writing() && !picture(mut app, 80, false).contains("  keys  ")
+    assert app.is_writing() && !picture(mut app, 80, false).contains("i write")
     press(mut app, "x q?")
     assert app.box.input.text() == "x q?" && app.confirm is .None && !app.menu
     let _ = app.on_key(terminal.KEY_ESCAPE, 0)
-    assert !app.is_writing() && picture(mut app, 80, false).contains("  keys  ")
+    assert !app.is_writing() && picture(mut app, 80, false).contains("i write")
     press(mut app, " ")
     assert app.menu && app.box.input.text() == "x q?"
 }
@@ -139,7 +139,7 @@ test "a message that was refused comes back, before what was typed since" {
     app.go("a")
     press(mut app, "ione")
     enter(mut app)
-    let sent = Call.Prompt { id: "a", text: "one", question: 0 }
+    let sent = Call.Prompt { id: "a", text: "one", question: 0, mode: "auto" }
     assert app.calls.contains(sent) && app.box.input.is_empty()
     // The draft on the disk still has it until it arrived.
     assert app.drafts.get_cloned("a") == .Some("one")
@@ -178,9 +178,38 @@ test "Ctrl+C stops the turn, and leaves alone what waits and what is typed" {
     has_said(mut app, [wait].to_vec())
     assert picture(mut app, 80, false).contains("next: And the docs")
     press(mut app, "ialso")
+    assert picture(mut app, 120, false).contains("Ctrl+C read it now")
     app.calls.clear()
     assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
-    assert app.calls == [Call.Stop { id: "a" }] && app.box.input.text() == "also" && picture(mut app, 80, false).contains("next: And the docs")
+    assert app.calls == [Call.StopTurn { id: "a" }] && app.box.input.text() == "also" && picture(mut app, 80, false).contains("next: And the docs")
+    // Before a step waits for the person's yes, nothing is read, and the key ends nothing either.
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { asks_step: true, question: 1, doing: "Run this command?", ..some_agent("a", "needs_you") })))
+    let shown = picture(mut app, 120, false)
+    assert shown.contains("after your answer: And the docs") && !shown.contains("Ctrl+C read it now") && !shown.contains("Ctrl+C stop")
+}
+
+test "a hasty second Ctrl+C after one that made room for a message neither closes the app nor empties the box" {
+    let app = ready(80)
+    app.go("a")
+    press(mut app, "ialso")
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
+    let _ = app.on_msg(.Answer { call: .StopTurn { id: "a" }, text: r#"{"note":"It reads your message now, then goes on with its work","spares":3000}"# })
+    assert app.note == "It reads your message now, then goes on with its work"
+    // The message is answered already, so nothing works here any more.
+    let _ = app.on_msg(frame("agent", std.json.encode(some_agent("a", "idle"))))
+    app.calls.clear()
+    for _ in 0..3 { assert app.on_key('c', terminal.MOD_CTRL) is .Redraw }
+    assert app.calls.len() == 3 && app.calls[0] == Call.StopTurn { id: "a" } && app.box.input.text() == "also"
+    // It says nothing about another chat, where the same keys would stop what waits for a reminder.
+    app.go("c")
+    app.calls.clear()
+    let _ = app.on_key('c', terminal.MOD_CTRL)
+    assert !app.calls.contains(Call.StopTurn { id: "c" })
+    app.go("a")
+    let _ = app.on_msg(.Answer { call: .StopTurn { id: "a" }, text: r#"{"note":"Your message has started. Ctrl+C again stops the agent and 2 helpers","spares":0}"# })
+    assert picture(mut app, 80, false).contains("Your message has started. Ctrl+C again stops the agent and 2 helpers")
+    app.now += 3000
+    assert app.on_key('c', terminal.MOD_CTRL) is .Redraw && app.box.input.is_empty()
 }
 
 test "a message that no turn is lined up for says when it is read" {
@@ -222,8 +251,41 @@ test "the line under the box keeps the branch whole, however long the folder" {
         app.go("a")
         press(mut app, "i")
         app.branches.insert("/work/a-folder-with-a-long-name/and-another-one/shop", "feature/login")
-        assert picture(mut app, w, false).contains("shop  feature/login")
+        assert picture(mut app, w, false).contains("shop   feature/login")
     }
+}
+
+test "an agent with its own copy names the project, not the folder of the copy" {
+    let app = ready(80)
+    let i = app.find("a") ?? 0
+    app.agents[i].dir = "/data/copies/ad5585efe68ce"
+    app.agents[i].project = "/work/shop"
+    app.agents[i].branch = "card-tests"
+    app.go("a")
+    app.write()
+    assert picture(mut app, 80, false).contains("shop   card-tests") && !picture(mut app, 80, false).contains("ad5585")
+    // While it waits, it shows how long and no beat.
+    app.agents[i].state = "queued"
+    let _ = app.on_key('l', terminal.MOD_CTRL)
+    let row = [l.clone() for l in picture(mut app, 80, false).lines() if l.contains("› Agent a")]
+    // The name Vitals gave the branch says nothing.
+    app.agents[i].branch = "vitals/ad5585efe68ce"
+    let _ = app.on_key('l', terminal.MOD_CTRL)
+    assert picture(mut app, 80, false).contains("shop   own branch")
+    assert row.len() == 1 && row[0].contains("waiting 9s") && !row[0].contains("⠤")
+}
+
+test "the head of the list closes it, and is no letter of what is being typed" {
+    let app = ready(120)
+    app.go("a")
+    app.write()
+    press(mut app, "half")
+    assert picture(mut app, 120, false).contains("Ctrl+L")
+    let _ = app.on_key('l', terminal.MOD_CTRL)
+    app.fit(120, 24, 10_000)
+    assert app.shows_list() && app.is_writing()
+    let _ = app.on_msg(.Click { on: .List })
+    assert !app.shows_list() && app.is_writing() && app.box.input.text() == "half"
 }
 
 test "the box grows with the text, and the conversation keeps its room" {
@@ -247,5 +309,15 @@ test "what was typed is written in the first pause, however the keys and the clo
     assert !app.saves_now()
     // The next drawing comes from the clock, not from a key.
     app.now = 10_900
+    assert app.saves_now()
+}
+
+test "what was sent leaves the disk at once, so a window opened then does not take it for something new" {
+    let app = writing_to("a")
+    app.saved_at = 10_000
+    press(mut app, "h")
+    app.set_draft("a", "")
+    app.by_key = true
+    app.now = 10_150
     assert app.saves_now()
 }

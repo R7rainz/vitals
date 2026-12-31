@@ -12,9 +12,11 @@ pub enum Pane { List, Story }
 @derive(std.Eq, std.Show)
 pub enum Confirm {
     Stop { id: str }
-    Delete { id: str }
+    Delete { id: str, name: str }
     /// A deleted chat, for good.
     Erase { id: str, name: str }
+    /// A chat and its `count` helpers, or with `only` just those of them that have finished.
+    Close { id: str, count: u64, only: bool }
     DeleteAccount { id: str }
     DeleteAutomation { id: str, name: str }
     /// `install` are the words that would run, empty when tmux is there.
@@ -23,7 +25,7 @@ pub enum Confirm {
     Update { version: str }
     Check { id: str, project: str, command: str }
     /// `seen` is the fingerprint of the settings that the question is about.
-    Trust { id: str, project: str, seen: str }
+    Trust { id: str, project: str, seen: str, servers: bool, starts: Vec<str> }
     /// `what` names the change. `why` is what the daemon warns of, empty when it was not asked yet.
     Undo { id: str, seq: u64, what: str, why: str }
 }
@@ -41,9 +43,28 @@ pub struct App {
     pub link: Link = .Connecting
     /// When the link last changed.
     pub link_since: u64 = 0
+    /// When the daemon went away. 0 while it is there. What the agents did since then nobody here knows.
+    pub lost_at: u64 = 0
     pub slots: u64 = 0
     pub agents: Vec<vitals.core.Agent> = []
+    /// Those that were closed. They are in no list, see closed.blood.
+    pub closed: Vec<vitals.core.Agent> = []
+    /// What the daemon can see of `shown`.
+    pub shown_told: str = ""
     pub rows: Vec<Row> = []
+    /// The agents in `rows` by their names, because an agent that goes moves the others in `agents`.
+    pub row_ids: Vec<str> = []
+    /// The colours of the terminal, and how many of its two last answers are in. Until then nothing is drawn, so that no first picture has the
+    /// wrong ones.
+    pub seen: Seen = Seen {}
+    pub colours_asked: bool = false
+    pub answers: u64 = ANSWERS
+    /// The colour the caret of the terminal has.
+    pub caret: Option<ui.tokens.PackedColor> = .None
+    /// The look the person has, while another theme is only tried on.
+    pub own_look: Option<Look> = .None
+    /// Leads whose helpers the person put out of sight in the list.
+    pub folded: Set<str> = []
     /// Id of the agent the cursor is on.
     pub cursor: str = ""
     /// First row of the list on the screen.
@@ -70,6 +91,7 @@ pub struct App {
     pub before: str = ""
     pub read: str = ""
     pub picker: Option<Picker> = .None
+    pub abroad: Abroad = Abroad {}
     /// Words of the last search in all histories that was sent, until its answer is there.
     pub searching: str = ""
     /// The words being typed for a search in the open timeline.
@@ -97,16 +119,22 @@ pub struct App {
     /// Whether a `Beat` is wanted, and whether one is on its way.
     pub beat: bool = false
     pub beating: bool = false
+    /// The person is in another window, as far as the terminal says so.
+    pub away: bool = false
     /// The code block under the mouse: its item and its number.
     pub over: Option<(u64, u64)> = .None
     /// Text for the clipboard of the terminal, because this computer has no other.
     pub to_terminal: Option<str> = .None
     pub setup: Fresh = Fresh {}
-    pub wish: Option<Wish> = .None
+    pub wishes: Vec<Wish> = []
     /// What the list above the box can offer besides agents.
     pub models: Vec<vitals.accounts.ModelView> = []
     pub known_accounts: Vec<vitals.accounts.AccountView> = []
     pub automations: Vec<vitals.automations.Automation> = []
+    /// See servers.blood. `.None` until they came for the folder `servers_of`, asked at `servers_at`.
+    pub servers: Option<Vec<vitals.daemon.ServerView>> = .None
+    pub servers_of: str = ""
+    pub servers_at: u64 = 0
     /// The first minute, and the tips that were given. See welcome.blood.
     pub welcome: Welcome = Welcome {}
     pub told: Vec<str> = []
@@ -125,6 +153,8 @@ pub struct App {
     pub numbers_at: u64 = 0
     /// How many agents worked then.
     pub busy_before: u64 = 0
+    /// Whether the accounts to choose from were on the screen then.
+    pub accounts_before: bool = false
     /// A whole page is open, from this line on: `sheet`. See usage.blood and updates.blood.
     pub page: Option<u64> = .None
     pub sheet: Sheet = .Usage
@@ -136,6 +166,9 @@ pub struct App {
     /// Which command of the list is lit, and whether Esc put the list away until something else is typed.
     pub offer_at: Option<u64> = .None
     pub offer_off: bool = false
+    /// Whether the last key changed the text, so that a word with `@` at the caret is being typed. See named_files.blood.
+    pub names_file: bool = false
+    pub hunt: FileHunt = FileHunt {}
     /// The dot under the mouse, and the message that is lit after a jump until a moment.
     pub card: Option<u64> = .None
     /// Minutes the person's clock is ahead of UTC.
@@ -164,6 +197,10 @@ pub struct App {
     pub leaving: bool = false
     /// When Ctrl+C was pressed without anything to stop.
     pub pressed_at: u64 = 0
+    /// Until then a Ctrl+C neither closes the app nor empties the box: the one before it made room for the person's message.
+    pub spared_until: u64 = 0
+    /// In which chat.
+    pub spared: str = ""
     /// The Git branch of folders, and which one was read last.
     pub branches: Map<str, str> = Map.new()
     pub branch_of: str = ""
@@ -172,7 +209,9 @@ pub struct App {
     pub beside: Beside = Beside {}
     pub form: Option<Form> = .None
     pub confirm: Option<Confirm> = .None
-    /// When a warning came up, or the last key that was pressed too soon to be an answer to it.
+    /// The open question as far as it is on the screen.
+    pub sight: Sight = Sight {}
+    /// When something came up by itself that waits for a yes, or the last key that was pressed too soon to be an answer to it.
     pub quiet_since: u64 = 0
     pub note: str = ""
     pub note_is_bad: bool = false
@@ -185,10 +224,14 @@ pub struct App {
     pub drafts: Map<str, str> = Map.new()
     /// Whether a key led to the drawing that comes next.
     pub by_key: bool = false
-    /// When the last one was pressed.
+    /// When the last one was pressed and which one it was. `held` only while one is handled: it is the one before, still down.
     pub typed_at: u64 = 0
+    pub last_key: u32 = 0
+    pub held: bool = false
     /// Whose drafts changed since they were last written to the disk, and when that was.
     pub unsaved: Set<str> = []
+    /// The last write failed, so the next one takes its time.
+    pub save_failed: bool = false
     pub saved_at: u64 = 0
     /// What `view.json` holds.
     pub view_saved: LastView = LastView {}
@@ -235,7 +278,8 @@ pub fn App.row_at(a: App) -> u64 {
 
 pub fn App.name_of(a: App, id: str) -> str {
     if id == "you" || id == "helpers" { return id.clone() }
-    if a.find(id) is .Some(i) { clean(a.agents[i].name, false) } else { "A deleted agent" }
+    if a.find(id) is .Some(i) { return clean(a.agents[i].name, false) }
+    if a.closed_at(id) is .Some(i) { clean(a.closed[i].name, false) } else { "A deleted agent" }
 }
 
 /// `(busy, all)` helpers that `id` started.
@@ -265,6 +309,10 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
             a.refused(call, why)
             .Redraw
         }
+        .Unheard { call, why } => {
+            if !a.keeps_wish(call) { a.refused(call, why) }
+            .Redraw
+        }
         .Unsure { call, why } => {
             a.unsure(call, why)
             .Redraw
@@ -288,6 +336,7 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
         match s {
             .Online { state } => {
                 a.start_from(state)
+                a.reader.story.forget_own()
                 changed = true
             }
             .Offline { foreign } => { if a.lose(foreign) { changed = true } }
@@ -309,12 +358,23 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 changed = true
             }
             .Frame { name: "login", data } => a.login_news(data)
+            .Frame { name: "facts", data } => if (try std.json.decode<vitals.daemon.Facts>(data)) is .Ok(f) && a.facts_came([f.clone()]) { changed = true }
+            .Frame { name: "taken", data } => {
+                // It opens the chat, so that has to be in the list by then.
+                if listed { a.list_changed(a.row_at()) }
+                if a.taken(data) { changed = true }
+            }
+            .Frame { name: "accounts", .. } => {
+                a.accounts_changed()
+                changed = true
+            }
             .Frame { name: "notice", data } => if (try std.json.decode<vitals.insight.Notice>(data)) is .Ok(n) {
                 a.say(clean("${n.title}: ${n.text}", false), false)
                 changed = true
             }
             // The person clicked a notification about this agent.
-            .Frame { name: "show", data } => if a.find(data) is .Some(_) {
+            .Frame { name: "show", data } => if a.find(data) is .Some(_) || a.closed_at(data) is .Some(_) {
+                a.open_again(data)
                 a.go(data)
                 a.write()
                 changed = true
@@ -335,25 +395,52 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
 /// Takes over colours and keys from the settings.
 priv fn App.dress(mut a: App, settings: str) {
     let s = std.json.decode<vitals.config.Settings>(settings) ?? return
-    let (look, wrong) = Look.of(s)
-    // What the terminal told is no setting, and it is asked only once.
-    a.look = Look { pictures: a.look.pictures, cell_wide: a.look.cell_wide, cell_high: a.look.cell_high, tight: a.look.tight, ..look }
     a.settings = s.clone()
+    let wrong = a.put_on()
     a.beside.ready = true
     if !s.error.is_empty() { a.say("vitals.lua is not used: ${clean(s.error, false)}", true) }
     else if !wrong.is_empty() { a.say("$wrong must be a colour such as #8cb4e2 or rgb(140, 180, 226)", true) }
 }
 
+/// Puts on the look of the settings, on the ground of the terminal. Names the first colour that cannot be read.
+fn App.put_on(mut a: App) -> str {
+    let (look, wrong) = Look.of(a.settings, a.seen)
+    // What the terminal told is no setting, and it is asked only once.
+    a.own_look = .None
+    a.look = Look { dots: a.look.dots, plain: a.look.plain, pictures: a.look.pictures, cell_wide: a.look.cell_wide, cell_high: a.look.cell_high, tight: a.look.tight, ..look }
+    wrong
+}
+
+/// How often the terminal says that it has answered everything: once for the questions of the terminal package, once for ours.
+pub const ANSWERS: u64 = 2
+
+/// The terminal tells one of its colours, or that all answers are in. It tells them again when the person switches it to light or dark.
+fn App.learn_colours(mut a: App, ev: terminal.Event) {
+    match ev {
+        .Background { rgb: .Some(c), .. } => a.seen.ground = .Some(ui.tokens.PackedColor.hex(c))
+        .Foreground { rgb } => a.seen.text = .Some(ui.tokens.PackedColor.hex(rgb))
+        // A terminal that told nothing gets a ground of ours.
+        .DeviceAttrs => a.answers += 1
+        _ => return
+    }
+    let _ = a.put_on()
+}
+
 priv fn App.set_link(mut a: App, link: Link) {
+    if link is .Online { a.lost_at = 0 } else if a.link is .Online { a.lost_at = a.now }
     a.link = link
     a.link_since = a.now
 }
+
+/// The time up to which the records of the agents count. It stands still while the daemon is away.
+fn App.known_at(a: App) -> u64 { if a.lost_at > 0 { a.lost_at } else { a.now } }
 
 priv fn App.start_from(mut a: App, state: str) {
     let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
     let before = a.row_at()
     a.set_link(.Online)
-    a.agents = now.agents.clone()
+    a.agents = [x.clone() for x in now.agents if x.closed.is_empty()]
+    a.closed = [x.clone() for x in now.agents if !x.closed.is_empty()]
     a.slots = now.slots
     a.cut_seen = false
     a.list_changed(before)
@@ -370,6 +457,7 @@ priv fn App.start_from(mut a: App, state: str) {
     a.calls.push(.Updates)
     a.tell_own_version()
     a.look_at_start()
+    a.ask_for_taken()
     a.searching = ""
     a.in_each { mut a =>
         a.reader.waiting = .None
@@ -401,9 +489,12 @@ fn App.update(mut a: App, data: str) -> bool {
 }
 
 fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
+    if !new.closed.is_empty() { return a.put_closed(new) }
+    if a.closed_at(new.id) is .Some(i) { let _ = try a.closed.swap_remove(i) }
     if a.find(new.id) is .Some(i) {
         if new.last_seq < a.agents[i].last_seq { return false }
         a.agents[i] = new.clone()
+        if new.state == "stopped" && a.note == "${a.name_of(new.id)} is being stopped" { a.note = "" }
     } else {
         a.agents.push(new.clone())
     }
@@ -417,10 +508,23 @@ priv fn App.forget(mut a: App, id: str) {
     a.list_changed(before)
 }
 
+/// Every agent in the order of the list, also those that their lead hides. While the keys are in it they keep their order. On the screen with
+/// all agents who needs the person goes to the top at once.
+fn App.all_rows(a: App) -> Vec<Row> {
+    let held: Map<str, u64> = Map.new()
+    if a.pane is .List && !a.overview { for i in 0..a.row_ids.len() { held.insert(a.row_ids[i].clone(), i) } }
+    arrange(a.agents, held)
+}
+
+fn App.lay_rows(mut a: App) {
+    a.rows = fold(a.agents, a.all_rows(), a.folded)
+    a.row_ids = [a.agents[r.at].id.clone() for r in a.rows]
+}
+
 /// The order after agents came, went or changed. The cursor stays on its agent, or near `before`, the row it was
 /// on. That has to be asked for before an agent goes, because `rows` points into `agents`.
 pub fn App.list_changed(mut a: App, before: u64) {
-    a.rows = arrange(a.agents)
+    a.lay_rows()
     a.check_team()
     if a.rows.is_empty() && !a.fresh { return a.new_chat() }
     if !a.fresh && a.find(a.cursor) is .None {
@@ -433,9 +537,9 @@ pub fn App.list_changed(mut a: App, before: u64) {
     }
     a.show_beside()
     a.look_at_accounts()
-    if a.picker is .Some(p) && p.seek is .Agents {
+    if a.picker is .Some(p) && p.seek is .Agents | .Closed {
         let next = p.clone()
-        next.renew(a.agent_choices())
+        next.renew(if p.seek is .Closed { a.closed_choices() } else { a.agent_choices(p.here) })
         a.picker = .Some(next)
     }
 }
@@ -445,9 +549,14 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Start => {}
         .Load { id, .. } | .Part { id, .. } => a.loaded(call, id, text)
         .Search { words } => a.found(words, std.json.decode<Vec<vitals.core.Event>>(text) ?? [])
+        .Elsewhere { .. } => a.others_came(text)
+        .Facts { .. } => { let _ = a.facts_came(std.json.decode<Vec<vitals.daemon.Facts>>(text) ?? []) }
+        .TakeOver { .. } => { let _ = a.taken(text) }
         .Create => {
             let from_box = a.message_done(call, true)
             let new = std.json.decode<vitals.core.Agent>(text) ?? return
+            // A mode picked after the first message is for the next one.
+            if from_box && !a.setup.mode.is_empty() && a.setup.mode != new.mode { a.pick_mode(new.id, a.setup.mode.clone()) }
             if !from_box { a.was_sent(call) } else { a.setup = Fresh {} }
             let _ = a.put(new)
             a.list_changed(a.row_at())
@@ -462,22 +571,32 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.load_box()
             if !more.is_empty() { a.put_in_box(more) }
         }
+        .Run { .. } => { let _ = a.message_done(call, true) }
+        .EndRun { .. } => {}
         .Prompt { id, .. } => {
             let _ = a.message_done(call, true)
             if a.is_overview() { a.say("Sent to ${a.name_of(id)}", false) }
             if a.update(text) { a.list_changed(a.row_at()) }
         }
-        .Stop { id } => {
+        .Stop { id } | .StopTurn { id } => {
+            let did = std.json.decode<vitals.daemon.TurnStop>(text) ?? vitals.daemon.TurnStop {}
+            if did.spares > 0 {
+                a.spared = id.clone()
+                a.spared_until = a.now + did.spares
+            }
+            if !did.note.is_empty() { return a.say(did.note, false) }
             // One that asks may have ended its turn already. Only the daemon knows.
             let asks = a.find(id) is .Some(i) && a.agents[i].state == "needs_you"
             a.say(if asks { "${a.name_of(id)} stops, if it still works" } else { "${a.name_of(id)} is being stopped" }, false)
         }
-        .Delete { id } => {
+        .Delete { id, name } => {
             let kept = (std.json.decode<Deleted>(text) ?? Deleted {}).kept
             // The path comes first, so a small window does not cut it off.
-            a.say(if kept.is_empty() { "${a.name_of(id)} is deleted. /deleted brings it back" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
+            a.say(if kept.is_empty() { "$name is deleted. /deleted brings it back" } else { "Kept ${short_dir(kept, a.user_home)}, it holds work that is nowhere else" }, false)
             a.forget(id)
         }
+        .Close { id, only } => a.has_closed(id, only, text)
+        .OpenAgain { .. } => if a.update(text) { a.list_changed(a.row_at()) }
         .Deleted => a.deleted_came(text)
         .BringBack { .. } => a.is_back(text)
         .Erase { id, name } => a.is_erased(id, name, text)
@@ -519,6 +638,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say("${first_words(clean(x.name, false), 40)} is ${if x.enabled { "on" } else { "off" }}", false)
             a.calls.push(.Automations)
         }
+        .Servers { .. } | .SwitchServer { .. } => a.servers_came(text)
         .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
         .Updates | .LookForUpdate => a.updates_came(text, false)
         .Install => a.installed(text)
@@ -536,6 +656,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         // What changed is an event of the agent.
         .OpenFile { .. } => {}
         .Picture { of } => a.picture_came(of, text)
+        .Files { dir, word } => a.files_came(dir, word, text)
         .Look { key, .. } => a.looked_at(key, .Some(std.json.decode<Shot>(text) ?? return), "")
         .Copy { text: what } => {
             let by_terminal = !text.is_empty()
@@ -578,16 +699,19 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         a.skills_here = true
         return
     }
-    if call is .Models | .Automations | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    if call is .Elsewhere { .. } { return a.no_others() }
+    if call is .Facts { .. } | .Models | .Automations | .Servers { .. } | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    // While the line is cut it is asked for again.
+    if call is .TakeOver { .. } && a.link is .Online { a.end_taking() }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
-    if call is .OpenPane { .. } { a.pane_refused() }
+    if call is .OpenPane { id, most } { return a.pane_refused(id, most == 0, why) }
     if call is .Install { return a.not_installed(why) }
     if call is .LookForUpdate { a.updating.looks = false }
     if call is .Look { key, .. } { return a.looked_at(key, .None, why) }
     // What was typed for it comes back.
     if call is .SetConfig { .. } && a.is_writing() && a.box.input.is_empty() && !a.ran.is_empty() && a.ran[a.ran.len() - 1].1.starts_with("/settings") { a.put_in_box(a.ran[a.ran.len() - 1].1.clone()) }
     // What was shown at once was not taken.
-    if call is .SetUp { .. } { a.wish = .None }
+    if call is .SetUp { id, .. } { a.wishes = a.wishes.filter { w => w.id != id || !w.sent } }
     if call is .SetConfig { .. } { a.calls.push(.Settings) }
     if a.form is .Some(f) && a.holds(f, call) {
         a.form = .Some(Form { problem: why.clone(), sent: false, ..f.clone() })

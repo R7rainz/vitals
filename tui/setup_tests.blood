@@ -2,18 +2,59 @@ namespace vitals.tui
 
 fn asked(seq: u64, text: str, wish: str) -> vitals.core.Event { vitals.core.Event { seq, agent: "b", kind: "need", text: text.clone(), detail: wish.clone() } }
 
-test "Shift+Tab goes through the efforts at once, and sends only where it stops" {
+test "Shift+Tab goes through the modes at once, and sends only where it stops" {
     let app = writing_to("a")
+    app.agents[0].state = "idle"
     press(mut app, "half a message")
-    for _ in 0..2 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
-    assert app.effort_now() == "medium" && app.calls.is_empty() && picture(mut app, 80, false).contains("medium")
+    assert picture(mut app, 80, false).contains(" auto ")
+    for _ in 0..4 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
+    assert app.mode_now() == "plan" && app.calls.is_empty() && picture(mut app, 80, false).contains(" plan ")
     app.fit(80, 24, 12_000)
-    assert app.calls == [Call.SetUp { id: "a", body: "{\"effort\":\"medium\"}" }] && app.box.input.text() == "half a message"
-    // A message right after it is answered with the new effort already.
+    assert app.calls == [Call.SetUp { id: "a", body: "{\"mode\":\"plan\"}" }] && app.box.input.text() == "half a message"
+    let _ = app.on_msg(.Answer { call: app.calls[0].clone(), text: std.json.encode(vitals.core.Agent { mode: "plan", ..some_agent("a", "idle") }) })
+    assert app.wishes.is_empty() && app.mode_now() == "plan"
+    // A message right after it is answered in the new mode already.
     app.calls.clear()
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
     enter(mut app)
-    assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"effort\":\"high\"}" } && app.calls[1] is .Prompt { .. }
+    assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"mode\":\"ask\"}" } && app.calls[1] is .Prompt { .. }
+}
+
+test "while a turn runs the app says from when a mode counts" {
+    let app = writing_to("a")
+    app.agents[0].state = "working"
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    assert app.note == "Mode plan: it reads and shows you a plan, and changes nothing, from your next message. What runs now ends as it began"
+}
+
+test "a new chat starts in the usual mode or the one picked for it, and an unknown word changes nothing" {
+    let app = writing_to("a")
+    app.settings.mode = "plan"
+    press(mut app, "/new")
+    enter(mut app)
+    assert app.mode_now() == "plan"
+    press(mut app, "/mode yolo")
+    enter(mut app)
+    assert app.mode_now() == "plan" && app.note == "yolo is not a mode. There are auto, plan, ask"
+    app.put_in_box("/mode auto")
+    enter(mut app)
+    assert app.mode_now() == "auto" && app.note == "Mode auto: it works by itself, from your first message"
+    app.calls.clear()
+    press(mut app, "go")
+    enter(mut app)
+    assert app.calls.any({ c => c is .Create { body } && body.contains("\"mode\":\"auto\"") })
+}
+
+test "a plan is shown as text with its marks turned into looks, and one key says yes to it" {
+    let app = ready(80)
+    app.go("b")
+    has_said(mut app, [vitals.core.Event { why: "plan", ..asked(4, "Carry out this plan?\n\n**Goal** one button\n\nAnswer yes to carry it out in auto, or say what to change.", "{\"plan\":true}") }])
+    let seen = picture(mut app, 80, false)
+    assert seen.contains("Goal one button") && !seen.contains("**")
+    app.calls.clear()
+    app.now += PAUSE_MS
+    press(mut app, "y")
+    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
 }
 
 test "model without a word lists what there is, with the current one marked, and Enter takes the lit one" {
@@ -77,9 +118,9 @@ test "what the daemon refuses is not shown as set" {
     let app = writing_to("a")
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
     app.fit(80, 24, 12_000)
-    assert app.effort_now() == "low"
-    let _ = app.on_msg(.Refused { call: app.calls[0].clone(), why: "Not with this model" })
-    assert app.effort_now() == "" && app.note == "Not with this model"
+    assert app.mode_now() == "plan"
+    let _ = app.on_msg(.Refused { call: app.calls[0].clone(), why: "Not here" })
+    assert app.mode_now() == "auto" && app.note == "Not here"
 }
 
 test "one screen holds name, model and effort, and makes them usual for new chats" {
@@ -90,10 +131,10 @@ test "one screen holds name, model and effort, and makes them usual for new chat
     press(mut app, "2")
     let _ = app.on_key(terminal.KEY_TAB, 0)
     press(mut app, "opus")
-    for _ in 0..2 { let _ = app.on_key(terminal.KEY_TAB, 0) }
+    for _ in 0..3 { let _ = app.on_key(terminal.KEY_TAB, 0) }
     press(mut app, " ")
     enter(mut app)
-    let sent = Call.SetUp { id: "a", body: "{\"name\":\"Agent a2\",\"model\":\"opus\",\"effort\":\"\"}" }
+    let sent = Call.SetUp { id: "a", body: "{\"name\":\"Agent a2\",\"model\":\"opus\",\"effort\":\"\",\"mode\":\"auto\"}" }
     assert app.calls.contains(sent) && app.calls.contains(Call.SetConfig { line: "vitals.model = \"opus\"" })
     let _ = app.on_msg(.Answer { call: sent, text: std.json.encode(some_agent("a", "working")) })
     assert app.form is .None
@@ -107,8 +148,9 @@ test "an answer names the question it is for, and one key says yes to what was r
     // As it is, so nothing in it can pass for something else.
     assert text.contains("> look at **new** issues")
     app.calls.clear()
+    app.now += PAUSE_MS
     press(mut app, "y")
-    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
+    assert app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
     // A plain question has no such key.
     let other = ready(80)
     other.go("b")
@@ -118,27 +160,329 @@ test "an answer names the question it is for, and one key says yes to what was r
     assert other.calls.is_empty()
     press(mut other, "ared")
     enter(mut other)
-    assert other.calls.contains(Call.Prompt { id: "b", text: "red", question: 5 })
+    assert other.calls.contains(Call.Prompt { id: "b", text: "red", question: 5, mode: "auto" })
 }
 
 test "a question longer than the screen starts at its top, Enter reads on, and only the end lets a yes through" {
     let app = ready(80)
     app.go("b")
     has_said(mut app, [asked(4, "Save this?\n${std.text.repeat("> a line\n", 45)}Answer yes to save it.", "{\"delete\":\"x\"}")])
-    assert picture(mut app, 80, false).contains("Save this?")
+    let first = picture(mut app, 80, false)
+    // It says that this is not all of it, and how to answer, before anybody presses a key.
+    assert first.contains("Save this?") && first.contains("more lines of this question. y reads on")
     app.calls.clear()
-    press(mut app, "iyes")
+    press(mut app, "i")
+    let left = app.rows_unread()
+    let second = picture(mut app, 80, false)
+    assert second.contains("↓ $left more lines of this question. Enter reads on") && second.contains("Answer yes to save it.")
+    // Enter alone reads on too, and answers nothing.
+    enter(mut app)
+    let _ = picture(mut app, 80, false)
+    assert app.rows_unread() < left && app.calls.is_empty() && app.note.is_empty()
+    while app.rows_unread() > 0 {
+        enter(mut app)
+        let _ = picture(mut app, 80, false)
+    }
+    let last = picture(mut app, 80, false)
+    assert !last.contains("reads on") && last.contains("Answer Agent b") && last.contains("Answer yes to save it.")
+    enter(mut app)
+    assert app.calls.is_empty()
+    app.reader.to_start()
+    // A small window has no row for it, so it stands in the box.
+    assert picture_of(mut app, 56, 14).contains("more lines of this question. Enter reads on")
+    let _ = picture(mut app, 80, false)
+    app.reader.to_start()
+    app.read_from_start = 0
+    press(mut app, "yes")
+    let _ = picture(mut app, 80, false)
+    app.now += PAUSE_MS
     enter(mut app)
     assert app.calls.is_empty() && app.note.starts_with("Enter reads on (2 of ") && app.box.input.text() == "yes"
     let tries: u64 = 0
     while app.calls.is_empty() && tries < 9 {
         let _ = picture(mut app, 80, false)
+        // Each part takes a look of its own.
+        enter(mut app)
+        assert app.calls.is_empty() && app.note.starts_with("This came up just now")
+        app.now += PAUSE_MS
         enter(mut app)
         tries += 1
     }
-    assert tries < 5 && app.calls == [Call.Prompt { id: "b", text: "yes", question: 4 }]
+    assert tries < 5 && app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
+}
+
+/// One press of a key at `ms`, in a terminal that does not tell a repeated one unless `repeats`. A drawing follows, as in the app.
+fn at(mut a: App, ms: u64, code: u32, repeats: bool) {
+    a.now = ms
+    let _ = a.on_event(.Key { code, mods: 0, kind: if repeats { terminal.KEY_REPEAT } else { terminal.KEY_PRESS } }, [])
+    a.fit(80, 24, ms)
+}
+
+/// A question about a command comes and is drawn at `ms`.
+fn asks_at(mut a: App, ms: u64, seq: u64, lines: u64) {
+    a.now = ms
+    let _ = a.on_msg(frame("event", asked(seq, "Run this command?\n${std.text.repeat("> a line\n", lines)}Command: rm $seq", "{\"delete\":\"x\"}").to_line()))
+    a.fit(80, 24, ms)
+}
+
+/// The questions that got a yes.
+fn yes_to(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in a.calls { if c is .Prompt { question, text, .. } && text == "yes" { out.push(question) } }
+    out
+}
+
+fn with_question(seq: u64) -> App {
+    let app = ready(80)
+    app.go("b")
+    has_said(mut app, [vitals.core.Event { seq: seq - 1, agent: "b", kind: "user", text: "Go", why: "you" }])
+    asks_at(mut app, 20_000, seq, 1)
+    app.calls.clear()
+    app
+}
+
+test "a held key says yes once, and never to what came up meanwhile" {
+    for repeats in [false, true] {
+        for lines in [1u64, 45] {
+            let app = with_question(4)
+            at(mut app, 21_000, 'y', false)
+            assert yes_to(app) == [4]
+            // The first repeat comes after a while, then 30 in a second. Three more questions come up under it.
+            asks_at(mut app, 21_020, 5, lines)
+            for i in 0..60u64 {
+                if i == 20 || i == 40 { asks_at(mut app, 21_650 + i * 33, 5 + i / 20, lines) }
+                at(mut app, 21_660 + i * 33, 'y', repeats)
+            }
+            assert yes_to(app) == [4] && app.note == "Let go of the key for a moment, then say yes"
+            // After a pause the question that is there by now can be answered.
+            for i in 1..9u64 {
+                if yes_to(app).len() == 1 { at(mut app, 23_607 + i * 1000, 'y', false) }
+                // It lies below a long one that was on the screen, so it comes there from its top first.
+                if i == 1 && lines == 45 { assert app.note.starts_with("y reads on (1 of ") && app.sight.seq == 7 && app.sight.first == 0 }
+            }
+            assert yes_to(app) == [4, 7]
+        }
+    }
+}
+
+test "a held yes does not copy the answer that comes after it" {
+    let app = with_question(4)
+    at(mut app, 21_000, 'y', false)
+    let k = app.find("b") ?? 0
+    app.agents[k].state = "idle"
+    let _ = app.on_msg(frame("event", vitals.core.Event { seq: 5, agent: "b", kind: "say", text: "Done" }.to_line()))
+    app.calls.clear()
+    for i in 0..30u64 { at(mut app, 21_225 + i * 33, 'y', false) }
+    assert app.calls.is_empty()
+    at(mut app, 24_000, 'y', false)
+    assert app.calls.any({ c => c is .Copy { .. } })
+}
+
+test "a yes right after a question came up is for something else, and a calm one counts" {
+    let app = with_question(4)
+    at(mut app, 21_000, 'y', false)
+    asks_at(mut app, 21_020, 5, 1)
+    at(mut app, 21_033, 'y', false)
+    assert yes_to(app) == [4]
+    // Half a second later is too soon as well, and another key in between changes nothing about that.
+    at(mut app, 21_500, 'y', false)
+    at(mut app, 21_600, 'z', false)
+    at(mut app, 21_700, 'y', false)
+    assert yes_to(app) == [4]
+    at(mut app, 21_700 + PAUSE_MS, 'y', false)
+    assert yes_to(app) == [4, 5]
+    // The same with the word in the box, which stays there.
+    asks_at(mut app, 30_000, 6, 1)
+    at(mut app, 30_010, 'i', false)
+    for c in "yes".chars() { at(mut app, 30_100, c, false) }
+    at(mut app, 30_200, terminal.KEY_ENTER, false)
+    assert yes_to(app) == [4, 5] && app.box.input.text() == "yes"
+    at(mut app, 31_000, terminal.KEY_ENTER, true)
+    assert yes_to(app) == [4, 5]
+    at(mut app, 32_000, terminal.KEY_ENTER, false)
+    assert yes_to(app) == [4, 5, 6] && app.box.input.is_empty()
+    // And with a click, which is no held key.
+    at(mut app, 33_000, terminal.KEY_ESCAPE, false)
+    asks_at(mut app, 33_100, 7, 1)
+    let _ = app.on_click(.Key { code: 'y' })
+    assert yes_to(app) == [4, 5, 6]
+    app.now = 33_100 + PAUSE_MS
+    let _ = app.on_click(.Key { code: 'y' })
+    assert yes_to(app) == [4, 5, 6, 7]
+}
+
+test "a question that came up under the menu was not seen, one that was there before it was" {
+    let app = with_question(4)
+    at(mut app, 21_000, '?', false)
+    at(mut app, 21_100, 'y', false)
+    assert yes_to(app) == [4]
+    at(mut app, 25_000, '?', false)
+    asks_at(mut app, 25_100, 5, 1)
+    assert app.menu
+    at(mut app, 29_000, 'y', false)
+    assert yes_to(app) == [4] && !app.menu
+    at(mut app, 30_000, 'y', false)
+    assert yes_to(app) == [4, 5]
 }
 
 test "a chat is named after what is asked, not after the command" {
     assert chat_name("/team Build the shop") == "Build the shop" && chat_name("/plan") == "plan" && chat_name("Fix /tmp/a") == "Fix /tmp/a"
+}
+
+/// What left the app, in short.
+fn sent_by(app: App) -> str {
+    let out: Vec<str> = []
+    for c in app.calls { match c { .SetUp { id, body } => out.push("$id $body"), .Prompt { id, text, mode, .. } => out.push("$id $text in $mode"), .GoOn { id } => out.push("$id goes on"), _ => {} } }
+    std.text.join(out, " | ")
+}
+
+fn without_link() -> App {
+    let app = writing_to("a")
+    app.agents[0].state = "idle"
+    app.link = .Lost
+    app
+}
+
+fn back(mut app: App) {
+    app.calls.clear()
+    let _ = app.on_msg(online(app.agents.clone()))
+}
+
+test "a mode picked without a connection waits, and goes before the message" {
+    for mode in ["plan", "ask"] {
+        let app = without_link()
+        while app.mode_now() != mode { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
+        press(mut app, "remove the old tables")
+        enter(mut app)
+        app.fit(80, 24, 12_000)
+        assert app.calls.is_empty() && app.outbox.len() == 1 && picture(mut app, 80, false).contains(" $mode ")
+        back(mut app)
+        assert app.mode_now() == mode && sent_by(app) == "a {\"mode\":\"$mode\"} | a remove the old tables in $mode"
+    }
+    // The same with the command, and each chat keeps its own.
+    let app = without_link()
+    press(mut app, "/mode plan")
+    enter(mut app)
+    press(mut app, "look")
+    enter(mut app)
+    app.go("b")
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    app.go("a")
+    assert app.mode_now() == "plan"
+    back(mut app)
+    assert sent_by(app) == "a {\"mode\":\"plan\"} | b {\"mode\":\"plan\"} | a look in plan"
+}
+
+test "a mode that nobody heard is sent again, and one that is refused does not let its message run freely" {
+    let app = without_link()
+    app.link = .Online
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    press(mut app, "look")
+    enter(mut app)
+    assert sent_by(app) == "a {\"mode\":\"plan\"} | a look in plan"
+    let (mode, prompt) = (app.calls[0].clone(), app.calls[1].clone())
+    let _ = app.on_msg(.Unheard { call: mode.clone(), why: "Vitals is not running" })
+    let _ = app.on_msg(.Unheard { call: prompt, why: "Vitals is not running" })
+    // The text is back in the box, and the tag still says what was picked.
+    assert app.box.input.text() == "look" && app.mode_now() == "plan"
+    back(mut app)
+    assert sent_by(app) == "a {\"mode\":\"plan\"}"
+    let _ = app.on_msg(.Refused { call: mode, why: "Not here" })
+    assert app.mode_now() == "auto" && app.note == "Not here"
+}
+
+test "a message keeps the mode it was written in, whatever is picked after it" {
+    let app = without_link()
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    press(mut app, "look")
+    enter(mut app)
+    for _ in 0..2 { let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT) }
+    assert app.mode_now() == "auto"
+    back(mut app)
+    assert sent_by(app) == "a {\"mode\":\"auto\"} | a look in plan"
+}
+
+test "the first message of a new chat keeps its mode too, and a later pick is for the next one" {
+    let app = without_link()
+    press(mut app, "/new")
+    enter(mut app)
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    press(mut app, "look")
+    enter(mut app)
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    back(mut app)
+    let .Some(made) = app.calls.find({ c => c is .Create { .. } }) else { assert false; return }
+    let call = made.clone()
+    assert call is .Create { body } && body.contains("\"mode\":\"plan\"")
+    let _ = app.on_msg(.Answer { call, text: std.json.encode(vitals.core.Agent { mode: "plan", ..some_agent("n", "queued") }) })
+    assert app.cursor == "n" && app.mode_now() == "ask"
+    // A chat for which nothing was picked leaves it to the settings, unless those were seen to be stricter.
+    for (usual, body) in [("auto", "\"mode\":\"\""), ("ask", "\"mode\":\"ask\"")] {
+        let fresh = writing_to("a")
+        fresh.settings.mode = usual.clone()
+        press(mut fresh, "/new")
+        enter(mut fresh)
+        press(mut fresh, "go")
+        enter(mut fresh)
+        assert fresh.calls.any({ c => c is .Create { body: b } && b.contains(body) })
+    }
+}
+
+test "a yes with one key, a word to another chat and going on come after a mode picked just before" {
+    let app = ready(80)
+    app.go("b")
+    has_said(mut app, [asked(4, "Go on?", "{\"delete\":\"x\"}")])
+    let _ = picture(mut app, 80, false)
+    app.calls.clear()
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    app.now += PAUSE_MS
+    press(mut app, "y")
+    assert sent_by(app) == "b {\"mode\":\"plan\"} | b yes in plan"
+    app.calls.clear()
+    app.agents[app.find("c") ?? 0].cut_off = true
+    app.go("c")
+    let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+    app.go_on()
+    assert sent_by(app) == "c {\"mode\":\"plan\"} | c goes on"
+}
+
+test "a clock that is set back while a question waits keeps nobody from saying yes" {
+    let app = with_question(4)
+    at(mut app, 21_000, 'y', false)
+    asks_at(mut app, 7_200_000, 5, 1)
+    // The key a moment before it, and the question itself, are from the future now.
+    at(mut app, 7_200_100, 'y', false)
+    app.fit(80, 24, 3_600_000)
+    at(mut app, 3_600_100, 'y', false)
+    assert yes_to(app) == [4]
+    at(mut app, 3_600_100 + PAUSE_MS, 'y', false)
+    assert yes_to(app) == [4, 5]
+    // A picked mode is not kept back either.
+    app.calls.clear()
+    app.pick_mode("b", "plan")
+    app.fit(80, 24, 1_800_000)
+    assert sent_by(app) == "b {\"mode\":\"plan\"}"
+}
+
+test "somebody who taps on is told to let go" {
+    let app = with_question(4)
+    for i in 0..5u64 { at(mut app, 20_100 + i * 500, 'y', false) }
+    assert yes_to(app).is_empty() && app.note == "Let go of the key for a moment, then say yes"
+}
+
+test "a long question that left the screen comes back before it takes a yes" {
+    let app = with_question(4)
+    at(mut app, 21_000, 'y', false)
+    asks_at(mut app, 30_000, 5, 45)
+    assert app.read_from_start == 5
+    for i in 0..60u64 {
+        app.now = 31_000
+        let _ = app.on_msg(frame("event", vitals.core.Event { seq: 6 + i, agent: "b", kind: "message", text: "More", why: "helper" }.to_line()))
+        app.fit(80, 24, 31_000)
+    }
+    app.to_newest()
+    app.fit(80, 24, 32_000)
+    assert app.sight.seq == 0
+    at(mut app, 34_000, 'y', false)
+    assert yes_to(app) == [4] && app.sight.seq == 5 && app.sight.first == 0
 }

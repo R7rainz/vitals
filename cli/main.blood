@@ -1,7 +1,7 @@
 /// Command line entry point. `runner` is internal: the daemon starts it for every turn.
 namespace vitals
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 const DEFAULT_PORT: u16 = 7717
 
@@ -11,7 +11,8 @@ Vitals runs many agents side by side and shows what each one does.
   vitals                       open the app where you left it
   vitals "fix the login"       open a new chat that starts with this
   vitals continue              go on with the newest chat of this folder
-  vitals resume [name]         pick a chat, or open the one with this name
+  vitals resume [name]         pick a chat, also from jcode or Claude Code, or open the one
+                               with this name
   vitals new                   open an empty chat
 
 Without the app
@@ -50,6 +51,8 @@ pub fn main() -> u8 {
         match args.get_cloned(0) ?? "" {
             "runner" => return vitals.engines.run_turn()
             "mcp" => return tools_for(args)
+            "files" => return vitals.tui.print_files(args.get_cloned(1) ?? "", args.get_cloned(2) ?? "")
+            "keep" => return vitals.servers.keep(args.get_cloned(1) ?? "", args.get_cloned(2) ?? "", args.get_cloned(3) ?? "", args.get_cloned(4) ?? "", VERSION)
             _ => {}
         }
         let (words, port) = take_port(args) ?? return bad_port()
@@ -111,11 +114,11 @@ fn unknown(word: str) -> str {
     "vitals: there is no command \"${vitals.tui.clean(word, false)}\".$near vitals help lists them all."
 }
 
-/// `mcp <agent> <home> <port>`
+/// `mcp <agent> <home> <port> <mode> <lists>`
 priv fn tools_for(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let caller = vitals.tools.Caller {
         agent: args.get_cloned(1) ?? "", home: args.get_cloned(2) ?? "",
-        port: std.num.parse_u64(args.get_cloned(3) ?? "") ?? 0,
+        port: std.num.parse_u64(args.get_cloned(3) ?? "") ?? 0, mode: args.get_cloned(4) ?? vitals.core.AUTO.clone(), lists: args.get_cloned(5) ?? "",
     }
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     provide { http.DnsLookup, http.ClientFetch(local) } { serve_tools(caller) }

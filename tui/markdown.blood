@@ -1,6 +1,15 @@
-/// Markdown as styled lines: headings, lists, bold, code, links and pictures. Its marks become styles instead of being shown.
+/// Markdown as styled lines: headings, lists, quotes, bold, code, links and pictures. Its marks become styles instead of being shown.
 /// Pure, and called only for what is on the screen. Tables are in table.blood, what stands in a block of code in code.blood.
 namespace vitals.tui
+
+/// Before each line of code and of a quote. `panes.blood` draws it.
+const BAR: str = "│"
+/// Beside the person's own words.
+const OWN: str = "┃"
+/// How far on the end of leant words is looked for, so a text with many open marks is not searched to its end for each of them.
+const SLANT_BYTES: u64 = 300
+/// Longer lines of text are hard to follow back to the left. Tables and code take all the room there is.
+const READ: u64 = 96
 
 /// Markdown as lines: headings, lists, tables, code, bold and links. `pictures` go under the line that has their path. For `counting`
 /// code stays without colours.
@@ -12,6 +21,9 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
     let changes = false
     let block: u64 = 0
     let blank = true
+    // What follows code or a quote begins on a row of its own.
+    let apart = false
+    let read = std.num.min<u64>(width, indent + READ)
     let i: u64 = 0
     while i < lines.len() {
         let line = lines[i]
@@ -19,20 +31,22 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
         i += 1
         if bare.starts_with("```") {
             code = !code
+            apart = !code
             if code {
                 block += 1
                 let name = std.text.split(bare.replace("`", "").trim(), " ")[0].clone()
                 changes = name is "diff" | "patch"
                 inside = Code { tongue: tongue_of(name) }
+                if !name.is_empty() { out.push(Line { indent: indent + 2, mute: true, bar: .Some(indent), block, pieces: [Piece { text: ui.tokens.fit(name, std.num.max<u64>(std.u64.saturating_sub(width, indent + 2), 1), .Right), ink: .Soft }] }) }
             }
             continue
         }
         if code {
             let from = out.len()
-            if changes && (line.starts_with("+") || line.starts_with("-")) { changed_line(line, [], NO_TONGUE, width, indent, mut out) } else { wrap(if counting { [Piece { text: line.clone() }] } else { inside.line(line) }, width, indent, indent + 2, mut out) }
+            if changes && (line.starts_with("+") || line.starts_with("-")) { changed_line(line, [], width, indent + 2, mut out) } else { wrap(if counting { [Piece { text: line.clone() }] } else { inside.line(line) }, width, indent + 2, indent + 4, mut out) }
             for j in from..out.len() {
-                if out[j].ground is .None { out[j].ground = .Code }
                 out[j].block = block
+                out[j].bar = .Some(indent)
             }
             blank = false
             continue
@@ -43,24 +57,48 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
             continue
         }
         blank = false
+        if apart { gap_after(mut out) }
+        apart = false
         if starts_table(bare, if i < lines.len() { lines[i].trim() } else { "" }, i == lines.len()) {
+            gap_after(mut out)
             let from = i - 1
             while i < lines.len() && in_table(lines[i], bare.starts_with("|")) { i += 1 }
             Table.read(lines[from..i]).draw(width, indent, mut out)
+            apart = true
             continue
         }
-        if bare.starts_with("#") {
-            let marks: u64 = 1
-            while bare[marks..].starts_with("#") { marks += 1 }
-            wrap([Piece { text: bare[marks..].trim(), ink: .Strong }], width, indent, indent, mut out)
+        let level = heading(bare)
+        if level > 0 {
+            gap_after(mut out)
+            let from = out.len()
+            wrap([Piece { text: unmarked(bare[level..].trim()), ink: .Head }], read, indent, indent, mut out)
+            // The parts of an answer. What is below them is only bold.
+            if level < 3 && out.len() == from + 1 { out[from].ruled = true }
+            continue
+        }
+        if is_break(bare) {
+            out.push(ruled(read, indent))
+            continue
+        }
+        if bare.starts_with(">") {
+            let said: Vec<str> = [quoted_part(bare)]
+            while i < lines.len() && lines[i].trim().starts_with(">") {
+                said.push(quoted_part(lines[i].trim()))
+                i += 1
+            }
+            for l in formatted(std.text.join(said, "\n"), width, indent + 2, [], counting) {
+                // Its code is copied with the rest of the quote: a number here could be that of a block outside.
+                out.push(Line { bar: .Some(indent), block: 0, ..l.clone() })
+            }
+            apart = true
             continue
         }
         let (mark, rest) = bullet(bare)
         let deep = indent + std.num.min<u64>(line.len() - line.trim_start().len(), 8)
         let pieces = inline(rest)
-        if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: .Soft }) ?? () }
+        if !mark.is_empty() { pieces.insert(0, Piece { text: mark.clone(), ink: if mark == "✓ " { .Live } else { .Soft } }) ?? () }
         let from = out.len()
-        wrap(pieces, width, deep, deep + mark.str_width(), mut out)
+        wrap(pieces, read, deep, deep + mark.str_width(), mut out)
         out[from].own = deep - indent
         for (path, shown) in pictures {
             if !bare.contains("![") || !bare.contains("]($path)") { continue }
@@ -74,9 +112,47 @@ pub fn formatted(text: str, width: u64, indent: u64, pictures: Vec<(str, Vec<Lin
     out
 }
 
+/// A blank row, unless there is one. It is ours, so it is not copied.
+priv fn gap_after(mut out: Vec<Line>) { if out.len() > 0 && !out[out.len() - 1].pieces.is_empty() { out.push(Line { mute: true }) } }
+
+/// How deep a heading is, from 1, or 0 for any other line. `#12` and `#!/bin/sh` are none.
+priv fn heading(line: str) -> u64 {
+    let marks: u64 = 0
+    while marks < line.len() && line.byte(marks) == '#' { marks += 1 }
+    if marks > 0 && marks < 7 && marks < line.len() && line.byte(marks) == ' ' { marks } else { 0 }
+}
+
+/// A line of three or more `-`, `*` or `_` alone.
+priv fn is_break(line: str) -> bool {
+    let bare = line.replace(" ", "")
+    if bare.len() < 3 { return false }
+    for sign in ["-", "*", "_"] { if bare.replace(sign, "").is_empty() { return true } }
+    false
+}
+
+/// A thin line over the whole width. Nobody wrote it, so it is not copied.
+fn ruled(width: u64, indent: u64) -> Line { Line { indent, mute: true, pieces: [Piece { text: std.text.repeat("─", std.num.max<u64>(std.u64.saturating_sub(width, indent), 1)), ink: .Rule }] } }
+
+/// A line of a quote without its marks. A quote in a quote counts as one.
+priv fn quoted_part(line: str) -> str {
+    let at: u64 = 0
+    let seen: u64 = 0
+    // All marks at once, however far apart: one left over would be a quote in a quote, and thousands of them too deep to draw.
+    while seen < line.len() && (line.byte(seen) == '>' || line.byte(seen) == ' ' || line.byte(seen) == '\t') {
+        seen += 1
+        if line.byte(seen - 1) == '>' { at = seen }
+    }
+    if at < line.len() && line.byte(at) == ' ' { at += 1 }
+    line[at..].clone()
+}
+
 /// `(mark, rest)` of a list item, or an empty mark.
 priv fn bullet(line: str) -> (str, str) {
-    for sign in ["- ", "* ", "+ "] { if line.starts_with(sign) { return ("• ", line[2..].trim()) } }
+    for sign in ["- ", "* ", "+ "] {
+        if line.starts_with("$sign[ ] ") { return ("☐ ", line[6..].trim()) }
+        if line.starts_with("$sign[x] ") || line.starts_with("$sign[X] ") { return ("✓ ", line[6..].trim()) }
+        if line.starts_with(sign) { return ("• ", line[2..].trim()) }
+    }
     let digits: u64 = 0
     while digits < line.len() && digits < 4 && line.byte(digits) >= '0' && line.byte(digits) <= '9' { digits += 1 }
     if digits > 0 && line[digits..].starts_with(". ") { return (line[0..digits + 2].clone(), line[digits + 2..].trim()) }
@@ -91,6 +167,19 @@ pub fn unmarked(text: str) -> str { join_text(inline(text)) }
 priv fn next(text: str, what: str, at: u64, mut seen: u64) -> u64 {
     if seen <= at { seen = text.find_from(what, at) ?? text.len() }
     seen
+}
+
+priv fn is_word(b: u8) -> bool { b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= 128 }
+
+/// Where the words end that begin after the one `*` or `_` at `at`, if they do. `2 * 3`, `*.ts`, `a_b_c`, `rm *tmp *log` and a mark alone are ordinary text.
+priv fn slant_end(text: str, at: u64) -> Option<u64> {
+    let mark = text.byte(at)
+    if at > 0 && (is_word(text.byte(at - 1)) || text.byte(at - 1) == mark) || at + 1 >= text.len() || !is_word(text.byte(at + 1)) { return .None }
+    for i in at + 1..std.num.min<u64>(text.len(), at + SLANT_BYTES) {
+        if text.byte(i) == '`' || text.byte(i) == mark && text.byte(i - 1) == ' ' { return .None }
+        if text.byte(i) == mark && text.byte(i - 1) != ' ' && (i + 1 == text.len() || !is_word(text.byte(i + 1)) && text.byte(i + 1) != mark) { return .Some(i) }
+    }
+    .None
 }
 
 /// Bold, code and links inside a line. A mark without its partner is ordinary text.
@@ -112,6 +201,13 @@ fn inline(text: str) -> Vec<Piece> {
                 continue
             }
             at = from
+            continue
+        }
+        if (text.byte(at) == '*' || text.byte(at) == '_') && slant_end(text, at) is .Some(end) {
+            if at > start { out.push(Piece { text: text[start..at].clone() }) }
+            out.push(Piece { text: text[at + 1..end].clone(), ink: .Slant })
+            at = end + 1
+            start = at
             continue
         }
         if text.byte(at) == '!' && at + 1 < text.len() && text.byte(at + 1) == '[' {

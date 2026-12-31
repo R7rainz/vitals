@@ -47,6 +47,12 @@ priv fn saved(x: vitals.accounts.AccountView) -> Call {
     }) }
 }
 
+/// The daemon knows another address by now, or that somebody logged out.
+fn App.accounts_changed(mut a: App) {
+    a.numbers_at = 0
+    if !a.known_accounts.is_empty() { a.calls.push(.Accounts) }
+}
+
 // The form
 
 priv fn blank_account() -> Form {
@@ -134,9 +140,10 @@ pub fn new_id(label: str, list: Vec<vitals.accounts.AccountView>) -> str {
 
 pub fn title_of(x: vitals.accounts.AccountView) -> str { clean(if x.label.is_empty() { x.id } else { x.label }, false) }
 
+/// What it is: the address of a login, once that is known.
 pub fn kind_of(x: vitals.accounts.AccountView) -> str {
     match x.kind {
-        "claude" => LOGIN.clone()
+        "claude" => if x.who.is_empty() { LOGIN.clone() } else { clean(x.who, false) }
         "api" => KEY.clone()
         _ => "Test account"
     }
@@ -164,5 +171,6 @@ pub fn health_of(x: vitals.accounts.AccountView, used: u64, now: u64) -> str {
 pub fn App.tokens_on(a: App, id: str) -> u64 {
     let sum: u64 = 0
     for x in a.agents { if x.account == id { sum = std.u64.saturating_add(sum, std.u64.saturating_add(x.tokens_in, x.tokens_out)) } }
+    for x in a.closed { if x.account == id { sum = std.u64.saturating_add(sum, std.u64.saturating_add(x.tokens_in, x.tokens_out)) } }
     sum
 }

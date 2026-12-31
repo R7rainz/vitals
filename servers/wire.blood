@@ -1,0 +1,191 @@
+/// The way to one server: the program that it is, or the address where it answers. Takes and gives whole messages and knows nothing of
+/// what they say. Nothing here ever waits for a server, so one that hangs or never stops talking holds up nobody.
+namespace vitals.servers
+
+/// The longest message taken. A longer one ends the calls that wait.
+const MAX_MESSAGE: u64 = 16 * 1024 * 1024
+/// Kept of what a program writes beside its messages, for when it fails.
+const MAX_BESIDE: u64 = 2_000
+/// Most requests to an address at the same time.
+const MOST_POSTS: u64 = 16
+
+/// What came from a server.
+enum Heard {
+    Line(str)
+    /// The message `id` got no answer, and will get none.
+    Failed { id: u64, why: str }
+    /// It no longer knows our session, so `id` was not done and can be sent again after a new beginning.
+    Lost { id: u64 }
+    Ended { why: str }
+}
+
+/// A program that runs: the server, or `curl` with one message for its address.
+struct Kid {
+    child: std.sys.IoChild
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    beside: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Whether it is `curl`.
+    posts: bool = false
+    /// The message that it carries, 0 for none that wants an answer.
+    id: u64 = 0
+    answer: Post = Post {}
+}
+
+struct Wire {
+    /// Empty for a program.
+    url: str = ""
+    headers: Vec<str> = []
+    kids: Vec<Kid>
+    /// Its name for our conversation, and the words it speaks. Both come with its first answer.
+    session: str = ""
+    speaks: str = ""
+    /// Seconds without a word after which a request to an address is given up.
+    patience: u64
+}
+
+/// Starts the program of a server. `vars` is what it gets besides its own settings.
+fn open_wire(w: Wish, dir: str, vars: Vec<(str, str)>, patience: u64) -> Wire needs { std.sys.Process } fails { std.sys.IoError } {
+    if !w.url.is_empty() { return Wire { url: w.url.clone(), headers: ["${k}: ${v}" for (k, v) in w.headers.entries()], kids: Vec.new_linear<Kid>(), patience } }
+    let cmd = std.sys.command(w.command)
+    cmd.args = w.args.clone()
+    cmd.cwd = dir.clone()
+    let env = ["$k=$v" for (k, v) in vars if k != "CLAUDE_PROJECT_DIR" && !w.env.contains(k)]
+    env.push("CLAUDE_PROJECT_DIR=$dir")
+    for (k, v) in w.env.entries() { env.push("$k=$v") }
+    cmd.env = .Some(env)
+    let child = spawn(cmd)?
+    let kids = Vec.new_linear<Kid>()
+    kids.push_linear(Kid { child })
+    Wire { kids, patience }
+}
+
+priv fn spawn(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions.piped()
+    // In the group of the keeper, which ends all of it.
+    options.own_group = false
+    std.sys.spawn_io(cmd, options)?
+}
+
+/// Sends one message. `id` is the number in it when it wants an answer.
+fn Wire.send(mut w: Wire, line: str, id: u64) -> Option<Heard> needs { std.sys.Process } {
+    if w.url.is_empty() {
+        if !w.kids.is_empty_linear() { w.kids[0].out.push_str("$line\n") }
+        return .None
+    }
+    if w.kids.len_linear() >= MOST_POSTS { return .Some(.Failed { id, why: "Too much is going on with this server at once. Try again" }) }
+    let cmd = std.sys.command("curl")
+    // `-q` comes first: it ignores the person's own .curlrc, which could log or redirect the request.
+    cmd.args = ["-q", "--config", "-"]
+    let child = spawn(cmd) catch { _ => return .Some(.Failed { id, why: "curl could not be started" }) }
+    let kid = Kid { child, id, posts: true }
+    kid.answer.session = w.session.clone()
+    kid.out.push_str(post_config(w, line))
+    w.kids.push_linear(move kid)
+    .None
+}
+
+/// Takes what has come, waiting `wait_ns` at most for more.
+fn Wire.step(mut w: Wire, wait_ns: u64) -> Vec<Heard> needs { std.sys.Process } {
+    let out: Vec<Heard> = []
+    let i: u64 = 0
+    while i < w.kids.len_linear() {
+        let program = w.url.is_empty()
+        let (alive, lines) = w.kids[i].read(if i == 0 { wait_ns } else { 0 })
+        if w.kids[i].pending.len() > MAX_MESSAGE {
+            alive = false
+            w.kids[i].answer.trouble = "It answered with more than ${MAX_MESSAGE / 1024 / 1024} MB at once, which Vitals does not take"
+        }
+        if program {
+            for l in move lines { out.push(.Line(l)) }
+            if !alive { out.push(.Ended { why: w.kids[i].last_word() }) }
+        } else {
+            for l in lines { for m in w.kids[i].answer.take(l) { out.push(.Line(m.clone())) } }
+            // The next message needs it, and this answer may stay open for long.
+            if w.session.is_empty() && w.kids[i].answer.status < 300 && !w.kids[i].answer.given.is_empty() { w.session = w.kids[i].answer.given.clone() }
+            if w.kids[i].id > 0 && w.kids[i].answer.has(w.kids[i].id) { alive = false }
+        }
+        if alive {
+            i += 1
+            continue
+        }
+        let kid = w.kids.remove(i) ?? break
+        if !program {
+            // An answer often ends without a line break.
+            let last = std.bytes.Bytes.into_str_lossy(std.mem.take(mut kid.pending))
+            for m in kid.answer.end(last) { out.push(.Line(m.clone())) }
+            let lost = kid.answer.is_lost()
+            // Another one may have begun a new session already.
+            if lost && w.session == kid.answer.session { w.session = "" }
+            if kid.id > 0 && !kid.answer.has(kid.id) { out.push(if lost { Heard.Lost { id: kid.id } } else { Heard.Failed { id: kid.id, why: kid.answer.why(kid.last_word()) } }) }
+        }
+        let Kid { child, .. } = move kid
+        child.abort()
+    }
+    out
+}
+
+/// Whether something has not left yet, such as the word that a call was stopped.
+fn Wire.is_sending(w: Wire) -> bool {
+    for i in 0..w.kids.len_linear() { if w.kids[i].posts || !w.kids[i].out.is_empty() { return true } }
+    false
+}
+
+/// Gives up the request that carries `id`. A program hears of it only through a message.
+fn Wire.drop(mut w: Wire, id: u64) needs { std.sys.Process } {
+    if w.url.is_empty() { return }
+    let i: u64 = 0
+    while i < w.kids.len_linear() {
+        if w.kids[i].id != id { i += 1; continue }
+        let Kid { child, .. } = w.kids.remove(i) ?? return
+        child.abort()
+    }
+}
+
+/// Ends it: a program first hears that nobody is there any more and gets a moment to put its things away.
+fn Wire.close(move w: Wire, grace_ns: u64) needs { std.sys.Process } {
+    let Wire { kids, url, .. } = move w
+    std.Vec.drain_with(move kids, { move k =>
+        let Kid { child, .. } = move k
+        if url.is_empty() {
+            child.close_stdin()
+            let _ = try child.wait_within(grace_ns)
+        }
+        child.abort()
+    })
+}
+
+/// Writes what can be written now, and reads. `false` once nothing more will come.
+priv fn Kid.read(mut k: Kid, wait_ns: u64) -> (bool, Vec<str>) needs { std.sys.Process } {
+    while !k.out.is_empty() {
+        let n = k.child.write_some(k.out.view_of()) catch { _ => break }
+        k.out.consume(n)
+    }
+    // curl begins only when it has read all of it.
+    if k.posts && k.out.is_empty() { k.child.close_stdin() }
+    let got = try k.child.read_stdout_within(mut k.pending, wait_ns)
+    while (k.child.read_stderr_within(mut k.beside, 0) ?? 0) > 0 { if k.beside.len() > 2 * MAX_BESIDE { k.beside.consume(k.beside.len() - MAX_BESIDE) } }
+    let alive = match got { .Ok(n) => n > 0, .Err(e) => e.kind is std.sys.IoKind.TimedOut }
+    let lines = if k.pending.len() > MAX_MESSAGE { [] } else { whole_lines(mut k.pending) }
+    (alive, lines)
+}
+
+/// Like `vitals.core.take_lines`, but with the empty ones, which end the events of a stream.
+fn whole_lines(mut pending: std.bytes.Bytes) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..pending.len() {
+        if pending.view_of()[i] != '\n' { continue }
+        out.push(vitals.core.text_of(pending.view_of()[from..i]))
+        from = i + 1
+    }
+    pending.consume(from)
+    out
+}
+
+/// The last thing it wrote beside its messages, which is where programs say why they fail.
+priv fn Kid.last_word(k: Kid) -> str {
+    let last = ""
+    for l in vitals.core.text_of(k.beside.view_of()).lines() { if !l.trim().is_empty() { last = l.trim() } }
+    vitals.engines.clip(last, 300)
+}

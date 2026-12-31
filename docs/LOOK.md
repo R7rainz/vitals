@@ -1,101 +1,202 @@
 # How Vitals looks
 
-Vitals is a monitor for agents. Work is drawn as a pulse, time runs down the left, and the text has the whole window.
-Read this before you change anything in `tui/`. Colours and signs are in `tui/look.blood`, nowhere else.
+Quiet, with a heartbeat. The terminal's own ground, words and space, and one line that beats while an agent works.
+Read this before you change anything in `tui/`. Colours and signs are in `tui/look.blood`, ready themes in `config/themes.blood`, nowhere else.
 
 ## Rules
 
-1. **Speed first.** Everything is text cells, worked out from what is in memory. No timer of its own, no animation, no reading of a
-   history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
+1. **Speed first.** Everything is text cells, worked out from what is in memory. One wave moves, see [What goes on now](#what-goes-on-now), and
+   nothing else has a timer. No reading of a history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
    item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
    `Story.touch`.
-2. **The whole width.** Text starts at column 10 and ends 2 before the edge. Under 72 columns, and with chats side by side, the
-   time column goes away.
-3. **Three places in a row.** Left: the time, or the sign of a state. Middle: words. Right edge: numbers.
-4. **What the agent says is the brightest text.** What it did is one row, closed. Nobody has to read a command to follow a chat.
-5. **No borders, no boxes, no yellow.** The ground is black. A ground of its own means something: a band across the window is one row
-   high, blue for the person's words, pink for what waits for them, dark for where they write. Code, changed lines and table rows end
-   where they belong to.
-6. **Colour means a kind, never decoration.** Blue: looked at. Green: changed, alive, proved. Violet: ran, and the model. Cyan: other
-   agents, code in a text. Inside code they mean parts of the code. Pink: needs the person. Red: went wrong. A state always has a sign or a word too.
-7. **Tags.** One word in capitals on a dim ground of its colour, seven letters wide, says what a step was: `READ`, `CHANGED`, `RAN`,
-   `RUNS`, `FOUND`, `THOUGHT`, `FAILED`. A tag on the full colour is a result: `PROVED` green, `FAILED` red, `ASKS YOU` pink.
-8. **Numbers** stand under a tiny label: the label soft and in capitals, the number bright and bold, its unit soft.
-9. **Plain words.** What a command is for comes before the command.
+2. **The terminal, words, space.** No panels, bands, boxes or tags in capitals. A thin line stands only where it shows what belongs together: in an
+   answer (see [Answers](#answers)) and beside the person's own words. Nothing has a ground of its own but what is chosen or
+   selected. Everywhere else the terminal shows, with its colour, its picture or what shines through it. Rank comes from three steps, white and
+   bold, normal, soft, and from blank rows.
+3. **Every colour means one thing.** The accent is the line beside the person's own words, and what is alive or changed. The other one is what needs the person, and nothing else
+   has it. Red stays for what went wrong.
+   Two calmer ones only sort what agents write: `cool` for headings, links and the words of a language, `warm` for names and numbers in code. A colour never says something alone: a word, a sign or a number stands with it.
+4. **One heartbeat, one wave.** The line under the text field moves when a step comes. The wave beside the words of a turn rolls while it goes on.
+5. **What the agent says is the brightest text.** What it did is one soft sentence, closed. Nobody has to read a command to follow a chat.
+6. **Words at the left, numbers at the right edge.**
+7. **Never made up.** What nobody knows is not drawn: no share without a list of tasks, no 0 for an unknown number.
+8. **Plain words.** What a command is for comes before the command.
+
+Every colour is one of the theme or a mix of two of them, and `tui/theme_tests.blood` looks at whole screens for that. What could not be read on its ground
+goes towards the theme's own text (`readable`), never towards a fixed colour. Each one is also a setting. Text has a contrast of at least 4.5 to 1, and what needs the person has another hue than the accent.
+When somebody sets an accent too near to it, it takes the one of another theme (`Look.of`), unless they set that too.
+`tui/look_tests.blood` works both out for each theme on many grounds. Without colour bold, dim and underline take over, and without
+the dots for it the heartbeat is drawn with lines.
+
+## The ground
+
+- The app asks the terminal for the colours of its ground and its text, and waits for the answer with its first picture, at most `ANSWER_MS`. It asks
+  again when the terminal says that it turned light or dark. One that never answers, as inside `screen`, gets the ground of the theme painted: it
+  could be white.
+- Those two are only for the sums: what is mixed with the ground, such as the oldest beat, and how far a colour of a theme has to move to be read
+  there (`readable`). Text takes the terminal's own colour when that is calm and stands out enough.
+- On a light ground the `light` theme comes by itself. Who picked a theme keeps it: one for the other kind of ground paints its own, and so does
+  `theme.background`. Only then does the caret get a colour.
 
 ## A chat
 
 ```
-  Name of the chat        ▁▁▁▂▃▂▇▂▂▅▂▃▂▂▇▂▂▂▃▂▅▂▂▇▂▃▅█       5H LIMIT   WEEK   TODAY    TOKENS   MAC
-                                                             64%        45%    4.20 $   38.6k    62%
+      Card payment   Waiting for 3 of 4 helpers                                        1 asks you
 
- 12:03   What the person said, on a blue band
+      Page          ⠤⠤⠤⠤⠤⠤⠤⠤ 3 of 4   Builds the card form                                    3m
+      Tests         ⠤⠤⠤⠤⠤⠤⠤⠤ 1 of 3   Writes the test for a refused card                      1m
+      Translations                    German and French are in                              done
 
- 12:03   ▂▃▂▄▂▇▅▂█   2 read   1 changed   4 ran                                                    38s
 
-         What the agent says.
+      Build the card payment, and split the work.                                          12:03
 
-          PROVED   npm test    price.py  +1 −1                              u undo    R second opinion
 
- ›       What next?                                                                   (on a dark band)
+      Three parts can go at the same time.
 
-          opus 5.6   xhigh   shop  main                     / commands    Ctrl+G agents   Ctrl+O work
+      Read 12 files, started 4 helpers                                                       38s
+
+
+      |Write to Card payment
+      ⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣧⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤
+
+      auto   opus 5.6   shop   main                        / commands    Ctrl+L agents    Ctrl+O work
 ```
 
-- **The monitor** is the first two rows: the name, the pulse of the whole chat two rows high, and the numbers. In a window under 30
-  rows it is one row, without the pulse and the labels.
-- **The pulse** is one bar for each step, the newest at the right, on a flat line. Its colour is the kind of step, its height how
-  long it took (`vitals.core.height_of`). A failed step is red. `Agent.beats` has the newest 60 of every agent.
-- **While a turn runs** the last bar is green, and beside the pulse stands what happens now, in bright text.
-- **Opened** (Ctrl+O, or a click on the pulse), the steps stand under it: tag, what for, time. Then what it printed or changed.
-- **A question that waited for a yes** and got none ends with a row of its own in bright letters: "Nothing was changed".
-- **The end of a turn** is one row: the result as a tag, the changed files with their counts, and what one can do now.
-- **Helpers** stand inside the chat of their lead, as a score. See below.
+- **The top row** has the name, for a helper its lead before it, what the chat itself does not show, and at the right who asks, unless the list shows
+  every one of them. It is all there is above the chat, but for the team.
+- **The person's words** are white beside a line in the accent, with their time at the right and two blank rows on both sides. They are shown as typed,
+  and no answer can draw that line, so nobody else's words can pass for theirs. A task that another agent gave is
+  soft, with the name of that one over it.
+- **What a turn did** is one sentence after the words it belongs to: "Read 3 files, changed 1, ran 2 commands", how long at the right. While it runs,
+  what happens now comes first, behind the sign. Ctrl+O or a click opens the steps: what it was, on what, how long, and what it printed or changed.
+- **The end of a turn** has a row for each changed file with its count of new and gone lines, and what the project's own check said. After five files
+  the rest is counted.
+- **A question** is bold and in its own colour, and nothing stands below it. What Vitals adds about how to answer is soft.
+- **A step that waits for a yes** is counted only once it ran. Until then the sentence says "asks for 1 command". A no is "you said no", and is not red.
+- **A question that waited for a yes** folds to one row once it is decided: "You said yes: npm test". Enter or a click opens it. One that got
+  neither a yes nor a plain no has a row of its own under that: "Nothing was changed".
+- **Such a question that is longer than the screen** starts at its top. The free row over the box says how much is left and which key reads on. A small
+  window says it in the box.
+- **A yes counts only for what was on the screen for `PAUSE_MS`**, and never from a key that is held down (`App.takes_yes`). A key that decides
+  something at once, without a question, looks at `App.held` too.
+- **The last row** says what the next message goes to: mode, model, effort, folder, branch. At its right stand the keys, until the person has used a
+  command and writes. Then, with the list closed, the numbers stand there.
 
-## The helpers of a chat
+## What goes on now
+
+One row, at the end of the chat: the wave, what happens, for how long, and what the turn did so far. The seconds go on without any news. Each says only what an event has
+proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/sign.blood` the wave.
+
+| It says | True, because | The wave |
+|---|---|---|
+| Starting Vitals | The app has no connection yet. After 5 s it says in red what to do | Rolls |
+| Sent | The daemon has saved the message, and gives it a place. After a second it says what it waits for | Flat |
+| Waits for main, free again at 15:40 | `paused`, or it is in the queue. The words are the daemon's | Flat |
+| Starting | It has its place (`prepares`), or `status` with an account: the engine starts | Rolls |
+| Saving the state of the project first 14s, Making its own copy of the project first | `prepares` goes on for more than a second. The words are the daemon's. With very many files that takes long | Rolls |
+| Waiting for the model | The engine sent the request (`requesting`), or every step has its result | Rolls |
+| Thinking | The stream began a thought | Rolls |
+| Writing | Words for the person come in | Rolls |
+| Writing a command, a change, the next step | The stream began a call of that tool | Rolls |
+| The agent's words for a step | `tool` came and its `result` did not. Of several it is one that still runs | Rolls |
+| Quiet for 2m 5s, still running | The engine said nothing for two minutes (`QUIET_MS`), and the runner looked: its process is there. Never while a step runs, which may be quiet for hours, or while a wait goes on that was told before | Flat |
+| No sign of life for 1m 5s | Not even the runner tells any more that the process is there. It does so every 5 s (`Event.alive`) | Flat |
+| Not known while Vitals is away 12s | The app lost the daemon | None |
+| No answer from the model. Next try in 6s, 2 of 10 | `api_retry`, or our own engine waits before it tries again | Flat |
+| No answer from the model. Trying again 12s, 2 of 10 | That wait is over, so the request is out | Rolls |
+| Making the conversation shorter | The engine says so (`compacting`) | Rolls |
+| Checking the work with `make test` | `status` without an account. The words are the daemon's | Rolls |
+| Finishing | `usage` came: the model is through, and what changed is looked at | Rolls |
+| Answered. A command still runs in the background: Serve the page | It has answered (`done` with `answered`), and what it started goes on. It is the last line of the chat, and in the lists, and at the top while you scroll up, it has the time too. A next message is taken at once | None, and the line under the text field lies flat: the agent works on nothing |
+| Waiting for 3 of 4 helpers | Its turn is over and theirs are not. It stands in the top row | Rolls while one of them works. Flat when all of them only wait, for the person, an account or a place |
+
+- **It rolls while work goes on, and is a flat, dark line where nothing does for now**: in a wait for a place or for the next try, and when the engine
+  says nothing. So the form tells the two apart, also without colour and in a still picture. What exactly goes on is in the words, never in the wave.
+- A sine of dots, two thick, 9 columns from crest to crest, and once round in 1.15 s (`tui/sign.blood`). The crest has the accent, the trough half of it on
+  the ground. Without true colour all of it has the accent, and without dots it is made of `:` and `.`.
+- **8 cells beside the words, 4 in lists, at the top and where text has under 50 cells.** Where the words would have no room it goes first.
+- **A picture comes every 70 ms** (`FRAME_MS`), and only while a wave rolls in sight (`App.is_moving`). When another window or pane has the keys, which many
+  terminals tell, one comes every 140 ms: it is often still in sight there, and a wave that stands still looks as if the agent hangs. At rest nothing is drawn. `vitals.motion = false` keeps it still.
+- **The same wave stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
+- Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where all
+  of it fits. The hint goes first, then the reason is cut, and when the next try comes always stays.
+- **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`. What happens is cut for that, down to eight
+  letters. Only where not even those fit the hint goes, in a window under about 75 columns.
+  While a message waits it is not there, because the key only has that read then.
+- **What a turn did is counted when it is done**, not when it begins: `Read 1 file` stands there once the file was read.
+- **Beside an older Vitals** that goes on after an update, no silence is claimed: its records have no `heard`, so nobody waits for signs of life (`App.follow`).
+- A question has no wave. The question itself is the last thing in the chat, in its own colour.
+
+## The heartbeat
+
+- One beat for each step, the newest at the right and the brightest. It goes up, falls a little below the line and comes back, and is higher when the
+  step took longer (`vitals.core.height_of`). `Agent.beats` has the newest 60 of every agent, so no history is read for it.
+- It is the one of the agent that gets the message. While that one waits for its helpers, their newest steps beat in its line (`App.team_beats`).
+- Flat means rest. Flat in the colour of a question means that it asks. While Vitals is not running nothing beats, and no time goes on
+  (`App.known_at`).
+- Lists have the sign instead, see [What goes on now](#what-goes-on-now).
+- The caret is a bar, so it hides nothing of the line.
+
+## The team
+
+- While a helper of the open chat has something going on, the rows of all stand under the name of the chat, and stay there while it scrolls.
+- **A row:** name, how far it is, what it does now in its own words, how long. How far comes from its own list of tasks (`Agent.tasks_done` of
+  `Agent.tasks`), and only while it works. Before both stands the sign while it works.
+- **Order:** who asks, who failed, who works, who waits, who is done. The list has the same order.
+- **Tab** goes to who asks at once, whoever is in the light. Once the person is there, the target of what they type never moves.
+- **At most five**, three in a window under 30 rows. The rest is one soft row, "+3 more, 1 done". One alone gets that row itself.
+- A name takes two fifths of the row at most. Where it is narrow the dotted line goes first.
+- Once all are done the rows go after 5 s, unless the person is in them. One row with the results stays.
+- `vitals.team` puts them elsewhere: `rows` above the message line, or `beside` the chat, from 120 columns on, with the live work of one under them.
+  That one is in **the light**. It goes to who asks, then who failed, then who works, stays at least 4 s, and never leaves one the person picked. When
+  it moves, the keys do not.
+
+## The list of agents
 
 ```
- ●  Export page     ·▁▃▁▅▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁   4m      (on the ground of a panel, 40% of the window)
- ●  Page               ·▁▃▃▁▅▅▁▂▁▆▆▆▁▃▁▅▅▅▅   3m
- ?  Tests              ·▁▃▁▁▅▅▅▅▁?▁▁▁▁▁▁▁▁   1m      (lit)
+    Agents                      Ctrl+L
 
- Tests   Asks you
+    Logo and colours          asks you
 
-  RAN       npm test export                 12s
+    Card payment            waiting 4m
+      Tests                   asks you
+      Page           ⠤⠴⣦⠤⠤⠤         3m
+      Receipts  own branch          2m
+
+    Free shipping  +2      ⠤⠤⠤⠴⣦⠤   4s
+
+    Readme check                   10m
+
+
+    you@example.com
+    5h limit  64%
 ```
 
-- **The score** has one row for each, the lead first, and one time axis for all, with now at the right edge. A cell is a round time (1 s, 2 s,
-  5 s and so on), so bars stand still until a cell has passed.
-- **A bar** is a step in the colour of its kind, as long as it ran and as high as `height_of` makes it. A faint line is a turn that goes on,
-  dots are one that has not begun, pink is waiting for the person, `✕` is where it failed. After its end a row is empty.
-- **Times are those of events.** What nobody knows is not drawn: a step without a result has no length once its turn is over.
-- **The light** is on one of them, whose live work stands under the score. It goes to who asks, then who failed, then who works, stays at
-  least 4 s, and never leaves one the person picked. When it moves, the keys do not.
-- **No boxes and no cards.** One row of space and the ground of the panel keep things apart.
-- Under 120 columns the score stands right above the message line, five rows at most, with what each does now in words.
-- Once all are done it closes after 5 s, unless the person is in it. One row with the results stays.
+- Ctrl+L opens and closes it, also while typing, and its first row says so. It is remembered. Under 100 columns it is slim and closed by itself, and
+  open only while the keys are in it. Under 77 it takes the window.
+- One row for each: name, branch of a copy of its own, a beat while it works, how long. Who asks is in that colour and says "asks you". What is over is
+  soft. Helpers stand two columns in under their lead.
+- Left and Right fold a team. A folded lead says how many it hides, and "asks you" when one of those does.
+- **Order:** `tui/tree.blood`. While the keys are in the list everybody keeps the place, so no row moves away under them.
+- The login of the open chat and its limits stand at its foot, in line with the last row of the app.
+
+## The list of all chats
+
+`vitals resume` and `/resume`. A page of its own, at the edge of a chat, and the last row says what the keys do.
+
+- Who goes on wants this folder, so only its chats show. Tab shows all, and what was typed stays. Ctrl+F looks everywhere from the start.
+- One row for each: title, where it is from, branch, messages, size, how long ago. Only the title is not soft. The cursor and the state stand in the margin.
+- Under the one the cursor is on stand the last words of the person, the last answer, and what no column says, then a blank row. The words have the
+  accent only when they are certainly the person's.
+- In an old chat a text that may be of somebody else is soft, with "Another agent", "Through another program" or "Not certain who" over it. What Vitals
+  says about the copy is soft too, so nobody takes it for the agent's words.
 
 ## Your agents
 
 Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, without opening a chat.
 
-```
-  Your agents                                                5H LIMIT   WEEK   TODAY    TOKENS   MAC
-  4 work   1 asks you   2 done                               64%        45%    4.20 $   38.6k    62%
-
- ?  Page and styles                                ▇▂▅▂▃▂▂▅▂▃▂▂▇▇    shop                    ASKS YOU     (on a pink band)
-    Which colour for the button, green or blue?
-
- ●  Card payment                       ▂▃▅▂▇▅▇▂▅▅▂▂▇▅▇▃█▇▅▂▂▅▃▇▅▂    shop                      4m 12s
-    Runs the card tests
-
- ›  Page and styles  Your answer. Enter alone opens the chat                                  (on a dark band)
-
-    Enter open   ↑↓ choose   @ write to   Esc stop, undo, delete
-```
-
-- Two rows for each: sign, name, pulse, folder, how long, and what it does now. Helpers stand under their lead, two columns in.
-- **Order:** who asks, who failed, who works, who waits, then the rest by time. Whoever needs the person is always on top.
+- Two rows for each: name, beat, folder, how long, and what it does now. Order and indents are those of the list, but who needs the person goes to
+  the top at once.
 - **The message line** writes to the lit agent, and its name stands before the text. The arrows light another one. `@name` picks one, or
   sends the whole line to it. Above the first agent nothing is lit, and a message starts a new chat. Every agent keeps its own draft.
 - **Numbers** stand before the first nine rows, here and in the list. Ctrl or Alt with one goes there from every screen.
@@ -104,29 +205,56 @@ Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, 
 - More than fit: first without the blank rows, then one row each.
 - It draws from the agents' records alone. A thousand chats cost no more than a screen of them.
 
+## Themes
+
+- A theme names a few base colours, and `Look` makes every other one from them: `mint` (the usual one), `blue`, `orange`, `rose`, `light`.
+- Well-known ones stand beside ours, because people have them in their editor already: they keep their makers' colours and their own ground.
+- A colour the person set wins over the theme. While they go through the themes in `/theme` or `/settings`, the whole app wears the one that is lit.
+- No yellow and no violet in ours. Not more than this: no editor, no downloads, no theme for each agent.
+- `theme.panel`, `you`, `line`, `ran` and `hit` are of the look before this one. They are still read, so nobody's file breaks, and do nothing.
+
+## Answers
+
+A reader goes over an answer before reading it. So each kind of part has one look of its own, and none of them needs colour to be told apart.
+
+| Part | How it looks |
+|---|---|
+| Heading, first two levels | bold, a thin line goes on to the right edge, a blank row before it |
+| Heading, deeper | bold, a blank row before it |
+| Table | bold names, one thin line under them |
+| Code | the name of its language, and a thin line beside all of it |
+| Quote | a thin line beside it, the text as bright as any other |
+| Task in a list | `✓` or `☐` in place of the bullet |
+| Leant words | slanted, without their marks |
+
+- The lines have the ink `Rule`, weaker than soft text. They are `mute`, or drawn by `panes.blood` beside the text, so what is copied never has them.
+- A mark that means nothing stays as it was typed: `#12`, `2 * 3`, `*.ts`, `a_b_c`.
+
 ## Tables
 
-- No lines. The names of the columns are quiet, and every second row has the ground of a panel, so the eye keeps the row.
+- The names of the columns are bold and stand over their cells: right over numbers, left over text.
+- Rows of one line have nothing between them, so they are easy to compare. As soon as one is taller, a blank row parts all of them.
+- One line for each table. More of them make a grid, and then nothing stands out.
+- No lines between columns. They would cost three cells each, and a space of three or four does the same.
 - A long cell goes on inside its column. Columns that need little get all of it, the others share the rest. A column stands left, right or in
   the middle as the table says, and numbers stand right when it says nothing.
-- Where a column would get less than 14 cells, each row becomes a few lines of `name: value`.
+- Where a column would get less than 14 cells, each row stands under its first cell, in bold, as lines of `name: value`.
 - It is a table from its first letters on, so nothing jumps from marks to columns while an agent writes.
 
 ## Graphics
 
 Numbers that people compare are drawn, and the number itself always stands beside it. All of it is text cells, so it costs what text costs.
 
-- **A share is a bar** on a thin flat line, like the pulse: half a row high, so bars below each other stay apart, and fine to half a cell. Green,
-  and red from 90% on. Parts of a week are bars in a darker green, without the line.
-- **Days are columns**, fine to an eighth of a row: today in full green, the days before darker, a day without use a flat line. `/usage` has
+- **A share is a bar** on a thin flat line: half a row high, so bars below each other stay apart, and fine to half a cell. In the accent, and red from
+  90% on. Parts of a week are darker, without the line.
+- **Days are columns**, fine to an eighth of a row: today in the full accent, the days before darker, a day without use a flat line. `/usage` has
   tokens and money for each of the 7 days, side by side from about 140 columns on, else one under the other.
-- **Changed lines** keep their sign and a faint green or red ground, the code in its colours. The words that differ are white on a stronger
-  ground. Lines are compared word by word, and only when at least a third is the same. While heights are
-  measured, and in lines that start folded, nothing gets a colour.
-- **Code** has the words of its language in violet, what is called in blue, text in green, numbers in cyan and comments soft. It goes by the
-  name after the three backticks or the ending of the file. `tui/code.blood` knows twelve families of languages. It looks at words, it does not
-  parse: what it cannot tell stays plain. Without a language only text, numbers and comments have a colour.
-- With 256 colours the grounds of changed lines are grey, and signs and lit words still tell them apart. Without colour lit words are underlined.
+- **Changed lines** keep their sign. New ones are in the accent, gone ones soft with a red sign. The words that differ are bold. Lines are compared word by word,
+  and only when at least a third is the same. While heights are measured, and in lines that start folded, nothing gets a colour.
+- **Code** is calm: words of the language between soft and accent, names of what is called white, text in the accent, comments soft. It goes by the name
+  after the three backticks or the ending of the file. `tui/code.blood` knows twelve families of languages. It looks at words, it does not parse: what
+  it cannot tell stays plain. Without a language only text, numbers and comments have a colour.
+- Without colour lit words are underlined.
 
 ## Pictures
 
@@ -144,24 +272,25 @@ A picture is drawn in the chat where the terminal can do it (kitty graphics, as 
 
 ## Widgets
 
-The numbers at the top are widgets. The person chooses which: with `/widgets` (Enter switches one on or off, the top row shows it at
-once), by asking an agent, or in `vitals.lua`, where the order is theirs too:
+The numbers are widgets. The person chooses which: with `/widgets` (Enter switches one on or off, and it shows at once), by asking an agent, or in
+`vitals.lua`, where the order is theirs too:
 
 ```lua
-vitals.widgets = "asks working failed queued limits spend tokens computer"
+vitals.widgets = "account limits tokens"
 ```
 
 | Name | Shows |
 |---|---|
 | `asks`, `working`, `failed`, `cut_off`, `queued`, `agents` | how many agents are in which state, and how many there are |
-| `limits` | how much of each limit is used, of the account this chat works with: `5H LIMIT` over `64%`, and `UNTIL 15:30` as the label from 80% on |
-| `spend` | today's cost over all agents. With a subscription nothing is charged for it, so the label is `TODAY, WORTH`, and `TODAY` with an API key |
+| `account` | whose login this chat works with: the mail address, at most 32 cells, or the name of an API key. In a new chat, the one its first turn would take |
+| `limits` | how much of each limit of that account is used: `5h limit  64%`, and from 80% on until when |
+| `spend` | today's cost over all agents. With a subscription nothing is charged for it, so it is `today, worth`, and `today` with an API key |
 | `tokens` | what this chat has used |
 | `computer`, `vitals`, `load` | the processor of the whole computer, the memory of Vitals itself, and that of the agents with all they started |
 
-- A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown.
-- Where the row is too narrow, the last ones in the list go first. The list is the order of importance.
-- Each has two forms: a label over a number, and a few words for a low window. `/usage` has all the numbers.
+- They stand at the foot of the list, one row each, three at most until the person picks some. With the list closed they stand in the last row, and
+  where that is too narrow the last one stays the longest. An address loses its end first, and never what stands before the `@`. Who asks is always at the top instead.
+- A widget has nothing to show when its number is unknown. It never shows a guess, and never 0 for unknown. `/usage` has all the numbers.
 - A number is red from 90% on, limits from 80%.
 - What a widget needs is asked for only while it is on, at most every 15 s, and only when something is drawn anyway. There is no timer.
 - The names and what they show are in `config/catalog.blood`. An unknown one is refused with the list of those there are.

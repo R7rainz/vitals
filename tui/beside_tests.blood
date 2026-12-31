@@ -62,15 +62,67 @@ test "off, ask, a pane itself and settings that are not known yet open nothing" 
     }
 }
 
-test "a terminal that fails once is not asked again, but the person can" {
+test "a terminal that opens no pane by itself is asked again later, more and more rarely, and that is no error" {
     let app = beside_app(rex(), [pane_helper("one", "working")])
-    app.calls.clear()
-    let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 2 }, why: "rex did not open a pane" })
-    assert app.note.contains("rex did not")
-    app.fit(80, 24, 60_000)
+    let now: u64 = 10_000
+    for wait in REFUSED_MS {
+        assert asked_for(mut app) == "one 2"
+        app.note = ""
+        app.now = now
+        let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 2 }, why: "rex did not open a pane: no window" })
+        // Said once, and as what it is.
+        assert app.note == (if now == 10_000 { "Agent one works on without a pane. /pane shows it beside" } else { "" }) && !app.note_is_bad
+        app.fit(80, 24, now + wait - 1)
+        assert asked_for(mut app) == ""
+        now += wait
+        app.fit(80, 24, now)
+    }
+    // It never can. The person still can ask, and reads why not.
+    assert asked_for(mut app) == "one 2"
+    let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 2 }, why: "rex did not open a pane: no window" })
+    app.fit(80, 24, now + 90_000_000)
     assert asked_for(mut app) == ""
     app.open_beside("one")
     assert asked_for(mut app) == "one 0"
+    let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 0 }, why: "rex did not open a pane: no window" })
+    assert app.note == "rex did not open a pane: no window" && app.note_is_bad
+    // One that opened shows that it works again.
+    let _ = app.on_msg(.Answer { call: .OpenPane { id: "one", most: 0 }, text: "new" })
+    let _ = app.on_msg(frame("agent", std.json.encode(pane_helper("two", "working"))))
+    app.fit(80, 24, now + 90_010_000)
+    assert asked_for(mut app) == "two 2"
+}
+
+test "the word that a helper has no pane goes when one opens" {
+    let app = beside_app(rex(), [pane_helper("one", "working")])
+    let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 2 }, why: "rex did not open a pane" })
+    assert app.note.contains("without a pane")
+    let _ = app.on_msg(.Answer { call: .OpenPane { id: "one", most: 2 }, text: "new" })
+    assert app.note.is_empty()
+}
+
+test "after a night with the lid shut the first key has panes asked for again" {
+    // Who typed until now was there when it was refused.
+    for (typed_at, asks) in [(10_000u64, "one 2"), (29_900_000, "")] {
+        let app = beside_app(rex(), [pane_helper("one", "working")])
+        app.beside.refused = REFUSED_MS.len()
+        let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 2 }, why: "rex did not open a pane" })
+        app.typed_at = typed_at
+        app.now = 30_000_000
+        app.calls.clear()
+        let _ = app.on_event(.Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, [])
+        app.fit(80, 24, 30_000_000)
+        assert asked_for(mut app) == asks
+    }
+}
+
+test "no pane is asked for again when the helper has finished meanwhile" {
+    let app = beside_app(rex(), [pane_helper("one", "working")])
+    let _ = app.on_msg(.Refused { call: .OpenPane { id: "one", most: 2 }, why: "rex did not open a pane" })
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { last_seq: 9, ..pane_helper("one", "idle") })))
+    app.calls.clear()
+    app.fit(80, 24, 100_000)
+    assert asked_for(mut app) == ""
 }
 
 test "/pane lists helpers first, and the key opens the one under the cursor" {

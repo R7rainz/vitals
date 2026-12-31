@@ -1,5 +1,5 @@
-/// What the finder offers and what taking a choice does: an agent, a folder, or a place in any history.
-/// The list itself is in picker.blood.
+/// What the finder offers and what taking a choice does: a chat, a folder, or a place in any history.
+/// The list itself is in picker.blood, and that of the chats in chats.blood.
 namespace vitals.tui
 
 /// Shorter words would find nearly everything.
@@ -7,24 +7,15 @@ const LEAST: u64 = 2
 
 pub fn App.open_picker(mut a: App, seek: Seek) {
     a.picker = .Some(match seek {
-        .Agents => Picker.open(seek, "Find an agent", a.agent_choices())
+        .Agents => Picker.open(seek, "Chats in all folders", a.agent_choices(false))
         .Folders => Picker.open(seek, "Pick a folder", a.folder_choices())
         .Histories => Picker.open(seek, "Search every history", [])
         .Messages => Picker.open(seek, "Your messages", a.message_choices())
         .Deleted => Picker.open(seek, "Deleted chats", [])
+        .Closed => Picker.open(seek, "Closed chats", a.closed_choices())
     })
-}
-
-/// Every agent, the one that did something last on top. Name, state, folder and what it does can be searched.
-pub fn App.agent_choices(a: App) -> Vec<Choice> {
-    [{
-        let x = a.agents[i]
-        let (word, doing) = sentence(x, a.helpers_of(x.id), a.now)
-        Choice {
-            key: x.id.clone(), sign: a.sign_of(x), ink: ink_of(state_of(x)), side: time_of(x, a.now),
-            text: "${fill(clean(x.name, false), 20)}  ${fill(word, 8)}  ${fill(short_dir(x.dir, a.user_home), 16)}  $doing".trim().clone(),
-        }
-    } for i in a.newest_first()]
+    if seek is .Agents { a.look_abroad() }
+    a.want_facts()
 }
 
 /// Each folder an agent worked in, the last used on top.
@@ -48,9 +39,12 @@ fn App.newest_first(a: App) -> Vec<u64> {
 
 pub fn App.picker_key(mut a: App, move p: Picker, code: u32, mods: u8) {
     if p.seek is .Messages && a.message_key(p, code, mods) || p.seek is .Deleted && a.erase_key(p, code, mods) { return }
+    if p.seek is .Agents && code == terminal.KEY_TAB { return a.show_here(!p.here) }
     let held = p.held()
     let act = p.on_key(code, mods, std.num.max<u64>(a.picker_rows(), 2) - 1)
+    p.top = p.first(a.picker_rows())
     a.picker = .Some(p.clone())
+    a.want_facts()
     match act {
         .Stay => {}
         .Typed => a.search_all()
@@ -67,8 +61,10 @@ pub fn App.take_choice(mut a: App, p: Picker) {
     let c = p.held() ?? return
     a.picker = .None
     match p.seek {
-        .Agents => {
+        .Agents | .Closed => {
+            if c.key.contains(":") { return a.take_over(c.key) }
             a.accounts = .None
+            a.open_again(c.key)
             a.go(c.key)
             a.write()
         }
@@ -106,7 +102,7 @@ pub fn App.found(mut a: App, words: str, hits: Vec<vitals.core.Event>) {
         [Choice {
             key: e.agent.clone(), seq: e.seq, side: ago(e.ts, a.now),
             text: "${fill(a.name_of(e.agent), 16)}  ${near(std.text.join(std.text.split_whitespace(clean("${e.text} ${e.why}", false)), " "), words)}",
-        } for e in hits if a.find(e.agent) is .Some(_)]
+        } for e in hits if a.find(e.agent) is .Some(_) || a.closed_at(e.agent) is .Some(_)]
     }
     next.filter()
     a.picker = .Some(next)
@@ -126,6 +122,7 @@ priv fn App.go_to_hit(mut a: App, c: Choice, words: str) {
     a.accounts = .None
     a.pane = .Story
     a.writing = false
+    a.open_again(c.key)
     a.go(c.key)
     let first = std.text.split_whitespace(words)
     a.reader = Reader.around(c.key, c.seq, a.last_event(), Place { seq: c.seq, row: 3 })
@@ -144,7 +141,7 @@ pub fn App.start_typing(mut a: App) {
 }
 
 pub fn App.search_key(mut a: App, move t: tui.TextInputState, code: u32, mods: u8) {
-    let act = t.handle_key(tui.KeyEvent { code, mods })
+    let act = typed(mut t, code, mods)
     a.typing = if act is .Submit | .Cancel { .None } else { .Some(t.clone()) }
     if !(act is .Submit) { return }
     a.reader.search = t.text().trim().clone()

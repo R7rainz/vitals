@@ -27,6 +27,9 @@ pub struct Event {
     pub account: str = ""
     @std.Json(omit_empty: true)
     pub model: str = ""
+    /// On what asks for a turn: the mode the person saw when they wrote it, or that of the agent's turn that did. Its turn never allows more.
+    @std.Json(omit_empty: true)
+    pub mode: str = ""
     pub tokens_in: u64 = 0
     pub tokens_out: u64 = 0
     pub tokens_cached: u64 = 0
@@ -38,8 +41,12 @@ pub fn Event.of(kind: str, text: str) -> Event {
     Event { kind: kind.clone(), text: text.clone() }
 }
 
-/// `delta` events are for the live page only. The full `say` that follows them is what gets saved.
-pub fn Event.is_saved(e: Event) -> bool { e.kind != "delta" }
+/// `delta` and `phase` events are only for whoever watches, and so is what a command of the person printed so far. The full `say` or `ran` that
+/// follows them is what gets saved.
+pub fn Event.is_saved(e: Event) -> bool { !(e.kind is "delta" | "phase") && !(e.kind == "ran" && e.why == GOING) }
+
+/// The `why` of a `ran` for a command that still runs.
+pub const GOING: str = "going"
 
 /// Whether a `user` event only lets work go on that was cut off, or that waited for an account, which it then names.
 pub fn is_go_on(e: Event) -> bool { e.kind == "user" && (e.text == GO_ON || !e.account.is_empty()) }
@@ -62,13 +69,41 @@ pub fn Event.mail(e: Event) -> Option<str> {
 /// The `why` of a question that only a working account can settle.
 pub const NO_ACCOUNT: str = "accounts"
 
+/// The `why` of a question about the next step of a turn, which goes on with the answer.
+pub const STEP: str = "step"
+
+/// The `why` of a note that ends the part of a chat that happened in another program.
+pub const ELSEWHERE: str = "elsewhere"
+
+/// In the `why` of a `user` event from there: nobody can tell whether the person or the program wrote it, or another agent did.
+pub const UNSURE: str = "unsure"
+pub const ANOTHER: str = "another"
+/// The same, for what came to Claude Code through another program. Most of it is the person's.
+pub const THROUGH: str = "through"
+
+/// In the `why` of a `result`: the step was not let through, so nothing of it happened.
+pub const REFUSED: str = "refused"
+
+/// The `why` of a `done`: the answer is there, and a command that the agent started still runs behind it. A `done` with `OVER` comes when that
+/// ended and nothing followed from it.
+pub const ANSWERED: str = "answered"
+pub const OVER: str = "over"
+
+/// The `why` of a `stopped` that only made room for the next message of the person. What others sent stays then.
+pub const NEXT: str = "next"
+
+/// What an agent does that has answered, while `many` commands still run. `what` is the newest.
+pub fn behind_text(many: u64, what: str) -> str {
+    if many > 1 { "Answered. $many commands still run in the background, the newest: $what" } else { "Answered. A command still runs in the background: $what" }
+}
+
 /// What the person sees when work that was cut off goes on.
 pub const GO_ON: str = "Continue where you were cut off"
 
 /// Whether the agent's record is saved with it. The rest is folded in again from the event file at the next start.
 pub fn Event.is_landmark(e: Event) -> bool {
     match e.kind {
-        "user" | "session" | "setup" | "waits" | "wake" | "copy" | "need" | "changed" | "check" | "error" | "stopped" | "done" | "paused" => true
+        "user" | "session" | "setup" | "waits" | "wake" | "copy" | "need" | "answer" | "changed" | "check" | "error" | "stopped" | "done" | "woke" | "paused" | "closed" | "opened" => true
         _ => false
     }
 }

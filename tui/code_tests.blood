@@ -25,12 +25,12 @@ test "a comment and a long text go on over the lines" {
     assert p.line("\"\"\"What")[0].ink == Ink.Live && p.line("if")[0].ink == Ink.Live && p.line("it does\"\"\"")[0].ink == Ink.Live && p.line("if")[0].ink == Ink.Word
 }
 
-test "a narrow window has nothing before a row of code" {
+test "a thin line stands before code, also in a narrow window" {
     let app = watched(60, 30)
     app.reader.story.items.push(Item { kind: .Say, text: "```py\nreturn 1\n```" })
     app.reader.story.changed = 0
     let rows = picture_of(mut app, 60, 30)
-    assert rows.contains("  return 1") && !rows.contains("…  return 1") && !rows.contains("… return 1")
+    assert rows.contains("│ py") && rows.contains("│ return 1") && !rows.contains("…")
 }
 
 test "lifetimes are no text, and one letter in quotes is" {
@@ -44,7 +44,7 @@ test "a long line with quotes that never close does not hold up the app" {
         for (tongue, part) in [("json", "{\\\"name\\\":\\\"a b\\\"},"), ("", "{\\\"name\\\":\\\"a b\\\"},"), ("rs", "\\'a "), ("json", "{\"name\":\"a b\",\"n\":12},")] {
             let line = std.text.repeat(part, 100_000 / part.len())
             let shown = formatted("```$tongue\n$line\n```", 100, 0)
-            assert std.text.join([join_text(l.pieces) for l in shown], "").replace(" ", "") == line.replace(" ", "")
+            assert std.text.join([join_text(l.pieces) for l in shown if !l.mute], "").replace(" ", "") == line.replace(" ", "")
         }
         // The first one alone took 12 seconds, and all of them take some hundredths.
         assert std.sys.Clock.now().to_i64() - from < 2_000_000_000

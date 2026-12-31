@@ -1,49 +1,49 @@
 namespace vitals.daemon
 
-test "what the person waits for is taken first, and a turn that waits for the computer makes room for it" {
-    provide { Queue.Live } {
-        for a in ["a", "b", "c"] { assert Queue.submit(Job { agent: a.clone(), prompt: a.clone(), from: "lead" }) }
-        let .Some(held) = Queue.take() else { assert false; return }
-        assert held.agent == "a" && !Queue.is_yours(held) && !Queue.give_way(held)
-        // The person writes to one that is in the line already, so its turn counts as theirs.
-        assert !Queue.submit(Job { agent: "c", prompt: "mine", from: "you" })
-        assert Queue.give_way(Job { late: true, ..held.clone() }) && Queue.is_busy("a")
-        assert Queue.take() is .Some(j) && j.agent == "c" && Queue.is_yours(j) && !Queue.give_way(j)
-        assert Queue.take() is .Some(j) && j.agent == "a" && !j.late
-        assert Queue.take() is .Some(j) && j.agent == "b"
-        // While Vitals closes nothing goes back into the line.
-        assert Queue.submit(Job { agent: "d", prompt: "", from: "you" })
-        Queue.close()
-        assert !Queue.give_way(held) && Queue.take() is .Some(j) && j.agent == "d"
-        assert Queue.take() is .None
-    }
-}
-
 priv fn sent(agent: str, from: str) -> Job { Job { agent: agent.clone(), prompt: "", from: from.clone() } }
 
-test "one place more is only for the person, and only when no slot is free" {
-    let s = QueueState { slots: 2, ready: [sent("a", "lead"), sent("b", "lead"), sent("c", "lead"), sent("mine", "you")] }
-    // A slot is free, so the person's first chat takes one and leaves only one for the others.
-    assert s.next() is .Some(j) && j.agent == "mine"
+test "what the person sends starts at once, however many turns run, and takes no slot" {
+    let s = QueueState { slots: 2, ready: [sent("a", "lead"), sent("b", "lead"), sent("c", "lead")] }
     assert s.next() is .Some(j) && j.agent == "a"
-    assert s.next() is .None && s.running == 2
-    s.ready.push(sent("mine too", "you"))
-    s.ready.push(sent("my third", "you"))
-    assert s.next() is .Some(j) && j.agent == "mine too"
-    assert s.next() is .None && s.running == 3
-    // A turn of others that follows waits for a slot again. One of the person goes on.
-    assert !s.give_back(sent("mine too", "you")) && s.give_back(sent("more", "lead"))
-    s.running -= 1
-    assert s.next() is .Some(j) && j.agent == "my third"
-    s.running -= 1
-    assert !s.give_back(sent("a", "lead")) && s.next() is .None
-    s.running -= 1
-    assert s.next() is .Some(j) && j.agent == "more"
-    // While Vitals closes every one is taken, to be told that it did not start. Nothing goes back.
-    s.closed = true
-    assert s.next() is .Some(j) && j.agent == "b" && !s.give_back(j)
-    assert s.next() is .Some(j) && j.agent == "c"
+    assert s.next() is .Some(j) && j.agent == "b"
     assert s.next() is .None
+    for i in 0..50u64 { s.ready.push(sent("mine $i", "you")) }
+    for i in 0..50u64 { assert s.next() is .Some(j) && j.agent == "mine $i" }
+    assert s.next() is .None && s.counted.len() == 2
+    // They write to one that is in the line already, so its turn counts as theirs.
+    s.waiting.push(sent("c", "you"))
+    assert s.next() is .Some(j) && j.agent == "c" && s.counted.len() == 2
+}
+
+test "what others send to a chat of the person waits for a slot, and what follows from the person leaves one" {
+    let s = QueueState { slots: 1, ready: [sent("a", "lead"), sent("mine", "you")] }
+    assert s.next() is .Some(j) && j.agent == "mine"
+    assert !s.give_back(sent("mine", "lead")) && s.counted.len() == 1 && s.next() is .None
+    // Its next turn from others keeps that slot. One of the person needs none.
+    assert !s.give_back(sent("mine", "lead")) && !s.give_back(sent("mine", "you")) && s.counted.is_empty()
+    assert s.next() is .Some(j) && j.agent == "a"
+    assert s.give_back(sent("mine", "lead")) && s.next() is .None
+    s.free("a")
+    assert s.next() is .Some(j) && j.agent == "mine"
+    // While Vitals closes every one is taken, to be told that it did not start. Nothing goes back.
+    s.ready.push(sent("b", "lead"))
+    s.closed = true
+    assert s.next() is .Some(j) && j.agent == "b" && !s.give_back(j) && s.next() is .None
+}
+
+test "another thread is asked for when the last one that waited has got a job" {
+    provide { Queue.Live, std.tasks.PoolTasks } {
+        assert Queue.submit(sent("a", "you")) && Queue.take() is .Some(_) && Queue.needs_thread()
+        scope {
+            let asked = fork { Queue.needs_thread() }
+            let next = fork { Queue.take() }
+            let sent_it = Queue.submit(sent("b", "you"))
+            let (got, heard) = (next.join_ok(), asked.join_ok())
+            assert got is .Some(_) && sent_it && heard
+        }
+        Queue.close()
+        assert !Queue.needs_thread() && Queue.take() is .None && !Queue.needs_thread()
+    }
 }
 
 test "a job for a busy agent waits, and the commands of automations have a line of their own" {
@@ -57,3 +57,319 @@ test "a job for a busy agent waits, and the commands of automations have a line 
         assert Queue.finish("h") is .None && !Queue.is_busy("h")
     }
 }
+
+test "a turn that waits for the person gives its slot away once and takes one again once, however it ends" {
+    let s = QueueState { slots: 1, ready: [sent("a", "lead"), sent("b", "lead"), sent("c", "lead")] }
+    for a in ["a", "b", "c"] { let _ = s.busy.insert(a.clone()) }
+    // One in the line has no thread yet, and "x" has no turn at all.
+    assert !s.asks_person("b") && !s.asks_person("x")
+    assert s.next() is .Some(j) && j.agent == "a" && s.next() is .None
+    assert s.asks_person("a") && !s.asks_person("a") && s.counted.is_empty()
+    assert s.next() is .Some(j) && j.agent == "b" && s.next() is .None
+    // It goes on without waiting for a slot.
+    s.goes_on("a")
+    s.goes_on("a")
+    assert s.counted.len() == 2
+    // One ends as usual, the other while it asks. Neither leaves anything behind.
+    s.free("a")
+    assert s.counted.len() == 1 && s.asks_person("b") && s.counted.is_empty()
+    s.free("b")
+    s.goes_on("b")
+    assert s.counted.is_empty() && s.asking.is_empty()
+    assert s.next() is .Some(j) && j.agent == "c" && s.next() is .None
+}
+
+test "a thread that waits for work hears of a question" {
+    provide { Queue.Live, std.tasks.PoolTasks } {
+        Queue.limit(1)
+        for a in ["a", "b"] { assert Queue.submit(sent(a, "lead")) }
+        assert Queue.take() is .Some(j) && j.agent == "a"
+        scope {
+            let next = fork { Queue.take() }
+            let _ = try std.tasks.sleep(std.time.millis(60))
+            assert !next.is_finished()
+            Queue.asks_person("a")
+            assert next.join_ok() is .Some(j) && j.agent == "b"
+        }
+    }
+}
+
+priv fn in_mode(id: str, mode: str) -> vitals.core.Agent { vitals.core.Agent { id: id.clone(), name: id.clone(), dir: "/tmp", mode: mode.clone() } }
+
+priv fn set_mode_of(id: str, mode: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    set_up(vitals.core.Hub.find(id) ?? in_mode(id, ""), NewSetup { mode: .Some(mode.clone()) })?
+}
+
+test "what an agent writes allows no more than the turn that wrote it, also when it waits" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            for (id, over, mode) in [("lead", "", "ask"), ("h", "lead", "ask"), ("other", "", "auto")] { vitals.core.Hub.add(vitals.core.Agent { parent: over.clone(), ..in_mode(id, mode) })? }
+            send("lead", "go", "you")?
+            assert Queue.take() is .Some(j) && j.agent == "lead"
+            send("h", "begin", "lead")?
+            assert Queue.take() is .Some(j) && j.agent == "h" && j.mode == "ask"
+            let after = start_agent(NewAgent { dir: "/tmp", parent: "lead", prompt: "then this", after: ["h"] })?.id
+            // Picked while that turn runs, for what comes after it. The helpers change at once.
+            set_mode_of("lead", "auto")?
+            send("h", "touch it", "lead")?
+            publish(vitals.core.Event { kind: "done", agent: "h" })
+            assert Queue.finish("h") is .Some(j) && j.late && j.mode == "ask"
+            assert vitals.core.Hub.find("h") is .Some(h) && h.mode == "auto"
+            // The one that waited for `h` got its task from the same turn.
+            assert Queue.finish("h") is .None
+            report_helpers("lead")
+            assert Queue.take() is .Some(j) && j.agent == after && j.mode == "ask"
+            // What waits behind a question goes along with the answer, or starts a turn when the answer needs none.
+            for needs_turn in [true, false] {
+                publish(vitals.core.Event { kind: "need", agent: "other", text: "Which one?" })
+                send("other", "touch it", "lead")?
+                if needs_turn { send("other", "the first", "you")? } else {
+                    // Who wrote it is done and free again by the time it is read.
+                    publish(vitals.core.Event { kind: "done", agent: "lead" })
+                    assert Queue.finish("lead") is .None
+                    publish(vitals.core.Event { kind: "user", agent: "other", text: "yes", why: "you" })
+                    publish(vitals.core.Event { kind: "done", agent: "other", why: "yes" })
+                    read_on("other")
+                }
+                assert Queue.take() is .Some(j) && j.agent == "other" && j.from == (if needs_turn { "you" } else { "lead" }) && j.mode == "ask"
+                publish(vitals.core.Event { kind: "done", agent: "other" })
+                assert Queue.finish("other") is .None
+            }
+            // What it writes from now on is as free as its chat.
+            send("h", "touch it", "lead")?
+            assert Queue.take() is .Some(j) && j.agent == "h" && j.mode == "auto"
+        }
+    }
+}
+
+test "a helper that comes back may do no more than its lead does by now, and neither may its own helpers" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, Schedule.Live(tmp.path(), []), http.SseHub.Memory(http.SseHubConfig {}) } {
+            vitals.core.Hub.add(in_mode("lead", "auto"))?
+            for (id, over) in [("h", "lead"), ("low", "h")] { vitals.core.Hub.add(vitals.core.Agent { parent: over.clone(), ..in_mode(id, "auto") })? }
+            // A freer lead frees nobody who was away. The person does that.
+            for (picked, then) in [("ask", "ask"), ("plan", "plan"), ("auto", "plan")] {
+                vitals.core.Hub.put_aside("h")?
+                set_mode_of("lead", picked)?
+                let _ = deleted(R_BRING_BACK, "h")
+                assert std.text.join([(vitals.core.Hub.find(id) ?? in_mode(id, "gone")).mode.clone() for id in ["lead", "h", "low"]], " ") == "$picked $then $then"
+            }
+        }
+    }
+}
+
+test "a closed helper that opens again may do no more than its lead does by now, whatever opens it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            for (id, over, mode) in [("lead", "", "ask"), ("h", "lead", "ask"), ("other", "", "auto")] { vitals.core.Hub.add(vitals.core.Agent { parent: over.clone(), ..in_mode(id, mode) })? }
+            // Its turn runs in `ask` all the time, whatever the person picks for the next one.
+            send("lead", "go", "you")?
+            assert Queue.take() is .Some(j) && j.agent == "lead"
+            for by in ["the person", "you", "lead", "other"] {
+                set_mode_of("lead", "ask")?
+                publish(vitals.core.Event { kind: "closed", agent: "h", why: "you" })
+                set_mode_of("lead", "auto")?
+                assert vitals.core.Hub.find("h") is .Some(h) && h.closed == "you" && h.mode == "auto"
+                if by == "the person" { let _ = open_chat(vitals.core.Hub.find("h") ?? in_mode("h", "")) } else {
+                    send("h", "go on", by, "", "auto")?
+                    assert Queue.take() is .Some(j) && j.agent == "h" && j.mode == (if by == "other" { "auto" } else { "ask" })
+                    publish(vitals.core.Event { kind: "done", agent: "h" })
+                    assert Queue.finish("h") is .None
+                }
+                assert vitals.core.Hub.find("h") is .Some(h) && h.closed.is_empty() && h.mode == "ask"
+            }
+            // What an agent writes opens any chat, but no freer than the turn that wrote it. The chat itself stays as it was.
+            publish(vitals.core.Event { kind: "closed", agent: "other", why: "you" })
+            send("other", "touch it", "lead")?
+            assert Queue.take() is .Some(j) && j.agent == "other" && j.mode == "ask"
+            assert vitals.core.Hub.find("other") is .Some(o) && o.closed.is_empty() && o.mode == "auto" && o.turn_mode == "ask"
+        }
+    }
+}
+
+test "a turn never allows more than the person saw when they wrote, and neither does a helper it starts" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            vitals.core.Hub.add(in_mode("a", "plan"))?
+            vitals.core.Hub.add(in_mode("b", "auto"))?
+            // The one behind the turn that runs was written in `plan` as well. What another agent sent has the limit of that agent.
+            for from in ["you", "you", "b"] { send("a", "look", from)? }
+            set_mode_of("a", "auto")?
+            assert Queue.take() is .Some(j) && j.mode == "plan"
+            assert Queue.finish("a") is .Some(j) && j.late && j.mode == "plan"
+            assert Queue.finish("a") is .Some(j) && j.mode == "auto"
+            assert Queue.finish("a") is .None
+            // The change to `ask` never arrived, so the message brings it. The chat itself stays as it is.
+            send("b", "go", "you", "", "ask")?
+            assert Queue.take() is .Some(j) && j.agent == "b" && j.mode == "ask"
+            assert vitals.core.Hub.find("b") is .Some(b) && b.mode == "auto" && b.turn_mode == "ask"
+            assert start_agent(NewAgent { dir: "/tmp", parent: "b" })?.mode == "ask"
+            assert Queue.finish("b") is .None
+            publish(vitals.core.Event { kind: "done", agent: "b" })
+            assert start_agent(NewAgent { dir: "/tmp", parent: "b" })?.mode == "auto"
+            // Seen as freer than it is: that loosens nothing.
+            set_mode_of("b", "plan")?
+            send("b", "go", "you", "", "auto")?
+            assert Queue.take() is .Some(j) && j.mode == "plan"
+        }
+    }
+}
+
+test "a turn that runs is told of what other agents write, once each, and of nothing that asks for more care" {
+    let s = QueueState { waiting: [
+        sent("a", "you"), sent("a", "helpers"), sent("a", "reminder:m1"), sent("a", "automation:m2"), sent("b", "a2"),
+        Job { mode: "ask", ..sent("a", "a2") }, Job { mode: "plan", ..sent("a", "a2") }, Job { mode: "auto", ..sent("a", "a3") }, sent("a", "a4"),
+    ] }
+    for i in 0..s.waiting.len() { s.waiting[i].note_id = i + 1 }
+    assert s.next_note("a", "auto", "", []) is .Some(j) && j.from == "a3" && j.note_id == 8
+    assert s.next_note("a", "auto", "", [8]) is .Some(j) && j.from == "a4" && j.note_id == 9
+    assert s.next_note("a", "auto", "", [8, 9]) is .None
+    // Until it is read it stays, and would get a turn of its own.
+    assert s.waiting.len() == 9
+    assert s.was_read("a", 9, 0) is .Some(j) && j.from == "a4" && s.waiting.len() == 8
+    // Not twice, not for another agent, and never one without a number.
+    assert s.was_read("a", 9, 0) is .None && s.was_read("b", 8, 0) is .None && s.was_read("a", 0, 0) is .None && s.waiting.len() == 8
+    // A turn that asks may read what comes from one that asks, and from `auto`, which allows it nothing more.
+    assert s.next_note("a", "ask", "", []) is .Some(j) && j.mode == "ask"
+    assert s.next_note("a", "plan", "", []) is .Some(j) && j.mode == "ask" && s.next_note("a", "plan", "", [6]) is .Some(k) && k.mode == "plan"
+}
+
+priv fn say(text: str) -> Job { Job { prompt: text.clone(), mode: "auto", ..sent("a", "you") } }
+
+/// The next message for a turn of "a", as its number, its words and who sent it.
+priv fn next(setup: str, mode: str, passed: Vec<u64>) -> str needs { Queue } {
+    if Queue.next_note("a", mode, setup, passed) is .Some(j) { "${j.note_id} ${j.prompt} ${j.from}" } else { "" }
+}
+
+test "what the person writes joins the turn that runs, in its order and only while everything is set as the turn has it" {
+    provide { Queue.Live } {
+        assert Queue.submit(say("go"))
+        Queue.begins("a", "auto m high")
+        for text in ["one", "two", "/review", "three"] { assert !Queue.submit(say(text)) }
+        assert !Queue.submit(sent("a", "a2"))
+        assert next("auto m high", "auto", []) == "1 one you" && next("auto m high", "auto", [1]) == "2 two you"
+        assert Queue.person_waits("a", "auto", "auto m high") && !Queue.person_waits("a", "auto", "auto m low") && !Queue.person_waits("b", "auto", "auto m high")
+        // A command has to be looked up, and what was written after it does not overtake it. What an agent wrote has no such order.
+        assert next("auto m high", "auto", [1, 2]).ends_with(" a2") && next("auto m high", "auto", [1, 2, 5]) == ""
+        // Another mode, model or effort counts from the next turn on, and so do the words that came after it.
+        for setup in ["ask m high", "auto n high", "auto m low"] { assert next(setup, "auto", []).ends_with(" a2") }
+        assert next("auto m high", "ask", []).ends_with(" a2")
+        // The next runner of the same turn, for example after the check failed, is told again of what nobody has read.
+        assert Queue.was_read("a", 1, 0) is .Some(j) && j.prompt == "one" && next("auto m high", "auto", []) == "2 two you"
+        // And what no runner got to has a turn of its own, once.
+        assert Queue.finish("a") is .Some(j) && j.prompt == "two" && Queue.was_read("a", 2, 0) is .None
+    }
+}
+
+test "the answer to a question that Vitals acted on never joins a turn, and a message with only what the person ran does" {
+    for (note, ran, joins) in [("Vitals has already done it", "", false), ("Vitals has already done it\n\nran: ls", "ran: ls", false), ("ran: ls", "ran: ls", true)] {
+        let s = QueueState { waiting: [Job { note: note.clone(), ran: ran.clone(), note_id: 1, mode: "auto", ..sent("a", "you") }] }
+        s.begun.insert("a", "x")
+        assert s.next_note("a", "auto", "x", []).is_some() == joins
+    }
+}
+
+priv fn behind(mut s: QueueState, rest: str) -> str {
+    let a = vitals.core.Agent { parent: "lead", ..in_mode("a", "auto") }
+    if s.next_behind(a, "auto m high true", rest) is .Some(j) { j.from.clone() } else { "" }
+}
+
+test "behind an answer the person's message comes next in any case, and one of others only when the engine can take it" {
+    let a = vitals.core.Agent { parent: "lead", ..in_mode("a", "auto") }
+    let line = QueueState { waiting: [sent("b", "you"), Job { mode: "ask", ..sent("a", "a2") }, Job { mode: "auto", ..sent("a", "a3") }, sent("a", "helpers"), say("one")] }
+    let s = QueueState { waiting: line.waiting.clone() }
+    assert behind(mut s, "m high true") == "a3" && behind(mut s, "m high true") == "helpers" && behind(mut s, "m high true") == "you" && behind(mut s, "m high true") == ""
+    // What waits for the command stays in the line, and so does the message for another agent.
+    assert s.waiting.len() == 2
+    // Another model is set now. Only the person may end the command for that.
+    let t = QueueState { waiting: line.waiting.clone() }
+    assert behind(mut t, "n high true") == "you" && behind(mut t, "n high true") == "" && t.waiting.len() == 4
+    // It asks the person something, so what others wrote comes with the answer.
+    let q = vitals.core.Agent { state: "needs_you", ..a.clone() }
+    let u = QueueState { waiting: line.waiting.clone() }
+    assert u.next_behind(q, "auto m high true", "m high true") is .Some(j) && j.from == "you" && u.waiting.len() == 1
+}
+
+test "after a Ctrl+C for the message that waits, more of them stop nothing until three seconds after it began" {
+    let s = QueueState { waiting: [say("one"), say("two")] }
+    assert s.pressed("a", 1000) is .Now
+    // However long the turn takes to end.
+    assert s.pressed("a", 1200) is .Now && s.pressed("a", 60_000) is .Now
+    let _ = s.waiting.remove(0)?
+    s.message_begins(say("one"), 61_000)
+    assert s.pressed("a", 61_100) is .Nothing && s.pressed("a", 63_999) is .Nothing
+    // The next one that waits gets its own, and without any it is the usual stop.
+    assert s.pressed("a", 64_000) is .Now
+    let _ = s.waiting.remove(0)?
+    s.message_begins(say("one"), 65_000)
+    assert s.pressed("a", 68_000) is .Stops && s.pressed("a", 68_001) is .Stops
+    // A message that began without such a press changes nothing, and neither does another chat.
+    s.message_begins(say("one"), 70_000)
+    assert s.pressed("a", 70_001) is .Stops && s.pressed("b", 70_001) is .Stops
+}
+
+test "a Ctrl+C right after a message that waited was read, or has begun, stops nothing, and any other one does" {
+    provide { Queue.Live } {
+        assert Queue.submit(say("go"))
+        for text in ["one", "two", "three"] { let _ = Queue.submit(say(text)) }
+        assert Queue.was_read("a", 1, 1000) is .Some(_) && Queue.pressed("a", 2499) is .Reads && Queue.pressed("b", 2499) is .Stops
+        // It is a real one after that. Then the next message that waits is what it makes room for.
+        assert Queue.pressed("a", 2500) is .Now
+        let two = Queue.finish("a") ?? sent("", "")
+        Queue.message_begins(two, 3000)
+        assert Queue.pressed("a", 3100) is .Nothing
+        let three = Queue.finish("a") ?? sent("", "")
+        Queue.stops_all("a")
+        Queue.message_begins(three, 9000)
+        assert Queue.pressed("a", 10_499) is .Reads && Queue.pressed("a", 10_500) is .Stops
+        // What another agent sent, and what the person sent to one that had answered, waited for nothing.
+        let _ = Queue.submit(sent("a", "a2"))
+        assert Queue.was_read("a", 4, 20_000) is .Some(_) && Queue.pressed("a", 20_001) is .Stops
+        assert Queue.take() is .Some(_)
+        Queue.asks_person("a")
+        let _ = Queue.submit(say("four"))
+        let four = Queue.finish("a") ?? sent("", "")
+        Queue.message_begins(four, 30_000)
+        assert Queue.pressed("a", 30_001) is .Stops
+    }
+}
+
+test "while a turn ends for the person's message, that one goes first, even when it was just read, and the rest stays" {
+    provide { Queue.Live } {
+        for from in ["you", "helpers", "wake:1", "b", "you"] { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: from.clone(), late: true }) }
+        assert Queue.wanted("a") == 0 && Queue.pressed("a", 1000) is .Now && Queue.wanted("a") == 4 && !Queue.makes_room("a")
+        Queue.ends_for_it("a")
+        assert Queue.makes_room("a")
+        assert Queue.was_read("a", 4, 0) is .None && Queue.was_read("a", 3, 0) is .Some(_)
+        assert Queue.finish("a") is .Some(j) && j.from == "you" && j.had
+        // A stop that was asked for before it began comes too late, unless it is one of everything.
+        Queue.message_begins(say("Hello"), 2000)
+        assert !Queue.makes_room("a") && Queue.spares("a", 2100) && !Queue.spares("a", 5000)
+        Queue.stops_all("a")
+        assert !Queue.spares("a", 2100)
+        assert Queue.finish("a") is .Some(j) && j.from == "helpers" && Queue.finish("a") is .Some(k) && k.from == "wake:1" && Queue.finish("a") is .None
+        // No account was free for it, so it goes with a later turn. What waits behind that one was not pressed for.
+        for _ in 0..2 { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: "you", late: true }) }
+        assert Queue.pressed("a", 9000) is .Now
+        Queue.finish_paused("a")
+        for _ in 0..2 { let _ = Queue.submit(Job { agent: "a", prompt: "Hello", from: "you", late: true }) }
+        assert !Queue.makes_room("a") && Queue.pressed("a", 9500) is .Now
+    }
+}
+
+test "a message that was pressed for and is read in the turn ends nothing, and more presses stop nothing for three seconds" {
+    let s = QueueState { waiting: [Job { note_id: 7, ..say("one") }, Job { note_id: 8, ..say("two") }] }
+    assert s.pressed("a", 1000) is .Now && s.wanted("a") == 7 && s.wanted("b") == 0
+    assert s.was_read("a", 7, 2000) is .Some(j) && !j.had
+    // The second one waits for the next step, as nobody pressed for it.
+    assert s.wanted("a") == 0 && s.pressed("a", 4999) is .Nothing && s.pressed("a", 5000) is .Now && s.wanted("a") == 8
+}
+

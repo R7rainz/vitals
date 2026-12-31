@@ -2,8 +2,6 @@
 /// Pure: no drawing, no clock. `clean` is the one door for text that came from an agent.
 namespace vitals.tui
 
-/// After this long without any sign of life a working agent says so.
-const SILENT_MS: u64 = 60_000
 
 /// A tab as it is shown: blanks that are told apart from others, so `with_tabs` finds it again.
 const TAB: str = "\u{a0}\u{a0}\u{a0}\u{a0}"
@@ -31,7 +29,7 @@ pub fn bare(text: str) -> str {
     out
 }
 
-priv fn hex(c: u32) -> str {
+fn hex(c: u32) -> str {
     let digits = "0123456789abcdef"
     let at = (c % 16).to_u64()
     "${if c < 16 { "" } else { hex(c / 16) }}${digits[at..at + 1]}"
@@ -104,22 +102,19 @@ pub fn first_words(text: str, max: u64) -> str {
     ui.tokens.fit(std.text.join(std.text.split_whitespace(near), " "), max, .Right)
 }
 
-/// What follows "Waiting" for a turn or a command that has to wait.
-pub const TOO_BUSY: str = "while the computer is busy"
-
 /// `(state, details)` in plain words. `helpers` is how many of the helpers it started are busy, and of how many.
 pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, str) {
     let doing = clean(a.doing, false)
-    if a.held && a.is_busy() { return ("Waiting", TOO_BUSY.clone()) }
     match a.state {
         "needs_you" => ("Asks you", unmarked(doing))
         "failed" => ("Failed", doing)
         "stopped" => if a.cut_off { ("Cut off", "It can go on from here") } else { ("Stopped", if doing == "Stopped" { "" } else { doing }) }
         // Its own words say for whom or what, where it is not just its turn.
-        "queued" => ("Waiting", if doing.starts_with("Waits ") { doing["Waits ".len()..].clone() } else { "for a free slot" })
-        "working" => {
-            let quiet = silence(a, now)
-            ("Working", if quiet.is_empty() { doing } else { "$doing ($quiet)" })
+        "queued" if a.phase != "prepares" => if is_new(a, now) { ("Sent", "") } else if doing == vitals.core.STARTING { ("Starting", "") } else { ("Waiting", if doing.starts_with("Waits ") { doing["Waits ".len()..].clone() } else { "for a free slot" }) }
+        "working" if a.answered => ("Answered", "${if a.behind > 1 { "${a.behind} commands still run" } else { "A command still runs" }} in the background: ${clean(a.behind_what, false)}${if a.behind_from > 0 && since(a.behind_from, now) >= LONG_MS { " ${span(since(a.behind_from, now))}" } else { "" }}")
+        "working" | "queued" => {
+            let (what, more) = words_now(a, doing, now)
+            ("Working", "$what$more")
         }
         _ => {
             let (busy, all) = helpers
@@ -132,12 +127,6 @@ pub fn sentence(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> (str, st
 pub fn row_words(a: vitals.core.Agent, helpers: (u64, u64), now: u64) -> str {
     let (word, doing) = sentence(a, helpers, now)
     if doing.is_empty() || a.state == "idle" || word == "Waiting" { "$word $doing".trim().clone() } else { doing }
-}
-
-/// How long a working agent gave no sign of life, once that is worth saying.
-pub fn silence(a: vitals.core.Agent, now: u64) -> str {
-    let silent = since(a.updated, now)
-    if a.state == "working" && silent > SILENT_MS { "no news for ${span(silent)}" } else { "" }
 }
 
 /// What the check of the project said about the last changes. Empty when it has none, or no file changed.
@@ -200,3 +189,9 @@ pub fn brief(a: vitals.core.Agent, now: u64) -> str {
     if s < 3600 { return "${s / 60}m" }
     if s < 86400 { "${s / 3600}h" } else { "${s / 86400}d" }
 }
+
+/// The folder an agent works for. Its own copy lies in a folder that says nothing to people.
+fn project_dir(x: vitals.core.Agent) -> str { if x.project.is_empty() { x.dir.clone() } else { x.project.clone() } }
+
+/// The branch of an agent with a copy of its own. Vitals named it after a number that says nothing, and its chat has the whole name.
+fn branch_word(x: vitals.core.Agent) -> str { if x.branch.starts_with("vitals/") { "own branch" } else { clean(x.branch, false) } }

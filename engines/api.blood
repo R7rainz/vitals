@@ -29,9 +29,16 @@ priv struct Talk {
     file: str
     skills: Vec<vitals.skills.Skill>
     kinds: Vec<vitals.config.Kind> = []
+    /// The chat began in another program.
+    elsewhere: bool = false
+    /// An agent started this one.
+    helper: bool = false
+    /// The file with the person's MCP servers, and those that count here. They stay the same for the whole turn, for the provider's cache.
+    lists: str = ""
+    servers: Vec<str> = []
 }
 
-pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { std.sys.Host } {
+pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host, std.tasks.Tasks } {
     let name = account.shown()
     let .Some(base) = account.base() else {
         return Ending.Failed("The address of $name is not allowed. It must start with https://")
@@ -51,21 +58,27 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account) -> Ending needs { s
         if known.handoff.is_empty() { known.handoff = history(turn) }
     }
     messages.push("{\"role\":\"user\",\"content\":${quoted(prompt_for(known, account.id))}}")
+    let helper = vitals.core.is_helper(turn.home, turn.agent)
+    let lists = vitals.accounts.profile_path("", std.sys.Env.vars())
     let talk = Talk {
-        turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir, turn.role),
+        turn: turn.clone(), account: account.clone(), base, key, openai, system: system_prompt(turn.dir, turn.role, helper),
         model: if turn.model.is_empty() { account.model.clone() } else { turn.model.clone() },
         last: turn.accounts.get_cloned(turn.accounts.len() - 1) == .Some(account.id.clone()), messages, file,
-        skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents,
+        skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents, helper, elsewhere: vitals.tools.began_elsewhere(turn.home, turn.agent),
+        lists, servers: vitals.tools.own_servers(turn.home, lists, turn.dir),
     }
-    try {
+    let beside = Beside.new()
+    let ending = try {
         // Rewritten once per turn, which also drops a line that a crash left half written.
         std.sys.Fs.write_atomic(talk.file, "${std.text.join(talk.messages, "\n")}\n")?
-        provide { HideKey(talk.key.clone()) } { converse(mut talk, session)? }
+        provide { HideKey(talk.key.clone()) } { converse(mut talk, session, mail, mut beside)? }
         Ending.Done
     } catch {
         Halt { ending } => ending.clone()
         std.sys.IoError { kind, .. } => Ending.Failed("The conversation could not be saved or curl could not be started ($kind)")
     }
+    provide { HideKey(talk.key.clone()) } { beside.close() }
+    ending
 }
 
 /// Shorter keys are stand-ins for local servers. Real ones have 20 characters and more.
@@ -85,8 +98,8 @@ priv layer HideKey(key: str): std.sys.Stdio needs { std.sys.Stdio } {
 
 /// Short on purpose, and the same for every provider. It must not change within a conversation: that would throw away
 /// the provider's cached copy of everything after it.
-priv fn system_prompt(dir: str, role: str) -> str {
-    "You are an agent working on this computer, in the folder $dir.\n${HOUSE_RULES.trim()}\nIf the folder has an AGENTS.md or CLAUDE.md, read it before you change anything. Do the work with your tools instead of describing it. Open a file before you say anything about it. When you need several things that do not depend on each other, ask for them in one go. Make the smallest change that fully does what was asked. Ask the person before anything that is hard to undo or that others would see, such as deleting work, pushing or sending. Check the result, then finish with a short answer: what you did, and what is still open or was not checked.${if role.is_empty() { "" } else { "\n$role" }}"
+priv fn system_prompt(dir: str, role: str, helper: bool) -> str {
+    "You are an agent working on this computer, in the folder $dir.\n${house_rules(helper)}\nIf the folder has an AGENTS.md or CLAUDE.md, read it before you change anything. Do the work with your tools instead of describing it. Open a file before you say anything about it. When you need several things that do not depend on each other, ask for them in one go. Make the smallest change that fully does what was asked. Ask the person before anything that is hard to undo or that others would see, such as deleting work, pushing or sending. Check the result, then finish with a short answer: what you did, and what is still open or was not checked.${if role.is_empty() { "" } else { "\n$role" }}"
 }
 
 /// Messages of an earlier turn. Lines that are not JSON were cut off by a crash.
@@ -102,18 +115,34 @@ priv fn Talk.remember(mut t: Talk, lines: Vec<str>) needs { std.sys.Fs } fails {
     t.messages.append_cloned(lines)
 }
 
-priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt, std.sys.IoError } {
-    for step in 0..MAX_STEPS {
-        let reply = ask_model(mut t)?
-        if step == 0 {
-            emit(vitals.core.Event {
-                kind: "session", detail: session.clone(), account: t.account.id.clone(), model: t.model.clone(),
-            })
+/// Between two requests it reads what came in. It ends with the answer, or when no command of it runs in the background any more. Until then it
+/// says `done` with each answer, and goes on with the next message or with what a command brought.
+priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) needs { std.sys.Host, std.tasks.Tasks } fails { Halt, std.sys.IoError } {
+    let step: u64 = 0
+    let (begun, rests) = (false, false)
+    while step < MAX_STEPS {
+        beside.look()
+        for (what, out) in std.mem.take(mut beside.ended) {
+            if rests { emit(t.begins(session, "The command in the background ended: $what")) }
+            if rests { step = 0 }
+            rests = false
+            t.remember([user_line(without_key(ended_text(what, out), t.key))])?
         }
-        emit(vitals.core.Event {
-            kind: "usage", account: t.account.id.clone(), model: t.model.clone(),
-            tokens_in: reply.tokens_in, tokens_out: reply.tokens_out, tokens_cached: reply.tokens_cached,
-        })
+        for n in std.sync.Shared.with_mutex(mail, { b => b.unread.clone() }) {
+            if rests { step = 0 }
+            rests = false
+            t.remember([user_line(n.text)])?
+            emit(std.sync.Shared.with_mutex(mail, { mut b => b.read(n.id) }))
+        }
+        if rests {
+            std.sys.Clock.sleep(std.time.Duration { ns: vitals.tools.TICK_NS.to_i64() })
+            continue
+        }
+        let .Some(reply) = ask_model(mut t, mail, mut beside)? else { continue }
+        step += 1
+        if !begun { emit(t.begins(session, "")) }
+        begun = true
+        emit(t.used(reply))
         let text = text_of_reply(reply)
         if !text.trim().is_empty() { emit(vitals.core.Event.of("say", text)) }
         let kept: Vec<str> = []
@@ -125,10 +154,18 @@ priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt,
             match reply.end {
                 "length" => fail Halt { ending: .Failed("The answer was cut off because it got too long. Send \"continue\" to go on") }
                 "refused" => fail Halt { ending: .Failed("The model declined to answer this. Word the request differently, or use another model") }
-                _ => return
+                // What came in during this answer is read before the turn ends.
+                _ => {
+                    if !std.sync.Shared.with_mutex(mail, { b => b.unread.is_empty() }) || !beside.ended.is_empty() { continue }
+                    if beside.is_empty() { return }
+                    emit(vitals.core.Event { kind: "done", why: vitals.core.ANSWERED, text: vitals.core.behind_text(beside.len(), beside.newest().0) })
+                    rests = true
+                    continue
+                }
             }
         }
-        let outcomes = [run_call(t, c) for c in calls]
+        let outcomes: Vec<Outcome> = []
+        for c in calls { outcomes.push(run_call(t, c, !outcomes.is_empty() && waits(mail), mail, mut beside)) }
         // Saved together with the call: a call without its result would make the whole conversation invalid.
         kept.append_move(move if t.openai { openai_results(outcomes) } else { anthropic_results(outcomes) })
         t.remember(kept)?
@@ -136,33 +173,56 @@ priv fn converse(mut t: Talk, session: str) needs { std.sys.Host } fails { Halt,
     fail Halt { ending: .Failed("Stopped after $MAX_STEPS steps without finishing. Send \"continue\" to go on") }
 }
 
-/// Runs one tool and shows it to the person.
-priv fn run_call(t: Talk, call: Block) -> Outcome needs { std.sys.Host } {
+/// `ended` is what it goes on for by itself.
+priv fn Talk.begins(t: Talk, session: str, ended: str) -> vitals.core.Event {
+    vitals.core.Event { kind: "session", detail: session.clone(), account: t.account.id.clone(), model: t.model.clone(), text: ended.clone() }
+}
+
+priv fn Talk.used(t: Talk, reply: Reply) -> vitals.core.Event {
+    vitals.core.Event {
+        kind: "usage", account: t.account.id.clone(), model: t.model.clone(),
+        tokens_in: reply.tokens_in, tokens_out: reply.tokens_out, tokens_cached: reply.tokens_cached,
+    }
+}
+
+priv fn user_line(text: str) -> str { "{\"role\":\"user\",\"content\":${quoted(text)}}" }
+
+/// Runs one tool and shows it to the person. `skip` is when a message of theirs comes before it.
+priv fn run_call(t: Talk, call: Block, skip: bool, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) -> Outcome needs { std.sys.Host, std.tasks.Tasks } {
     let (text, why) = describe(call.name, call.text)
     emit(vitals.core.Event { kind: "tool", text, why, tool: call.name.clone(), detail: clip(call.text, MAX_INPUT), call: call.id.clone() })
-    let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port }
+    let caller = vitals.tools.Caller { agent: t.turn.agent.clone(), home: t.turn.home.clone(), port: t.turn.port, mode: t.turn.mode.clone(), lists: t.lists.clone() }
     let input = if call.text.is_empty() { "{}" } else { call.text.clone() }
-    let may_run = call.name != "run_command" || vitals.tools.wait_for_room(caller, call.id, text_at(std.json.Value.parse(input) ?? std.json.Value.Null, "command"))
     // The daemon's own API is plain HTTP on this machine.
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
-    let out = if may_run {
-        provide { http.DnsLookup, http.ClientFetch(local) } { vitals.tools.run_tool(call.name, input, t.turn.dir, t.skills, caller) }
-    } else { vitals.tools.ToolOutput.bad("Vitals closed before this command could start, so it did not run") }
+    let out = provide { http.DnsLookup, http.ClientFetch(local) } {
+        if skip { vitals.tools.ToolOutput { ok: false, text: NOT_RUN, refused: true } } else {
+            // Both may take long: a tool, and the question to the person before a command.
+            let done = if beside.is_empty() { all_but_command(t, call.name, input, caller) } else { beside.during({ => all_but_command(t, call.name, input, caller) }) }
+            done ?? beside.run(call, t.turn.dir, mail)
+        }
+    }
     let shown = clip(without_key(out.text, t.key), MAX_TOOL_TEXT)
-    emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL), call: call.id.clone() })
+    emit(vitals.core.Event { kind: "result", tool: call.name.clone(), ok: out.ok, detail: clip(shown, MAX_DETAIL), call: call.id.clone(), why: if out.refused { vitals.core.REFUSED } else { "" } })
     Outcome { id: call.id.clone(), ok: out.ok, text: shown }
+}
+
+/// The whole tool, or of a command only what may keep it from running. `.None` when that may start now.
+priv fn all_but_command(t: Talk, name: str, input: str, caller: vitals.tools.Caller) -> Option<vitals.tools.ToolOutput> needs { http.Client, std.sys.Host } {
+    if name == "run_command" { vitals.tools.kept_from(name, input, caller) } else { .Some(vitals.tools.run_tool(name, input, t.turn.dir, t.skills, caller)) }
 }
 
 /// Nothing that leaves this engine may contain the key, even when a server or a command prints it.
 /// A local server takes any word as its key, such as `ollama`. That is no secret, and hiding it would garble normal text.
 priv fn without_key(text: str, key: str) -> str { if key.len() < MIN_SECRET { text.clone() } else { text.replace(key, "[key hidden]") } }
 
-/// One complete reply, trying again where that can help.
-priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { Halt, std.sys.IoError } {
+/// One complete reply, trying again where that can help. `.None` when the person wants a message read first. What it had written by then stays.
+priv fn ask_model(mut t: Talk, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) -> Option<Reply> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { Halt, std.sys.IoError } {
     let tries: u64 = 1
     loop {
         let reply = Reply { openai: t.openai }
-        let answer = send_request(request_for(t), mut reply)?
+        emit(vitals.core.Event.phase("asks"))
+        let answer = send_request(request_for(t), mut reply, mail, mut beside)?
         answer.problem = without_key(answer.problem, t.key)
         reply.error = without_key(reply.error, t.key)
         // Providers have been seen to repeat what they were sent. This goes to the history and to the saved conversation.
@@ -172,11 +232,27 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
             reply.blocks[i].name = without_key(reply.blocks[i].name, t.key)
             reply.blocks[i].id = without_key(reply.blocks[i].id, t.key)
         }
+        if answer.was_cut {
+            if reply.tokens_in > 0 { emit(t.used(reply)) }
+            // It may end in the middle of the key.
+            let said = hold_key(text_of_reply(reply), t.key).0
+            if said.trim().is_empty() { return .None }
+            emit(vitals.core.Event.of("say", said))
+            t.remember(["{\"role\":\"assistant\",\"content\":${quoted(said)}}"])?
+            return .None
+        }
         match judge(t, answer, reply, tries, vitals.core.now_ms() / 1000) {
-            .Good => return reply
+            .Good => return .Some(reply)
             .Again { seconds, why } => {
                 emit(vitals.core.Event.of("status", "$why, trying again in $seconds seconds"))
-                std.sys.Clock.sleep(std.time.Duration { ns: (seconds * 1_000_000_000).to_i64() })
+                emit(vitals.core.Event.retry(answer.status, seconds * 1000, tries, MAX_TRIES - 1))
+                let end = std.sys.Clock.now() + seconds * 1_000_000_000
+                while std.sys.Clock.now() < end {
+                    // Nothing is under way, so the next try can bring the message along.
+                    if waits(mail) { return .None }
+                    beside.look()
+                    std.sys.Clock.sleep(std.time.Duration { ns: vitals.tools.TICK_NS.to_i64() })
+                }
                 tries += 1
             }
             .Simpler => t.extras = false
@@ -195,7 +271,7 @@ priv fn ask_model(mut t: Talk) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.s
 }
 
 priv fn request_for(t: Talk) -> Request {
-    let tools = vitals.tools.all_tools(t.skills, t.kinds)
+    let tools = vitals.tools.all_tools(t.skills, t.kinds, t.turn.mode, t.helper, t.elsewhere, t.servers)
     let dir = vitals.core.agent_dir(t.turn.home, t.turn.agent)
     if t.openai {
         return Request {

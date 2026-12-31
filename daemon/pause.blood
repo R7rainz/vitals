@@ -25,7 +25,7 @@ pub fn pause(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
     // Stopped a moment ago.
     if !a.is_busy() && a.state != "needs_you" { return }
     // It asked the person something in this turn. The answer starts the next one.
-    if a.state == "needs_you" && !a.paused { return tell(id, "done", "Finished") }
+    if a.is_asking() && !a.paused { return tell(id, "done", "Finished") }
     let now = vitals.core.now_ms()
     let wait = vitals.accounts.wait_for(vitals.core.Hub.home(), now / 1000, model_of(a)) catch {
         _ => return tell(id, "error", "The account list (accounts.json) cannot be read. Fix or delete it.")
@@ -55,7 +55,8 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
         if stopped_meanwhile(a.id) { continue }
         let home = vitals.core.Hub.home()
         if vitals.accounts.free_for(home, now / 1000, model_of(a), a.session_account) is .Some(to) {
-            let soonest = (s.went.get_cloned(a.id) ?? 0) + MIN_GAP_MS
+            let last = s.went.get_cloned(a.id) ?? 0
+            let soonest = if vitals.core.has_passed(last, now, MIN_GAP_MS) { now } else { last + MIN_GAP_MS }
             if soonest <= now {
                 let text = vitals.accounts.goes_on_text(home, a.session_account, to, model_of(a), now)
                 if (try let_go_on(a, user, text, .Some(to.clone()))) is .Ok(_) {

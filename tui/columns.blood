@@ -118,6 +118,85 @@ pub fn App.toggle_list(mut a: App) {
     if a.list_open { a.go_to_list() } else { a.start_reading() }
 }
 
+/// The same from the box, where letters go on: beside the chat the list only comes or goes. In a narrow window the keys go there, and come
+/// back with it.
+fn App.flip_list(mut a: App) {
+    if a.accounts is .Some(_) { return }
+    if a.rows.is_empty() { return a.say("There are no agents yet", false) }
+    if !a.is_writing() && a.shows_list() && a.width < FULL_PANEL {
+        a.list_open = false
+        a.write()
+    } else if a.width < FULL_PANEL || !a.is_writing() || a.overview {
+        let wrote = a.is_writing()
+        a.toggle_list()
+        a.writing = wrote && a.pane is .Story
+    } else { a.list_open = !a.list_open }
+}
+
+/// Ctrl+H, J, K and L go to what is at the left, below, above and at the right, as between the windows of Vim: the list, the chat, its message
+/// box, and chats side by side. `false` when the key keeps its usual meaning: a new line in the box, and Ctrl+L where nothing is at the right.
+fn App.move_keys(mut a: App, code: u32) -> bool {
+    if a.accounts is .Some(_) || a.page is .Some(_) || a.overview || !a.asked.is_empty() { return false }
+    let in_list = a.pane is .List && !a.is_writing()
+    match code {
+        'h' => {
+            if a.is_split() && !in_list && a.focus > 0 { a.step_column(false) } else if !in_list {
+                if a.rows.is_empty() { a.say("There are no agents yet", false) } else {
+                    a.list_open = true
+                    a.go_to_list()
+                }
+            }
+            true
+        }
+        'l' => {
+            if in_list {
+                // In a narrow window the list lies over the chat.
+                if a.width < FULL_PANEL { a.list_open = false }
+                a.write()
+                return true
+            }
+            if !a.is_split() || a.focus + 1 >= a.columns.len() { return false }
+            a.step_column(true)
+            true
+        }
+        'k' => {
+            if a.is_writing() { a.writing = false }
+            true
+        }
+        'j' => {
+            if a.is_writing() { return false }
+            if !in_list { a.write_here() }
+            true
+        }
+        _ => false
+    }
+}
+
+/// Puts the helpers of the agent under the cursor out of sight, or shows them again. `false` when there is nothing to do.
+fn App.fold_team(mut a: App, away: bool) -> bool {
+    if a.rows.is_empty() || a.fresh { return false }
+    let at = a.row_at()
+    let row = a.rows[at]
+    let has = row.folded > 0 || at + 1 < a.rows.len() && a.rows[at + 1].depth > row.depth
+    if !has || away == (row.folded > 0) { return false }
+    if away { a.folded.insert(a.cursor.clone()) } else { let _ = a.folded.remove(a.cursor) }
+    a.lay_rows()
+    true
+}
+
+/// Shows agent `id` in the list, when a lead above it has its helpers out of sight.
+priv fn App.unfold_to(mut a: App, id: str) {
+    let next = if a.find(id) is .Some(i) { a.agents[i].parent.clone() } else { "" }
+    let opened = false
+    // As deep as there are agents, so a circle ends.
+    for _ in 0..a.agents.len() {
+        if next.is_empty() { break }
+        if a.folded.remove(next) { opened = true }
+        next = if a.find(next) is .Some(i) { a.agents[i].parent.clone() } else { "" }
+    }
+    if opened { a.lay_rows() }
+}
+
 /// Puts the keys on the list. It closes again with Enter, unless the person opened it to stay.
 pub fn App.go_to_list(mut a: App) {
     a.pane = .List
@@ -158,6 +237,7 @@ priv fn keep_place(mut places: Map<str, Place>, r: Reader) {
 pub fn App.go(mut a: App, id: str) {
     if a.find(id) is .None { return }
     if id != a.cursor && !a.cursor.is_empty() { a.before = a.cursor.clone() }
+    a.unfold_to(id)
     a.fresh = false
     a.cursor = id.clone()
     a.read = id.clone()
@@ -187,11 +267,15 @@ pub fn App.last_event(a: App) -> u64 { if a.find(a.reader.story.id) is .Some(i) 
 
 /// Adds a live event to the timeline that shows its agent. Returns whether it shows.
 fn App.follow(mut a: App, data: str) -> bool {
-    // Every agent's events pass here. Only those of open ones are worth reading.
+    // Every agent's events pass here. Only those of open ones are worth reading, and what the others are at, which the lists show.
     let known = a.reader.is_open() && data.contains("\"${a.reader.story.id}\"")
     for r in a.columns { if r.is_open() && data.contains("\"${r.story.id}\"") { known = true } }
-    if !known { return false }
+    if !known && !data.contains("\"phase\"") { return false }
     let e = std.json.decode<vitals.core.Event>(data) ?? return false
+    // Saved ones come again with the whole record. One without `heard` is of an older Vitals that goes on beside this window. It sends no signs of
+    // life, so nothing here may start to wait for them.
+    if !e.is_saved() && a.find(e.agent) is .Some(k) && (e.kind == "phase" || a.agents[k].heard > 0) { a.agents[k].apply(e) }
+    if e.kind == "phase" { return !e.is_life() }
     let i = a.column_of(e.agent) ?? return false
     let back = a.focus
     a.turn_to(i)

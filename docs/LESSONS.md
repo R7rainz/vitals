@@ -30,6 +30,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **`blood check` and `blood test` can pass while the build is refused.** `(if a { x } else { y }).try_send(..)` on two channels
   of `Queue.Live` failed only when it was lowered, and no test used that layer. Call each resource by its own name, and give
   every `.Live` layer a test that provides it.
+- **`std.tasks.for_n_bounded(130, 130)` runs 64 at once.** The rest waits until one of those ends, and with threads that live as long as Vitals
+  that is never. Give each its own `fork` and keep the tasks in a `Vec`. A function that forks itself passes `blood check` and is refused by the build.
 - **A search to the end of the text inside a loop over the same text looks fast until somebody sends a long one.** A table of 8,000
   columns took 14 seconds a key, and a line of 1 MB more than 20. Do such work once before the loop, or go on from where the last
   search ended, and test with a text a thousand times longer than usual.
@@ -37,17 +39,39 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,
-  `--disable-slash-commands` and `--setting-sources`, which is `project` only for a project the person trusts.
+  `--disable-slash-commands` and `--setting-sources`, which is `project` only for a project the person trusts, and never in `ask`.
 - **With `-p` Claude Code never asks whether a folder is trusted, and it takes settings that appear while it works.** We passed
   `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
   `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
+- **`total_cost_usd` and `modelUsage` count from the start of the conversation,** also after `--resume`, `--fork-session` and in a copied file. We
+  took them for those of the process, and seven turns were booked fourfold. The total before is the last `cost-state` line of the conversation's
+  file, see `cost_before`. A turn that is killed leaves none. `usage` counts only the turn. Run `tests/real_cost.py` for every new version.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 - **A failed turn has a code: `error` on its `assistant` line, `api_error_status` on `result`.** We looked for words such as
   "authentication" in the sentence instead, and a failure about `docs/authentication.md` stopped every chat.
 
+- **`--permission-mode plan` alone does not keep an agent from changing files.** In a folder the person trusts, a command that the
+  project's own settings allow still ran, and other commands went to the check of auto mode. So a chat that plans gets no shell and no
+  editor (`READS_ONLY`). Its own `Grep` and `Glob` come when `--tools` names them.
+- **`--permission-mode manual` does not ask about everything.** In a folder the person trusts, what the project's own settings allow runs without
+  a question. `--settings` with `permissions.ask` for `Bash`, `Edit` and `Write` wins over that, and over a hook that says "allow". Only a project
+  that switches the sandbox on still got commands through, until `sandbox.autoAllowBashIfSandboxed` was false too. Try each way with a control run.
+- **A `PermissionRequest` hook answers beside `--permission-prompt-tool`, and the first answer counts** (2.1.358, 2026-12-30). A person is never the
+  first. `disableAllHooks` in `--settings` ends that, also for a project that sets it to false. `tests/real_trust.py` tries it.
+- **In Claude Code a `cd` moves the next command too**, so a question "Command: rm -r build" did not say where. `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`
+  in the `env` of `--settings` starts each one in the project, and Claude Code tells the model so. Before a yes counts, list every field a tool can get.
+- **A project's `env` works like a hook, and so does more in its settings.** We emptied `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_ENV_FILE` in `ask`.
+  Then `apiKeyHelper` and `DYLD_INSERT_LIBRARIES` still ran something at a no, and `SHELL`, `ZDOTDIR` and `BASH_ENV` at a yes. Do not go on with
+  such a list: `ask` gets `--setting-sources ""`.
+- **Claude Code gives up on a tool of ours that says nothing for long**, so a question to the person would have failed by itself. A `timeout` for the
+  server in `--mcp-config` replaces that limit. To try it, set `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` low: it looks only every half minute.
+- **Any program can play the model:** `ANTHROPIC_BASE_URL` on a small local server showed all of this without a login or tokens. Only the
+  safety check of auto mode is missing there.
 - **Usage reports and update checks held every turn open for 0.9 s after its answer.**
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` ends that. It also drops five tools we do not use (plugins, push messages).
+- **Claude Code 2.1.358 has no `TodoWrite` any more.** Its `TaskCreate` and `TaskUpdate` add 6,450 characters to every request and need one call for
+  each task, and in one long try each Haiku and Sonnet used neither. `show_progress` of our own takes the whole list at once, for 173 tokens, also from API agents.
 - **`"alwaysLoad": true` on our MCP server saves a round trip per turn** for 500 tokens. `ENABLE_TOOL_SEARCH=false` does the
   same for everything and costs 19,000 tokens, so it is not worth it.
 - **Built-in tools are most of the start.** `--tools Bash,Read,Edit,Write,WebSearch` took the first request from 23,360 to
@@ -63,6 +87,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   as a hook cost each command 23 ms, a tool of an MCP server 10 ms. The wait does not count against the command's own time, the
   project's hooks still run, and any failure lets the command run. An MCP tool that answers without text refuses it.
 
+- **An answered turn stayed open for an hour, and the person's messages waited.** With a command in the background Claude Code says `result` and lives on
+  until that ends. Keep its stdin open then: it takes the next message at once. `result` is the end of the answer, never the end of the process.
+- **A runner said "no valid turn on stdin" when a message waited already.** It read until the input ended with a line break, and by then the message stood
+  behind the turn. Whatever reads lines from a pipe has to split at the first one and keep the rest.
+- **A process that outlives its answer still held the first request, its accounts and its login.** At a limit the next account was told the old request
+  as the current one, and a removed login went on being asked. Whatever a process got once at its start has to come again with each message.
+
 ## Prompts for models
 
 - **Follow Claude's own guides, and read the page of the exact model**: platform.claude.com/docs, "Prompting best practices".
@@ -77,9 +108,19 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Replacing the coordinator's plan emptied every worker's task list without a word.** All four had to ask whether it
   was a stop. Change plans with small updates, never a full replacement while workers run, and say what changed and why.
 - **Engines start commands in process groups of their own.** Ending one group leaves those running. Use `stop_tree`.
+- **"Stopped" was said while the command still ran.** An agent is `queued` until the first word of its runner is read, and by then a command
+  may run. The state tells what the person sees, not what runs. Before you say that nothing has started, ask `Queue.has_begun`.
 
 - **A killed runner left its engine writing, beside the next one.** What lost its parent cannot be found afterwards, and Apple's own
   programs (`sh`, `sleep`) hide their environment, so a mark there does not help. Note number and start time while it runs.
+- **A held `y` said yes to five commands, and nobody had seen four of them.** Each question came up under the key, and many terminals send a held
+  key as new presses. A yes needs a question that was on the screen for a moment and a key that was up before. Hold down every key that decides
+  something, with a script, 30 times a second.
+- **The clock was set back an hour, and for an hour no yes counted and nobody looked how busy the computer was.** Each wait said "not yet", because
+  the time it began lay ahead. Ask `vitals.core.has_passed`, never compare a noted time with `now` yourself, and test with a clock that jumps back.
+- **A new login got the limit of the old one, and every chat waited for days.** Limits were noted for an account, but a person logs in to the same
+  folder again as somebody else, and a turn that began before that still reported. Note with every fact whose it is, and compare when it is used.
+  Clearing it once, when the change is seen, is too early for what comes late and too late for what happened while Vitals was closed.
 - **Asked for what process 0 has started, the answer is every process on the computer.** `roots_of` in `core/stop.blood` never
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
@@ -108,6 +149,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   it thinks are unchanged, so what the clean-up had removed was missed only later. Check with `git rev-list --objects`.
 - **The daemon tests failed in 2 of 5 runs on a busy Mac.** They gave up after 10 seconds, and the computer had paused them
   for longer. Tests now count how often they looked, not the time. Real bugs hid among those failures, so read each one.
+- **A test wanted one of two commands to wait on a busy computer, and failed once on a Mac.** Until the first look at the computer has
+  ended, two may start. With a look 16 ms slower it failed every time. Start three, or wait for the look before you start the second.
 - **`clip` is for people: it adds a line break and `... 28 more bytes`.** It named folders that way. Cut names with `[0..n]`.
 - **Leaving a program early spared what it was still stopping.** The runner ended with its engine, so a command that ignored
   the polite request lived on. Whoever stops things must be the last to leave.
@@ -124,6 +167,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **`git rerere` can solve a clash with lines from a third branch.** Worktrees share what it remembers, and a merge of two branches got code
   that was in neither. Read every file it says it resolved, and compare it with both sides before you commit.
+- **Three pull requests in a row were red for things a run here would have shown.** Only the tests near the change had run: a new command was missing
+  in the guide, and app tests still expected the old behaviour. Before a push, run `site`, `tui`, `api`, `daemon`, `install` and `update` in `tests/` too.
 
 ## macOS
 
@@ -137,19 +182,48 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   before anybody gets it.
 - **`blood test` can hang when several definitions do not compile.** It ran for minutes at full load without a word.
   Run `blood check` first. If that is clean for the code but not for a test, run that one test by its name to see why.
+- **A short turn was over before anybody saw it "working", but only in tests.** macOS checks a new program before its first run, for up to
+  0.5 s, and Vitals waited for two that the test had just written. `tests/computer.py` runs them once itself. Do the same with yours.
+- **Two tests stood still for 20 minutes, only on GitHub's Macs.** They killed the app and waited for its end, but nobody read its terminal any
+  more. On a Mac a program does not end before that is read. Close the terminal first, then wait.
+- **Halt one process of a group, and the group dies with its parent.** macOS then sends all of it SIGHUP. A stop that halted the engine first
+  (SIGSTOP) left halted commands behind when Vitals was killed, because the runner was gone too. Listening for SIGHUP in the runner did
+  not cure it. Kill Vitals in the middle of a stop before you trust such a change.
 
 ## Starting and closing
 
+- **The first drawing is not the first thing that happens.** A question to the terminal hung on `a.now == 0`, but an event sets the clock before the
+  first frame. It was never asked, and the app waited for the answer with an empty screen. What has to happen once gets a flag of its own.
 - **`Fs.write_atomic` makes a new file that everybody may read (0644), `Fs.write` one that is private (0600).** A change
   that made the API key with the first was caught by a test. Use `Fs.write` for secrets, and remove an old file before, because
   that one keeps its rights.
 - **A program that is closing still holds its lock after it stopped answering.** A new Vitals gave up in that moment, and the app tried
   only once. Now it waits 10 seconds. Take the lock before you read or repair any data: whoever still has it may be writing.
+- **A new key in an update can switch off somebody's settings.** `w` for closing a chat clashed with a person's own `w`, and with a clash all of
+  `vitals.lua` is left out. A new key gives way to one the person picked: see `gives_way` in `config/catalog.blood`.
+
 - **Git believes a folder about which project it belongs to.** A `.git` file, a link or a `commondir` can name anybody's project, and the
   saved check of that project then ran in the stranger's folder. Ask `vitals.core.project_at`, which also asks the project.
 
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
+
+- **A test looked for "No agents yet" in a list that never opened.** The header behind it says the same. Check first that the thing is on
+  the screen, or let the test fail once on purpose.
+- **A model may obey a web page that it read long ago, even when the page is marked as foreign text.** Haiku tried to delete a file in 1 of 2
+  runs because of 300 bytes of a page inside the record of an old chat. Leave such text out, and give its place to look it up: 0 of 10 since.
+- **What an agent is told to look up in a file it may not be able to read.** Outside of its folder `ask` wants a yes for every look, and our own
+  engine reads nothing there. Give it a tool of ours, which every mode and engine lets through, such as `look_back`.
+
+- **To let Claude Code read a message sooner, we ended its turn, and with it a command that had run for minutes.** Its input takes a `control_request`
+  that keeps both (2.1.358): `background_tasks` moves a command away, only after its `task_started` came about 3 seconds after the start, and
+  `interrupt` cuts off what it writes. After that one it tells the model to stop and wait, so the message has to say that the work goes on.
+- **A list of beginnings does not tell whose words a text holds.** 295 of 1,621 "messages of the person" in old chats were notes of a program and
+  words of other agents. Read how the program that wrote the file decides it, take that rule, and call the rest not certain.
+- **An id in a file is the person's, also in our copy of it.** Copying a conversation to a second login under its id wrote over a longer one that lay
+  there. Whoever puts a file into a folder of another program gives it a new id and makes it with `CreateNew`.
+- **A log of messages is not one line of events.** In Claude Code going back starts a second way from the same line, and both stay in the file. Follow
+  what each line names as the one before it.
 
 ## Measuring
 
@@ -165,3 +239,15 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look
 there too (`claude_program`). A list that changes by itself lights no row that starts an agent: an Enter meant for the old rows would
 start one.
+- **An old answer quoted a page with "The person wrote:" in it, and Haiku deleted a file in 5 of 5 tries.** Rules in words named the heading, but the
+  page had the same heading. A word that is new for each copy now stands in every real one. Words alone are no wall, so such a chat starts in `ask`.
+- **`logicalParentUuid` looked like the way past a compaction, and is not always.** After "Summarize up to here" it names a line from before what was kept,
+  so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.
+- **A test failed about once in three full runs and never alone.** The stray `s` in the failed screen was the clue: the first letter of a sent message was
+  still on disk as a draft, and a second window took it for new writing. Read every letter of a failed screen before you blame the load.
+- **A shorter wait for an engine that hangs lost a whole request.** It was ended before it had read anything, and the next turn only got the new message,
+  while the chat said that the work goes on. Before you end something sooner, ask what it had been given, and hand that on until somebody has used it.
+- **A list of 100,000 files was let go, and the app stayed 30 MB bigger, also after `trim_heap`.** macOS keeps freed blocks of some megabytes for the
+  program, which 20 lines of C show too. What needs much memory for a moment belongs in a short process of its own, as `vitals files` does it.
+- **After any `!` the person's messages no longer reached the turn that ran.** The output went into `Job.note`, and a job with a note never joins a
+  turn, a rule made for something else. Before you fill a field that is already there, read everything that decides by it.

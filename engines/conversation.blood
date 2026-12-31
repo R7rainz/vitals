@@ -2,25 +2,70 @@
 /// writes the summary for an account that cannot take it over. Never touches anything else in those folders.
 namespace vitals.engines
 
-/// Copies one conversation to where the login in `to` looks for it. The old file stays. `false` when there is nothing to
-/// copy or it did not work. Then the account gets a summary.
-pub fn copy_conversation(from: str, to: str, session: str) -> bool needs { std.sys.Fs } {
-    if from == to || !vitals.core.is_safe_id(session) { return from == to }
-    // Claude Code makes the folder's name from the project's path. Finding it is safer than making the same one.
-    for project in std.sys.Fs.list("$from/projects") ?? return false {
-        let file = "$from/projects/${project.name}/$session.jsonl"
-        if !(std.sys.Fs.exists(file) ?? false) { continue }
-        let folder = "$to/projects/${project.name}"
-        // Half a conversation must never stand under the name of the whole one.
-        let half = "$folder/$session.vitals"
-        try {
-            std.sys.Fs.make_dir_all(folder)?
-            let _ = std.sys.Fs.copy_file(file, half)?
-            std.sys.Fs.rename(half, "$folder/$session.jsonl")?
-        } catch { std.sys.IoError { .. } => return false }
-        return true
+/// Copies one conversation to where the login in `to` looks for it, and returns its id there. Empty when there is nothing to copy or it did
+/// not work: then the account gets a summary. The copy has a new id, because the person can have the same conversation in both logins, with
+/// more in the other one. No file of theirs is ever written over.
+pub fn copy_conversation(from: str, to: str, session: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    if from == to { return session.clone() }
+    if !vitals.core.is_safe_id(session) { return "" }
+    let project = project_of(from, session) ?? return ""
+    let id = (std.Uuid.v4() ?? return "").text()
+    try {
+        std.sys.Fs.make_dir_all("$to/projects/$project")?
+        copy_new("$from/projects/$project/$session.jsonl", "$to/projects/$project/$id.jsonl")?
+    } catch { std.sys.IoError { .. } => return "" }
+    id
+}
+
+/// The folder in `folder`/projects that has this conversation. Claude Code makes its name from the project's path. Finding it is safer than
+/// making the same one.
+priv fn project_of(folder: str, session: str) -> Option<str> needs { std.sys.Fs } {
+    if !vitals.core.is_safe_id(session) { return .None }
+    for project in std.sys.Fs.list("$folder/projects") ?? return .None { if std.sys.Fs.exists("$folder/projects/${project.name}/$session.jsonl") ?? false { return .Some(project.name.clone()) } }
+    .None
+}
+
+/// What a conversation has cost before this turn, in millionths of a dollar. Claude Code goes on counting from there when it goes on with it or
+/// with a copy, and writes the new total into the file when it ends. Without such a line it begins with nothing.
+pub fn cost_before(folder: str, session: str) -> u64 needs { std.sys.Fs } {
+    let project = project_of(folder, session) ?? return 0
+    let cost: u64 = 0
+    let _ = try vitals.core.lines_back("$folder/projects/$project/$session.jsonl", { line =>
+        // Most lines are long, so only those that can be it are read as JSON.
+        if !line.contains("\"cost-state\"") { return true }
+        let v = std.json.Value.parse(line) ?? return true
+        if text_at(v, "type") != "cost-state" { return true }
+        cost = micros_at(v, "totalCostUSD")
+        false
+    })
+    cost
+}
+
+const PIECE: u64 = 1024 * 1024
+
+/// Fails when `to` is there already. Half a copy goes again.
+priv fn copy_new(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.sys.Fs.open(from, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move source)
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(to), std.sys.OpenHow.CreateNew, 384)? // 0600, for nobody else to read
+    defer std.sys.Fs.close_quiet(move fd)
+    try {
+        let at: u64 = 0
+        loop {
+            let piece = std.bytes.Bytes.new()
+            if std.sys.Fs.read_at(source, at, PIECE, mut piece)? == 0 { return }
+            at += piece.len()
+            std.sys.Fs.write_all(fd, piece.view_of())?
+        }
+    } catch {
+        err => { std.sys.Fs.remove(to) ?? (); fail err }
     }
-    false
+}
+
+/// Takes a copy away that `copy_conversation` just made in `to` and nothing went on with. `id` is the one it gave.
+pub fn drop_copy(to: str, id: str) needs { std.sys.Fs } {
+    if !vitals.core.is_safe_id(id) { return }
+    for project in std.sys.Fs.list("$to/projects") ?? [] { std.sys.Fs.remove("$to/projects/${project.name}/$id.jsonl") ?? () }
 }
 
 /// The folder Claude Code uses for this account.
@@ -60,6 +105,10 @@ pub fn summary_of(events: Vec<vitals.core.Event>) -> str {
             "say" => {
                 answer = clip(e.text, MAX_WORDS)
                 steps.push("Said: ${clip(e.text, 600)}")
+            }
+            "need" => {
+                answer = clip(e.text, MAX_WORDS)
+                steps.push("Offered this plan: ${clip(e.text, 600)}")
             }
             "tool" => steps.push("Step: ${e.text}${if e.why.is_empty() { "" } else { " (${clip(e.why, 200)})" }}")
             "changed" => for line in e.detail.lines() {

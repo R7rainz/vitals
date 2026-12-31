@@ -104,7 +104,15 @@ test "a parent does not hear from a helper that was cut off until it went on and
             // One that a person cut off for good says so at once.
             let _ = Hub.record(Event { kind: "user", agent: "h1", why: "lead" })?
             let _ = Hub.record(Event { kind: "stopped", agent: "h1" })?
+            let last = Hub.collect("lead")?
+            assert last.len() == 1 && Hub.collect("lead")?.is_empty()
+            // The lead was stopped a moment before it could be told. It hears it after its next turn.
+            Hub.add(Agent { id: "lead", name: "Lead", dir: "/" })?
+            let _ = Hub.record(Event { kind: "stopped", agent: "lead" })?
+            assert Hub.record(Event { kind: "user", agent: "lead", why: "helpers" })? is .None && Hub.record(Event { kind: "user", agent: "lead", why: "h1" })? is .None
+            Hub.not_told(last)
             assert Hub.collect("lead")?.len() == 1
+            assert Hub.record(Event { kind: "user", agent: "lead", why: "you" })? is .Some(_)
         }
     }
 }
@@ -129,6 +137,29 @@ test "a turn that ends while nothing can be saved still ends, and its number sta
                 let a = Hub.find("a1") ?? { assert false; return }
                 assert a.state == state
                 assert a.last_seq == started.seq
+            }
+        }
+    }
+}
+
+test "a lead no longer waits for a helper that the person closed before it had finished" {
+    for (kind, why) in [("stopped", "cut_off"), ("need", "")] {
+        provide { std.sys.Host } {
+            let tmp = std.test.TempDir.with_prefix("vitals")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            provide { Hub.Live(tmp.path(), []) } {
+                for id in ["h1", "w1"] { Hub.add(Agent { id: id.clone(), name: id.clone(), dir: "/", parent: "lead" })? }
+                let _ = Hub.record(Event { kind: "user", agent: "h1", why: "lead" })?
+                assert Hub.record(Event { kind: "closed", agent: "h1", why: "you" })? is .None // it works
+                let _ = Hub.record(Event { kind: kind.clone(), agent: "h1", why: why.clone(), text: "Which colour?" })?
+                assert Hub.collect("lead")?.is_empty()
+                assert Hub.record(Event { kind: "closed", agent: "h1", why: "lead" })? is .None
+                assert Hub.record(Event { kind: "closed", agent: "h1", why: "you" })? is .Some(_)
+                assert Hub.collect("lead")?.len() == 1
+                // One that needs its result does not start without it.
+                let _ = Hub.record(Event { kind: "waits", agent: "w1", text: "Waits", call: "h1" })?
+                let off = Hub.take_ready("lead")
+                assert off.len() == 1 && off[0].1.starts_with("h1 was ")
             }
         }
     }

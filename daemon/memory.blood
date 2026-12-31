@@ -1,0 +1,68 @@
+/// Says once when the memory is about to run out, with what takes most of it. That is all: nothing here ever holds an agent back or ends
+/// something. It looks only while a turn runs, and on the thread of `machine.blood`, so no turn waits for a look either.
+namespace vitals.daemon
+
+/// Memory runs out below the first share that is free. Only after the second one was free again may the line come another time.
+const FREE: (f64, f64) = (0.1, 0.25)
+
+/// Whether it is to be said now, and whether memory counts as short from now on.
+fn is_news(short: bool, free: f64) -> (bool, bool) {
+    if short { (false, free < FREE.1) } else { (free < FREE.0, free < FREE.0) }
+}
+
+/// One look. Returns what to pass as `short` next time. With no app open nobody would read it, so then it is still to be said.
+fn look_at_memory(short: bool) -> bool needs { http.SseHub, std.sys.Process } {
+    let free = if std.os.linux() { linux_free(said_by(["cat", "/proc/meminfo"])) } else { mac_free(said_by(["sysctl", "-n", "kern.memorystatus_level"])) }
+    let (say, now) = is_news(short, free)
+    if !say { return now }
+    let table = if std.os.linux() { linux_tasks(said_by(["/bin/sh", "-c", "getconf PAGESIZE; cat /proc/[0-9]*/stat 2>/dev/null; true"])) } else { mac_tasks() }
+    let n = vitals.insight.Notice { title: "Memory is almost full", text: memory_text(table, std.sys.Process.pid().to_u64()), agent: "" }
+    http.SseHub.publish("all", http.SseFrame { event: "notice", data: std.json.encode(n) }) > 0
+}
+
+/// In percent. What cannot be read is no reason to say anything.
+fn mac_free(text: str) -> f64 { (std.num.parse_f64(text.trim()) ?? 100.0) / 100.0 }
+
+fn linux_free(text: str) -> f64 {
+    let total = kilobytes(text, "MemTotal:")
+    if total == 0 { 1.0 } else { kilobytes(text, "MemAvailable:").to_f64() / total.to_f64() }
+}
+
+/// The largest program that is not ours and all agents together, the larger one first. `me` is the daemon. Short, because it is one line.
+fn memory_text(all: Vec<Task>, me: u64) -> str {
+    let agents = agents_of(all, me)
+    let sums: Map<str, u64> = Map.new()
+    let ours: u64 = 0
+    let most: u64 = 0
+    let name = ""
+    for t in all {
+        if agents.contains(t.row.pid) {
+            ours += t.memory
+            continue
+        }
+        let program = app_name(t.program)
+        let sum = (sums.get_cloned(program) ?? 0) + t.memory
+        let _ = sums.insert(program.clone(), sum)
+        if sum > most {
+            most = sum
+            name = program.clone()
+        }
+    }
+    let parts: Vec<(u64, str)> = []
+    if most > 0 { parts.push((most, name)) }
+    if ours > 0 { parts.push((ours, "your agents")) }
+    parts.sort_by({ a, b => b.0.cmp(a.0) })
+    "${std.text.join(["$who ${gigabytes(bytes)}" for (bytes, who) in parts], ", ")}. Close what you can spare. The agents go on"
+}
+
+priv fn gigabytes(bytes: u64) -> str {
+    let tenths = bytes / (1024 * 1024 * 1024 / 10)
+    "${tenths / 10}.${tenths % 10} GB"
+}
+
+/// A program as the person knows it: the many processes of a browser are all in one `.app`.
+fn app_name(program: str) -> str {
+    for part in program.split("/") { if part.ends_with(".app") { return part[0..part.len() - 4].clone() } }
+    let parts = program.split("/")
+    parts[parts.len() - 1].clone()
+}

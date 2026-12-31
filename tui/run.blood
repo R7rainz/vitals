@@ -6,6 +6,10 @@ namespace vitals.tui
 const TICK_MS: u64 = 1000
 /// Between two steps of a text that moves because the mouse is behind its edge.
 const BEAT_MS: i64 = 50
+/// The longest that the first picture waits for the terminal to say its colours. One on this computer needs a few milliseconds.
+const ANSWER_MS: i64 = 100
+/// Asks for the colour of its text, and then for what every terminal answers. The terminal package asks for the one of its ground.
+const ASK_TEXT: str = "\u{1b}]10;?\u{1b}\\\u{1b}[c"
 
 pub extern service Handlers { fn signal(signo: i32, handler: u64) -> u64 = "signal" }
 
@@ -40,6 +44,10 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
     provide { http.DnsLookup, http.ClientFetch(local), http.TlsNone } {
         let config = tui.RunConfig { title: "Vitals", tick_ms: TICK_MS }
         let screen = tui.Runtime.new<Msg>(80, 24, .Dark, terminal.caps_from_env(), config)
+        // On the heartbeat a bar shows where letters go, and hides none of them.
+        screen.set_cursor_shape(.Bar)
+        // Then the package paints no ground either, and asks again when the person switches the terminal to light or dark.
+        screen.set_ground_follow(true)
         let wake = terminal.WakeChannel.open()
         defer terminal.WakeChannel.close(move wake)
         let inbox = std.sync.Channel.new<Msg>(64)
@@ -52,6 +60,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         defer std.sync.Channel.release(move panes)
         let files = std.sync.Channel.new<Call>(0)
         defer std.sync.Channel.release(move files)
+        let shown = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move shown)
         let beats = std.sync.Channel.new<i64>(1)
         defer std.sync.Channel.release(move beats)
         let mux = terminal.caps_from_env().mux
@@ -60,7 +70,9 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         let waker = wake.waker()
         let view = load_view(at.home)
         let drafts = load_drafts(at.home)
-        let app = App { start, port: port.to_u64(), here, user_home, old_draft: drafts.get_cloned("") ?? "", drafts, list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, opening: true, fresh: true, writing: true, pane: .Story, beside }
+        // The console of Linux without a desktop has no dots in its letters. No other terminal says so.
+        let look = Look { dots: (std.sys.Env.var("TERM") ?? "") != "linux" }
+        let app = App { look, start, port: port.to_u64(), here, user_home, old_draft: drafts.get_cloned("") ?? "", drafts, list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, answers: 0, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
             let listener = fork { listen(at, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
@@ -68,19 +80,33 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
             // Pictures and an update have a queue of their own, so none of them holds up a message.
             let filer = fork { make_calls(at, clipboard, vars, files, inbox.sink(), waker) }
             let pane_opener = fork { keep_panes(opener, panes, inbox.sink(), waker) }
+            let shower = fork { vitals.core.hold_shown(at.home, shown) }
             let clock = fork { keep_time(beats, inbox.sink(), waker) }
             let status = tui.run(
                 mut screen, mut app, config, wake, inbox,
                 { mut a, mut v =>
+                    if !a.colours_asked {
+                        a.colours_asked = true
+                        tell_terminal(ASK_TEXT)
+                        a.beating = beats.try_send(ANSWER_MS) is .Ok(_)
+                        if !a.beating { a.answers = ANSWERS }
+                    }
+                    a.look.plain = !(v.color_depth() is .Truecolor)
                     a.learn_branch()
                     a.learn_cells(at.home, (v.width().to_u64(), v.height().to_u64()), v.color_depth(), mux, clipboard.remote)
                     a.fit(v.width().to_u64(), v.height().to_u64(), vitals.core.now_ms())
                     learn_zone(mut a)
                     // Before the frame, so a picture is there when its cells are.
                     tell_terminal(a.picture_codes())
-                    a.draw(mut v)
+                    a.colour_caret(v.color_depth())
+                    if a.answers >= ANSWERS { a.draw(mut v) }
+                    if !a.beating && a.is_moving() { a.beating = beats.try_send(a.frame_ms().to_i64()) is .Ok(_) }
                     // A new size can open a timeline.
                     send_calls(mut a, calls, panes, files)
+                    if a.shown() != a.shown_told {
+                        a.shown_told = a.shown()
+                        let _ = shown.try_send(a.shown_told.clone())
+                    }
                     a.save_drafts(at.home, false)
                     // A pane is not where the person left the app.
                     if a.beside.mark.is_empty() { a.save_view(at.home) }
@@ -100,6 +126,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                 { mut a, ev, raw =>
                     a.now = vitals.core.now_ms()
                     a.dropped = if ev is .Paste { span } { files_in(std.bytes.to_str(raw[span.off..span.off + span.len]) ?? "") } else { [] }
+                    if ev is .Background { rgb: .None, .. } { tell_terminal(ASK_TEXT) }
                     let act = a.on_event(ev, raw)
                     if act is .Quit { tell_terminal(a.drop_pictures()) }
                     send_calls(mut a, calls, panes, files)
@@ -114,6 +141,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
             pane_opener.cancel()
             filer.cancel()
             clock.cancel()
+            shower.cancel()
             status
         }
         // It never drew anything, which is so only without a terminal.
@@ -122,9 +150,24 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
     }
 }
 
+/// On a ground that is painted the caret gets the colour of bold text, for the terminal's own may not be seen there. Every way out, also a
+/// crash, gives the terminal its own again.
+priv fn App.colour_caret(mut a: App, depth: std.sys.ColorDepth) needs { std.os.Libc, std.os.ExitCleanup } {
+    let wanted: Option<ui.tokens.PackedColor> = if a.look.paints { .Some(a.look.strong) } else { .None }
+    if depth is .Mono || a.caret == wanted { return }
+    a.caret = wanted
+    let on = std.bytes.Bytes.with_capacity(16)
+    if wanted is .Some(colour) {
+        let c = colour.raw()
+        terminal.write_cursor_color(mut on, (c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8())
+    } else { terminal.write_cursor_color_reset(mut on) }
+    // 1 is the place of this colour among what the way out puts back.
+    let _ = std.os.term_exit_set_prop_for(1, 1, 1, on.view_of(), b"\x1b]112\x07")
+}
+
 /// The clock on the wall, looked at once a minute, because people travel and clocks change.
 priv fn learn_zone(mut a: App) needs { std.sys.Clock } {
-    if a.zone_at > 0 && since(a.zone_at, a.now) < 60_000 { return }
+    if a.zone_at > 0 && !vitals.core.has_passed(a.zone_at, a.now, 60_000) { return }
     a.zone_at = a.now
     let now = std.time.Timestamp { ns: a.now.to_i64() * 1_000_000 }
     let here = std.time.local(now) ?? return
@@ -172,7 +215,7 @@ priv fn App.learn_cells(mut a: App, home: str, size: (u64, u64), depth: std.sys.
 
 priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>, panes: std.sync.Channel<Call>, files: std.sync.Channel<Call>) {
     for c in a.calls {
-        if c is .OpenPane { .. } | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else if c is .Look { .. } | .OpenFile { .. } | .Picture { .. } | .Install { let _ = files.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
+        if c is .OpenPane { .. } | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else if c is .Look { .. } | .Files { .. } | .OpenFile { .. } | .Picture { .. } | .Install { let _ = files.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
     }
     a.calls.clear()
 }

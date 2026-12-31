@@ -10,6 +10,10 @@ pub struct Turn {
     pub accounts: Vec<str> = []
     pub session: str = ""
     pub session_account: str = ""
+    /// Whether `session` is still the person's own in Claude Code. It goes on under another id then, and nothing is written into it.
+    pub theirs: bool = false
+    /// The line of `session` after which it goes on, empty for its end.
+    pub held_at: str = ""
     /// The agent's events numbered below this are what happened before the prompt.
     pub before: u64 = 0
     /// Those in words, for an account that has not seen them. The runner fills it in when it needs to.
@@ -18,6 +22,8 @@ pub struct Turn {
     pub role: str = ""
     pub model: str = ""
     pub effort: str = ""
+    /// See `core/mode.blood`.
+    pub mode: str = "auto"
     pub home: str
     pub port: u64 = 0
     /// The project's check command. When set, the runner runs only this and prints one `check` event.
@@ -25,6 +31,9 @@ pub struct Turn {
     /// Longest that command may take.
     pub check_seconds: u64 = 600
 }
+
+/// Whether this account knows the conversation. Then it goes on in it, or in a copy.
+fn Turn.goes_on_with(t: Turn, account: str) -> bool { !t.session.is_empty() && t.session_account == account }
 
 /// How one engine's attempt at a turn ended.
 pub enum Ending {
@@ -47,6 +56,32 @@ pub fn emit(e: vitals.core.Event) needs { std.sys.Stdio } {
     line.push("\n")
     let _ = try std.sys.Stdio.write_out(line)
 }
+
+/// How often a runner tells that its engine lives.
+const ALIVE_NS: u64 = 5_000_000_000
+
+/// To be called each time the runner has looked for output of the engine. `spoke` is whether there was any, also when nothing else is made of
+/// it. Without any the process has to be there.
+pub fn note_life(mut child: std.sys.IoChild, spoke: bool, mut told: Told) needs { std.sys.Stdio, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if !told.is_due(spoke, now) || !spoke && !((try child.try_wait()) is .Ok(.None)) { return }
+    emit(vitals.core.Event.alive(spoke))
+}
+
+/// When a runner told last that its engine said something, and when that it was only there.
+@derive(std.Default)
+pub struct Told { spoke: u64 = 0, was_there: u64 = 0 }
+
+/// Whether it is time to tell it again, and keeps that it was. A word counts for more: that it is there never delays that it spoke.
+fn Told.is_due(mut t: Told, spoke: bool, now: u64) -> bool {
+    let last = if spoke { t.spoke } else { std.num.max<u64>(t.spoke, t.was_there) }
+    if now - last < ALIVE_NS { return false }
+    if spoke { t.spoke = now } else { t.was_there = now }
+    true
+}
+
+/// Whether `clip` took something away.
+pub fn is_clipped(text: str) -> bool { text.ends_with(" more bytes") && text.contains("\n... ") }
 
 /// `text` cut to `max` bytes on a character boundary, saying how much was left out.
 pub fn clip(text: str, max: u64) -> str {

@@ -2,7 +2,7 @@
 namespace vitals.daemon
 
 fn deleted(route: u32, id: str) -> http.Response
-    needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process }
 {
     try {
         match route {
@@ -23,12 +23,23 @@ priv fn find_deleted(id: str) -> vitals.core.DeletedChat needs { vitals.core.Hub
 
 /// Puts the chat back among the others with its whole history. What did not come back with it is said in the chat.
 priv fn bring_back(id: str) -> vitals.core.Agent
-    needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { No }
+    needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { No }
 {
     let home = vitals.core.Hub.home()
     if find_deleted(id)?.name.is_empty() { fail No { status: 422, message: "This chat cannot be read, so it cannot come back. Its files stay in ${vitals.core.deleted_dir(home)}" } }
     let back = vitals.core.Hub.take_back(id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The chat could not be brought back ($kind)" } }
     let .Some(a) = back else { fail No { status: 409, message: "The chat could not be brought back. Is it open already?" } }
+    try {
+        follow_lead(a)?
+        // Also for one that was not closed, so its lead sees that the person wants it.
+        must_save(vitals.core.Event { kind: "opened", agent: id.clone(), why: "you" })?
+    } catch {
+        No { status, message } => {
+            // Rather gone again than freer than its lead.
+            vitals.core.Hub.put_aside(id) ?? ()
+            fail No { status, message }
+        }
+    }
     let missing: Vec<str> = []
     let copy = copy_again(home, a)
     if !copy.is_empty() { missing.push(copy) }

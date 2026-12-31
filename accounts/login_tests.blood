@@ -2,6 +2,10 @@ namespace vitals.accounts
 
 test "a login is only what Claude Code says plainly" {
     assert read_login(r#"{"loggedIn":true,"authMethod":"claude.ai","email":"a@example.com","orgId":"o1","loginExpiresAt":null}"#) == Login { works: true, email: "a@example.com", org: "o1" }
+    // What Claude Code 2.1.358 says.
+    assert read_login(r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"a@example.com","orgId":"o1","orgName":"Shop","subscriptionType":"max"}"#).org_name == "Shop"
+    assert read_login(r#"{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}"#).nobody
+    for unclear in ["", "not json", "{}", r#"{"loggedIn":"false"}"#, r#"{"loggedIn":null}"#] { assert !read_login(unclear).nobody }
     for no in ["", "not json", "{}", "[]", r#"{"loggedIn":false,"email":null}"#, r#"{"loggedIn":"true"}"#] { assert !read_login(no).works }
 }
 
@@ -11,6 +15,21 @@ test "the same address in another team is another login" {
     for other in [Login { org: "o2", ..one.clone() }, Login { email: "b@example.com", ..one.clone() }, Login { works: false, ..one.clone() }] { assert !one.is_same(other) }
     // An answer without an address proves nothing.
     assert !Login { works: true }.is_same(Login { works: true })
+}
+
+test "the file that hints at another login is the one of that folder" {
+    let vars: Vec<(str, str)> = [("HOME", "/me"), ("CLAUDE_CONFIG_DIR", "/shared")]
+    assert profile_path("/own", vars) == "/own/.claude.json" && profile_path("", vars) == "/shared/.claude.json" && profile_path("", vars[0..1].to_vec()) == "/me/.claude.json"
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/.claude.json"
+        assert profile_mark(path).is_empty() && profile_mark(tmp.path()).is_empty()
+        for (text, mark) in [("", ""), ("[]", ""), ("{\"oauthAccount\":7}", " "), ("{\"oauthAccount\":{\"emailAddress\":\"a@example.com\",\"organizationUuid\":\"o1\",\"flags\":{}}}", "a@example.com o1")] {
+            std.sys.Fs.write(path, std.bytes.of_str(text))?
+            assert profile_mark(path) == mark
+        }
+    }
 }
 
 test "a new login gets a free name and a folder nobody else can read" {

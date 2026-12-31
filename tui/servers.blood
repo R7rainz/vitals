@@ -1,0 +1,63 @@
+/// `/servers`: the person's own MCP servers, which of them run, and switching one off or on. It asks for them only while its list is open.
+namespace vitals.tui
+
+/// How often the open list looks again.
+const SERVERS_AGE_MS: u64 = 2_000
+
+@derive(std.Json)
+struct SwitchedServer { dir: str, from: str, name: str, on: bool }
+
+/// Runs before every frame.
+fn App.look_at_servers(mut a: App) {
+    let line = a.command_line()
+    if !(line.starts_with("/servers ") || line.starts_with("/mcp ")) || !(a.link is .Online) { return }
+    let dir = a.dir_now()
+    if a.servers_of != dir { a.servers = .None } else if a.now < a.servers_at + SERVERS_AGE_MS { return }
+    a.servers_of = dir.clone()
+    a.servers_at = a.now
+    a.calls.push(.Servers { dir })
+}
+
+fn App.offer_servers(a: App, line: str, typed: str) -> Vec<Offer> {
+    let same = Run.Write { text: line.clone() }
+    let .Some(all) = a.servers else { return [Offer { group: "MCP servers", text: "looking", about: "in the settings of Claude Code", run: same, fill: line.clone() }] }
+    if all.is_empty() { return [Offer { group: "MCP servers", text: "none yet", about: "add one in a terminal with: claude mcp add", run: same, fill: line.clone() }] }
+    let rows: Vec<Offer> = []
+    for s in all {
+        let name = clean(s.name, false)
+        let run = match s.why_not {
+            "" | "off" => Run.Server { from: s.from.clone(), name: s.name.clone(), on: s.why_not == "off" }
+            "trust" => Run.Line { text: "/trust" }
+            _ => same.clone()
+        }
+        rows.push(Offer { group: server_group(s.from), text: name.clone(), about: server_state(s), run, fill: "$line$name", now: s.runs })
+    }
+    rows.sort_by({ (x: Offer, y: Offer) -> std.Ordering => x.group.cmp(y.group) })
+    ranked(rows, typed, 0)
+}
+
+priv fn server_group(from: str) -> str {
+    match from { "project" => "MCP servers of this project (.mcp.json)", "here" => "Your MCP servers, only here", _ => "Your MCP servers" }
+}
+
+/// What it does now, and what Enter does.
+fn server_state(s: vitals.daemon.ServerView) -> str {
+    let what = if s.what.is_empty() { "" } else { ".  ${bare(s.what)}" }
+    let tools = if s.tools is .Some(n) { if n == 1 { ", 1 tool" } else { ", $n tools" } } else { "" }
+    match s.why_not {
+        "" => {}
+        "off" => return "off$tools.  Enter switches it on$what"
+        // First what a yes is about, because a narrow window shows only the beginning.
+        "trust" => return "needs your yes: ${bare(s.what)}"
+        "other" => return "not used: another one has the same name"
+        why => return clean(why, false)
+    }
+    let users = std.text.join([clean(u, false) for u in s.users], ", ")
+    let now = if s.runs { "runs for $users$tools" } else if !s.problem.is_empty() { "did not work the last time: ${clean(s.problem, false)}" } else { "ready, starts when an agent needs it$tools" }
+    "$now.  Enter switches it off$what"
+}
+
+/// The list stays, for the next one.
+fn App.switch_server(mut a: App, from: str, name: str, on: bool) { a.calls.push(.SwitchServer { body: std.json.encode(SwitchedServer { dir: a.dir_now(), from: from.clone(), name: name.clone(), on }) }) }
+
+fn App.servers_came(mut a: App, text: str) { a.servers = .Some(std.json.decode<Vec<vitals.daemon.ServerView>>(text) ?? []) }

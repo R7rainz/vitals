@@ -70,14 +70,18 @@ priv fn part_of(l: Line, from: u64, to: u64) -> str {
     if !l.whole.is_empty() && b >= shown.str_width() { return l.whole[std.num.min<u64>(byte_at(l.whole, a), l.whole.len())..].clone() }
     let text = shown[start..std.num.max<u64>(byte_at(shown, b), start)].clone()
     if start > 0 { return text }
-    "${std.text.repeat(" ", l.own)}${if text.starts_with("• ") && l.pieces[0].text == "• " { "- ${text["• ".len()..]}" } else { text }}"
+    // The signs of a list are ours. Copied, they are Markdown again.
+    for (sign, written) in [("• ", "- "), ("☐ ", "- [ ] "), ("✓ ", "- [x] ")] {
+        if text.starts_with(sign) && l.pieces[0].text == sign { text = "$written${text[sign.len()..]}" }
+    }
+    "${std.text.repeat(" ", l.own)}$text"
 }
 
 /// The lines of item `i` as they are on the screen, in `width` cells of text.
 fn App.lines_in(a: App, r: Reader, i: u64, width: u64) -> Vec<Line> {
     let item = r.story.items[i]
     if item.kind is .Pulse { return a.pulse_lines(r, i, width) }
-    lines_of(item, if item.kind is .Asked | .Wrote { a.who(item.why) } else { Name {} }, a.look, width)
+    lines_of(item, if item.kind is .Asked | .Wrote { a.who(item.why) } else { "" }, a.look, width)
 }
 
 /// Row `n` of item `i` in the timeline in focus.
@@ -130,7 +134,7 @@ fn App.spot_at(a: App, col: u64, row: u64) -> Option<Spot> {
     if r.story.items.is_empty() { return .None }
     let range = r.heights.visible_range(r.page, 0)
     let y = range.offset_y + std.num.min<i64>(std.u64.saturating_sub(row, a.talk_top()).to_i64(), r.page - 1)
-    let col = std.u64.saturating_sub(col, a.story_left() + a.before_in(a.focus))
+    let col = std.u64.saturating_sub(col, a.story_left() + a.margin_in(a.focus))
     let last: Option<Spot> = .None
     for i in range.first..range.end {
         let (top, tall) = (r.heights.top(i), r.heights.height(i))
@@ -216,6 +220,11 @@ priv fn App.extend(mut a: App, start: Spot) {
 /// Goes on while the mouse rests behind the edge.
 fn App.on_beat(mut a: App) {
     a.beating = false
+    // The terminal did not say its colours in time.
+    if a.answers < ANSWERS {
+        a.answers = ANSWERS
+        let _ = a.put_on()
+    }
     let .Some(p) = a.press else { return }
     if !p.held || a.pull == 0 { return }
     let start = p.spot
@@ -362,7 +371,7 @@ priv fn App.whole_chat(a: App) -> str {
     let voice = ""
     for x in a.reader.story.items {
         let who = match x.kind {
-            .Asked | .Wrote => if x.why is "" | "you" { "You" } else { a.who(x.why).text }
+            .Asked | .Wrote => if x.why is "" | "you" { "You" } else { a.who(x.why) }
             .Say | .Live | .Question | .Step => a.name_of(a.reader.story.id)
             _ => continue
         }

@@ -39,6 +39,15 @@ test "the newest steps are kept in two letters each" {
     assert a.beats == "r.".repeat(60)
 }
 
+test "a step the person said no to did not fail" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    for (n, detail, beats) in [(1u64, "$SAID_NO. Do not", "x0"), (2, "Too risky", "x0f0")] {
+        a.apply(step(1000, "Bash"))
+        a.apply(Event { ok: false, why: REFUSED, detail: detail.clone(), ..at(1000, n, "result", "") })
+        assert a.beats == beats && a.failed_steps == n - 1
+    }
+}
+
 test "a question outlives the end of the turn that asked it" {
     let a = Agent { id: "a", name: "A", dir: "/" }
     a.apply(at(1, 1, "user", "hi"))
@@ -109,6 +118,46 @@ test "work for a lead stays work for that lead, whoever pushes it on" {
     assert h.asked_by == "you"
 }
 
+test "a finished chat closes with all it has, and work opens it" {
+    let h = Agent { id: "h", name: "H", dir: "/", parent: "a" }
+    h.apply(at(1000, 1, "user", "Do it"))
+    let by_lead = Event { why: "a", ..at(2000, 9, "closed", "Closed") }
+    let by_person = Event { why: "you", ..by_lead.clone() }
+    assert !h.takes(by_lead) && !h.takes(by_person)
+    h.apply(at(1500, 2, "done", "It is ready"))
+    assert h.is_finished() && h.takes(by_lead)
+    let before = h.clone()
+    h.apply(by_lead)
+    assert h.closed == "a" && !h.takes(by_person)
+    assert std.json.encode(Agent { closed: "", last_seq: before.last_seq, updated: before.updated, heard: before.heard, ..h.clone() }) == std.json.encode(before)
+    for kind in ["user", "message", "opened"] {
+        let x = h.clone()
+        x.apply(at(3000, 10, kind, "More"))
+        assert x.closed.is_empty()
+    }
+    // What the person may still want to see. They can close it, its lead cannot.
+    for x in [Agent { state: "failed", ..before.clone() }, Agent { state: "needs_you", ..before.clone() }, Agent { cut_off: true, state: "stopped", ..before.clone() }, Agent { wakes: 9000, ..before.clone() }] {
+        assert !x.takes(by_lead) && x.takes(by_person)
+    }
+    // A step is asked about in a turn that runs, so nobody closes it.
+    let asks = Agent { state: "needs_you", asks_step: true, ..before.clone() }
+    assert !asks.takes(by_lead) && !asks.takes(by_person)
+}
+
+test "a closed chat keeps its mode, and one that its lead gets goes for it too" {
+    let h = Agent { id: "h", name: "H", dir: "/", parent: "a", mode: PLAN }
+    h.apply(Event { why: PLAN, ..at(1000, 1, "need", "Carry out this plan?") })
+    h.apply(Event { why: "you", ..at(2000, 2, "closed", "Closed") })
+    assert h.closed == "you" && h.mode == PLAN && h.question == 1
+    h.apply(Event { detail: std.json.encode(Setup { name: "H", model: "", effort: "", mode: ASK }), ..at(3000, 3, "setup", "") })
+    assert h.closed == "you" && h.mode == ASK
+    let same = std.json.decode<Agent>(std.json.encode(h))?
+    assert same.closed == "you" && same.mode == ASK && same.question == 1
+    // The mode the person saw comes with what opens it.
+    h.apply(Event { why: "you", mode: PLAN, ..at(4000, 4, "user", "Go on") })
+    assert h.closed.is_empty() && h.mode == ASK && h.turn_mode == PLAN
+}
+
 test "an agent without an account waits, and waiting is not work" {
     let a = Agent { id: "a", name: "A", dir: "/", parent: "lead" }
     a.apply(Event { why: "lead", ..at(1000, 1, "user", "hi") })
@@ -126,22 +175,77 @@ test "an agent without an account waits, and waiting is not work" {
     assert !a.paused && a.state == "stopped" && a.worked_ms == 2000
 }
 
-test "one that waits for the computer says so until it goes on, and only while it has a turn" {
+test "a question about a step belongs to the turn that runs, and ends with it" {
     let a = Agent { id: "a", name: "A", dir: "/" }
-    let waits = Event { ok: false, ..at(1100, 2, "busy", "") }
-    assert !a.takes(waits)
+    let ask = Event { why: STEP, ..at(3000, 4, "need", "Run this?") }
+    for e in [at(1000, 1, "user", "hi"), at(1000, 2, "status", "Starting"), at(2000, 3, "tool", "Runs tests"), ask] { a.apply(e) }
+    assert a.state == "needs_you" && a.question == 4 && a.asks_step && !a.is_asking() && a.worked_ms == 2000
+    // What runs beside it does not hide the question.
+    a.apply(at(4000, 5, "tool", "Reads"))
+    assert a.state == "needs_you" && a.doing == "Run this?"
+    a.apply(at(60_000, 6, "answer", "yes"))
+    assert a.state == "working" && a.question == 0 && !a.asks_step && a.turns == 1
+    a.apply(at(61_000, 7, "done", "Finished"))
+    // The person took their time, and that was no work.
+    assert a.state == "idle" && a.worked_ms == 3000
+    // The end of the turn, however it comes, leaves nothing open that nobody could do any more.
+    for (kind, state) in [("done", "idle"), ("error", "failed"), ("stopped", "stopped")] {
+        for e in [at(70_000, 8, "user", "again"), Event { why: STEP, ..at(71_000, 9, "need", "Run that?") }, at(72_000, 10, kind, "Over")] { a.apply(e) }
+        assert a.state == state && a.question == 0 && !a.asks_step
+    }
+    // An answer that comes too late changes nothing.
+    a.apply(at(73_000, 11, "answer", "yes"))
+    assert a.state == "stopped"
+}
+
+test "only one step asks at a time, and a yes counts for that one alone" {
+    let a = Agent { id: "a", name: "A", dir: "/", state: "working" }
+    let ask = Event { why: STEP, ..at(1000, 4, "need", "Run this?") }
+    assert a.takes(ask) && !a.takes(Event { call: "4", ..at(1000, 5, "answer", "yes") })
+    a.apply(ask)
+    assert !a.is_busy() && a.is_running() && !a.takes(Event { seq: 5, ..ask.clone() })
+    assert a.takes(Event { call: "4", ..at(1000, 5, "answer", "yes") }) && !a.takes(Event { call: "3", ..at(1000, 5, "answer", "yes") })
+    a.apply(at(1000, 5, "stopped", "Stopped"))
+    assert !a.is_running() && !a.takes(ask)
+}
+
+test "a message read in the middle makes the turn no longer the person's alone, until their next one" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(Event { kind: "user", why: "you" })
+    assert !a.mixed && a.unattended == 0
+    a.apply(Event { kind: "read", why: "a2" })
+    a.apply(Event { kind: "read", why: "a2" })
+    // It counts like a turn, so two agents cannot keep each other going without end.
+    assert a.mixed && a.unattended == 2 && a.asked_by == "you"
+    // The person is there, but the other agent has had its say.
+    a.apply(Event { kind: "read", why: "you" })
+    assert a.mixed && a.unattended == 0
+    a.apply(Event { kind: "user", why: "you" })
+    assert !a.mixed && a.unattended == 0
+}
+
+test "one that has answered stays in reach while a command of it still runs, and is not at work" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
     a.apply(at(1000, 1, "user", "hi"))
-    assert a.takes(waits)
-    a.apply(waits)
-    assert a.held && a.state == "queued"
-    a.apply(at(1200, 3, "status", "Starting"))
-    a.apply(at(1300, 4, "tool", "Runs tests"))
-    a.apply(waits)
-    // What it wanted to do stays readable.
-    assert a.held && a.state == "working" && a.doing == "Runs tests"
-    a.apply(at(1400, 5, "busy", ""))
-    assert !a.held
-    a.apply(waits)
-    a.apply(at(1500, 6, "stopped", "Stopped"))
-    assert !a.held && !a.takes(waits)
+    a.apply(at(1100, 2, "status", "Starting"))
+    a.apply(Event { call: "2", detail: "1200", ..at(1200, 3, "behind", "Watch the CI run") })
+    assert a.behind == 2 && a.behind_from == 1200 && !a.answered && a.doing == "Starting"
+    a.apply(Event { why: ANSWERED, ..at(2000, 4, "done", behind_text(2, "Watch the CI run")) })
+    assert a.answered && a.state == "working" && a.is_pending() && a.worked_ms == 1000 && a.doing == "Answered. 2 commands still run in the background, the newest: Watch the CI run"
+    a.apply(Event { call: "1", detail: "1100", ..at(3000, 5, "behind", "Serve the page") })
+    assert a.doing == "Answered. A command still runs in the background: Serve the page"
+    // It goes on by itself, which is no new turn. An open question stays open.
+    let asks = a.clone()
+    a.apply(at(9000, 6, "woke", "It ended"))
+    assert !a.answered && a.state == "working" && a.turns == 1 && a.worked_ms == 1000
+    a.apply(at(9500, 7, "done", "Finished"))
+    assert a.state == "idle" && a.behind == 0 && a.worked_ms == 1500
+    asks.apply(at(6000, 6, "need", "Which one?"))
+    asks.apply(Event { why: ANSWERED, ..at(6100, 7, "done", "") })
+    asks.apply(at(9000, 8, "woke", "It ended"))
+    assert asks.is_asking() && asks.question == 6 && asks.doing == "Which one?"
+    a.apply(at(9600, 8, "user", "more"))
+    a.apply(Event { why: ANSWERED, ..at(9700, 9, "done", "") })
+    a.apply(at(9800, 10, "stopped", "Stopped"))
+    assert !a.answered && a.state == "stopped"
 }

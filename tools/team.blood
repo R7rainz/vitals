@@ -7,10 +7,17 @@ pub struct Caller {
     pub agent: str
     pub home: str
     pub port: u64
+    /// How much the agent may do in this turn, see `core/mode.blood`.
+    pub mode: str = "auto"
+    /// Claude Code's own file, in which the person's MCP servers are. Empty for none.
+    pub lists: str = ""
 }
 
 /// Most helpers one lead may have at the same time.
 const MAX_HELPERS: u64 = 8
+
+/// A message can come in the same turn after a question. The daemon passes none on while one is open, so it was written before.
+const TOO_EARLY: str = " A message of theirs that comes before you end your turn was written before they saw this, so it is no answer to it."
 
 @derive(std.Json)
 struct Which { id: str }
@@ -44,17 +51,17 @@ pub fn team_tools(kinds: Vec<vitals.config.Kind>) -> Vec<Tool> {
     [
         Tool {
             name: "start_helper"
-            about: "Start another agent on a part that stands alone. Start all you need, then end your turn: you are woken once, with every result. Never wait or poll."
-            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words"},"task":{"type":"string","description":"Goal, limits and how to check it. It cannot see this chat"},"own_copy":{"type":"boolean","description":"Its own Git branch, when several edit files at once"},"after":{"type":"array","items":{"type":"string"},"description":"Ids of helpers to wait for. It gets their results"},"kind":{"type":"string","description":"KINDS"}},"required":["name","task"]}"#.replace("\"KINDS\"", std.json.encode(choice))
+            about: "Start another agent on a part that stands alone. They all work at the same time. Start all you need, then end your turn: you are woken once, with every result. Never wait or poll."
+            schema: r#"{"type":"object","properties":{"name":{"type":"string","description":"2 to 4 plain words"},"task":{"type":"string","description":"Goal, limits and how to check it. It cannot see this chat"},"own_copy":{"type":"boolean","description":"Its own Git branch, when several edit files"},"after":{"type":"array","items":{"type":"string"},"description":"Ids of helpers, only when it needs their results to begin"},"kind":{"type":"string","description":"KINDS"}},"required":["name","task"]}"#.replace("\"KINDS\"", std.json.encode(choice))
         }
         Tool {
             name: "stop_helper"
-            about: "Stop a helper."
+            about: "Stop a helper. One that has finished leaves the list instead, and its work stays."
             schema: r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#
         }
         Tool {
             name: "message_agent"
-            about: "Write to another agent. A busy one reads it after its turn."
+            about: "Write to another agent. A busy one reads it after its current step."
             schema: r#"{"type":"object","properties":{"agent":{"type":"string","description":"Its id"},"text":{"type":"string"}},"required":["agent","text"]}"#
         }
         Tool {
@@ -95,14 +102,18 @@ priv fn start_helper(input: str, caller: Caller) -> ToolOutput needs { http.Clie
     })
     let made = post(caller, "/api/agents", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
     let id = (std.json.decode<vitals.core.Agent>(made) ?? me).id.clone()
-    ToolOutput.good("${want.name} ${if want.after.is_empty() { "started" } else { "waits for its turn" }} with id $id. You will be woken with its result.")
+    ToolOutput.good("${want.name} ${if want.after.is_empty() { "started" } else { "starts when those have finished," }} with id $id. You will be woken with its result.")
 }
 
 priv fn stop_helper(input: str, caller: Caller) -> ToolOutput needs { http.Client, std.sys.Random, std.sys.Fs } {
     let want = std.json.decode<Which>(input) ?? return ToolOutput.bad("stop_helper needs an id")
     let team = team_of(caller) ?? return no_daemon()
     let .Some(h) = team.find({ a => a.id == want.id && a.parent == caller.agent }) else { return ToolOutput.bad("${want.id} is not one of your helpers") }
-    if !h.is_busy() && h.wakes == 0 { return ToolOutput.good("${h.name} was not working any more: ${h.state}, ${h.doing}") }
+    if !h.closed.is_empty() { return ToolOutput.good("${h.name} is closed already") }
+    if !h.is_running() && h.wakes == 0 {
+        let _ = post(caller, "/api/agents/${h.id}/close?by=${caller.agent}", "{}") catch { DaemonError { message } => return ToolOutput.bad(message) }
+        return ToolOutput.good("${h.name} had finished and is closed. A message opens it again.")
+    }
     let _ = post(caller, "/api/agents/${h.id}/stop?by=${caller.agent}", "{}") catch { DaemonError { message } => return ToolOutput.bad(message) }
     ToolOutput.good("${h.name} is stopped. You are not woken for it.")
 }
@@ -122,6 +133,7 @@ priv fn list_agents(caller: Caller) -> ToolOutput needs { http.Client, std.sys.R
     let team = team_of(caller) ?? return no_daemon()
     let lines: Vec<str> = []
     for a in team {
+        if !a.closed.is_empty() { continue }
         let you = if a.id == caller.agent { " (you)" } else { "" }
         lines.push("${a.id} ${a.name}$you: ${a.state}, ${a.doing}")
     }
@@ -132,7 +144,7 @@ priv fn ask_person(input: str, caller: Caller) -> ToolOutput needs { http.Client
     let want = std.json.decode<Ask>(input) ?? return ToolOutput.bad("ask_person needs a question")
     let body = std.json.encode(AskRequest { text: want.question.clone() })
     let _ = post(caller, "/api/agents/${caller.agent}/need", body) catch { DaemonError { message } => return ToolOutput.bad(message) }
-    ToolOutput.good("The person was asked. End your turn now. Their answer comes as your next prompt.")
+    ToolOutput.good("The person was asked. End your turn now. Their answer comes as your next prompt.$TOO_EARLY")
 }
 
 /// The caller, its lead and everyone under the same lead. Other people's agents stay out of sight.

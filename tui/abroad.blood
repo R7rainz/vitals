@@ -1,0 +1,229 @@
+/// What the app knows of the chats of other programs: it asks for them while the list is open or one is looked for, and lets the daemon take
+/// one over. Their files are only read, and by the daemon alone. How the list looks is in chats.blood.
+namespace vitals.tui
+
+/// One that opens by itself as soon as it is found.
+@derive(std.Eq, std.Show)
+pub enum Hunt { None, Newest, Named { word: str } }
+
+pub struct Abroad {
+    /// Those that came so far, the newest first.
+    pub chats: Vec<vitals.elsewhere.Chat> = []
+    /// How many of them have the same title.
+    pub titles: Map<str, u64> = Map.new()
+    /// A page is on its way, and whether all have come.
+    pub loads: bool = false
+    pub whole: bool = false
+    /// Messages and last words by chat, ours too.
+    pub facts: Map<str, vitals.daemon.Facts> = Map.new()
+    /// Chats on the screen whose facts were asked for.
+    pub wanted: Vec<str> = []
+    pub hunt: Hunt = .None
+    /// The one that is being taken over, the chat that was open then, and what was typed there already.
+    pub taking: str = ""
+    pub left: str = ""
+    pub had: str = ""
+    /// When it ended with the person still in the former chat.
+    pub stayed: u64 = 0
+}
+
+/// Asks for all of them again, because other programs write while nobody looks.
+fn App.look_abroad(mut a: App) {
+    a.abroad.wanted = []
+    if a.abroad.loads { return }
+    a.abroad.chats = []
+    a.abroad.titles = Map.new()
+    a.abroad.whole = false
+    a.abroad.loads = true
+    a.calls.push(.Elsewhere { from: 0 })
+}
+
+/// Whether somebody still waits for more of them.
+priv fn App.needs_more(a: App) -> bool {
+    !(a.abroad.hunt is .None) || a.picker is .Some(p) && p.seek is .Agents || a.is_welcome() && a.other_here() is .None
+}
+
+/// The newest of this folder.
+fn App.other_here(a: App) -> Option<vitals.elsewhere.Chat> { a.abroad.chats.find({ c => c.dir == a.here && !c.helper }) }
+
+/// Those that `word` names: by title, or by what else jcode calls them. Those of helpers only when there is no other.
+fn App.others_called(a: App, word: str) -> Vec<str> {
+    let low = std.text.ascii_lower_str(word.trim())
+    for helper in [false, true] {
+        let some = a.abroad.chats.filter { c => c.helper == helper }
+        let found = vitals.core.called([vitals.core.Agent { id: c.id.clone(), name: c.title.clone(), dir: "" } for c in some], word)
+        if found.is_empty() { found = [i for i in 0..some.len() if std.text.ascii_lower_str(some[i].name) == low || std.text.ascii_lower_str(some[i].also).contains(low)] }
+        if !found.is_empty() { return [vitals.daemon.key_of(some[i].source, some[i].id) for i in found] }
+    }
+    []
+}
+
+fn App.others_came(mut a: App, text: str) {
+    let page = std.json.decode<vitals.daemon.Page>(text) ?? vitals.daemon.Page {}
+    for c in page.chats {
+        // One that was used in between comes on two pages.
+        if a.abroad.chats.any({ x => x.id == c.id && x.source == c.source }) { continue }
+        a.abroad.chats.push(c.clone())
+        a.abroad.titles.insert(c.title.clone(), (a.abroad.titles.get_cloned(c.title) ?? 0) + 1)
+    }
+    a.abroad.whole = page.next == 0
+    a.abroad.loads = page.next > 0 && a.needs_more()
+    if a.abroad.loads { a.calls.push(.Elsewhere { from: page.next }) }
+    a.show_others()
+}
+
+/// An older Vitals has none to offer.
+fn App.no_others(mut a: App) {
+    a.abroad.loads = false
+    a.abroad.whole = true
+    a.show_others()
+}
+
+priv fn App.show_others(mut a: App) {
+    if a.picker is .Some(p) && p.seek is .Agents {
+        let next = p.clone()
+        next.merge(a.agent_choices(p.here))
+        a.picker = .Some(next)
+        a.want_facts()
+    }
+    a.hunt_abroad()
+}
+
+/// Opens the one that was asked for at the start or with `/resume`, unless the person went on to something else.
+priv fn App.hunt_abroad(mut a: App) {
+    let hunt = a.abroad.hunt.clone()
+    match hunt {
+        .None => {}
+        .Newest => {
+            if !a.fresh || !a.outbox.is_empty() || a.is_asking_more() { return a.abroad.hunt = .None }
+            if a.other_here() is .Some(c) { return a.take_over(vitals.daemon.key_of(c.source, c.id)) }
+            if a.abroad.whole {
+                a.abroad.hunt = .None
+                a.say("There is no chat in this folder yet. This is a new one", false)
+            }
+        }
+        .Named { word } => {
+            let still = a.picker is .Some(p) && p.seek is .Agents && p.input.text() == word && !p.moved
+            if !still { return a.abroad.hunt = .None }
+            if !a.abroad.whole { return }
+            a.abroad.hunt = .None
+            let found = a.others_called(word)
+            if found.len() == 1 { return a.take_over(found[0]) }
+            if !found.is_empty() { return }
+            a.picker = .None
+            a.say("There is no chat called \"${clean(word, false)}\"${if a.fresh { ". This is a new one" } else { "" }}", true)
+        }
+    }
+}
+
+priv fn App.is_asking_more(a: App) -> bool { a.form is .Some(_) || a.picker is .Some(_) || a.confirm is .Some(_) || a.accounts is .Some(_) }
+
+/// Asks for what is not known yet about the chats on the screen.
+fn App.want_facts(mut a: App) {
+    let .Some(p) = a.picker else { return }
+    if !(p.seek is .Agents | .Closed) { return }
+    let rows = a.picker_rows()
+    let top = p.first(rows)
+    let open: Vec<str> = []
+    // Without names of groups between them there are a few more.
+    for i in top..std.num.min<u64>(top + rows + a.around_chats(), p.shown.len()) {
+        let key = p.all[p.shown[i]].key
+        if !a.knows(key) { open.push(key.clone()) }
+    }
+    if open.all({ k => a.abroad.wanted.contains(k) }) { return }
+    a.abroad.wanted = [k.clone() for k in open]
+    a.calls.push(.Facts { of: open })
+}
+
+/// Whether its numbers are those of now. One that works changes all the time, and the last ones do until it is done.
+priv fn App.knows(a: App, key: str) -> bool {
+    let f = a.abroad.facts.get_cloned(key) ?? return false
+    if a.find(key) is .Some(i) { return a.agents[i].is_busy() || f.when == a.agents[i].updated }
+    if a.closed_at(key) is .Some(i) { return f.when == a.closed[i].updated }
+    a.abroad.chats.any({ c => c.when == f.when && vitals.daemon.key_of(c.source, c.id) == key })
+}
+
+fn App.facts_came(mut a: App, all: Vec<vitals.daemon.Facts>) -> bool {
+    for f in all { a.abroad.facts.insert(f.of.clone(), f.clone()) }
+    !all.is_empty() && a.picker is .Some(_)
+}
+
+/// Makes a chat here that goes on with that one. `key` is as `key_of` writes it.
+fn App.take_over(mut a: App, key: str) {
+    let at = key.split_once(":") ?? return
+    a.picker = .None
+    a.accounts = .None
+    a.abroad.hunt = .None
+    a.abroad.taking = key.clone()
+    a.abroad.left = a.cursor.clone()
+    a.abroad.had = a.unsent(a.cursor)
+    // As with a chat of ours: letters are for its box, not keys.
+    a.writing = true
+    a.calls.push(.TakeOver { source: at.before.clone(), id: at.after.clone() })
+    a.say("Bringing the chat here from ${vitals.elsewhere.source_name(at.before)}", false)
+}
+
+/// Whether nothing may be done now, and says so: the person chose another chat, and the one that still shows would get what is
+/// meant for that. For a moment also after it did not come, because who writes blindly does not know yet.
+fn App.holds_back(mut a: App) -> bool {
+    if a.cursor != a.abroad.left { return false }
+    if !a.abroad.taking.is_empty() {
+        a.say("Another chat is opening. Nothing was done yet", false)
+        return true
+    }
+    if a.abroad.stayed == 0 || vitals.core.has_passed(a.abroad.stayed, a.now, PAUSE_MS) { return false }
+    a.say("You are still in the chat from before. Press it again if you mean this one", false)
+    true
+}
+
+/// Whether a key is harmless while another chat opens: it writes into the box, or only looks. All others act on the former chat or go
+/// to a third one.
+fn App.only_writes(a: App, code: u32, mods: u8) -> bool {
+    let held = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
+    if code == terminal.KEY_ESCAPE || mods & terminal.MOD_CTRL != 0 && (code == 'f' || code == 'g' || code == 'l') { return true }
+    a.is_writing() && code != terminal.KEY_TAB && !(code == terminal.KEY_ENTER && mods == 0) && !(held && (code == 'v' || code >= '1' && code <= '9'))
+}
+
+fn App.end_taking(mut a: App) {
+    a.abroad.taking = ""
+    a.abroad.stayed = a.now
+}
+
+/// The daemon's word about it: that it is on its way, that it is here, or why not.
+fn App.taken(mut a: App, text: str) -> bool {
+    let t = std.json.decode<vitals.daemon.Taken>(text) ?? return false
+    if a.abroad.taking.is_empty() || t.of != a.abroad.taking || t.id.is_empty() && t.problem.is_empty() { return false }
+    a.end_taking()
+    if !t.problem.is_empty() { a.say(clean(t.problem, false), true) } else {
+        a.arrive(t.id)
+        if t.changed { a.say("The original changed since this chat came here. What is new there is not here", false) }
+    }
+    true
+}
+
+/// After the line was cut nobody knows whether the word about it was lost.
+fn App.ask_for_taken(mut a: App) {
+    let at = a.abroad.taking.split_once(":") ?? return
+    a.calls.push(.TakeOver { source: at.before.clone(), id: at.after.clone() })
+}
+
+priv fn App.arrive(mut a: App, id: str) {
+    a.open_again(id)
+    let i = a.find(id) ?? return a.say("The chat is here. /chats shows it", false)
+    let typed = a.unsent(a.cursor)
+    // Not when the person went on to something else.
+    if a.is_asking_more() || a.cursor != a.abroad.left || !a.cursor.is_empty() && !typed.starts_with(a.abroad.had) { return a.say("${a.name_of(id)} is here. /chats shows it", false) }
+    a.say("", false)
+    a.abroad.stayed = 0
+    if a.cursor.is_empty() { return a.enter(i) }
+    // What was typed since the choice was meant for this chat. An older draft stays where it was.
+    let more = typed[a.abroad.had.len()..].clone()
+    if !more.is_empty() {
+        a.load_box()
+        a.put_in_box(a.abroad.had)
+    }
+    a.go(id)
+    a.write()
+    a.load_box()
+    if !more.is_empty() { a.put_in_box("${a.unsent(id)}$more") }
+}

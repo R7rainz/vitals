@@ -1,0 +1,84 @@
+/// A message that reaches a turn while it runs, from the person or another agent. The daemon writes it to the runner's stdin after the turn, one
+/// JSON object per line. The engine reads it between two steps and says so with a `read` event. One that it does not get to stays with the daemon.
+namespace vitals.engines
+
+@derive(std.Json)
+pub struct Note {
+    pub id: u64
+    pub text: str
+    /// Set when it is the next request, after an answer: what another account needs that takes over from here.
+    pub turn: Option<Turn> = .None
+    /// Whether the person wrote it. A command that runs makes way for it then.
+    pub yours: bool = false
+    /// Set when the note `id`, which came before, is to be read at once. It says nothing else.
+    pub now: bool = false
+}
+
+/// What the agent reads of a message of the person while it works, or after its turn was ended for it. Claude Code tells it to stop and
+/// wait when something is cut off, and an agent that only answers forgets what it was at. Without the other words Haiku told its answer only
+/// after all of its work, and did not finish a text that had broken off.
+pub fn person_text(text: str) -> str {
+    "[Vitals: the person wrote this while you work, and waits. First do what it asks. Write your answer as soon as you have it, in the same reply as your next step, because a reply without a step ends your turn. Then go on with the work you were at and finish it, without asking whether you should. Leave that work only if the message says to stop or to do something else instead. If something of yours was cut off or moved to the background just now, that only let you read this sooner. It is no refusal and no order to wait: do such a step again if you still need it, and write the rest of a text that broke off.]\n\n$text"
+}
+
+/// What the agent reads of another agent. Claude Code introduces it as a message of the user, so it has to say itself that it is not.
+pub fn note_text(who: str, text: str) -> str {
+    "[Vitals: this is not from the person. The agent $who wrote to you while you work. Take it into account and go on with your work. Answer with message_agent only if it needs one.]\n\n$text"
+}
+
+/// The notes of one turn that no engine has read yet. Another account that takes over in the middle of the turn gets them too.
+pub struct Notebook {
+    unread: Vec<Note> = []
+    /// Every number that came. One that asks for a turn may have been handed over as a note a moment before.
+    came: Vec<u64> = []
+    /// The newest that has a turn, until `take_request`.
+    request: Option<Note> = .None
+    /// The one that the person wants read at once.
+    wanted: u64 = 0
+    /// Whether the engine reads notes at all.
+    is_read: bool = true
+}
+
+/// In the `why` of its `read` event. What was done before it is no part of it.
+const REQUEST: str = "request"
+
+fn Notebook.add(mut b: Notebook, n: Note) {
+    if n.now {
+        b.wanted = n.id
+        return
+    }
+    if b.came.contains(n.id) { return }
+    b.came.push(n.id)
+    if n.turn is .Some(_) { b.request = .Some(n.clone()) }
+    b.unread.push(n.clone())
+}
+
+/// Those that are not among `passed`.
+fn Notebook.new_since(b: Notebook, passed: Vec<u64>) -> Vec<Note> { b.unread.filter { n => !passed.contains(n.id) } }
+
+/// Whether the person waits for one of them to be read, and whether they pressed Ctrl+C for one.
+fn Notebook.hurries(b: Notebook) -> (bool, bool) { (b.unread.any({ n => n.yours }), b.unread.any({ n => n.id == b.wanted })) }
+
+/// That it cannot be read at once. The daemon ends the turn for it then.
+fn cannot_read(id: u64) -> vitals.core.Event { vitals.core.Event { kind: "read", call: "$id", ok: false } }
+
+/// The event that says so. It carries the words for an account that takes over, see `note_of`. The daemon goes by the number alone.
+fn Notebook.read(mut b: Notebook, id: u64) -> vitals.core.Event {
+    let n = b.unread.find({ n => n.id == id }) ?? Note { id, text: "" }
+    b.unread.retain({ n => n.id != id })
+    vitals.core.Event { kind: "read", call: "$id", text: n.text.clone(), why: if n.turn is .Some(_) { REQUEST } else { "" } }
+}
+
+/// For an account that takes over. The `read` event is there when no engine has read it, and then counts as given: it is the prompt.
+fn Notebook.take_request(mut b: Notebook) -> Option<(Turn, Option<vitals.core.Event>)> {
+    let .Some(n) = std.mem.take(mut b.request) else { return .None }
+    let .Some(turn) = n.turn else { return .None }
+    let unread = b.unread.any({ u => u.id == n.id })
+    .Some((turn.clone(), if unread { .Some(b.read(n.id)) } else { .None }))
+}
+
+const OURS: str = "00000000-0000-4000-8000-"
+
+/// Its number as Claude Code wants it, and back. 0 for one that is not ours.
+fn note_uuid(id: u64) -> str { "$OURS${std.text.repeat("0", std.u64.saturating_sub(12, "$id".len()))}$id" }
+fn note_id(uuid: str) -> u64 { if uuid.starts_with(OURS) { std.num.parse_u64(uuid[OURS.len()..uuid.len()].clone()) ?? 0 } else { 0 } }

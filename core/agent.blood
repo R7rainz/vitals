@@ -6,6 +6,10 @@ namespace vitals.core
 pub struct Agent {
     pub id: str
     pub name: str
+    /// The chat of another program that this one goes on with, such as `jcode:<its id>`. Empty for one that began here.
+    pub origin: str = ""
+    /// The last line of it that came along, where its program can be told to go on from there.
+    pub origin_at: str = ""
     /// Folder the agent works in.
     pub dir: str
     /// The agent that started this one, or empty when a person did.
@@ -14,6 +18,12 @@ pub struct Agent {
     pub state: str = "idle"
     /// What it is doing right now, as one plain sentence.
     pub doing: str = ""
+    /// What its turn is at, since when, and what that is about. Empty when nobody knows. See phase.blood.
+    pub phase: str = ""
+    pub phase_from: u64 = 0
+    pub phase_of: str = ""
+    /// When its engine last said something. 0 when an older Vitals keeps the record.
+    pub heard: u64 = 0
     /// The kind of agent it was started as, empty for none.
     pub kind: str = ""
     /// The model the person picked. Empty means the account decides.
@@ -21,6 +31,10 @@ pub struct Agent {
     /// The model the last turn really used.
     pub ran_on: str = ""
     pub effort: str = ""
+    /// How much it may do by itself, see `mode.blood`.
+    pub mode: str = "auto"
+    /// The mode in which its last turn was asked for. The person may have picked another one since, for what comes after it.
+    pub turn_mode: str = ""
     /// Whether it gets its own Git worktree, so it cannot collide with other agents.
     pub own_copy: bool = false
     /// Branch of that worktree once it exists. `dir` then points into it, and `project` is the folder it was made from.
@@ -30,21 +44,31 @@ pub struct Agent {
     pub asked_by: str = ""
     /// How many of its turns were already reported to its parent.
     pub reported: u64 = 0
-    /// Turns in a row that agents asked for, with no word from the person.
+    /// Whether it read a message of another agent in this turn. Then not all that it wants is what the person asked for.
+    pub mixed: bool = false
+    /// Turns in a row that agents asked for, and messages of theirs that it read meanwhile, with no word from the person.
     pub unattended: u64 = 0
     /// Helpers it waits for before it starts.
     pub after: Vec<str> = []
+    /// Who closed it: `you` or its lead. Empty while it is open. A closed one is in no list, and keeps everything it has.
+    pub closed: str = ""
     /// When its next reminder comes, in Unix milliseconds, 0 for none. Until then its work is not finished.
     pub wakes: u64 = 0
     /// Number of the question the person has not answered yet, which is the `seq` of its `need` event. 0 for none.
     pub question: u64 = 0
+    /// Whether that question is about a step of the turn that runs, which goes on with the answer.
+    pub asks_step: bool = false
     /// Whether its turn ended because Vitals or the computer did, so it can go on.
     pub cut_off: bool = false
     /// Whether it waits for an account. `resumes` is when one is free again, in Unix milliseconds, 0 when only the person can help.
     pub paused: bool = false
     pub resumes: u64 = 0
-    /// Whether its turn, or its command, waits because the computer is busy.
-    pub held: bool = false
+    /// Commands it started that run in the background: how many, the newest, and since when in Unix milliseconds.
+    pub behind: u64 = 0
+    pub behind_what: str = ""
+    pub behind_from: u64 = 0
+    /// Whether it has answered and only those still run. Its `state` stays as it was, because its engine is there and takes messages.
+    pub answered: bool = false
     /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be
     /// listed, or empty when no file changed.
     pub proof: str = ""
@@ -61,6 +85,9 @@ pub struct Agent {
     pub turns: u64 = 0
     pub steps: u64 = 0
     pub failed_steps: u64 = 0
+    /// How many tasks of its own list are done, and how many it has. 0 and 0 without a list. See progress.blood.
+    pub tasks_done: u64 = 0
+    pub tasks: u64 = 0
     /// The newest steps, two letters each, and when the last one began. See beat.blood.
     pub beats: str = ""
     pub beat_from: u64 = 0
@@ -70,59 +97,107 @@ pub struct Agent {
     pub cost_micros: u64 = 0
 }
 
+/// Whether it waits for an answer that starts its next turn. A step it asks about belongs to the turn that runs.
+pub fn Agent.is_asking(a: Agent) -> bool { a.state == "needs_you" && !a.asks_step }
+
 /// What a person can change about an agent later, as a `setup` event carries it.
 @derive(std.Json)
-pub struct Setup { pub name: str, pub model: str, pub effort: str }
+pub struct Setup {
+    pub name: str
+    pub model: str
+    pub effort: str
+    /// See `mode.blood`. An older Vitals did not write it.
+    pub mode: str = "auto"
+}
 
 /// Whether a turn is running or about to run.
 pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
+
+/// The same, or that turn waits for the person's word on its next step.
+pub fn Agent.is_running(a: Agent) -> bool { a.is_busy() || a.asks_step }
+
+/// Whether it is at rest and nothing is left to do: no question, no reminder, nothing that failed or can go on.
+/// Whether its conversation is still the person's own in Claude Code. Then no turn of this chat ended yet, and none may write into it.
+pub fn Agent.has_theirs(a: Agent) -> bool { !a.session.is_empty() && a.origin.starts_with("claude:${a.session}") }
+
+pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "stopped") && !a.cut_off && a.wakes == 0 }
+
+/// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does.
+pub fn Agent.is_pending(a: Agent) -> bool { a.is_running() || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
 
 /// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
 /// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
 pub fn Agent.takes(a: Agent, e: Event) -> bool {
     if e.kind == "paused" || (e.kind == "need" && e.why == NO_ACCOUNT) { return a.is_busy() || a.paused }
     if e.kind == "user" && !e.account.is_empty() { return a.paused }
-    // A command may ask in the moment in which its turn ends.
-    if e.kind == "busy" { return a.is_busy() || a.state == "needs_you" }
+    // Only the person starts a stopped lead again, not a helper that ended at that moment.
+    if e.kind == "user" && e.why == "helpers" && a.state == "stopped" { return is_go_on(e) }
+    if e.kind == "closed" { return a.closed.is_empty() && !a.is_running() && (e.why == "you" || a.is_finished()) }
+    // One at a time, so a yes is never about a step the person did not see.
+    if e.kind == "need" && e.why == STEP { return a.is_busy() }
+    if e.kind == "answer" { return a.asks_step && e.call == "${a.question}" }
     true
 }
 
-/// The event without what `apply` never looks at: what a step was given, what it brought, and the reasoning. That is most of a history.
+/// The event without what `apply` never looks at: what a step was given, except for its list of tasks, what it brought, and the reasoning.
+/// That is most of a history.
 fn Event.for_record(e: Event) -> Event {
-    if !(e.kind is "tool" | "result" | "think") { return e.clone() }
+    if !(e.kind is "tool" | "result" | "think") || e.shows_progress() { return e.clone() }
     Event { text: if e.kind == "tool" { e.text.clone() } else { "" }, detail: "", ..e.clone() }
 }
 
+/// What an agent does that was just given work.
+pub const NO_SLOT: str = "Waiting for a free slot"
+
 /// Folds one event into the record.
 pub fn Agent.apply(mut a: Agent, e: Event) {
+    // What the person runs by themselves says nothing about the agent, not even that it lives.
+    if e.kind == "ran" {
+        if e.is_saved() { a.last_seq = e.seq }
+        return
+    }
     a.updated = e.ts
+    if !(e.is_life() && e.why == QUIET) { a.heard = e.ts }
+    a.turn_phase(e)
     if e.is_saved() { a.last_seq = e.seq }
     if !e.account.is_empty() { a.account = e.account.clone() }
     if !e.model.is_empty() { a.ran_on = e.model.clone() }
     let was_paused = a.paused
-    // Also with the end of a step: another one that still waits says so again.
-    if e.kind == "busy" { a.held = !e.ok } else if e.kind == "status" || e.kind == "result" || e.is_landmark() { a.held = false }
-    if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && a.state != "needs_you") {
+    if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && !a.is_asking()) {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT
         a.resumes = 0
     }
+    if e.kind is "user" | "woke" | "need" | "stopped" | "error" | "paused" | "done" { a.answered = e.kind == "done" && e.why == ANSWERED }
+    if e.kind is "stopped" | "error" | "paused" | "done" && !a.answered { a.behind = 0 }
+    // Whoever gives it work opens it again.
+    if e.kind is "user" | "message" | "opened" { a.closed = "" }
     match e.kind {
+        "closed" => a.closed = e.why.clone()
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
+            a.turn_mode = stricter(a.mode, e.mode)
+            a.mixed = false
             // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
             // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
             let continues = a.state == "needs_you" || a.cut_off || was_paused || e.why.starts_with("reminder:")
             if !continues || a.parent.is_empty() || a.asked_by != a.parent { a.asked_by = e.why.clone() }
+            // Its list was about other work, unless it goes on with that.
+            if !continues && e.why != "helpers" {
+                a.tasks_done = 0
+                a.tasks = 0
+            }
             // The person asked for every run of an automation, so its count starts anew.
             a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
             a.state = "queued"
             a.after = []
             a.question = 0
+            a.asks_step = false
             a.cut_off = false
             // Work that failed its check stays so until something is changed and checked again.
             if a.proof != "not_proved" { a.proof = "" }
-            a.doing = "Waiting for a free slot"
+            // What the person sent never waits for one.
+            a.doing = if e.why == "you" { STARTING } else { NO_SLOT }
         }
         "status" => {
             // A question stays open while the turn that asked it goes on, also on another account.
@@ -133,13 +208,31 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "tool" => {
             a.steps += 1
             a.beat(e.tool, e.ts)
-            // The question is what the person has to see.
-            if a.state != "needs_you" { a.doing = e.text.clone() }
+            // A list of tasks says how far it is, not what it does, and may come last of several steps at once.
+            if e.shows_progress() {
+                if progress_in(e.detail) is .Some((done, all)) {
+                    a.tasks_done = done
+                    a.tasks = all
+                }
+            } else if a.state != "needs_you" {
+                // The question is what the person has to see.
+                a.doing = e.text.clone()
+            }
         }
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
+        "read" => {
+            if e.why == "you" {
+                a.unattended = 0
+                return
+            }
+            a.mixed = true
+            // Two agents that write to each other within their turns never end by themselves.
+            a.unattended += 1
+        }
         "result" => {
-            if !e.ok { a.failed_steps += 1 }
-            a.beat_ends(e.ok, e.ts)
+            let fine = e.ok || is_no(e.why, e.detail)
+            if !fine { a.failed_steps += 1 }
+            a.beat_ends(fine, e.ts)
         }
         "usage" => {
             a.tokens_in = std.u64.saturating_add(a.tokens_in, e.tokens_in)
@@ -156,11 +249,27 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.name = now.name.clone()
             a.model = now.model.clone()
             a.effort = now.effort.clone()
+            a.mode = now.mode.clone()
         }
         "waits" => {
             a.state = "queued"
             a.doing = e.text.clone()
             a.after = e.call.split(" ")
+        }
+        // A command in the background ended, and it goes on by itself with what it was asked before. A question stays open.
+        "woke" => {
+            a.turn_started = e.ts
+            if !a.is_asking() {
+                a.state = "working"
+                a.doing = "Goes on"
+            }
+        }
+        "behind" => {
+            a.behind = std.num.parse_u64(e.call) ?? 0
+            if a.behind == 0 { return }
+            a.behind_what = e.text.clone()
+            a.behind_from = std.num.parse_u64(e.detail) ?? 0
+            if a.answered && !a.is_asking() { a.doing = behind_text(a.behind, e.text) }
         }
         "wake" => a.wakes = std.num.parse_u64(e.detail) ?? 0
         "copy" => {
@@ -171,8 +280,22 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "changed" => a.proof = if e.ok { "no_check" } else { "unknown" }
         "check" => a.proof = if e.ok { "proved" } else { "not_proved" }
         "need" => {
-            a.finish("needs_you", e)
+            if e.why == STEP {
+                // Waiting is not work, and the step has not ended.
+                a.count_work(e.ts)
+                a.state = "needs_you"
+                a.doing = e.text.clone()
+            } else { a.finish("needs_you", e) }
             a.question = e.seq
+            a.asks_step = e.why == STEP
+        }
+        "answer" => {
+            if !a.asks_step { return }
+            a.state = "working"
+            a.doing = if e.ok { "Goes on" } else { "Goes on without that step" }
+            a.question = 0
+            a.asks_step = false
+            a.turn_started = e.ts
         }
         "paused" => {
             a.finish("queued", e)
@@ -182,7 +305,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.resumes = std.num.parse_u64(e.detail) ?? 0
         }
         // The person can still answer what it asked before that.
-        "error" => { if a.state != "needs_you" { a.finish("failed", e) } }
+        "error" => { if !a.is_asking() { a.finish("failed", e) } }
         "stopped" => {
             a.finish("stopped", e)
             a.cut_off = e.why == "cut_off"
@@ -190,7 +313,9 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "done" => {
             // Also after an undo: the work that was cut off is taken back, so there is nothing to go on with.
             a.cut_off = false
-            if a.state != "needs_you" { a.finish("idle", e) }
+            if !a.is_asking() { a.finish(if a.answered { "working" } else { "idle" }, e) }
+            // Waiting is not work.
+            if a.answered { a.turn_started = 0 }
         }
         _ => {}
     }
@@ -198,6 +323,9 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
 
 /// Longest name, model or effort.
 const MAX_WORD: u64 = 100
+
+/// What an agent does from the moment the person's message is taken until its engine starts.
+pub const STARTING: str = "Starting"
 
 /// Fit to be shown on one line and given to another program.
 pub fn is_short_line(text: str) -> bool {
@@ -215,9 +343,12 @@ pub fn headline(text: str) -> str {
 priv fn Agent.finish(mut a: Agent, state: str, e: Event) {
     a.after = []
     a.question = 0
+    a.asks_step = false
     // A step without a result ended with its turn.
     while a.beats.contains(".") { a.beat_ends(true, e.ts) }
-    if a.is_busy() && a.turn_started > 0 && e.ts > a.turn_started { a.worked_ms += e.ts - a.turn_started }
+    a.count_work(e.ts)
     a.state = state.clone()
     a.doing = e.text.clone()
 }
+
+priv fn Agent.count_work(mut a: Agent, ts: u64) { if a.is_busy() && a.turn_started > 0 && ts > a.turn_started { a.worked_ms += ts - a.turn_started } }

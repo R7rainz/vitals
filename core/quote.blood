@@ -1,0 +1,25 @@
+/// Text of somebody else inside of what an agent reads. No line of it can pass for one of ours, because each of its lines begins with a mark.
+namespace vitals.core
+
+/// `text` with `| ` before every line, whatever it takes for the end of a line.
+pub fn quoted(text: str) -> str {
+    let out = "| "
+    let after_return = false
+    for c in text.chars() {
+        // A break in Windows is two signs.
+        if c == 10 && after_return { after_return = false; continue }
+        after_return = c == 13
+        if breaks_line(c) { out.push("\n| ") } else { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+/// `text` as one line.
+pub fn on_one_line(text: str) -> str {
+    let out = ""
+    for c in text.chars() { out.push(if breaks_line(c) { " " } else { std.text.from_scalar(c) }) }
+    std.text.join(std.text.split_whitespace(out), " ")
+}
+
+/// Everything that a terminal, a model or Unicode may take for a new line.
+priv fn breaks_line(c: u32) -> bool { c >= 10 && c <= 13 || c >= 28 && c <= 30 || c == 0x85 || c == 0x2028 || c == 0x2029 }

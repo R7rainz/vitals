@@ -47,13 +47,17 @@ pub fn App.groups(a: App) -> Vec<Group> {
         let x = a.agents[i]
         mine.push(letter(k.write, "write a message"))
         if a.asks_yes() { mine.push(hint("y", 'y', "yes to its question")) }
-        if a.has_box() { mine.push(letter(k.agent, "model, effort, name")) }
+        if a.has_box() {
+            mine.push(letter(k.agent, "model, effort, name"))
+            mine.push(hint("Shift+Tab", 0, "auto, plan, ask"))
+        }
         let answer = if a.has_box() { a.last_answer() } else { "" }
         if !answer.is_empty() { mine.push(letter(k.copy, "copy the answer")) }
         if answer.contains("```") { mine.push(letter(k.copy_code, "copy its code")) }
         if x.cut_off { mine.push(letter(k.go_on, "let it go on")) }
         if a.can_stop(x.id) { mine.push(letter(k.stop, "stop it")) }
-        if !x.is_busy() {
+        if !x.is_running() {
+            if k.close != 0 && a.can_close(x.id) { mine.push(letter(k.close, "close it")) }
             mine.push(letter(k.delete, "delete it"))
             if x.turns > 0 { work.push(letter(k.review, "review by another")) }
         }
@@ -67,12 +71,13 @@ pub fn App.groups(a: App) -> Vec<Group> {
     let find: Vec<Hint> = []
     if searching { find.append_move([letter(k.previous_hit, "hit before"), letter(k.next_hit, "next hit")]) }
     if !a.rows.is_empty() {
-        find.append_move([letter(k.find, "find an agent"), letter(k.search, "in this timeline"), letter(k.search_all, "in every history")])
+        find.append_move([letter(k.find, "find a chat"), letter(k.search, "in this timeline"), letter(k.search_all, "in every history")])
     }
 
     let view: Vec<Hint> = []
     if !a.rows.is_empty() { view.push(letter(k.list, if a.shows_list() { "close the list" } else { "list of agents" })) }
     if a.find(a.cursor) is .Some(_) && a.beside.place.has_panes() && a.beside.mark.is_empty() { view.push(letter(k.pane, "in a pane beside")) }
+    if !a.rows.is_empty() { view.push(hint("Ctrl+H L", 0, "list, chat")) }
     if many && a.is_wide() { view.push(letter(k.split, if a.split { "one agent" } else { "side by side" })) }
     if reading { view.append_move([hint("Ctrl+O", 0, "what it did"), hint("PgUp PgDn", 0, "a page"), hint("Home End", 0, "oldest or newest"), hint("Drag", 0, "select and copy"), hint("Option+drag", 0, "select as the terminal does")]) }
 
@@ -109,7 +114,7 @@ priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.
 fn App.menu_size(a: App) -> (u64, u64) {
     let rows: u64 = 0
     for c in a.menu_columns() { rows = std.num.max<u64>(rows, c.len()) }
-    (std.num.min<u64>(rows, a.height - a.menu_air() - 2), rows)
+    (std.num.min<u64>(rows, a.height - a.menu_air() - 1 - a.foot_rows()), rows)
 }
 
 /// Blank rows above and below.
@@ -135,7 +140,7 @@ fn App.draw_menu(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let top = std.num.min<u64>(a.menu_top, rows - seen)
     let width = std.num.min<u64>((a.width - a.margin() + 1) / columns.len(), 40)
     // Above the bottom line.
-    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - 1 - a.menu_air()).to_i16(), width: wide(a.width), height: wide(seen + a.menu_air()), background: t.overlay, backdrop: false) { mut v =>
+    v.overlay("menu", anchor: .Absolute, offset_x: 0, offset_y: (a.height - seen - a.foot_rows() - a.menu_air()).to_i16(), width: wide(a.width), height: wide(seen + a.menu_air()), background: t.overlay, backdrop: false) { mut v =>
         if a.is_roomy() { a.line(mut v, t, a.width, false, []) }
         for r in top..top + seen {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>

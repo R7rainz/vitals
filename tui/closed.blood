@@ -1,0 +1,77 @@
+/// Chats that were closed: they are in no list and keep all they have. They come back when the person opens one, and by themselves as
+/// soon as somebody gives one work. What closing means is in daemon/close.blood.
+namespace vitals.tui
+
+fn App.closed_at(a: App, id: str) -> Option<u64> { a.closed.find_index({ x => x.id == id }) }
+
+fn App.closed_choices(a: App) -> Vec<Choice> {
+    let all = a.closed.clone()
+    all.sort_by({ (x: vitals.core.Agent, y: vitals.core.Agent) -> std.Ordering => y.updated.cmp(x.updated) })
+    [a.row_of_ours(x).choice() for x in all]
+}
+
+/// The open chat with all its helpers, or only those that have finished, `what` being `helpers`. A question comes first when that is
+/// more than the one chat.
+fn App.close_chat(mut a: App, what: str) {
+    if a.find(a.cursor) is .None { return }
+    let (id, name) = (a.cursor.clone(), a.name_of(a.cursor))
+    let only = what == "helpers"
+    if !only && !what.is_empty() && what != "chat" { return a.say("/close closes this chat, and /close helpers its helpers that have finished", true) }
+    let all = a.agents.filter { x => x.parent == id && (!only || x.is_finished()) }
+    if only && all.is_empty() { return a.say("No helper of $name has finished", false) }
+    if !only && !a.can_close(id) { return a.say("Stop $name first, then close it", false) }
+    if all.is_empty() { a.calls.push(.Close { id, only }) } else { a.confirm = .Some(.Close { id, count: all.len(), only }) }
+}
+
+/// Whether no turn runs in it or for it. A question may be open: it stays in the chat, but not one about a step of a turn that runs.
+fn App.can_close(a: App, id: str) -> bool { !a.agents.any({ x => (x.id == id || x.parent == id) && x.is_running() }) }
+
+fn App.has_closed(mut a: App, id: str, only: bool, text: str) {
+    let n = (std.json.decode<vitals.daemon.Closed>(text) ?? vitals.daemon.Closed { closed: 1 }).closed
+    a.say("${if only { "Closed ${count_of(n, "finished helper")}" } else { "${a.name_of(id)} is closed" }}. ${where_closed(n)}", false)
+}
+
+fn count_of(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+
+fn where_closed(n: u64) -> str { "/closed shows ${if n == 1 { "it" } else { "them" }}" }
+
+/// It leaves the lists. The cursor goes on to its neighbour.
+fn App.put_closed(mut a: App, new: vitals.core.Agent) -> bool {
+    if a.closed_at(new.id) is .Some(i) {
+        if new.last_seq < a.closed[i].last_seq { return false }
+        a.closed[i] = new.clone()
+        return true
+    }
+    let before = a.row_at()
+    if a.find(new.id) is .Some(i) {
+        if new.last_seq < a.agents[i].last_seq { return false }
+        // Its lead was faster than the word that it is on this screen.
+        if new.closed != "you" && a.shown() == new.id {
+            a.agents[i] = vitals.core.Agent { closed: "", ..new.clone() }
+            a.calls.push(.OpenAgain { id: new.id.clone() })
+            return true
+        }
+        let _ = try a.agents.remove(i)
+    }
+    a.closed.push(new.clone())
+    a.list_changed(before)
+    true
+}
+
+/// Puts it among the others at once, so whatever the person wants with it can go on. The daemon hears of it. Nothing to do for one
+/// that is open.
+fn App.open_again(mut a: App, id: str) {
+    let i = a.closed_at(id) ?? return
+    let before = a.row_at()
+    let x = a.closed.swap_remove(i) ?? return
+    a.agents.push(vitals.core.Agent { closed: "", ..x })
+    a.list_changed(before)
+    a.calls.push(.OpenAgain { id: id.clone() })
+}
+
+/// The chat this window shows, for whoever wants to close it. Empty while the person looks at a list that hides it, and for a pane that
+/// opened by itself until they use it.
+fn App.shown(a: App) -> str {
+    let hidden = a.is_overview() || (a.pane is .List && !a.has_both())
+    if hidden || (a.beside.mark.starts_with("auto") && !a.beside.touched) { "" } else { a.cursor.clone() }
+}

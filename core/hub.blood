@@ -29,6 +29,8 @@ pub shareable service Hub {
     fn take_ready(parent: str) -> Vec<(Agent, str)>;
     /// The parent knows how this helper ended, so `collect` does not repeat it.
     fn heard(id: str);
+    /// Could not be told what `collect` returned, so it comes again.
+    fn not_told(helpers: Vec<Agent>);
     /// Asks a running turn to stop. The runner's reader notices within a moment.
     fn ask_stop(id: str);
     /// Whether a stop was asked for. Reading it clears it.
@@ -93,6 +95,8 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
         std.sync.Shared.with_mutex(state, { mut s =>
             let a = s.agents.get_cloned(e.agent) ?? return Option<Event>.None
             if !a.takes(e) { return Option<Event>.None }
+            // As `Agent.takes` says of their report: no word of a helper starts a lead that the person stopped.
+            if e.kind == "user" && a.state == "stopped" && !a.cut_off && s.agents.get_view(e.why) is .Some(from) && from.parent == a.id { return Option<Event>.None }
             // It would go on by itself, but Stop is pressed. A prompt from somebody is newer than that Stop, this is not.
             if e.kind == "user" && !e.account.is_empty() && s.stops.contains(e.agent) { return Option<Event>.None }
             let was = a.clone()
@@ -128,7 +132,7 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             for a in s.agents.values() {
                 if a.parent != parent { continue }
                 let asked = a.asked_by == parent
-                if a.is_busy() || (asked && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) { return Vec.new<Agent>() }
+                if a.is_busy() || (asked && a.is_pending()) { return Vec.new<Agent>() }
                 if asked && a.turns > a.reported { ready.push(Agent { reported: a.turns, ..a.clone() }) }
             }
             for a in ready {
@@ -164,6 +168,17 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
         })
     }
 
+    fn not_told(helpers: Vec<Agent>) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            for h in helpers {
+                let a = s.agents.get_cloned(h.id) ?? continue
+                a.reported = std.num.min(a.reported, h.turns - 1)
+                s.agents.insert(a.id.clone(), a.clone())
+                save_agent(home, a) ?? ()
+            }
+        })
+    }
+
     fn ask_stop(id: str) {
         std.sync.Shared.with_mutex(state, { mut s => let _ = s.stops.insert(id.clone()) })
     }
@@ -179,12 +194,13 @@ priv fn wait_over(ids: Vec<str>, all: Vec<Agent>) -> Option<str> {
     let open = false
     for id in ids {
         let .Some(a) = all.find({ a => a.id == id }) else { return .Some("a helper it waited for was deleted") }
-        if a.is_busy() || a.state == "needs_you" || a.cut_off || a.wakes > 0 {
+        if a.is_pending() {
             open = true
             continue
         }
         if a.state == "failed" { return .Some("${a.name} failed") }
         if a.state == "stopped" { return .Some("${a.name} was stopped") }
+        if !a.is_finished() { return .Some("${a.name} was closed before it had finished") }
     }
     if open { .None } else { .Some("") }
 }

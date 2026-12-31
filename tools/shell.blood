@@ -5,10 +5,10 @@ namespace vitals.tools
 const DEFAULT_SECONDS: u64 = 120
 const MAX_SECONDS: u64 = 600
 
-/// Runs the command given as `$1`. Its own stdin is a pipe that Vitals keeps open: when that closes, because the
+/// Runs the command given as `$1`, in the shell `$2` when there is one. Its own stdin is a pipe that Vitals keeps open: when that closes, because the
 /// turn was stopped or killed, the watcher ends the whole process group. Nothing else would, since the group is
 /// its own and a killed runner cannot clean up.
-const WATCHED: str = "exec 3<&0 </dev/null; (read -r _ <&3; kill -KILL 0) >/dev/null 2>&1 & /bin/sh -c \"$$1\" 3<&-"
+pub const WATCHED: str = "exec 3<&0 </dev/null; (read -r _ <&3; kill -KILL 0) >/dev/null 2>&1 & \"$${2:-/bin/sh}\" -c \"$$1\" 3<&-"
 
 @derive(std.Json)
 priv struct CommandInput { command: str, timeout: u64 = DEFAULT_SECONDS }
@@ -23,20 +23,29 @@ pub fn shell_tools() -> Vec<Tool> {
 
 pub fn run_shell(name: str, input: str, dir: str) -> Option<ToolOutput> needs { std.sys.Process, std.sys.Clock } {
     if name != "run_command" { return .None }
-    let ask = input_of<CommandInput>(input) catch { BadInput { why } => return .Some(ToolOutput.bad(why)) }
-    .Some(run_command(ask, dir))
+    let r = start_command(input, dir) catch { BadInput { why } => return .Some(ToolOutput.bad(why)) }
+    while !r.is_over() { r.look(TICK_NS) }
+    .Some(r.outcome())
 }
 
-priv fn run_command(ask: CommandInput, dir: str) -> ToolOutput needs { std.sys.Process, std.sys.Clock } {
+/// Starts it and returns at once.
+pub fn start_command(input: str, dir: str) -> Running needs { std.sys.Process, std.sys.Clock } fails { BadInput } {
+    let ask = input_of<CommandInput>(input)?
     let seconds = std.num.clamp(ask.timeout, 1, MAX_SECONDS)
     let cmd = std.sys.command("/bin/sh")
     cmd.args = ["-c", WATCHED, "sh", ask.command.clone()]
     cmd.cwd = dir.clone()
     let options = std.sys.SpawnOptions.piped()
     options.stderr = std.sys.Stream.MergeStdout
-    let done = run_to_end(cmd, options, seconds, 10_000, 20_000) catch {
-        std.sys.IoError { kind, .. } => return ToolOutput.bad("The command could not be started ($kind)")
+    start(cmd, options, seconds, 10_000, 20_000) catch {
+        std.sys.IoError { kind, .. } => fail BadInput { why: "The command could not be started ($kind)" }
     }
+}
+
+/// What the agent gets of it. Ends it, if it has not ended.
+pub fn Running.outcome(move r: Running) -> ToolOutput needs { std.sys.Process } {
+    let seconds = r.seconds
+    let done = r.end()
     let said = if done.text.trim().is_empty() { "(no output)" } else { done.text.clone() }
     match done.exit {
         .Some(.Code { code }) => if code == 0 { ToolOutput.good(said) } else { ToolOutput.bad("Exit status $code\n$said") }
@@ -47,7 +56,7 @@ priv fn run_command(ask: CommandInput, dir: str) -> ToolOutput needs { std.sys.P
 }
 
 /// The model filled in a tool call wrongly. It gets the reason and can try again.
-priv struct BadInput { why: str }
+pub struct BadInput { pub why: str }
 
 priv fn input_of<T: std.Json>(input: str) -> T fails { BadInput } {
     std.json.decode<T>(input) catch { e => fail BadInput { why: "The input does not fit this tool: ${e.format()}" } }

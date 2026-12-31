@@ -3,14 +3,19 @@
 namespace vitals
 
 pub fn serve_tools(caller: vitals.tools.Caller) -> u8 
-    needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Dns, std.sys.Process, std.sys.Clock, std.sys.Net }
+    needs { http.Client, std.sys.Host }
  {
     // The engine starts this in the folder its agent works in.
     let dir = std.sys.Fs.resolve(".") ?? "/"
     let skills = vitals.skills.load_skills(caller.home, vitals.core.user_dir(), dir)
     try {
         let offered: Vec<mcp.Tool> = []
-        for t in vitals.tools.shared_tools(skills, vitals.config.load(caller.home).agents) { offered.push(mcp.Tool.new(t.name.clone(), t.about.clone(), mcp.Schema.parse(t.schema)?)) }
+        let servers = vitals.tools.own_servers(caller.home, caller.lists, dir)
+        for t in vitals.tools.shared_tools(skills, vitals.config.load(caller.home).agents, caller.mode, vitals.core.is_helper(caller.home, caller.agent), vitals.tools.began_elsewhere(caller.home, caller.agent), servers) {
+            // In its own plan mode Claude Code calls only those that say this.
+            let hints = mcp.Tool.Annotations { read_only_hint: .Some(vitals.tools.reads_only(t.name)) }
+            offered.push(mcp.Tool.new(t.name.clone(), t.about.clone(), mcp.Schema.parse(t.schema)?).with_annotations(hints))
+        }
         let session = mcp.Session.new(mcp.Session.Config.new("vitals", VERSION.clone()), mcp.Catalog.new(tools: move offered)?)?
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
@@ -18,6 +23,7 @@ pub fn serve_tools(caller: vitals.tools.Caller) -> u8
                 .CallTool(call) => {
                     let out = vitals.tools.run_shared(call.name, call.arguments_raw, dir, skills, caller)
                     let reply = if out.ok { mcp.Tool.Result.text(out.text) } else { mcp.Tool.Result.error(out.text) }
+                    for p in out.pictures { reply.content.push(.Image { data_base64: p.data.clone(), mime_type: p.kind.clone() }) }
                     let _ = session.reply_tool(call.id, move reply)
                 }
                 _ => ()

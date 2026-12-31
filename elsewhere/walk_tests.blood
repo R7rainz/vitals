@@ -1,0 +1,42 @@
+namespace vitals.elsewhere
+
+/// All parts as `key=value`, with the text given in pieces of `size` bytes.
+fn walked(move w: Walk, text: str, size: u64) -> str {
+    let out: Vec<str> = []
+    let bytes = std.bytes.of_str(text)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min<u64>(at + size, bytes.len())
+        for p in w.add(bytes[at..end]) { out.push("${p.key}=${p.text}") }
+        at = end
+    }
+    std.text.join(out, " | ")
+}
+
+test "a large object comes in parts, wherever the pieces of the file are cut" {
+    let text = r#"{ "id":"a \"b\" \\", "n": 12, "none":null, "messages":[{"x":"]},{\\"} , {"y":[1,{"z":[]}]},{}], "off":false,"deep":{"messages":[1,2]},"last":-3.5}"#
+    let wanted = r#"id="a \"b\" \\" | n=12 | none=null | messages={"x":"]},{\\"} | messages={"y":[1,{"z":[]}]} | messages={} | off=false | deep={"messages":[1,2]} | last=-3.5"#
+    for size in [1u64, 2, 3, 7, 1000] { assert walked(Walk.whole("messages"), text, size) == wanted }
+    assert walked(Walk.whole("messages"), "{\"messages\":[],\"a\":1}", 4) == "a=1"
+}
+
+test "the end of a file is read from the start of an entry on" {
+    let text = r#"{"x":"é"},{"y":2}],"dir":"/w","list":[{"dir":"/no"}]}"#
+    for size in [1u64, 5, 1000] { assert walked(Walk.inside("messages"), text, size) == r#"messages={"x":"é"} | messages={"y":2} | dir="/w" | list=[{"dir":"/no"}]"# }
+}
+
+test "broken and half written files end quietly" {
+    for text in ["", "{", "{\"a\"", "{\"a\":\"x", "[1,2", "}}]]", "nonsense", "{\"messages\":[{\"a\":1},{\"b\":", "\\", "{\"a\\"] {
+        let _ = walked(Walk.whole("messages"), text, 3)
+    }
+    assert walked(Walk.whole("messages"), "{\"messages\":[{\"a\":1},{\"b\":", 3) == "messages={\"a\":1}"
+}
+
+test "a value that is too long is left out, and what follows still comes" {
+    let w = Walk.whole("messages")
+    let block = std.text.repeat("x", 1_000_000)
+    let found: Vec<Part> = w.add(std.bytes.of_str("{\"messages\":[{\"a\":1},{\"p\":\""))
+    for _ in 0..18 { found.append_move(w.add(std.bytes.of_str(block))) }
+    found.append_move(w.add(std.bytes.of_str("\"},{\"b\":2}],\"dir\":\"/w\"}")))
+    assert [p.text.clone() for p in found] == ["{\"a\":1}", "{\"b\":2}", "\"/w\""] && w.left_out == 1
+}

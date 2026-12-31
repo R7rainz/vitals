@@ -27,10 +27,13 @@ priv struct Answer {
     retry_after: u64 = 0
     /// The error page, or curl's own words when there was none.
     problem: str = ""
+    /// The person wants something read at once, so nobody waits for the rest.
+    was_cut: bool = false
 }
 
-/// Sends `q`, feeds `reply`, and shows text as it arrives.
-priv fn send_request(q: Request, mut reply: Reply) -> Answer needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+/// Sends `q`, feeds `reply`, and shows text as it arrives. Ends it when the person presses Ctrl+C for a
+/// message, and keeps the commands in the background going meanwhile.
+priv fn send_request(q: Request, mut reply: Reply, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) -> Answer needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Fs.write(q.body_file, std.bytes.of_str(q.body))? // new files are 0600
     let cmd = std.sys.command("curl")
     // `-q` comes first: it ignores the person's own .curlrc, which could log or redirect the request.
@@ -44,9 +47,22 @@ priv fn send_request(q: Request, mut reply: Reply) -> Answer needs { std.sys.Fs,
     let answer = Answer {}
     let in_head = true
     let pending = std.bytes.Bytes.new()
-    let held = ""
+    let (held, told) = ("", Told {})
     loop {
-        let got = child.read_stdout_some(mut pending) ?? 0
+        beside.look()
+        if cuts(mail) {
+            child.abort()
+            answer.was_cut = true
+            return answer
+        }
+        let got = match try child.read_stdout_within(mut pending, if waits(mail) || !beside.is_empty() { vitals.tools.TICK_NS } else { LOOK_NS }) {
+            .Ok(n) => n
+            .Err(e) => if e.kind is std.sys.IoKind.TimedOut {
+                note_life(mut child, false, mut told)
+                continue
+            } else { 0 }
+        }
+        if got > 0 { note_life(mut child, true, mut told) }
         let lines = vitals.core.take_lines(mut pending, MAX_LINE)
         // An error page often ends without a line break.
         if got == 0 && !pending.is_empty() { lines.push(pending.to_str() ?? "") }
@@ -80,7 +96,7 @@ priv fn send_request(q: Request, mut reply: Reply) -> Answer needs { std.sys.Fs,
 }
 
 /// Splits streamed text into what can be shown now, and an end that may be the start of the key and has to wait.
-priv fn hold_key(text: str, key: str) -> (str, str) {
+fn hold_key(text: str, key: str) -> (str, str) {
     let clean = without_key(text, key)
     let n = if key.len() > clean.len() { clean.len() } else { key.len() }
     while n > 0 && !(key.floor_char_boundary(n) == n && clean.ends_with(key[0..n])) { n -= 1 }
@@ -133,7 +149,7 @@ header = "expect:"
 }
 
 /// A value in curl's config format. A line break would start a new setting.
-priv fn curl_quoted(s: str) -> str {
+pub fn curl_quoted(s: str) -> str {
     let safe = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
     "\"$safe\""
 }

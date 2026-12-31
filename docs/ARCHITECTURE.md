@@ -34,6 +34,35 @@ flowchart LR
 | 6 | Claude Code starts lean (no user plugins, connectors or skills) | Measured on 2026-12-29: 180,896 input tokens by default, 23,461 lean, same one-word answer |
 | 7 | The daemon listens on 127.0.0.1 only and needs a token | It can run commands on this machine |
 | 8 | Appearance and behaviour are set in `vitals.lua` | Blood ships a sandboxed Lua, so a config file cannot touch the system |
+| 9 | The text of an answer is kept as the agent wrote it, and only drawn in another way | A new width, theme or look applies to old chats too, and copying gives back the original |
+| 10 | Agents find the tools of the person's MCP servers through three of ours, and one small process of ours (`vitals keep`) for each running server is the only one that reads its passwords | Handing three servers with 20 tools each to Claude Code made each turn start 1.3 s later (0.5 to 1.8 s) with twice the text, and one that never answers held it up for 30 s. Measured on 2026-12-31 with stand-ins |
+
+## From an answer to the screen
+
+```mermaid
+flowchart LR
+  E[Event `say`: Markdown] --> M[markdown.blood: parts]
+  M --> T[table.blood: columns or records]
+  M --> C[code.blood: words of the language]
+  T --> L[Lines with inks]
+  C --> L
+  M --> L
+  L --> K[kept.blood: rows in sight]
+  K --> P[panes.blood: margin, thin lines, selection]
+  P --> S[Terminal]
+```
+
+Up to `Lines` everything is pure: text and width in, lines out. That is why a test can say how an answer looks. An ink says what a piece is, and
+`look.blood` alone knows its colour. How each part looks and why is in [LOOK.md](LOOK.md#answers).
+
+What others do, looked at in December 2026, and what we took from it:
+
+| Where | What they do | Here |
+|---|---|---|
+| jcode (its code) | bold names, lines between columns and under the names, a frame for code | the same without lines between columns: they take room, and get in the way of copying |
+| [Codex](https://www.vincentschmalbach.com/codex-cli-responsive-terminal-tables/), Claude Code | a grid while it fits, else each row on its own | the same, and the first cell is the title of the row |
+| [Designing smarter data tables](https://uxdesign.cc/designing-smarter-data-tables-8cb15b5371a8) | numbers right, names over their data, lines across only where they help | taken over |
+| [Command Line Interface Guidelines](https://clig.dev/) | long cells may break for people, scripts need something else | `vitals show` and the events stay plain |
 
 ## Event
 
@@ -51,6 +80,7 @@ One flat record. Empty fields are left out. Defined in `core/event.blood`, and t
 | `ok` | `false` when the step failed |
 | `account`, `model` | who answered |
 | `tokens_in`, `tokens_out`, `tokens_cached`, `cost_micros` | usage. One micro is a millionth of a dollar |
+| `mode` | on what the person wrote: the mode they saw then. Its turn never allows more |
 
 The kinds, the runner protocol and the HTTP API are in [CONTRACTS.md](CONTRACTS.md).
 
@@ -84,10 +114,12 @@ turn had already run tools, the next account is told what was done, so work is n
 | `accounts/` | account list, order and health |
 | `engines/` | turn a prompt into events. One file per backend |
 | `tools/` | what an agent can do: files, shell, web, browser, other agents |
+| `servers/` | the person's MCP servers: reads their lists, speaks with a server and keeps it running for the agents. Never writes the lists |
 | `daemon/` | HTTP API, live stream, process supervision, save points and undo, the project's check, reviews |
 | `insight/` | statistics, prompt check, habit suggestions |
 | `tui/` | the terminal app, the main interface |
 | `panes/` | which terminal the app runs in, and the words that open a pane there. Draws nothing |
+| `elsewhere/` | reads the chats of other programs, one file per program, and makes a chat of ours out of one. Never writes to theirs |
 | `skills/` | instructions an agent loads when a task needs them |
 | `cli/` | command line entry points |
 | `config/` | reads `vitals.lua` |
@@ -98,9 +130,10 @@ Dependencies point one way: `cli` and `daemon` may use everything, `engines` and
 
 ## The helpers of the open chat
 
-`tui/team.blood` decides who is in it, who is in the light and what the keys do. `tui/score.blood` turns timelines into bars and knows nothing
-of the screen. The timelines are the `columns` that `/split` uses too, with the lead's as the first. Each one is loaded once, only for a
-helper that has a row, and then follows the live stream. `Agent.beats` is not used here, because it has no moments.
+`tui/team.blood` decides who is in it, who is in the light and what the keys do, `tui/helpers.blood` draws the rows. What a helper does and how far
+it is comes from its record. What it said at the end comes from its timeline, one of the `columns` that `/split` uses too, with the lead's as the
+first. Each one is loaded once, only for a helper that has a row, and then follows the live stream. `tui/pulse.blood` turns the newest steps of an
+agent (`Agent.beats`) into the heartbeat and knows nothing of the screen. `core/phase.blood` keeps what a turn is at between two saved events.
 
 ## Panes
 

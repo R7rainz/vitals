@@ -115,7 +115,7 @@ fn App.login_key(mut a: App, code: u32, mods: u8) {
     }
     // A code is pasted, so a single letter in the empty line can be a key.
     if code == 'c' && mods == 0 && l.code.is_empty() { return a.to_clipboard(l.view.link) }
-    let _ = l.code.handle_key(tui.KeyEvent { code, mods })
+    let _ = typed(mut l.code, code, mods)
     a.login = .Some(l)
 }
 
@@ -139,7 +139,7 @@ fn login_hints(l: Login) -> Vec<Hint> {
 /// Over the lower part of the screen, with the keys in the last row as always.
 fn App.draw_login(a: App, mut v: tui.View<Msg>, t: tui.Theme, l: Login) {
     let width = a.main_width()
-    let inner = width - a.before() - a.margin()
+    let inner = width - 2 * a.margin()
     let waits = l.view.state == "waiting"
     let head: Vec<Line> = [Line { pieces: [Piece { text: if l.id.is_empty() { "A new login" } else if l.view.is_new { "A new login: ${clean(l.id, false)}" } else { "Log in to ${clean(l.id, false)} again" }, ink: .Strong }] }]
     wrap([Piece { text: clean(l.view.text, false), ink: if l.view.state == "failed" { .Bad } else { .Text } }], inner, 0, 0, mut head)
@@ -151,15 +151,15 @@ fn App.draw_login(a: App, mut v: tui.View<Msg>, t: tui.Theme, l: Login) {
         head.push(Line {})
         head.push(Line { pieces: [Piece { text: "No page opened? Open this link in a browser:", ink: .Soft }] })
         link = laid_out(clean(l.view.link, false), 0, inner + 1).0
-        let most = std.num.max<u64>(std.u64.saturating_sub(a.height, head.len() + air + 3), 1)
+        let most = std.num.max<u64>(std.u64.saturating_sub(a.height, head.len() + air + 2 + a.foot_rows()), 1)
         if link.len() > most {
             link.truncate(most - 1)
             link.push("… c copies all of it")
         }
     }
-    let rows = std.num.min<u64>(head.len() + link.len() + air + if waits { 2 } else { 0 }, a.height - 1)
-    let edge = std.text.repeat(" ", a.before())
-    v.overlay("login", anchor: .Absolute, offset_x: a.body_left().to_i16(), offset_y: (a.height - 1 - rows).to_i16(), width: wide(width), height: wide(rows), background: t.overlay, backdrop: false) { mut v =>
+    let rows = std.num.min<u64>(head.len() + link.len() + air + if waits { 2 } else { 0 }, a.height - a.foot_rows())
+    let edge = std.text.repeat(" ", a.margin())
+    v.overlay("login", anchor: .Absolute, offset_x: a.body_left().to_i16(), offset_y: (a.height - a.foot_rows() - rows).to_i16(), width: wide(width), height: wide(rows), background: t.overlay, backdrop: false) { mut v =>
         if air > 0 { a.line(mut v, t, width, false, []) }
         for x in head {
             let parts: Vec<Piece> = [Piece { text: edge.clone() }]

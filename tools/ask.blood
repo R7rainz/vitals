@@ -1,0 +1,70 @@
+/// How a step of a chat in ask mode waits for the person's word, for our own tools and for those of Claude Code. The daemon keeps
+/// the question and its answer, see `daemon/step.blood`. Whatever goes wrong here counts as a no.
+namespace vitals.tools
+
+/// Our tools that change a file or run a command, where only we can ask. For its own, Claude Code asks with `allow_step`.
+const ASKS: Vec<str> = ["write_file", "edit_file", "run_command"]
+
+/// shortcut: two small calls to the daemon each time, for as long as the person thinks. Let the daemon hold the answer back when
+/// many chats wait at once.
+const LOOK_NS: i64 = 500_000_000
+
+@derive(std.Json)
+priv struct Step { tool: str, input: str }
+
+@derive(std.Json, Copy)
+priv struct Asked { question: u64 }
+
+@derive(std.Json)
+priv struct StepAnswer { waits: bool, yes: bool = false, said: str = "" }
+
+pub fn ask_tools() -> Vec<Tool> {
+    [Tool {
+        name: "allow_step"
+        about: "Vitals asks the person with it before a step. Not for you."
+        schema: r#"{"type":"object","properties":{"tool_name":{"type":"string"},"input":{"type":"object"},"tool_use_id":{"type":"string"}},"required":["tool_name","input"]}"#
+    }]
+}
+
+pub fn run_ask(name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Host } {
+    if name != "allow_step" || caller.mode != vitals.core.ASK { return .None }
+    let v = std.json.Value.parse(input) ?? std.json.Value.Null
+    let tool = if v.get_view("tool_name") is .Some(t) { t.as_str() ?? "" } else { "" }
+    let given = if v.get_view("input") is .Some(i) { i.encode() } else { "" }
+    let no = if tool.is_empty() || given.is_empty() { "Vitals does not understand this step, so it did not run" } else { refusal(tool, given, caller) }
+    .Some(ToolOutput.good(if no.is_empty() { "{\"behavior\":\"allow\",\"updatedInput\":$given}" } else { "{\"behavior\":\"deny\",\"message\":${std.json.encode(no)}}" }))
+}
+
+/// Why this step of ours may not run. `.None` when it may, or when it changes nothing.
+priv fn asked_no(changes: bool, name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } {
+    if caller.mode != vitals.core.ASK || !changes { return .None }
+    let no = refusal(name, input, caller)
+    if no.is_empty() { .None } else { .Some(ToolOutput { ok: false, text: no, refused: true }) }
+}
+
+/// Asks, and waits for the answer. Empty when it is a yes.
+priv fn refusal(tool: str, input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } {
+    let path = "/api/agents/${caller.agent}/step"
+    let question: u64 = 0
+    while question == 0 {
+        let told = post(caller, path, std.json.encode(Step { tool: tool.clone(), input: input.clone() })) catch {
+            DaemonError { message, status } => {
+                // Another step of the same turn is being asked about. One after the other.
+                if status != 409 { return message }
+                std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS })
+                continue
+            }
+        }
+        question = (std.json.decode<Asked>(told) ?? return "Vitals did not ask the person, so this did not run").question
+    }
+    loop {
+        std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS })
+        let told = get(caller, "$path?question=$question") catch { DaemonError { message, .. } => return message }
+        let answer = std.json.decode<StepAnswer>(told) ?? return "Vitals did not ask the person, so this did not run"
+        if answer.waits { continue }
+        if answer.yes { return "" }
+        let words = answer.said.trim()
+        let bare = std.text.ascii_lower_str(words)
+        return if bare is "" | "no" | "no." | "n" { "${vitals.core.SAID_NO}. Do not try it another way. Go on without it, or ask what they want instead" } else { "${vitals.core.SAID_NO}, and wrote: $words" }
+    }
+}

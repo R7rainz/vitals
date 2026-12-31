@@ -1,10 +1,12 @@
 /// How busy the computer is. Looks only while an app asks, never by itself, and on a thread of its own, because a look takes a
-/// second. What the system does not tell stays unknown. Only a Mac answers all of it, see `machine_linux.blood` for Linux.
+/// second. While a turn runs the same thread looks at the memory alone, for `memory.blood`. What the system does not tell stays unknown. Only a Mac answers all of it, see `machine_linux.blood` for Linux.
 namespace vitals.daemon
 
 /// Shortest time between two looks, and between two looks at the battery, which changes slowly.
 const LOOK_MS: u64 = 5_000
 const BATTERY_MS: u64 = 60_000
+/// And between two looks at the memory alone.
+const MEMORY_MS: u64 = 10_000
 
 /// Of the whole computer: `cpu` is a share of all cores together, `memory` in bytes.
 @derive(std.Json, Copy, std.Eq, std.Show)
@@ -43,40 +45,63 @@ pub struct Machine {
 pub shareable service Monitor {
     /// The newest look, and a wish for another when it is older than `LOOK_MS`.
     fn newest(now: u64) -> Option<Machine>;
-    /// Waits until somebody wants a look. `false` once Vitals is closing.
-    fn wanted() -> bool;
+    /// A turn runs, so the memory may run out. Never waits, and is asked very often.
+    fn turn_runs(now: u64);
+    /// Waits until somebody wants a look. `.None` once Vitals is closing.
+    fn wanted() -> Option<Look>;
     fn seen(m: Machine);
     fn close();
 }
 
-priv struct Seen { asked: u64, machine: Option<Machine> }
+/// What to look at.
+@derive(Copy, std.Eq)
+pub enum Look { All, Memory }
+
+priv struct Seen { asked: u64, machine: Option<Machine>, memory_asked: u64 = 0 }
 
 pub layer Monitor.Live: Monitor {
     let state: std.sync.Shared<std.sync.Mutex<Seen>> = nothing_seen()
-    let line: std.sync.Channel<u8> = new_bell()
-    defer release_bell(move line)
+    let line: std.sync.Channel<Look> = new_looks()
+    defer release_looks(move line)
 
     fn newest(now: u64) -> Option<Machine> {
         let (machine, old) = std.sync.Shared.with_mutex(state, { mut s =>
-            let old = s.asked + LOOK_MS <= now
+            let old = vitals.core.has_passed(s.asked, now, LOOK_MS)
             if old { s.asked = now }
             (s.machine.clone(), old)
         })
-        if old { let _ = line.try_send(1) }
+        if old { let _ = line.try_send(.All) }
         machine
     }
-    fn wanted() -> bool { (try line.recv()).is_ok() }
+    fn turn_runs(now: u64) {
+        let old = std.sync.Shared.with_mutex(state, { mut s =>
+            let old = vitals.core.has_passed(s.memory_asked, now, MEMORY_MS)
+            if old { s.memory_asked = now }
+            old
+        })
+        if old { let _ = line.try_send(.Memory) }
+    }
+    fn wanted() -> Option<Look> { (try line.recv()).ok() }
     fn seen(m: Machine) { std.sync.Shared.with_mutex(state, { mut s => s.machine = .Some(m.clone()) }) }
     fn close() { std.sync.Channel.close(line) }
 }
 
 priv fn nothing_seen() -> std.sync.Shared<std.sync.Mutex<Seen>> { std.sync.Shared.new_mutex(Seen { asked: 0, machine: .None }) }
 
+priv fn new_looks() -> std.sync.Channel<Look> { std.sync.Channel.new(0) }
+
+priv fn release_looks(move line: std.sync.Channel<Look>) { std.sync.Channel.release(move line) }
+
 pub fn machine_loop() needs { Monitor, http.SseHub, std.sys.Process, std.sys.Clock } {
     let (battery, battery_at): (Option<Battery>, u64) = (.None, 0)
-    while Monitor.wanted() {
+    let short = false
+    while Monitor.wanted() is .Some(look) {
+        if look is .Memory {
+            short = look_at_memory(short)
+            continue
+        }
         let now = vitals.core.now_ms()
-        if !std.os.linux() && battery_at + BATTERY_MS <= now {
+        if !std.os.linux() && vitals.core.has_passed(battery_at, now, BATTERY_MS) {
             battery = battery_in(said_by(["pmset", "-g", "batt"]))
             battery_at = now
         }
@@ -92,7 +117,7 @@ priv fn look_at_machine(battery: Option<Battery>) -> Machine needs { std.sys.Pro
     let cpu = cpu_in(said_by(["iostat", "-n", "0", "-w", "1", "-c", "2"]))
     let facts = [std.num.parse_u64(l.trim()) ?? 0 for l in said_by(["sysctl", "-n", "kern.memorystatus_level", "hw.memsize", "hw.logicalcpu"]).lines()]
     let whole = facts.len() == 3 && facts[2] > 0
-    let table = tasks_in(said_by(["env", "LC_ALL=C", "ps", "-axo", "pid=,ppid=,pgid=,rss=,%cpu=,comm="]))
+    let table = mac_tasks()
     let loads = if whole { loads_of(table, std.sys.Process.pid().to_u64(), facts[2]) } else { Option<(Load, Load)>.None }
     Machine {
         at: vitals.core.now_ms(), battery, cpu, heat: heat_in(said_by(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"])),
@@ -102,8 +127,10 @@ priv fn look_at_machine(battery: Option<Battery>) -> Machine needs { std.sys.Pro
     }
 }
 
+fn mac_tasks() -> Vec<Task> needs { std.sys.Process } { tasks_in(said_by(["env", "LC_ALL=C", "ps", "-axo", "pid=,ppid=,pgid=,rss=,%cpu=,comm="])) }
+
 /// What a program prints, or nothing when it is missing, fails or hangs.
-priv fn said_by(words: Vec<str>) -> str needs { std.sys.Process } {
+fn said_by(words: Vec<str>) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(words[0])
     for w in words.slice(1, words.len()) { std.sys.arg(mut cmd, w) }
     cmd.timeout_ns = 5_000_000_000
@@ -143,7 +170,7 @@ fn heat_in(text: str) -> Option<str> {
 }
 
 /// One process: its place in the family, its memory in bytes, its processor time in percent of one core, and its program.
-priv struct Task { row: vitals.core.Row, memory: u64, cpu: f64, program: str }
+struct Task { row: vitals.core.Row, memory: u64, cpu: f64, program: str }
 
 fn tasks_in(table: str) -> Vec<Task> {
     let out: Vec<Task> = []
@@ -159,13 +186,20 @@ fn tasks_in(table: str) -> Vec<Task> {
 /// What Vitals takes, and what its agents take. `me` is the daemon. `.None` when it is not in the table.
 fn loads_of(all: Vec<Task>, me: u64, cores: u64) -> Option<(Load, Load)> {
     let own = all.find({ t => t.row.pid == me }) ?? return .None
-    let team = [t.row.pid for t in all if t.row.parent == me && t.program == own.program]
-    team.append_move(vitals.core.family([t.row.clone() for t in all], team, mut [], me))
+    let team = agents_of(all, me)
     let (vitals_load, agents) = (Load {}, Load {})
     for t in all {
         if team.contains(t.row.pid) { agents = agents.plus(t, cores) } else if t.program == own.program { vitals_load = vitals_load.plus(t, cores) }
     }
     .Some((vitals_load, agents))
+}
+
+/// All runners of the daemon `me`, with everything they started.
+fn agents_of(all: Vec<Task>, me: u64) -> Vec<u64> {
+    let own = all.find({ t => t.row.pid == me }) ?? return []
+    let team = [t.row.pid for t in all if t.row.parent == me && t.program == own.program]
+    team.append_move(vitals.core.family([t.row.clone() for t in all], team, mut [], me))
+    team
 }
 
 priv fn Load.plus(l: Load, t: Task, cores: u64) -> Load { Load { cpu: l.cpu + t.cpu / 100.0 / cores.to_f64(), memory: l.memory + t.memory } }

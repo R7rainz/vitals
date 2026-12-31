@@ -1,0 +1,225 @@
+/// One conversation with one server: the greeting, the list of its tools, and any number of calls at the same time. It never waits longer
+/// than it is told, and every call gets exactly one answer, whatever the server does. Who calls, and from where, is not known here.
+namespace vitals.servers
+
+/// The first start of a server may have to load it from the internet.
+const START_MS: u64 = 60_000
+/// A call may take as long as it likes while the server tells of its progress. Without a word it is given up after this.
+const SILENT_MS: u64 = 1_800_000
+/// Pages of its list of tools.
+const MOST_PAGES: u64 = 20
+
+enum Stage { Greets, Lists, Ready, Dead }
+
+/// A call that has no answer yet.
+struct Waiting {
+    ticket: u64
+    tool: str
+    input: str
+    /// It may only run when the server still says that the tool changes nothing.
+    reads: bool
+    /// The message that carries it, 0 before it is sent.
+    id: u64 = 0
+    /// When the server last showed that it works on it.
+    heard: u64
+    again: bool = false
+}
+
+struct Client {
+    wire: Wire
+    secrets: Vec<Secret>
+    dir: str
+    version: str
+    stage: Stage = Stage.Greets
+    began: u64
+    silent_ms: u64 = SILENT_MS
+    /// Of messages and of calls.
+    last_id: u64 = 0
+    last_ticket: u64 = 0
+    /// The greeting or the page of the list that has no answer yet.
+    asked: u64 = 0
+    pages: u64 = 0
+    coming: Vec<ToolText> = []
+    known: Known = Known {}
+    /// Whether it ever told its tools.
+    worked: bool = false
+    /// Whether `known` is newer than what was last saved.
+    fresh: bool = false
+    waiting: Vec<Waiting> = []
+}
+
+fn Client.open(w: Wish, dir: str, vars: Vec<(str, str)>, version: str, now: u64) -> Client needs { std.sys.Process } fails { std.sys.IoError } {
+    let silent = if w.timeout > 0 { w.timeout } else { SILENT_MS }
+    let c = Client { wire: open_wire(w, dir, vars, silent / 1000 + 1)?, secrets: secrets_of(w), dir: dir.clone(), version: version.clone(), began: now, silent_ms: silent }
+    c.greet()
+    c
+}
+
+/// Stands for a server that cannot be started. It answers everything with `why`.
+fn Client.broken(why: str, version: str) -> Client {
+    Client { wire: Wire { kids: Vec.new_linear<Kid>(), patience: 1 }, secrets: [], dir: "", version: version.clone(), stage: .Dead, began: 0, known: Known { problem: why.clone() }, fresh: true }
+}
+
+fn Client.close(move c: Client, grace_ns: u64) needs { std.sys.Process } {
+    let Client { wire, .. } = move c
+    (move wire).close(grace_ns)
+}
+
+/// Takes a call and gives it a number. `step` brings the answer.
+fn Client.call(mut c: Client, tool: str, input: str, reads: bool, now: u64) -> u64 {
+    c.last_ticket += 1
+    c.waiting.push(Waiting { ticket: c.last_ticket, tool: tool.clone(), input: input.clone(), reads, heard: now })
+    c.last_ticket
+}
+
+/// Nobody waits for this one any more.
+fn Client.give_up(mut c: Client, ticket: u64) needs { std.sys.Process } {
+    let .Some(w) = c.waiting.find({ w => w.ticket == ticket }) else { return }
+    if w.id > 0 {
+        let _ = c.wire.send(notice("notifications/cancelled", "{\"requestId\":${w.id},\"reason\":\"Stopped\"}"), 0)
+        c.wire.drop(w.id)
+    }
+    c.waiting.retain({ w => w.ticket != ticket })
+}
+
+/// Goes on with everything, for `wait_ns` at most when nothing comes. Gives back the calls that are over.
+fn Client.step(mut c: Client, wait_ns: u64, now: u64) -> Vec<(u64, Reply)> needs { std.sys.Process } {
+    let out: Vec<(u64, Reply)> = []
+    if !(c.stage is .Dead) {
+        for h in c.wire.step(wait_ns) { c.hear(h, now, mut out) }
+        if c.stage is .Greets | .Lists && now > c.began + START_MS { c.die("It did not answer within ${START_MS / 1000} seconds") }
+    }
+    if c.stage is .Ready { c.send_calls(now, mut out) }
+    if c.stage is .Dead {
+        // What it never got can be done by a new one, when it did work before.
+        for w in c.waiting { out.push((w.ticket, Reply { ok: false, text: c.known.problem.clone(), gone: c.worked && w.id == 0 && !w.again })) }
+        c.waiting = []
+    }
+    let late = [w.ticket for w in c.waiting if w.id > 0 && now > w.heard + c.silent_ms]
+    for t in late {
+        c.give_up(t)
+        out.push((t, Reply.bad("It gave no sign of life for ${c.silent_ms / 1000} seconds, so Vitals gave up on this. It may have been done all the same")))
+    }
+    out
+}
+
+priv fn Client.send_calls(mut c: Client, now: u64, mut out: Vec<(u64, Reply)>) needs { std.sys.Process } {
+    let refused: Vec<u64> = []
+    for i in 0..c.waiting.len() {
+        let w = c.waiting[i].clone()
+        if w.id > 0 { continue }
+        let no = match c.known.tools.find({ t => t.name == w.tool }) {
+            .None => "It has no tool called ${w.tool}. Look with find_tool"
+            .Some(t) => if w.reads && !t.reads { "The server does not say that ${w.tool} changes nothing, so it runs only with use_tool" } else { "" }
+        }
+        if !no.is_empty() {
+            refused.push(w.ticket)
+            out.push((w.ticket, Reply.bad(no)))
+            continue
+        }
+        c.last_id += 1
+        c.waiting[i].id = c.last_id
+        c.waiting[i].heard = now
+        if c.wire.send(request(c.last_id, "tools/call", call_params(c.last_id, w.tool, w.input)), c.last_id) is .Some(h) { c.hear(h, now, mut out) }
+    }
+    c.waiting.retain({ w => !refused.contains(w.ticket) })
+}
+
+priv fn Client.hear(mut c: Client, h: Heard, now: u64, mut out: Vec<(u64, Reply)>) needs { std.sys.Process } {
+    match h {
+        .Ended { why } => c.die(if why.is_empty() { "It ended by itself" } else { "It ended by itself: $why" })
+        .Failed { id, why } => if id > 0 && id == c.asked { c.die(why) } else { c.answer(id, Reply.bad(without(why, c.secrets)), mut out) }
+        .Lost { id } => {
+            let i: u64 = 0
+            while i < c.waiting.len() && c.waiting[i].id != id { i += 1 }
+            if i == c.waiting.len() {
+                if id == c.asked { c.die("It does not keep the session that it gave") }
+                return
+            }
+            if c.waiting[i].again { return c.answer(id, Reply.bad("It does not keep the session that it gave"), mut out) }
+            c.waiting[i].again = true
+            c.waiting[i].id = 0
+            // Several calls can hear it one after the other.
+            if c.stage is .Ready {
+                c.began = now
+                c.greet()
+            }
+        }
+        .Line(line) => match heard_word(line) {
+            .Answer { id, result } => if id == c.asked { c.hear_list(result) } else { c.answer(id, c.clean(reply_of(result)), mut out) }
+            .Fault { id, why } => {
+                let said = if why.is_empty() { "It refused this and did not say why" } else { why }
+                if id != c.asked { return c.answer(id, Reply.bad(without(said, c.secrets)), mut out) }
+                if c.stage is .Greets { return c.die(said) }
+                // One without tools may not know the question for them. What was known before stays.
+                c.asked = 0
+                c.stage = .Ready
+            }
+            .Asks { id, method } => { let _ = c.wire.send(answer_to(id, method, c.dir), 0) }
+            .Tells { method, about } => {
+                for w in mut c.waiting { if about > 0 && w.id == about { w.heard = now } }
+                if method == "notifications/tools/list_changed" && c.stage is .Ready && c.asked == 0 { c.ask_list("") }
+            }
+            // Many programs write their own notes to the same place.
+            .Nonsense => {}
+        }
+    }
+}
+
+priv fn Client.answer(mut c: Client, id: u64, r: Reply, mut out: Vec<(u64, Reply)>) {
+    let .Some(w) = c.waiting.find({ w => id > 0 && w.id == id }) else { return }
+    let ticket = w.ticket
+    out.push((ticket, r.clone()))
+    c.waiting.retain({ w => w.ticket != ticket })
+}
+
+priv fn Client.greet(mut c: Client) needs { std.sys.Process } {
+    c.stage = .Greets
+    c.wire.session = ""
+    c.wire.speaks = ""
+    c.ask("initialize", hello(c.version))
+}
+
+priv fn Client.ask_list(mut c: Client, from: str) needs { std.sys.Process } {
+    if from.is_empty() {
+        c.pages = 0
+        c.coming = []
+    }
+    c.pages += 1
+    c.ask("tools/list", if from.is_empty() { "{}" } else { "{\"cursor\":${std.json.encode(from)}}" })
+}
+
+priv fn Client.ask(mut c: Client, method: str, params: str) needs { std.sys.Process } {
+    c.last_id += 1
+    c.asked = c.last_id
+    let _ = c.wire.send(request(c.last_id, method, params), c.last_id)
+}
+
+/// The answer to the greeting, or a page of its tools.
+priv fn Client.hear_list(mut c: Client, result: std.json.Value) needs { std.sys.Process } {
+    c.asked = 0
+    if c.stage is .Greets {
+        c.wire.speaks = text_at(result, "protocolVersion")
+        c.known.hint = without(vitals.engines.clip(text_at(result, "instructions"), MAX_HINT), c.secrets)
+        let _ = c.wire.send(notice("notifications/initialized", "{}"), 0)
+        c.stage = .Lists
+        return c.ask_list("")
+    }
+    let (tools, next) = tools_of(result)
+    for t in tools { if c.coming.len() < MOST_TOOLS { c.coming.push(ToolText { about: without(t.about, c.secrets), form: without(t.form, c.secrets), ..t.clone() }) } }
+    if !next.is_empty() && c.pages < MOST_PAGES && c.coming.len() < MOST_TOOLS { return c.ask_list(next) }
+    c.known.tools = std.mem.take(mut c.coming)
+    c.known.problem = ""
+    c.fresh = true
+    c.worked = true
+    c.stage = .Ready
+}
+
+priv fn Client.clean(c: Client, r: Reply) -> Reply { Reply { text: without(r.text, c.secrets), ..r.clone() } }
+
+/// It is of no use any more. Whoever waits hears why.
+priv fn Client.die(mut c: Client, why: str) {
+    c.known.problem = without(why, c.secrets)
+    c.fresh = true
+    c.stage = .Dead
+}

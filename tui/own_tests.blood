@@ -1,0 +1,104 @@
+namespace vitals.tui
+
+priv fn ran_event(seq: u64, printed: str, why: str) -> vitals.core.Event { vitals.core.Event { kind: "ran", seq, ts: 1_000 * seq, call: "7", text: "make", detail: printed.clone(), why: why.clone(), ok: why.is_empty() || why == vitals.core.GOING } }
+
+priv fn shown_own(s: Story) -> str { std.text.join([std.text.join([p.text.clone() for p in l.pieces], "") for l in lines_of(s.items[s.items.len() - 1], "", Look {}, 60)], "\n").trim().clone() }
+
+test "a command shows what it printed so far, and then how it ended" {
+    let s = Story.new("a", 0)
+    s.loaded = true
+    assert s.take(ran_event(0, "one", vitals.core.GOING)) is .Added && s.own == ["7"].to_vec()
+    assert s.take(ran_event(0, "one\ntwo", vitals.core.GOING)) is .Added
+    assert s.items.len() == 1 && shown_own(s) == "! make  running\none\ntwo"
+    assert s.take(ran_event(1, "one\ntwo\nthree", "exit status 2")) is .Added
+    assert s.items.len() == 1 && s.own.is_empty() && shown_own(s) == "! make  exit status 2\none\ntwo\nthree"
+    // A window that was opened later knows only the end.
+    let late = Story.new("a", 0)
+    assert late.fill([ran_event(1, "ok", "")]) && shown_own(late) == "! make\nok"
+}
+
+test "a long output folds, and the last rows show while it runs" {
+    let long = std.text.join(["row $i" for i in 1..41], "\n")
+    let s = Story.new("a", 0)
+    s.loaded = true
+    let _ = s.take(ran_event(0, long, vitals.core.GOING))
+    assert shown_own(s).contains("row 40") && !shown_own(s).contains("row 20\n")
+    let _ = s.take(ran_event(1, long, ""))
+    assert shown_own(s).contains("row 20") && shown_own(s).ends_with("▸ 20 more lines")
+    s.forget_own()
+    assert s.items[0].state is .Ok
+}
+
+test "a line with ! runs in the chat or makes one, and Ctrl+C ends it before the agent" {
+    let app = App { here: "/p", fresh: true, pane: .Story, writing: true, width: 100, height: 40, link: .Online }
+    app.load_box()
+    app.put_in_box("!git status ")
+    app.send()
+    assert app.calls.len() == 1 && app.calls[0] is .Create { body } && body.contains("\"run\":\"git status\"") && body.contains("\"prompt\":\"\"") && app.box.input.is_empty()
+    assert message_of(app.calls[0]) == .Some(("", "!git status"))
+    // Refused, so it is there to send again.
+    assert app.message_done(app.calls[0].clone(), false) && app.box.input.text() == "!git status"
+    app.put_in_box("!")
+    app.calls = []
+    app.send()
+    assert app.calls.is_empty()
+}
+
+/// What Enter does with `text` in the box: whether the last row says that it runs, and what goes out.
+priv fn entered(text: str) -> str {
+    let app = App { here: "/p", fresh: true, pane: .Story, writing: true, width: 100, height: 40, link: .Online }
+    app.load_box()
+    app.put_in_box(text)
+    let runs = app.hints().any({ h => h.label == IN_SHELL })
+    app.send()
+    let sent = if app.calls.get_view(0) is .Some(c) && message_of(c.clone()) is .Some(m) { m.1.clone() } else { "" }
+    "$runs $sent"
+}
+
+test "only a line that begins with ! and a word is a command, and the last row says so as long as it is one" {
+    let app = App { here: "/p", fresh: true, pane: .Story, writing: true, link: .Online }
+    app.load_box()
+    // Also for somebody who has put the keys away.
+    app.settings.hints = false
+    app.put_in_box("!git status")
+    assert picture(mut app, 80, false).contains(IN_SHELL)
+    app.put_in_box("! git status")
+    assert !picture(mut app, 80, false).contains(IN_SHELL)
+    assert entered("!git status ") == "true !git status" && entered("!!") == "true !!" && entered("!") == "true "
+    // What a program printed, and somebody pastes here, is a message. It stays one when it waits, or comes back into the box.
+    for text in ["! Undefined control sequence.", " ! [rejected] main -> main", " !ls", "!\tls", "!ls\n!rm x", "!ls\n", "say !ls"] {
+        let is = entered(text)
+        let sent = std.text.strip_prefix(is, "false ") ?? "!it runs: $is"
+        assert own_command(sent) is .None && sent.trim() == text.trim()
+    }
+}
+
+test "a long text that is pasted as one word is a message, also with a ! before it" {
+    let line = "!echo ${"x".repeat(2_000)}"
+    for before in ["", "@Shop ", "!cat "] {
+        let app = if before.starts_with("@") { over() } else { writing_to("c") }
+        app.agents[app.find("c") ?? 0].name = "Shop"
+        app.put_in_box(before)
+        app.box.paste(line)
+        assert app.box.shown().0 == "$before[pasted 2006 letters]" && !app.hints().any({ h => h.label == IN_SHELL })
+        // Nor does it become one when the draft comes back and stands there whole.
+        let draft = app.box.text()
+        app.put_in_box(draft)
+        assert !app.hints().any({ h => h.label == IN_SHELL })
+        app.calls.clear()
+        app.send()
+        assert !app.calls.any({ c => c is .Run { .. } }) && app.calls.any({ c => c is .Prompt { .. } })
+    }
+}
+
+test "in the overview the last row says it too when a command goes to the agent that is named" {
+    for (text, runs) in [("@Shop !ls", true), ("@Shop  !ls ", true), ("@Shop ! [rejected] main", false), ("@Shop look", false), ("@Nobody !ls", false), ("!ls", true)] {
+        let app = over()
+        app.agents[app.find("c") ?? 0].name = "Shop"
+        app.put_in_box(text)
+        assert "$text ${picture(mut app, 100, false).contains(IN_SHELL)}" == "$text $runs"
+        app.calls.clear()
+        app.send()
+        assert "$text ${app.calls.any({ c => c is .Run { .. } })}" == "$text $runs"
+    }
+}

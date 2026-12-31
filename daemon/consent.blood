@@ -13,6 +13,8 @@ pub struct Wish {
     /// The name of a setting, and what it is to be.
     pub setting: str = ""
     pub value: str = ""
+    /// Its plan is to be carried out, which it can only do in another mode.
+    pub plan: bool = false
 }
 
 /// The answer to a wish that waits for the person.
@@ -22,6 +24,7 @@ pub struct Asked { pub question: u64 }
 pub fn only_for_the_person(me: vitals.core.Agent, what: str) fails { No } {
     if !me.parent.is_empty() { fail No { status: 403, message: "A helper cannot change $what. If the person asked for it, tell your lead" } }
     if me.asked_by != "you" { fail No { status: 403, message: "The person did not start this turn. Only they can ask for this, in a message of their own" } }
+    if me.mixed { fail No { status: 403, message: "Another agent wrote to you in this turn, so it is not certain that the person wants this. Only they can ask for it, in a message of their own" } }
 }
 
 /// Settings that decide what the person gets to hear, or that later agents get as an instruction. The others only change how
@@ -42,24 +45,57 @@ pub fn ask_first(id: str, wish: Wish) -> Asked needs { Schedule, vitals.core.Hub
     Asked { question: if vitals.core.Hub.find(id) is .Some(a) { a.question } else { 0 } }
 }
 
+/// Longest plan. More than a screen or two nobody reads before they say yes.
+const MAX_PLAN: u64 = 8000
+
+/// Shows the person the plan of agent `id` and asks whether to carry it out.
+pub fn offer_plan(id: str, plan: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    let text = plan.trim()
+    if text.is_empty() { fail No { status: 422, message: "The plan is empty" } }
+    if text.len() > MAX_PLAN { fail No { status: 422, message: "The plan is too long for the person to check. Keep it to one screen" } }
+    if !is_plain(text) { fail No { status: 422, message: "The plan must be plain text, without hidden or control characters" } }
+    must_save(vitals.core.Event {
+        kind: "need", agent: id.clone(), why: vitals.core.PLAN, detail: std.json.encode(Wish { plan: true })
+        text: "Carry out this plan?\n\n$text\n\nAnswer yes to carry it out in auto, or say what to change."
+    })?
+}
+
 const YES: Vec<str> = ["yes", "yes.", "y", "ok"]
 
 /// Does what the person was asked about, when `text` is a yes to it. `question` is the number of the question they saw, 0 when
-/// they named none. `false` when this is an ordinary prompt.
-pub fn answered(chat: vitals.core.Agent, text: str, question: u64) -> bool
-    needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No }
+/// they named none, and `shown` the mode. `false` when this is an ordinary prompt.
+pub fn answered(chat: vitals.core.Agent, text: str, question: u64, shown: str = "") -> bool
+    needs { OwnCommands, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No }
 {
     if question > 0 && question != chat.question { fail No { status: 409, message: "That question is no longer open. Look at what ${chat.name} asks now, then answer again" } }
+    if chat.asks_step {
+        // Whatever is no yes is a no, with a reason. The turn that waits hears it, so this is no prompt.
+        let yes = YES.contains(std.text.ascii_lower_str(text).trim())
+        if yes && question == 0 { fail No { status: 409, message: "A yes has to name its question, which is number ${chat.question}" } }
+        must_save(vitals.core.Event { kind: "answer", agent: chat.id.clone(), why: "you", text: text.clone(), call: "${chat.question}", ok: yes })?
+        Queue.goes_on(chat.id)
+        return true
+    }
     if chat.question == 0 || !YES.contains(std.text.ascii_lower_str(text).trim()) { return false }
     let .Some(wish) = open_wish(chat) else { return false }
     if question == 0 { fail No { status: 409, message: "A yes has to name its question, which is number ${chat.question}" } }
+    // Before the yes counts, or a closed helper would follow its lead back into `plan` after it.
+    let now = opened(chat, "you")?
+    if wish.plan {
+        // Unless they picked `ask` since the plan came.
+        let mode = vitals.core.AUTO.clone()
+        for m in [now.mode.clone(), shown.clone()] { if !vitals.core.only_reads(m) { mode = vitals.core.stricter(mode, m) } }
+        set_up(now, NewSetup { mode: .Some(mode.clone()) })?
+        send_yours(chat.id, text, "The chat is in $mode now. Carry out your plan.", "")?
+        return true
+    }
     // What they saw is what they get.
     if (question_for(wish) catch { No { .. } => "" }) != wish_text(chat) { fail No { status: 409, message: "This has changed since you were asked. Let ${chat.name} ask again" } }
     let said = grant(wish)?
     settle(chat)
     // Its turn still runs, and was told that nothing has changed yet. After a bare yes it would ask for the same again.
     if occupied(chat) {
-        send(chat.id, text, "", "Vitals has already done it: $said")?
+        send_yours(chat.id, text, "Vitals has already done it: $said", shown)?
         return true
     }
     publish(vitals.core.Event { kind: "user", agent: chat.id.clone(), text: text.clone(), why: "you" })
@@ -122,7 +158,7 @@ fn guarded_changes(before: vitals.config.Settings, after: vitals.config.Settings
     }
     for k in before.agents { if !after.agents.any({ b => b.name == k.name }) { out.push("no kind of agent ${k.name} any more") } }
     for k in vitals.config.knobs() {
-        if !k.name.starts_with("notify.") { continue }
+        if !k.name.starts_with("notify.") && k.name != "mode" { continue }
         let now = vitals.config.value_of(after, k.name)
         if vitals.config.value_of(before, k.name) != now { out.push("${k.name}: $now") }
     }

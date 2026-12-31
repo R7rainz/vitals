@@ -8,36 +8,84 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 
 | Kind | Meaning | Uses |
 |---|---|---|
-| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes |
+| `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. In the part of a chat that came from another program also `another` (another agent), `through` (through another program, most likely the person) and `unsure` (nobody can tell). Only `you` is certainly the person. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes, and what the person ran with `!`. `call` = only when it waited as a `message` before: its number in the line |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
-| `say` | the full answer text | `text` |
+| `phase` | what the turn is at until the next event. Shown live, never saved, about two for each request to a model | `why` = `prepares` (the turn has its place, and Vitals copies or saves the project before the engine starts. It counts only while the agent is `queued`, and `doing` becomes its `detail`), `asks` (sent, no word yet), `thinks`, `writes`, `calls` (writes what a tool shall do), `retries`, `shortens`, `alive` (the engine said something, and nothing changed) or `quiet` (it said nothing, and its process is there). One of the last two comes every 5 s. `detail` = the words for `prepares`, the tool for `calls`, `{"why":"silent\|busy\|limit\|trouble","wait":<ms>,"number":2,"most":10}` for `retries`. `core/phase.blood` adds what other events prove: `starts`, `writes`, `runs`, `checks`, `ends` |
+| `say` | the full answer text | `text`. `ok` = false when it broke off because its turn had to end for a message of the person |
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
-| `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters |
-| `usage` | tokens and cost | token fields, `account`, `model`, `detail` = `paid` when an API key is charged |
+| `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters, `why` = `refused` when Claude Code did not let it through |
+| `usage` | tokens and cost of this turn alone. One that was stopped before its end has none | token fields, `account`, `model`, `detail` = `paid` when an API key is charged |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
-| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with work-2, because main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
+| `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with the login work-2, because the login main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
 | `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
-| `busy` | its turn or its command waits because the computer is busy, or goes on. Between the two `Agent.held` is true | `ok` = false while it waits |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
-| `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it. `detail`: what a yes would do, for Vitals itself |
+| `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note, and `ok` = false when it was wanted at once and the engine cannot do that |
+| `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
+| `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
 | `note` | something the person should know. Changes nothing | `text` |
-| `setup` | the person changed its name, model or effort. Counts from the next turn on | `text` = what changed, `detail` = `{"name","model","effort"}` as they are now |
-| `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between. A `user` event follows when it starts |
+| `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `why` = `you`, empty when it came from its lead, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
+| `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
+| `closed` | the chat left every list, with all it has | `why` = `you` or the lead that did it, `text` |
+| `opened` | it is back in the lists, because somebody opened it or has something for it, which then follows. A `user` or a `message` event alone opens it too | `why` = `you`, or who has something for it |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What surely is another agent's work in the same folder is left out: a new file that still is as that one wrote it, and everything this one did not name when it ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
+| `ran` | a command that the person ran with `!` has ended. The agent reads it once, in the `detail` of the next `user` or `message` event that they write. Of one that still runs then it reads what was printed so far, and again only when there is more | `text` = the command, `detail` = its output, start and end, `ok`, `why` = how it ended, empty for a good end, `call` = its number. While it runs, `why` = `going` and `detail` = the last of its output so far: shown live, never saved |
 | `check` | the project's check ran on the changes. While it fails, the work is sent back up to 3 times | `ok`, `text`, `detail` = the end of its output |
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
-| `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it |
-| `done` | the turn ended | `text` |
+| `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
+| `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `over` when the last of them ended and nothing followed, or was ended |
+| `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds |
+| `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended |
 
 ## Runner
 
 `vitals runner` reads one line with a JSON object on stdin, then prints one event per line on stdout and exits.
 Keep stdin open while it runs: when it closes, the runner ends its engine and itself.
+
+After that line it takes notes, one `{"id","text","yours"}` per line, at any time. They are what somebody writes to this agent meanwhile. One that follows an
+answer, while a command still runs behind that, is a request of its own and has a `turn` like the first line, for an account that takes over. The engine reads
+each between two steps, or before the turn ends, and the runner says so with a `read` event. A note that comes too late is not read and no error:
+the daemon keeps the message in the line until `read`, and otherwise starts a turn with it. So a message that starts with `Will read this after the
+current turn: ` may be read earlier. The daemon passes on (`may_join` in `daemon/queue.blood`):
+
+- what the person writes, in their order, as long as mode, model and effort are those of the turn. Not a text that starts with `/`, which can be a
+  command, not a yes that Vitals acted on, and nothing that they wrote after a message that has to wait. What they ran with `!` comes along
+- what another agent writes, when its `Event.mode` allows no less than the turn. The agent is told that this is not from the person
+
+Nothing is passed on while the agent asks the person something. Reminders and the results of helpers still wait for the end of the turn. A Stop ends
+Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
+again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
+
+What the person writes (`yours`) is read as soon as the engine can, and never costs the work that runs:
+
+- While the model thinks or writes, nothing is cut off. The message is read when that reply ends, before the next request.
+- A command that runs moves to the background by the message alone, once it has run for about 3 seconds. The agent hears that it goes on, reads
+  the message, and gets the result later. Claude Code does this itself when it is sent the `control_request` `background_tasks`, which is Ctrl+B in
+  its own window. For our own engine see `engines/api_behind.blood`. There, calls of the same reply that had not started do not run, and say so,
+  and the commands in the background go on while another tool works or waits for a yes.
+- `person_text` in `engines/note.blood` puts words around it: do what the message asks, then go on with the work, unless it says otherwise.
+- Ctrl+C while it waits sends `{"id","now":true}`. Then the engine also cuts off what the model thinks or writes (`interrupt` for Claude Code). The
+  turn goes on, so there is no `stopped`. An engine that cannot do it says so with `read` and `ok` = false. Then the turn ends with `stopped` and
+  `why` = `next`, and the next one gets the message in the same words. It is also how a message goes on that may not join the turn at all.
+- A tool of ours that only waits asks `GET /api/agents/{id}/waits` about once a second (`person_waits` in `tools/local_api.blood`). On
+  `{"person":true}` it returns early, says how to get the rest, and leaves what it waited for running.
+- What helpers, other agents and reminders send does none of this.
+- An open question to the person stays open, and nothing is cut off while a step waits for their yes. The message is read after that. So with a
+  message waiting, Ctrl+C at such a question never stops the turn, however often. An answer, or `vitals stop`, does.
+- A Claude Code that prints nothing at all for 2 seconds after `interrupt` hangs, and is ended for the message. So is one that has not begun
+  5 seconds after Ctrl+C. The real one (2.1.358) begins within 0.6 seconds, also with a conversation of 20 MB, and takes an `interrupt` within
+  0.2. With 20 busy programs beside it that was 2.2 and 0.1.
+- The turn after one that was ended is told what ended with it (`lost_text` in `daemon/put_aside.blood`). When that turn had done and said
+  nothing, nobody knows whether its request was read. Then the next turn is told all of it again before the new message, and so on until one
+  does something: said twice is better than lost. The same goes for a turn that was cut off.
+- An `interrupt` that left in the same milliseconds in which Claude Code began a step with a question drops that step. The question then
+  stays until the turn ends, and a yes runs nothing.
+
+Claude Code gets the prompt and the notes as `--input-format stream-json`. With `--replay-user-messages` it sends each back when it has read it.
 While it runs, `<home>/running/<agent>.json` lists every process it has started, each with its start time. After a killed runner,
 a failure or a killed Vitals, `daemon/leftovers.blood` ends those before anything else starts in that folder.
 Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no text: the daemon knows what the agent waits for. Anything else, and the daemon records an `error`.
@@ -47,9 +95,11 @@ Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no te
 | `agent`, `dir`, `prompt` | who, where, what |
 | `accounts` | healthy account ids, best first |
 | `session`, `session_account` | conversation to continue, and the account it belongs to |
+| `origin`, `origin_at` | the chat of another program that this one goes on with, and the last line of it that came along |
 | `role` | extra instructions of its kind, empty for none |
 | `before` | the agent's events numbered below this happened before the prompt. The runner reads them when an account has to be told what happened |
 | `model`, `effort` | what the person picked, empty means the account's default. When an API-key account does not know the pick, it uses its own `model` |
+| `mode` | `auto`, `plan` or `ask`, see [Modes](#modes) |
 | `home`, `port` | data folder and daemon port |
 | `check`, `check_seconds` | when set, only this command is run, for so long at most, and one `check` event is printed instead of `done` |
 
@@ -67,9 +117,12 @@ Types are in `tools/tool.blood`. A group of tools is two functions in its own fi
 - `pub fn run_<group>(name: str, input: str, dir: str) -> Option<ToolOutput>` runs one, or returns `.None`
   when the name is not in this group
 
-Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D), `settings` (lane E:
+Groups: `files` and `shell` (lane A), `web` and `browser` (lane C), `team` (lane D, helpers get neither `start_helper` nor
+`stop_helper`, and no word of them in their instructions), `settings` (lane E:
 `change_setting`, which lists them all without a name. Only a turn the person started may change one, and no helper can),
-`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone). They are joined in
+`automations` (`save_automation` under the same rule, which also lists and deletes, and `remind_me` for everyone), `progress` (`show_progress`, only for helpers,
+see [How far a helper is](#how-far-a-helper-is)), `look_back` (searches the own history, only for a chat that began in another program), `servers` (see
+[The person's MCP servers](#the-persons-mcp-servers)). They are joined in
 `tools/all.blood`, which the API engine and the MCP server both use. `input` is the raw JSON object as text. Tool names are `snake_case` verbs, such as `read_file`.
 A tool never fails outright: it returns `ToolOutput.bad` with a sentence the model can act on.
 New tools also get a plain sentence in `engines/describe.blood`. Every description is sent with every request, so keep it as
@@ -116,6 +169,35 @@ A kind is a named way to work: which model, how much effort, which extra instruc
   that the caller names is checked as always.
 - `POST /api/agents/{id}/review` starts a `reviewer`. When that kind is off, the reviewer gets the model of the agent it reviews.
 
+## Modes
+
+`core/mode.blood` has the words. `Agent.mode` is `auto`, `plan` or `ask`, and an unknown one may change nothing.
+
+- Only the person changes it: with `POST /api/agents/{id}`, as `vitals.mode` for new chats, or with a yes to a plan. No tool sends a
+  mode, a helper with one is refused, and so is the setting when `by` names an agent. This keeps agents to their tools. It is no wall
+  against one with a shell, which can read the key.
+- A helper starts in the mode of its lead, and a change goes on to all helpers below. One that comes back from the deleted chats missed such
+  a change, so it gets the stricter one of its own mode and that of its lead, and so do those below it.
+- It is read when a turn starts and stays for that turn, also when failed work is sent back.
+- **A turn never allows more than the person saw when they wrote its prompt.** The app sends that mode along, because a change of it may never have
+  arrived. It is `Event.mode` of their `user` and `message`, and the turn gets the stricter one of it and `Agent.mode`: `plan`, then `ask`, then
+  `auto`. It does not change the chat. `Agent.turn_mode` is what came out for the last turn. While that runs, a new helper gets no more either, and
+  work that waited for an account goes on in it.
+- **What an agent writes carries the mode of the turn that wrote it**, by the same rule and in the same field, also on the `waits` of a helper that
+  starts later. An answer that brings along what others wrote meanwhile gets the strictest of all. The results of helpers and a reminder carry
+  none: they wake a chat in the mode it has then.
+- In `plan` only the tools in `READS` in `tools/all.blood` are offered, and only those run. A new tool is not in it until somebody adds it.
+  Claude Code runs with `--permission-mode plan` and without its shell and editors. Our tools say `readOnlyHint` there, or it would refuse them.
+- In `ask` a step waits inside its own turn. `needs_you` with `asks_step` true means that, and `Agent.is_running` covers it. `is_asking` is a
+  question whose answer starts the next turn. Our own tools ask in `tools/ask.blood`. Claude Code runs with `--permission-mode manual` and calls our
+  `allow_step`. The project's own Claude settings never count there, also in a trusted project (`settings_count` in `engines/claude_run.blood`): what
+  they name could run beside the step or after a no. `ASK_ALWAYS` as its `--settings` is a second wall against that. One question at a time,
+  `Agent.takes` decides. No answer, an error or a stop counts as a no.
+- **A yes is for what the question shows, and for nothing else.** `step_question` in `daemon/step.blood` names all that a step does, and every field of
+  its input that it does not know. Each command starts in the project, because the question cannot know where an earlier `cd` went.
+- What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache. One change
+  of mode still costs that cache: into or out of `ask` in a trusted project, because the notes then come from the other side.
+
 ## Models and efforts
 
 One check (`accounts/models.blood`) for every way in: starting or changing an agent, helpers, automations and `vitals.lua`.
@@ -161,7 +243,8 @@ app that opens gets a `notice` about it. A damaged `accounts.json` stays where i
 - A daily time that a change of summer time leaves out runs as much later as the clock jumped. One that comes twice runs once.
 - Runs wait for a free slot like any other turn. A run that was cut off does not go on by itself.
 - When its chat is deleted, an automation switches itself off and a reminder is removed, also for when the chat comes back. Stopping an agent removes its reminders.
-- An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), and never as a helper. Each time it
+- An agent may ask for a change only in a turn the person started (`Agent.asked_by` is `you`), only while no other agent
+  had a say in it (`Agent.mixed`), and never as a helper. Each time it
   saves, changes or deletes one, the person has to say yes first, because a web page could have talked it into that. The answer to
   the agent is then 202 with `{question}`. Only switching one off, with nothing else, needs no yes, and `note` says which chat did.
 - The question shows the name, the time, the place, the command and the prompt in full, with the old text where it changes: one row
@@ -191,14 +274,15 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 
 - **Order.** A new chat starts on the first account that is healthy and at most 97% full for its model. After that a chat stays where it
   is as long as that holds, because its conversation is cached there. Fuller accounts come last, and are still used.
-- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on under the
-  same id. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
+- **Switch.** The next account gets the whole conversation: its file is copied to the folder of the other login and goes on there
+  under a new id, so it never lies over a file that is there. A copy that nothing went on with is removed. A chat that the person has in Claude Code
+  is not touched in either folder. Between Claude Code and an API account, or when that fails, it gets a summary: the first request, everything the person
   wrote since, the changed files and the newest steps.
 - **All used up.** The agent is `queued`, with `Agent.paused` true, `Agent.resumes` the time in Unix milliseconds and `doing` the text of
   the `paused` event. It takes no slot. It goes on by itself at that time, or at once when an account is added, saved, switched on or
   logged in again, or the agent gets another model. Then a `user` event with a text that begins with `Goes on with ` follows. What
-  others send it meanwhile waits as a `message`. A restart of Vitals does not end the wait. Stop does: then what the person wrote
-  meanwhile goes along with the next prompt, whoever sends that, and what other agents sent is dropped.
+  others send it meanwhile waits as a `message`. A restart of Vitals does not end the wait. Stop does: then what came
+  meanwhile goes along with the next prompt, whoever sends that.
 - **All need a login.** Then waiting does not help: the agent is `needs_you` with `paused` true and `resumes` 0, and its question says what
   to run. It still goes on by itself as soon as an account works. An answer waits as a `message` and lets Vitals try the logins again.
 - **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
@@ -223,12 +307,32 @@ The stream says `event: login` with `{id,state}`. The link and the code are only
 events, histories, logs or files. No tool of an agent leads here. But an agent with a shell runs as the same user and can read the key
 of the API, so a finished login is always announced to the person, whoever did it.
 
+### Whose login it is
+
+`who` in `GET /api/accounts` and in `limits` of `GET /api/widgets` is the mail address of a Claude Code login, as `claude auth status` tells it. The
+name of the organisation follows in brackets when another login has the same address. It is left out when nobody knows it: before the first answer,
+without a clear one, or when a key in the environment pays. It is what somebody else wrote, so clean it before you show it. An account that would be
+`ready` is `login` once Claude Code says that nobody is logged in there.
+
+- **When Claude Code is asked.** It is a program of its own (0.1 s, 100 MB for that moment), so both calls answer with what is known and ask afterwards, on
+  a thread for that alone. News comes on the stream as `event: accounts`, without the address. Asked is: at the first of these calls, after a login or a
+  change of the account, at `GET /api/accounts` when the last answer is older than 5 s, and at the start and end of turns, once a minute for all agents
+  together. While no app has asked for it, turns do not ask either.
+- **A login in another terminal** changes `oauthAccount` in the `.claude.json` of that config folder. `GET /api/widgets` looks at that file, and asks when
+  another address is in it. It is only a hint: what is shown is always what `claude auth status` says. The old address goes before that is asked.
+- **A limit belongs to a login, not to an account.** `health.json` has a `holder` beside the limits: HMAC-SHA256 with the key of the daemon over what
+  `oauthAccount` names, so the file tells no address. When another login is there, those limits are forgotten and agents that waited go on. That is
+  checked when Vitals starts, before each turn, and when that file names somebody else. What a turn learns counts for the login it began with, and for
+  nobody when another one is there by then.
+- **It is personal.** The address is in the memory of the daemon and in these two answers, never in events, histories, files, logs, prompts or the tools of
+  agents. `vitals usage` leaves it out, because an agent can run that. An agent with a shell can still ask Claude Code itself.
+
 ## Widgets and usage
 
 `GET /api/widgets` answers at once with what is known. A field that nobody knows is left out, never 0. Ask at most every 5 s, and only
 while something on the screen needs it.
 
-- `limits`: `[{id,label,kind,state,resets,windows:[Window]}]`, every account in its order.
+- `limits`: `[{id,label,kind,state,resets,windows:[Window],who?}]`, every account in its order. `who` as in "Whose login it is".
 - `spend`: `{since,today:Sum,week:Sum,days:[{day,sum:Sum}],accounts:[Part],models:[Part],chats:[Part]}`. `days` has every day of the week, the
   oldest first, `day` such as `2026-12-30`. `Part` is `{id,name,today:Sum,week:Sum}`, most used first, 20 chats at most. `Sum` is `{tokens_in,tokens_out,tokens_cached,worth?,paid?}` with money in millionths of a dollar. `paid` is charged to
   an API key. `worth` is what a subscription would have cost as API use, and nobody is charged for it. Without either the engine
@@ -244,14 +348,16 @@ A look costs about 46 ms of processor time and one at the battery 11 ms more, me
 ## A project's own Claude settings
 
 `.claude/settings.json` in the folder of a chat can run commands and send a login to another address, and Claude Code does not ask about
-it when it is started by a program. So it counts only for a project that the person trusts. `trust_of` in `core/trust.blood` decides
-that, and nothing else does. The runner asks it before every start of Claude Code, whatever started the turn.
+it when it is started by a program. So it counts only for a project that the person trusts, and never in a turn in `ask`. `trust_of` in
+`core/trust.blood` decides about the trust, and nothing else does. The runner asks it before every start of Claude Code, whatever started
+the turn.
 
-- **Without trust Claude Code gets no settings files at all**, also when the project has none: it takes one that appears during a turn.
+- **Without trust, and always in `ask`, Claude Code gets no settings files at all**, also when the project has none: it takes one that
+  appears during a turn.
   Vitals then hands over the notes itself: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md` and what they name with `@`, or
   `AGENTS.md` where a folder has no `CLAUDE.md`, from the highest folder down. Only plain files that really lie in the project are
   read, 100 KB in all. A `note` names what was left out. Rules for some files only and the notes of deeper folders are not handed over.
-- **With trust** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
+- **With trust, in `auto` and `plan`,** Claude Code reads the project's settings and notes itself. Nothing else in the project acts then either: which files were
   tried is in docs/LESSONS.md.
 - The answers are in `<home>/trust.json`, by the real path of the project. A copy that `git worktree` made counts as its original, when the
   original knows that copy. A project inside a project is one of its own.
@@ -263,6 +369,42 @@ that, and nothing else does. The runner asks it before every start of Claude Cod
   and a chat that comes back from the deleted ones can be read, but gets its copy only with the next prompt after the yes. It holds for all of
   them, because a clone or a pull does not write those settings.
 - While it is `open`, a `note` says so once in each chat, with the fingerprint as `detail`. It holds nothing up. Helpers do not say it.
+- The same yes counts for the project's `.mcp.json`, in every mode. That file is part of the fingerprint, and `servers` says that there is one.
+
+## The person's MCP servers
+
+The lists are Claude Code's own: its file (`profile_path` in `accounts/`) with the servers of the person, everywhere and for one folder, and the
+project's `.mcp.json`. `servers/list.blood` reads them and never writes them. What is switched off here is in `<home>/servers.json`.
+
+```mermaid
+flowchart LR
+  A[tool of an agent] -->|which way?| D[Daemon]
+  D -->|starts, password on stdin| K[Keeper: vitals keep]
+  A -->|one connection for each call| K
+  K -->|stdin and stdout| P[server: a program]
+  K -->|curl| W[server: an address]
+```
+
+- **Agents get three tools and not all of all servers:** `find_tool` searches what is saved about the tools, `read_with_tool` calls those that change
+  nothing by the server's own word (`readOnlyHint`), `use_tool` calls any. Without a server there are none of the three. `plan` has the first two. In
+  `ask` each call asks first. In `auto` `use_tool` is not on Claude Code's list of allowed tools, so its safety check judges it.
+- **Nothing starts before a tool needs it.** `<home>/servers/<id>.json` keeps the tools of the last time and the last problem. The `id` is a seal over the
+  settings of a server, so other settings are another server.
+- **One keeper for each server that runs**, started by the daemon and ended with it: its stdin closes then. It ends its server after 10 minutes
+  without a call, and when no agent that is still there has used it. It writes `rests` or `works` whenever that changes: of more than 6 that rest,
+  the daemon ends the one that did so for the longest time. Agents in one folder share it only when each tool says that it changes nothing.
+- **Before a yes the person sees what a project's server would start,** in the question and in `/servers`. Rules in `servers/hide.blood`, showing in
+  `servers/shown.blood`. An **argument** is what runs, so the doubt goes to showing it: only the value behind a name with `key`, `token`, `secret`,
+  `password` or `auth` and a password in an address show as `[hidden]`, and never one with a sign that a shell acts on, one that can name a package or
+  a file, or code behind an option such as `-e`. For a **variable or header** the doubt goes to hiding it: it reads `[hidden, 24 letters]` unless its name says what
+  runs (`STEERS`, `PLACES`: `NODE_OPTIONS`, `PATH`), it only names a value of this computer (`${TOKEN}`), or it is harmless and its name says nothing of
+  a secret (`SECRET_PARTS`). Of an address in it the host stays in sight.
+- **Only the keeper uses `env` and `headers`.** They go to a program as its environment and to `curl` through stdin. What a server says is cleaned of
+  what the question hides before anybody gets it, by the same function, and what the question shows stays readable. The daemon and the tools know a
+  server by its name and `id`.
+- **A keeper speaks one line of JSON for each call** on a port of 127.0.0.1, with a password that the daemon made for it. `taken N` comes back first: from
+  then on it may have been done and is never sent a second time by us. A connection that closes is a call that was stopped, unless the tool said
+  `later`. Then `read_with_tool` with `rest: "cN"` picks up the answer.
 
 ## Answering a question
 
@@ -291,40 +433,86 @@ with the other results. One that was cut off, asks the person or has a reminder 
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.
 
+## How far a helper is
+
+`Agent.tasks_done` of `Agent.tasks`, both 0 while it has no list. They come only from its own list: a helper sends the whole of it with `show_progress`
+(`{"tasks":["Read it","Mend it"],"done":1}`), and the newest one counts. So `tasks` can also shrink. An empty list ends it. One that says more is done
+than there is, or is longer than 8,000 bytes, changes nothing.
+
+- The list is the `detail` of that `tool` event, so the words of the tasks are in the timeline. The first `done` of them are done.
+- It is no new `doing`: that stays with the step the agent really works on.
+- A new prompt from somebody ends the list. It stays while the same work goes on: after an answer, a cut, a wait for an account, a reminder, or
+  when its helpers are done.
+- It also stays when the turn ends or fails, so 3 of 5 may stand there at rest: some never send the last one. Then `state` says more than the list.
+- A helper need not have one. Small models rarely do, and short work needs none.
+
+## Closed chats
+
+A closed chat is one with `Agent.closed` set, to `you` or to the id of its lead. Nothing else about it changes: no file moves, and it
+stays in `GET /api/state`, so whoever shows a list leaves it out. It opens by itself when anybody gives it work, a reminder or an
+automation too. All of them go through `opened` in `daemon/close.blood`, which first gives a helper the stricter one of its own mode and its
+lead's. A chat that comes back from the deleted ones is open too, with an `opened` event of the person.
+
+A lead closes a helper with `stop_helper` once that has finished. On one that works, the first call stops it and drops its reminder, and a
+second one closes it. Refused, with the reason, for a helper that works, waits, asks something, failed or was cut off, whose check fails, that
+has a reminder or an automation, that the person has open, or that they ever used themselves: wrote to it, opened it, brought it back from the
+deleted chats, changed its name or settings, or undid what it did. An app says what it shows with a shared lock on
+`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. When a lead is faster than that lock, the app opens the chat
+again. No tool deletes. A closed lead opens by itself when one of its helpers brings a result.
+
+The person can close every chat in which no turn runs. An open question stays in it, but one about a step (`asks_step`) belongs to a turn that
+runs, so that turn has to end first. The mode stays too, and a change of the lead's mode goes on to its closed helpers. A lead no longer waits
+for a helper that the person closed, and hears how far it came. One that waits for the result of that helper does not start.
+
+## Chats of other programs
+
+`elsewhere/` reads them, and only reads. A program is a constant such as `JCODE`, a line in `source_name`, its folder in `Places`, and one file with
+three functions, which `files_in`, `file_of`, `look_at` and `read_chat` in `elsewhere/chats.blood` call: all its files with time and size, what the list
+says about one from the beginning and the end of its file, and all that happened as events, a few at a time. No file is held as a whole. What cannot be read
+is left out. What these files hold is foreign text: nothing in it runs or answers a question.
+Only plain files are read, and `value_of` and `each_line` leave out what is broken or takes too much memory, count it, and the chat says so.
+
+`copy_chat` makes a chat of ours out of one: `events.jsonl` with the times of the original, then a `note` with `why` = `elsewhere`, where what happened there ends.
+A chat of Claude Code keeps its id as `session` when an account of ours has the folder it lies in. The first turn then runs with `--resume` and
+`--fork-session`, which gives it an id of its own and leaves the file of the person alone, and with `--resume-session-at` and `Agent.origin_at`, the last
+line that came along, because the person may have gone on there since. When that conversation or that line is gone, `before.md` does it, and a `note` says so.
+The id of a chat of Claude Code in any login folder but the first is `<its id>.<8 letters that stand for the folder>`, because the same conversation can lie
+in two of them with more in one. `conversation_of` gives the id itself.
+
+Who wrote what is decided in `elsewhere/voices.blood` by the rules of the program that wrote the file. What fits none of them is `unsure`: never a wish of
+the person, and never left out in silence. The agent gets only the number of such a text. `elsewhere/way.blood` finds what the person took back in
+Claude Code or wrote in a second window: two of their messages behind the same line, of which one leads to the end. The other does not come along, and the
+note says how many. `logicalParentUuid` of a `compact_boundary` leads on, but not with `messagesSummarized`: then it names the line before a part.
+
+**Such a chat starts in `ask`**, whatever the usual mode is, because no rule in words keeps every model from what an old text asks for. A second `note` says
+so. Only the person changes that. `hold_unused` does the same at the start for one that an earlier Vitals took over and nobody has used.
+
+`before.md` beside it is what the agent is told: the newest 160,000 bytes, and the summary of the other program. Whatever others wrote goes through
+`quoted` or `on_one_line`, so no text can pass for a heading of the record, and what steps brought is not in it at all, only the number to look it up, nor the reason that was once given for a step. A word made for this one copy stands in every heading and at the end, so no text knows it (`look_back` uses
+the same one), `foreign` marks lines that copy a heading, and the rules stand once more behind that, where a model reads them last. `history` in `engines/runner.blood` hands it over like the
+summary for another account, so there is no second way for that. It grows in `<home>/coming` and moves in one step. `Agent.origin` is `<source>:<id>`, and
+the same chat is never taken over twice, also not when it is closed.
+
+Reading a whole chat can take seconds, so one thread does it, one after the other: taking over first, then counting what is on somebody's screen.
+
 ## Slots
 
-At most `vitals.slots` turns run at once, the others wait in one line. What the person sent goes first in it, and when no slot is free, one
-turn more may run for that. So one message of theirs starts at once also when all slots are taken by turns of agents. What agents,
-helpers, reminders and automations send never gets that place. When an agent had a turn from others in the line and the person writes to it, both run there, in
-their order. The thread for it always waits, which costs about 0.05 MB.
+At most `vitals.slots` turns of agents run at once, the others wait in one line. That is for what agents, helpers, reminders and automations
+send. **What the person sent starts at once and takes no slot**, however many turns run. A turn counts as the person's also when a message of
+theirs waits behind it: when an agent had a turn from others in the line and the person writes to it, both run at once, in their order.
+
+A turn in `ask` that waits for the person's yes takes no slot. With the answer it goes on at once, also when all slots are taken, so then more
+turns than the slots run. Such a turn keeps its thread, and so does a command behind an answer. There is always one thread more than those, which costs about 0.07 MB.
 
 ## While the computer is busy
 
-So that many agents do not choke it. `vitals.calm = false` switches all of this off.
+**No turn and no command ever waits because the computer is busy, hot or short of memory.** The system shares out the processor, and Vitals
+does two things beside it:
 
 - **Lower priority.** A runner, and all it starts, runs with `nice` 10. So the person's own programs and Vitals itself go first.
-- **Busy** is a load of more than 1.5 for each core, less than 10% of the memory free, or a Mac that says it is hot. Calm again is a load
-  below 1, 15% free and no heat. The load is the higher one of the last minute's average and of this moment, which Vitals works out from
-  two averages. When fewer than half of the cores are wanted at this moment, the average does not count: it remembers a crowd for
-  minutes after it has gone. Vitals looks every 5 seconds, and only while a turn runs.
-- **Commands** then take turns, oldest first: one for every 4 cores, and always one. The project's check is such a command too. One that
-  runs already is left alone.
-- **Many at once.** A look notices a command only after it has begun, and a team begins together. So also while it is calm, only one
-  command for every 2 cores may have begun in the last 10 seconds, and always two. Older ones do not count, so a command that runs for
-  hours holds up nobody.
-- **Quick commands never wait**, such as `ls`, `grep` or `git status`. `QUICK` in `daemon/calm.blood` lists them.
-- **Turns** then wait as well, but 2 always go on. What the person sent starts at once, and only its commands take turns. When memory is
-  short it waits too, before what agents sent. A turn that waits gives its slot to what the person sent and goes back to the head of the line
-  for slots. A turn counts as the person's also when a message of theirs waits behind it.
-- Nobody waits longer than 4 minutes. A place is free again with the `result` of the command, and with the end of the turn, whatever
-  ended it. A command that Claude Code puts in the background gives its place back at once.
-
-A command asks with `POST /room/<agent>/<pass>` and `{"tool_use_id","tool_input":{"command"}}`, and **the end of the answer means that it may start**. While it has
-to wait, only the head of the answer comes. After any failure it starts too, but not when Vitals has
-ended: closing stops all runners before it lets go of these answers, and ours look whether Vitals still answers. Only a command of
-Claude Code may start when Vitals is killed. `<pass>` is `room_pass` in `core/home.blood`: it lets one
-agent's commands stand in the line and nothing more, because Claude Code gets it in its arguments, where others can read it.
-Claude Code asks through a `PreToolUse` hook, our own `run_command` through `tools/room.blood`.
+  `vitals.calm = false` switches that off.
+- **One line when memory runs out**, below 10% free: what takes most of it, and how much all agents take. It is `event: notice`, holds up
+  nothing, and comes again only after 25% was free. Vitals looks every 10 seconds, and only while a turn runs.
 
 ## HTTP API
 
@@ -337,20 +525,25 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
+| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: accounts` only that `who` or `state` of an account may be another one, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
-| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`. 422 for a `kind` that does not exist, with the names of those that do |
-| `POST /api/agents/{id}` | `{name?,model?,effort?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
+| `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,mode?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`, `mode` only without one: 403. 422 for a `kind` that does not exist, with the names of those that do |
+| `POST /api/agents/{id}` | `{name?,model?,effort?,mode?}`. What is left out stays, an empty `model` or `effort` means the default | Agent. Counts from its next turn on |
 | `GET /api/skills?dir=FOLDER` | | `[{"name","about","from"}]`, one line each: the project's, then the person's own, then the built-in ones. `from` is `project`, `you` or `vitals` |
 | `GET /api/models` | | `{models:[{name,from,account}],efforts:["low",...]}` to offer. `from` is `claude` for a short name of Claude Code, `account` for the model of an API account, whose name is then in `account`, or `used` for one that an agent here has run on, newest first. Each name once |
 | `GET /api/automations` | | `[Automation]`, reminders too |
 | `POST /api/automations` | an Automation without the fields Vitals keeps itself (`next last last_agent going failures note`). With the `id` of an existing one only the given fields change, so `{"id","enabled":false}` switches it off. An agent's tool sends its own id as `by` | Automation. For an agent 202 with `{question}` instead, when the person has to say yes first. 422 with a sentence when something is wrong with it, 403 when that agent may not |
 | `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |
 | `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay. For an agent 202 with `{question}`, and nothing is deleted before the yes |
-| `POST /api/agents/{id}/prompt` | `{text,from?,question?}` | Agent. 409 when `question` is no longer the open one. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
+| `POST /api/agents/{id}/prompt` | `{text,from?,question?,mode?}` | Agent. `mode` is the one the person saw, see [Modes](#modes). 409 when `question` is no longer the open one. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
+| `POST /api/agents/{id}/run` | `{command}` | Agent. Runs a command of the person in the folder of the chat, at once and beside its turn. 409 when 8 run there. `run` in `POST /api/agents` does the same in a new chat, which needs no `prompt` then |
+| `DELETE /api/agents/{id}/run` | | Agent. Ends all of them in this chat |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
-| `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it | Agent. Its helpers stop too, and its reminders are gone |
+| `POST /api/agents/{id}/plan` | `{text}`, the plan | Agent. It asks whether to carry the plan out. A yes puts it into `auto` and is its next prompt |
+| `POST /api/agents/{id}/step` | `{tool,input}`, `input` as JSON text | 202 with `{question}`. The turn that runs asks before this step. 409 while another step waits: try again. 403 when no step can be asked about now |
+| `GET /api/agents/{id}/step?question=N` | | `{waits,yes,said}`. `waits` until the person has answered. A question that ended with its turn is a no |
+| `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it. `?only=turn` is Ctrl+C in its chat: when a message of the person waits for it, the agent reads that at once and goes on. Until 3 seconds after that another one does nothing, and neither does one within 1.5 seconds after a message that waited was read | Agent. Its helpers stop too, and its reminders are gone. With `?only=turn`: `{note, spares}`, `note` is what to tell the person when it was not the usual stop |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits or another agent's work: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/continue` | | Agent. 409 when it was not cut off |
 | `POST /api/continue` | | State. Every agent that was cut off goes on |
@@ -358,14 +551,22 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/review` | | the new reviewer, a helper of this agent. Its findings go back to this agent, which then continues |
 | `GET /api/agents/{id}/check` | | `{command,suggestion,project}` for the agent's project. `project` is its main folder, also for an agent in its own copy. The suggestion is never run unless the person sends it back |
 | `POST /api/agents/{id}/check` | `{command}`, empty removes it | the same |
-| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed}`, see "A project's own Claude settings" |
+| `GET /api/servers?dir=FOLDER` | | `[{name,from,is_program,why_not,runs,users:[name],tools?,problem,what}]`, the MCP servers for agents in that folder. `what` = what one of a project starts or opens. `from` is `you`, `here` or `project`. `why_not` is empty when it counts, else `off`, `trust`, `other` for one whose name is taken, or a sentence |
+| `POST /api/servers` | `{dir,from,name,on}` | the same list. Off ends it at once |
+| `POST /api/agents/{id}/server` | `{id,lists?,bad?}`, only from a tool of an agent at work | `{port,pass,why}`, the way to the keeper of that server, which starts if need be. `port` 0 without a `why`: ask again in a moment. `bad` is the `pass` of a way that led nowhere |
+| `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed,servers,starts:[text]}`, see "A project's own Claude settings". `starts` = what each MCP server of the project starts or opens, as `name: what`, from `servers/shown.blood` |
 | `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
 | `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
+| `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |
+| `POST /api/agents/{id}/open` | | the Agent, in the lists again |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
+| `GET /api/elsewhere?from=N` | | `{chats:[{source,id,title,also,name,helper,dir,branch,model,when,bytes,asked,answer,omitted,original}],next}`, a page of the chats of other programs, the newest first, without those that go on here. `name` is what jcode calls it, and `also` its other titles. `helper` is one that only another agent wrote to: the app shows it to somebody who searches. `next` is the `from` of the next page, 0 after the last. A page can be empty. What nobody knows is empty. `omitted` is how many older messages jcode left out when it took the chat over from Claude Code, and `original` whether that one is in the list too |
+| `POST /api/elsewhere` | `{source,id}` | takes one over. 200 with `{of,id,problem,changed}` when it is here already, `changed` when the original did since, else 202, and `event: taken` tells the rest: `of` is `<source>:<id>`, `id` the new agent, or `problem` why there is none. 404 when it is not there any more |
+| `GET /api/facts?of=KEY,KEY` | | `[{of,messages,bytes,when,asked,answer}]` for chats here (their id) and elsewhere (`<source>:<id>`), 100 at most. Only those that are known. The others are counted now, each comes as `event: facts`, and the next call forgets those that wait |
 | `GET /api/deleted` | | `[{id,name,dir,when,bytes}]`, the deleted chats, the newest first. `when` it was deleted, `bytes` on the disk. One that cannot be read has no `name` |
 | `POST /api/deleted/{id}` | | the Agent, back with its history. What did not come back with it, such as a reminder, is a `note` in the chat. 404 when it is not there any more, 422 when it cannot be read. Open apps get `event: agent` |
 | `DELETE /api/deleted/{id}` | | deletes it for good. The same answer as `DELETE /api/agents/{id}`. Only for the person: no tool of an agent calls it |
-| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
+| `GET /api/accounts` | | `[{id,kind,label,enabled,state,used,resets,windows:[Window],config_dir,who?,...}]` in priority order. `state` is `ready`, `off`, `login`, `limit` or `error`. An account that is out for single models only is `ready` |
 | `GET /api/widgets` | | `{limits,spend,machine?}`, all that the widgets and the usage page show. See "Widgets and usage" |
 | `GET /api/updates` | | `{now,releases:[{version,date,text}],source,reached}`. `releases` are the versions after this one, the newest first, `text` as CHANGELOG.md has it, so clean it before you show it. `source` is the folder this Vitals was built in, or empty. `reached` tells whether the last look found a changelog. Answers at once with what is known, and looks again when that is a day old. News comes on the stream as `updates` |
 | `POST /api/updates` | `{}` | the same, and looks again now, because a person asks. Nothing here installs: the app and `vitals update` do that themselves, and both refuse when `VITALS_AGENT` is set, as it is in everything an agent starts. That prevents accidents, an agent could unset it |
@@ -375,12 +576,12 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `GET /api/config` | | `{slots,model,effort,awake,calm,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
+| `GET /api/config` | | `{slots,model,effort,mode,awake,calm,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 
 A secret is only ever sent in, never returned.
 
-`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts", `Agent.held` in "While the computer is busy".
+`Agent.kind` is the kind it was started as, empty for none. `Agent.after` holds the ids a waiting helper waits for. `Agent.wakes` is when its next reminder comes, in Unix milliseconds, 0 for none. `Agent.paused` and `Agent.resumes` are explained in "Accounts".
 
 `Agent.proof` is `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be listed, or empty when the last turn changed no files. Show it instead of
 a bare "done". Undo and checks need a Git project. Files Git ignores are not saved. Everything that changed in the
@@ -394,10 +595,11 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `change_setting` lists.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.work`, `vitals.panes`,
+- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.motion`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
-- `vitals.theme.<name>` for `accent background panel you text strong soft line live bad need hit ran`: `#rgb`, `#rrggbb` or
-  `rgb(r, g, b)`. Empty is the app's own colour.
+- `vitals.team`: `top`, `rows` or `beside`. `vitals.widgets`: names of widgets with blanks between, or `none`.
+- `vitals.theme.name`: one of those in `config/themes.blood`, such as `mint` or `gruvbox`. `vitals.theme.<part>` for `accent need cool warm bad background text
+  strong soft live selected`: `#rgb`, `#rrggbb` or `rgb(r, g, b)`, and it wins over the theme. Empty is the theme's own. `panel you line hit ran` are read and do nothing.
 - `vitals.keys.<action>`: one printable ASCII character, `tab` or `space`. Empty is the default. Enter, Esc, the
   arrows, `j`, `k` and `1` to `9` stay with the app, and two actions on one screen cannot share a key.
 

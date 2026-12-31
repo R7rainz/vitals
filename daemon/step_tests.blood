@@ -1,0 +1,150 @@
+namespace vitals.daemon
+
+priv fn asks_in(dir: str, tool: str, input: str) -> str needs { std.sys.Fs } {
+    step_question(NextStep { tool: tool.clone(), input: input.clone() }, dir) catch { No { message, .. } => "refused: $message" }
+}
+
+/// Every step here is in `/nowhere`, which is no folder.
+priv fn asks(tool: str, input: str) -> str needs { std.sys.Fs } { asks_in("/nowhere", tool, input) }
+
+priv fn everywhere(file: str) -> str { "{\"file_path\":\"$file\",\"old_string\":\"one\",\"new_string\":\"two\",\"replace_all\":true}" }
+
+test "the question shows what a yes lets happen" {
+    provide { std.sys.Host } {
+        assert asks("Bash", r#"{"command":"npm test","description":"Runs the tests"}"#) == "Run this command?\n\nCommand: npm test\nFor: Runs the tests\n\nAnswer yes to let it, or say what to do instead."
+        assert asks("run_command", r#"{"command":"a\nb"}"#).contains("Command:\n> a\n> b\n")
+        assert asks("Edit", r#"{"file_path":"/nowhere/a.txt","old_string":"one","new_string":"two"}"#).starts_with("Change this file?\n\nFile: /nowhere/a.txt\nText: one → two\n\n")
+        assert asks("Write", r#"{"file_path":"a.txt","content":"one"}"#).starts_with("Write this new file?\n\nFile: a.txt\nText: one\n\n")
+        assert asks("Read", r#"{"file_path":"/etc/hosts"}"#).starts_with("Let it use Read?\n\nWith: ")
+    }
+}
+
+test "it leaves out nothing that the step does besides" {
+    provide { std.sys.Host } {
+        let command = asks("Bash", r#"{"command":"make","timeout":5000,"run_in_background":true,"dangerouslyDisableSandbox":true,"later":{"x":1}}"#)
+        assert command.starts_with("Run this command in the background?\n\nCommand: make\nSandbox: off for this command\nAlso: later {\"x\":1}\n\n")
+        assert asks("Bash", r#"{"command":"make","run_in_background":false,"dangerouslyDisableSandbox":false}"#).starts_with("Run this command?\n\nCommand: make\n\n")
+        // Not a word about the number of places when nobody knows it.
+        for all in ["true", "\"true\"", "1"] {
+            assert asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"one\",\"new_string\":\"two\",\"replace_all\":$all}").starts_with("Change this text everywhere in the file?\n\nFile: /nowhere/a\nText: one → two\n\n")
+        }
+        assert asks("Edit", r#"{"file_path":"/nowhere/a","old_string":"one","new_string":"two","replace_all":false}"#).starts_with("Change this file?")
+    }
+}
+
+test "what is in the file already, a link and another folder are said" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (base, dir) = (tmp.path().clone(), "${tmp.path()}/work")
+        std.sys.Fs.make_dir_all(dir)?
+        for x in ["work/a.txt", "other.txt"] { std.sys.Fs.write("$base/$x", std.bytes.of_str("one, one\nand none\n"))? }
+        std.sys.Fs.symlink("$base/other.txt", "$dir/link.txt")?
+        std.sys.Fs.symlink("$dir/a.txt", "$dir/near.txt")?
+        std.sys.Fs.symlink(dir, "$base/door")?
+        assert asks_in(dir, "Edit", everywhere("$dir/a.txt")).contains("File: $dir/a.txt\nText: one → two\nPlaces: 3\n\n")
+        // The project behind a link is still the project.
+        assert asks_in("$base/door", "Edit", everywhere("$base/door/a.txt")).contains("a.txt\nText: one → two\nPlaces: 3\n\n")
+        assert asks_in(dir, "Write", "{\"file_path\":\"a.txt\",\"content\":\"x\"}").starts_with("Replace all of this file?\n\nFile: a.txt\nUntil now: 2 lines\nText: x\n\n")
+        assert asks_in(dir, "Write", "{\"file_path\":\"a.txt\",\"content\":\"\"}").starts_with("Empty this file?\n\nFile: a.txt\nUntil now: 2 lines\nText: (nothing)\n\n")
+        let real = std.sys.Fs.resolve(base)?
+        assert asks_in(dir, "Edit", everywhere("link.txt")).contains("File: link.txt\nLeads to: $real/other.txt\nPlace: outside the project\nText: one → two\nPlaces: 3\n")
+        assert asks_in(dir, "Edit", everywhere("near.txt")).contains("File: near.txt\nLeads to: $real/work/a.txt\nText: ")
+        assert asks_in(dir, "Edit", everywhere("sub/../a.txt")).contains("File: sub/../a.txt\nText: one → two\nPlaces: 3\n")
+        assert asks_in(dir, "Write", "{\"file_path\":\"../new.txt\",\"content\":\"x\"}").starts_with("Write this new file?\n\nFile: ../new.txt\nPlace: outside the project\nText: x\n")
+    }
+}
+
+test "a long file is cut and says so, and a command that is too long or hides something is not asked about at all" {
+    provide { std.sys.Host } {
+        let long = asks("Write", "{\"file_path\":\"/nowhere/a\",\"content\":\"${"x".repeat(9000)}\"}")
+        assert long.contains("more bytes") && long.len() < 2000
+        assert asks("Bash", "{\"command\":\"${"x".repeat(9000)}\"}").starts_with("refused: Command is too long")
+        assert asks("Bash", r#"{"command":"ls \u202e txt"}"#).starts_with("refused: Command must be plain text")
+    }
+}
+
+test "a change far down in a long text is in the question" {
+    provide { std.sys.Host } {
+        let same = "the same line\\n".repeat(200)
+        let text = asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"${same}keep it\",\"new_string\":\"${same}drop it\"}")
+        assert text.contains("Text until now:\n> ... 2800 bytes before this stay\n> keep it\nText from now on:\n> ... 2800 bytes before this stay\n> drop it\n")
+        // One long line, such as a file made small, begins shortly before the change. No letter is cut in half, also where two begin alike.
+        for (letters, was, now) in [("x", "a", "b"), ("\\\"n\\\":1,", "keep", "drop"), ("ü", "é", "è"), ("界", "a", ""), ("🙂", "", "b")] {
+            let line = letters.repeat(1700)
+            let text = asks("Edit", "{\"file_path\":\"/nowhere/a\",\"old_string\":\"$line$was$line\",\"new_string\":\"$line$now$line\"}")
+            let near = letters.replace("\\", "").repeat(4)
+            assert text.contains("bytes before this stay\n") && text.contains("$near$was$near") && text.contains("$near$now$near") && text.contains("more bytes")
+        }
+    }
+}
+
+priv fn until(happened: || -> bool from { happened }) -> bool needs { std.sys.Clock } {
+    for _ in 0..200 {
+        if happened() { return true }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    false
+}
+
+/// What goes on around the step of `id` while it waits, with a single slot.
+priv fn answer_it(home: str, id: str, other: str) needs { OwnCommands, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    assert until({ => vitals.core.Hub.find(id) is .Some(a) && a.asks_step })
+    // While the person thinks another turn has the slot.
+    assert Queue.take() is .Some(j) && j.agent == other
+    assert !(std.sys.Fs.exists("$home/$id") ?? true)
+    let asked = vitals.core.Hub.find(id) ?? vitals.core.Agent { id: "", name: "", dir: "" }
+    assert (try answered(asked, "yes", asked.question)) is .Ok(true)
+}
+
+test "a question holds up nobody, and its command starts only after the yes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (home, key) = (tmp.path().clone(), "0123456789abcdef0123456789abcdef")
+        std.sys.Fs.write("$home/key", std.bytes.of_str(key))?
+        let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: 0 })?
+        defer handle.release()
+        let port = handle.port().to_u64()
+        // Our tools read the environment, which only this thread may do. So the web server gets one of its own.
+        let hand = std.sync.Channel<http.BoundServer>.new(1)
+        defer std.sync.Channel.close_drain(hand, { move s => s.close() })
+        match hand.send(server) { .Ok(_) => (), .Err(.Closed(s)) => s.close(), .Err(.Full(s)) => s.close() }
+        let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
+        provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Monitor.Live, Logins.Live, Keepers.Live, OwnCommands.Live, Others.Live, Addresses.Live, Schedule.Live(home, []), Updates.Live(home, "1", ""), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { http.DnsLookup, http.ClientFetch(local) } { scope {
+                for x in ["a1", "b1", "a2", "b2"] { vitals.core.Hub.add(vitals.core.Agent { id: x.clone(), name: x.clone(), dir: home.clone(), mode: "ask" })? }
+                let web = fork {
+                    provide { http.WorkerLane.None, http.WorkerHandler.None, http.Ticker.None, http.PipeLane.None, Exchange.Api(key, port, 1, home, vitals.elsewhere.Places {}, "") } {
+                        if (try hand.recv()) is .Ok(s) { let _: Option<()> = try s.run() }
+                    }
+                }
+                // Also after a failed check, or the test would never end.
+                defer handle.shutdown()
+                Queue.limit(1)
+                // Our own tool, and what Claude Code calls before its own.
+                for (id, other, ours) in [("a1", "b1", true), ("a2", "b2", false)] {
+                    assert (try send(id, "Go", "lead")) is .Ok(_)
+                    assert Queue.take() is .Some(j) && j.agent == id
+                    assert Queue.submit(Job { agent: other.clone(), prompt: "", from: "lead" })
+                    publish(vitals.core.Event { kind: "status", agent: id.clone(), text: "Starting" })
+                    let caller = vitals.tools.Caller { agent: id.clone(), home: home.clone(), port, mode: "ask" }
+                    let command = "{\"command\":\"touch $home/$id\"}"
+                    let around = fork { answer_it(home, id, other) }
+                    let out = if ours { vitals.tools.run_tool("run_command", command, home, [], caller) } else {
+                        vitals.tools.run_shared("allow_step", "{\"tool_name\":\"Bash\",\"tool_use_id\":\"s1\",\"input\":$command}", home, [], caller)
+                    }
+                    around.join_ok()
+                    assert out.ok && (std.sys.Fs.exists("$home/$id") ?? false) == ours
+                    assert ours || out.text.starts_with("{\"behavior\":\"allow\"")
+                    for x in [id.clone(), other.clone()] {
+                        assert Queue.finish(x) is .None
+                        Queue.free(x)
+                    }
+                }
+                handle.shutdown()
+                web.join_ok()
+            } }
+        }
+    }
+}

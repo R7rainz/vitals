@@ -10,21 +10,29 @@ fn at_work(width: u64, height: u64, state: str) -> App {
     app
 }
 
-priv fn last_row(mut app: App, width: u64, height: u64) -> str { picture_of(mut app, width.to_u16(), height.to_u16()).lines()[height - 1].trim_end().clone() }
+/// The last row of the app. A high window has two blank ones under it.
+priv fn last_row(mut app: App, width: u64, height: u64) -> str {
+    let rows = picture_of(mut app, width.to_u16(), height.to_u16()).split("\n")
+    rows[height - app.foot_rows()].trim_end().clone()
+}
 
-test "the last row has the model, the effort and the place, and at the right the keys that matter" {
+test "the last row has the mode, the model, the effort and the place, and keys only where they help" {
     let app = at_work(120, 40, "idle")
     let row = last_row(mut app, 120, 40)
-    assert row.starts_with("          opus 5.6   high   shop  main   ") && row.ends_with("/ commands    Ctrl+G agents    Ctrl+O work") && row.str_width() == 118
+    assert row.starts_with("      auto   opus 5.6 high   shop   main   ") && row.ends_with("/ commands    Esc keys    Ctrl+L agents    Ctrl+O work") && row.str_width() == 114
     // While it works, the key that stops it.
     let busy = at_work(120, 40, "working")
-    assert last_row(mut busy, 120, 40).ends_with("/ commands    Ctrl+C stop    Ctrl+O work")
-    // Where letters do not go into the box, a word says so.
+    assert last_row(mut busy, 120, 40).contains("Ctrl+C stop    Ctrl+L agents")
+    // Who has found the commands and writes needs no keys.
+    app.used = [Used { name: "model", n: 1 }]
+    assert last_row(mut app, 120, 40) == "      auto   opus 5.6 high   shop   main"
+    // Once letters are keys, they stand there.
     app.writing = false
-    assert last_row(mut app, 120, 40).starts_with("  keys    opus 5.6   high ") && last_row(mut app, 120, 40).ends_with("Space all keys")
-    // Without the keys the facts stay.
+    assert last_row(mut app, 120, 40).starts_with("      auto   opus 5.6 high ") && last_row(mut app, 120, 40).ends_with("Space all keys")
+    // Without the keys the facts stay. The usual effort is no news.
     app.settings.hints = false
-    assert last_row(mut app, 120, 40) == "  keys    opus 5.6   high   shop  main"
+    app.agents[0].effort = ""
+    assert last_row(mut app, 120, 40) == "      auto   opus 5.6   shop   main"
 }
 
 test "a narrow row drops keys first and cuts the branch, and is never wider than the window" {
@@ -34,35 +42,45 @@ test "a narrow row drops keys first and cuts the branch, and is never wider than
             app.writing = writing
             app.agents[0].branch = "a-branch-with-a-long-name"
             let row = last_row(mut app, width, 24)
-            assert row.str_width() <= width && (!writing || row.contains("opus 5.6") && row.contains("high"))
-            if width >= 42 { assert row.contains(if writing { "/ commands" } else { "Space all keys" }) }
+            assert row.str_width() <= width && (!writing || row.contains("opus 5.6"))
+            if width >= 48 { assert row.contains(if writing { "/ commands" } else { "Space all keys" }) }
             if width >= 80 { assert row.contains("shop") }
         }
     }
 }
 
-test "the message line is a band as high as its text, and what waits stands over it" {
+test "the text stands on its heartbeat, with what waits over it" {
     let app = at_work(120, 40, "working")
-    let rows = picture_of(mut app, 120, 40).lines()
-    assert rows[37].starts_with("  ›       What next?") && rows[36].trim().is_empty() && rows[38].trim().is_empty()
-    assert app.box_height() == 3
+    let rows = picture_of(mut app, 120, 40).split("\n")
+    assert rows[34].starts_with("       Write to Agent a") && rows[33].trim().is_empty() && rows[35].starts_with("      ⠤⠤⠤⠤") && rows[36].trim().is_empty()
+    assert app.box_height() == 4
     app.box.input.set_text("one\ntwo")
     app.fit(120, 40, 10_000)
-    rows = picture_of(mut app, 120, 40).lines()
-    assert app.box_height() == 4 && rows[36].starts_with("  ›       one") && rows[37].starts_with("          two")
+    rows = picture_of(mut app, 120, 40).split("\n")
+    assert app.box_height() == 5 && rows[33].starts_with("      one") && rows[34].starts_with("      two")
     app.outbox.push(Outgoing { id: "a", text: "Later" })
     app.fit(120, 40, 10_000)
-    assert app.box_height() == 5 && picture_of(mut app, 120, 40).lines()[35].contains("sending: Later")
+    assert app.box_height() == 6 && picture_of(mut app, 120, 40).split("\n")[32].starts_with("    ┃ sending: Later")
+    // What another agent sent has no such line.
+    app.outbox = []
+    app.reader.story.waiting.push(Waiting { from: "b", text: "Done" })
+    app.fit(120, 40, 10_000)
+    let other = picture_of(mut app, 120, 40).split("\n")[32]
+    assert other.trim_start().starts_with("next, from ") && other.contains(": Done")
+    // A very low window gives its row to the text.
+    let low = at_work(60, 12, "working")
+    assert !picture_of(mut low, 60, 12).contains("⠤")
 }
 
 test "a long name never hides the keys for the answer" {
     let app = App { width: 80, height: 24 }
-    app.agents = [vitals.core.Agent { name: std.text.repeat("long name ", 20), ..some_agent("a", "idle") }]
-    for ask in [Confirm.Review { id: "a" }, Confirm.Delete { id: "a" }, Confirm.Undo { id: "a", seq: 1, what: std.text.repeat("what it did ", 20), why: "" }] {
+    let long = std.text.repeat("long name ", 20)
+    app.agents = [vitals.core.Agent { name: long.clone(), ..some_agent("a", "idle") }]
+    for ask in [Confirm.Review { id: "a" }, Confirm.Delete { id: "a", name: long.clone() }, Confirm.Undo { id: "a", seq: 1, what: std.text.repeat("what it did ", 20), why: "" }] {
         app.confirm = .Some(ask.clone())
         assert picture_of(mut app, 80, 24).contains("y yes, any other key no")
     }
     // Nor how a deleted chat comes back.
-    app.confirm = .Some(.Delete { id: "a" })
+    app.confirm = .Some(.Delete { id: "a", name: long })
     assert picture_of(mut app, 80, 24).contains("? /deleted brings it back  y yes")
 }

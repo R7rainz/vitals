@@ -27,7 +27,10 @@ pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
     let parts: Vec<str> = ["Your helpers are done. Check their results, then continue or report to the person."]
     for h in done { parts.push("## ${h.name} (${h.id}): ${outcome(h)}\n${last_answer(h)}") }
     send(id, std.text.join(parts, "\n\n"), "helpers") catch {
-        No { message, .. } => std.sys.Stdio.eprintln("vitals: $id could not be told that its helpers are done: $message")
+        No { message, .. } => {
+            vitals.core.Hub.not_told(done)
+            std.sys.Stdio.eprintln("vitals: $id could not be told that its helpers are done: $message")
+        }
     }
 }
 
@@ -43,22 +46,23 @@ priv fn start_waiting(lead: str) needs { Queue, vitals.core.Hub, Notices, http.S
             }
             let parts: Vec<str> = ["The helpers this work had to wait for are done. Their results:"]
             for id in h.after { if vitals.core.Hub.find(id) is .Some(d) { parts.push("## ${d.name} ($id): ${outcome(d)}\n${last_answer(d)}") } }
-            parts.push("## Your task\n${task_of(h.id)}")
+            let asked = asked_of(h.id)
+            parts.push("## Your task\n${asked.detail}")
             let prompt = std.text.join(parts, "\n\n")
-            must_save(vitals.core.Event { kind: "user", agent: h.id.clone(), text: prompt.clone(), why: lead.clone() }) catch {
+            must_save(vitals.core.Event { kind: "user", agent: h.id.clone(), text: prompt.clone(), why: lead.clone(), mode: asked.mode.clone() }) catch {
                 No { message, .. } => {
                     tell(h.id, "error", message)
                     continue
                 }
             }
-            let _ = Queue.submit(Job { agent: h.id.clone(), prompt, from: lead.clone() })
+            let _ = Queue.submit(Job { agent: h.id.clone(), prompt, from: lead.clone(), mode: asked.mode.clone() })
         }
     }
 }
 
 /// Ends a helper that was still waiting. Its task goes on record first, so its lead hears of it as of any other.
 pub fn call_off(h: vitals.core.Agent, why: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
-    publish(vitals.core.Event { kind: "user", agent: h.id.clone(), text: task_of(h.id), why: h.parent.clone() })
+    publish(vitals.core.Event { kind: "user", agent: h.id.clone(), text: asked_of(h.id).detail, why: h.parent.clone() })
     tell(h.id, "stopped", why)
 }
 
@@ -67,10 +71,11 @@ pub fn call_off_waiting(all: Vec<vitals.core.Agent>, why: str) needs { vitals.co
     for h in all { if !h.after.is_empty() { call_off(h, why) } }
 }
 
-priv fn task_of(id: str) -> str needs { vitals.core.Hub, std.sys.Fs } {
-    let task = ""
-    for e in vitals.core.read_events(vitals.core.Hub.home(), id, 0, 0, 200) ?? [] { if e.kind == "waits" { task = e.detail.clone() } }
-    task
+/// The `waits` event of a helper, with its task.
+priv fn asked_of(id: str) -> vitals.core.Event needs { vitals.core.Hub, std.sys.Fs } {
+    let asked = vitals.core.Event { kind: "waits" }
+    for e in vitals.core.read_events(vitals.core.Hub.home(), id, 0, 0, 200) ?? [] { if e.kind == "waits" { asked = e.clone() } }
+    asked
 }
 
 /// Lets a new helper wait for others of the same lead. Only helpers that exist can be named, so they never wait in a circle.
@@ -85,7 +90,7 @@ pub fn wait_for(h: vitals.core.Agent, ids: Vec<str>, task: str) needs { vitals.c
         names.push(other.name.clone())
     }
     if task.trim().is_empty() { fail No { status: 422, message: "A helper that waits needs a task" } }
-    must_save(vitals.core.Event { kind: "waits", agent: h.id.clone(), text: "Waits for ${std.text.join(names, " and ")}", detail: task.clone(), call: std.text.join(known, " ") })?
+    must_save(vitals.core.Event { kind: "waits", agent: h.id.clone(), text: "Waits for ${std.text.join(names, " and ")}", detail: task.clone(), call: std.text.join(known, " "), mode: h.mode.clone() })?
 }
 
 priv fn outcome(h: vitals.core.Agent) -> str {
@@ -96,6 +101,7 @@ priv fn outcome(h: vitals.core.Agent) -> str {
             _ => "finished"
         }
         "stopped" => "was stopped"
+        "needs_you" => "was closed by the person while it asked: ${h.doing}"
         _ => "failed: ${h.doing}"
     }
     if h.branch.is_empty() { how } else { "$how. Its work is on branch ${h.branch} in ${h.dir}" }

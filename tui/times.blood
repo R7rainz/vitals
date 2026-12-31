@@ -65,31 +65,17 @@ fn App.next_message(mut a: App, down: bool) {
     if a.reader.story.from > 0 { a.earlier() } else { a.say("This is your first message", false) }
 }
 
-// The times before the messages
+// The times beside the messages
 
-/// The time before item `i`: when the person said something, when the agent was done or began, and when it asked or failed.
-fn App.time_before(a: App, r: Reader, i: u64) -> str {
-    if !a.has_times() { return "" }
+/// When the person said item `i`. The day of an older message is worth more than its minute.
+fn App.time_beside(a: App, r: Reader, i: u64) -> str {
     let x = r.story.items[i]
-    match x.kind {
-        // The day of an older message is worth more than its minute.
-        .Asked | .Wrote => when(x.ts, a.now, a.zone)
-        .Pulse => if x.ts == 0 { "" } else { time_of_day(x.ts + x.took, a.zone) }
-        .Question | .Failed => time_of_day(x.ts, a.zone)
-        .Ended => if x.text.is_empty() { "" } else { time_of_day(x.ts, a.zone) }
-        // An answer without any work has no pulse that could say it.
-        .Say | .Live => {
-            let k = i
-            while x.starts && k > 0 && !(r.story.items[k].kind is .Pulse) { k -= 1 }
-            if x.starts && (!(r.story.items[k].kind is .Pulse) || r.story.items[k].hidden) { time_of_day(x.ts, a.zone) } else { "" }
-        }
-        _ => ""
-    }
+    if a.has_times() && x.kind is .Asked && x.why is "" | "you" { when(x.ts, a.now, a.zone) } else { "" }
 }
 
 /// The message of the person whose time is at `col` and `row` of the screen.
 fn App.time_at(a: App, col: u64, row: u64) -> Option<u64> {
-    if !a.has_times() || a.is_lit() || col <= a.story_left() || col + 1 >= a.story_left() + a.before() || row < a.body_top() || row >= a.body_top() + a.talk_rows() { return .None }
+    if !a.has_times() || a.is_lit() || col + TIME_ROOM < a.story_left() + a.margin() + a.room_in(a.focus) || col >= a.story_left() + a.margin() + a.room_in(a.focus) || row < a.body_top() || row >= a.body_top() + a.talk_rows() { return .None }
     let s = a.spot_at(col, row) ?? return .None
     let k = a.message_at(a.reader.story.items[s.item].seq) ?? return .None
     let title = (row - a.body_top()).to_i64() + a.reader.heights.visible_range(a.reader.page, 0).offset_y == a.reader.title_of(s.item)
@@ -114,8 +100,9 @@ fn App.draw_card(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let inner = width - 4
     let lines: Vec<Line> = []
     let asked: Vec<Line> = []
-    plain(first_words(s.items[from].text, inner * 3), .You, inner, 0, mut asked)
+    plain(first_words(s.items[from].text, inner * 3), .Said, std.u64.saturating_sub(inner, 2), 0, mut asked)
     asked.truncate(3)
+    for i in 0..asked.len() { asked[i].pieces.insert(0, Piece { text: "${own_sign(t)} ", ink: .Mark }) ?? () }
     lines.append_move(move asked)
     let said = s.reply(k, inner * 2)
     if !said.is_empty() {
@@ -131,14 +118,14 @@ fn App.draw_card(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     for i in from..end {
         if s.items[i].can_undo { facts.push(s.items[i].text.clone()) }
         if s.items[i].kind is .Pulse && s.items[i].took > 0 && !s.items[i].hidden { facts.push(span(s.items[i].took)) }
-        if s.items[i].kind is .Ended | .Failed && !s.items[i].why.is_empty() { facts.push(s.items[i].why.clone()) }
+        if s.items[i].kind is .Pulse | .Ended | .Failed && !s.items[i].why.is_empty() { facts.push(s.items[i].why.clone()) }
     }
     lines.push(Line { pieces: [Piece { text: ui.tokens.fit(std.text.join(facts, "   "), inner, .Right), ink: .Soft }] })
     let height = lines.len() + 2
     // Under the message, so it stays in sight.
     let row = a.reader.title_of(from) - a.reader.heights.visible_range(a.reader.page, 0).offset_y
     let top = std.num.min<u64>(a.body_top() + std.num.max<i64>(row, 0).to_u64() + 1, std.u64.saturating_sub(a.height, height + 1))
-    v.overlay("card", anchor: .Absolute, offset_x: (a.story_left() + a.before()).to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height), background: t.selected, padding: .xy(2, 1), backdrop: false, trap_focus: false) { mut v =>
+    v.overlay("card", anchor: .Absolute, offset_x: (a.story_left() + a.margin()).to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height), background: t.selected, padding: .xy(2, 1), backdrop: false, trap_focus: false) { mut v =>
         for l in lines { a.line(mut v, t, inner, false, l.pieces) }
     }
 }
@@ -216,6 +203,6 @@ fn App.message_key(mut a: App, p: Picker, code: u32, mods: u8) -> bool {
 fn App.ask_undo(mut a: App, seq: u64) -> bool {
     let i = a.reader.item_of(seq)
     if i >= a.reader.story.items.len() { return false }
-    a.confirm = .Some(.Undo { id: a.reader.story.id.clone(), seq, what: a.reader.story.items[i].text.clone(), why: "" })
+    a.confirm = .Some(.Undo { id: a.reader.story.id.clone(), seq, what: a.reader.story.change_text(i), why: "" })
     true
 }

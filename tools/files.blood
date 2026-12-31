@@ -7,6 +7,10 @@ const MAX_FILE: u64 = 10 * 1024 * 1024
 /// Most text returned by one read.
 const MAX_READ: u64 = 50_000
 const SEARCH_SECONDS: u64 = 30
+/// For a list on the screen, which takes what it has by then.
+const LIST_SECONDS: u64 = 5
+const MAX_PATHS: u64 = 16 * 1024 * 1024
+const MAX_ROWS: u64 = 256 * 1024
 
 @derive(std.Json)
 priv struct ReadInput { file_path: str, offset: u64 = 1, limit: u64 = 2000 }
@@ -67,7 +71,8 @@ priv struct Outside { path: str }
 /// The real location of `path`, or a failure when that is not inside `dir`.
 priv fn locate(dir: str, path: str) -> str needs { std.sys.Fs } fails { Outside, std.sys.IoError } {
     let root = std.sys.Fs.resolve(dir)?
-    let real = std.sys.Fs.resolve(std.path.join(root, path))?
+    // `..` first, as in the question before a step. Behind a link it would lead to another file than the name says.
+    let real = std.sys.Fs.resolve(std.path.normalize(std.path.join(root, path)))?
     if real != root && !std.path.is_under_in(.Posix, real, root) { fail Outside { path: path.clone() } }
     real
 }
@@ -147,6 +152,32 @@ pub fn lines_with(root: str, file: str, word: str) -> str needs { std.sys.Fs, st
     options.stderr = std.sys.Stream.Null
     // shortcut: a very common word in huge histories is cut at 8 MB, page the results when that is ever felt
     run_to_end(cmd, options, 3, 0, 8_000_000)?.text
+}
+
+/// The files below `dir`, each on its own line and as seen from there, without those that `.gitignore` leaves out. For a list on the screen.
+pub fn paths_below(dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let fast = fast_search()
+    let cmd = std.sys.command(fast)
+    if std.sys.Fs.exists(fast) ?? false { cmd.args = ["--no-config", "--files", "--hidden", "--glob=!.git"] } else {
+        cmd = std.sys.command("find")
+        cmd.args = [".", "(", "-name", "node_modules", "-o", "-name", ".git", ")", "-prune", "-o", "-type", "f", "-print"]
+    }
+    cmd.cwd = dir.clone()
+    let options = std.sys.SpawnOptions { stdin: .Null, ..std.sys.SpawnOptions.piped() }
+    options.stderr = std.sys.Stream.Null
+    let all = "\n${run_to_end(cmd, options, LIST_SECONDS, MAX_PATHS, 0)?.text}".replace("\n./", "\n")
+    // Whole lines only: the last one may be cut, and then a note says how much is missing.
+    let text = all[0..(all.find_from("\n[... ", 0) ?? all.len())]
+    text[std.num.min<u64>(1, text.len())..(text.rfind("\n") ?? 0) + 1].clone()
+}
+
+/// Those that fit `word`, the best first, and folders too. Another process of ours looks for them, see `tui/named_files.blood`.
+pub fn files_like(dir: str, word: str) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let cmd = std.sys.command(vitals.core.own_program() ?? "vitals")
+    cmd.args = ["files", dir.clone(), word.clone()]
+    let options = std.sys.SpawnOptions { stdin: .Null, ..std.sys.SpawnOptions.piped() }
+    options.stderr = std.sys.Stream.Null
+    run_to_end(cmd, options, 2 * LIST_SECONDS, MAX_ROWS, 0)?.text
 }
 
 /// Blood's own `bgrep` when it was shipped next to this program: 17 to 47 times faster than `grep` on 7,900 files.

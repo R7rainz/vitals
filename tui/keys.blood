@@ -1,9 +1,9 @@
 /// What keys, clicks and the wheel do. Pure: it changes the app and leaves the calls it wants made in `calls`.
 namespace vitals.tui
 
-/// A warning that comes up by itself takes no answer before this long without a key: time to see it, and to let go of a
-/// key that answered something else.
-const PAUSE_MS: u64 = 500
+/// What comes up by itself takes no answer before this long: time to see it, and to let go of a key that answered something else. Longer than
+/// a held key usually waits before it repeats, which is up to 660 ms on Linux. Many terminals do not tell a repeated key from a new one.
+const PAUSE_MS: u64 = 700
 
 /// Lines the wheel moves.
 const WHEEL: i64 = 3
@@ -11,11 +11,23 @@ const WHEEL: i64 = 3
 /// One event from the terminal. `raw` holds pasted text.
 pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
     a.by_key = ev is .Key { .. }
-    if a.by_key { a.typed_at = a.now }
+    if ev is .Key { code, kind, .. } && kind != terminal.KEY_RELEASE {
+        a.held = kind == terminal.KEY_REPEAT || code == a.last_key && !vitals.core.has_passed(a.typed_at, a.now, PAUSE_MS)
+        a.last_key = code
+    }
+    if a.by_key {
+        // Back after a while: a terminal that opened no pane perhaps does now, such as with the lid open again.
+        if a.beside.refused > 1 && vitals.core.has_passed(a.typed_at, a.now, AWAY_MS) { a.beside.refused = 1 }
+        a.typed_at = a.now
+    }
     if ev is .Key { .. } | .Paste { .. } || ev is .Mouse { kind, .. } && kind != terminal.MOUSE_MOVE { a.beside.touched = true }
     match ev {
         // A key held down is never an answer to a question.
-        .Key { code, mods, kind, .. } => if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { .None } else { a.on_key(code, mods) }
+        .Key { code, mods, kind, .. } => {
+            let act = if kind == terminal.KEY_RELEASE || kind == terminal.KEY_REPEAT && a.confirm is .Some(_) { tui.Action.None } else { a.on_key(code, mods) }
+            a.held = false
+            act
+        }
         .Mouse { kind: terminal.MOUSE_MOVE, col, row, .. } => {
             let card = a.hover(col.to_u64(), row.to_u64())
             if a.over_code(col.to_u64(), row.to_u64()) || card { .Redraw } else { .None }
@@ -58,7 +70,15 @@ pub fn App.on_event(mut a: App, ev: terminal.Event, raw: [u8]) -> tui.Action {
             }
             .Redraw
         }
-        .Resize { .. } | .Background { .. } | .Focus { .. } => .Redraw
+        .Background { .. } | .Foreground { .. } | .DeviceAttrs => {
+            a.learn_colours(ev)
+            .Redraw
+        }
+        .Focus { gained } => {
+            a.away = !gained
+            .Redraw
+        }
+        .Resize { .. } => .Redraw
         .Unknown { span } => if a.heard_terminal(raw[span.off..span.off + span.len]) { .Redraw } else { .None }
         _ => .None
     }
@@ -72,14 +92,17 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     a.free_top = false
     if a.confirm is .Some(c) {
         if a.hides_command() && (code == 'y' || code == 'Y') { return .None }
-        if c is .Undo { why, .. } && !why.is_empty() && since(a.quiet_since, a.now) < PAUSE_MS {
+        if a.quiet_since > 0 && since(a.quiet_since, a.now) < PAUSE_MS {
             a.quiet_since = a.now
             return .None
         }
         let sure = c.clone()
         a.confirm = .None
         if code == 'y' || code == 'Y' {
-            if sure is .Update { version } { a.install_when_free(version) } else { a.calls.push(call_for(sure)) }
+            if sure is .Update { version } { a.install_when_free(version) } else {
+                a.send_wishes(true)
+                a.calls.push(call_for(sure))
+            }
             if a.form is .Some(f) { a.form = .Some(Form { sent: true, problem: "", ..f.clone() }) }
         } else if sure is .Tmux { install } { a.say(by_hand(install), false) }
         return .Redraw
@@ -97,12 +120,13 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         a.search_key(t.clone(), code, mods)
         return .Redraw
     }
+    if a.form is .None && !a.only_writes(code, mods) && a.holds_back() { return .Redraw }
     if a.form is .None && a.accounts is .None && mods & terminal.MOD_ALT != 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
         if a.reader.is_open() { a.next_message(code == terminal.KEY_DOWN) }
         return .Redraw
     }
     if code == terminal.KEY_TAB && mods & terminal.MOD_SHIFT != 0 && a.has_box() && a.form is .None {
-        a.next_effort()
+        a.next_mode()
         return .Redraw
     }
     let is_find = mods & terminal.MOD_CTRL != 0 && code == 'f'
@@ -129,6 +153,12 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
     }
     if mods & terminal.MOD_CTRL != 0 && code == 'g' {
         if a.overview { a.start_reading() } else { a.open_overview() }
+        return .Redraw
+    }
+    if mods & terminal.MOD_CTRL != 0 && a.move_keys(code) { return .Redraw }
+    // Like the key for the list, but also while a message is typed.
+    if mods & terminal.MOD_CTRL != 0 && code == 'l' {
+        a.flip_list()
         return .Redraw
     }
     if mods & terminal.MOD_CTRL != 0 && code == 'o' && a.accounts is .None && !a.is_overview() {
@@ -195,11 +225,14 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
         c if c == k.write || c == k.reply => a.write_here()
         c if c == k.stop => a.stop()
         c if c == k.delete => a.delete()
+        // Held down, these two would go on with whatever comes next.
+        c if c == k.close => if a.held { a.say("Let go of ${key_name(c)} before you close another one", false) } else { a.close_chat("") }
+        c if c == k.copy && a.held => {}
         c if c == k.go_on => a.go_on()
         c if c == k.undo => a.undo()
         c if c == k.review => a.review()
         c if c == k.check => if !a.cursor.is_empty() { a.calls.push(.Check { id: a.cursor.clone() }) }
-        c if c == k.go_on_all => if a.cut_count() > 0 { a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
+        c if c == k.go_on_all => if a.cut_count() > 0 { a.send_wishes(true); a.calls.push(.GoOnAll) } else { a.say("No agent was cut off", false) }
         c if c == k.previous_ask => if a.reader.is_open() { a.next_message(false) }
         c if c == k.next_ask => if a.reader.is_open() { a.next_message(true) }
         c if c == k.timeline => a.open_timeline()
@@ -222,8 +255,9 @@ pub fn App.on_key(mut a: App, code: u32, mods: u8) -> tui.Action {
 priv fn call_for(c: Confirm) -> Call {
     match c {
         .Stop { id } => .Stop { id: id.clone() }
-        .Delete { id } => .Delete { id: id.clone() }
+        .Delete { id, name } => .Delete { id: id.clone(), name: name.clone() }
         .Erase { id, name } => .Erase { id: id.clone(), name: name.clone() }
+        .Close { id, only, .. } => .Close { id: id.clone(), only }
         .DeleteAccount { id } => .DeleteAccount { id: id.clone() }
         .DeleteAutomation { id, .. } => .DeleteAutomation { id: id.clone() }
         .Tmux { install } => .GoToTmux { install: install.clone() }
@@ -257,6 +291,8 @@ pub fn way_of(code: u32) -> Way {
 
 priv fn App.list_key(mut a: App, code: u32) {
     let page = std.num.max<u64>(a.list_rows(), 2).to_i64() - 1
+    // To the left a lead takes its helpers in, to the right it shows them again.
+    if (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT) && a.fold_team(code == terminal.KEY_LEFT) { return }
     match way_of(code) {
         .Up => a.move_cursor(-1)
         .Down => a.move_cursor(1)
@@ -329,7 +365,10 @@ priv fn App.on_wheel(mut a: App, col: u64, by: i64) -> tui.Action {
         let next = p.clone()
         let to = std.num.clamp<i64>(p.at.to_i64() + by, 0, std.num.max<i64>(p.shown.len().to_i64() - 1, 0))
         next.at = to.to_u64()
+        next.moved = true
+        next.top = next.first(a.picker_rows())
         a.picker = .Some(next)
+        a.want_facts()
         return .Redraw
     }
     if a.form is .Some(_) || a.accounts is .Some(_) || a.has_layer() { return .None }
@@ -379,12 +418,15 @@ pub fn App.on_click(mut a: App, on: Target) -> tui.Action {
         .Box => a.write_here()
         .Model => a.ask_list("/model ")
         .Effort => a.ask_list("/effort ")
+        .Mode => a.ask_list("/mode ")
         .First { at } => a.do_first(at)
         .Offer { at } => {
             let rows = a.offered()
             if at < rows.len() { a.take_offer(rows[at], a.asked.is_empty()) }
         }
         .Key { code } => return a.on_key(code, 0)
+        // As a key it would be a letter of what is being typed.
+        .List => a.flip_list()
     }
     .Redraw
 }

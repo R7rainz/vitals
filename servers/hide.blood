@@ -1,0 +1,181 @@
+/// What in the settings of a server is a secret, by its name and by its look, and how all of them are taken out of whatever it says. A server may
+/// repeat them in an answer, in an error or in what it writes beside. Everything that leaves its keeper goes through here. Which variables and
+/// headers are hidden is decided once, in shown.blood, for the person's question and for the answers alike.
+namespace vitals.servers
+
+/// A shorter value stands in normal text too often to be taken out of it everywhere.
+const SHORTEST: u64 = 8
+/// A plain word has fewer letters.
+const LONG_WORD: u64 = 16
+
+/// What stands between the parts of a value.
+const SIGNS: Vec<u8> = [' ', ':', '@', '/', '?', '&', '=', ',', ';', '"']
+
+/// Text that is a secret, and what stands there instead.
+struct Secret { value: str, instead: str }
+
+/// An argument with one of these in its name is a secret, or what follows it. An argument is what runs, so there are few.
+const SECRET_NAMES: Vec<str> = ["key", "token", "secret", "password", "auth"]
+/// A variable or a header with one of these in its name is never shown. One too many is no harm, because the person sees that something is there.
+const SECRET_PARTS: Vec<str> = [
+    "key", "token", "secret", "pass", "pw", "auth", "cred", "cookie", "session", "jwt", "pin", "sign", "salt", "seed", "private", "bearer", "hash"
+    "otp", "phrase", "psk", "code", "license",
+]
+
+/// How the names of variables end that say what runs. The person has to see those, so they win over every word for a secret.
+const STEERS: Vec<str> = [
+    // Options for a program, such as NODE_OPTIONS, JAVA_OPTS, RUBYOPT and GOFLAGS.
+    "options", "opts", "opt", "flags", "args"
+    // A program or a command, such as GIT_SSH_COMMAND, EDITOR and AWS_CREDENTIAL_PROCESS.
+    "command", "cmd", "program", "process", "script", "exec", "helper", "provider", "providers", "askpass", "editor", "pager", "shell", "browser", "git_ssh", "goauth"
+    // Code that is loaded before all other, such as LD_PRELOAD, DYLD_INSERT_LIBRARIES, PYTHONSTARTUP and BASH_ENV.
+    "preload", "audit", "insert_libraries", "loader", "plugin", "plugins", "startup", "bash_env",
+]
+/// Folders where a program looks for what it runs, such as PATH, PYTHONPATH and JAVA_HOME, when nothing in the name says secret.
+const PLACES: Vec<str> = ["path", "home", "lib"]
+
+fn names_secret(name: str) -> bool { std.text.split_whitespace(name).len() == 1 && has_any(name, SECRET_NAMES) }
+fn has_any(name: str, parts: Vec<str>) -> bool { parts.any({ p => std.text.ascii_lower_str(name).contains(p) }) }
+fn ends_in(name: str, ends: Vec<str>) -> bool { ends.any({ e => std.text.ascii_lower_str(name).ends_with(e) }) }
+
+/// The name of the secret in `args[i]` and where it begins: behind `--token=` or `Authorization: `, or all of it after a `--token`.
+fn secret_in(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    let arg = args[i].clone()
+    let at: u64 = 0
+    while at < arg.len() && !(arg.byte(at) is '=' | ':') { at += 1 }
+    if at < arg.len() && names_secret(arg[0..at]) { return .Some((arg[0..at].clone(), if arg[at + 1..arg.len()].starts_with(" ") { at + 2 } else { at + 1 })) }
+    if i == 0 || !args[i - 1].starts_with("-") || args[i - 1].contains("=") || !names_secret(args[i - 1]) { return .None }
+    .Some((args[i - 1].clone(), 0))
+}
+
+/// Whether it can be the name of a package, a program or a file, as in `npx --no-auth some-package@1.2`. A made-up secret mixes letters of both
+/// kinds with digits.
+fn can_name(value: str) -> bool {
+    let (digits, big, small, run, longest): (u64, bool, bool, u64, u64) = (0, false, false, 0, 0)
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        // `some@=1.2`
+        if !is_letter(b) && !(b is '-' | '_' | '.' | '@' | '/' | ':' | '+' | '^' | '~' | '#' | '*') && !(b == '=' && value.contains("@")) { return false }
+        if is_digit(b) { digits += 1 } else if b >= 'A' && b <= 'Z' { big = true } else { small = small || is_letter(b) }
+        run = if is_letter(b) { run + 1 } else { 0 }
+        longest = std.num.max<u64>(longest, run)
+    }
+    // A version, an owner or an ending makes it a name in any case.
+    if value.contains("@") || value.contains("/") && longest < LONG_WORD || value.contains(".") && value.len() - (value.rfind(".") ?? 0) <= 5 { return true }
+    digits == 0 || !(big && small) && longest < LONG_WORD && digits < SHORTEST
+}
+
+/// Whether anybody may see it: a number, `true`, `eu-central-1`, `en_US.UTF-8`, `@acme/mail@1.2`, `a.example:80` or `/usr/lib`. Its words are short
+/// and digits stand apart from letters, and a made-up secret has neither.
+fn is_harmless(value: str) -> bool {
+    if !is_plain(value) { return false }
+    if is_path(value) { return !value.split("/").any({ part => looks_random(part) }) }
+    value.len() < 4 * LONG_WORD && has_only_port(value) && between(value.replace(".", " "), SIGNS).all({ part => is_word(part) })
+}
+
+/// Whether nothing but a number stands behind its first `:`, because `me:abc` is a name with its password.
+fn has_only_port(value: str) -> bool {
+    let port = value.split_once(":") ?? return true
+    for i in 0..port.after.len() { if !is_digit(port.after.byte(i)) { return false } }
+    true
+}
+
+/// Letters, digits and the signs that names, hosts and paths have.
+fn is_plain(text: str) -> bool {
+    for i in 0..text.len() { if !(is_letter(text.byte(i)) || text.byte(i) is '-' | '_' | '.' | '@' | '/' | ':' | '+' | '~' | ',') { return false } }
+    true
+}
+
+/// Words of up to 15 letters in all, and numbers of up to 7 digits, with `-`, `_` or `+` between them.
+priv fn is_word(text: str) -> bool {
+    let (letters, digits, big, small, all): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
+    for i in 0..text.len() + 1 {
+        let b = if i < text.len() { text.byte(i) } else { '-' }
+        if is_digit(b) { digits += 1 } else if b >= 'A' && b <= 'Z' { big += 1 } else if is_letter(b) { small += 1 } else {
+            letters = big + small
+            // `Main` and `UTF`, not `aBcD`.
+            if letters > 0 && digits > 0 || digits >= SHORTEST || small > 0 && big > 1 { return false }
+            all += letters
+            letters = 0
+            digits = 0
+            big = 0
+            small = 0
+        }
+    }
+    all < LONG_WORD
+}
+
+/// A part of a path that can be a key, as some addresses have: letters of both kinds and digits take turns in it.
+fn looks_random(text: str) -> bool {
+    let (digits, turns, before): (u64, u64, u8) = (0, 0, 0)
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let kind: u8 = if is_digit(b) { 1 } else if b >= 'A' && b <= 'Z' { 2 } else if is_letter(b) { 3 } else { 0 }
+        if kind == 1 { digits += 1 }
+        // `SomeName` turns once, where its second word begins.
+        if kind != 0 && before != 0 && kind != before && !(before == 2 && kind == 3) { turns += 1 }
+        before = kind
+    }
+    text.len() >= SHORTEST && (turns >= 3 || digits >= SHORTEST || turns > 0 && digits > 0 && text.len() >= LONG_WORD)
+}
+
+/// The secrets in `env`, `headers`, `args` and the address, filled in or not. The longest first, because one may be a part of another.
+fn secrets_of(w: Wish) -> Vec<Secret> {
+    let out: Vec<Secret> = []
+    let h = Hider {}
+    for (name, value) in w.env.entries() { let _ = h.setting(name, value) }
+    for (name, value) in w.headers.entries() { let _ = h.setting(name, value) }
+    h.words(w.args)
+    // An address can carry a password too.
+    if w.url.contains("?") || w.url.contains("@") { h.keep("address", w.url) }
+    for (name, value) in h.found {
+        add(mut out, name, value)
+        // `Bearer abc`, an address with a name and password in it, and `?key=abc`: also the part that matters alone.
+        let all = value.contains("@") || value.starts_with("Bearer ") || value.starts_with("Basic ")
+        for p in between(value, SIGNS) { if if is_place(value) { looks_random(p) } else { all || has_digit(p) } {
+            add(mut out, name, p)
+            // `password='abc'`
+            add(mut out, name, p.replace("'", ""))
+        } }
+    }
+    out.append_move(h.exact)
+    // What the question shows is no secret, as when somebody has their name for a password.
+    out.retain({ s => !h.seen.contains(s.value) })
+    out.sort_by({ a, b => b.value.len().cmp(a.value.len()) })
+    out
+}
+
+priv fn between(value: str, signs: Vec<u8>) -> Vec<str> {
+    let (out, from): (Vec<str>, u64) = ([], 0)
+    for i in 0..value.len() + 1 {
+        if i < value.len() && !signs.contains(value.byte(i)) { continue }
+        out.push(value[from..i].clone())
+        from = i + 1
+    }
+    out
+}
+
+priv fn add(mut out: Vec<Secret>, name: str, value: str) {
+    if value.len() < SHORTEST || out.any({ s => s.value == value }) { return }
+    out.push(Secret { value: value.clone(), instead: "[$name hidden]" })
+}
+
+fn is_path(value: str) -> bool { value.starts_with("/") || value.starts_with("~/") || value.starts_with("./") }
+
+/// A file, or an address without a password in it. Answers are full of those, and an agent needs them.
+fn is_place(value: str) -> bool { is_path(value) || (value.starts_with("http://") || value.starts_with("https://")) && !value.contains("@") && !value.contains("?") }
+
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn has_digit(text: str) -> bool {
+    for i in 0..text.len() { if is_digit(text.byte(i)) { return true } }
+    false
+}
+
+/// Or a digit, or a part of a letter such as `ü`.
+fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || is_digit(b) || b >= 0x80 }
+
+fn without(text: str, secrets: Vec<Secret>) -> str {
+    let out = text.clone()
+    for s in secrets { if out.contains(s.value) { out = out.replace(s.value, s.instead) } }
+    out
+}
