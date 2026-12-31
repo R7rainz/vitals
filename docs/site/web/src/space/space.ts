@@ -45,6 +45,8 @@ export type Hung = { el: HTMLElement; stop: number; at?: V3; lies?: readonly [V3
 /// The part of the opening in which the large V becomes the small one. After that its lines grow.
 const SHRINK = 0.6
 const MANY = 140, PER = 16, BEAT = 1700
+/// The size of the numbers for the edges of a panel, see `plate`.
+export const EDGE = 1e-3
 const near = (a: number, b: number) => Math.abs(a - b) < 0.0008
 
 /// The string of the lead, which the others join.
@@ -180,7 +182,7 @@ export class Space {
       h.el.style.opacity = String(there); h.el.style.visibility = there > 0 ? "" : "hidden"
       if (!at) continue
       const [x, y, k] = h.off ?? [0, 0, 1], c = this.light && (leaves || comes) ? m : (own[h.stop] ??= this.stand(h.stop).m)
-      h.el.style.transform = `scale(${1 / k}) translate(${x}px, ${y}px) ${plate(c, at, ...(lies ?? []))}`
+      h.el.style.transform = `scale(${1 / k}) translate(${x}px, ${y}px) ${plate(c, at, lies?.[0], lies?.[1], h.lies && EDGE)}`
     }
     if (!this.light) return
     const { w, h, ratio } = this.size, y0 = clamp(top - 120, -120, Math.max(0, this.box.offsetHeight - h + 120))

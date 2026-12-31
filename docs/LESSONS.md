@@ -182,6 +182,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   Take it on black and lay it on the page with `mix-blend-mode: screen`.
 - **A test that scrolled while the V opened found a fault that no visitor sees**, and two repairs were made for it. A test of the scene moves the page only
   as the page moves itself. When a test and a picture disagree, find out which of them is wrong before you repair.
+- **WebKit's `screenshot()` leaves out the depth of `matrix3d`, its screen does not.** Panels in it were too narrow, with their edges beside them, and a
+  repair was made for a fault of the picture. Film the page (`recordVideo`) and look at a frame before you believe such a picture. See `plate` in `lens.ts`.
 
 ## Starting and closing
 

@@ -9,13 +9,20 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const resolve = { alias: { "@": at("src") } }
 const define = { __VERSION__: JSON.stringify(readFileSync(at("../../../cli/main.blood"), "utf8").match(/VERSION: str = "([^"]+)"/)![1]) }
 
-/// Writes the words of the page into its HTML, so that it can be read before JavaScript runs, or without it.
+/// Writes the words of the page and its styles into its HTML, so that it can be read as soon as that is there, before JavaScript or without it.
 const written: Plugin = {
   name: "written",
   apply: "build",
-  async transformIndexHtml(html) {
-    const { module } = await runnerImport<{ html: string }>(at("src/written.tsx"), { configFile: false, resolve, define })
-    return html.replace("<!--page-->", () => module.html)
+  transformIndexHtml: {
+    order: "post",
+    async handler(html, { bundle }) {
+      const { module } = await runnerImport<{ html: string }>(at("src/written.tsx"), { configFile: false, resolve, define })
+      return html.replace("<!--page-->", () => module.html).replace(/<link rel="stylesheet"[^>]*href="\.\/([^"]+)">/g, (_, name) => {
+        const file = bundle![name]
+        delete bundle![name]
+        return `<style>${String((file as { source: string }).source).replaceAll("url(../", "url(./")}</style>`
+      })
+    },
   },
 }
 

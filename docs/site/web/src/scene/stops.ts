@@ -55,7 +55,7 @@ export const film = { asks: 1, team: 1 }
 const FILM = { wide: { w: 1400, h: 970, rows: [175, 82, 144, 206, 237], asks: [144, 82, 175, 206, 237] }, narrow: { w: 724, h: 938, rows: [82, 20, 51, 113, 144], asks: [51, 20, 82, 113, 144] } }
 function app(wide: boolean): Drawn {
   const W = wide ? 1440 : 390, H = wide ? 900 : 500, at = (x: number, y: number, z: number): V3 => [x - W / 2, H / 2 - y, z], f = wide ? FILM.wide : FILM.narrow
-  const w = wide ? 850 : 322, u = w / f.w, p: Plate = { k: -1, x: wide ? 560 : 44, y: wide ? 142 : 40, w, h: Math.round(f.h * u), z: 0 }, pitch = wide ? 18 : 8.5
+  const w = wide ? 880 : 322, u = w / f.w, p: Plate = { k: -1, x: wide ? 565 : 44, y: wide ? 132 : 40, w, h: Math.round(f.h * u), z: 0 }, pitch = wide ? 18 : 8.5
   return {
     wide: W, tall: H, place: [W / 2, H / 2], plates: [p], thick: wide ? 22 : 10,
     view: { pivot: [0, 0, 0], yaw: wide ? -0.3 : -0.12, pitch: wide ? 0.1 : 0.05, dist: wide ? 1500 : 1000, zoom: 1 },

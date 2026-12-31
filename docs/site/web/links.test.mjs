@@ -35,6 +35,8 @@ test("every link and file is there", () => {
     const css = [...html.matchAll(/<link rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1])
     const sources = [...html.matchAll(/<(?!a\b)[^>]*?\s(?:src|srcset|href)="([^"]+)"/gi)].map((m) => m[1])
     const inside = css.flatMap((file) => [...readFileSync(at(file), "utf8").matchAll(/url\(["']?([^"')]+)/g)].map((m) => new URL(m[1], at(file)).href))
+    // The styles of both pages stand in the page itself.
+    inside.push(...[...html.matchAll(/<style>([^]*?)<\/style>/g)].flatMap((s) => [...s[1].matchAll(/url\(["']?([^"')]+)/g)].map((m) => m[1])))
     for (const url of [...sources, ...inside]) assert.match(url, /^(data:|file:|\.|[\w-]+[\w/.-]*$)/, `${page} loads ${url} from elsewhere`)
     const links = [...html.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map((m) => m[1])
     for (const url of [...sources, ...inside, ...links]) {

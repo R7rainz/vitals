@@ -41,25 +41,26 @@ export function Proof({ scene }: { scene: Scene }) {
   )
 }
 
-/// The same message in each mode, scene by scene. The words are those of the app. Ask begins when plan has its yes, so that only one of them is
-/// warm at a time.
+/// The same message in each mode, scene by scene. The words are those of the app. All three read and search freely, and what they may do after that
+/// is the difference. Ask has its second question when plan has its yes, so that only one of them is warm at a time.
+const Looked = () => <><Row className="mt-4" word="read">package.json</Row><Row word="found" end="in 2 files">build</Row></>
 const Yes = () => <Row look="you" className="mt-5">yes</Row>
 const SCENES: Record<string, { times: number[]; rest: number; asks: number; mode: (scene: number) => string; draw: (scene: number) => ReactNode }> = {
   auto: {
-    times: [900, 1400], rest: 2, asks: -1, mode: () => "auto",
-    draw: (s) => <>{s > 0 && <Row className="mt-5" word="ran">rm -r build</Row>}{s > 1 && <Row className="mt-5">The folder is gone. Nothing else used it.</Row>}</>,
+    times: [1400, 1100, 1500], rest: 3, asks: -1, mode: () => "auto",
+    draw: (s) => <><Looked />{s > 0 && <Row word="ran">rm -r build</Row>}{s > 1 && <Row word="changed" end="+1 -0">.gitignore</Row>}{s > 2 && <Row className="mt-5">The folder is gone, and Git leaves out the next one.</Row>}</>,
   },
   plan: {
     times: [900, 4200, 900, 1500], rest: 4, asks: 1, mode: (s) => (s > 2 ? "auto" : "plan"),
-    draw: (s) => s === 0 ? null : s < 3 ? (
+    draw: (s) => <><Looked />{s === 0 ? null : s < 3 ? (
       <><Row className="mt-5" look="need">Carry out this plan?</Row><Row className="mt-3">1. Remove the folder build</Row><Row>2. Name it in .gitignore</Row>{s > 1 ? <Yes /> : <Row className="mt-3" look="soft">Answer yes to carry it out in auto, or say what to change.</Row>}</>
-    ) : <><Row className="mt-5" look="soft">You said yes: Carry out this plan?</Row><Row className="mt-5" word="ran">rm -r build</Row><Row word="changed" end="+1 -0">.gitignore</Row>{s > 3 && <Row className="mt-5">Both are done.</Row>}</>,
+    ) : <><Row className="mt-5" look="soft">You said yes: Carry out this plan?</Row><Row className="mt-5" word="ran">rm -r build</Row><Row word="changed" end="+1 -0">.gitignore</Row>{s > 3 && <Row className="mt-5">Both are done.</Row>}</>}</>,
   },
   ask: {
-    times: [7400, 5200, 900, 1500], rest: 1, asks: 1, mode: () => "ask",
-    draw: (s) => s === 0 ? null : s < 3 ? (
-      <><Row className="mt-5" look="need">Run this command?</Row><Row className="mt-3">Command: rm -r build</Row><Row>For: Remove the old build</Row>{s > 1 ? <Yes /> : <Row className="mt-3" look="soft">Answer yes to let it, or say what to do instead.</Row>}</>
-    ) : <><Row className="mt-5" look="soft">You said yes: rm -r build</Row><Row className="mt-5" word="ran">rm -r build</Row>{s > 3 && <Row className="mt-5">The folder is gone.</Row>}</>,
+    times: [5600, 5200, 900, 1500], rest: 1, asks: 1, mode: () => "ask",
+    draw: (s) => <><Row className="mt-4" word="found" end="in 2 files">build</Row><Row className="mt-5" look="soft">You said yes: change .gitignore</Row><Row word="changed" end="+1 -0">.gitignore</Row>{s === 0 ? null : s < 3 ? (
+      <><Row className="mt-5" look="need">Run this command?</Row><Row className="mt-3">Command: rm -r build</Row>{s > 1 ? <Yes /> : <Row className="mt-3" look="soft">Answer yes to let it, or say what to do instead.</Row>}</>
+    ) : <><Row className="mt-5" look="soft">You said yes: rm -r build</Row><Row word="ran">rm -r build</Row>{s > 3 && <Row className="mt-5">The folder is gone, and Git leaves out the next one.</Row>}</>}</>,
   },
 }
 
@@ -67,7 +68,7 @@ function Mode({ name, text }: { name: string; text: string }) {
   const ref = useRef<HTMLDivElement>(null), m = SCENES[name], [scene] = useScenes(ref, m.times, m.rest), asks = scene === m.asks
   return (
     <li>
-      <App ref={ref} className="flex h-[340px] flex-col p-5 md:p-6">
+      <App ref={ref} className="flex h-[424px] flex-col p-5 md:p-6">
         <Row look="you" end="12:20">Remove the old build folder.</Row>
         {m.draw(scene)}
         <div className="mt-auto pt-4">

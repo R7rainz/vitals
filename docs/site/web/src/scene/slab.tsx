@@ -3,7 +3,7 @@
 /// narrow window, so it stands right before any script runs.
 import type { CSSProperties, ReactNode, Ref } from "react"
 import { lens, plate, type V3 } from "@/space/lens"
-import type { Hung } from "@/space/space"
+import { EDGE, type Hung } from "@/space/space"
 import { corner, DRAWN, STOP, type Drawn, type Plate, type StopName } from "./stops"
 import type { Scene } from "./useSpace"
 
@@ -19,7 +19,7 @@ function pieces(d: Drawn, p: Plate): Record<"back" | "left" | "right" | "top" | 
     front: { at: [x, y, z], w, h },
   }
 }
-const stands = (d: Drawn, p: Piece) => plate(lens(d.view, d.place[0], d.place[1], 1), p.at, ...(p.lies ?? []))
+const stands = (d: Drawn, p: Piece) => plate(lens(d.view, d.place[0], d.place[1], 1), p.at, p.lies?.[0], p.lies?.[1], p.lies && EDGE)
 /// Where a flat piece stands, for the styles of index.css.
 export const placed = (stop: StopName, wide: Piece, narrow: Piece) => ({
   "--at-wide": stands(DRAWN.wide[stop], wide), "--at-narrow": stands(DRAWN.narrow[stop], narrow), "--w-wide": wide.w + "px", "--w-narrow": narrow.w + "px", "--h-wide": wide.h + "px", "--h-narrow": narrow.h + "px",

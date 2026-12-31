@@ -37,11 +37,12 @@ export function seen(m: M4, [x, y, z]: V3) {
 }
 
 /// The `matrix3d` of a flat thing whose top left corner is at `at`, with its own x along `right` and its own y along `down`, one unit for a pixel.
-export function plate(m: M4, at: V3, right: V3 = [1, 0, 0], down: V3 = [0, -1, 0]): string {
+export function plate(m: M4, at: V3, right: V3 = [1, 0, 0], down: V3 = [0, -1, 0], by = 1): string {
   const t = times(m, [...right, 0, ...down, 0, 0, 0, 1, 0, ...at, 1])
   // Its depth is left out: HTML is put in order by the page, not by the camera.
   for (const i of [2, 6, 14]) t[i] = 0
   t[8] = t[9] = t[11] = 0; t[10] = 1
-  // The same place, with a last number of 1. Safari puts the thing somewhere else when it is not.
-  return `matrix3d(${t.map((n) => +(n / t[15]).toPrecision(7)).join()})`
+  // All numbers times the same one are the same place. Only what paints without depth, as a print or the still picture of a WebKit test browser,
+  // takes that as the size: it needs a last number of 1 for a front, and with a tiny one it leaves out the edges, which it would put beside it.
+  return `matrix3d(${t.map((n) => +((n / t[15]) * by).toPrecision(7)).join()})`
 }
