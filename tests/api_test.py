@@ -521,18 +521,19 @@ class Api(unittest.TestCase):
     def test_a_message_brings_what_the_person_ran_into_the_turn_that_runs(self):
         self.accounts("first")
         waits = ("run_command", {"command": f"while [ ! -e {self.dir}/go ]; do sleep 0.1; done", "description": "Wait"})
-        Model.script = {"first": [anthropic(waits), anthropic("Now with cents")]}
+        Model.script = {"first": [anthropic(waits), anthropic("Now with cents"), anthropic("All done")]}
         id = self.start()
         self.until(lambda: [e for e in self.events(id) if e["kind"] == "tool"])
         self.call("POST", f"/api/agents/{id}/run", {"command": "echo hi"})
         self.until(lambda: [e for e in self.events(id) if e["kind"] == "ran"])
-        for text in ("Use cents", "And round up"): self.call("POST", f"/api/agents/{id}/prompt", {"text": text})
-        time.sleep(1)
+        for text in ("Use cents", "And round up"): self.write(id, text)
+        self.until(lambda: "Now with cents" in self.said(id, "say"))
         open(f"{self.dir}/go", "w").close()
         self.wait(id, "idle")
         first, second = [m["content"] for m in Model.seen[1]["body"]["messages"][-2:]]
-        self.assertTrue(first.startswith("Use cents") and first.endswith("$ echo hi\nhi\n(exit status 0)"), first)
-        self.assertEqual((second, len(Model.seen)), ("And round up", 2))
+        self.assertTrue("\n\nUse cents\n\n[Vitals: since" in first and first.endswith("$ echo hi\nhi\n(exit status 0)"), first)
+        self.assertTrue(second.endswith("]\n\nAnd round up"), second)
+        self.assertEqual((json.dumps(Model.seen[-1]["body"]).count("$ echo hi"), len(Model.seen)), (1, 3))
 
     def test_commands_take_turns_while_the_computer_is_busy(self):
         """Two agents want to run something heavy, and there is room for one. The other goes on when the first one crashes."""
