@@ -8,7 +8,7 @@ const ASK_FOCUS: str = "\u{1b}[?1004$$p"
 /// So often at most the daemon hears that this window is still used.
 const USED_MS: u64 = 10_000
 
-/// The person did something here, went away or came back.
+/// The person did something here, went away or came back. A mouse that only passes over a window behind others is no use of it.
 fn App.note_person(mut a: App, ev: terminal.Event) {
     match ev {
         .Mode { mode: 1004, value } => {
@@ -18,10 +18,11 @@ fn App.note_person(mut a: App, ev: terminal.Event) {
         .Focus { gained } => {
             a.tells_focus = true
             a.front = gained
+            return
         }
         // Whoever types is here. Where nobody would hear that they left, that says nothing about later.
         .Key { .. } | .Paste { .. } => a.front = a.tells_focus
-        .Mouse { kind: terminal.MOUSE_PRESS, .. } => {}
+        .Mouse { kind, .. } => if !a.front && kind != terminal.MOUSE_PRESS { return }
         _ => return
     }
     a.used_at = a.now
@@ -42,7 +43,7 @@ fn App.tell_where(mut a: App) {
         a.where_told = .None
         return
     }
-    let now = vitals.daemon.Window { agents: a.in_sight(), front: a.front, pane: !a.beside.mark.is_empty(), used: a.used_at }
+    let now = vitals.daemon.Window { agents: a.in_sight(), front: a.front, app: a.beside.app.clone(), pane: !a.beside.mark.is_empty(), used: a.used_at }
     if a.where_told is .Some(w) && !vitals.core.has_passed(w.used, now.used, USED_MS) && w == (vitals.daemon.Window { used: w.used, ..now.clone() }) { return }
     a.where_told = .Some(now.clone())
     a.calls.push(.Here { app: a.me.clone(), body: std.json.encode(now) })

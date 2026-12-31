@@ -3131,35 +3131,113 @@ exit 1
         self.assertEqual(self.call("POST", "/api/apps/A1", {})[0], 422)
 
     def notified(self):
+        """What the person would have seen since the last look."""
         if not os.path.exists(f"{self.home}/silenced"):
             return []
         with open(f"{self.home}/silenced") as f:
-            return [(n["title"], n["agent"]) for n in map(json.loads, f)]
+            return [(n["title"], n["text"], n["agent"]) for n in map(json.loads, f)]
 
-    def test_only_finished_work_and_questions_notify(self):
-        open(f"{self.home}/vitals.lua", "w").close()  # as it is for everybody. What would show is written down instead
-        lead = self.wait(self.new("step"), "idle")["id"]
-        done = ("t is done", lead)
-        self.assertTrue(self.until(lambda: self.notified() == [done]), self.notified())
-        # A helper works. The lead answers meanwhile, and is woken when that is done.
-        helper = self.call("POST", "/api/agents", {"name": "Baker", "dir": "/tmp", "prompt": f"sh while [ ! -e {self.home}/go ]; do sleep 0.1; done", "parent": lead})[1]["id"]
-        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
-        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "idle"))
+    def hears(self, *expected):
+        """They see just these in all, and no more a moment later."""
+        self.assertTrue(self.until(lambda: len(self.notified()) >= len(expected), seconds=20), self.notified())
         time.sleep(2)
-        self.assertEqual(self.notified(), [done])
-        open(f"{self.home}/go", "w").close()
-        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 3 and len(self.notified()) == 2), self.notified())
-        # What a helper asks comes in the name of its lead and leads to the helper.
-        self.call("POST", f"/api/agents/{helper}/need", {"text": "White or brown?"})
-        self.assertTrue(self.until(lambda: self.notified() == [done, done, ("t needs you", helper)]), self.notified())
-        # Nobody has to be told what they look at.
-        other = self.wait(self.new("sh sleep 1"), "working")["id"]
-        with self.app("a1", agents=[other], front=True):
-            self.wait(other, "idle")
-            time.sleep(2)
-        self.call("POST", f"/api/agents/{other}/prompt", {"text": "step"})
-        self.assertTrue(self.until(lambda: len(self.notified()) == 4), self.notified())
-        self.assertEqual((self.notified()[-1], self.agent(other)["turns"]), (("t is done", other), 2))
+        self.assertEqual(self.notified(), list(expected))
+
+    def loud(self):
+        """The settings as everybody has them. What would show is written down instead."""
+        open(f"{self.home}/vitals.lua", "w").close()
+
+    def works(self, lead, name):
+        """A helper that works until `ends` is called with its name."""
+        return self.call("POST", "/api/agents", {"name": name, "dir": "/tmp", "prompt": f"sh while [ ! -e {self.home}/{name} ]; do sleep 0.1; done", "parent": lead})[1]["id"]
+
+    def ends(self, name):
+        open(f"{self.home}/{name}", "w").close()
+
+    def rests(self, id, turns):
+        self.assertTrue(self.until(lambda: self.agent(id)["turns"] == turns and self.agent(id)["state"] == "idle"), self.agent(id))
+
+    def test_a_lead_is_done_when_its_helpers_are_and_each_of_them_may_ask(self):
+        self.loud()
+        lead = self.wait(self.new("step"), "idle")["id"]
+        done = ("t is done", "Test answer from one", lead)
+        self.hears(done)
+        baker, cook = self.works(lead, "Baker"), self.works(lead, "Cook")
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
+        self.rests(lead, 2)
+        self.hears(done)
+        # Both ask, one while the question of the other is open.
+        for id, text in ((baker, "White?"), (cook, "Salt?")):
+            self.call("POST", f"/api/agents/{id}/need", {"text": text})
+        asked = [done, ("t needs you", "Baker: White?", baker), ("t needs you", "Cook: Salt?", cook)]
+        self.hears(*asked)
+        self.ends("Baker"), self.ends("Cook")
+        self.wait(baker, "needs_you"), self.wait(cook, "needs_you")
+        self.call("POST", f"/api/agents/{baker}/prompt", {"text": "step"})
+        self.wait(baker, "idle")
+        self.hears(*asked)
+        self.call("POST", f"/api/agents/{cook}/prompt", {"text": "step"})
+        self.rests(lead, 3)
+        self.hears(*asked, done)
+
+    def test_an_answer_and_what_follows_from_its_command_are_both_told(self):
+        self.claude_that(self.BEHIND + "stay()")
+        self.again(f"{self.home}/fake-claude")
+        self.loud()
+        chat = self.new("go")
+        self.hears(("t is done", "The answer to go", chat))
+        self.put("cfg-ends", "yes")
+        self.wait(chat, "idle", seconds=10)
+        self.hears(("t is done", "The answer to go", chat), ("t is done", "It is green", chat))
+
+    def test_a_reminder_far_away_swallows_no_end(self):
+        self.loud()
+        chat = self.wait(self.new("step"), "idle")["id"]
+        done = ("t is done", "Test answer from one", chat)
+        self.hears(done)
+        self.assertTrue(self.tool(chat, "remind_me", {"when": "in 20h", "text": "step"})[0])
+        self.call("POST", f"/api/agents/{chat}/prompt", {"text": "step"})
+        self.rests(chat, 2)
+        self.hears(done, done)
+
+    def test_nobody_is_told_what_they_look_at(self):
+        self.loud()
+        front = lambda: re.search(r'"([\w.-]+)"\s*$', self.in_front(), re.M)
+        app = front().group(1) if sys.platform == "darwin" and front() else ""
+        chat = self.wait(self.new("sh sleep 1"), "working")["id"]
+        now = lambda: int(time.time() * 1000)
+        turn = lambda: self.call("POST", f"/api/agents/{chat}/prompt", {"text": "step"})
+        heard = 0
+        # Not in front, long ago, in a window whose app is not the one in front, and in one that nobody knows.
+        aways = [{"front": False, "used": now(), "app": app}, {"front": True, "used": now() - 120_000, "app": app}]
+        if sys.platform == "darwin":
+            aways += [{"front": True, "used": now(), "app": "dev.vitals.nobody"}, {"front": True, "used": now()}]
+        for at, where in enumerate(aways):
+            if at:
+                turn()
+            with self.app("a1", agents=[chat], **where):
+                self.rests(chat, at + 1)
+                heard += 1
+                self.assertTrue(self.until(lambda: len(self.notified()) == heard, seconds=20), (where, self.notified()))
+        if sys.platform == "darwin" and not app:
+            return  # nobody is logged in at this Mac, so no app is in front
+        for _ in range(5):  # whoever works here may go to another app meanwhile
+            before = front()
+            with self.app("a1", agents=[chat], front=True, used=now(), app=before.group(1) if before else ""):
+                turns = self.agent(chat)["turns"] + 1
+                turn()
+                self.rests(chat, turns)
+                time.sleep(3)
+            if (front() and front().group(1)) == (before and before.group(1)):
+                return self.assertEqual(len(self.notified()), heard)
+            heard = len(self.notified())
+
+    def in_front(self):
+        """What a Mac says about the app in front."""
+        if sys.platform != "darwin":
+            return ""
+        ask = lambda *words: subprocess.run(["/usr/bin/lsappinfo", *words], capture_output=True, text=True).stdout.strip()
+        return ask("info", "-only", "bundleid", ask("front"))
 
     def test_restart_waits_for_the_agents_and_starts_nothing_by_itself(self):
         port = ("--port", str(PORT))

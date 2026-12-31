@@ -1,56 +1,118 @@
 namespace vitals.daemon
 
-priv fn over(state: str) -> vitals.core.Agent { vitals.core.Agent { id: "a", name: "Shop", dir: "/", state: state.clone(), turns: 3, turn_started: 100 } }
+/// Asked by the person at 100, and at rest since.
+priv fn asked_lead() -> vitals.core.Agent { vitals.core.Agent { id: "a", name: "Shop", dir: "/", asked_by: "you", state: "idle", turns: 3 } }
+/// Its helper, which last did something at 200.
 priv fn aide(state: str) -> vitals.core.Agent { vitals.core.Agent { id: "h", name: "Baker", dir: "/", parent: "a", asked_by: "a", state: state.clone(), turns: 1, reported: 1, updated: 200 } }
 
-test "work is over only when no helper, message or reminder of it is still to come" {
+priv fn rests_with(helpers: Vec<vitals.core.Agent>) -> bool needs { Queue } { is_at_rest(asked_lead(), 100, helpers) }
+
+test "a lead is at rest when nothing of its helpers is still to come" {
     provide { Queue.Live } {
-        let lead = over("idle")
-        assert is_over(lead, 3, [lead.clone(), aide("idle")])
-        // It answered, and only a command still runs.
-        assert is_over(over("working"), 3, [])
-        for h in [aide("working"), aide("queued"), aide("needs_you"), vitals.core.Agent { asked_by: "", after: ["g"], ..aide("queued") }, vitals.core.Agent { reported: 0, ..aide("idle") }, vitals.core.Agent { wakes: 9, ..aide("idle") }] {
-            assert !is_over(lead, 3, [lead.clone(), h.clone()])
-        }
-        // What the person asked a helper for themselves, a result that a Stop left behind, and one that was cut off hold up nothing.
-        for h in [vitals.core.Agent { asked_by: "you", ..aide("working") }, vitals.core.Agent { reported: 0, updated: 50, ..aide("stopped") }, vitals.core.Agent { cut_off: true, ..aide("stopped") }, vitals.core.Agent { parent: "b", asked_by: "b", ..aide("working") }] {
-            assert is_over(lead, 3, [lead.clone(), h.clone()])
-        }
-        // Another turn has begun, or this one ended in something else.
-        assert !is_over(lead, 2, []) && !is_over(vitals.core.Agent { wakes: 9, ..lead.clone() }, 3, [])
-        for state in ["needs_you", "failed", "stopped"] { assert !is_over(over(state), 3, []) }
-        let _ = Queue.submit(Job { agent: "a", prompt: "go", from: "you" })
-        let _ = Queue.submit(Job { agent: "a", prompt: "", from: "you", shortens: true })
-        assert is_over(lead, 3, [])
-        let _ = Queue.submit(Job { agent: "a", prompt: "and this", from: "you" })
-        assert !is_over(lead, 3, [])
+        assert rests_with([]) && rests_with([aide("idle")])
+        let unread = vitals.core.Agent { reported: 0, ..aide("idle") }
+        for h in [aide("working"), aide("queued"), aide("needs_you"), vitals.core.Agent { asked_by: "", after: ["g"], ..aide("queued") }, unread.clone()] { assert !rests_with([h.clone()]) }
+        // Asked by the person themselves, left behind by a Stop, cut off, of somebody else, or open since before the person asked for this.
+        for h in [vitals.core.Agent { asked_by: "you", ..aide("working") }, vitals.core.Agent { reported: 0, updated: 50, ..aide("stopped") }, vitals.core.Agent { reported: 0, cut_off: true, ..aide("stopped") }, vitals.core.Agent { parent: "b", asked_by: "b", ..aide("working") }, vitals.core.Agent { updated: 50, ..aide("needs_you") }] { assert rests_with([h.clone()]) }
+        // What may take forever, and what it keeps from the lead.
+        for h in [vitals.core.Agent { answered: true, reported: 0, ..aide("working") }, vitals.core.Agent { wakes: 9, reported: 0, ..aide("idle") }] { assert rests_with([h.clone()]) && rests_with([h.clone(), unread.clone()]) }
+        // A turn that a helper's words started does not end the wait for another one that asks.
+        assert !is_at_rest(vitals.core.Agent { asked_by: "helpers", ..asked_lead() }, 300, [aide("needs_you")])
     }
 }
 
-test "finished work is told once, after its last turn" {
+test "an agent is at rest when it has answered and nothing of the person's waits for it" {
+    provide { Queue.Live } {
+        let answered = vitals.core.Agent { state: "working", answered: true, ..asked_lead() }
+        assert is_at_rest(answered, 100, []) && is_at_rest(vitals.core.Agent { wakes: 9, ..asked_lead() }, 100, [])
+        for state in ["working", "queued", "needs_you", "failed", "stopped"] { assert !is_at_rest(vitals.core.Agent { state: state.clone(), ..asked_lead() }, 100, []) }
+        assert !is_at_rest(vitals.core.Agent { state: "needs_you", answered: true, ..asked_lead() }, 100, [])
+        let _ = Queue.submit(Job { agent: "a", prompt: "go", from: "you" })
+        let _ = Queue.submit(Job { agent: "a", prompt: "", from: "you", shortens: true })
+        assert is_at_rest(asked_lead(), 100, [])
+        let _ = Queue.submit(Job { agent: "a", prompt: "and this", from: "you" })
+        assert !is_at_rest(asked_lead(), 100, [])
+    }
+}
+
+priv fn asks_a(why: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } { publish(vitals.core.Event { kind: "user", agent: "a", why: why.clone(), text: "Bake" }) }
+priv fn a_ends(why: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } { publish(vitals.core.Event { kind: "done", agent: "a", why: why.clone(), text: "Finished" }) }
+
+/// A whole turn of `a`, in which it sets the reminder `reminds`, if that has a name.
+priv fn turn_of_a(why: str, says: str, reminds: str) needs { Schedule, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    asks_a(why)
+    if !reminds.is_empty() { let _: Option<vitals.automations.Automation> = try Schedule.edit(vitals.automations.Ask { id: reminds.clone(), by: "a", agent: .Some("a"), prompt: .Some("Look again"), when: .Some("in 20h") }) }
+    tell_wakes("a")
+    tell("a", "say", says)
+    a_ends("")
+}
+
+/// What the person hears when the last turn of `a` has ended.
+priv fn hears(mut told: Map<str, Told>) -> str needs { Queue, Schedule, vitals.core.Hub, std.sys.Clock, std.sys.Fs } {
+    let n = finished(LinedUp { notice: vitals.insight.Notice { title: "Shop is done", text: "Finished", agent: "a" }, ended: 1 }, mut told)
+    if n is .Some(x) { x.text.clone() } else { "-" }
+}
+
+test "each answer is told once, with its words, and nothing is lost" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
-        provide { http.SseHub.Memory(http.SseHubConfig {}), vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, Apps.Live } {
+        provide { http.SseHub.Memory(http.SseHubConfig {}), vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, Schedule.Live(tmp.path(), []) } {
             vitals.core.Hub.add(vitals.core.Agent { id: "a", name: "Shop", dir: "/" })?
-            vitals.core.Hub.add(vitals.core.Agent { id: "h", name: "Baker", dir: "/", parent: "a" })?
-            publish(vitals.core.Event { kind: "user", agent: "a", why: "you", text: "Bake" })
-            publish(vitals.core.Event { kind: "user", agent: "h", why: "a", text: "Bread" })
-            tell("a", "done", "Finished")
-            tell("h", "error", "No flour")
-            let told: Map<str, u64> = Map.new()
-            // Baker failed. The lead hears that, and until then nothing is over.
-            assert Notices.next() is .Some(d) && d.notice.agent == "a" && !is_wanted(d, mut told)
-            vitals.core.Hub.heard("h")
-            publish(vitals.core.Event { kind: "user", agent: "a", why: "helpers", text: "Your helpers are done" })
-            publish(vitals.core.Event { kind: "done", agent: "a", why: vitals.core.ANSWERED, text: "Answered" })
-            assert Notices.next() is .Some(e) && e.turn == 2 && is_wanted(e, mut told)
-            // The command ended, and it said one more thing.
-            publish(vitals.core.Event { kind: "woke", agent: "a", text: "Goes on" })
-            tell("a", "done", "Finished")
-            assert Notices.next() is .Some(f) && f.turn == 2 && !is_wanted(f, mut told)
-            Notices.push(vitals.insight.Notice { title: "Setting changed", text: "x", agent: "a" })
-            assert Notices.next() is .Some(g) && is_wanted(g, mut told)
+            let told: Map<str, Told> = Map.new()
+            asks_a("you")
+            tell("a", "say", "The CI runs.\nI look later")
+            a_ends(vitals.core.ANSWERED)
+            assert hears(mut told) == "The CI runs." && hears(mut told) == "-"
+            // The command ended. What it says to that is new, and when it says nothing, nothing is.
+            tell("a", "woke", "Goes on")
+            assert hears(mut told) == "-"
+            tell("a", "say", "It is green")
+            a_ends("")
+            assert hears(mut told) == "It is green"
+            tell("a", "woke", "Goes on")
+            a_ends("")
+            assert hears(mut told) == "-"
+            // A turn without a word is over all the same. An undo or shortening after it is no work.
+            asks_a("you")
+            a_ends("")
+            assert hears(mut told) == "Finished"
+            a_ends("")
+            assert hears(mut told) == "-"
+            // It failed or was stopped, and what comes after that is not the end of its work either.
+            asks_a("you")
+            tell("a", "say", "I begin")
+            tell("a", "error", "No flour")
+            a_ends("")
+            assert hears(mut told) == "-"
         }
     }
+}
+
+test "a reminder holds nothing back, and one that sets the next one tells nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { http.SseHub.Memory(http.SseHubConfig {}), vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, Schedule.Live(tmp.path(), []) } {
+            vitals.core.Hub.add(vitals.core.Agent { id: "a", name: "Shop", dir: "/" })?
+            let told: Map<str, Told> = Map.new()
+            turn_of_a("you", "I look again tomorrow", "r1")
+            assert vitals.core.Hub.find("a") is .Some(a) && a.wakes > 0
+            assert hears(mut told) == "I look again tomorrow"
+            turn_of_a("${REMINDER}r0", "Still red", "r2")
+            assert hears(mut told) == "-"
+            // The older one is still open, but this turn set none.
+            std.sys.Clock.sleep(std.time.millis(5))
+            turn_of_a("${REMINDER}r2", "Now it is green", "")
+            assert hears(mut told) == "Now it is green"
+        }
+    }
+}
+
+test "a chat is in sight only of a window that the person used a moment ago" {
+    let w = Window { agents: ["a", "b"], front: true, used: 100_000 }
+    assert is_in_sight(w, "b", 100_500) && is_in_sight(w, "a", 159_000)
+    assert !is_in_sight(w, "c", 100_500) && !is_in_sight(w, "a", 160_000) && !is_in_sight(Window { front: false, ..w.clone() }, "a", 100_500)
+    // The clock was set back since.
+    assert !is_in_sight(w, "a", 50_000)
 }

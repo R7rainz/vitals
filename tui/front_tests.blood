@@ -20,17 +20,29 @@ priv fn window_app() -> App {
 
 priv fn some_key() -> terminal.Event { .Key { code: 'x', mods: 0, kind: terminal.KEY_PRESS } }
 
+priv fn mouse_event(kind: u8) -> terminal.Event { .Mouse { kind, button: 0, mods: 0, col: 1, row: 1 } }
+
 test "a window says what it shows once, and again when that or the person moves" {
     let app = window_app()
     assert told_of(mut app) == [vitals.daemon.Window { agents: ["a"] }] && told_of(mut app).is_empty()
     app.now = 20_000
     app.note_person(.Focus { gained: true })
-    assert told_of(mut app) == [vitals.daemon.Window { agents: ["a"], front: true, used: 20_000 }]
+    assert told_of(mut app) == [vitals.daemon.Window { agents: ["a"], front: true }]
+    app.note_person(some_key())
     app.go("c")
     assert told_of(mut app) == [vitals.daemon.Window { agents: ["c"], front: true, used: 20_000 }]
+    // That it is still used is told now and then.
     app.now = 25_000
+    app.note_person(mouse_event(terminal.MOUSE_MOVE))
+    assert told_of(mut app).is_empty()
+    app.now = 31_000
+    app.note_person(mouse_event(terminal.MOUSE_MOVE))
+    assert told_of(mut app) == [vitals.daemon.Window { agents: ["c"], front: true, used: 31_000 }]
+    // The mouse passes over it on the way to another window.
     app.note_person(.Focus { gained: false })
-    assert told_of(mut app) == [vitals.daemon.Window { agents: ["c"], used: 25_000 }]
+    app.now = 90_000
+    app.note_person(mouse_event(terminal.MOUSE_MOVE))
+    assert told_of(mut app) == [vitals.daemon.Window { agents: ["c"], used: 31_000 }]
     // A daemon that was away has to hear it again.
     let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
     assert told_of(mut app).is_empty()

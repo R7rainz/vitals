@@ -10,9 +10,11 @@ pub struct Window {
     pub agents: Vec<str> = []
     /// The person is in it, as far as its terminal tells.
     pub front: bool = false
+    /// The Mac app of that terminal, empty when nobody knows.
+    pub app: str = ""
     /// It runs in a pane that was opened for one chat, and does not go to another one.
     pub pane: bool = false
-    /// When the person last did something in it, in Unix milliseconds.
+    /// When the person last pressed a key or moved the mouse in it, in Unix milliseconds.
     pub used: u64 = 0
 }
 
@@ -62,9 +64,24 @@ fn show_in_one(agent: str) -> u64 needs { Apps, http.SseHub } {
     http.SseHub.publish(line_of(""), http.SseFrame { event: "show", data: agent.clone() })
 }
 
-/// Whether the person has this chat before their eyes.
-fn is_watched(agent: str) -> bool needs { Apps, http.SseHub } {
-    Apps.all().any({ x => x.1.front && x.1.agents.contains(agent) && http.SseHub.subscriber_count(line_of(x.0)) > 0 })
+/// Whether the person has this chat before their eyes. A wrong yes would swallow a notification, so all has to fit, and the Mac is asked too:
+/// not every terminal tells when the person goes to another app.
+fn is_watched(agent: str) -> bool needs { Apps, http.SseHub, std.sys.Clock, std.sys.Process } {
+    let near = Apps.all().filter { x => is_in_sight(x.1, agent, vitals.core.now_ms()) && http.SseHub.subscriber_count(line_of(x.0)) > 0 }
+    if near.is_empty() || std.os.linux() { return !near.is_empty() }
+    let front = app_in_front()
+    near.any({ x => !x.1.app.is_empty() && front.contains("\"${x.1.app}\"") })
+}
+
+/// How long after the last key or move of the mouse the person still counts as there.
+const THERE_MS: u64 = 60_000
+
+fn is_in_sight(w: Window, agent: str, now: u64) -> bool { w.front && w.agents.contains(agent) && !vitals.core.has_passed(w.used, now, THERE_MS) }
+
+/// What the Mac says about the app in front, with its id in quotes. Empty when it says nothing. This needs no permission of the person.
+priv fn app_in_front() -> str needs { std.sys.Process } {
+    let which = said_by(["/usr/bin/lsappinfo", "front"]).trim()
+    if which.is_empty() { "" } else { said_by(["/usr/bin/lsappinfo", "info", "-only", "bundleid", which]) }
 }
 
 /// An app says where it is.

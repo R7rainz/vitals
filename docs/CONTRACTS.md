@@ -274,6 +274,7 @@ app that opens gets a `notice` about it. A damaged `accounts.json` stays where i
 | `enabled` | |
 | `by` | the agent that made it, empty for the person |
 | `next`, `last` | Unix milliseconds of the next run and of the last start. 0: none |
+| `set_at` | when somebody chose the time, in Unix milliseconds. 0: not known |
 | `last_agent` | the chat of the last run |
 | `going` | the last run still works, or waits for its helpers, a reminder or the person |
 | `failures` | failed runs in a row. At 3 it switches itself off and notifies |
@@ -546,15 +547,30 @@ Reading a whole chat can take seconds, so one thread does it, one after the othe
 ## Notifications
 
 **An event** (`need`, `error`, `done`) may deserve one, see `insight/notify.blood`: of a helper only a `need`, unless `vitals.notify.helpers` is on.
-**A `done`** is looked at again a second later, in `daemon/notices.blood`. It counts when the turn was the last one: no other has begun, no message waits,
-no reminder is set, and no helper still works on what this agent asked for, asks the person, or has a result that was not read. Whatever is still to
-come ends in a turn of its own. Each turn is told once, so what follows from a command in the background is not told again.
+Each question is told, also when another helper of the same lead asks already.
+
+**A `done`** is looked at a second later, in `daemon/notices.blood`. Whenever an agent comes to rest with an answer that was not told yet, it is told
+with the first line of that answer. The same answer is never told twice, and in doubt one notification too many is right, never one too few.
+
+- It is not at rest while a message waits for it, or while a helper works on what it asked for, asks the person, or has a result it is about to read.
+  Each of these ends in another turn, and that one is looked at.
+- What can take forever holds up nothing: a command that runs on behind the answer, a reminder of its own or of a helper, a helper that was cut off,
+  and a helper's question that was open already when the person asked for something else.
+- When a command in the background ends and the agent goes on by itself, its new answer is told too.
+- A turn that a reminder started tells nothing when it sets the next reminder (`set_at` of the automation). The one that sets none tells.
+- After a failure or a stop, neither an undo nor a shortened conversation is told as done.
+
 **An app** tells with `POST /api/apps/{id}` where it is, whenever that changes and after every connection. `agents` are the chats in sight, the one in use
-first. `front` is whether the person is in this window, and only true in a terminal that tells when they leave (`CSI ? 1004 h`). `pane` is an
-app that was opened for one chat. `used` is when the person last did something there. An app whose stream has ended counts no more.
-Nothing is shown about a chat in sight of an app with `front`, except for what no setting turns off.
+first. `front` is whether the person is in this window, and only true in a terminal that tells when they leave (`CSI ? 1004 h`). `app` is the Mac app
+of that terminal. `pane` is an app that was opened for one chat. `used` is when the person last pressed a key or moved the mouse there, told again
+after 10 seconds at the earliest. An app whose stream has ended counts no more.
+
+**A chat in sight** is not told about, except for what no setting turns off. It counts only when the window has `front`, was used within the last 60
+seconds, and on a Mac belongs to the app in front, which `lsappinfo` says without any permission. When that says nothing, the person is told.
+
 **A click** goes to one app: one that shows the chat, else the one used last that is no `pane`. It gets `event: front` and raises its own terminal by the
 lines in `panes/front.blood`. Nothing there may make macOS ask for a permission.
+
 With `VITALS_NOTIFY=off`, which is for tests, nothing is shown and no window is raised. Each notification and each line that would have run is added
 to `<home>/silenced`.
 
@@ -640,7 +656,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
-| `POST /api/apps/{id}` | `{agents:[id],front,pane,used}` | `{}`. Where the app with this name is, see "Notifications" |
+| `POST /api/apps/{id}` | `{agents:[id],front,app,pane,used}` | `{}`. Where the app with this name is, see "Notifications" |
 | `GET /api/config` | | `{slots,model,effort,mode,awake,calm,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 
