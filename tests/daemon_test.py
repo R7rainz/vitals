@@ -3095,6 +3095,72 @@ exit 1
         self.assertFalse(os.path.exists(f"{self.home}/open.command"))
         self.assertEqual(self.call("POST", "/api/agents/nobody/show")[0], 404)
 
+    def app(self, name, **where):
+        """A window of the app that is open: its stream, and what it says about itself."""
+        stream = urllib.request.urlopen(urllib.request.Request(
+            f"{URL}/api/stream?app={name}", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+        self.assertEqual(self.call("POST", f"/api/apps/{name}", where)[0], 200)
+        return stream
+
+    def frames(self, stream):
+        """The next chat that this window is sent to."""
+        line = ""
+        while line.strip() not in ("event: show", "event: front"):
+            line = stream.readline().decode()
+        return line.split()[1], stream.readline().decode().split()[1]
+
+    def test_a_click_on_a_notification_brings_one_window(self):
+        one, two, none = (self.wait(self.new("step"), "idle")["id"] for _ in range(3))
+        older = self.app("a1", agents=[one], used=10)
+        newer = self.app("a2", agents=[two], used=20)
+        pane = self.app("a3", agents=[none], pane=True, used=30)
+        nameless = urllib.request.urlopen(urllib.request.Request(URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+        show = lambda id: self.assertEqual(self.call("POST", f"/api/agents/{id}/show"), (200, {"apps": 1}))
+        show(one), show(two), show(none)
+        self.assertEqual([self.frames(s) for s in (older, newer, pane)], [("front", one), ("front", two), ("front", none)])
+        # Closed. The next click finds the one that was used last, and never the pane that was opened for another chat.
+        self.call("POST", "/api/apps/a3", {"agents": [two], "pane": True, "used": 40})
+        older.close()
+        time.sleep(0.5)
+        show(one)
+        self.assertEqual(self.frames(newer), ("front", one))
+        newer.close()
+        time.sleep(0.5)
+        show(one)  # the only one left that can go there is of an older version
+        self.assertEqual(self.frames(nameless), ("show", one))
+        self.assertEqual(self.call("POST", "/api/apps/A1", {})[0], 422)
+
+    def notified(self):
+        if not os.path.exists(f"{self.home}/silenced"):
+            return []
+        with open(f"{self.home}/silenced") as f:
+            return [(n["title"], n["agent"]) for n in map(json.loads, f)]
+
+    def test_only_finished_work_and_questions_notify(self):
+        open(f"{self.home}/vitals.lua", "w").close()  # as it is for everybody. What would show is written down instead
+        lead = self.wait(self.new("step"), "idle")["id"]
+        done = ("t is done", lead)
+        self.assertTrue(self.until(lambda: self.notified() == [done]), self.notified())
+        # A helper works. The lead answers meanwhile, and is woken when that is done.
+        helper = self.call("POST", "/api/agents", {"name": "Baker", "dir": "/tmp", "prompt": f"sh while [ ! -e {self.home}/go ]; do sleep 0.1; done", "parent": lead})[1]["id"]
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 2 and self.agent(lead)["state"] == "idle"))
+        time.sleep(2)
+        self.assertEqual(self.notified(), [done])
+        open(f"{self.home}/go", "w").close()
+        self.assertTrue(self.until(lambda: self.agent(lead)["turns"] == 3 and len(self.notified()) == 2), self.notified())
+        # What a helper asks comes in the name of its lead and leads to the helper.
+        self.call("POST", f"/api/agents/{helper}/need", {"text": "White or brown?"})
+        self.assertTrue(self.until(lambda: self.notified() == [done, done, ("t needs you", helper)]), self.notified())
+        # Nobody has to be told what they look at.
+        other = self.wait(self.new("sh sleep 1"), "working")["id"]
+        with self.app("a1", agents=[other], front=True):
+            self.wait(other, "idle")
+            time.sleep(2)
+        self.call("POST", f"/api/agents/{other}/prompt", {"text": "step"})
+        self.assertTrue(self.until(lambda: len(self.notified()) == 4), self.notified())
+        self.assertEqual((self.notified()[-1], self.agent(other)["turns"]), (("t is done", other), 2))
+
     def test_restart_waits_for_the_agents_and_starts_nothing_by_itself(self):
         port = ("--port", str(PORT))
         id = self.new("slow slow slow")

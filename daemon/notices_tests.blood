@@ -1,0 +1,56 @@
+namespace vitals.daemon
+
+priv fn over(state: str) -> vitals.core.Agent { vitals.core.Agent { id: "a", name: "Shop", dir: "/", state: state.clone(), turns: 3, turn_started: 100 } }
+priv fn aide(state: str) -> vitals.core.Agent { vitals.core.Agent { id: "h", name: "Baker", dir: "/", parent: "a", asked_by: "a", state: state.clone(), turns: 1, reported: 1, updated: 200 } }
+
+test "work is over only when no helper, message or reminder of it is still to come" {
+    provide { Queue.Live } {
+        let lead = over("idle")
+        assert is_over(lead, 3, [lead.clone(), aide("idle")])
+        // It answered, and only a command still runs.
+        assert is_over(over("working"), 3, [])
+        for h in [aide("working"), aide("queued"), aide("needs_you"), vitals.core.Agent { asked_by: "", after: ["g"], ..aide("queued") }, vitals.core.Agent { reported: 0, ..aide("idle") }, vitals.core.Agent { wakes: 9, ..aide("idle") }] {
+            assert !is_over(lead, 3, [lead.clone(), h.clone()])
+        }
+        // What the person asked a helper for themselves, a result that a Stop left behind, and one that was cut off hold up nothing.
+        for h in [vitals.core.Agent { asked_by: "you", ..aide("working") }, vitals.core.Agent { reported: 0, updated: 50, ..aide("stopped") }, vitals.core.Agent { cut_off: true, ..aide("stopped") }, vitals.core.Agent { parent: "b", asked_by: "b", ..aide("working") }] {
+            assert is_over(lead, 3, [lead.clone(), h.clone()])
+        }
+        // Another turn has begun, or this one ended in something else.
+        assert !is_over(lead, 2, []) && !is_over(vitals.core.Agent { wakes: 9, ..lead.clone() }, 3, [])
+        for state in ["needs_you", "failed", "stopped"] { assert !is_over(over(state), 3, []) }
+        let _ = Queue.submit(Job { agent: "a", prompt: "go", from: "you" })
+        let _ = Queue.submit(Job { agent: "a", prompt: "", from: "you", shortens: true })
+        assert is_over(lead, 3, [])
+        let _ = Queue.submit(Job { agent: "a", prompt: "and this", from: "you" })
+        assert !is_over(lead, 3, [])
+    }
+}
+
+test "finished work is told once, after its last turn" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { http.SseHub.Memory(http.SseHubConfig {}), vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, Apps.Live } {
+            vitals.core.Hub.add(vitals.core.Agent { id: "a", name: "Shop", dir: "/" })?
+            vitals.core.Hub.add(vitals.core.Agent { id: "h", name: "Baker", dir: "/", parent: "a" })?
+            publish(vitals.core.Event { kind: "user", agent: "a", why: "you", text: "Bake" })
+            publish(vitals.core.Event { kind: "user", agent: "h", why: "a", text: "Bread" })
+            tell("a", "done", "Finished")
+            tell("h", "error", "No flour")
+            let told: Map<str, u64> = Map.new()
+            // Baker failed. The lead hears that, and until then nothing is over.
+            assert Notices.next() is .Some(d) && d.notice.agent == "a" && !is_wanted(d, mut told)
+            vitals.core.Hub.heard("h")
+            publish(vitals.core.Event { kind: "user", agent: "a", why: "helpers", text: "Your helpers are done" })
+            publish(vitals.core.Event { kind: "done", agent: "a", why: vitals.core.ANSWERED, text: "Answered" })
+            assert Notices.next() is .Some(e) && e.turn == 2 && is_wanted(e, mut told)
+            // The command ended, and it said one more thing.
+            publish(vitals.core.Event { kind: "woke", agent: "a", text: "Goes on" })
+            tell("a", "done", "Finished")
+            assert Notices.next() is .Some(f) && f.turn == 2 && !is_wanted(f, mut told)
+            Notices.push(vitals.insight.Notice { title: "Setting changed", text: "x", agent: "a" })
+            assert Notices.next() is .Some(g) && is_wanted(g, mut told)
+        }
+    }
+}

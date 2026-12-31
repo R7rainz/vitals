@@ -543,6 +543,21 @@ the same chat is never taken over twice, also not when it is closed.
 
 Reading a whole chat can take seconds, so one thread does it, one after the other: taking over first, then counting what is on somebody's screen.
 
+## Notifications
+
+**An event** (`need`, `error`, `done`) may deserve one, see `insight/notify.blood`: of a helper only a `need`, unless `vitals.notify.helpers` is on.
+**A `done`** is looked at again a second later, in `daemon/notices.blood`. It counts when the turn was the last one: no other has begun, no message waits,
+no reminder is set, and no helper still works on what this agent asked for, asks the person, or has a result that was not read. Whatever is still to
+come ends in a turn of its own. Each turn is told once, so what follows from a command in the background is not told again.
+**An app** tells with `POST /api/apps/{id}` where it is, whenever that changes and after every connection. `agents` are the chats in sight, the one in use
+first. `front` is whether the person is in this window, and only true in a terminal that tells when they leave (`CSI ? 1004 h`). `pane` is an
+app that was opened for one chat. `used` is when the person last did something there. An app whose stream has ended counts no more.
+Nothing is shown about a chat in sight of an app with `front`, except for what no setting turns off.
+**A click** goes to one app: one that shows the chat, else the one used last that is no `pane`. It gets `event: front` and raises its own terminal by the
+lines in `panes/front.blood`. Nothing there may make macOS ask for a permission.
+With `VITALS_NOTIFY=off`, which is for tests, nothing is shown and no window is raised. Each notification and each line that would have run is added
+to `<home>/silenced`.
+
 ## Slots
 
 At most `vitals.slots` turns of agents run at once, the others wait in one line. That is for what agents, helpers, reminders and automations
@@ -573,7 +588,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 |---|---|---|
 | `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
-| `GET /api/stream` | | live stream. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: accounts` only that `who` or `state` of an account may be another one, `event: show` the id of an agent to go to at once, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
+| `GET /api/stream?app=ID` | | live stream. `app` is a name that the app makes up for itself, see "Notifications". Without one it counts as an app of an older version. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: accounts` only that `who` or `state` of an account may be another one, `event: front` the id of an agent to go to at once, and to bring the own window to the front with it, `event: show` the same for apps without a name, which only go there, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
 | `GET /api/search?q=WORDS` | | `[Event]` from all agents that contain every word, newest first, 200 at most. `agent` and `seq` say where. Looks at `text` and `why` of `user`, `say`, `tool`, `message`, `need` and `error` |
 | `POST /api/agents` | `{name,dir,prompt,parent?,model?,effort?,mode?,own_copy?,after?:["id",...],kind?}` | Agent. `after` only with a `parent`, `mode` only without one: 403. 422 for a `kind` that does not exist, with the names of those that do |
@@ -605,7 +620,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/agents/{id}/server` | `{id,lists?,bad?}`, only from a tool of an agent at work | `{port,pass,why}`, the way to the keeper of that server, which starts if need be. `port` 0 without a `why`: ask again in a moment. `bad` is the `pass` of a way that led nowhere |
 | `GET /api/agents/{id}/trust` | | `{project,seen,on,open,changed,servers,starts:[text]}`, see "A project's own Claude settings". `starts` = what each MCP server of the project starts or opens, as `name: what`, from `servers/shown.blood` |
 | `POST /api/agents/{id}/trust` | `{trust,seen}`, the `seen` that was shown with the question | the same. A `note` in the chat says how it is now |
-| `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
+| `POST /api/agents/{id}/show` | | `{"apps":n}`, how many open apps were told to go to this agent: one, or all that have no name. `vitals show <agent>` calls it when a notification is clicked, and opens an app when `n` is 0 |
 | `POST /api/agents/{id}/close` | `?only=helpers` for those of its helpers that have finished, `?by=ID` when a lead asks | `{"closed":n}`, see "Closed chats". 409 with the reason when it has to stay open |
 | `POST /api/agents/{id}/open` | | the Agent, in the lists again |
 | `DELETE /api/agents/{id}` | | `{}`, or `{"kept":folder}` when its own copy still holds something that exists nowhere else. Its files move to the deleted chats |
@@ -625,6 +640,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/check-prompt` | `{text}` | `{"score":0-100,"findings":[{"issue","fix"}],"better":"..."}` |
 | `GET /api/insights` | | `[{"id","text","evidence","change"}]` |
 | `POST /api/insights/{id}` | `{"accept":true}`, or `false` to never see it again | the same list without it |
+| `POST /api/apps/{id}` | `{agents:[id],front,pane,used}` | `{}`. Where the app with this name is, see "Notifications" |
 | `GET /api/config` | | `{slots,model,effort,mode,awake,calm,hints,work,agents:[{name,about,model,effort,prompt,own_copy,built_in}],notify:{need,failed,done,helpers},theme:{...},keys:{...},error?}`, read from `vitals.lua`. `keys` holds only the keys the person moved, and an empty colour is the app's own |
 | `POST /api/config` | `{line}`, one line of `vitals.lua`. An agent's tool sends `{name,value,by}` instead | the settings. For an agent 202 with `{question}` when the person has to say yes first. The line is appended only if the file still loads, else 422 with the reason |
 

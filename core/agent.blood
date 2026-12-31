@@ -142,6 +142,12 @@ pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "s
 /// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does.
 pub fn Agent.is_pending(a: Agent) -> bool { a.is_running() || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
 
+/// Whether the work of `lead` goes on in helpers: one of them still works on what it asked for or asks the person something, or a result
+/// came since its turn began that it has not read. One that was cut off goes on only when the person says so.
+pub fn waits_for_helpers(lead: Agent, all: Vec<Agent>) -> bool {
+    all.any({ h => h.parent == lead.id && (h.asked_by == lead.id || !h.after.is_empty()) && !h.cut_off && (h.is_pending() || h.turns > h.reported && h.updated >= lead.turn_started) })
+}
+
 /// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
 /// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
 pub fn Agent.takes(a: Agent, e: Event) -> bool {
