@@ -80,6 +80,7 @@ One flat record. Empty fields are left out. Defined in `core/event.blood`, and t
 | `ok` | `false` when the step failed |
 | `account`, `model` | who answered |
 | `tokens_in`, `tokens_out`, `tokens_cached`, `cost_micros` | usage. One micro is a millionth of a dollar |
+| `size`, `window` | how many tokens the conversation has now, and how many its model takes. 0 when nobody said |
 | `mode` | on what the person wrote: the mode they saw then. Its turn never allows more |
 
 The kinds, the runner protocol and the HTTP API are in [CONTRACTS.md](CONTRACTS.md).

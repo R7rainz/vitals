@@ -14,7 +14,7 @@ const MAX_TOOL_TEXT: u64 = 100_000
 priv struct Halt { ending: Ending }
 
 /// Everything that stays the same during a turn, except what a server turned out not to know.
-priv struct Talk {
+struct Talk {
     turn: Turn
     account: vitals.accounts.Account
     base: str
@@ -36,6 +36,9 @@ priv struct Talk {
     /// The file with the person's MCP servers, and those that count here. They stay the same for the whole turn, for the provider's cache.
     lists: str = ""
     servers: Vec<str> = []
+    /// The model whose window is known or was asked for, and that window. See window.blood.
+    counted: str = ""
+    window: u64 = 0
 }
 
 pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shared<std.sync.Mutex<Notebook>>) -> Ending needs { std.sys.Host, std.tasks.Tasks } {
@@ -69,7 +72,7 @@ pub fn run_api(turn: Turn, account: vitals.accounts.Account, mail: std.sync.Shar
         model: if turn.model.is_empty() { account.model.clone() } else { turn.model.clone() },
         last: turn.accounts.get_cloned(turn.accounts.len() - 1) == .Some(account.id.clone()), messages, file,
         skills: vitals.skills.load_skills(turn.home, vitals.core.user_dir(), turn.dir), kinds: vitals.config.load(turn.home).agents, helper, looks_back: vitals.tools.can_look_back(turn.home, turn.agent),
-        lists, servers: vitals.tools.own_servers(turn.home, lists, turn.dir),
+        lists, servers: vitals.tools.own_servers(turn.home, lists, turn.dir), counted: turn.counted.clone(), window: turn.window,
     }
     let beside = Beside.new()
     let ending = try {
@@ -190,7 +193,7 @@ priv fn sum_up(mut t: Talk, after: str, mail: std.sync.Shared<std.sync.Mutex<Not
     if used { emit(t.used(reply)) }
     let summary = whole_summary(reply) ?? fail not_whole
     std.sys.Fs.write_atomic("${vitals.core.agent_dir(t.turn.home, t.turn.agent)}/$after.jsonl", "${user_line(summary_message(summary))}\n")?
-    shortened("${shortened_text(reply.tokens_in, reply.tokens_out)}${if used { "" } else { NOT_KNOWN }}", after, t.account.id, t.model)
+    shortened("${shortened_text(reply.tokens_in, reply.tokens_out)}${if used { "" } else { NOT_KNOWN }}", after, t.account.id, t.model, reply.tokens_out)
 }
 
 /// `ended` is what it goes on for by itself.
@@ -198,12 +201,16 @@ priv fn Talk.begins(t: Talk, session: str, ended: str) -> vitals.core.Event {
     vitals.core.Event { kind: "session", detail: session.clone(), account: t.account.id.clone(), model: t.model.clone(), text: ended.clone() }
 }
 
-priv fn Talk.used(t: Talk, reply: Reply) -> vitals.core.Event {
+priv fn Talk.used(mut t: Talk, reply: Reply) -> vitals.core.Event needs { std.sys.Process } {
     vitals.core.Event {
         kind: "usage", account: t.account.id.clone(), model: t.model.clone(),
         tokens_in: reply.tokens_in, tokens_out: reply.tokens_out, tokens_cached: reply.tokens_cached,
+        // A summary may still be refused, so only the end of a shortening says how long the conversation is now.
+        size: if t.turn.shortens { 0 } else { reply.tokens_in + reply.tokens_out }, window: t.window_now(),
     }
 }
+
+fn Talk.key_headers(t: Talk) -> Vec<str> { if t.openai { ["authorization: Bearer ${t.key}"] } else { ["x-api-key: ${t.key}", "anthropic-version: 2026-10-21"] } }
 
 priv fn user_line(text: str) -> str { "{\"role\":\"user\",\"content\":${quoted(text)}}" }
 
@@ -282,7 +289,7 @@ priv fn ask_model(mut t: Talk, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, 
             }
             .Forget(ending) => {
                 // An empty session makes the next turn start over from a summary.
-                if t.turn.shortens { fail Halt { ending: shortened("The conversation was too long for this model to sum up, so the agent goes on from the record of this chat, and can look up the rest", "", t.account.id, t.model) } }
+                if t.turn.shortens { fail Halt { ending: shortened("The conversation was too long for this model to sum up, so the agent goes on from the record of this chat, and can look up the rest", "", t.account.id, t.model, 0) } }
                 emit(vitals.core.Event { kind: "session", account: t.account.id.clone() })
                 fail Halt { ending: ending.clone() }
             }
@@ -296,12 +303,12 @@ priv fn request_for(t: Talk) -> Request {
     let dir = vitals.core.agent_dir(t.turn.home, t.turn.agent)
     if t.openai {
         return Request {
-            url: "${t.base}/chat/completions", headers: ["authorization: Bearer ${t.key}"],
+            url: "${t.base}/chat/completions", headers: t.key_headers(),
             body: openai_body(t.model, t.turn.effort, t.system, t.messages, tools, t.extras), body_file: "$dir/request.json", secret: t.key.clone(),
         }
     }
     Request {
-        url: "${t.base}/v1/messages", headers: ["x-api-key: ${t.key}", "anthropic-version: 2026-10-21"],
+        url: "${t.base}/v1/messages", headers: t.key_headers(),
         body: anthropic_body(t.model, t.turn.effort, t.system, t.messages, tools, t.extras), body_file: "$dir/request.json", secret: t.key.clone(),
     }
 }

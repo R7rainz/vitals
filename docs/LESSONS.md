@@ -190,6 +190,21 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   (SIGSTOP) left halted commands behind when Vitals was killed, because the runner was gone too. Listening for SIGHUP in the runner did
   not cure it. Kill Vitals in the middle of a stop before you trust such a change.
 
+## The website
+
+- **A still picture of light with a clear ground weighed ten times as much** (526 KB, not 47 KB as WebP), because every faint glow is stored a second time.
+  Take it on black and lay it on the page with `mix-blend-mode: screen`.
+- **A test that scrolled while the V opened found a fault that no visitor sees**, and two repairs were made for it. A test of the scene moves the page only
+  as the page moves itself. When a test and a picture disagree, find out which of them is wrong before you repair.
+- **WebKit's `screenshot()` leaves out the depth of `matrix3d`, its screen does not.** Panels in it were too narrow, with their edges beside them, and a
+  repair was made for a fault of the picture. Film the page (`recordVideo`) and look at a frame before you believe such a picture. See `plate` in `lens.ts`.
+- **A film of the app that asked tmux for the screen again and again caught 4 of 14 pictures a second**, and the wave jerked. Let `tmux pipe-pane` write down all
+  that the app puts out, with the time of each piece, and give it to a second terminal afterwards, as slowly as it takes.
+- **A wait that was played faster made the wave of the app race.** All waves share one clock of 1.15 seconds, so cut whole waves out of a wait instead,
+  and only where nothing else changes. Better still, let the made-up work take less time.
+- **A CSS gradient close to black shows its steps as lines, and a tinted one shows coloured rings.** Each colour is rounded by itself. Keep it white on
+  pure black, with a dot pattern between the steps: `docs/site/light.py`. Look at it with the contrast turned up nine times.
+
 ## Starting and closing
 
 - **The first drawing is not the first thing that happens.** A question to the terminal hung on `a.now == 0`, but an event sets the clock before the

@@ -2,10 +2,13 @@
 
 What changed for people who use Vitals, the newest version first. In Vitals: `/changelog`.
 
-## Unreleased
+## 0.1.2 (2027-01-01)
+
+Long conversations made short, your MCP servers, and your files and commands right in a message.
 
 ### New
 
+- You see how full the conversation is: `context  62% full` under the list of agents, or in the last row. From 85% on it is red and offers `/compact`. When nobody says how much a model takes, it shows the tokens alone. If you picked your own numbers, `/widgets context` adds it.
 - Agents can use your MCP servers, those you have set up for Claude Code. Ask for what you want, and the agent finds the tool for it. A server starts only when it is needed. `/servers` shows them all and switches one off or on. Those of a project need your `/trust` first, and the question shows what each of them would start.
 - `@` in a message finds files and folders of the project while you type: `look at @appbl`. Enter puts the name in, Tab looks into a folder. What Git ignores is left out.
 - `!git status` runs a command yourself, at once, in the folder of the chat. You see what it prints, and the agent knows it with your next message. `Ctrl+C` ends it. It is one line with no blank after the `!`, and the last row says so before you press Enter. An error that you paste stays a message.
@@ -20,6 +23,8 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Changed
 
+- Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
+- The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
 - Agents no longer wait because the computer is busy. All of them work at the same time, however many commands run, and still behind your own programs. Before, a busy or warm computer held each command for up to 4 minutes.
 - What you send starts at once, always. It no longer needs a free slot, so `slots` counts only what agents and automations start.
 - When memory is almost full, one line says so, with the program that takes most and how much your agents take. Nothing is held back.
@@ -40,6 +45,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Repaired
 
+- The question whether you trust a project hides passwords better and shows better what its servers start. A long password after `--password`, `--secret` or `--token` is hidden whatever it looks like, and so is one within options such as `JAVA_OPTS`, while the rest of them stays readable. Names such as `KEYCLOAK_URL` and `XCODE_PATH` are no longer taken for secrets. However long the settings are, you see the program and the package of a server, and how much was left out. In a small window, a server with many settings no longer pushes the next one out of sight, and a yes counts only when every server has a row on the screen.
 - `/usage` counts what a chat with a Claude login cost only once. Before, each message was booked with the cost of the whole conversation so far, so a long chat showed several times too much. The tokens were right. What was booked wrongly stays, and is gone from `/usage` after 7 days.
 - When your terminal cannot open a pane for a helper just then, such as with the lid closed, that no longer looks as if the helper had failed. It works on, and Vitals tries again after a minute, then more and more rarely. Before, no helper got a pane any more until you opened Vitals again.
 - An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later. What its helpers and other agents had told it by then is no longer lost: it reads that with your next message, and until then the chat shows it.

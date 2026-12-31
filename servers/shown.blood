@@ -5,32 +5,67 @@
 namespace vitals.servers
 
 const HIDDEN: str = "[hidden]"
-/// Of one server, as long as all its words fit into that. Then the longest are cut first, so that no word is out of sight.
+/// Of one server, as long as all its words fit into that. Then the longest are cut first, and after that words in the middle are left out. The
+/// program and what it starts always stay, then comes what brings more code, and each cut is said.
 const MAX_SHOWN: u64 = 1_000
+/// All servers of a project share this, so that the question stays one that a person reads, but none gets less than the second.
+const MAX_ALL: u64 = 6_000
+const LEAST_ROOM: u64 = 200
 /// So much is left of a long one in any case.
 const LEAST: u64 = 40
 /// Besides letters and digits. An argument with any other sign is shown.
 const PLAIN: Vec<u8> = ['-', '_', '.', '+', '/', '=', '~', ':', '@', '#', '%', '!', '*', ',', '^']
 
 /// `npx mail --port 80 --token [hidden]  with LEVEL=debug, MAIL_KEY=[hidden, 24 letters]`
-fn Wish.shown(w: Wish) -> str {
+fn Wish.shown(w: Wish, most: u64 = MAX_SHOWN) -> str {
+    let room = std.num.clamp<u64>(most, LEAST_ROOM, MAX_SHOWN)
     let words: Vec<str> = [one_word(if w.url.is_empty() { w.command } else { shown_address(w.url) })]
-    if w.url.is_empty() { for i in 0..w.args.len() { words.push(one_word(shown_arg(w.args, i))) } }
+    let sight = sight_of(w.command, w.args)
+    if w.url.is_empty() { for i in 0..w.args.len() { words.push(one_word(shown_arg(w.args, i, sight))) } }
     let set = w.env.entries()
     set.append_move(w.headers.entries())
     let h = Hider {}
     let with = [h.setting(name, value) for (name, value) in set]
     with.sort()
-    let cap = MAX_SHOWN
-    while cap > LEAST && length(words, cap) + length(with, cap) > MAX_SHOWN { cap = cap * 3 / 4 }
-    let (out, left): (Vec<str>, u64) = ([], MAX_SHOWN)
-    for x in words {
+    let cap = room
+    while cap > LEAST && length(words, cap) + length(with, cap) > room { cap = cap * 3 / 4 }
+    let (out, left): (Vec<str>, u64) = ([], room)
+    for i in 0..words.len() {
         // The first ones may take all the room, because what runs should be cut as late as possible.
-        out.push(clipped(x, std.num.max<u64>(cap, left)))
-        left = left.saturating_sub(x.len() + 1)
+        out.push(clipped(words[i], if i == 0 || i == sight.from { MAX_SHOWN } else { std.num.max<u64>(cap, left) }))
+        left = left.saturating_sub(words[i].len() + 1)
     }
-    let line = std.text.join(out, " ")
-    if with.is_empty() { line } else { "$line  with ${std.text.join([clipped(x, cap) for x in with], ", ")}" }
+    let line = std.text.join(fewer(out, [0, sight.from], [i > 0 && brings_code(w.args, i - 1) for i in 0..out.len()], room, "words"), " ")
+    if with.is_empty() { return line }
+    let runs = [says_what_runs(x[0..x.find("=") ?? 0]) for x in with]
+    "$line  with ${std.text.join(fewer([clipped(x, cap) for x in with], [], runs, room, "settings"), ", ")}"
+}
+
+fn says_what_runs(name: str) -> bool { ends_in(name, OPTIONS) || ends_in(name, STEERS) }
+
+/// Those in `first`, then those that bring code, and of the others as many from both ends as there is room for.
+priv fn fewer(all: Vec<str>, first: Vec<u64>, brings: Vec<bool>, room: u64, what: str) -> Vec<str> {
+    let (keep, left, n): (Vec<bool>, u64, u64) = ([first.contains(i) for i in 0..all.len()], 2 * room, all.len())
+    for i in 0..n {
+        if keep[i] || !brings[i] || all[i].len() + 2 + room > left { continue }
+        left -= all[i].len() + 2
+        keep[i] = true
+    }
+    for k in 0..n {
+        let i = if k % 2 == 0 { k / 2 } else { n - 1 - k / 2 }
+        if keep[i] { continue }
+        if all[i].len() + 2 > left { break }
+        left -= all[i].len() + 2
+        keep[i] = true
+    }
+    let (out, gone): (Vec<str>, u64) = ([], 0)
+    for i in 0..n + 1 {
+        if i < n && !keep[i] { gone += 1; continue }
+        if gone > 0 { out.push("... and $gone more $what ...") }
+        gone = 0
+        if i < n { out.push(all[i].clone()) }
+    }
+    out
 }
 
 priv fn length(words: Vec<str>, cap: u64) -> u64 {
@@ -49,9 +84,9 @@ priv fn clipped(text: str, cap: u64) -> str {
 /// In quotes when it has blanks or lines in it, so that one of these cannot pass for several.
 fn one_word(text: str) -> str { if text.is_empty() || std.text.split_whitespace(text).len() != 1 || text.contains("\"") || text.trim() != text { std.json.encode(text) } else { text.clone() } }
 
-fn shown_arg(args: Vec<str>, i: u64) -> str {
+fn shown_arg(args: Vec<str>, i: u64, sight: Sight, names: Vec<str> = SECRET_NAMES) -> str {
     let arg = args[i].clone()
-    let (name, from) = secret_in(args, i) ?? return shown_address(arg)
+    let (name, from) = secret_in(args, i, names) ?? return shown_address(arg)
     let value = arg[from..arg.len()].clone()
     let option = arg.starts_with("-")
     let has_colon = from > 0 && !arg[0..from].contains("=")
@@ -62,7 +97,12 @@ fn shown_arg(args: Vec<str>, i: u64) -> str {
     // `npx --auth evil`: that one may take none. `token:evil` can be a script or an image, and `token=evil.js` a file. A header never runs.
     let is_header = i > 0 && args[i - 1] is "-H" | "--header"
     let is_name = can_name(value) && (from == 0 || !option && !is_header && (has_colon || arg.contains(".") || arg.contains("/")))
-    if is_code || is_free || is_name { arg } else { "${arg[0..from]}${masked(value)}" }
+    // `--token=abc` is a value in any case, `--token abc` only once it is in sight what starts. A short one that is no password can be a number or a
+    // way, as in `--max-tokens 4096`.
+    let is_short = value.len() < SHORTEST && !has_any(name, ["pass", "secret"])
+    let is_value = !ends_in(name, STEERS) && !ends_in(name, KINDS) && if from > 0 { option } else { i >= sight.from && !(is_name && is_short) }
+    let runs = has_shell_signs(value) && (sight.shell || from > 0 && i > 0 && takes_code(args[i - 1]))
+    if is_code || is_free || is_name && !is_value || is_value && runs && !is_reference(value) { arg } else { "${arg[0..from]}${masked(value, 0, is_value)}" }
 }
 
 /// An address with what it says about who asks left out: `https://[hidden]@host/mcp?key=[hidden]`. Any other text as it is.
@@ -84,13 +124,15 @@ priv fn who_in(rest: str) -> (str, str) {
 }
 
 /// The value of an argument that is a secret by its name. One value can stand in another, and `deep` keeps a made-up file from going on forever.
-priv fn masked(value: str, deep: u64 = 0) -> str {
+/// One with signs in it that no name has is shown, because it may run. With `is_value` it surely does not, and the person only reads of them.
+priv fn masked(value: str, deep: u64 = 0, is_value: bool = false) -> str {
     if deep == 9 { return value.clone() }
-    for scheme in ["Bearer ", "Basic "] { if (try std.text.strip_prefix(value, scheme)) is .Ok(rest) { return "$scheme${masked(rest, deep + 1)}" } }
+    for scheme in ["Bearer ", "Basic "] { if (try std.text.strip_prefix(value, scheme)) is .Ok(rest) { return "$scheme${masked(rest, deep + 1, is_value)}" } }
     if value.contains("://") { return shown_address(value, deep + 1) }
     // A name says nothing, what stands in for it can.
-    if value.starts_with("$${") && value.ends_with("}") && (try value.find(":-")) is .Ok(i) { return "${value[0..i + 2]}${masked(value[i + 2..value.len() - 1].clone(), deep + 1)}}" }
-    if value.is_empty() || is_place(value) { return value.clone() }
+    if value.starts_with("$${") && value.ends_with("}") && (try value.find(":-")) is .Ok(i) { return "${value[0..i + 2]}${masked(value[i + 2..value.len() - 1].clone(), deep + 1, is_value)}}" }
+    if value.is_empty() || is_open_place(value) || is_reference(value) { return value.clone() }
+    if is_value { return if has_shell_signs(value) { "[hidden, has shell signs]" } else { HIDDEN.clone() } }
     for i in 0..value.len() { if !(is_letter(value.byte(i)) || PLAIN.contains(value.byte(i))) { return value.clone() } }
     HIDDEN.clone()
 }
@@ -123,22 +165,56 @@ priv fn Hider.reason_to_show(mut h: Hider, name: str, value: str) -> Option<str>
     // It only names what this computer has.
     if is_reference(value) { return .Some(value.clone()) }
     // It says what runs, so it is treated like arguments.
+    if ends_in(name, OPTIONS) {
+        let words = options_in(value)
+        h.words(words, OPTION_NAMES)
+        return .Some(std.text.join([shown_arg(words, i, Sight { from: 0, shell: false }, OPTION_NAMES) for i in 0..words.len()], " "))
+    }
     if ends_in(name, STEERS) {
         let words = value.split(" ")
         h.words(words)
-        return .Some(std.text.join([shown_arg(words, i) for i in 0..words.len()], " "))
+        // In more than one command, any word can be what starts.
+        let sight = if has_shell_signs(value) { Sight { from: words.len(), shell: true } } else { sight_of("env", words) }
+        return .Some(std.text.join([shown_arg(words, i, sight) for i in 0..words.len()], " "))
     }
     if has_any(name, SECRET_PARTS) { return .None }
     if is_harmless(value) || ends_in(name, PLACES) && !value.contains("://") { .Some(value.clone()) } else { h.host(name, value) }
 }
 
+/// The words in the options of a program. One in quotes stays whole, but not when an option would be out of sight in it: not every program knows quotes.
+priv fn options_in(value: str) -> Vec<str> {
+    let words = std.text.split_whitespace(value)
+    let (out, i): (Vec<str>, u64) = ([], 0)
+    while i < words.len() {
+        let end = i
+        let from = if secret_in(words, i, OPTION_NAMES) is .Some(s) { s.1 } else { words[i].len() }
+        if from < words[i].len() && words[i].byte(from) is '"' | '\'' {
+            let quote = words[i][from..from + 1].clone()
+            let is_open = words[i].len() == from + 1 || !words[i].ends_with(quote)
+            while is_open && end + 1 < words.len() && !words[end + 1].starts_with("-") {
+                end += 1
+                is_open = !words[end].ends_with(quote)
+            }
+            if is_open { end = i }
+        }
+        out.push(std.text.join(words[i..end + 1].to_vec(), " "))
+        i = end + 1
+    }
+    out
+}
+
 /// The secrets among arguments, also those that are shown because they may run.
-fn Hider.words(mut h: Hider, args: Vec<str>) {
+fn Hider.words(mut h: Hider, args: Vec<str>, names: Vec<str> = SECRET_NAMES) {
     for i in 0..args.len() {
-        if secret_in(args, i) is .Some(s) { h.keep(s.0, args[i][s.1..args[i].len()].clone()) } else if args[i].contains("://") && (args[i].contains("?") || args[i].contains("@")) { h.keep("address", args[i]) }
+        if secret_in(args, i, names) is .Some(s) {
+            let value = args[i][s.1..args[i].len()].clone()
+            h.keep(s.0, value)
+            // Nobody repeats the quotes around it.
+            h.keep(s.0, value.replace("\"", "").replace("'", ""))
+        } else if args[i].contains("://") && (args[i].contains("?") || args[i].contains("@")) { h.keep("address", args[i]) }
     }
 }
-fn Hider.keep(mut h: Hider, name: str, value: str) { if !is_place(value) { h.found.push((name.clone(), value.clone())) } }
+fn Hider.keep(mut h: Hider, name: str, value: str) { if !is_open_place(value) { h.found.push((name.clone(), value.clone())) } }
 
 /// The address in a variable: `postgres://me:[hidden, 6 letters]@localhost/db`. The person should see where it goes, and nothing else of it unless it
 /// is harmless.

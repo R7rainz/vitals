@@ -94,7 +94,7 @@ fn App.draw_typing(a: App, mut v: tui.View<Msg>, t: tui.Theme, q: tui.TextInputS
 fn App.draw_question(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let width = std.num.min<u64>(a.width, 80)
     let inner = width - 4
-    if a.hides_command() { return }
+    if a.is_cut() { return }
     if a.long_question(inner) is .Some(q) {
         let (title, lines, yes) = q
         v.overlay("question", anchor: .Center, width: wide(width), height: wide(lines.len() + QUESTION), background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
@@ -106,7 +106,10 @@ fn App.draw_question(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
                 a.line(mut v, t, inner, false, parts)
             }
             a.line(mut v, t, inner, false, [])
-            a.line(mut v, t, inner, false, [Piece { text: "y", ink: .Mark }, Piece { text: " $yes   ", ink: .Soft }, Piece { text: "any other key", ink: .Mark }, Piece { text: " change nothing", ink: .Soft }])
+            let keys: Vec<Piece> = if yes.is_empty() { [] } else { [Piece { text: "y", ink: .Mark }, Piece { text: " $yes   ", ink: .Soft }] }
+            keys.push(Piece { text: "any other key", ink: .Mark })
+            keys.push(Piece { text: " change nothing", ink: .Soft })
+            a.line(mut v, t, inner, false, keys)
         }
     }
 }

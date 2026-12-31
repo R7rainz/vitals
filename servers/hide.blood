@@ -24,27 +24,60 @@ const SECRET_PARTS: Vec<str> = [
 
 /// How the names of variables end that say what runs. The person has to see those, so they win over every word for a secret.
 const STEERS: Vec<str> = [
-    // Options for a program, such as NODE_OPTIONS, JAVA_OPTS, RUBYOPT and GOFLAGS.
-    "options", "opts", "opt", "flags", "args"
     // A program or a command, such as GIT_SSH_COMMAND, EDITOR and AWS_CREDENTIAL_PROCESS.
     "command", "cmd", "program", "process", "script", "exec", "helper", "provider", "providers", "askpass", "editor", "pager", "shell", "browser", "git_ssh", "goauth"
     // Code that is loaded before all other, such as LD_PRELOAD, DYLD_INSERT_LIBRARIES, PYTHONSTARTUP and BASH_ENV.
     "preload", "audit", "insert_libraries", "loader", "plugin", "plugins", "startup", "bash_env",
 ]
+/// The same for options of a program, such as NODE_OPTIONS, JAVA_OPTS, RUBYOPT and GOFLAGS.
+const OPTIONS: Vec<str> = ["options", "opts", "opt", "flags", "args"]
+/// What a name of a secret has in it among those. A name there says more than one before a word that may be what starts.
+const OPTION_NAMES: Vec<str> = ["key", "token", "secret", "password", "auth", "pass", "pwd", "cred"]
+/// How options end that name a file or a way and not the secret itself, such as `--token-file` and `--auth-type`.
+const KINDS: Vec<str> = ["file", "path", "dir", "type", "mode", "method"]
 /// Folders where a program looks for what it runs, such as PATH, PYTHONPATH and JAVA_HOME, when nothing in the name says secret.
 const PLACES: Vec<str> = ["path", "home", "lib"]
 
-fn names_secret(name: str) -> bool { std.text.split_whitespace(name).len() == 1 && has_any(name, SECRET_NAMES) }
-fn has_any(name: str, parts: Vec<str>) -> bool { parts.any({ p => std.text.ascii_lower_str(name).contains(p) }) }
+/// Words with `key`, `code` or `pass` in them that say nothing of a secret. Each by its name, because with a rule for them a new name of a password would slip
+/// through. A value that looks like a secret is hidden all the same.
+const PLAIN_WORDS: Vec<str> = [
+    "keycloak", "keyboard", "keyboards", "keyspace", "keyspaces", "keyword", "keywords", "keystone", "keymap", "keyframe", "keyframes", "monkey", "hotkey", "hotkeys", "turkey", "valkey"
+    "xcode", "vscode", "opencode", "unicode", "encode", "encoder", "decode", "decoder", "transcode", "transcoder", "barcode", "geocode", "geocoder", "codec", "codecs", "codebase", "codespace", "codespaces", "codecov", "codex", "codegen"
+    "passthrough", "passive", "bypass", "compass",
+]
+
+fn names_secret(name: str, parts: Vec<str>) -> bool { std.text.split_whitespace(name).len() == 1 && has_any(name, parts) }
+fn has_any(name: str, parts: Vec<str>) -> bool {
+    let left = without_plain_words(std.text.strip_prefix(name, "-D") ?? name)
+    parts.any({ p => left.contains(p) })
+}
+
+/// `name` in small letters. A word ends at any other sign and where a big letter follows a small one.
+priv fn without_plain_words(name: str) -> str {
+    let (out, from): (str, u64) = ("", 0)
+    for i in 0..name.len() + 1 {
+        let ends = i == name.len() || is_digit(name.byte(i)) || !is_letter(name.byte(i))
+        let turns = !ends && i > from && name.byte(i) >= 'A' && name.byte(i) <= 'Z' && name.byte(i - 1) >= 'a' && name.byte(i - 1) <= 'z'
+        if !ends && !turns { continue }
+        let word = std.text.ascii_lower_str(name[from..i].clone())
+        out.push(if PLAIN_WORDS.contains(word) { "_" } else { word })
+        if ends { out.push("_") }
+        from = if ends { i + 1 } else { i }
+    }
+    out
+}
 fn ends_in(name: str, ends: Vec<str>) -> bool { ends.any({ e => std.text.ascii_lower_str(name).ends_with(e) }) }
 
 /// The name of the secret in `args[i]` and where it begins: behind `--token=` or `Authorization: `, or all of it after a `--token`.
-fn secret_in(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+/// `names` are the parts that a name of a secret has.
+fn secret_in(args: Vec<str>, i: u64, names: Vec<str> = SECRET_NAMES) -> Option<(str, u64)> {
     let arg = args[i].clone()
     let at: u64 = 0
     while at < arg.len() && !(arg.byte(at) is '=' | ':') { at += 1 }
-    if at < arg.len() && names_secret(arg[0..at]) { return .Some((arg[0..at].clone(), if arg[at + 1..arg.len()].starts_with(" ") { at + 2 } else { at + 1 })) }
-    if i == 0 || !args[i - 1].starts_with("-") || args[i - 1].contains("=") || !names_secret(args[i - 1]) { return .None }
+    if at < arg.len() && names_secret(arg[0..at], names) { return .Some((arg[0..at].clone(), if arg[at + 1..arg.len()].starts_with(" ") { at + 2 } else { at + 1 })) }
+    if i == 0 || !waits_for_value(args[i - 1]) || !names_secret(args[i - 1], names) { return .None }
+    // The next option, such as `-r`, `--import=x` or `-javaagent:x`.
+    if arg.starts_with("--") || arg.starts_with("-") && (arg.len() <= 3 || at < arg.len() || !looks_random(arg)) { return .None }
     .Some((args[i - 1].clone(), 0))
 }
 
@@ -164,6 +197,9 @@ fn is_path(value: str) -> bool { value.starts_with("/") || value.starts_with("~/
 
 /// A file, or an address without a password in it. Answers are full of those, and an agent needs them.
 fn is_place(value: str) -> bool { is_path(value) || (value.starts_with("http://") || value.starts_with("https://")) && !value.contains("@") && !value.contains("?") }
+
+/// The same without what only begins like a file: `/x9Kd82hQw7Lm3Zp1/Rt5`.
+fn is_open_place(value: str) -> bool { is_place(value) && !(is_path(value) && value.split("/").any({ part => looks_random(part) && !can_name(part) })) }
 
 fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
 priv fn has_digit(text: str) -> bool {
