@@ -7,6 +7,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 ### Changed
 
 - Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
+- The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
 
 ## 0.1.1 (2026-12-31)
 

@@ -215,3 +215,8 @@ start one.
   page had the same heading. A word that is new for each copy now stands in every real one. Words alone are no wall, so such a chat starts in `ask`.
 - **`logicalParentUuid` looked like the way past a compaction, and is not always.** After "Summarize up to here" it names a line from before what was kept,
   so following it would have dropped two messages that counted. Let the real program write the file for each menu item before you trust a field.
+
+## The website
+
+- **A CSS gradient close to black shows its steps as lines, and a tinted one shows coloured rings.** Each colour is rounded by itself. Keep it white on
+  pure black, with a dot pattern between the steps: `docs/site/light.py`. Look at it with the contrast turned up nine times.
