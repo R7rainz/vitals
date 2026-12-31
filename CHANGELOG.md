@@ -4,17 +4,17 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ## Unreleased
 
-- Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
-
-## Unreleased
-
 ### New
 
 - `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
 - `Ctrl+H`, `J`, `K` and `L` go left to the list, down to the message box, up to the chat and right again, as between windows in Vim. `Ctrl+K` no longer deletes the rest of a line.
+- In every box you type in, `Option+Backspace` takes back a word, `Option+Left` and `Option+Right` move by words, `Option+D` takes the next word, and `Cmd+Backspace` takes back the line, in terminals that send these keys.
 
 ### Changed
 
+- Vitals sits on your terminal now: its own ground, picture or see-through window stays, and nothing is painted over it. Only a terminal that does not tell its colours gets a painted ground, as before. In a light terminal the light colours come by themselves. `/settings theme.background` paints a ground again.
+- `vitals resume`, `vitals --resume` and `/resume` show the chats of the folder you are in, also those from jcode and Claude Code. `Tab` shows all folders.
+- While your message waits for a turn, the last row says that `Ctrl+C` sends it now.
 - Answers are easier to read. Tables have bold names over one thin line, and in a narrow window each row stands on its own. Headings, code, quotes and lists of tasks each have a look of their own. What you copy has none of these lines in it.
 - Two more colours in answers: a soft blue for headings, links and code words, a warm tone for commands and names. `theme.cool` and `theme.warm` change them.
 - Agents are asked to put the answer first, then what you need to judge it, then what is still open.
@@ -23,6 +23,11 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 - `Ctrl+C` while your own message waits ends only that turn and starts your message. The helpers go on. Pressing it again right away stops nothing, and neither does pressing it just when the agent begins to read your message. Without a message waiting it stops the helpers too, as before.
 - What you write while an agent works is read after its current step, not only after the whole turn. Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
 - Agents of a team can talk while they work. A message is read after the current step, not only after the whole turn.
+
+### Repaired
+
+- A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
+- Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
 
 ## 0.1.1 (2026-12-31)
 

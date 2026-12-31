@@ -243,17 +243,19 @@ pub fn Look.chosen(l: Look, move style: tui.Style, t: tui.Theme) -> tui.Style { 
 pub fn Look.of(s: vitals.config.Settings, seen: Seen = Seen {}) -> (Look, str) {
     let l = Look { work_open: s.work == "open" }
     let own = colour_of(s.theme.background)
-    // Who picked nothing gets the theme that suits the terminal.
+    // Who picked nothing gets the theme that suits the terminal, and who only set a light ground the one that can be read on it.
     let bright = seen.ground is .Some(g) && is_bright(g)
     let picked = s.theme != (vitals.config.Theme {})
-    let theme = vitals.config.theme_called(if bright && !picked { "light" } else { s.theme.name })
+    let theme = vitals.config.theme_called(if bright && !picked || s.theme.name.is_empty() && own is .Some(c) && is_bright(c) { "light" } else { s.theme.name })
     let _ = l.wear(theme)
-    let suits = seen.ground is .None && !is_bright(l.ground) || seen.ground is .Some(_) && bright == is_bright(l.ground)
-    // A theme picked for another ground than this one brings its own, because its words could not be read here.
+    let suits = seen.ground is .Some(_) && bright == is_bright(l.ground)
+    // A theme picked for another ground than this one brings its own, because its words could not be read here. So does every theme where
+    // the terminal does not tell its ground: it could be white.
     l.paints = own is .Some(_) || !suits || !theme.is_ours()
     if own is .Some(c) { l.ground = c } else if !l.paints && seen.ground is .Some(g) { l.ground = g }
     if !l.paints && seen.text is .Some(c) && is_calm(c) && contrast_of(c, l.ground) >= CLEAR { l.text = c }
     l.text = readable(l.text, l.ground)
+    l.strong = readable(l.strong, l.ground)
     l.soft = readable(l.soft, l.ground)
     l.mark = readable(l.mark, l.ground)
     l.live = l.mark

@@ -34,7 +34,6 @@ flowchart LR
 | 6 | Claude Code starts lean (no user plugins, connectors or skills) | Measured on 2026-12-29: 180,896 input tokens by default, 23,461 lean, same one-word answer |
 | 7 | The daemon listens on 127.0.0.1 only and needs a token | It can run commands on this machine |
 | 8 | Appearance and behaviour are set in `vitals.lua` | Blood ships a sandboxed Lua, so a config file cannot touch the system |
-
 | 9 | The text of an answer is kept as the agent wrote it, and only drawn in another way | A new width, theme or look applies to old chats too, and copying gives back the original |
 
 ## From an answer to the screen

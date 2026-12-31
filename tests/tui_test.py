@@ -639,7 +639,7 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}
         self.see(app, "2 of 3")
         app.keys(ESC)
         app = self.open(words=["resume"])
-        self.see(app, "Continue a chat")
+        self.see(app, "Chats in this folder")
         app.keys(ENTER, "/resume painter", ENTER)  # the name it has in other apps
         self.see(app, "step mauve")
         app.keys("/exit", ENTER)
@@ -801,12 +801,12 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.assertGreater(app.out.rfind("\x1b]112"), app.out.rfind("\x1b]12;"))
 
     def test_the_ground_is_the_terminals_own_and_settings_win(self):
-        app = self.open(env={"COLORTERM": "truecolor"})
+        app = self.open(env={"COLORTERM": "truecolor"}, colours=("000000", "e3e5e7"))
         self.see(app, "No agents yet")
         app.keys("/")
         self.see(app, "/plan")
-        # Only what is chosen has a ground of its own.
-        self.assertEqual(set(re.findall(r"48;2;(\d+;\d+;\d+)", app.out)), {"29;33;38"})
+        # Only a list over the chat has a ground of its own, made from the terminal's: on black nearly the same.
+        self.assertEqual(set(re.findall(r"48;2;(\d+;\d+;\d+)", app.out)), {"1;1;1"})
         self.assertNotIn("\x1b]12;", app.out)
         named = re.sub(r"[34]8;2;\d+;\d+;\d+", "", app.out)  # 93 in there is a part of another colour
         self.assertIsNone(re.search(r"\x1b\[(?:\d+;)*(?:33|43|93|103)[;m]", named), "yellow was used")
@@ -815,6 +815,10 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         second = self.open(env={"COLORTERM": "truecolor"})
         self.see(second, "No agents yet")
         self.assertIn("48;2;1;2;3", second.out)
+        os.remove(f"{self.home}/data/vitals.lua")
+        silent = self.open(env={"COLORTERM": "truecolor"})  # it could be white
+        self.see(silent, "No agents yet")
+        self.assertIn("48;2;0;0;0", silent.out)
 
     def test_the_colours_suit_what_the_terminal_says_it_has(self):
         for ground, text, accent, words in (("fdf6e3", "657b83", "38;2;0;108;77", "38;2;36;39;43"), ("1e1e2e", "cdd6f4", "38;2;131;232;195", "38;2;205;214;244")):

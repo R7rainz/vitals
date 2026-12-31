@@ -241,7 +241,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
                 tell(agent.id, "note", vitals.accounts.goes_on_text(home, agent.session_account, x, model_of(agent), vitals.core.now_ms()))
             }
         }
-        ending = if turn.accounts.is_empty() { vitals.core.Event.of("paused", "") } else { run_part(turn, began, setup, if sent_back > 0 { OWN_NOTES } else { job.note_id }, mut held) }
+        ending = if turn.accounts.is_empty() { vitals.core.Event.of("paused", "") } else { run_part(turn, began, setup, if sent_back > 0 { OWN_NOTES } else { job.note_id }, path_of(vars), mut held) }
         let last = after.clone()
         if !before.is_empty() {
             after = save_files(home, agent, false) catch { CopyError { message } => { unsure = message; last.clone() } }
@@ -252,7 +252,7 @@ priv fn run_job(job: Job, gave_up: bool, port: u64, user: str, vars: Vec<(str, s
         // Nothing new since the last check would only end the same way again.
         if unsure.is_empty() && after == last { break }
         tell(agent.id, "status", "$CHECKING`$command`")
-        let result = run_check(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, 0) })
+        let result = run_check(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, 0) }, path_of(vars))
         if result.kind != "check" {
             ending = result
             break
@@ -308,10 +308,10 @@ priv fn turn_for(agent: vitals.core.Agent, prompt: str, port: u64, before: u64) 
 
 /// Runs one runner and returns the event that ended it, not yet published, so what follows from it can come first. `began` is who was
 /// logged in before it. The rest is for `run_runner`.
-priv fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, mut held: Vec<Runner>) -> vitals.core.Event
+priv fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, path: str, mut held: Vec<Runner>) -> vitals.core.Event
     needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
-    match (try run_runner(turn, began, setup, note_id, mut held)) {
+    match (try run_runner(turn, began, setup, note_id, path, mut held)) {
         .Ok((end, stuck)) => {
             let e = match end {
                 .Clean(e) => e.clone()
@@ -328,11 +328,11 @@ priv fn run_part(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, 
 }
 
 /// A runner that only runs one command.
-fn run_check(turn: vitals.engines.Turn) -> vitals.core.Event
+fn run_check(turn: vitals.engines.Turn, path: str) -> vitals.core.Event
     needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
     let held = Vec.new_linear<Runner>()
-    let e = run_part(turn, [], "", 0, mut held)
+    let e = run_part(turn, [], "", 0, path, mut held)
     std.Vec.drain_with(move held, { move r => let _ = end_runner(move r, mut []) })
     e
 }
@@ -412,14 +412,15 @@ priv fn picked(own: str, usual: str) -> str { if own.is_empty() { usual.clone() 
 priv enum RunnerEnd { Clean(vitals.core.Event), Stopped, Crashed(str) }
 
 /// How the turn ended, and what is to be said about something it started that could not be ended. A runner in `held` takes the prompt as
-/// the message `note_id`, or goes on by itself when that is 0. One that has answered while a command of it still runs is put there.
-priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, mut held: Vec<Runner>) -> (RunnerEnd, str)
+/// the message `note_id`, or goes on by itself when that is 0. One that has answered while a command of it still runs is put there. `path` is where a new one looks
+/// for programs.
+priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, path: str, mut held: Vec<Runner>) -> (RunnerEnd, str)
     needs { Queue, Room, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
     let home = vitals.core.Hub.home()
     // In a process that is there already the prompt is a message, and `mine` its number until it was read.
     let mine = if held.is_empty_linear() { 0 } else { note_id }
-    let r = held.pop_linear() ?? start_runner(turn, setup, began)?
+    let r = held.pop_linear() ?? start_runner(turn, setup, began, path)?
     defer Room.command_ended(turn.agent, "")
     if mine > 0 {
         if mine == OWN_NOTES { mine += r.passed.len() }
@@ -472,7 +473,7 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
     // It ended without having read the prompt, so that goes to a new one. While no account is free it waits like any other.
     if mine > 0 && stuck.is_empty() && !(ended is .Some(e) && e.kind == "paused") {
         tell_behind_ended(turn.agent, "The end of Claude Code")
-        return run_runner(turn, began, setup, 0, mut held)?
+        return run_runner(turn, began, setup, 0, path, mut held)?
     }
     (if ended is .Some(e) { RunnerEnd.Clean(e.clone()) } else { RunnerEnd.Crashed(exit_text(exit)) }, stuck)
 }

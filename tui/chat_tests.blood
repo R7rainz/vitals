@@ -178,6 +178,7 @@ test "Ctrl+C stops the turn, and leaves alone what waits and what is typed" {
     has_said(mut app, [wait].to_vec())
     assert picture(mut app, 80, false).contains("next: And the docs")
     press(mut app, "ialso")
+    assert picture(mut app, 120, false).contains("Ctrl+C send it now")
     app.calls.clear()
     assert app.on_key('c', terminal.MOD_CTRL) is .Redraw
     assert app.calls == [Call.StopTurn { id: "a" }] && app.box.input.text() == "also" && picture(mut app, 80, false).contains("next: And the docs")
@@ -298,5 +299,15 @@ test "what was typed is written in the first pause, however the keys and the clo
     assert !app.saves_now()
     // The next drawing comes from the clock, not from a key.
     app.now = 10_900
+    assert app.saves_now()
+}
+
+test "what was sent leaves the disk at once, so a window opened then does not take it for something new" {
+    let app = writing_to("a")
+    app.saved_at = 10_000
+    press(mut app, "h")
+    app.set_draft("a", "")
+    app.by_key = true
+    app.now = 10_150
     assert app.saves_now()
 }
