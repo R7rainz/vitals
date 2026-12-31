@@ -11,23 +11,11 @@ const LOOKS: u64 = 3
 /// Something may be open for so long before a line says that there is a newer one.
 const OPEN_LONG: u64 = 60_000
 
-/// Tells a program that it goes on for one with the same process id, so nobody who inherits it takes it for theirs. `empty` behind it says
-/// that nothing was typed there.
+/// Tells a program that it goes on for one with the same process id, so nobody who inherits it takes it for theirs.
 pub const FOLLOWS: str = "VITALS_FOLLOWS"
 
-/// What the new program goes on with: the chat, whether the person used this pane, so it stays when its helper is done, and whether the
-/// message box was empty.
-pub struct Again { pub id: str, pub keeps: bool, pub empty: bool }
-
-pub fn Again.told(g: Again, pid: u64) -> str { if g.empty { "$pid empty" } else { "$pid" } }
-
-fn App.goes_on_as(a: App) -> Option<Again> { if a.reopen { .Some(Again { id: a.cursor.clone(), keeps: a.beside.touched, empty: !a.drafts.contains(a.cursor) }) } else { .None } }
-
-/// A window whose box was empty does not take what another one on the same chat has typed. On the disk it stays, for that one.
-fn without_others(move drafts: Map<str, str>, beside: Beside, start: Start) -> Map<str, str> {
-    if beside.starts_empty { let _ = drafts.remove(if start is .Named { word } { word } else { "" }) }
-    move drafts
-}
+/// What the new program goes on with: the chat, and whether the person used this pane, so it stays when its helper is done.
+pub struct Again { pub id: str, pub keeps: bool }
 
 pub struct Follow {
     /// The program of this window when it started, see `vitals.core.mark_of`. Empty for one that never follows.
@@ -53,7 +41,7 @@ fn App.can_change(a: App) -> bool {
     let is_sent = a.outbox.is_empty() && a.wishes.is_empty() && a.to_terminal is .None && a.updating.installs.is_empty() && a.updating.waits.is_empty()
     let is_saved = a.unsaved.is_empty() && !a.save_failed && !(a.fresh && a.setup != Fresh {})
     let is_plain = a.form is .None && a.picker is .None && a.confirm is .None && a.typing is .None && a.accounts is .None && a.page is .None && !a.has_layer()
-    let is_chat = !a.overview && !a.split && !a.is_lit() && a.selected is .None && a.press is .None && a.abroad.hunt is .None && !a.reader.story.is_past
+    let is_chat = !a.overview && !a.split && !a.is_lit() && a.selected is .None && a.press is .None && a.abroad.hunt is .None && a.reader.here() is .None
     a.link is .Online && !a.opening && !a.beside.busy && is_sent && is_saved && is_plain && is_chat && vitals.core.has_passed(a.typed_at, a.now, STILL_FOR)
 }
 
@@ -84,8 +72,6 @@ fn App.program_is(mut a: App, version: str) {
     a.follow.there = true
     a.follow.failed = 0
     if !a.is_following() || !a.can_change() { return }
-    // Another window on this chat may have saved its own text since. The last thing this one does is to save.
-    if a.drafts.contains(a.cursor) { let _ = a.unsaved.insert(a.cursor.clone()) }
     a.reopen = true
     a.leaving = true
 }

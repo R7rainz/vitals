@@ -55,7 +55,7 @@ test "the same program is no news, and at the start nobody looks" {
 }
 
 test "whatever would be lost holds it, and it changes once that is over" {
-    for what in ["key", "draft", "disk", "outbox", "wish", "form", "picker", "menu", "question", "search", "page", "overview", "folder", "update"] {
+    for what in ["key", "draft", "disk", "outbox", "wish", "form", "picker", "menu", "question", "search", "page", "reads", "overview", "folder", "update"] {
         let app = is_back()
         assert looks_at(mut app, 100_000)
         match what {
@@ -71,6 +71,11 @@ test "whatever would be lost holds it, and it changes once that is over" {
             "search" => app.typing = .Some(app.box.input.clone())
             "page" => app.page = .Some(0)
             "overview" => app.overview = true
+            // Further up in the chat, where the newest is not in sight.
+            "reads" => {
+                app.reader.story.items.push(Item { kind: .Say, text: "Hi" })
+                app.reader.place = .Some(Place { seq: 1, row: 0 })
+            }
             "folder" => {
                 app.new_chat()
                 app.setup.dir = "/other"
@@ -97,27 +102,6 @@ test "it waits for the person, says so once after a minute, and looks again befo
     assert looks_at(mut app, 280_000) && !app.leaving
     lies_there(mut app, "0.3.0")
     assert app.leaving
-}
-
-test "each window goes on with its own text, also when another one has the same chat open" {
-    let app = is_back()
-    app.set_draft("a", "mine")
-    app.unsaved.clear()
-    assert looks_at(mut app, 100_000)
-    lies_there(mut app, "0.3.0")
-    // Once more on the disk, whatever another window put there.
-    assert app.leaving && app.unsaved.contains("a") && !(app.goes_on_as() ?? return).empty
-    let other = is_back()
-    assert looks_at(mut other, 100_000)
-    lies_there(mut other, "0.3.0")
-    let to = other.goes_on_as() ?? return
-    assert to.empty && other.unsaved.is_empty() && to.told(7) == "7 empty"
-    let disk: Map<str, str> = Map.new()
-    disk.insert("a", "mine")
-    disk.insert("b", "for another chat")
-    let start = Start.Named { word: "a" }
-    let left = without_others(disk.clone(), Beside { starts_empty: true }, start)
-    assert !left.contains("a") && left.contains("b") && without_others(disk.clone(), Beside {}, start).contains("a")
 }
 
 test "a program that does not start is tried three times, and then the old window stays" {

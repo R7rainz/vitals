@@ -1,5 +1,5 @@
 /// What the app keeps between starts, in the Vitals home. `drafts.json` has messages that were typed and not sent, so
-/// closing the app or a crash does not lose them. Only messages come here, never a key typed for an account. `view.json`
+/// closing the app or a crash does not lose them. A window that becomes a new version hands its own on beside it. Only messages come here, never a key typed for an account. `view.json`
 /// has how the person left the app.
 namespace vitals.tui
 
@@ -45,6 +45,20 @@ pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
             a.say("Unsent messages cannot be saved ($kind)", true)
         }
     }
+}
+
+/// What this window alone knows, for the new version in it, which has the same process id. `drafts.json` has one text for each chat and one for
+/// all new ones, so of two windows that change together one would lose its text, and find that of the other in its box.
+priv fn own_drafts(home: str) -> str needs { std.sys.Process } { "$home/drafts-${std.sys.Process.pid()}.json" }
+
+fn App.hand_on_drafts(a: App, home: str) needs { std.sys.Fs, std.sys.Process } { let _ = try write_own(own_drafts(home), std.json.encode(a.drafts)) }
+
+/// Takes them, once. If they could not be written, what the windows share has to do.
+fn take_drafts(home: str) -> Map<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let path = own_drafts(home)
+    let own = std.json.decode<Map<str, str>>(std.sys.Fs.read_text(path) ?? "") ?? load_drafts(home)
+    let _ = try std.sys.Fs.remove(path)
+    own
 }
 
 /// Writes a file only the owner can read. It is either all there or as it was.

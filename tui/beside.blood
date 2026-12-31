@@ -20,7 +20,6 @@ pub struct Beside {
     pub mark: str = ""
     /// This app goes on for an older one, see follow.blood.
     pub follows: bool = false
-    pub starts_empty: bool = false
     /// The person did something in this pane, so it is theirs now.
     pub touched: bool = false
     /// The settings are known, so what the person wants is too.
@@ -44,9 +43,7 @@ pub fn Beside.here() -> Beside needs { std.sys.Env, std.sys.Fs, std.sys.Process 
     for (name, value) in std.sys.Env.vars() { vars.insert(name.clone(), value.clone()) }
     let place = vitals.panes.place_in(vars)
     let setup = if place.has_panes() { vitals.panes.Setup {} } else { vitals.panes.setup_here() }
-    let (pid, follows) = (std.sys.Process.pid().to_u64(), vars.get_cloned(FOLLOWS) ?? "")
-    let empty = Again { id: "", keeps: false, empty: true }.told(pid)
-    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "", follows: follows == empty || follows == "$pid", starts_empty: follows == empty }
+    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "", follows: vars.get_cloned(FOLLOWS) == .Some("${std.sys.Process.pid()}") }
 }
 
 /// Opens a chat in a pane because the person asked for it.

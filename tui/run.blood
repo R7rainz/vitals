@@ -69,7 +69,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         let vars = std.sys.Env.vars()
         let waker = wake.waker()
         let view = load_view(at.home)
-        let drafts = without_others(load_drafts(at.home), beside, start)
+        let drafts = if beside.follows { take_drafts(at.home) } else { load_drafts(at.home) }
         // The console of Linux without a desktop has no dots in its letters. No other terminal says so.
         let look = Look { dots: (std.sys.Env.var("TERM") ?? "") != "linux" }
         // One that lies where it was built is for whoever builds it: nothing changes under them.
@@ -141,6 +141,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
             listener.cancel()
             batcher.cancel()
             app.save_drafts(at.home, true)
+            if app.reopen { app.hand_on_drafts(at.home) }
             caller.cancel()
             pane_opener.cancel()
             filer.cancel()
@@ -150,7 +151,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         }
         // It never drew anything, which is so only without a terminal.
         if status != 0 && app.now == 0 { std.sys.Stdio.eprintln("vitals: the app needs a terminal. In a script, use: vitals run \"what you want done\"") }
-        Ended { status: if status == 0 { 0 } else { 1 }, next: app.beside.next, again: app.goes_on_as() }
+        Ended { status: if status == 0 { 0 } else { 1 }, next: app.beside.next, again: if app.reopen { .Some(Again { id: app.cursor.clone(), keeps: app.beside.touched }) } else { .None } }
     }
 }
 

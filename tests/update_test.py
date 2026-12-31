@@ -305,6 +305,32 @@ class Install(unittest.TestCase):
             app.keys("/quit", tui_test.ENTER)
         self.assertEqual([app.end() for app in (self.app, pane)], [0, 0])
 
+    def test_windows_that_change_together_keep_each_their_own_text(self):
+        self.app = tui_test.App(self.home, width=100, env=self.env)
+        self.app.keys("step say", tui_test.ENTER)
+        self.see(self.app, "Test answer from one")
+        chat = self.call("GET", "/api/state")["agents"][0]["id"]
+        # Two on one chat, and two new ones, which have one place in drafts.json as well.
+        windows = [self.app, self.another(words=("resume", chat)), self.another(words=("new",)), self.another(words=("new",))]
+        texts = ["apples for one", "pears for two", "plums for three", "cherries for four"]
+        for app, text in zip(windows, texts):
+            app.screen()
+            app.keys("\x15", text)
+            self.see(app, text)
+        for app in windows:
+            app.read(0.1)
+            app.out = ""
+        code, said = self.vitals("update")
+        self.assertEqual((code, self.version()), (0, NEW), said)
+        for app in windows:
+            self.until(lambda: app.read(0.2) is not None and "\x1b[?1049l" in app.out, 30)
+        for app, text in zip(windows, texts):
+            shown = self.see(app, text, 15)
+            self.assertEqual([other for other in texts if other != text and tui_test.squeeze(other) in shown], [])
+        self.assertEqual([f for f in os.listdir(f"{self.home}/data") if f.startswith("drafts-")], [])
+        self.app.keys(tui_test.ENTER)
+        self.until(lambda: texts[0] in self.said(chat), 10)
+
     def test_a_window_stays_when_the_new_program_does_not_start(self):
         self.app = tui_test.App(self.home, width=120, env=self.env)
         self.app.keys("step say", tui_test.ENTER)

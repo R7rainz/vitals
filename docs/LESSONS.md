@@ -263,3 +263,5 @@ start one.
   project's own `compact` comes before its own. Ask for something that only the right answer has, and give a run no more settings than it needs.
 - **A stop in the very moment of a swap made the chat say the opposite of the truth.** The new conversation counted by one event or file, and "it was shortened"
   came with the next. Whatever has to be true together goes into one event, and nothing is written over what the event before still needs.
+- **Two windows that became a new version together lost one of their texts.** `drafts.json` has one text for a chat and one for all new ones, and only the
+  memory of each window told them apart. What a program hands on to the next one goes where nobody else writes. Test it with two that both have something.
