@@ -34,6 +34,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 
 ### Repaired
 
+- When your terminal cannot open a pane for a helper just then, such as with the lid closed, that no longer looks as if the helper had failed. It works on, and Vitals tries again after a minute, then more and more rarely. Before, no helper got a pane any more until you opened Vitals again.
 - An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later. What its helpers and other agents had told it by then is no longer lost: it reads that with your next message, and until then the chat shows it.
 - In a narrow window you can read what a helper asks you. The question takes the empty places in its row now.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
