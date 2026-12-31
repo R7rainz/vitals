@@ -64,7 +64,8 @@ priv fn run_once(turn: Turn, account: vitals.accounts.Account, trusted: bool, ru
     }
     let prompt = prompt_for(turn, account.id)
     let sent = try child.write_all(input_line(prompt, ""))
-    let read = ClaudeRead { account: account.id.clone(), asks: turn.mode == vitals.core.ASK }
+    // While it starts, so nobody waits for this.
+    let read = ClaudeRead { account: account.id.clone(), counted: if turn.goes_on_with(account.id) { cost_before(login_folder(account), turn.session) } else { 0 }, asks: turn.mode == vitals.core.ASK }
     // Also after a prompt that was not taken: what ended so early said why.
     let said = pump_lines(mut child, mut read, mail)
     let _ = child.wait() ?? std.sys.Exit.Code { code: 1 }
@@ -92,10 +93,9 @@ fn room_hook(turn: Turn, key: str) -> str {
 
 /// The prompt, led by what already happened when this account does not know the conversation.
 pub fn prompt_for(turn: Turn, account: str) -> str {
-    let continues = !turn.session.is_empty() && turn.session_account == account
     // With the message and not with the instructions, which must stay the same for the provider's cache.
     let asks = if vitals.core.only_reads(turn.mode) { "${turn.prompt}\n\n$PLAN_NOTE" } else { turn.prompt.clone() }
-    if continues || turn.handoff.is_empty() { return asks }
+    if turn.goes_on_with(account) || turn.handoff.is_empty() { return asks }
     "You are continuing work that was started earlier. What happened so far:\n${turn.handoff}\n\nDo not repeat finished steps. The request now:\n$asks"
 }
 

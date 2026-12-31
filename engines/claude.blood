@@ -54,8 +54,8 @@ pub struct ClaudeRead {
     pub refused: Vec<str> = []
     /// How often it has said that it is done. A message that came during its last answer makes it go on, and then it says so again.
     pub results: u64 = 0
-    /// What the last one said it had cost so far, in dollars. Each counts from the start of the process.
-    pub cost: f64 = 0.0
+    /// What the conversation had cost by the last one, in millionths of a dollar. Each counts from its start, see `cost_before`.
+    pub counted: u64 = 0
     /// How many commands run in the background, the newest of them, and what was said about the last one that ended.
     pub behind: u64 = 0
     pub behind_what: str = ""
@@ -107,7 +107,7 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
         // Without it nobody is asked, and then Claude Code refuses.
         if asks { args.push("--permission-prompt-tool"); args.push("mcp__vitals__allow_step") }
     }
-    if !turn.session.is_empty() && turn.session_account == account {
+    if turn.goes_on_with(account) {
         args.push("--resume")
         args.push(turn.session.clone())
         if turn.theirs { args.push("--fork-session") }
@@ -318,6 +318,9 @@ priv fn is_at_limit(v: std.json.Value) -> bool { if v.get_view("at_limit") is .S
 
 priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
 
+/// Dollars, as millionths of one.
+fn micros_at(v: std.json.Value, key: str) -> u64 { std.num.min((share_at(v, key) * 1_000_000.0 + 0.5).to_u64(), MAX_COUNT) }
+
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     read.results += 1
     read.ended = ""
@@ -327,15 +330,16 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     read.yes_to = ""
     read.was_cut = text_at(v, "subtype") == "error_during_execution"
     if v.get_view("usage") is .Some(u) {
-        let total = if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 }
-        let cost = if total > read.cost { total - read.cost } else { 0.0 }
-        read.cost = total
+        let total = micros_at(v, "total_cost_usd")
+        // Less than before means that it began anew.
+        let cost = if total >= read.counted { total - read.counted } else { total }
+        read.counted = total
         let cached = count_at(u, "cache_read_input_tokens")
         out.push(vitals.core.Event {
             kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },
             tokens_in: count_at(u, "input_tokens") + count_at(u, "cache_creation_input_tokens") + cached,
             tokens_out: count_at(u, "output_tokens"), tokens_cached: cached,
-            cost_micros: std.num.min((cost * 1_000_000.0).to_u64(), MAX_COUNT),
+            cost_micros: cost,
         })
     }
     if read.ending is .Some(_) { return }

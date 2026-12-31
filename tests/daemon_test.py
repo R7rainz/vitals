@@ -940,6 +940,35 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "ok"}}))
             del os.environ["VITALS_CLAUDE"]
         return lambda: [json.loads(line) for line in self.read(log).splitlines()]
 
+    def test_each_turn_is_booked_with_its_own_cost(self):
+        """Claude Code counts from the start of the conversation and keeps the total in its file."""
+        self.claude_that("""
+import os
+id = after("--resume") if "--resume" in args else "11111111-2222-4333-8444-555555555555"
+folder = os.environ["CLAUDE_CONFIG_DIR"] + "/projects/-work"
+os.makedirs(folder, exist_ok=True)
+kept = [json.loads(line) for line in open(f"{folder}/{id}.jsonl")] if "--resume" in args else []
+total = round(sum(e["totalCostUSD"] for e in kept[-1:]) + 0.00015, 5)
+if "--fork-session" in args: id = "22222222-2222-4333-8444-555555555555"
+if prompt != "killed":
+    print(json.dumps({"type": "result", "is_error": False, "result": "ok", "total_cost_usd": total, "usage": {"input_tokens": 1000, "output_tokens": 100}}), flush=True)
+    sys.stdin.read()
+    open(f"{folder}/{id}.jsonl", "a").write(json.dumps({"type": "cost-state", "sessionId": id, "totalCostUSD": total}, separators=(",", ":")) + "\\n")
+""")
+        id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "one"})[1]["id"]
+        used = lambda: [(a["turns"], a["cost_micros"], a["tokens_in"], a["tokens_out"]) for a in [self.wait(id, "idle")]][0]
+        self.assertEqual(used(), (1, 150, 1000, 100))
+        for n in range(2, 8):
+            if n == 5:  # Vitals starts again, and knows it still.
+                self.proc.terminate(), self.proc.wait(20)
+                os.environ["VITALS_CLAUDE"] = f"{self.home}/fake-claude"
+                self.start()
+                del os.environ["VITALS_CLAUDE"]
+            self.call("POST", f"/api/agents/{id}/prompt", {"text": "more"})
+            self.assertTrue(self.until(lambda: used()[0] == n), used())
+        self.assertEqual(used(), (7, 1050, 7000, 700))
+        self.assertEqual(self.call("GET", "/api/widgets")[1]["spend"]["today"]["worth"], 1050)
+
     def test_a_plan_changes_nothing_and_a_yes_carries_it_out(self):
         runs = self.claude_that("""
 if seen["mode"] == "plan":

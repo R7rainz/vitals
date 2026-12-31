@@ -32,6 +32,30 @@ test "a conversation is copied to the other login under a new id, and only that 
 
 priv fn ev(kind: str, text: str, why: str) -> vitals.core.Event { vitals.core.Event { kind: kind.clone(), text: text.clone(), why: why.clone() } }
 
+priv fn cost(usd: str) -> str { "{\"type\":\"cost-state\",\"sessionId\":\"another\",\"totalCostUSD\":$usd}\n" }
+
+test "what a conversation cost before is in its file, wherever that line stands" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let folder = tmp.path().clone()
+        let dir = "$folder/projects/-my-app"
+        std.sys.Fs.make_dir_all("$folder/projects/-other")?
+        std.sys.Fs.make_dir_all(dir)?
+        // Its words can look like such a line, and a turn that was killed left much behind the last real one.
+        let said = "{\"type\":\"user\",\"message\":{\"content\":\"é {\\\"type\\\":\\\"cost-state\\\",\\\"totalCostUSD\\\":9}\"}}\n"
+        let step = "{\"type\":\"assistant\",\"input\":{\"type\":\"cost-state\",\"totalCostUSD\":9}}\n"
+        for (name, text, micros) in [
+            ("new", said.clone(), 0u64), ("one", "$said${cost("0.00015")}", 150), ("last", "${cost("0.00015")}$said${cost("0.0003")}", 300)
+            ("far", "${cost("0.0003")}${"$said$step".repeat(20_000)}", 300), ("cut", "${cost("0.0003")}{\"type\":\"cost-st", 300), ("odd", "${cost("0.0003")}${cost("\"x\"")}", 0), ("less", cost("-1"), 0), ("big", cost("1e300"), MAX_COUNT)
+        ] {
+            std.sys.Fs.write("$dir/$name.jsonl", std.bytes.of_str(text))?
+            assert "$name ${cost_before(folder, name)}" == "$name $micros"
+        }
+        assert cost_before(folder, "../-my-app/one") == 0 && cost_before(folder, "missing") == 0 && cost_before("$folder/none", "one") == 0
+    }
+}
+
 test "a summary keeps the first request and the person's words, however much happened since" {
     let events: Vec<vitals.core.Event> = [ev("user", "Build the shop. ${"x".repeat(5_000)} Never touch the logo.", "you")]
     for n in 0..500 { events.push(ev("tool", "Reading file $n", "To see it")) }
