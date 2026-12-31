@@ -42,7 +42,7 @@ with open(f"{home}/vitals.lua", "w") as f:  # no banners during tests
 with open(f"{home}/accounts.json", "w") as f:
     json.dump([{"id": "one", "kind": "claude"}], f)
 env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "VITALS"))}
-env.update({"VITALS_HOME": home, "HOME": home, "JCODE_HOME": f"{home}/jcode", "CLAUDE_CONFIG_DIR": f"{home}/claude", "ANTHROPIC_API_KEY": "made-up",
+env.update({"VITALS_HOME": home, "HOME": home, "JCODE_HOME": f"{home}/jcode", "CLAUDE_CONFIG_DIR": f"{home}/claude", "ANTHROPIC_API_KEY": "made-up", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{model.server_address[1]}", "PATH": f"{os.path.expanduser('~/.local/bin')}:{os.environ['PATH']}"})
 
 
