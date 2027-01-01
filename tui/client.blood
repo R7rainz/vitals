@@ -198,6 +198,8 @@ priv fn follow(at: vitals.tools.Caller, me: str, news: std.sync.Sink<Signal>)
     let parser = http.SseParser.new()
     loop {
         match try stream.next_sse(mut parser) {
+            // Vitals could not keep up and dropped something for a window. What is there now has it all.
+            .Ok(.Some(e)) if e.event == "again" => { if news.send(Signal.Online { state: vitals.tools.get(at, "/api/state")? }) is .Err(_) { return } }
             .Ok(.Some(e)) => { if news.send(Signal.Frame { name: e.event.clone(), data: e.data.clone() }) is .Err(_) { return } }
             .Ok(.None) => return
             .Err(e) => { if !is_quiet(e) { return } }

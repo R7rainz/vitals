@@ -44,7 +44,7 @@ const ENOSPC: i32 = 28
 /// `false` when it was not taken, see `Hub.record`.
 priv fn save_and_show(e: vitals.core.Event) -> bool needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(saved) = vitals.core.Hub.record(e)? else { return false }
-    let _ = http.SseHub.publish("all", http.SseFrame { event: "event", data: saved.to_line() })
+    tell_all("event", saved.to_line())
     if saved.is_saved() { publish_agent(saved.agent) }
     notice_of(saved)
     true
@@ -52,7 +52,7 @@ priv fn save_and_show(e: vitals.core.Event) -> bool needs { vitals.core.Hub, Not
 
 pub fn publish_agent(id: str) needs { vitals.core.Hub, Notices, http.SseHub } {
     if vitals.core.Hub.find(id) is .Some(a) {
-        let _ = http.SseHub.publish("all", http.SseFrame { event: "agent", data: std.json.encode(a) })
+        tell_all("agent", std.json.encode(a))
     }
 }
 

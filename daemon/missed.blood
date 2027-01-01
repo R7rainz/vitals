@@ -1,0 +1,26 @@
+/// What goes to every open window, and what happens when one of them did not get it. A window has a line of its own in Vitals, and when that is full
+/// because the computer has far too much to do, what comes next is dropped. The window cannot know: with the end of a turn gone it would show an
+/// agent at work for ever. So all of them are told to ask for everything anew, as they do after a lost connection.
+namespace vitals.daemon
+
+const FIRST_WAIT: std.time.Duration = std.time.millis(300)
+const LONGEST_WAIT_MS: u64 = 5000
+
+/// Sends it to every open window.
+fn tell_all(event: str, data: str) needs { Notices, http.SseHub } {
+    if http.SseHub.publish("all", http.SseFrame { event: event.clone(), data: data.clone() }) < http.SseHub.subscriber_count("all") { Notices.missed() }
+}
+
+/// Runs in a thread of its own, which rests until something was missed.
+fn missed_loop() needs { Notices, Queue, http.SseHub, std.sys.Clock } { while Notices.next_missed() { say_again() } }
+
+/// Tells the windows, once there is room in the line of each.
+fn say_again() needs { Queue, http.SseHub, std.sys.Clock } {
+    let wait: u64 = 0
+    while !Queue.is_closed() {
+        // A flood is rarely over at once, and each window asks for all it shows.
+        std.sys.Clock.sleep(if wait == 0 { FIRST_WAIT } else { std.time.millis(wait.to_i64()) })
+        if http.SseHub.publish("all", http.SseFrame { event: "again" }) >= http.SseHub.subscriber_count("all") { return }
+        wait = std.num.min<u64>(wait * 2 + 500, LONGEST_WAIT_MS)
+    }
+}
