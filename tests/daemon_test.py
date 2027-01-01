@@ -1484,8 +1484,114 @@ stay()
         pids = [self.starts()[-1][0], *(self.read(f"{self.home}/cfg-{name}") for name in ("command", "runner", "others"))]
         os.kill(int(pids[2]), signal.SIGSTOP)
         self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": "ask"})[0], 200)
-        self.assertEqual([self.lives(x) for x in pids], [False] * 4)
+        # Vitals may still have to take note that its runner has ended. That one does nothing any more.
+        self.assertIn(subprocess.run(["ps", "-o", "stat=", "-p", pids.pop(2)], capture_output=True, text=True).stdout[:1], ("", "Z"))
+        self.assertEqual([self.lives(x) for x in pids], [False] * 3)
         self.assertEqual((self.wait(chat, "idle")["doing"], self.agent(chat)["mode"]), ("What you set for this chat ended the command in the background: Watch the CI run", "ask"))
+
+    def checks(self, repo):
+        """The check of this project ends when there is a file `go`, with the number in it."""
+        first = self.in_project(repo, "hello")
+        self.wait(first, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{first}/check", {"command": f"until [ -s {self.home}/go ]; do sleep 0.02; done; exit $(cat {self.home}/go)"})[0], 200)
+
+    def switch(self, chat, mode):
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": mode})[0], 200)
+
+    def notes(self, chat): return [e["text"] for e in self.events(chat, "note") if "check" not in e["text"]]
+
+    STILL_RUNS = "The turn that runs now still works as before (auto). Stop ends it at once"
+
+    def test_a_switch_before_the_engine_starts_counts_for_that_turn(self):
+        runs = self.claude_that("")
+        repo, _ = self.project()
+        self.saves_slowly()
+        for mode, runs_in in (("ask", "manual"), ("plan", "plan")):
+            open(f"{self.home}/slow", "w").close()
+            chat = self.in_project(repo, "hello", mode="auto")
+            self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/saving"), seconds=20))
+            os.remove(f"{self.home}/saving")
+            self.switch(chat, mode)
+            a = self.wait(chat, "idle", seconds=20)
+            self.assertEqual((runs()[-1]["mode"], a["turn_mode"], self.notes(chat)), (runs_in, mode, []))
+
+    def test_a_switch_counts_at_once_for_a_process_that_rests_while_vitals_works(self):
+        runs = self.claude_that(self.BEHIND.replace("begin(), answer(\"It is green\")", """open("late.txt", "w").close(), begin(), answer("It is green")""") + """
+if prompt == "later": until("answers")
+if prompt in ("one", "later"): open("made.txt", "a").write(prompt), stay()
+""")
+        self.saves_slowly()
+        repo, _ = self.project()
+        self.checks(repo)
+        gone = "What you set for this chat ended the command in the background: Watch the CI run"
+        for when in ("in the turn", "in the check", "in the save"):
+            with self.subTest(when):
+                for name in ("go", "cfg-answers", "cfg-ends"): self.put(name, "")
+                # One that is ended never gets to note its run.
+                before, starts = len(runs()), len(self.starts())
+                chat = self.in_project(repo, "later" if when == "in the turn" else "one")
+                if when == "in the turn":
+                    self.assertTrue(self.until(lambda: len(self.starts()) == starts + 1))
+                    self.switch(chat, "ask")
+                    self.assertEqual(self.notes(chat), [self.STILL_RUNS])
+                    self.put("cfg-answers", "yes")
+                self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
+                pid, command = self.starts()[-1][0], self.read(f"{self.home}/cfg-command")
+                if when == "in the check":
+                    self.assertTrue(self.lives(pid))
+                    self.switch(chat, "ask")
+                # Whoever looks finds it gone, and the check still runs.
+                if when != "in the save": self.assertEqual((self.lives(pid), self.lives(command), self.events(chat, "check")), (False, True, []))
+                self.put("go", "0" if when == "in the save" else "1")
+                self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+                if when == "in the save":
+                    open(f"{self.home}/slow", "w").close()
+                    self.answer(chat, "two")
+                    self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/saving"), seconds=20))
+                    self.assertTrue(self.lives(pid))
+                    began = time.time()
+                    self.switch(chat, "ask")
+                    self.assertEqual((self.lives(pid), self.lives(command)), (False, True))
+                    self.assertLess(time.time() - began, 2)  # the save takes 4 seconds
+                    self.wait(chat, "idle", seconds=20)
+                    self.assertEqual(([(r["mode"], r["prompt"]) for r in runs()[before:]], self.notes(chat), self.lives(command)), ([("manual", "two")], [gone], False))
+                    continue
+                # It failed. Nothing is sent back, because that would need a new process and end the command.
+                time.sleep(0.5)
+                self.assertEqual((len(self.starts()), self.lives(command), [e["text"].partition(":")[0] for e in self.events(chat, "check")]), (starts + 1, True, ["Not proved"]))
+                self.put("cfg-ends", "yes")
+                self.wait(chat, "idle", seconds=10)
+                self.assertEqual(([r["mode"] for r in runs()[before:]], self.events(chat, "held"), os.path.exists(f"{repo}/late.txt")), (["manual"], [], False))
+
+    def test_after_the_answer_neither_the_check_nor_a_repair_has_more_than_was_picked(self):
+        runs = self.claude_that(self.HEARS + """
+open(folder + "-starts", "a").write(f"{os.getpid()}\\n")
+if prompt != "hello": open("made.txt", "a").write("x")
+if prompt == "later": until("answers")
+""")
+        repo, _ = self.project()
+        self.checks(repo)
+        modes = lambda: [r["mode"] for r in runs()[before:]]
+        for mode, then in (("ask", ["auto"] + ["manual"] * 3), ("plan", ["auto"])):
+            self.put("go", "")
+            before, chat = len(runs()), self.in_project(repo, "one")
+            self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
+            self.switch(chat, mode)
+            self.assertEqual(self.notes(chat), [])
+            self.put("go", "1")
+            self.assertEqual((self.wait(chat, "idle", seconds=20)["proof"], modes()), ("not_proved", then))
+        # Set while it worked. Then a check would be a command that the chat may not run, so the next turn makes up for it.
+        self.put("go", "0")
+        before, starts, chat = len(runs()), len(self.starts()), self.in_project(repo, "later")
+        self.assertTrue(self.until(lambda: len(self.starts()) == starts + 1))
+        self.switch(chat, "plan")
+        self.assertEqual(self.notes(chat), [self.STILL_RUNS])
+        self.put("cfg-answers", "yes")
+        self.assertEqual((self.wait(chat, "idle", seconds=20)["proof"], self.events(chat, "check")), ("no_check", []))
+        self.switch(chat, "auto")
+        self.answer(chat, "hello")
+        self.assertTrue(self.until(lambda: self.agent(chat)["proof"] == "proved"))
+        self.assertEqual(modes(), ["auto", "auto"])
 
     def test_a_new_process_that_goes_on_gets_no_more_than_the_old_one_had(self):
         """The chat is in `auto`, but its turn was asked for by an agent in `ask`. Then the project is trusted no longer."""
@@ -1524,7 +1630,7 @@ if prompt == "one": stay()
         said = lambda: sorted(e["text"] for e in self.events(chat, "say"))
         self.assertTrue(self.until(lambda: len(said()) == 3 and self.agent(chat)["answered"]))
         self.assertEqual((self.lives(pid), self.lives(command), self.starts()[-1][1]), (False, False, "low"))
-        self.assertIn("What you set for this chat before your message ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
+        self.assertIn("What you set for this chat ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
         # Each of them once, the other agent's in the turn of the person's.
         self.assertEqual({t.split("\n")[-1].replace("The answer to ", "") for t in said()}, {"go", "Use cents", "Use dots"})
         self.assertEqual([e["text"] for e in self.events(chat, "user") + self.events(chat, "read")], ["go", "Use cents", "Use dots"])

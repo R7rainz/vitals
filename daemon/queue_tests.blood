@@ -373,25 +373,24 @@ test "a message that was pressed for and is read in the turn ends nothing, and m
     assert s.wanted("a") == 0 && s.pressed("a", 4999) is .Nothing && s.pressed("a", 5000) is .Now && s.wanted("a") == 8
 }
 
-test "whoever makes chats do less waits until each process behind an answer has looked, and a newer doubt stays" {
+test "whoever makes chats do less waits until each process that is in doubt has looked, and a newer doubt stays" {
     let s = QueueState {}
-    s.doubt_all()
-    assert !s.doubts()
-    s.rests("a")
-    let first = s.rested.get_cloned("a") ?? 0
+    s.doubt("a")
+    assert !s.doubts() && s.rested.is_empty()
+    s.rests("a", "auto")
+    let first = s.doubt_about("a")
     assert s.doubts() && first > 0
     s.is_sure("a", first)
     s.is_sure("b", first)
     assert !s.doubts() && s.rested.len() == 1
-    s.rests("b")
-    s.is_sure("b", s.rested.get_cloned("b") ?? 0)
-    s.doubt_all()
-    let old = s.rested.get_cloned("a") ?? 0
+    s.rests("b", "ask")
+    s.is_sure("b", s.doubt_about("b"))
+    s.doubt("a")
+    let old = s.doubt_about("a")
     // Set again while `a` was looking, so it has to look once more.
-    s.doubt_all()
+    s.doubt("a")
     s.is_sure("a", old)
-    s.is_sure("b", s.rested.get_cloned("b") ?? 0)
-    assert s.doubts()
+    assert s.doubts() && s.doubt_about("b") == 0 && s.rested.get_cloned("a") is .Some(r) && r.0 == "auto"
     let _ = s.rested.remove("a")
     assert !s.doubts()
 }

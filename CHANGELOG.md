@@ -53,7 +53,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Repaired
 
-- Switch a chat to `plan` or `ask`, or take back `/trust`, while a command of its agent still runs in the background: once the switch is made, the agent can do nothing more with what it was allowed before. The command runs on, and the agent hears when it has ended. Before, it could sometimes still do a step with its old rights at that moment.
+- When you switch a chat to `plan` or `ask`, or take back `/trust`, a turn that runs now ends as it began. The chat says so, and Stop ends it at once. Nothing after that turn can do more than you set: no repair after a failed check, and no agent that waits for its command in the background. That command runs on, and the agent hears when it has ended. Before, an agent could sometimes go on with its old rights.
 - Text that stands unsent in the message box of a window stays there. Before, another window that you opened meanwhile had the same text in its box, and Enter there sent it a second time. When a window is closed or has crashed, one that you open later still offers you its text.
 - After an update, every open window becomes the new version by itself, in the same chat and with what you had typed. Before, a window from before the update could go on for hours and show messages as waiting that had long been answered.
 - In Rex, a pane with a chat at rest could stay empty until the mouse moved over it. Vitals now gives Rex a reason to draw it every second.

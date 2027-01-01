@@ -143,19 +143,28 @@ pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { Queue, vitals.cor
     if now.model != agent.model { said.push("From its next turn on it uses ${if now.model.is_empty() { "the default model" } else { now.model.clone() }}") }
     if now.effort != agent.effort { said.push("From its next turn on its effort is ${if now.effort.is_empty() { "the default" } else { now.effort.clone() }}") }
     if now.mode != agent.mode { said.push("From its next turn on it ${vitals.core.mode_about(now.mode)}") }
-    if said.is_empty() { return }
+    // Also when it was asked for before and nobody heard the answer.
+    if said.is_empty() { return hold_rested() }
     must_save(vitals.core.Event { kind: "setup", agent: agent.id.clone(), why: "you", text: std.text.join(said, ". "), detail: std.json.encode(now) })?
     if now.mode == agent.mode { return }
     // Also when a helper could not be changed.
     defer hold_rested()
+    if vitals.core.Hub.find(agent.id) is .Some(a) && runs_with_more(a, now.mode) {
+        tell(agent.id, "note", "The turn that runs now still works as before (${a.runs_in(now.mode)}). Stop ends it at once")
+    }
     // Its helpers go along, or they would still change files for a chat that only plans.
     let more: Vec<str> = []
     for h in below(agent.id) {
         change_mode(h, now.mode)?
-        let runs = h.runs_in(now.mode)
-        if vitals.core.stricter(runs, now.mode) != runs { more.push("${h.name} ($runs)") }
+        if vitals.core.Hub.find(h.id) is .Some(a) && runs_with_more(a, now.mode) { more.push("${a.name} (${a.runs_in(now.mode)})") }
     }
     if !more.is_empty() { tell(agent.id, "note", "Still at work as before, until their turn ends: ${std.text.join(more, ", ")}") }
+}
+
+/// Whether the turn of `a` that runs now may do more than one in `mode`.
+priv fn runs_with_more(a: vitals.core.Agent, mode: str) -> bool {
+    let runs = a.runs_in(mode)
+    vitals.core.stricter(runs, mode) != runs
 }
 
 /// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.

@@ -11,7 +11,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. In the part of a chat that came from another program also `another` (another agent), `through` (through another program, most likely the person) and `unsure` (nobody can tell). Only `you` is certainly the person. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes, and what the person ran with `!`. `call` = only when it waited as a `message` before: its number in the line |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
-| `phase` | what the turn is at until the next event. Shown live, never saved, about two for each request to a model | `why` = `prepares` (the turn has its place, and Vitals copies or saves the project before the engine starts. It counts only while the agent is `queued`, and `doing` becomes its `detail`), `asks` (sent, no word yet), `thinks`, `writes`, `calls` (writes what a tool shall do), `retries`, `shortens`, `alive` (the engine said something, and nothing changed) or `quiet` (it said nothing, and its process is there). One of the last two comes every 5 s. `detail` = the words for `prepares`, the tool for `calls`, `{"why":"silent\|busy\|limit\|trouble","wait":<ms>,"number":2,"most":10}` for `retries`. `core/phase.blood` adds what other events prove: `starts`, `writes`, `runs`, `checks`, `ends` |
+| `phase` | what the turn is at until the next event. Shown live, never saved, about two for each request to a model | `why` = `prepares` (the turn has its place, and Vitals copies or saves the project before the engine starts. It counts only while the agent is `queued`, and `doing` becomes its `detail`), `starts` (Vitals gives the turn to an engine now. `mode` = the most it may do, see "When a mode counts" below), `asks` (sent, no word yet), `thinks`, `writes`, `calls` (writes what a tool shall do), `retries`, `shortens`, `alive` (the engine said something, and nothing changed) or `quiet` (it said nothing, and its process is there). One of the last two comes every 5 s. `detail` = the words for `prepares`, the tool for `calls`, `{"why":"silent\|busy\|limit\|trouble","wait":<ms>,"number":2,"most":10}` for `retries`. `core/phase.blood` adds what other events prove: `starts`, `writes`, `runs`, `checks`, `ends` |
 | `say` | the full answer text | `text`. `ok` = false when it broke off because its turn had to end for a message of the person |
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
@@ -65,22 +65,31 @@ Nothing is passed on while the agent asks the person something. Reminders and th
 Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
 again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
 
+**When a mode counts.** Every turn of an engine, and every repair after a failed check, begins in `begin_turn` (`daemon/work.blood`) with the `phase`
+`starts`. It is recorded under the same lock as the `setup` event of a switch, and sets `Agent.turn_mode` to the stricter one of the mode of the chat and
+that of the event. So a switch is either before it and counts, also when the project was being saved, or after it. Then the turn keeps its mode until its
+answer, `Agent.runs_in` says so (`auto, then plan`), and a `note` says that Stop ends it. A turn that an agent begins by itself begins with `woke` in
+the same way. From the answer on the new mode counts: in a chat that only reads by now neither the project's check nor a repair runs, and the next turn
+that may run commands makes up for the check (`unchecked`). In `ask` the check runs, as in every turn there, and a repair asks.
+
 **After an answer, nothing goes on in a process that may do more than the chat shows.** The person can choose `plan` or `ask`, or trust the project no
-longer, while a command still runs behind the answer. Once that is saved, `hold_rested` in `daemon/behind.blood` has every process that rests like this
-looked at, and the request gets its answer only when none of them can do a step with the rights it had:
+longer, while a command still runs behind the answer. A process rests from its answer until `begin_turn` gives it the next turn. Once the switch is
+saved, `hold_rested` in `daemon/behind.blood` has each resting process that may do more by now looked at, and the request gets its answer only when none
+of them can do a step with the rights it had. `settle` does that, also while the project is saved or its check runs:
 
 - The daemon sends the runner the note `{"id":0,"text":"","hold":true}`. Claude Code goes on by itself the moment its command ends, and nothing can
   hold it back (a hook cannot, see docs/LESSONS.md). So its runner ends it and its tool servers at once with SIGKILL, and lets the commands run on. Those
   lead groups of their own and write into files. Our own engine only stops going on.
 - The runner confirms with a `held` event once the process is gone. `detail` = the commands that run on, as `[{"pid","start"}]`, because without their
   parent nothing else finds them. The daemon keeps that event to itself.
-- No `held` within 10 seconds: the daemon ends the process and its commands, and the chat says so.
-- When a command has ended, the runner says it in place of Claude Code, without the exit code, which nobody knows any more. `go_on_anew` then lets a
-  new process go on with what the chat may do now. Commands that still run end with that, and the chat says so.
+- No `held` within 10 seconds, or the process had just gone on by itself: the daemon ends it and its commands, and the chat says so.
+- When a command has ended, or had ended before Claude Code could say so, the runner says it in its place, without the exit code, which nobody knows any
+  more. `go_on_anew` then lets a new process go on with what the chat may do now. Commands that still run end with that, and the chat says so.
+- While such a process is held, work that failed the check is not sent back. That would need a new process, which would end the command.
+- It stays held when the person goes back to `auto`, so their next message begins a new process and ends the command all the same.
 
-A turn that runs keeps what it began with, also while the project's check runs after its answer. A switch during it counts from the moment in which the
-process would rest. The `setup` event is on record before the processes are held. When the settings of a trusted project change without anybody's
-answer, nobody is waiting for that: the daemon looks at the trust again when the process goes on, and a step that quick may still start.
+When the settings of a trusted project change without anybody's answer, nobody is waiting for that: the daemon looks at the trust again when the process
+goes on, and a step that quick may still start.
 
 A change of model or effort ends nothing. A message of anybody else, also a reminder or the results of helpers, waits until the command has ended.
 

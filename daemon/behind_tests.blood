@@ -57,3 +57,32 @@ test "what a process had read when it was ended is known, also when the message 
         }
     }
 }
+
+test "what a process that rests has confirmed counts however late it is read, and one that has gone on by itself is ended" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            vitals.core.Hub.add(vitals.core.Agent { id: "a", name: "A", dir: "/tmp", mode: "plan" })?
+            for (setup, kind, held, ended) in [("auto   false", "held", true, false), ("auto   false", "session", true, true), ("plan   false", "session", false, false)] {
+                let r = Runner { setup: setup.clone(), held_at: if held { 1 } else { 0 }, ..runner_that_said(std.json.encode(vitals.core.Event { kind: kind.clone() }))? }
+                while r.lines.is_empty() && r.read_more(POLL_NS) {}
+                Queue.rests("a", setup)
+                r.settle()
+                assert (r.holds, r.ended, Queue.doubts()) == (held, ended, false)
+                // What it began with is still there for whoever goes on with it.
+                assert r.lines.is_empty() == (kind == "held")
+                assert end_runner(move r, mut []).is_empty()
+            }
+            Queue.leaves("a")
+            assert Queue.rested().is_empty()
+        }
+    }
+}
+
+test "a process has gone on by itself from its first step until it answers again" {
+    for (kinds, gone) in [("behind usage", false), ("behind session usage", true), ("session say done", false), ("session done tool", true)] {
+        assert has_gone_on([std.json.encode(vitals.core.Event { kind: k.clone() }) for k in kinds.split(" ")]) == gone
+    }
+    assert !has_gone_on(["?"])
+}
