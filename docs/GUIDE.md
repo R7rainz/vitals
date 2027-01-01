@@ -884,6 +884,7 @@ From 95% of a limit on, when no other account has room, a line over the message 
 - You can close the window, put the computer to sleep or start Vitals again. If the time has passed by then, it is sent soon after.
 - What you put off later in the same chat is added to it. Ctrl+C stops the agent and leaves it alone.
 - While the agent asks you something, it waits for your answer first.
+- After an update, agents that still work keep the Vitals from before running. Ctrl+R puts messages off once the new one runs.
 
 </details>
 

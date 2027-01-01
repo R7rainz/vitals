@@ -128,3 +128,18 @@ test "a message that was put off waits no more in the chat" {
     assert s.fill([vitals.core.Event { why: "you", detail: "[\"Paint it\"]", ..ev(4, "later", "Paint it") }])
     assert [w.from.clone() for w in s.waiting] == ["b"] && s.items.len() == items
 }
+
+test "beside an older Vitals, which would send it at once, the key puts nothing off" {
+    // As 0.1.2 and those before it answer.
+    let old = "{\"agents\":[${std.json.encode(agent_in("a", "/p", 1))}],\"slots\":8}"
+    for (state, agents) in [(old, 1u64), ("{\"agents\":[],\"slots\":8}", 0)] {
+        let app = nearly_out(100, 0.96)
+        let _ = app.on_msg(.News { items: [.Online { state: state.clone() }] })
+        assert app.agents.len() == agents
+        app.calls.clear()
+        press(mut app, "Paint it")
+        assert app.later_rows() == 0 && app.later_hint().is_empty() && !screen_at(mut app, 100).contains("Ctrl+R sends")
+        ctrl_r(mut app)
+        assert !app.calls.any({ c => c is .Later { .. } | .Create { .. } | .Prompt { .. } }) && app.outbox.is_empty()
+    }
+}

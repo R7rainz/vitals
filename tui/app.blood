@@ -46,6 +46,8 @@ pub struct App {
     /// When the daemon went away. 0 while it is there. What the agents did since then nobody here knows.
     pub lost_at: u64 = 0
     pub slots: u64 = 0
+    /// Whether the Vitals that runs can put a message off. One from before that would send it at once.
+    pub puts_off: bool = false
     pub agents: Vec<vitals.core.Agent> = []
     /// Those that were closed. They are in no list, see closed.blood.
     pub closed: Vec<vitals.core.Agent> = []
@@ -266,7 +268,7 @@ pub const WIDE: u64 = 120
 pub struct Offered { pub models: Vec<vitals.accounts.ModelView> = [] }
 
 @derive(std.Json)
-struct Overview { agents: Vec<vitals.core.Agent>, slots: u64 = 0 }
+struct Overview { agents: Vec<vitals.core.Agent>, slots: u64 = 0, puts_off: bool = false }
 
 @derive(std.Json)
 struct Deleted { kept: str = "" }
@@ -466,6 +468,7 @@ priv fn App.start_from(mut a: App, state: str) {
     a.closed = [x.clone() for x in now.agents if !x.closed.is_empty()]
     a.keep_panes_as_they_are()
     a.slots = now.slots
+    a.puts_off = now.puts_off
     a.cut_seen = false
     a.list_changed(before)
     // Without a wish it stays with what the person has typed for a new agent.

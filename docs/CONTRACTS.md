@@ -374,7 +374,10 @@ message off until one has.
 - **One that waits can be put off too.** Claude Code has it by then and has to give it back: `cancel_async_message` with `cancelled` = true is the only sure
   sign that it never reads it (tried with 2.1.358). The runner then prints `back`, and only after that the message leaves the line. One `later` event puts
   it off and ends its waiting.
-- **It is no answer.** While a question is open it waits for that. While the agent works it becomes a `message` as any other.
+- **It is no answer.** While a question is open it waits for that, and whatever closes one outside of a turn has to wake the planner: an answer, a Stop, a chat
+  that comes back from the deleted ones. While the agent works it becomes a `message` as any other.
+- **Only where the daemon can do it.** `puts_off` in `GET /api/state` says so. One from before that field takes `later: true` for nothing and would send the
+  message at once, and right after an update it still runs beside the new window. So without the field the app neither offers nor takes the key.
 - **Stop leaves it.** It was no part of the work. A restart leaves it too.
 
 ### Waiting for the connection
@@ -710,7 +713,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/state` | | `{"agents":[Agent],"slots":n}` |
+| `GET /api/state` | | `{"agents":[Agent],"slots":n,"puts_off":true}`, `puts_off` see "Putting a message off" |
 | `GET /api/agents/{id}/events?after=N` | | `[Event]`, newest 2,000 at most |
 | `GET /api/stream?app=ID` | | live stream. `app` is a name that the app makes up for itself, see "Notifications". Without one it counts as an app of an older version. `event: event` carries an Event, `event: agent` the updated Agent, `event: gone` the id of a deleted agent, `event: accounts` only that `who` or `state` of an account may be another one, `event: front` the id of an agent to go to at once, and to bring the own window to the front with it, `event: show` the same for apps without a name, which only go there, `event: config` the settings after a change made through the API, `event: notice` a `{title,text,agent}` to show as a line, `agent` may be empty, `event: machine` how busy the computer is, `event: login` the `{id,state}` of a login, `event: automation` a new or changed Automation, `event: automation_gone` the id of a removed one |
 | `GET /api/agents/{id}/events?before=N&limit=M` | | the newest M events numbered below N, oldest first |
