@@ -143,7 +143,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 
 - **It beats while work goes on, and is a flat, dark line where nothing does for now**: in a wait for a place or for the next try, and when the engine
   says nothing. So the form tells the two apart, also without colour and in a still picture. What exactly goes on is in the words, never in the sign.
-- A small heartbeat, as on the monitor beside a hospital bed: a bright point draws it from left to right once in 1.15 s, what it drew fades to a third of the
+- A small heartbeat, as on the monitor beside a hospital bed: a bright point draws it from left to right once in 1.15 s, what it drew fades to about half of the
   accent behind it, and right before it a gap is empty (`tui/sign.blood`). Without true colour all of it has the accent, and the gap shows that it moves. Without
   dots it is made of `:` and `.`.
 - **8 cells beside the words, 4 in lists, at the top and where text has under 50 cells.** The 4 have only the spike. Where the words would have no room it goes first.
