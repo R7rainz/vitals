@@ -5,7 +5,7 @@ Usage: ./build.sh && python3 tests/compare.py [rest|settle|typing|work|first|lon
   typing  how long a typed letter takes to show
   work    a small real task by one and by five agents: memory, time, tokens, price. Needs a Claude Code login, and costs a little
   first   how much an agent reads before it does anything. Needs the login too
-  turns   what Vitals and jcode add to the model's own time: first word, a row of commands, five at once. A made-up model on this
+  turns   what Vitals and jcode add to the model's own time: first word, a row of commands, 5, 12 and 50 at once. A made-up model on this
           computer answers both the same way. No account, nothing is sent
   long    Vitals alone: memory with a chat of 6 MB. About 7 minutes
 Without words: `rest` and `typing`, which need no account and send nothing to a model. A program that is not installed is left out.
@@ -24,6 +24,7 @@ MODEL = os.environ.get("VITALS_TEST_MODEL", "claude-haiku-5-5")
 REST = 60  # seconds. jcode gives half of its memory back after about 30, so a shorter look would be unfair to it
 TASK = "Shipping should be free from 5 items on, but 5 items still cost 49. Fix it in price.py and prove that it works."
 QUIET = "vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n"
+AT_ONCE = [int(n) for n in os.environ.get("VITALS_AT_ONCE", "5 12 50").split()]  # windows with an agent at work, for `turns`
 CLEAN, INSTALLED = "Claude Code, no add-ons", "Claude Code, as installed"
 RAW = f"numbers-{datetime.datetime.now():%Y%m%d-%H%M%S}.jsonl"
 loads = []  # since the last table
@@ -337,9 +338,9 @@ def ask(windows, model, numbers, steps):
     for w, n in zip(windows, numbers):
         w.mark, began[n] = len(w.out), time.perf_counter()
         w.type("\r")
-    shown, end = {n: [None, None] for n in numbers}, time.time() + 120
+    shown, end = {n: [None, None] for n in numbers}, time.time() + 600
     while any(None in s for s in shown.values()):
-        assert time.time() < end, f"no whole answer within 2 minutes: {shown}\n{windows[0].text()[-900:]}"
+        assert time.time() < end, f"no whole answer within 10 minutes: {shown}\n{windows[0].text()[-900:]}"
         ready = select.select([w.fd for w in windows], [], [], 0.05)[0]
         for w, n in zip(windows, numbers):
             if w.fd in ready:
@@ -354,7 +355,7 @@ def ask(windows, model, numbers, steps):
 def turns():
     count, names, asks, steps = runs(3), installed(["Vitals", "jcode"]), 10, 10
     one = {n: [[] for _ in range(4)] for n in names}
-    many = {n: [[] for _ in range(4)] for n in names}
+    many = {size: {n: [[] for _ in range(4)] for n in names} for size in AT_ONCE}
     for run in range(count):
         for name in names:
             said(f"turns, run {run + 1} of {count}, {name}")
@@ -376,24 +377,27 @@ def turns():
                     one[name][3].append((shown[n][0] - began[n]) * 1000)
                     keep("turns", name, commands=steps, until_answer_ms=one[name][3][-1])
                     rest([w], 1.5)
-                windows = [w] + [t.open()[0] for _ in range(4)]
-                rest(windows, 8)
-                before, watch = t.profile.seconds(), Watch(t.profile)
-                began, shown = ask(windows, model, list(range(100, 105)), 20)
-                spent = t.profile.seconds() - before
-                memory = watch.stop()
-                got = (max(s[1] for s in shown.values()) - min(began.values()), max(memory), statistics.median(memory), spent)
-                for seen, value in zip(many[name], got):
-                    seen.append(value)
-                keep("turns", name, at_once=5, commands_each=20, seconds=got[0], memory_highest_mb=got[1], memory_middle_mb=got[2], processor_seconds=spent, other_requests=model.others)
+                windows = [w]
+                for size in AT_ONCE:
+                    windows += [t.open()[0] for _ in range(size - len(windows))]
+                    rest(windows, 8)
+                    before, watch = t.profile.seconds(), Watch(t.profile)
+                    began, shown = ask(windows, model, list(range(size * 100, size * 101)), 20)
+                    spent = t.profile.seconds() - before
+                    memory = watch.stop()
+                    got = (max(s[1] for s in shown.values()) - min(began.values()), max(memory), statistics.median(memory), spent)
+                    for seen, value in zip(many[size][name], got):
+                        seen.append(value)
+                    keep("turns", name, at_once=size, commands_each=20, seconds=got[0], memory_highest_mb=got[1], memory_middle_mb=got[2], processor_seconds=spent, other_requests=model.others)
             finally:
                 t.profile.end()
                 model.end()
     table(f"One agent and a made-up model that answers at once: middle of {count} runs (lowest to highest)",
           ["Enter to first word, new chat", "Enter to first word, later", "Last word shown after it was sent", f"{steps} commands in a row, until the answer"],
           {n: [cell(v, " ms") for v in s] for n, s in one.items()})
-    table(f"Five agents at once, 20 commands each: middle of {count} runs (lowest to highest)", ["Time", "Memory, highest", "Memory, middle", "Processor time"],
-          {n: [cell(s[0], " s", 1), cell(s[1], " MB"), cell(s[2], " MB"), cell(s[3], " s", 1)] for n, s in many.items()})
+    for size in AT_ONCE:
+        table(f"{size} agents at once, 20 commands each: middle of {count} runs (lowest to highest)", ["Time", "Memory, highest", "Memory, middle", "Processor time"],
+              {n: [cell(v[0], " s", 1), cell(v[1], " MB"), cell(v[2], " MB"), cell(v[3], " s", 1)] for n, v in many[size].items()})
 
 
 def with_vitals(t, works, prompt):

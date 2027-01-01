@@ -79,7 +79,9 @@ class Model:
     last word of an answer was sent."""
     def __init__(self):
         self.seen, self.others, self.ended = [], 0, {}
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        # Fifty at once would not fit into the usual line of 5.
+        class Server(http.server.ThreadingHTTPServer): request_queue_size = 128
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.server.daemon_threads, self.server.model = True, self
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
