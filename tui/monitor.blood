@@ -54,13 +54,15 @@ fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let name = ui.tokens.fit(title, rest, .Right)
     let left = rest - before.str_width() - name.str_width()
     let at: Option<str> = if left >= SIGN + APART + LEAST_WORDS { a.top_phase() } else { .None }
-    let parts: Vec<Piece> = [Piece { text: "${a.edge()}$before", ink: .Soft }, Piece { text: name, ink: .Strong }]
+    // Only what holds it up has the colour of that.
+    let ink = if a.shows_chat() && a.find(a.chat_id()) is .Some(i) { a.sign_of(a.agents[i]).ink } else { Ink.Soft }
+    let parts: Vec<Piece> = [Piece { text: "${a.edge()}$before", ink: .Team }, Piece { text: name, ink: .Strong }]
     if at is .Some(phase) {
         parts.push(Piece { text: std.text.repeat(" ", APART) })
         parts.append_move(a.wave(phase, SIGN))
         left -= SIGN + APART
     }
-    parts.push(Piece { text: pad(if more.is_empty() { "" } else { "${if at is .None { "   " } else { "  " }}$more" }, left), ink: .Soft })
+    parts.push(Piece { text: pad(if more.is_empty() { "" } else { "${if at is .None { "   " } else { "  " }}$more" }, left), ink: if ink is .Warn | .Read { ink } else { .Soft } })
     v.row(width: wide(a.main_width()), height: .fixed(1)) { mut v =>
         a.line(mut v, t, a.margin() + rest, false, parts)
         if asks is .Some(w) {

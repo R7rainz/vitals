@@ -1,0 +1,144 @@
+namespace vitals.tui
+
+/// The parts of a line that are not in the ink of most of it, as `Bad:error`.
+priv fn shown_by(command: str, text: str) -> str {
+    let p = Printed.of(command, .Quiet)
+    let out: Vec<str> = []
+    for line in clean(text, true).lines() {
+        let row = p.line(line)
+        assert join_text(row) == line
+        for one in row { if !(one.ink is .Quiet) && !one.text.replace(TAB, "").trim().is_empty() { out.push("${name_of(one.ink)}:${one.text.replace(TAB, "").trim()}") } }
+    }
+    std.text.join(out, " ")
+}
+
+priv fn name_of(ink: Ink) -> str {
+    match ink { .Bad => "Bad", .Good => "Good", .Warn => "Warn", .Path => "Path", .Num => "Num", .Str => "Str", .Func => "Name", .Word => "Word", .Kind => "Kind", .Link => "Link", .Soft => "Soft", .Search => "Place", .Strong => "Strong", _ => "other" }
+}
+
+test "a line that says it went wrong is red, a warning yellow, and only the word of what went well is green" {
+    assert shown_by("make", "error: no such option") == "Bad:error Bad:: no such option"
+    assert shown_by("make", "src/price.c:12:5: error: expected ';'").starts_with("Path:src/price.c Bad::")
+    assert shown_by("make", "warning: unused name") == "Warn:warning Warn:: unused name"
+    assert shown_by("python3 -m unittest", "Ran 4 tests in 0.001s\n\nOK") == "Num:4 Num:0.001s Good:OK"
+    assert shown_by("cargo test", "test price ... ok\ntest above ... FAILED") == "Good:ok Bad:test above ... Bad:FAILED"
+    assert shown_by("npm test", "Tests:  1 failed, 9 passed, 10 total") == "Bad:1 Bad:failed Good:9 Good:passed Num:10"
+    assert shown_by("npm test", "✓ caps it\n✗ rounds it") == "Good:✓ Bad:✗ Bad:rounds it"
+    assert shown_by("python3 a.py", "AssertionError: 0.0 != 0").starts_with("Bad:AssertionError")
+    assert shown_by("npm test", "Exit code 1") == "Bad:Exit code Bad:1" && shown_by("npm test", "Exit code 0") == "Num:0"
+}
+
+/// The inks of what `line` says about how it went: that of the whole line, then of the words that have their own.
+priv fn went(line: str) -> str {
+    let p = Printed.of("make", .Quiet)
+    let row = p.line(clean(line, false))
+    assert join_text(row) == clean(line, false)
+    let out: Vec<str> = []
+    for one in row { if one.ink is .Good | .Bad | .Warn && !one.text.trim().is_empty() { out.push("${name_of(one.ink)}:${one.text.trim()}") } }
+    std.text.join(out, " ")
+}
+
+test "no line of a run in which all went well has red, or yellow without a warning" {
+    let wrong: Vec<str> = []
+    for line in [
+        "# fail 0", "ℹ fail 0", "Tests run: 5, Failures: 0, Errors: 0, Skipped: 0", "Failed:  0, Passed:  5", "errors: 0", "Failures: 0", "failures 0", "5 tests passed, 0 tests failed.", "No tests failed"
+        "none failed", "Finished without any errors", "0/5 failed", "test error::tests::parses ... ok", "warnings: 0", "0 errors, 0 warnings", "error: 0", "failures=0", "Errors: none", "failed: false"
+        // node --test, spec and tap
+        "✔ caps the price (0.306375ms)", "✔ shows an error when it failed (0.04125ms)", "ℹ pass 2", "ℹ cancelled 0", "# Subtest: shows an error when it failed", "ok 2 - shows an error when it failed", "# Subtest: what failed", "# pass 2"
+        // pytest
+        "tests/test_price.py .....                                          [100%]", "tests/test_price.py::test_error PASSED                       [ 50%]", "============================== 5 passed in 0.03s ==============================", "collected 5 items"
+        // jest and vitest
+        "PASS src/error.test.js", "  ✓ locks the login after 3 failed (3 ms)", "    ✓ says what failed: nothing", "Test Suites: 1 passed, 1 total", "Tests:       5 passed, 5 total", " ✓ src/price.test.ts (5 tests) 3ms", " Test Files  1 passed (1)", "      Tests  5 passed (5)"
+        // go and cargo
+        "ok  \tshop\t0.348s", "--- PASS: TestError (0.00s)", "=== RUN   TestFailed", "PASS", "running 5 tests", "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        // mocha, eslint, tsc, gradle, make and git
+        "    ✔ throws an error", "  5 passing (8ms)", "Found 0 errors. Watching for file changes.", "BUILD SUCCESSFUL in 2s", "TotalTest > shows errors PASSED", "make: Nothing to be done for `all'.", "Everything up-to-date", "nothing to commit, working tree clean"
+        // Only words
+        "The page says how an error is shown", "Errors are shown in red", "Failed requests are tried again", "Note: errors are logged", "Prints each error", "LOG_LEVEL=ERROR", "error count: 0", "Error count = 0", "failed tests: 0", "warnings found: 0", "0% failed", "100% tests passed, 0 tests failed out of 5", "It locks after 3 failed logins", "for err != nil", "error handling ... ok"
+    ] { if went(line).contains("Bad") || went(line).contains("Warn") { wrong.push("$line => ${went(line)}") } }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+test "no line of a run in which something failed is green, or has green for none" {
+    let wrong: Vec<str> = []
+    for line in [
+        "not ok 1 - rounds the price", "success: false", "ok: false", "Build was not successful", "Passed: 0", "0/5 passed", "0 passed", "# pass 0", "0 of 5 passed", "not ok 3 - says ok", "✖ says ok", "FAILED tests/test_a.py::test_ok - assert 1 == 2"
+        "FAIL src/ok.test.js", "ok = false", "No tests passed", "The arguments that are passed", "Press ok to go on", "Passed arguments are checked", "passed: none", "80% tests passed", "0% passed", "80% passed", "passed tests: 0"
+    ] { if went(line).contains("Good") { wrong.push("$line => ${went(line)}") } }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+test "what tools say about how it went has its colour" {
+    let wrong: Vec<str> = []
+    for (line, inks) in [
+        ("not ok 3 - rounds the price", "Bad:not Bad:ok Bad:3 Bad:- rounds the price"), ("✖ rounds the price (0.3ms)", "Bad:✖ Bad:rounds the price ( Bad:0.3ms Bad:)"), ("ℹ pass 2", "Good:pass Good:2"), ("ℹ fail 1", "Bad:fail Bad:1"), ("# fail 1", "Bad:fail Bad:1"), ("✖ failing tests:", "Bad:✖ Bad:failing tests:")
+        ("  AssertionError [ERR_ASSERTION]: 1 == 2", "Bad:AssertionError Bad:[ERR_ASSERTION]: Bad:1 Bad:== Bad:2")
+        ("========================= 1 failed, 4 passed in 0.12s =========================", "Bad:1 Bad:failed Good:4 Good:passed"), ("FAILED tests/test_price.py::test_rounds", "Bad:FAILED Bad:::test_rounds"), ("E       ValueError: bad price", "Bad:E Bad:ValueError Bad:: bad price")
+        ("FAIL src/price.test.js", "Bad:FAIL"), ("Tests:       1 failed, 4 passed, 5 total", "Bad:1 Bad:failed Good:4 Good:passed"), ("   × rounds 3ms", "Bad:× Bad:rounds Bad:3ms"), ("      Tests  1 failed | 4 passed (5)", "Bad:1 Bad:failed Good:4 Good:passed"), (" ❯ src/price.test.ts (5 tests | 1 failed) 5ms", "Bad:1 Bad:failed")
+        ("--- FAIL: TestRounds (0.00s)", "Bad:--- Bad:FAIL Bad:: TestRounds ( Bad:0.00s Bad:)"), ("FAIL\tshop\t0.139s", "Bad:FAIL Bad:shop Bad:0.139s"), ("ok  \tshop\t0.348s", "Good:ok"), ("test price ... ok", "Good:ok"), ("test price ... FAILED", "Bad:test price ... Bad:FAILED")
+        ("test result: FAILED. 4 passed; 1 failed; 0 ignored", "Bad:test result: Bad:FAILED Bad:. Good:4 Good:passed Bad:; Bad:1 Bad:failed Bad:; Bad:0 Bad:ignored"), ("error[E0308]: mismatched types", "Bad:error Bad:[E0308]: mismatched types"), ("thread 'main' panicked at src/a.rs:3:5:", "Bad:thread Bad:'main' Bad:panicked Bad:at Bad:: Bad:3 Bad:: Bad:5 Bad::")
+        ("  1 failing", "Bad:1 Bad:failing"), ("  4 passing (8ms)", "Good:4 Good:passing"), ("  12:5  error  'x' is never used  no-unused-vars", "Bad:12 Bad:: Bad:5 Bad:error Bad:'x' Bad:is never used  no-unused-vars"), ("  12:5  warning  too long", "Warn:12 Warn:: Warn:5 Warn:warning Warn:too long")
+        ("✖ 3 problems (2 errors, 1 warning)", "Bad:✖ Bad:3 Bad:problems ( Bad:2 Bad:errors, Bad:1 Bad:warning)"), ("✖ 1 problem (0 errors, 1 warning)", "Warn:1 Warn:warning"), ("bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.", "Bad:( Bad:1 Bad:, Bad:14 Bad:): Bad:error Bad:TS2322: Type Bad:'string' Bad:is not assignable to type Bad:'number' Bad:."), ("Found 2 errors in the same file, starting at: bad.ts:1", "Bad:2 Bad:errors"), ("error TS5081: Cannot find a file", "Bad:error Bad:TS5081: Cannot find a file")
+        ("bad.ts:1:14 - error TS2322: Type", "Bad:: Bad:1 Bad:: Bad:14 Bad:- Bad:error Bad:TS2322: Type"), ("a.ts(3,5): error TS2322: no", "Bad:( Bad:3 Bad:, Bad:5 Bad:): Bad:error Bad:TS2322: no"), ("Found 1 error in a.ts:3", "Bad:1 Bad:error")
+        ("BUILD FAILED in 2s", "Bad:BUILD Bad:FAILED Bad:in Bad:2s"), ("5 tests completed, 1 failed", "Bad:1 Bad:failed"), ("> Task :test FAILED", "Bad:> Task :test Bad:FAILED"), ("BUILD SUCCESSFUL in 2s", "Good:SUCCESSFUL"), ("make: *** [bad] Error 1", "Bad:make: *** [bad] Bad:Error Bad:1")
+        ("fatal: No configured push destination.", "Bad:fatal Bad:: No configured push destination."), ("error: pathspec 'nothing' did not match any file(s) known to git", "Bad:error Bad:: pathspec Bad:'nothing' Bad:did not match any file(s) known to git"), ("npm error code 1", "Bad:npm Bad:error Bad:code Bad:1"), ("Build failed", "Bad:Build Bad:failed"), ("Command failed with exit code 1.", "Bad:Command Bad:failed Bad:with exit code Bad:1 Bad:.")
+        ("Tests run: 5, Failures: 2, Errors: 0, Skipped: 0", "Bad:Failures Bad:2"), ("Failed:  1, Passed:  4", "Bad:Failed Bad:1 Good:Passed Good:4"), ("3/5 failed", "Bad:3 Bad:5 Bad:failed"), ("5 tests passed, 0 tests failed.", "Good:5 Good:passed"), ("warnings: 2", "Warn:warnings Warn:2"), ("80% tests passed, 1 tests failed out of 5", "Bad:1 Bad:failed"), ("100% tests passed, 0 tests failed out of 5", "Good:100% Good:passed"), ("20% failed", "Bad:20% Bad:failed"), ("error reading the file: 0 bytes", "Bad:error Bad:reading the file: Bad:0 Bad:bytes"), ("success: true", "Good:success"), ("AssertionError: 0 != 1", "Bad:AssertionError Bad:: Bad:0 Bad:!= Bad:1"), ("All 4 tests passed", "Good:passed")
+    ] { if went(line) != inks { wrong.push("$line => ${went(line)}") } }
+    assert wrong == []
+}
+
+test "what did not go wrong is not red" {
+    assert shown_by("npm test", "0 failed, no errors") == "Num:0"
+    assert shown_by("echo", "The page says how an error is shown") == "" && shown_by("echo", "if (error) print(error.message)") == "" && shown_by("echo", "--fail-fast and error-free") == ""
+    // It only shows what stands in a file.
+    assert shown_by("cat notes.txt", "Error: this is an example") == "" && shown_by("cd web && grep -n error a.py", "Error: 1") == "Num:1" && shown_by("git log", "Fix: failed login") == ""
+    assert shown_by("npm test | tail -5", "Error: broken") == "Bad:Error Bad:: broken"
+}
+
+test "files, numbers, texts and addresses have their own colours" {
+    assert shown_by("ls", "README.md src/ build.sh and/or 3.5") == "Path:README.md Path:src/ Path:build.sh Num:3.5"
+    assert shown_by("ls", "See ./run, /usr/bin and std.text.join.") == "Path:./run Path:/usr/bin"
+    assert shown_by("x", "open 'my file' at https://a.b/c?d=1.") == "Str:'my file' Link:https://a.b/c?d=1" && shown_by("x", "it doesn't, he's") == ""
+    assert shown_by("x", "File \"shop/price.py\", line 3") == "Path:\"shop/price.py\" Num:3"
+    assert shown_by("x", "2026-12-31T19:20:03Z took 12ms, 40%") == "Soft:2026-12-31T19:20:03Z Num:12ms Num:40%"
+    assert shown_by("git log --oneline", "da96c13 Give every theme 2 colours") == "Kind:da96c13 Num:2" && shown_by("x", "accessed defaced") == ""
+    assert shown_by("x", "----------\n│ ─── │") == "Soft:---------- Soft:│ ─── │"
+}
+
+test "JSON has its names, texts, numbers and words" {
+    assert shown_by("curl a.b", "{\"name\": \"shop\", \"port\": 8080, \"open\": true, \"x\": null}") == "Name:\"name\" Str:\"shop\" Name:\"port\" Num:8080 Name:\"open\" Word:true Name:\"x\" Word:null"
+    assert shown_by("node a.js", "  \"error\": \"failed\"") == "Name:\"error\" Str:\"failed\""
+}
+
+test "changes and states of git look as people know them" {
+    assert shown_by("git diff", "diff --git a/x.py b/x.py\nindex 12..34 100644\n--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@ def a():\n same\n-old error\n+new")
+        == "Strong:diff --git a/x.py b/x.py Soft:index 12..34 100644 Soft:--- a/x.py Soft:+++ b/x.py Place:@@ -1,2 +1,2 @@ Soft:def a(): Bad:-old error Good:+new"
+    assert shown_by("git diff --stat", " price.py | 12 ++++--\n 1 file changed") == "Path:price.py Soft:| Good:++++ Bad:-- Num:1"
+    assert shown_by("git status", "On branch main\nChanges to be committed:\n  (use \"git restore\")\n\tnew file:   a b\nUntracked files:\n\tMakefile")
+        == "Good:Changes to be committed: Soft:(use \"git restore\") Good:new file: Path:a b Bad:Untracked files: Path:Makefile"
+    assert shown_by("git status -sb", "## main\nM  a\n M b\n?? c") == "Soft:## Good:main Good:M Path:a Bad:M Path:b Bad:? Bad:? Path:c"
+    // What comes after a diff is no part of it.
+    assert shown_by("git log -p", "@@ -1 +1 @@\n+a\ncommit da96c13") == "Place:@@ -1 +1 @@ Good:+a Kind:da96c13"
+}
+
+test "what an agent does names its files in their colour, and nothing else has one" {
+    assert with_files("Reads 3 files, a.py and \"b\"", .Text) == [Piece { text: "Reads 3 files, " }, Piece { text: "a.py", ink: .Path }, Piece { text: " and \"b\"" }]
+}
+
+test "no letter is lost, whatever a program prints" {
+    let parts = ["\"", "'", "`", "\\", "é", "漢", "✓", "\u{a0}", " ", ":", "/", ".", "error", "0", "12", "a.py", "@@ -", " @@", "+", "-", "|", " | 3 +", "http://", "#", "$(", "&&", "=", "\u{301}", "🙂", "ß"]
+    let seed: u64 = 7
+    for _ in 0..4000 {
+        let line = ""
+        for _ in 0..12 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            line.push(parts[seed / 65536 % parts.len()])
+        }
+        for command in ["make", "git status", "cat x"] {
+            let p = Printed.of(command, .Text)
+            p.changes = seed % 2 == 0
+            assert join_text(p.line(line)) == line
+        }
+        assert join_text(commanded(line, .Quiet)) == line
+    }
+}

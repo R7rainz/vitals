@@ -44,8 +44,8 @@ test "code stands further in, with strings, numbers and comments in colour" {
     let lines = formatted("Run:\n```\nlet n = 42 // \"why\"\n\nsay('it is', x1)\nhttps://a.b/c don't\n```\nDone", 60, 0)
     assert text_of(lines) == "Run:\n  let n = 42 // \"why\"\n  \n  say('it is', x1)\n  https://a.b/c don't\n\nDone"
     for i in 0..lines.len() { assert (lines[i].block == 1) == (i > 0 && i < 5) }
-    assert lines[1].pieces == [Piece { text: "let n = " }, Piece { text: "42", ink: .Code }, Piece { text: " " }, Piece { text: "// \"why\"", ink: .Soft }]
-    assert lines[3].pieces[1] == Piece { text: "'it is'", ink: .Live } && lines[4].pieces == [Piece { text: "https://a.b/c don't" }]
+    assert lines[1].pieces == [Piece { text: "let n = " }, Piece { text: "42", ink: .Num }, Piece { text: " " }, Piece { text: "// \"why\"", ink: .Soft }]
+    assert lines[3].pieces[1] == Piece { text: "'it is'", ink: .Str } && lines[4].pieces == [Piece { text: "https://a.b/c don't" }]
 }
 
 test "marks without a partner stay as they are" {
@@ -88,6 +88,39 @@ test "a command says what it is for, then itself, and gives way first" {
     assert join_text(lines_of(Item { kind: .Step, name: "make_a_chart", text: "sales", state: .Ok }, "", Look {}, 60)[0].pieces) == "used      make a chart  sales"
 }
 
+test "each step has the colour of its kind, and what it worked on that of a file, a text or a command" {
+    for (name, on, word, first, ink) in [("Read", "a.py", Ink.Read, "a.py", Ink.Path), ("Edit", "Makefile", Ink.Change, "Makefile", Ink.Path), ("Grep", "to do  in src", Ink.Search, "to do", Ink.Str), ("Bash", "npm test", Ink.Run, "npm", Ink.Func), ("WebFetch", "https://a.b/c", Ink.Search, "https://a.b/c", Ink.Link)] {
+        let row = lines_of(Item { kind: .Step, name: name.clone(), text: on.clone(), state: .Ok }, "", Look {}, 60)[0].pieces
+        assert row[0].ink == word && row[1] == Piece { text: first.clone(), ink }
+    }
+    let asks = Item { kind: .Step, name: "Bash", text: "npm test", wants_yes: true, state: .Running }
+    assert lines_of(asks, "", Look {}, 60)[0].pieces[0].ink is .Need
+    // A no is nothing that went wrong.
+    assert lines_of(Item { state: .Failed, why: vitals.core.REFUSED, output: vitals.core.SAID_NO, ..asks }, "", Look {}, 60)[0].pieces[0].ink is .Soft
+}
+
+test "a thin line stands beside what a step printed or changed, and takes no room" {
+    let item = Item { kind: .Step, name: "Bash", text: "ls", output: std.text.repeat("a\n", 9), state: .Ok }
+    for (one, ink) in [(item.clone(), Ink.Run), (Item { state: .Failed, ..item.clone() }, Ink.Bad), (Item { name: "Edit", diff: "-a\n+b", output: "", ..item.clone() }, Ink.Change)] {
+        for width in [30u64, 90] {
+            let lines = lines_of(one, "", Look {}, width)
+            assert lines[0].bar is .None && lines.len() > 2
+            for l in lines[1..] { assert l.bar == .Some(l.indent - 2) && l.bar_ink == ink }
+        }
+    }
+}
+
+test "output has the colours that its program sent, else ours, and copies as it was" {
+    let (output, tints) = untinted("\u{1b}[31mred\u{1b}[0m 1 error\nplain")
+    let sent = Item { kind: .Step, name: "Bash", text: "make", output, tints, state: .Ok }
+    let lines = lines_of(sent, "", Look {}, 60)
+    assert lines[1].pieces == [Piece { text: "red", ink: .Bad }, Piece { text: " 1 error", ink: .Quiet }] && text_of(lines).ends_with("red 1 error\n          plain")
+    let ours = lines_of(Item { tints: [], output: "1 error in 2 files\ndiff", ..sent.clone() }, "", Look {}, 60)
+    assert ours[1].pieces[0] == Piece { text: "1", ink: .Bad }
+    // A change shows more than its head.
+    assert lines_of(Item { output: std.text.repeat("diff --git a b\n", 30), text: "git diff", ..sent.clone() }, "", Look {}, 60).len() == 14
+}
+
 test "the end of a turn is one row for each result" {
     let check = Item { kind: .Note, name: "check", text: "Proved: `npm test` passed", output: "9 passed" }
     assert text_of(lines_of(check, "", Look {}, 60)) == "proved    npm test passed  ▸"
@@ -112,9 +145,12 @@ test "a message from another agent says whose it is" {
     assert text_of(lines_of(item, "Shop", Look {}, 60)) == "Shop\nFix the login\nand test it"
     item.why = "you"
     let mine = lines_of(item, "", Look {}, 60)
-    // Where there is room a blank row goes after it, and another one before it.
-    assert text_of(mine) == "Fix the login\nand test it\n"
-    assert text_of(lines_of(Item { gap: true, ..item.clone() }, "", Look {}, 60)) == "\n\nFix the login\nand test it\n"
+    assert text_of(mine) == "Fix the login\nand test it"
+    // Where there is room another blank row goes before it, and a thin line after something else.
+    assert text_of(lines_of(Item { gap: true, ..item.clone() }, "", Look {}, 60)) == "\n\nFix the login\nand test it"
+    let next = lines_of(Item { gap: true, parted: true, ..item.clone() }, "", Look {}, 60)
+    assert text_of(next) == "\n${std.text.repeat("─", 60)}\n\nFix the login\nand test it" && next[1].mute
+    assert text_of(lines_of(Item { gap: true, parted: true, ..item.clone() }, "", Look { tight: true }, 60)) == "\nFix the login\nand test it"
     for l in mine { assert l.pieces.is_empty() || l.pieces[0].ink is .Said }
     for l in lines_of(Item { why: "a7", ..item.clone() }, "Shop", Look {}, 60) { assert !(l.pieces[0].ink is .Said) }
     assert text_of(lines_of(item, "", Look { tight: true }, 60)) == "Fix the login\nand test it"
@@ -170,4 +206,45 @@ test "a very long line with many marks is laid out at once, and whole" {
         for l in lines { letters += join_text(l.pieces).replace(" ", "").len() }
         assert letters == 32_000 * "apointthatislong[1]".len()
     }
+}
+
+/// The parts of an answer that have a colour of their own.
+priv fn parts_of(text: str) -> str {
+    let out: Vec<str> = []
+    for l in formatted(text, 200, 0) { for p in l.pieces { if !(p.ink is .Text) { out.push("${"${p.ink}".replace("Ink.", "")}:${p.text}") } } }
+    std.text.join(out, " | ")
+}
+
+test "an answer has one colour for each kind of part, and sentences keep that of the text" {
+    assert parts_of("# One\n## Two\n### Three") == "Head:One | Below:Two | Below:Three"
+    assert parts_of("- **Rules:** see `a/b.py:42` and `total()`, **not** more\n1. **Do** it\n2. do it") == "Num:•  | Below:Rules: | Path:a/b.py:42 | Code:total() | Strong:not | Num:1.  | Below:Do | Num:2. "
+    assert parts_of("- [x] built\n- [ ] tried") == "Good:✓  | Num:☐ " && parts_of("It is **so**, and 5 of 7.") == "Strong:so"
+    assert parts_of("> Be *kind* and\n> ```\n> plain\n> ```") == "Slant:Be  | Slant:kind | Slant: and"
+    assert parts_of("See https://a.b/c_d_(e), or (http://a.b). https:// no, xhttp://a.b no") == "Link:https://a.b/c_d_(e) | Link:http://a.b"
+    assert parts_of("```diff\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- gone\n same\n```") == "Soft:diff | Soft:diff --git a/x b/x | Path:--- a/x | Path:+++ b/x | Word:@@ -1 +1 @@ | Bad:--- gone"
+}
+
+test "only what can hardly be anything else is a file or a folder" {
+    for path in ["tui/app.blood", "price.py", "price.py:42", "a.rs:4:2", "b.ts#L12", "~/shop", "./run", "../x", "web/", "/usr/bin/git", "*.ts", "Makefile", "pages/[id].tsx", "Cargo.toml", "REPORT.PDF"] { assert is_path(path) }
+    for other in ["", "/", "/compact", "fix/total", "and/or", "self.value", "total()", "a b.py", "https://a.b/c.html", "--file=a.py", "-x.py", "1.5", ".then", "v0.1.2", "a.py:b", "x = y.py"] { assert !is_path(other) }
+}
+
+priv fn in_frames(text: str, width: u64) -> Vec<Line> { formatted(text, width, 0, [], false, true) }
+
+test "code has a thin frame with its language in the upper edge, which takes no room from a line and is not copied" {
+    let lines = in_frames("```sh\nls\n\n```\nDone", 20)
+    assert text_of(lines) == "╭─ sh ${rule(13)}╮\n  ls\n  \n╰${rule(18)}╯\n\nDone"
+    assert [l.mute for l in lines] == [true, false, false, true, true, false] && [l.edge for l in lines] == [0u64, 19, 19, 0, 0, 0] && [l.block for l in lines] == [1u64, 1, 1, 1, 0, 0]
+    assert text_of(in_frames("```\nls", 8)) == "╭${rule(6)}╮\n  ls\n╰${rule(6)}╯"
+    // 16 cells for the text are all there, with a frame or without one. The right side stays open then.
+    for n in 12u64..18 {
+        let text = "```\n${std.text.repeat("x", n)}\n```"
+        let (bare, framed) = (formatted(text, 18, 0), in_frames(text, 18))
+        assert framed.len() == bare.len() + 2 && framed[1].pieces == bare[0].pieces && (framed[1].edge > 0) == (n < 15) && join_text(framed[0].pieces).ends_with("╮") == (n < 15)
+        assert formatted(text, 18, 0, [], true, true).len() == framed.len()
+    }
+    // A line that is broken anyway may leave the room for it.
+    assert in_frames("```\nxxxxxxxxxx xxxxxxxxxx\n```", 18)[2].edge == 17
+    // One in a quote has the line of the quote, and no second frame in it.
+    assert in_frames("> ```sh\n> ls\n> ```", 40) == formatted("> ```sh\n> ls\n> ```", 40, 0)
 }

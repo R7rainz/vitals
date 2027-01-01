@@ -97,11 +97,18 @@ fn Table.read(lines: [str]) -> Table {
         for c in 0..columns {
             let text = all[r].get_cloned(c) ?? ""
             let parts = [part.trim().clone() for part in std.text.split(text.replace("<br/>", "<br>").replace("<br />", "<br>"), "<br>")]
-            row.push([if r == 0 { [Piece { text: unmarked(p), ink: .Strong }] } else { inline(p) } for p in parts])
+            row.push([if r == 0 { [Piece { text: unmarked(p), ink: .Below }] } else { cell(p) } for p in parts])
         }
         rows.push(row)
     }
     Table { rows, sides }
+}
+
+/// One line of a cell below the names. A number has its own colour, so a column of them stands out.
+priv fn cell(text: str) -> Vec<Piece> {
+    let out = inline(text)
+    if is_number(join_text(out)) { for p in mut out { if p.ink is .Text { p.ink = .Num } } }
+    out
 }
 
 /// What a cell of the second row says, if anything.
@@ -151,7 +158,11 @@ fn shared(wants: Vec<u64>, room: u64, gap: u64) -> Option<Vec<u64>> {
     .Some(out)
 }
 
-fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
+/// A line of the frame of a table. Nobody wrote it, so it is not copied.
+priv fn across_table(from: str, to: str, wide: u64, indent: u64) -> Line { Line { indent, mute: true, pieces: [Piece { text: "$from${std.text.repeat("─", wide)}$to", ink: .Rule }] } }
+
+/// `framed` puts a thin frame around it where it fits beside the text.
+fn Table.draw(t: Table, width: u64, indent: u64, framed: bool, mut out: Vec<Line>) {
     let wants: Vec<u64> = []
     for c in 0..t.sides.len() {
         let most: u64 = 1
@@ -165,6 +176,8 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
     let .Some(widths) = shared(wants, room, gap) else { return t.draw_listed(width, indent, mut out) }
     let across = gap * std.u64.saturating_sub(widths.len(), 1)
     for w in widths { across += w }
+    let edge = if framed && across + 4 <= room { indent + across + 3 } else { 0 }
+    let (left, bar): (u64, Option<u64>) = if edge > 0 { (indent + 2, .Some(indent)) } else { (indent, .None) }
     let drawn: Vec<Vec<Line>> = []
     let parted = false
     for r in 0..t.rows.len() {
@@ -194,15 +207,17 @@ fn Table.draw(t: Table, width: u64, indent: u64, mut out: Vec<Line>) {
                 }
                 blank += spare - before + if c + 1 < widths.len() { gap } else { 0 }
             }
-            row.push(Line { indent, pieces })
+            row.push(Line { indent: left, bar, edge, pieces })
         }
         drawn.push(row)
     }
+    if edge > 0 { out.push(across_table("╭", "╮", across + 2, indent)) }
     for r in 0..drawn.len() {
         // Rows of one line are easy to follow without, and stay close enough to compare.
-        if r == 1 { out.push(ruled(indent + across, indent)) } else if r > 1 && parted { out.push(Line { mute: true }) }
+        if r == 1 { out.push(if edge > 0 { across_table("├", "┤", across + 2, indent) } else { ruled(indent + across, indent) }) } else if r > 1 && parted { out.push(Line { mute: true, indent: left, bar, edge }) }
         for l in drawn[r] { out.push(l.clone()) }
     }
+    if edge > 0 { out.push(across_table("╰", "╯", across + 2, indent)) }
 }
 
 /// Each row under its first cell, as lines of `name: value`, and a blank line between two rows. An empty cell says nothing.
@@ -212,7 +227,7 @@ priv fn Table.draw_listed(t: Table, width: u64, indent: u64, mut out: Vec<Line>)
     let left = if width < indent + 20 { indent } else { indent + 2 }
     for r in 1..t.rows.len() {
         if r > 1 { out.push(Line { mute: true }) }
-        let title: Vec<Piece> = [Piece { text: std.text.join([join_text(l) for l in t.rows[r][0]], " "), ink: .Strong }]
+        let title: Vec<Piece> = [Piece { text: std.text.join([join_text(l) for l in t.rows[r][0]], " "), ink: .Below }]
         let named = !join_text(title).trim().is_empty()
         if named { wrap(title, width, indent, indent, mut out) }
         let from: u64 = if named { 1 } else { 0 }

@@ -1,4 +1,4 @@
-/// Changed lines: new ones in the colour of what is alive, old ones in red, and the words that differ bold. Pure.
+/// Changed lines: new ones green, old ones red, and the words that differ bold. Pure.
 namespace vitals.tui
 
 /// How far below the last pair a new line may stand and still be what an old line became.
@@ -39,10 +39,13 @@ fn changed_lines(diff: str, width: u64, indent: u64, most: u64, mut out: Vec<Lin
 }
 
 /// One of them. `lit` says for each byte whether it is lit, or is empty.
-fn changed_line(line: str, lit: Vec<bool>, width: u64, indent: u64, mut out: Vec<Line>) {
-    let (sign, ink, word): (Ink, Ink, Ink) = if line.starts_with("+") { (.Live, .Live, .New) } else if line.starts_with("-") { (.Bad, .Soft, .Gone) } else { (.Soft, .Soft, .Soft) }
-    let pieces: Vec<Piece> = [Piece { text: line[0..std.num.min<u64>(line.len(), 1)].clone(), ink: sign }]
-    let from: u64 = 1
+fn changed_line(line: str, lit: Vec<bool>, width: u64, indent: u64, mut out: Vec<Line>) { wrap(signed(line, lit), width, indent, indent + 1, mut out) }
+
+/// Its pieces, not yet broken.
+fn signed(line: str, lit: Vec<bool>) -> Vec<Piece> {
+    let (ink, word): (Ink, Ink) = if line.starts_with("+") { (.Good, .New) } else if line.starts_with("-") { (.Bad, .Gone) } else { (.Quiet, .Quiet) }
+    let pieces: Vec<Piece> = []
+    let from: u64 = 0
     while from < line.len() {
         let on = is_lit(lit, from)
         let to = from + 1
@@ -50,7 +53,7 @@ fn changed_line(line: str, lit: Vec<bool>, width: u64, indent: u64, mut out: Vec
         pieces.push(Piece { text: line[from..to].clone(), ink: if on { word } else { ink } })
         from = to
     }
-    wrap(pieces, width, indent, indent + 1, mut out)
+    pieces
 }
 
 priv fn is_lit(lit: Vec<bool>, i: u64) -> bool { i < lit.len() && lit[i] }

@@ -70,7 +70,7 @@ export const computer = {
 
 /// A few of config/themes.blood, with the colours from there. A test compares them, and counts all.
 export const themes = {
-  title: "Fourteen looks, or your own.",
+  title: "Fifteen looks, or your own.",
   text: "`/theme` shows each of them on the whole app while you choose, also catppuccin, dracula, onedark, rosepine, kanagawa and solarized. You can set single colours too, or tell an agent: “take the nord theme”.",
   all: [
     { name: "gruvbox", accent: "#B8BB26", need: "#FABD2F", background: "#282828", text: "#EBDBB2", strong: "#FBF1C7", soft: "#928374" },

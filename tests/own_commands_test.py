@@ -381,7 +381,7 @@ class Hands(unittest.TestCase):
         app = self.open()
         self.see(app, "auto")
         app.keys(*"/mcp ")
-        shown = self.see(app, "ready, starts when an agent needs it")
+        shown = self.see(app, "ready when an agent needs it")
         self.assertIn(tui_test.squeeze("Its kind of address (sse)"), shown)
         app.keys(ENTER)
         self.see(app, "Enter switches it on")
