@@ -554,6 +554,43 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}
         with open(f"{self.home}/data/drafts.json") as f:
             self.assertEqual(json.load(f), {})
 
+    def test_unsent_text_stays_in_its_window_until_that_is_gone(self):
+        first = self.open()
+        first.keys("step mauve", ENTER)
+        self.see(first, "Test answer from one", 15)
+        first.keys("for this chat")
+        new = self.open(words=("new",))
+        self.see(new, "What should be done in")
+        new.keys("for a new one")
+        time.sleep(1.5)  # both lie on the disk
+        for app in (first, new):
+            app.read(0.1)
+        with open(f"{self.home}/data/drafts.json") as f:
+            self.assertEqual(sorted(json.load(f).values()), ["for a new one", "for this chat"])
+        second = self.open()
+        shown = self.see(second, "Write to step mauve")
+        for text in ("for this chat", "for a new one"):
+            self.assertNotIn(squeeze(text), shown)
+        # One that sends its own text for the same chat takes none of the others away, and neither does its end.
+        second.keys("step two", ENTER)
+        self.until(lambda: "step two" in self.said(self.call("GET", "/api/state")["agents"][0]["id"]))
+        self.see(second, "Write to step mauve")
+        # It is closed with a text of its own, and the next one has that, though the first one still has another for this chat.
+        second.keys("of the second one")
+        self.see(second, "of the second one")
+        second.keys(ESC, "q")
+        self.assertEqual(second.end(), 0)
+        third = self.open()
+        self.assertNotIn(squeeze("for this chat"), self.see(third, "of the second one"))
+        third.keys("\x15")
+        self.see(third, "Write to step mauve")
+        third.keys(ESC, "q")
+        self.assertEqual(third.end(), 0)
+        os.kill(first.pid, signal.SIGKILL)
+        again = self.open()
+        self.see(again, "for this chat")
+        self.see(new, "for a new one")
+
     def test_work_cut_off_by_a_crash_goes_on(self):
         app = self.open()
         self.see(app, "No agents yet")

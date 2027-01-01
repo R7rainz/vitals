@@ -14,6 +14,12 @@ pub fn user_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/no
 /// The file this program runs from, to start it again. Linux marks it as deleted once an update has put a new one in its place.
 pub fn own_program() -> str needs { std.sys.Process } fails { std.sys.IoError } { without_mark(std.sys.Process.self_path()?) }
 
+/// What tells the file at `path` from one that takes its place, or nothing when there is none.
+pub fn mark_of(path: str) -> str needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(std.sys.Fs.resolve(path) ?? return "") ?? return ""
+    if s.kind is .File { "${s.inode} ${s.len} ${s.modified.ns}" } else { "" }
+}
+
 fn without_mark(path: str) -> str { (std.text.strip_suffix(path, " (deleted)") ?? path).clone() }
 
 pub fn now_ms() -> u64 needs { std.sys.Clock } {

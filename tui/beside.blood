@@ -21,6 +21,8 @@ pub struct Beside {
     pub silent: bool = false
     /// Not empty when this app runs in a pane that Vitals opened, see `vitals.panes.MARK`.
     pub mark: str = ""
+    /// This app goes on for an older one, see follow.blood.
+    pub follows: bool = false
     /// The person did something in this pane, so it is theirs now.
     pub touched: bool = false
     /// The settings are known, so what the person wants is too.
@@ -39,12 +41,12 @@ pub struct Beside {
 /// Go on in tmux with chat `id`, after `install` ran when it is not empty.
 pub struct Tmux { pub install: Vec<str>, pub id: str }
 
-pub fn Beside.here() -> Beside needs { std.sys.Env, std.sys.Fs } {
+pub fn Beside.here() -> Beside needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let vars: Map<str, str> = Map.new()
     for (name, value) in std.sys.Env.vars() { vars.insert(name.clone(), value.clone()) }
     let place = vitals.panes.place_in(vars)
     let setup = if place.has_panes() { vitals.panes.Setup {} } else { vitals.panes.setup_here() }
-    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "", app: vitals.panes.app_in(vars), silent: vars.get_cloned("VITALS_NOTIFY") == .Some("off") }
+    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "", app: vitals.panes.app_in(vars), silent: vars.get_cloned("VITALS_NOTIFY") == .Some("off"), follows: vars.get_cloned(FOLLOWS) == .Some("${std.sys.Process.pid()}") }
 }
 
 /// Opens a chat in a pane because the person asked for it.

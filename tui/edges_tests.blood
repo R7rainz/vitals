@@ -31,6 +31,27 @@ test "the message box is closed all around at every width, with one line of text
     }
 }
 
+test "beside the list nothing touches the line of the list or the edge of the window, and the menu hides the list below it" {
+    for (width, high) in [(80u64, 24u16), (90, 30), (103, 30), (120, 34), (160, 44)] {
+        let app = ready(width)
+        app.go("a")
+        app.write()
+        app.list_open = true
+        app.pane = .List
+        app.fit(width, high.to_u64(), 10_000)
+        assert app.body_left() > 0 && app.margin() >= 3
+        let rows = picture_of(mut app, width.to_u16(), high).lines()
+        let tops = [r.clone() for r in rows if r.contains("╭")]
+        assert tops.len() == 1 && tops[0].contains("│ ") && !tops[0].contains("│╭") && tops[0].trim_end().str_width() < width
+        app.menu = true
+        let with_menu = picture_of(mut app, width.to_u16(), high).lines()
+        let top = with_menu.find_index({ r => r.contains("─ Keys ─") }) ?? 0
+        let end = with_menu.len() - app.foot_rows()
+        assert top > 0
+        for r in with_menu[top..end] { assert r.starts_with(" ╭") || r.starts_with(" │") || r.starts_with(" ╰") }
+    }
+}
+
 test "the line beside the list goes from the top to the bottom, and nothing of the list stands in it" {
     let app = ready(160)
     app.go("a")

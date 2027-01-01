@@ -37,20 +37,26 @@ fn untinted(text: str) -> (str, Vec<Tint>) {
 
 priv fn Shade.ink(s: Shade) -> Ink { if s.dim { .Soft } else if s.hue is .Quiet && s.bold { .Strong } else { s.hue } }
 
-/// `1;31`, `38;5;208` or `38;2;255;128;0`. Grounds, lines under a text and what nobody knows change nothing.
+/// `1;31`, `38;5;208`, `38;2;255;128;0` or `38:2::255:128:0`. Grounds, lines under a text with their colours, and what nobody knows change nothing.
 priv fn Shade.take(mut s: Shade, codes: str) {
-    let all = [std.num.parse_u64(c) ?? 0 for c in std.text.split(codes.replace(":", ";"), ";")]
+    let all = std.text.split(codes, ";")
     let i: u64 = 0
     while i < all.len() {
-        let c = all[i]
+        // Colons keep together what belongs to one code: `4:2` are two lines under the text, and no code 2.
+        let own = [std.num.parse_u64(x) ?? 0 for x in std.text.split(all[i], ":")]
+        let (c, alone) = (own[0], own.len() == 1)
         i += 1
-        if c == 38 || c == 48 {
-            let (kind, first) = (all.get_cloned(i) ?? 0, all.get_cloned(i + 1) ?? 0)
-            let hue = if kind == 5 { ink_of_number(first) } else { ink_of_mix(first, all.get_cloned(i + 2) ?? 0, all.get_cloned(i + 3) ?? 0) }
-            if c == 38 { s.hue = hue }
-            i += if kind == 5 { 2 } else { 4 }
+        if c == 38 || c == 48 || c == 58 {
+            let told = if alone { [std.num.parse_u64(x) ?? 0 for x in all[i..std.num.min<u64>(i + 4, all.len())]] } else { own[1..].to_vec() }
+            let kind = told.get_cloned(0) ?? 0
+            // With colons a mix may name its space of colours before its three numbers.
+            let at: u64 = if kind == 2 && told.len() > 4 { 2 } else { 1 }
+            let first = told.get_cloned(at) ?? 0
+            if c == 38 { s.hue = if kind == 5 { ink_of_number(first) } else { ink_of_mix(first, told.get_cloned(at + 1) ?? 0, told.get_cloned(at + 2) ?? 0) } }
+            if alone { i += if kind == 5 { 2 } else { 4 } }
             continue
         }
+        if !alone { continue }
         match c {
             0 => s = Shade {}
             1 => s.bold = true
