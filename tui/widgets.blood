@@ -121,8 +121,7 @@ fn App.account_now(a: App) -> Option<vitals.daemon.Limits> {
     let .Some(w) = a.numbers else { return .None }
     let mine = if a.find(a.cursor) is .Some(i) { a.agents[i].account.clone() } else { "" }
     if w.limits.find({ l => l.id == mine }) is .Some(x) { return .Some(x) }
-    let all = [vitals.accounts.Account { id: l.id.clone(), kind: l.kind.clone(), enabled: l.state != "off" } for l in w.limits]
-    let health = [vitals.accounts.Health { id: l.id.clone(), down: if l.state is "ready" | "off" { "" } else { l.state.clone() }, until: if l.state == "login" { 0 } else { l.resets }, windows: l.windows.clone() } for l in w.limits]
+    let (all, health) = limits_of(w)
     let first = vitals.accounts.ready_order(all, health, a.now / 1000, a.model_now(), "").get_cloned(0) ?? return .None
     w.limits.find({ l => l.id == first })
 }

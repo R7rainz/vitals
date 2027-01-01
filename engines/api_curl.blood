@@ -8,6 +8,10 @@ const MAX_ERROR_BODY: u64 = 16 * 1024
 /// Longest wait believed from a provider. A larger number is a mistake, and could overflow later sums.
 const MAX_RETRY_AFTER_S: u64 = 30 * 24 * 3600
 
+/// How curl ends without a connection: no address for the name or the proxy, nobody there, no answer in time, or cut off before one. Not a
+/// certificate that is wrong: that does not pass.
+const LOST: Vec<u8> = [5, 6, 7, 28, 35, 52, 56]
+
 priv struct Request {
     url: str
     /// Whole header lines. One of them holds the key.
@@ -27,6 +31,8 @@ priv struct Answer {
     retry_after: u64 = 0
     /// The error page, or curl's own words when there was none.
     problem: str = ""
+    /// curl found nobody, or lost them before any answer.
+    is_lost: bool = false
     /// The person wants something read at once, so nobody waits for the rest.
     was_cut: bool = false
 }
@@ -89,7 +95,8 @@ priv fn send_request(q: Request, mut reply: Reply, mail: std.sync.Shared<std.syn
     if !held.is_empty() { emit(vitals.core.Event.of("delta", held)) }
     let said = std.bytes.Bytes.new()
     while (child.read_stderr_some(mut said) ?? 0) > 0 {}
-    let _ = child.wait() ?? std.sys.Exit.Unknown
+    let exit = child.wait() ?? std.sys.Exit.Unknown
+    answer.is_lost = answer.status == 0 && exit is .Code { code } && LOST.contains(code)
     if answer.problem.is_empty() { answer.problem = (said.to_str() ?? "").trim() }
     if sent is .Err(_) && answer.problem.is_empty() { answer.problem = "curl ended early" }
     answer

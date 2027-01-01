@@ -2,6 +2,13 @@
 
 What changed for people who use Vitals, the newest version first. In Vitals: `/changelog`.
 
+## Unreleased
+
+### New
+
+- Near a limit you can let a message wait. From 95% on, when no other account has room, a line over the message box says how full the limit is and when it starts over. `Ctrl+R` puts your message off until then, and `Enter` still sends it at once. It goes by itself, also when you have closed the window or started Vitals again. `Ctrl+R` in an empty box puts off what you sent while the agent works and it has not read, or takes back what you put off.
+- When the connection is lost, the agent waits and goes on by itself as soon as it is back. Before, the turn ended with an error.
+
 ## 0.1.2 (2027-01-01)
 
 Long conversations made short, your MCP servers, and your files and commands right in a message.

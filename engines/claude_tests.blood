@@ -192,6 +192,24 @@ priv fn end(fault: str, status: u64) -> Option<Ending> {
     std.mem.take(mut read.ending)
 }
 
+test "without a connection the work waits, and every answer of a server is a failure as before" {
+    // As Claude Code 2.1 ends when nothing answers, and when something refuses.
+    for (code, status, waits) in [("connection_failed", "null", true), ("connection_failed", "502", false), ("request_forbidden", "403", false), ("", "529", false)] {
+        let read = ClaudeRead { account: "main" }
+        let _ = translate(mut read, "{\"type\":\"result\",\"is_error\":true,\"api_error_status\":$status,\"api_error\":\"$code\",\"result\":\"API Error: words\"}")
+        assert (read.ending is .Some(.Offline)) == waits && (read.ending is .Some(.Failed(_))) != waits
+    }
+}
+
+test "what Claude Code says in the model's place about a lost connection is no answer" {
+    // As 2.1.358 writes it just before the result.
+    for (code, says) in [("connection_failed", 0u64), ("overloaded", 1)] {
+        let read = ClaudeRead { account: "main" }
+        let out = translate(mut read, "{\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"API Error: words\"}]},\"error\":\"server_error\",\"is_api_error_message\":true,\"api_error\":\"$code\"}")
+        assert out.filter({ e => e.kind == "say" }).len() == says && out.len() == says
+    }
+}
+
 test "the code of a failure counts more than its words" {
     assert end("authentication_failed", 0) is .Some(.AccountDown { reason: "login", .. }) && end("account_on_hold", 403) is .Some(.AccountDown { reason: "login", .. })
     assert end("rate_limit", 429) is .Some(.AccountDown { reason: "limit", .. }) && end("billing_error", 400) is .Some(.AccountDown { reason: "limit", .. })
@@ -372,4 +390,20 @@ test "a command that outlived Claude Code is called by its name when it is known
     let b = Notebook {}
     b.add(Note { id: 0, text: "", hold: true })
     assert b.holds && b.unread.is_empty()
+}
+
+test "a note goes back at once while no engine has it, and else only when the engine says that it never reads it" {
+    let b = Notebook {}
+    for (id, text) in [(1u64, "one"), (2, "two")] { b.add(Note { id, text: text.clone(), yours: true }) }
+    assert b.call_back(1) is .Some(e) && e.kind == GIVEN_BACK && e.call == "1" && b.call_back(1) is .None
+    assert [n.id for n in b.new_since([])] == [2] && b.call_back(2) is .None && b.backs == [2] && b.unread.len() == 1
+    assert b.give_back(2) is .Some(_) && b.give_back(2) is .None && b.unread.is_empty() && !b.hurries().0
+    // As Claude Code 2.1.358 answers.
+    let read = ClaudeRead { account: "a" }
+    let yes = r#"{"type":"control_response","response":{"subtype":"success","request_id":"back:7","response":{"cancelled":true,"message_uuid":"00000000-0000-4000-8000-000000000007"}}}"#
+    let said = translate(mut read, yes)
+    assert said.len() == 1 && said[0].kind == GIVEN_BACK && said[0].call == "7" && read.yes_to.is_empty()
+    let error = r#"{"type":"control_response","response":{"subtype":"error","request_id":"back:7","error":"message_uuid must be a string"}}"#
+    for no in [yes.replace("true", "false"), error] { assert translate(mut read, no).is_empty() && read.no_to.is_empty() }
+    assert back_line(7).contains("\"message_uuid\":\"00000000-0000-4000-8000-000000000007\"")
 }

@@ -112,3 +112,24 @@ test "times that cannot be are forgotten, also when they were saved" {
         assert !saved[0].is_down(NOW, "")
     }
 }
+
+test "a message can only wait for a limit when no account has room, and then for the one that is over first" {
+    let two = [Account { id: id.clone(), kind: "test" } for id in ["a", "b"]]
+    let week = Health { id: "a" }
+    week.apply(told("limit", "{\"windows\":[{\"name\":\"five_hour\",\"used\":0.95,\"resets\":${NOW + 50}},{\"name\":\"seven_day\",\"used\":0.96,\"resets\":${NOW + 900}}]}"), NOW)
+    // Both of one account have to be over.
+    assert no_room([two[0].clone()], [week.clone()], NOW, "") is .Some(w) && (w.name, w.used, w.resets) == ("seven_day", 0.96, NOW + 900)
+    assert no_room([two[0].clone()], [week.clone()], NOW + 900, "") is .None && no_room([two[0].clone()], [used("a", 0.949, NOW + 50)], NOW, "") is .None
+    // Another one has room, or has it sooner.
+    assert no_room(two, [week.clone()], NOW, "") is .None
+    assert no_room(two, [week.clone(), used("b", 1.0, NOW + 70)], NOW, "") is .Some(w) && (w.name, w.resets) == ("limit", NOW + 70)
+    // One that is out says until when, one without a login never, and one that only did not answer may have room.
+    assert no_room(two, [week.clone(), Health { id: "b", ..down("limit", NOW + 80) }], NOW, "") is .Some(w) && (w.name, w.used, w.resets) == ("", 1.0, NOW + 80)
+    assert no_room(two, [week.clone(), Health { id: "b", ..down("login", 0) }], NOW, "") is .Some(w) && w.resets == NOW + 900
+    assert no_room(two, [week.clone(), Health { id: "b", ..down("error", 0) }], NOW, "") is .None
+    two[1].enabled = false
+    assert no_room(two, [week.clone()], NOW, "") is .Some(_) && no_room([], [], NOW, "") is .None
+    // That of another model says nothing.
+    let opus = Health { id: "a", windows: [Window { name: "o", used: 1.0, resets: NOW + 50, scoped: true, models: ["opus"] }] }
+    assert no_room([two[0].clone()], [opus.clone()], NOW, "claude-opus-5-6") is .Some(_) && no_room([two[0].clone()], [opus.clone()], NOW, "claude-haiku-5-5") is .None
+}
