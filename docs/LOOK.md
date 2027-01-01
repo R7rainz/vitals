@@ -106,7 +106,7 @@ All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
   something at once, without a question, looks at `App.held` too.
 - **The place** is the folder from `~` on and the Git branch, in the inks of both. Where the agent works elsewhere it is `works in ~/shop-login   branch fix/login
   worktree`. It stands at the right of the name, or in a row of its own under it where both do not fit. What gives way first are the words `branch` and `works`,
-  then the middle of the path. The last folder and the branch stay the longest (`place_pieces`). Without a row above the chat it is in the last row.
+  then the middle of the path. The last folder and the branch stay the longest (`place_pieces`). A low window cuts it beside the name. Never in the last row.
 - **The last row** says what the next message goes to: mode, model, effort. While a turn runs on in another mode it says both, such as
   `auto, then plan` (`Agent.runs_in`). At its right stand the keys, until the person has used a
   command and writes. Then, with the list closed, the numbers stand there.

@@ -15,8 +15,8 @@ struct Workplace {
     pub away: bool = false
 }
 
-/// A row of its own under the name, beside the name, or the last row of the app, where nothing is above the chat or there is no room.
-enum Stands { Under, Beside, Foot }
+/// A row of its own under the name, or beside the name, where a low window cuts it. In `/agents` each agent has its place in its own row.
+enum Stands { Under, Beside, Rows }
 
 fn App.place_of(a: App, x: vitals.core.Agent) -> Workplace {
     if a.is_away(x) { return Workplace { away: true, ..a.place_in(x.at) } }
@@ -37,13 +37,10 @@ fn App.place_now(a: App) -> Workplace {
 }
 
 fn App.place_stands(a: App) -> Stands {
-    if !a.shows_chat() { return .Foot }
+    if a.accounts is .Some(_) || a.page is .Some(_) || (a.is_overview() && a.find(a.cursor) is .Some(_)) { return .Rows }
     let name = if a.find(a.chat_id()) is .Some(i) { a.agents[i].name.str_width() } else { NAME_LEAST }
-    if name + NEWS + 2 * APART + wide_of_place(a.place_now(), a.user_home) + 2 * a.margin() <= a.main_width() { .Beside } else if a.is_roomy() { .Under } else { .Foot }
+    if name + NEWS + 2 * APART + wide_of_place(a.place_now(), a.user_home) + 2 * a.margin() <= a.main_width() || !a.is_roomy() { .Beside } else { .Under }
 }
-
-/// Each agent in `/agents` has its place in its own row. Not for `place_stands`: how high those rows are goes by `place_rows`.
-fn App.lists_places(a: App) -> bool { a.is_overview() && a.width >= HAS_BARS && a.agent_rows() > 1 && a.find(a.cursor) is .Some(_) }
 
 fn App.place_rows(a: App) -> u64 { if a.place_stands() is .Under { 1 } else { 0 } }
 
@@ -54,26 +51,24 @@ priv fn wide_of_place(p: Workplace, home: str) -> u64 { join_text(place_pieces(p
 fn place_pieces(p: Workplace, home: str, width: u64) -> Vec<Piece> {
     let path = short_dir(p.dir, home)
     let folder = last_part(path)
-    let least = if folder.is_empty() || folder == path { path.clone() } else { "…/$folder" }
+    let least = short_path(path)
     // What is left out, one after the other.
     for gone in 0..5 {
         let lead = if !p.away || gone > 2 { "" } else if gone < 2 { WORKS_IN.clone() } else { WORKS_IN[6..].clone() }
         let word = if p.branch.is_empty() { "" } else if p.away && gone == 0 { "   branch " } else { "   " }
         let after = if p.copy && gone < 4 { "   $WORKTREE" } else { "" }
         let rest = lead.str_width() + word.str_width() + p.branch.str_width() + after.str_width()
-        if rest + std.num.min<u64>(if gone < 2 { path } else { least }.str_width(), path.str_width()) > width { continue }
-        return [Piece { text: lead, ink: .Soft }, Piece { text: short_path(path, width - rest), ink: .Path }, Piece { text: word, ink: .Soft }, Piece { text: p.branch.clone(), ink: .Kind }, Piece { text: after.clone(), ink: .Soft }]
+        let shown = if rest + path.str_width() <= width { path.clone() } else if gone < 2 { continue } else { least.clone() }
+        if rest + shown.str_width() > width { continue }
+        return [Piece { text: lead, ink: .Soft }, Piece { text: shown, ink: .Path }, Piece { text: word, ink: .Soft }, Piece { text: p.branch.clone(), ink: .Kind }, Piece { text: after.clone(), ink: .Soft }]
     }
     if folder.str_width() > width { [] } else { fit_pieces([Piece { text: folder, ink: .Path }, Piece { text: if p.branch.is_empty() { "" } else { "   ${p.branch}" }, ink: .Kind }], width) }
 }
 
-/// A path without its middle: `~/Doc…/shop-link`. `width` has room for its last folder at least.
-priv fn short_path(path: str, width: u64) -> str {
-    if path.str_width() <= width { return path.clone() }
-    let folder = last_part(path)
-    let head = std.u64.saturating_sub(width, folder.str_width() + 1)
-    // One or two letters of its beginning say nothing.
-    "${if head < 4 { "…" } else { ui.tokens.fit(path, head, .Right) }}/$folder"
+/// A path without its middle: `~/…/shop-link`.
+priv fn short_path(path: str) -> str {
+    let short = "${if path.starts_with("~") { "~" } else { "" }}/…/${last_part(path)}"
+    if short.str_width() < path.str_width() { short } else { path.clone() }
 }
 
 /// Beside an agent in the list, where not much fits: the branch of a copy of its own, or of the place where it works instead.

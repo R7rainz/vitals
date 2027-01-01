@@ -47,10 +47,14 @@ fn App.news_of(a: App, x: vitals.core.Agent) -> str {
 fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let room = a.main_width() - 2 * a.margin()
     let asks = a.top_asks()
-    let (place, stands) = (place_pieces(a.place_now(), a.user_home, room), a.place_stands())
-    let beside = if stands is .Beside { join_text(place).str_width() + APART } else { 0 }
-    let rest = std.u64.saturating_sub(room, beside + if asks is .Some(w) { w.words.str_width() + APART } else { 0 })
     let (lead, title, more) = a.title()
+    let free = std.u64.saturating_sub(room, if asks is .Some(w) { w.words.str_width() + APART } else { 0 })
+    let stands = a.place_stands()
+    // In a low window the name keeps a part of the row, and the place is cut to the rest.
+    let named = std.num.min<u64>(title.str_width(), std.num.max<u64>(room / 3, NAME_LEAST)) + APART
+    let place = match stands { .Under => place_pieces(a.place_now(), a.user_home, room), .Beside => place_pieces(a.place_now(), a.user_home, std.u64.saturating_sub(free, named)), .Rows => [] }
+    let beside = if stands is .Beside && !place.is_empty() { join_text(place).str_width() + APART } else { 0 }
+    let rest = std.u64.saturating_sub(free, beside)
     // Who leads it gives way first, then what else there is to say. Of the name something always stays.
     let before = if lead.is_empty() || lead.str_width() + 2 + title.str_width() > rest { "" } else { "$lead  " }
     let name = ui.tokens.fit(title, rest, .Right)
