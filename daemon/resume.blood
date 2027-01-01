@@ -189,7 +189,8 @@ fn with_unread_as(prompt: str, events: Vec<vitals.core.Event>, full: str -> str)
     let due: Vec<str> = []
     let theirs = false
     for (text, from, mode) in m.due {
-        let request = m.asked.contains((text.clone(), from.clone(), mode.clone()))
+        // What helpers did is no task, whatever turn it came with.
+        let request = from != "helpers" && m.asked.contains((text.clone(), from.clone(), mode.clone()))
         let words = if request { full(text) } else { text.clone() }
         theirs = theirs || (request && from == "you")
         due.push(if from == "you" { words } else if request { "Your task, from $from and not from the person:\n$words" } else { "From $from, not from the person:\n$words" })
@@ -312,10 +313,11 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // Nor its request, when the person did not end it for good. An engine that had begun may have read that: said twice is better
                 // than lost.
                 let told = std.mem.take(mut m.told)
-                // After a failure the person sends that one again, but not what was told with it: they do not see that this failed too.
+                // After a failure the person sends that one again, but not what was told with it: they do not see that this failed too. Nor does
+                // anybody send the results of helpers again.
                 if e.kind == "error" && m.asked.len() > 0 {
                     let own = m.asked[m.asked.len() - 1].clone()
-                    told = told.filter { w => w != own }
+                    told = told.filter { w => w != own || w.1 == "helpers" }
                 }
                 let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF || e.kind == "error") && !told.is_empty()
                 if unheard { m.given = move told }
@@ -378,6 +380,8 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 }
                 room = false
                 m.given = std.mem.take(mut m.left)
+                // The person may stop this turn before it begins, but not what the helpers did. That is reported only once.
+                if e.why == "helpers" && !vitals.core.is_go_on(e) { m.given.push((vitals.core.told(e.text, e.detail), e.why.clone(), e.mode.clone())) }
                 for i in 0..m.waiting.len() { if m.waiting[i].0 == said { let _ = try m.waiting.remove(i); break } }
                 m.held = if asks { m.waiting.filter { w => w.1 != "you" } } else { [] }
                 if asks { m.waiting = m.waiting.filter { w => w.1 == "you" } }

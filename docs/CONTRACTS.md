@@ -487,6 +487,7 @@ Each piece of work that a helper finished for its lead is reported once (`Hub.co
   `Agent.unheard`: `at` is the number of its last event, `how` the words for its end. It comes with the next report that includes this helper. What the
   person talks about with a helper is not reported.
 - A lead that the person stopped is not woken. It hears what it missed as soon as its next turn has begun, in a turn of its own after that one.
+- When the turn that brings results is stopped or fails before its engine began, they come with the next prompt.
 - A lead that stops a helper at work is not told that it stopped. What the helper had finished before is reported all the same.
 - The report also names a helper whose result is there and waits for the others of its turn.
 
