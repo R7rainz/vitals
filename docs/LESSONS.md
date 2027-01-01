@@ -235,7 +235,7 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   saved check of that project then ran in the stranger's folder. Ask `vitals.core.project_at`, which also asks the project.
 
 - **A switch to fewer rights missed every process that was about to begin or had just answered.** Each place read the mode at its own time. Let the
-  work begin with one event under the lock of the switch (`begin_turn`), and try the switch in every wait before and after a turn: the save, the check, the repair.
+  work begin with one event under the lock of the switch (`take_mode`), and try the switch in every wait before and after a turn: the save, the check, the repair.
 
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
