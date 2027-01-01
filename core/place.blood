@@ -2,8 +2,10 @@
 /// how the record follows. Pure: the folders are looked at in engines/place.blood.
 namespace vitals.core
 
-/// Commands without a folder start in the agent's own one. A single one in between, such as a look at the clock, is no way back.
+/// So many commands in a row that run in the agent's own folder. A single one in between, such as a look at the clock, is no way back.
 const BACK_AFTER: u64 = 3
+/// Instead of a folder that only the shell knows, or that is none. Such a step changes nothing: the last place that was certain stays.
+pub const UNTOLD: str = "?"
 
 /// A step that changes the one file it names, by the names of each engine.
 pub fn writes_file(tool: str) -> bool { tool is "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "write_file" | "edit_file" }
@@ -13,8 +15,14 @@ pub fn runs_command(tool: str) -> bool { tool is "Bash" | "run_command" }
 
 /// A step happens at `Event.at`. What changes a file or names a folder counts at once.
 fn Agent.goes(mut a: Agent, e: Event) {
+    if e.at == UNTOLD { return }
     if !e.at.is_empty() {
-        a.at = if e.at == a.dir { "" } else { e.at.clone() }
+        let to = if e.at == a.dir { "" } else { e.at.clone() }
+        if to != a.at {
+            a.left = a.at.clone()
+            a.moved_by = e.call.clone()
+        }
+        a.at = to
         a.back = 0
     } else if !a.at.is_empty() && runs_command(e.tool) {
         a.back += 1
@@ -23,6 +31,13 @@ fn Agent.goes(mut a: Agent, e: Event) {
             a.back = 0
         }
     }
+}
+
+/// A step that was refused did not happen, and so no move did.
+fn Agent.stays(mut a: Agent, e: Event) {
+    if e.why != REFUSED || e.call.is_empty() || e.call != a.moved_by { return }
+    a.at = a.left.clone()
+    a.moved_by = ""
 }
 
 /// The file in the input of a step. A long input is cut, so it may not be whole JSON any more.
@@ -38,29 +53,37 @@ pub fn named_file(input: str) -> str {
     ""
 }
 
-/// The folders that `command` goes to with `cd` or `git -C`, the first one first, for a shell that starts in `dir`. `user` is the person's
-/// home folder. The text comes from a model: nothing of it is run, and a path that only the shell would know is left out.
-pub fn named_folders(command: str, dir: str, user: str) -> Vec<str> {
+/// The folders that `command` goes to with `cd` or `git -C`, the first one first, for a shell that starts in `dir`, and the one where that shell is
+/// in the end. `user` is the person's home folder. The text comes from a model: nothing of it is run. `UNTOLD` stands for a path that only the
+/// shell would know, and `dir` can be that too.
+pub fn named_folders(command: str, dir: str, user: str) -> (Vec<str>, str) {
     let (out, at): (Vec<str>, str) = ([], dir.clone())
+    // Where it was before each bracket that is open. What happens in them is over with them.
+    let outside: Vec<str> = []
     for words in commands_in(command) {
+        if words[0] == "(" { outside.push(at.clone()) }
+        if words[0] == ")" { at = outside.pop() ?? at }
         let first: u64 = 0
         while first < words.len() && (words[first] is "then" | "do" | "else" | "!" | "{" | "time" | "command" | "exec" || is_assignment(words[first])) { first += 1 }
         let name = words.get_cloned(first) ?? continue
         let i = first + 1
-        if name == "cd" || name == "pushd" {
+        if name is "cd" | "pushd" | "popd" {
             while i < words.len() && words[i] is "-P" | "-L" | "--" { i += 1 }
-            at = shell_path(words.get_cloned(i) ?? continue, at, user) ?? continue
+            at = if name == "popd" { UNTOLD } else { shell_path(words.get_cloned(i) ?? "~", at, user) }
             out.push(at.clone())
+        } else if name == "exit" {
+            // Claude Code learns the folder from a shell that gets to its end.
+            at = UNTOLD
         } else if name == "git" {
             let to = ""
             while i < words.len() && words[i].starts_with("-") {
-                if words[i] == "-C" { to = shell_path(words.get_cloned(i + 1) ?? "", if to.is_empty() { at } else { to }, user) ?? to }
+                if words[i] == "-C" { to = shell_path(words.get_cloned(i + 1) ?? "", if to.is_empty() { at } else { to }, user) }
                 i += if words[i] is "-C" | "-c" { 2 } else { 1 }
             }
             if !to.is_empty() { out.push(to) }
         }
     }
-    out
+    (out, at)
 }
 
 /// `name=value` before a command.
@@ -69,13 +92,14 @@ priv fn is_assignment(word: str) -> bool {
     at > 0 && !word.starts_with("-") && !word[0..at].contains("/")
 }
 
-priv fn shell_path(word: str, at: str, user: str) -> Option<str> {
+priv fn shell_path(word: str, at: str, user: str) -> str {
     let path = word.clone()
     for home in ["~", "$$HOME", "$${HOME}"] { if path == home || path.starts_with("$home/") { path = "$user${path[home.len()..]}" } }
-    if path.is_empty() || path.starts_with("-") || path.starts_with("~") || path.contains("$$") || path.contains("`") || path.contains("*") { .None } else { .Some(std.path.join(at, path)) }
+    if path.is_empty() || path.starts_with("-") || path.starts_with("~") || path.contains("$$") || path.contains("`") || path.contains("*") || (at == UNTOLD && !path.starts_with("/")) { UNTOLD } else { std.path.join(at, path) }
 }
 
-/// The words of each simple command, without their quotes. What follows a `<<` is text for a program, so it ends there.
+/// The words of each simple command, without their quotes, and each bracket as one of its own. What follows a `<<` is text for a program, so it
+/// ends there.
 priv fn commands_in(text: str) -> Vec<Vec<str>> {
     let (out, words, word): (Vec<Vec<str>>, Vec<str>, str) = ([], [], "")
     // Whether a word has begun, which may be an empty one in quotes, and the quote it is in.
@@ -110,6 +134,7 @@ priv fn commands_in(text: str) -> Vec<Vec<str>> {
                 out.push(words)
                 words = []
             }
+            if c == '(' { out.push(["("]) } else if c == ')' { out.push([")"]) }
         } else if c == '"' || c == '\'' {
             quote = c
             begun = true
@@ -130,6 +155,6 @@ priv fn commands_in(text: str) -> Vec<Vec<str>> {
     }
     // In quotes that never end it is no command.
     if begun && quote == 0 && i >= text.len() && from <= text.len() { words.push("$word${text[from..]}") }
-    if !words.is_empty() { out.push(words) }
+    if !words.is_empty() && quote == 0 { out.push(words) }
     out
 }

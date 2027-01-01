@@ -563,10 +563,15 @@ Reading a whole chat can take seconds, so one thread does it, one after the othe
 
 An agent belongs in `dir`, but it can work in another project or in another copy of it. The runner finds out at each step (`engines/place.blood`), and only
 for steps that change a file or run a command. `Event.at` is the top folder of the Git project that the step names, by its `file_path`, by `cd` or by
-`git -C`, or `dir` when that is the one it belongs in. It is empty when the step names no folder, or one without Git. A command that names none runs in `dir`.
+`git -C`, or `dir` when that is the one it belongs in. It is empty for a command that names no folder and runs in `dir`, and `?` when nobody can tell:
+a name that only the shell knows (`cd "$W"`), a folder that is not there yet, or one without Git.
 
-`Agent.at` follows: a place that is named counts at once, and three commands in a row that name none lead back to `dir` (`Agent.goes`). Empty
-means `dir`. The app reads the branch from Git's files there, and whether it is a worktree, when it shows them. Nothing here starts Git, and the
+Where a command starts depends on the engine. Our own starts each one in `dir`. In Claude Code a `cd` stays for the next command of the same turn, when the
+command went well and the folder is within `dir`. From elsewhere it is put back, and the result says so. `Shell` follows that. In `ask` we have it put
+back every time.
+
+`Agent.at` follows: a place that is named counts at once, `?` changes nothing, and three commands in a row in `dir` that name none lead back there
+(`Agent.goes`). A step that the person refused is undone (`Agent.stays`). Empty means `dir`. The app reads the branch from Git's files there, and whether it is a worktree, when it shows them. Nothing here starts Git, and the
 text of a command is only read.
 
 ## Notifications

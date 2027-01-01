@@ -178,7 +178,7 @@ One task for each message. For the next one, start another chat with `/new`.
 
 ### Read the screen
 
-![A chat in Vitals with six numbered rows: your message beside a coloured line, with its time, the answer, one row that sums up the work, the changed file, the line you type in, and the last row with mode, model, folder and branch.](media/guide/screen.png)
+![A chat in Vitals with six numbered rows: your message beside a coloured line, with its time, the answer, one row that sums up the work, the changed file, the line you type in, and the last row with mode and model.](media/guide/screen.png)
 
 1. Your message
 2. The answer
@@ -581,7 +581,7 @@ works in ~/shop-login   branch fix/login   worktree
 - **`worktree`** means a second folder of the same Git project, on a branch of its own. What changes there does not change your first folder. [A copy that Vitals made](#keep-two-agents-apart) says so too.
 - Vitals goes by what the agent does, not by what it says: a file that it changes there, or a command that starts there. Reading a file is no move.
 - It is back in its own folder when it changes a file there, or after three commands in a row that run there. When the other folder is gone, too.
-- Only folders with Git count, so a note in a temporary folder changes nothing.
+- Only folders with Git count, so a note in a temporary folder changes nothing. When Vitals cannot tell where a command runs, the last place stays.
 - The list of agents shows the branch of those that work elsewhere, and `/agents` shows folder and branch of each.
 
 </details>

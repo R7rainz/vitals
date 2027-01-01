@@ -5,34 +5,92 @@ namespace vitals.engines
 /// Of the folders that one command names, so many are looked at.
 const MOST_FOLDERS: u64 = 4
 
-/// The event of a step with its place, for an agent that belongs in `dir`.
+/// The event of a step with its place, for an engine whose commands all start in `dir`.
 fn with_place(move e: vitals.core.Event, dir: str) -> vitals.core.Event needs { std.sys.Fs, std.sys.Env } {
     if e.kind != "tool" { return e }
-    let at = step_place(e, dir, vitals.core.user_dir())
+    let (at, _) = step_place(e, dir, dir, vitals.core.user_dir())
     vitals.core.Event { at, ..e }
 }
 
-/// The top folder of that project, or `dir` when it is the one that `dir` is in. Empty when the step names no folder, or one without Git: there
-/// are notes and temporary files in those, and no work.
-fn step_place(e: vitals.core.Event, dir: str, user: str) -> str needs { std.sys.Fs } {
-    let named: Vec<str> = []
+/// The shell of Claude Code during one turn. Its `cd` stays for the next command, but only when the command went well, and only within `dir`. From
+/// elsewhere it is put back, and the last line of the result says so. Seen with version 2.1.358.
+struct Shell {
+    /// Where it starts.
+    pub dir: str
+    /// Where the next command starts, `UNTOLD` when nobody can tell.
+    pub at: str
+    /// Otherwise it is put back after every command, without a word.
+    pub stays: bool
+    /// The commands that go elsewhere and have no result yet, each with the folder where it ends.
+    pub open: Map<str, str> = Map.new()
+}
+
+fn Shell.in_folder(dir: str, stays: bool) -> Shell { Shell { dir: dir.clone(), at: dir.clone(), stays } }
+
+/// The event with its place. `put_back` is whether the result says that the shell is in its first folder again.
+fn Shell.follows(mut s: Shell, move e: vitals.core.Event, put_back: bool, user: str) -> vitals.core.Event needs { std.sys.Fs } {
+    if e.kind == "result" { s.ends(e, put_back) }
+    if e.kind != "tool" { return e }
+    // Several steps can begin before the first of them has a result. And from a folder that is gone it goes back by itself.
+    if s.open.is_empty() && folder_at(s.at) is .None && s.at != vitals.core.UNTOLD { s.at = s.dir.clone() }
+    let from = if s.open.is_empty() { s.at.clone() } else { vitals.core.UNTOLD }
+    let (at, to) = step_place(e, s.dir, from, user)
+    if s.stays && to != from { s.open.insert(e.call.clone(), to) }
+    vitals.core.Event { at, ..e }
+}
+
+priv fn Shell.ends(mut s: Shell, e: vitals.core.Event, put_back: bool) needs { std.sys.Fs } {
+    let gone_to = s.open.remove(e.call)
+    let first = s.dir.clone()
+    if put_back { s.at = first } else if gone_to is .Some(to) && e.ok && !e.detail.contains(STILL_THERE) {
+        let (real, top) = (folder_at(to) ?? vitals.core.UNTOLD, folder_at(first) ?? first.clone())
+        // Elsewhere without a word of it: a folder that the project allows, or words that have changed.
+        s.at = if real == top || real.starts_with("$top/") { real } else { vitals.core.UNTOLD.clone() }
+    }
+}
+
+/// What Claude Code says of a command that runs on in the background.
+const STILL_THERE: str = "Session cwd remains "
+
+/// What it says at the end of a result when the shell is in its first folder again.
+fn is_put_back(said: str) -> bool { said["\n$said".rfind("\n") ?? 0..].starts_with("Shell cwd was reset to ") }
+
+/// The place of a step as `Event.at` has it, and the folder where the shell is after it, for one that starts in `from`.
+fn step_place(e: vitals.core.Event, dir: str, from: str, user: str) -> (str, str) needs { std.sys.Fs } {
     if vitals.core.writes_file(e.tool) {
         let file = vitals.core.named_file(e.detail)
-        if !file.is_empty() { named.push(first_there(std.path.join(dir, file))) }
-    } else if vitals.core.runs_command(e.tool) {
-        let v = std.json.Value.parse(e.detail) ?? return ""
-        named = vitals.core.named_folders(text_at(v, "command"), dir, user)
+        return (if file.is_empty() { vitals.core.UNTOLD } else { place_at(first_there(std.path.join(dir, file)), dir) }, from.clone())
     }
-    if named.is_empty() { return "" }
-    let (own, _) = vitals.core.project_at(dir)
-    // The last one is where it ends up.
+    if !vitals.core.runs_command(e.tool) { return ("", from.clone()) }
+    // A very long input is cut, and then it is not whole.
+    let v = std.json.Value.parse(e.detail) ?? return (vitals.core.UNTOLD, vitals.core.UNTOLD)
+    let (named, to) = vitals.core.named_folders(text_at(v, "command"), from, user)
+    if named.is_empty() {
+        let at = if from == dir { "" } else { place_at(from, dir) }
+        return (if at == dir { "" } else { at }, to)
+    }
+    // The last one is where it ends up. Notes and temporary files without Git are no work, so then the one before counts.
     for n in 0..std.num.min<u64>(named.len(), MOST_FOLDERS) {
-        let (top, _) = vitals.core.project_at(named[named.len() - 1 - n])
-        let has_git = vitals.core.has_git(top)
-        if top == own || !has_git && top.starts_with("$own/") { return dir.clone() }
-        if has_git { return top }
+        let at = place_at(named[named.len() - 1 - n], dir)
+        if at != vitals.core.UNTOLD { return (at, to) }
     }
-    ""
+    (vitals.core.UNTOLD, to)
+}
+
+/// The top folder of the project that `folder` is in, or `dir` when that is the same one.
+priv fn place_at(folder: str, dir: str) -> str needs { std.sys.Fs } {
+    let real = folder_at(folder) ?? return vitals.core.UNTOLD
+    let (own, _) = vitals.core.project_at(dir)
+    let (top, _) = vitals.core.project_at(real)
+    let has_git = vitals.core.has_git(top)
+    if top == own || !has_git && top.starts_with("$own/") { dir.clone() } else if has_git { top } else { vitals.core.UNTOLD }
+}
+
+/// The whole name of a folder that is there.
+priv fn folder_at(path: str) -> Option<str> needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) ?? return .None
+    let stat = std.sys.Fs.lstat(real) ?? return .None
+    if stat.kind == std.sys.FileKind.Dir { .Some(real) } else { .None }
 }
 
 /// The closest folder above a file that is there already. A step may be about to make those between.
