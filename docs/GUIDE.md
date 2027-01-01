@@ -626,6 +626,7 @@ You can also just ask in your own words:
 - You can write to the first agent while its helpers work.
 - The first agent leads. It is woken when the helpers it started together are done, also while others still work, and only it notifies you.
 - Stopping the lead stops its helpers. One lead has 8 of them at work at most, and a helper starts none of its own.
+- Work with helpers uses clearly more of your plan: in our trials two to three times the tokens.
 
 </details>
 

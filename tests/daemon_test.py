@@ -1411,6 +1411,78 @@ def stay():
         time.sleep(0.5)
         self.assertEqual((len(reports()), self.agent(lead)["turns"]), (4, 5))
 
+    # Each piece of work has an answer of its own here, so a test can count them. Baking ends when the test says so.
+    PIECES = BEHIND + """
+prompt = prompt.splitlines()[-1]  # without the results that a helper gets which waited for them
+if prompt.startswith("serve"): stay()
+if prompt.startswith("bake"): until("baked")
+say(type="assistant", message={"content": [{"type": "text", "text": "The answer to " + prompt}]})
+"""
+
+    def reports(self, lead):
+        return [e["text"] for e in self.events(lead, "user") if e["why"] == "helpers"]
+
+    def told(self, lead, *pieces):
+        """How often the lead was told the answer to each of these."""
+        self.wait(lead, "idle"), time.sleep(0.5), self.wait(lead, "idle")
+        text = "\n".join(self.reports(lead)) + "\n"
+        return [text.count(f"The answer to {p}\n") for p in pieces]
+
+    def test_a_result_reaches_the_lead_also_when_the_helper_got_other_work_before(self):
+        """From the person, whose own talk with it is not for the lead, or from the lead itself, now or in a later turn."""
+        self.claude_that(self.PIECES)
+        for who, later in (("the person", False), ("its lead", False), ("its lead", True)):
+            lead = self.wait(self.new("go"), "idle")["id"]
+            quick, slow = self.helper(lead, "mix"), self.helper(lead, "bake")
+            last = self.helper(lead, "ice", after=[quick, slow])
+            self.wait(quick, "idle")
+            if later:
+                self.call("POST", f"/api/agents/{lead}/prompt", {"text": "go"})
+                self.until(lambda: self.agent(lead)["turns"] == 2), self.wait(lead, "idle")
+            self.assertEqual(self.reports(lead), [])
+            self.call("POST", f"/api/agents/{quick}/prompt", {"text": "taste", "from": "" if who == "the person" else lead})
+            self.until(lambda: self.agent(quick)["turns"] == 2), self.wait(quick, "idle")
+            self.put("cfg-baked", "yes")
+            self.assertTrue(self.until(lambda: any(last in r for r in self.reports(lead)), seconds=10))
+            self.assertEqual(self.told(lead, "mix", "taste", "bake", "ice"), [1, 0 if who == "the person" else 1, 1, 1], (who, later, self.reports(lead)))
+            # So does a helper that waited for it: what its lead has not heard yet, or else the newest answer.
+            given = self.events(last, "user")[0]["text"]
+            self.assertEqual(["The answer to " + p in given for p in ("mix", "taste", "bake")], [not later, who != "the person", True], given)
+            self.put("cfg-baked", "")
+
+    def test_a_lead_that_was_stopped_hears_of_its_helpers_when_the_person_writes_again(self):
+        self.claude_that(self.PIECES)
+        lead = self.wait(self.new("go"), "idle")["id"]
+        quick, slow = self.helper(lead, "mix"), self.helper(lead, "bake")
+        self.wait(quick, "idle"), self.wait(slow, "working")
+        self.call("POST", f"/api/agents/{lead}/stop")
+        self.wait(slow, "stopped"), self.wait(lead, "stopped")
+        time.sleep(0.5)
+        self.assertEqual((self.agent(lead)["state"], self.agent(lead)["turns"]), ("stopped", 1))  # only the person starts it
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "go"})
+        self.assertTrue(self.until(lambda: self.reports(lead), seconds=10))
+        self.assertEqual((self.told(lead, "mix"), len(self.reports(lead))), ([1], 1))
+        self.assertIn(f"({slow}): was stopped", self.reports(lead)[0])
+
+    def test_a_helper_whose_server_was_stopped_has_done_its_work_all_the_same(self):
+        self.claude_that(self.PIECES)
+        for by_lead in (False, True):
+            lead = self.wait(self.new("go"), "idle")["id"]
+            server, slow = self.helper(lead, "serve"), self.helper(lead, "bake")
+            self.assertTrue(self.until(lambda: self.agent(server)["answered"]))
+            last = self.helper(lead, "taste", after=[server, slow])
+            self.call("POST", f"/api/agents/{server}/stop{f'?by={lead}' if by_lead else ''}")
+            self.wait(server, "stopped")
+            self.assertEqual(self.agent(last)["state"], "queued")
+            self.put("cfg-baked", "yes")
+            self.assertTrue(self.until(lambda: self.reports(lead), seconds=10))
+            self.assertEqual((self.agent(last)["state"], self.told(lead, "serve", "bake", "taste")), ("idle", [1, 1, 1]), self.agent(last)["doing"])
+            self.assertIn(f"({server}): finished, and the command it had left running was stopped\n", self.reports(lead)[0])
+            # One that is asked for only now starts too.
+            later = self.helper(lead, "ice", after=[server])
+            self.assertEqual((self.wait(later, "idle", "stopped")["state"], self.told(lead, "serve", "ice")), ("idle", [1, 1]))
+            self.put("cfg-baked", "")
+
     def test_a_chat_that_may_do_less_by_now_never_goes_on_in_its_old_process(self):
         """The command runs on after the switch. When it ends the agent goes on by itself, and no model answers sooner than here."""
         runs = self.claude_that(self.BEHIND.replace("begin(), answer(\"It is green\")", """begin(), time.sleep(0.3), open("late.txt", "w").close(), answer("It is green")""") + """

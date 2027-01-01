@@ -53,6 +53,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Repaired
 
+- An agent hears of everything its helpers did. Before, a result could stay away when you wrote to a helper that had just finished, when the agent gave it more work, or when you had stopped the agent. A helper that waits for another one now also starts when you stopped a server that the other one had left running.
 - In Rex, a pane with a chat at rest could stay empty until the mouse moved over it. Vitals now gives Rex a reason to draw it every second.
 - The question whether you trust a project hides passwords better and shows better what its servers start. A long password after `--password`, `--secret` or `--token` is hidden whatever it looks like, and so is one within options such as `JAVA_OPTS`, while the rest of them stays readable. Names such as `KEYCLOAK_URL` and `XCODE_PATH` are no longer taken for secrets. However long the settings are, you see the program and the package of a server, and how much was left out. In a small window, a server with many settings no longer pushes the next one out of sight, and a yes counts only when every server has a row on the screen.
 - `/usage` counts what a chat with a Claude login cost only once. Before, each message was booked with the cost of the whole conversation so far, so a long chat showed several times too much. The tokens were right. What was booked wrongly stays, and is gone from `/usage` after 7 days.

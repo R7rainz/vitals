@@ -481,16 +481,26 @@ the schema of `start_helper`. Claude Code's own agent tool is not in `--tools`, 
 
 A lead is woken once for all that one turn of it asked for, when nothing of that is left to do. `Agent.asked_in` is that turn, by `Agent.turns` of the lead.
 What another turn asked for holds nothing up, and is named in the report as not done yet. So a lead can be `idle` with an answer while helpers still work.
-Each finished turn of a helper is reported once (`Hub.collect`).
+Each piece of work that a helper finished for its lead is reported once (`Hub.collect`), with its own answer and how it ended.
+
+- **Other work does not hide it.** When the person or the lead gives a helper something new before the lead has heard, what it had finished stays in
+  `Agent.unheard`: `at` is the number of its last event, `how` the words for its end. It comes with the next report that includes this helper. What the
+  person talks about with a helper is not reported.
+- A lead that the person stopped is not woken. It hears what it missed as soon as its next turn has begun, in a turn of its own after that one.
+- A lead that stops a helper at work is not told that it stopped. What the helper had finished before is reported all the same.
+- The report also names a helper whose result is there and waits for the others of its turn.
 
 A helper that has answered counts as done, also when a command that it started still runs, such as a server. The report says so. If the helper goes on
 by itself once that command has ended (`woke`), its new answer is reported too. A helper that waits for its result starts with the first answer.
+Stopping such a command does not change that: the helper is `stopped` then, but `Agent.was_done` says that its work was done, for its lead and for
+whoever waits for it.
 
 ## Helpers that wait for others
 
 `after` in `POST /api/agents` names helpers of the same lead that must finish first. The new one is `queued`, `Agent.after`
-holds their ids, and `doing` says for whom it waits. It takes no slot. Then it starts, with their final answers before its task.
-If one of them fails, is stopped or is deleted, it does not start: it is `stopped` with the reason, and the lead hears of it
+holds their ids, and `doing` says for whom it waits. It takes no slot. Then it starts, with their results before its task: what
+the lead has not heard of them yet, or else the last thing each of them said.
+If one of them fails, is stopped at work or is deleted, it does not start: it is `stopped` with the reason, and the lead hears of it
 with the other results. One that was cut off, asks the person or has a reminder is not finished yet. An id that is not such a
 helper is refused, and because only existing helpers can be named, there are no circles. Stopping or deleting the lead calls off
 those that still wait.

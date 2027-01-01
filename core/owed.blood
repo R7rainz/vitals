@@ -1,0 +1,62 @@
+/// What a lead still has to hear of its helpers: which results are due, and how each piece of work ended. Pure. `Hub.collect` hands them out,
+/// and `daemon/helpers.blood` puts them into words for the lead.
+namespace vitals.core
+
+/// A finished piece of work that the lead of a helper has not heard of, although the helper was given other work since.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Piece {
+    /// Number of the last event that belongs to it. Its answer is the last one before that.
+    pub at: u64
+    /// How it ended, see `Agent.outcome`.
+    pub how: str
+}
+
+/// Whether its newest turn was for its lead, which has not heard how that went.
+priv fn Agent.has_news(a: Agent) -> bool { !a.parent.is_empty() && a.asked_by == a.parent && a.turns > a.reported }
+
+/// Whether its lead has still to hear anything of it.
+pub fn Agent.owes(a: Agent) -> bool { a.has_news() || !a.unheard.is_empty() }
+
+/// All that its lead has to hear of it, the oldest first.
+pub fn Agent.pieces(a: Agent) -> Vec<Piece> {
+    let out = a.unheard.clone()
+    if a.has_news() { out.push(Piece { at: a.last_seq, how: a.outcome() }) }
+    out
+}
+
+/// Before `a` begins with other work: what it has done for its lead stays due, whoever asks now.
+fn Agent.keep_piece(mut a: Agent) { if a.has_news() { a.unheard.push(Piece { at: a.last_seq, how: a.outcome() }) } }
+
+/// The helpers that `lead` can hear of now. None while another that the same turn asked for is still busy, waits for the person or a reminder, or
+/// was cut off.
+pub fn due_for(lead: str, all: Vec<Agent>) -> Vec<Agent> {
+    let mine = all.filter { h => h.parent == lead }
+    let open = [h.asked_in for h in mine if (h.is_busy() && !h.answered) || (h.asked_by == lead && h.is_pending())]
+    mine.filter { h => h.owes() && !open.contains(h.asked_in) }
+}
+
+/// Whether the work of `lead`, whose last turn began at `began`, goes on in helpers: one works on what it asked for, asks the person something,
+/// or has a result that the lead is about to read. What can take forever holds up nothing: a command behind an answer, a reminder, a cut, or a
+/// question that was open already when the person themselves asked for more.
+pub fn waits_for_helpers(lead: Agent, began: u64, all: Vec<Agent>) -> bool {
+    let its = all.filter { h => h.parent == lead.id && (h.asked_by == lead.id || !h.after.is_empty()) }
+    its.any({ h => h.is_running() && !h.answered || h.state == "needs_you" && h.closed.is_empty() && (lead.asked_by != "you" || h.updated >= began) })
+        || due_for(lead.id, all).any({ h => h.updated >= began })
+}
+
+/// How its work ended, in words for its lead.
+pub fn Agent.outcome(a: Agent) -> str {
+    let how = match if a.answered || a.was_done { "idle" } else { a.state } {
+        "idle" => match a.proof {
+            "proved" => "finished, and the project's check passed"
+            "not_proved" => "finished, but the project's check FAILS"
+            _ => "finished"
+        }
+        "stopped" => "was stopped"
+        "needs_you" => "was closed by the person while it asked: ${a.doing}"
+        _ => "failed: ${a.doing}"
+    }
+    if a.answered { how.push(", and left a command running: ${a.behind_what}") }
+    if a.was_done { how.push(", and the command it had left running was stopped") }
+    if a.branch.is_empty() { how } else { "$how. Its work is on branch ${a.branch} in ${a.dir}" }
+}
