@@ -306,7 +306,7 @@ pub fn delete_agent(agent: vitals.core.Agent) -> str
     vitals.core.Hub.put_aside(agent.id) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The chat could not be deleted ($kind)" } }
     // Only now, so that no chat stays without its copy.
     let kept = drop_own_copy(agent)
-    let _ = http.SseHub.publish("all", http.SseFrame { event: "gone", data: agent.id.clone() })
+    tell_all("gone", agent.id)
     // Its lead may have waited for this one alone.
     report_helpers(agent.parent)
     forget_chat(agent.id)
