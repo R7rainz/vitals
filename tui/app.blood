@@ -209,6 +209,8 @@ pub struct App {
     pub pressed_at: u64 = 0
     /// Until then a Ctrl+C neither closes the app nor empties the box: the one before it made room for the person's message.
     pub spared_until: u64 = 0
+    /// What was put off is on its way back. Pressed twice, the key does not ask again.
+    pub calls_back: bool = false
     /// In which chat.
     pub spared: str = ""
     /// What Git says about folders, and when that was read.
@@ -595,6 +597,11 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         }
         .Run { .. } => { let _ = a.message_done(call, true) }
         .EndRun { .. } | .Here { .. } | .Raise => {}
+        .Later { .. } => {
+            let _ = a.message_done(call, true)
+            if a.update(text) { a.list_changed(a.row_at()) }
+        }
+        .CallBack { id } => a.later_came(id, (std.json.decode<vitals.daemon.TakenBack>(text) ?? return).text)
         .Prompt { id, .. } => {
             let _ = a.message_done(call, true)
             if a.is_overview() { a.say("Sent to ${a.name_of(id)}", false) }
@@ -716,6 +723,7 @@ priv fn App.unsure(mut a: App, call: Call, why: str) {
 priv fn App.refused(mut a: App, call: Call, why: str) {
     if call is .Load { id, .. } | .Part { id, .. } && a.not_loaded(call, id) && !(a.link is .Online) { return }
     if call is .Search { .. } { a.searching = "" }
+    if call is .CallBack { .. } { a.calls_back = false }
     if a.message_done(call, false) { return if !a.read_first(call) { a.say(why, true) } }
     // An older Vitals knows no skills. The other commands still work.
     if call is .Skills { .. } {

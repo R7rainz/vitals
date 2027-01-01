@@ -8,8 +8,8 @@ const AGAIN_MS: u64 = 2000
 /// A message on its way. The one for an agent that does not exist yet has an empty `id`.
 @derive(std.Eq, std.Show)
 /// `question` is the one that was on the screen when it was written, so a yes never answers another one. `mode` was there too, and it
-/// never runs in a freer one, whatever happens before it arrives. Empty: as the settings say.
-pub struct Outgoing { pub id: str, pub text: str, pub question: u64 = 0, pub mode: str = "", pub sent: bool = false }
+/// never runs in a freer one, whatever happens before it arrives. Empty: as the settings say. With `later` the person puts it off.
+pub struct Outgoing { pub id: str, pub text: str, pub question: u64 = 0, pub mode: str = "", pub sent: bool = false, pub later: bool = false }
 
 pub struct Box {
     pub input: tui.TextInputState = tui.TextInputState.multiline()
@@ -226,10 +226,10 @@ fn App.say_yes(mut a: App) {
     a.to_newest()
 }
 
-fn App.put_out(mut a: App, id: str, text: str, question: u64) {
+fn App.put_out(mut a: App, id: str, text: str, question: u64, later: bool = false) {
     // The app may not know the settings yet. Then they decide, because nothing is freer than `auto`.
     let mode = if id.is_empty() && a.setup.mode.is_empty() && a.settings.mode == vitals.core.AUTO { "" } else { a.mode_of(id) }
-    a.outbox.push(Outgoing { id: id.clone(), text: text.clone(), question, mode })
+    a.outbox.push(Outgoing { id: id.clone(), text: text.clone(), question, mode, later })
 }
 
 /// Sends what waits for a connection, a picked mode before the messages.
@@ -240,10 +240,10 @@ fn App.send_waiting(mut a: App) {
         if a.outbox[i].sent { continue }
         a.outbox[i].sent = true
         let (id, text, question, mode) = (a.outbox[i].id.clone(), a.outbox[i].text.clone(), a.outbox[i].question, a.outbox[i].mode.clone())
-        let own = own_command(text)
+        let (own, later) = (own_command(text), a.outbox[i].later)
         a.calls.push(if id.is_empty() {
-            Call.Create { body: std.json.encode(NewAgent { name: if a.setup.name.is_empty() { chat_name(text) } else { a.setup.name.clone() }, dir: a.dir_now(), prompt: if own is .Some(_) { "" } else { text }, run: own ?? "", own_copy: a.setup.own_copy, model: a.setup.model.clone(), effort: a.setup.effort.clone(), mode }) }
-        } else if own is .Some(command) { Call.Run { id, command } } else { Call.Prompt { id, text, question, mode } })
+            Call.Create { body: std.json.encode(NewAgent { name: if a.setup.name.is_empty() { chat_name(text) } else { a.setup.name.clone() }, dir: a.dir_now(), prompt: if own is .Some(_) { "" } else { text }, run: own ?? "", own_copy: a.setup.own_copy, model: a.setup.model.clone(), effort: a.setup.effort.clone(), mode, later }) }
+        } else if later { Call.Later { id, text, mode } } else if own is .Some(command) { Call.Run { id, command } } else { Call.Prompt { id, text, question, mode } })
     }
 }
 
@@ -254,6 +254,13 @@ fn own_command(text: str) -> Option<str> {
     let line = std.text.strip_prefix(text, "!") ?? return .None
     if line.contains("\n") || line.trim_start() != line || text.len() > PASTED.1 { return .None }
     .Some(line.trim().clone())
+}
+
+/// Whether `text` goes to the agent, and is no command of the app or of the shell. A skill is a message too.
+fn App.is_message(a: App, text: str) -> bool {
+    if own_command(text.trim()) is .Some(_) { return false }
+    let (name, _) = command_in(text) ?? return true
+    command_called(a.all_commands(), name) is .Some(c) && (c.skill || c.takes is .Maybe)
 }
 
 /// Whether Enter runs what stands in the box, also in the chat of an agent that is named before it.
@@ -271,7 +278,7 @@ fn App.runs_box(a: App) -> bool {
 /// `(agent, message)` of a call that carries one.
 fn message_of(call: Call) -> Option<(str, str)> {
     match call {
-        .Prompt { id, text, .. } => .Some((id.clone(), text.clone()))
+        .Prompt { id, text, .. } | .Later { id, text, .. } => .Some((id.clone(), text.clone()))
         .Run { id, command } => .Some((id.clone(), "!$command"))
         .Create { body } => {
             let new = std.json.decode<NewAgent>(body) ?? return .None
