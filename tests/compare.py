@@ -313,7 +313,7 @@ def typing():
 def with_stand_in(name, model):
     """The program with its own engine and the made-up model, past everything it does after its start."""
     if name == "Vitals":
-        t = Tool(name)
+        t = Tool(name, "new")  # without it a window opens the last chat of the folder, and two would share one
         os.mkdir(f"{t.profile.dir}/v/secrets", 0o700)
         with open(f"{t.profile.dir}/v/secrets/own", "w") as f:
             f.write("none")
