@@ -284,3 +284,6 @@ start one.
 - **A commit went in with a failing test: `blood test | tail -4 && git commit`.** A pipe ends as its last command does, and `tail` always succeeds.
   Write `set -o pipefail` first. And run a new test once without the repair: one that looked right passed there too, as the state it checked was the
   same either way.
+- **A Stop swallowed a message of the person.** "The chat counts as stopped, so start nothing" was meant for the turn that was stopped, and met the next one
+  in the line too. A state says how the last turn ended, not which one it was. Before a job is dropped because of it, ask whose end that was, and test
+  it with two jobs.

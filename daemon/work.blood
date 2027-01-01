@@ -91,9 +91,13 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
                 break
             }
             if job.late && job.from == "you" { Queue.message_begins(job, vitals.core.now_ms()) }
-            // Helpers that finished before or after a Stop found nobody to tell, until now. An undo and a shortening are no turn, and make nobody
-            // who was stopped go on.
-            if job.undo == 0 && !job.shortens { report_helpers(id) }
+            // An undo and a shortening are no turn, and make nobody who was stopped go on.
+            if job.undo == 0 && !job.shortens {
+                // Its prompt was on record before the turn that was stopped, so the stop was not for this one. What counts as stopped starts nothing.
+                if follows && job.from != ITSELF && vitals.core.Hub.find(id) is .Some(a) && a.state == "stopped" && !a.cut_off { tell(id, "status", vitals.core.STARTING) }
+                // Helpers that finished before or after a Stop found nobody to tell, until now.
+                report_helpers(id)
+            }
             // What follows may be the message of another agent, which needs a slot. Not when its engine is there, nor when that only made way for
             // a new one.
             if follows && held.is_empty_linear() && job.from != ITSELF && Queue.give_back(job) { break }
