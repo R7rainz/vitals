@@ -6,12 +6,6 @@ namespace vitals.daemon
 /// The `why` of a `changed` event that may hold what other agents did at the same time.
 pub const SHARED: str = "shared"
 
-/// A step that changes the one file it names, by the names of each engine.
-fn writes(tool: str) -> bool { tool is "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "write_file" | "edit_file" }
-
-/// A step that can change any file.
-fn commands(tool: str) -> bool { tool is "Bash" | "run_command" }
-
 /// What an agent may have changed in a stretch of time.
 priv struct Touched {
     /// Full paths, without links on the way.
@@ -96,16 +90,16 @@ priv fn touched(home: str, id: str, since: u64, dir: str, root: str) -> Touched 
     let named: std.OrderedMap<str, str> = std.OrderedMap.new()
     out.read = vitals.core.walk_back(home, id, { e =>
         if e.ts < since && e.kind is "user" | "done" | "stopped" | "error" | "paused" { return false }
-        if commands(e.tool) || (e.kind == "status" && e.text.starts_with(CHECKING)) { out.runs = true }
-        if e.kind == "tool" && commands(e.tool) && names(e.detail, root) { out.names = true }
-        if !writes(e.tool) { return true }
+        if vitals.core.runs_command(e.tool) || (e.kind == "status" && e.text.starts_with(CHECKING)) { out.runs = true }
+        if e.kind == "tool" && vitals.core.runs_command(e.tool) && names(e.detail, root) { out.names = true }
+        if !vitals.core.writes_file(e.tool) { return true }
         if e.kind == "result" {
             // A write that failed changed nothing.
             if e.ts < since || !e.ok { let _ = over.insert(e.call.clone()) }
             // So says Claude Code, and so do our own tools. Other words leave it in doubt.
             if e.detail.starts_with("File created") || e.detail.starts_with("Created ") { let _ = new.insert(e.call.clone()) }
         } else if e.kind == "tool" && !over.contains(e.call) {
-            let name = named_file(e.detail)
+            let name = vitals.core.named_file(e.detail)
             if name.is_empty() {
                 out.runs = true
                 out.names = true
@@ -135,17 +129,4 @@ fn print_of(text: [u8]) -> str {
     let out = std.bytes.Bytes.new()
     for b in std.crypto.hkdf_sha256_extract(std.bytes.of_str("file"), text) { out.push_hex(b.to_u64(), 2, .Lower) }
     out.to_str() ?? ""
-}
-
-/// The file in the input of a step. A long input is cut, so it may not be whole JSON any more.
-fn named_file(input: str) -> str {
-    for key in ["\"file_path\":", "\"notebook_path\":"] {
-        // Inside a text the quotes have a backslash before them, so this is never part of one.
-        let at = input.find(key) ?? continue
-        let rest = input[at + key.len()..].trim_start()
-        let end: u64 = 1
-        while end < rest.len() && rest.byte(end) != '"' { end += if rest.byte(end) == '\\' { 2 } else { 1 } }
-        if end < rest.len() { return std.json.decode<str>(rest[0..end + 1]) ?? "" }
-    }
-    ""
 }

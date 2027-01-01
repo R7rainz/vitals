@@ -1,6 +1,6 @@
 """Runs the real ./vitals against a fake model server on this machine: switching accounts, tools, both API styles,
 and above all that a key never shows up anywhere. Usage: ./build.sh && python3 tests/api_test.py"""
-import http.server, json, os, re, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request, warnings
+import http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request, warnings
 
 import computer, daemon_test  # the second for its ways to look at processes
 
@@ -98,6 +98,8 @@ class Api(unittest.TestCase):
     def setUp(self):
         Model.script, Model.seen, Model.looked, Model.models = {}, [], [], {}
         self.home, self.dir = tempfile.mkdtemp(prefix="vitals-api-"), os.path.realpath(tempfile.mkdtemp(prefix="vitals-work-"))
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
             f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         self.log = f"{self.home}/daemon.log"

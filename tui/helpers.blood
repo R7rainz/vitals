@@ -95,6 +95,10 @@ fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ma
             Piece { text: pad(more, names - name.str_width() - kind.str_width()), ink: .Soft }
         ]
         let left = std.u64.saturating_sub(room, names + sign + line + number + side.text.str_width() + 1)
+        // Where it works, when that is not the folder of this chat and what it does keeps most of the row.
+        let place = ui.tokens.fit(a.place_word(x), std.u64.saturating_sub(left / 3, APART), .Right)
+        if left / 3 < WORDS_LEAST + APART { place = "" }
+        if !place.is_empty() { left -= place.str_width() + APART }
         // Its answer says more than that it is finished.
         let result = if !over { "" } else if a.column_of(x.id) is .Some(i) { if i == a.focus { a.reader.story.result() } else { a.columns[i].story.result() } } else { a.results.get_cloned(x.id) ?? "" }
         let said = if result.is_empty() { row_words(x, a.helpers_of(x.id), a.known_at()) } else { result }
@@ -113,6 +117,7 @@ fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ma
         }
         if listed && !whole { parts.push(Piece { text: pad(if all > 0 { "$done of $all" } else { "" }, NUMBER), ink: if over { .Soft } else { .Quiet } }) }
         parts.append_move(now_pieces(x, "${pad(said, left)} ", if x.state == "needs_you" { .Need } else if over { .Soft } else { .Quiet }))
+        if !place.is_empty() { parts.push(Piece { text: "$place${std.text.repeat(" ", APART)}", ink: .Kind }) }
         parts.push(side)
         a.line(mut v, t, width, false, parts)
         v.on_click(Msg.Click { on: .Score { at: n + 1 } })

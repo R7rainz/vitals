@@ -3,30 +3,30 @@ namespace vitals.core
 /// Its lead `lead` asked for something, and it said `answer` in event 2.
 priv fn baker() -> Agent {
     let a = Agent { id: "h", name: "Baker", dir: "/", parent: "lead" }
-    a.goes("user", "lead")
-    a.goes("say", "")
+    a.hears("user", "lead")
+    a.hears("say", "")
     a
 }
 
-priv fn Agent.goes(mut a: Agent, kind: str, why: str) { a.apply(Event { kind: kind.clone(), why: why.clone(), agent: a.id.clone(), seq: a.last_seq + 1, text: "text of $kind" }) }
+priv fn Agent.hears(mut a: Agent, kind: str, why: str) { a.apply(Event { kind: kind.clone(), why: why.clone(), agent: a.id.clone(), seq: a.last_seq + 1, text: "text of $kind" }) }
 
 priv fn due(a: Agent) -> Vec<(u64, str)> { [(p.at, p.how.clone()) for p in a.pieces()] }
 
 test "what a helper did stays due, whoever gives it other work before its lead has heard" {
     for (who, more) in [("you", false), ("lead", true), ("automation:m1", false)] {
         let a = baker()
-        a.goes("done", "")
+        a.hears("done", "")
         assert due(a) == [(3, "finished")]
-        a.goes("user", who)
+        a.hears("user", who)
         // It works on something else now. What is due is what it had done before.
         assert due(Agent { unheard: a.unheard.clone(), ..baker() })[0] == (3, "finished") && a.owes()
-        a.goes("error", "")
+        a.hears("error", "")
         assert due(a) == (if more { [(3, "finished"), (5, "failed: text of error")] } else { [(3, "finished")] })
         // Once the lead has heard it, nothing of it comes again.
         let told = Agent { unheard: [], reported: a.turns, ..a.clone() }
         assert !told.owes()
-        told.goes("user", "you")
-        told.goes("done", "")
+        told.hears("user", "you")
+        told.hears("done", "")
         assert !told.owes() && due(told).is_empty()
     }
 }
@@ -51,42 +51,42 @@ test "a helper that reads a word of its lead while it works for the person owes 
 
 test "a word of its lead in a turn of the person counts from there on, until work that somebody gives it anew" {
     let a = baker()
-    for (kind, why) in [("done", ""), ("user", "you"), ("say", ""), ("read", "lead"), ("say", ""), ("read", "lead")] { a.goes(kind, why) }
+    for (kind, why) in [("done", ""), ("user", "you"), ("say", ""), ("read", "lead"), ("say", ""), ("read", "lead")] { a.hears(kind, why) }
     assert a.joined == 6
     // It asks the person something, whose answer goes on with the same work.
-    for (kind, why) in [("need", ""), ("user", "you"), ("done", "")] { a.goes(kind, why) }
+    for (kind, why) in [("need", ""), ("user", "you"), ("done", "")] { a.hears(kind, why) }
     assert [(p.at, p.since) for p in a.pieces()] == [(3, 0), (11, 6)]
-    for (kind, why) in [("user", "lead"), ("read", "lead"), ("done", "")] { a.goes(kind, why) }
+    for (kind, why) in [("user", "lead"), ("read", "lead"), ("done", "")] { a.hears(kind, why) }
     assert [(p.at, p.since) for p in a.pieces()] == [(3, 0), (11, 6), (14, 0)]
 }
 
 test "the same work that goes on is one piece, with what it came to in the end" {
     for (end, why, next) in [("need", "", "you"), ("stopped", "cut_off", "you"), ("paused", "", "lead"), ("done", "", "reminder:m1")] {
         let a = baker()
-        a.goes(end, why)
-        a.goes("user", next)
+        a.hears(end, why)
+        a.hears("user", next)
         assert a.unheard.is_empty()
-        a.goes("done", "")
+        a.hears("done", "")
         assert due(a) == [(a.last_seq, "finished")]
     }
 }
 
 test "a helper whose command was stopped after its answer has finished, and one that was stopped at work has not" {
     let a = baker()
-    a.goes("done", ANSWERED)
+    a.hears("done", ANSWERED)
     assert due(a) == [(3, "finished, and left a command running: ")]
-    a.goes("stopped", "")
-    a.goes("stopped", "")
+    a.hears("stopped", "")
+    a.hears("stopped", "")
     assert a.was_done && due(a) == [(5, "finished, and the command it had left running was stopped")]
-    a.goes("user", "you")
+    a.hears("user", "you")
     assert !a.was_done && a.unheard.len() == 1
     // It went on by itself after that command, and was stopped in the middle of it.
     let b = baker()
-    for (kind, why) in [("done", ANSWERED), ("woke", ""), ("stopped", "")] { b.goes(kind, why) }
+    for (kind, why) in [("done", ANSWERED), ("woke", ""), ("stopped", "")] { b.hears(kind, why) }
     assert !b.was_done && due(b) == [(5, "was stopped")]
     // With a message of the person in the moment of a crash it goes on, and its answer from before stays a piece of its own.
     let c = baker()
-    for (kind, why) in [("done", ANSWERED), ("stopped", "cut_off"), ("user", "you"), ("done", "")] { c.goes(kind, why) }
+    for (kind, why) in [("done", ANSWERED), ("stopped", "cut_off"), ("user", "you"), ("done", "")] { c.hears(kind, why) }
     assert [p.at for p in c.pieces()] == [4, 6]
 }
 

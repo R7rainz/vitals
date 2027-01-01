@@ -290,3 +290,6 @@ start one.
 - **Two windows that saved in the same moment still lost a text, with a lock around it.** After 300 ms without the lock a window wrote anyway, and on a busy
   disk that is soon over. The first cure then waited at every key. Who does not get a lock keeps what it has, comes back later without waiting, and gives up
   on one that stands still. Test each of these with the lock held by the test itself, and type meanwhile.
+- **The place of an agent was wrong after a plain `cd`.** We took it that every command starts in the agent's folder. In Claude Code a `cd` stays, but only
+  within the project and after a command that went well. How another program behaves is no matter of thought: run it against a made-up model, and make its
+  real answers the test.

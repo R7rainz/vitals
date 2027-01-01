@@ -12,6 +12,13 @@ pub struct Agent {
     pub origin_at: str = ""
     /// Folder the agent works in.
     pub dir: str
+    /// Where it really works now when that is not `dir`: the top folder of another Git project or copy. And how many commands in a row have run
+    /// in `dir` since. See place.blood.
+    pub at: str = ""
+    pub back: u64 = 0
+    /// The step that led there, and where it worked before, in case the person says no to that step.
+    pub moved_by: str = ""
+    pub left: str = ""
     /// The agent that started this one, or empty when a person did.
     pub parent: str = ""
     /// `idle`, `queued`, `working`, `needs_you`, `failed` or `stopped`.
@@ -253,6 +260,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "tool" => {
             a.steps += 1
             a.beat(e.tool, e.ts)
+            a.goes(e)
             // A list of tasks says how far it is, not what it does, and may come last of several steps at once.
             if e.shows_progress() {
                 if progress_in(e.detail) is .Some((done, all)) {
@@ -282,6 +290,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "result" => {
             let fine = e.ok || is_no(e.why, e.detail)
             if !fine { a.failed_steps += 1 }
+            a.stays(e)
             a.beat_ends(fine, e.ts)
         }
         "usage" => {

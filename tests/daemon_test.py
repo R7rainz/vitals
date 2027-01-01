@@ -29,6 +29,7 @@ def alive(pids):
 class Daemon(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="vitals-test-")
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
             f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         with open(f"{self.home}/accounts.json", "w") as f:
@@ -456,7 +457,9 @@ esac
     def test_a_helper_waits_for_others_and_gets_their_results(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         one, two = self.helper(lead, "slow step"), self.helper(lead, "step step")
-        last = self.helper(lead, "edit", after=[one, two], dir=tempfile.mkdtemp())
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other, ignore_errors=True)
+        last = self.helper(lead, "edit", after=[one, two], dir=other)
         chained = self.helper(lead, "step", after=[last])
         a = self.agent(last)
         self.assertEqual((a["state"], a["doing"], a["after"], a["turns"]), ("queued", "Waits for slow and step", [one, two], 0))
@@ -589,6 +592,7 @@ esac
 
     def test_an_agent_with_its_own_copy_works_on_a_branch(self):
         repo = tempfile.mkdtemp(prefix="vitals-repo-")
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
         os.mkdir(f"{repo}/sub")
         open(f"{repo}/sub/f", "w").close()
@@ -641,6 +645,7 @@ esac
     def project(self):
         """A Git project with one commit, a staged change, an ignored file and an untracked one."""
         repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-repo-"))
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         git = lambda *args: subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args],
                                            check=True, capture_output=True, text=True).stdout
         for name, text in {"work.txt": "one\n", ".gitignore": "secret\n", "secret": "s", "staged": "a\n"}.items():
@@ -3154,6 +3159,7 @@ exit 1
     def test_closing_during_a_save_starts_no_engine(self):
         """A Git that needs three seconds stands for a big project or a slow disk."""
         folder = tempfile.mkdtemp(prefix="vitals-git-")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         with open(f"{folder}/git", "w") as f:
             f.write(f"#!/bin/sh\ncase \" $* \" in *' --exec-path '*) echo {folder}; exit;; *' add '*) touch {folder}/adding; sleep 3;; esac\nexec {shutil.which('git')} \"$@\"\n")
         os.chmod(f"{folder}/git", 0o755)
@@ -3607,6 +3613,7 @@ exit 1
 
     def test_a_skill_is_listed_and_runs_by_its_name(self):
         repo = tempfile.mkdtemp(prefix="vitals-skills-")
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         os.makedirs(f"{repo}/.claude/skills/twice")
         with open(f"{repo}/.claude/skills/twice/SKILL.md", "w") as f:
             f.write("---\ndescription: Does it twice.\n---\nplease step now\n")

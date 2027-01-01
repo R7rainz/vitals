@@ -101,7 +101,7 @@ fn App.draw_panel(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
 priv fn App.is_apart(a: App, r: u64) -> bool { r > 0 && a.rows[r].depth == 0 && !(a.is_at_rest(r) && a.is_at_rest(r - 1)) }
 priv fn App.is_at_rest(a: App, r: u64) -> bool { a.rows[r].depth == 0 && !a.rows[r].asks && a.name_ink(a.agents[a.rows[r].at]) is .Soft }
 
-/// One line for each agent: the sign of its state, its name, the branch of its own copy, a wave while it works, and how long. Helpers stand
+/// One line for each agent: the sign of its state, its name, the branch of its own copy or of where it works instead, a wave while it works, and how long. Helpers stand
 /// further in under their lead. What it does stands there too where the list has the whole window.
 fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let (beside, listed) = (a.has_both(), a.list_rows())
@@ -141,7 +141,7 @@ priv fn App.draw_agent(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: u64, width
     ]
     let used = deep + SIGNED + name.str_width()
     // The number of those it hides, and its branch where that has room as a whole.
-    for (more, ink) in [(if row.folded > 0 { "+${row.folded}" } else { "" }, Ink.Team), (branch_word(x), Ink.Kind)] {
+    for (more, ink) in [(if row.folded > 0 { "+${row.folded}" } else { "" }, Ink.Team), (a.place_word(x), Ink.Kind)] {
         if more.is_empty() || used + 2 + more.str_width() > deep + SIGNED + left { continue }
         parts.push(Piece { text: "  $more", ink })
         used += 2 + more.str_width()
