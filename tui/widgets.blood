@@ -182,13 +182,18 @@ priv fn App.lists_who_asks(a: App) -> bool {
     true
 }
 
-/// The numbers for the last row while the list is closed, as far as they fit into `room` cells. The last one stays the longest.
+/// The numbers for the last row while the list is closed, as far as they fit into `room` cells. The last one stays the longest. What the
+/// number says already goes first, then the bars, and no limit goes before the words after another one.
 fn App.foot_numbers(a: App, room: u64) -> Vec<Widget> {
     if a.shows_list() { return [] }
     let out = [w.clone() for w in a.list_foot() if w.name != "asks"]
-    // Bars are the first to go.
+    if wide_of(out) > room { for i in 0..out.len() { if out[i].name == "context" && !(out[i].ink is .Bad) { out[i].more = "" } } }
     if wide_of(out) > room { for i in 0..out.len() { out[i].gauge = .None } }
     while !out.is_empty() && wide_of(out) > room {
+        if out[0].name == "limits" && out.any({ w => w.name == "limits" && !w.more.is_empty() }) {
+            for i in 0..out.len() { if out[i].name == "limits" { out[i].more = "" } }
+            continue
+        }
         // Of an address the end goes first. What stands before the `@` says whose it is.
         let left = std.u64.saturating_sub(room, wide_of(out) - out[0].value.str_width())
         if out[0].name == "account" && left > (out[0].value.find("@") ?? ADDRESS) {
@@ -206,15 +211,23 @@ priv fn wide_of(all: Vec<Widget>) -> u64 {
     std.u64.saturating_sub(n, APART)
 }
 
-/// `5h limit  ▄▄▄▄▁▁  64%`
+/// The same with their bars below each other, where all of them have the room.
+fn level(all: Vec<Widget>, room: u64) -> Vec<Widget> {
+    let longest: u64 = 0
+    for w in all { if w.gauge is .Some(_) { longest = std.num.max<u64>(longest, w.label.str_width()) } }
+    let out = [if w.gauge is .Some(_) { Widget { label: pad(w.label, longest), ..w.clone() } } else { w.clone() } for w in all]
+    if out.any({ w => w.gauge is .Some(_) && w.row().str_width() > room }) { all.clone() } else { out }
+}
+
+/// `5h limit  ▄▄▄▖▁ 64%`
 fn Widget.row(w: Widget) -> str { "${if w.label.is_empty() { "" } else { "${w.label}  " }}${std.text.join([p.text.clone() for p in w.bar()], "")}${w.value}${if w.more.is_empty() { "" } else { "  ${w.more}" }}" }
 
-/// Cells of the bar.
-const SMALL_BAR: u64 = 6
+/// Cells of the bar. With one more, a red limit that says until when would not fit under the list.
+const SMALL_BAR: u64 = 5
 priv fn Widget.bar(w: Widget) -> Vec<Piece> {
     let share = w.gauge ?? return []
     let out = bar(share, SMALL_BAR, w.ink)
-    out.push(Piece { text: "  " })
+    out.push(Piece { text: " " })
     out
 }
 
