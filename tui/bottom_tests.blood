@@ -84,3 +84,14 @@ test "a long name never hides the keys for the answer" {
     app.confirm = .Some(.Delete { id: "a", name: long })
     assert picture_of(mut app, 80, 24).contains("? /deleted brings it back  y yes")
 }
+
+test "in Rex a blank changes each second, so that a pane at rest is shown, and nowhere else" {
+    for (on, changes) in [(vitals.panes.Terminal.Rex, true), (.Tmux, false), (.Unknown, false)] {
+        let app = App { beside: Beside { place: vitals.panes.Place { terminal: on, at: "1" } }, now: 10_000 }
+        let first = app.sign_of_life()
+        app.now += 1000
+        assert (app.sign_of_life() != first) == changes && first.str_width() == 1 && app.sign_of_life().str_width() == 1
+        app.now += 1000
+        assert app.sign_of_life() == first
+    }
+}

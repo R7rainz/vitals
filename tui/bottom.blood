@@ -57,7 +57,7 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     }
     let shown = hints_that_fit(hints, std.u64.saturating_sub(room, if facts { KEYS_APART } else { 0 }), a.look.keys.menu)
     v.row(width: wide(width), height: .fixed(1), clip: true) { mut v =>
-        a.line(mut v, t, a.margin(), false, [])
+        a.line(mut v, t, a.margin(), false, [Piece { text: a.sign_of_life() }])
         for (p, target) in left {
             a.line(mut v, t, join_text(p).str_width(), false, p.clone())
             if target is .Some(on) { v.on_click(Msg.Click { on }) }
@@ -229,3 +229,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
 fn hint(key: str, code: u32, label: str) -> Hint { Hint { key: key.clone(), code, label: label.clone() } }
 
 fn letter(code: u32, label: str) -> Hint { hint(key_name(code), code, label) }
+
+/// A blank that is another one each second, and looks the same. Rex can miss to show a pane until something in it changes, and a chat at rest
+/// changes nothing. So it looked empty until the mouse moved over it.
+fn App.sign_of_life(a: App) -> str { if a.beside.place.terminal is .Rex && a.now / 1000 % 2 == 1 { "\u{a0}" } else { " " } }
