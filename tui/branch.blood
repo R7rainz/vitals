@@ -11,8 +11,8 @@ pub struct Checkout {
     pub branch: str = ""
     /// Made by `git worktree`, so the same project has another folder somewhere.
     pub copy: bool = false
-    /// False outside a project, and for a folder that is gone.
-    pub git: bool = false
+    /// Where that project or copy begins. Empty outside of one, and for a folder that is gone.
+    pub top: str = ""
 }
 
 /// Learns it for the folders that are in sight. At rest that is the one of the chat.
@@ -35,7 +35,7 @@ pub fn checkout_at(dir: str) -> Checkout needs { std.sys.Fs } {
             copy = git.contains("/worktrees/")
         }
         let head = small_text("$git/HEAD")
-        if !head.is_empty() { break Checkout { branch: if head.starts_with("ref: refs/heads/") { head[16..].trim() } else { "" }, copy, git: true } }
+        if !head.is_empty() { break Checkout { branch: if head.starts_with("ref: refs/heads/") { head[16..].trim() } else { "" }, copy, top: at } }
         continue(at[0..at.rfind("/") ?? 0].clone())
     }
 }

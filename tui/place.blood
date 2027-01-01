@@ -3,7 +3,10 @@
 namespace vitals.tui
 
 const WORKS_IN: str = "works in "
+const STILL_IN: str = "in "
 const WORKTREE: str = "worktree"
+/// Of a folder elsewhere so much is worth showing.
+const FOLDER_LEAST: u64 = 5
 /// Kept beside the name of the chat for what else the top row has to say, so that the place does not jump when something comes.
 const NEWS: u64 = 24
 
@@ -28,13 +31,14 @@ priv fn App.place_in(a: App, dir: str) -> Workplace {
     Workplace { dir: dir.clone(), branch: clean(s.branch, false), copy: s.copy }
 }
 
-/// A copy is often removed when its work is done. Then it is back in its own folder.
-priv fn App.is_away(a: App, x: vitals.core.Agent) -> bool { !x.at.is_empty() && !(a.checkouts.get_cloned(x.at) is .Some(s) && !s.git) }
+/// A copy is often removed when its work is done. Then it is back in its own folder. Of a copy within a project that one is found there instead.
+priv fn App.is_away(a: App, x: vitals.core.Agent) -> bool { !x.at.is_empty() && !(a.checkouts.get_view(x.at) is .Some(s) && s.top != x.at) }
 
-/// The place of the chat on the screen, or where the next one starts.
-fn App.place_now(a: App) -> Workplace {
-    if a.find(if a.shows_chat() { a.chat_id() } else { a.cursor }) is .Some(i) { a.place_of(a.agents[i]) } else { a.place_in(a.dir_now()) }
-}
+/// Whose place stands at the top: the chat, or the one in focus where several are side by side.
+priv fn App.placed(a: App) -> Option<u64> { a.find(if a.shows_chat() { a.chat_id() } else { a.cursor }) }
+
+/// The place at the top, or where the next chat starts.
+fn App.place_now(a: App) -> Workplace { if a.placed() is .Some(i) { a.place_of(a.agents[i]) } else { a.place_in(a.dir_now()) } }
 
 fn App.place_stands(a: App) -> Stands {
     if a.accounts is .Some(_) || a.page is .Some(_) || (a.is_overview() && a.find(a.cursor) is .Some(_)) { return .Rows }
@@ -46,15 +50,15 @@ fn App.place_rows(a: App) -> u64 { if a.place_stands() is .Under { 1 } else { 0 
 
 priv fn wide_of_place(p: Workplace, home: str) -> u64 { join_text(place_pieces(p, home, 1000)).str_width() }
 
-/// `works in ~/shop-link   branch fix/login   worktree` in at most `width` cells. Where it is narrow two of the words go first, then the middle of
-/// the path. Its last folder stays the longest, and the branch stays whole as long as anything else can give way.
+/// `works in ~/shop-link   branch fix/login   worktree` in at most `width` cells. Where it is narrow the word `branch` goes first, then the middle of
+/// the path, `works` and `worktree`, and then the end of the branch. The `in` stays: without it another place would look like the own folder.
 fn place_pieces(p: Workplace, home: str, width: u64) -> Vec<Piece> {
     let path = short_dir(p.dir, home)
     let folder = last_part(path)
     let least = short_path(path)
     // What is left out, one after the other.
     for gone in 0..5 {
-        let lead = if !p.away || gone > 2 { "" } else if gone < 2 { WORKS_IN.clone() } else { WORKS_IN[6..].clone() }
+        let lead = if !p.away { "" } else if gone < 3 { WORKS_IN.clone() } else { STILL_IN.clone() }
         let word = if p.branch.is_empty() { "" } else if p.away && gone == 0 { "   branch " } else { "   " }
         let after = if p.copy && gone < 4 { "   $WORKTREE" } else { "" }
         let rest = lead.str_width() + word.str_width() + p.branch.str_width() + after.str_width()
@@ -62,7 +66,9 @@ fn place_pieces(p: Workplace, home: str, width: u64) -> Vec<Piece> {
         if rest + shown.str_width() > width { continue }
         return [Piece { text: lead, ink: .Soft }, Piece { text: shown, ink: .Path }, Piece { text: word, ink: .Soft }, Piece { text: p.branch.clone(), ink: .Kind }, Piece { text: after.clone(), ink: .Soft }]
     }
-    if folder.str_width() > width { [] } else { fit_pieces([Piece { text: folder, ink: .Path }, Piece { text: if p.branch.is_empty() { "" } else { "   ${p.branch}" }, ink: .Kind }], width) }
+    let lead = if p.away { STILL_IN } else { "" }
+    if lead.len() + std.num.min<u64>(folder.str_width(), if p.away { FOLDER_LEAST } else { width + 1 }) > width { return [] }
+    fit_pieces([Piece { text: lead, ink: .Soft }, Piece { text: folder, ink: .Path }, Piece { text: if p.branch.is_empty() { "" } else { "   ${p.branch}" }, ink: .Kind }], width)
 }
 
 /// A path without its middle: `~/…/shop-link`.
@@ -81,7 +87,7 @@ fn App.place_word(a: App, x: vitals.core.Agent) -> str {
 /// The folders that are to be looked at for what is on the screen.
 fn App.folders_in_sight(a: App) -> Vec<str> {
     let out: Vec<str> = []
-    if a.shows_chat() && a.find(a.chat_id()) is .Some(i) { a.add_folder(a.agents[i], mut out) } else if !a.dir_now().is_empty() { out.push(a.dir_now()) }
+    if a.placed() is .Some(i) { a.add_folder(a.agents[i], mut out) } else if !a.dir_now().is_empty() { out.push(a.dir_now()) }
     if a.shows_list() {
         for r in a.top..std.num.min<u64>(a.rows.len(), a.top + a.list_rows()) {
             let x = a.agents[a.rows[r].at]
