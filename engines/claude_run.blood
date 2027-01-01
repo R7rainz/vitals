@@ -112,11 +112,12 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
     let rush = Rush {}
     loop {
         if open {
-            for n in std.sync.Shared.with_mutex(mail, { b => b.new_since(passed) }) {
+            for n in std.sync.Shared.with_mutex(mail, { mut b => b.new_since(passed) }) {
                 passed.push(n.id)
                 looks = 0
                 if (try child.write_all(input_line(n.text, note_uuid(n.id)))).is_ok() { unread.push(n.id) }
             }
+            for id in std.sync.Shared.with_mutex(mail, { mut b => std.mem.take(mut b.backs) }) { if unread.contains(id) { let _: Option<()> = (try child.write_all(back_line(id))).ok() } }
         }
         // What it goes on with has to begin in a new process. What it has said by now is still told, and shows when it had begun already.
         if open && rests && std.sync.Shared.with_mutex(mail, { b => b.holds }) {
@@ -154,6 +155,12 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
                     for e in translate(mut read, line) {
                         if e.kind == "session" { rests = false }
                         if e.kind is "session" | "tool" | "result" | "read" { rush.goes_on(vitals.core.now_ms()) }
+                        if e.kind == GIVEN_BACK {
+                            let id = std.num.parse_u64(e.call) ?? 0
+                            unread.retain({ n => n != id })
+                            if std.sync.Shared.with_mutex(mail, { mut b => b.give_back(id) }) is .Some(given) { emit(given) }
+                            continue
+                        }
                         if e.kind != "read" {
                             emit(shell.follows(e.clone(), read.put_back.contains(e.call), vitals.core.user_dir()))
                             continue
@@ -175,7 +182,7 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
                         continue
                     }
                     let fine = read.ending is .Some(.Done)
-                    if fine && (!unread.is_empty() || (open && !std.sync.Shared.with_mutex(mail, { b => b.new_since(passed) }).is_empty())) {
+                    if fine && (!unread.is_empty() || (open && std.sync.Shared.with_mutex(mail, { b => b.unread.any({ n => !passed.contains(n.id) }) }))) {
                         goes_on = true
                         read.ending = .None
                         continue

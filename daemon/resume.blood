@@ -137,7 +137,7 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
             }
             "error" => room = false
             "paused" => {
-                why = "You could not go on with this work until now, because no account was free."
+                why = "You could not go on with this work until now, because ${if e.why == vitals.core.CONNECTION { "there was no connection" } else { "no account was free" }}."
                 room = false
             }
             "need" => if e.why == vitals.core.NO_ACCOUNT { why = "You could not go on with this work until now, because no account was free." }
@@ -217,7 +217,7 @@ priv fn mail_part(e: vitals.core.Event, mut works: str) -> Option<vitals.core.Ev
         works = kind.clone()
         return .Some(vitals.core.Event { kind, seq: e.seq })
     }
-    if !(e.kind is "user" | "message" | "read" | "need" | "paused" | "done" | "stopped" | "error") && !begins_short(e) { return .None }
+    if !(e.kind is "user" | "message" | "read" | "need" | "paused" | "done" | "stopped" | "error" | "later") && !begins_short(e) { return .None }
     works = ""
     .Some(e.clone())
 }
@@ -360,6 +360,9 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                     if (try m.waiting.remove(i)) is .Ok(w) { fresh.push(w.clone()) }
                     break
                 }
+            }
+            "later" => for text in e.waited() {
+                if m.waiting.find_index({ w => w.1 == "you" && (w.0 == text || w.0.starts_with("$text\n\n")) }) is .Some(i) { let _ = try m.waiting.remove(i) }
             }
             "stopped" => {
                 if m.cut { m.left.append_move(std.mem.take(mut m.waiting)) } else { asks = false }

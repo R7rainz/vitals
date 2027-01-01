@@ -70,13 +70,17 @@ pub struct Agent {
     pub closed: str = ""
     /// When its next reminder comes, in Unix milliseconds, 0 for none. Until then its work is not finished.
     pub wakes: u64 = 0
+    /// How the message begins that the person put off until a limit starts over, and the number of the `later` event that has all of it. 0 for none.
+    pub later: str = ""
+    pub later_seq: u64 = 0
     /// Number of the question the person has not answered yet, which is the `seq` of its `need` event. 0 for none.
     pub question: u64 = 0
     /// Whether that question is about a step of the turn that runs, which goes on with the answer.
     pub asks_step: bool = false
     /// Whether its turn ended because Vitals or the computer did, so it can go on.
     pub cut_off: bool = false
-    /// Whether it waits for an account. `resumes` is when one is free again, in Unix milliseconds, 0 when only the person can help.
+    /// Whether it waits for an account or the connection. `resumes` is when an account is free again, in Unix milliseconds, 0 when nobody knows:
+    /// only the person can help, or see `is_offline`.
     pub paused: bool = false
     pub resumes: u64 = 0
     /// Commands it started that run in the background: how many, the newest, and since when in Unix milliseconds.
@@ -157,15 +161,21 @@ pub fn Agent.is_running(a: Agent) -> bool { a.is_busy() || a.asks_step }
 /// Whether its conversation is still the person's own in Claude Code. Then no turn of this chat ended yet, and none may write into it.
 pub fn Agent.has_theirs(a: Agent) -> bool { !a.session.is_empty() && a.origin.starts_with("claude:${a.session}") }
 
-pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "stopped") && !a.cut_off && a.wakes == 0 }
+pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "stopped") && !a.cut_off && a.wakes == 0 && a.later_seq == 0 }
 
 /// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does. One that
 /// has answered is done, also while a command runs on that it left behind: a server may never end.
 pub fn Agent.is_pending(a: Agent) -> bool { (a.is_running() && !a.answered) || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
 
+/// Whether it waits for the connection. What waits for the person instead is `needs_you`.
+pub fn Agent.is_offline(a: Agent) -> bool { a.paused && a.resumes == 0 && a.state != "needs_you" }
+
 /// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
 /// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
 pub fn Agent.takes(a: Agent, e: Event) -> bool {
+    // Whoever sends it, changes it or takes it back names the one they saw, so it is never sent twice, nor after it was taken back.
+    if e.kind == "later" { return e.call == "${a.later_seq}" }
+    if e.tool.starts_with(PUT_OFF) && e.kind is "user" | "message" { return a.later_seq > 0 && e.tool == "$PUT_OFF${a.later_seq}" }
     if e.kind == "paused" || (e.kind == "need" && e.why == NO_ACCOUNT) { return a.is_busy() || a.paused }
     if e.kind == "user" && !e.account.is_empty() { return a.paused }
     // Only the person starts a stopped lead again, not a helper that ended at that moment.
@@ -193,6 +203,18 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     if e.kind == "ran" {
         if e.is_saved() { a.last_seq = e.seq }
         return
+    }
+    // Nor does what they put off.
+    if e.kind == "later" {
+        a.last_seq = e.seq
+        a.later = headline(e.text)
+        a.unread = std.u64.saturating_sub(a.unread, e.waited().len())
+        a.later_seq = if e.text.is_empty() { 0 } else { e.seq }
+        return
+    }
+    if e.tool.starts_with(PUT_OFF) && e.kind is "user" | "message" {
+        a.later = ""
+        a.later_seq = 0
     }
     // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
     // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.

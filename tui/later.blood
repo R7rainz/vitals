@@ -1,0 +1,115 @@
+/// Putting a message off until a limit starts over: the row over the box that says how full it is, the one with what is put off, and the key for
+/// both. When it goes and whether it still can is up to the daemon.
+namespace vitals.tui
+
+const LATER_KEY: str = "Ctrl+R"
+
+/// What the key does right now.
+@derive(Copy)
+enum LaterAct { Nothing, PutOff, PutOffWaiting, TakeBack }
+
+/// The accounts and how full they are, as the daemon knows them.
+fn limits_of(w: vitals.daemon.Widgets) -> (Vec<vitals.accounts.Account>, Vec<vitals.accounts.Health>) {
+    ([vitals.accounts.Account { id: l.id.clone(), kind: l.kind.clone(), enabled: l.state != "off" } for l in w.limits],
+        [vitals.accounts.Health { id: l.id.clone(), down: if l.state is "ready" | "off" { "" } else { l.state.clone() }, until: if l.state == "login" { 0 } else { l.resets }, windows: l.windows.clone() } for l in w.limits])
+}
+
+/// The limit that the open chat has to wait for, when no account has room for it.
+fn App.no_room_here(a: App) -> Option<vitals.accounts.Window> {
+    let .Some(w) = a.numbers else { return .None }
+    let (all, health) = limits_of(w)
+    vitals.accounts.no_room(all, health, a.now / 1000, a.model_now())
+}
+
+/// How the message begins that is put off in the open chat, empty for none.
+priv fn App.put_off_here(a: App) -> str { if a.find(a.cursor) is .Some(i) { a.agents[i].later.clone() } else { "" } }
+
+/// Whether the open chat has a place for it, and the Vitals that runs can do it.
+fn App.has_later(a: App) -> bool { a.puts_off && a.has_box() && !a.is_overview() }
+
+fn App.later_act(a: App) -> LaterAct {
+    if !a.has_later() || !a.is_writing() { return .Nothing }
+    if !a.box.input.text().trim().is_empty() { return if a.no_room_here() is .Some(_) && a.is_message(a.box.text()) { .PutOff } else { .Nothing } }
+    if a.calls_back { return .Nothing }
+    // First what still waits, so nobody takes back what they wanted to put off.
+    if a.no_room_here() is .Some(_) && a.has_it_read() { return .PutOffWaiting }
+    if a.put_off_here().is_empty() { .Nothing } else { .TakeBack }
+}
+
+/// For the last row. Empty when it does nothing.
+fn App.later_hint(a: App) -> str {
+    match a.later_act() {
+        .PutOff => "send it ${a.then_word()}"
+        .PutOffWaiting => "put off what waits"
+        .TakeBack => "take it back"
+        .Nothing => ""
+    }
+}
+
+/// `at 21:30` or `on 3 Jan`.
+priv fn App.then_word(a: App) -> str {
+    let at = (a.no_room_here() ?? return "later").resets * 1000
+    let text = when(at, a.now, a.zone)
+    if text.contains(":") { "at $text" } else { "on $text" }
+}
+
+/// Returns whether the key was for this.
+fn App.later_key(mut a: App) -> bool {
+    match a.later_act() {
+        .PutOff => a.put_off_box()
+        .PutOffWaiting => {
+            a.calls_back = true
+            a.calls.push(.Later { id: a.cursor.clone(), text: "", mode: "" })
+        }
+        .TakeBack => {
+            a.calls_back = true
+            a.calls.push(.CallBack { id: a.cursor.clone() })
+        }
+        .Nothing => return false
+    }
+    true
+}
+
+priv fn App.put_off_box(mut a: App) {
+    if a.holds_back() { return }
+    if a.fresh && a.outbox.any({ o => o.id.is_empty() }) { return a.say("The agent is starting. Send this in a moment", false) }
+    a.put_out(a.cursor.clone(), a.box.text().trim().clone(), 0, true)
+    a.box.back = 0
+    a.put_in_box("")
+    a.send_waiting()
+}
+
+/// All that was put off is back, and stands before what was typed since.
+fn App.later_came(mut a: App, id: str, text: str) {
+    a.calls_back = false
+    if text.is_empty() { return }
+    let here = a.box.of == .Some(id.clone())
+    let now = if here { a.box.text() } else { a.unsent(id) }
+    let next = if now.is_empty() { text.clone() } else { "$text\n$now" }
+    if here { a.put_in_box(next) } else { a.set_draft(id, next) }
+}
+
+/// One row, or none.
+fn App.later_rows(a: App) -> u64 { if a.has_later() && (!a.put_off_here().is_empty() || a.no_room_here() is .Some(_)) { 1 } else { 0 } }
+
+/// What stands over the box, in `room` cells: what is put off and until when, or else how full the limit is.
+fn App.later_row(a: App, room: u64) -> Vec<Piece> {
+    let full = a.no_room_here()
+    let text = a.put_off_here()
+    if !text.is_empty() {
+        let i = a.find(a.cursor) ?? return []
+        let x = a.agents[i]
+        let then = if x.paused && x.state == "needs_you" { "when it goes on" } else if x.is_asking() { "after your answer" } else if full is .Some(w) { moment(w.resets * 1000, a.now, a.zone) } else if a.numbers is .None { "when the limit starts over" } else { "in a moment" }
+        return fit_pieces([Piece { text: "sends $then: ", ink: .Read }, Piece { text: clean(text, false), ink: .Said }], room)
+    }
+    let .Some(w) = full else { return [] }
+    let (name, used, at) = (limit_word(w.name), "${(w.used * 100.0).to_u64()}%", moment(w.resets * 1000, a.now, a.zone))
+    // In a narrow window the words give way, and then the key, which the last row names too.
+    for (more, key) in [(" used, starts over $at", "   $LATER_KEY sends your message then"), (" until $at", "  $LATER_KEY waits"), (" until $at", "")] {
+        let row: Vec<Piece> = [Piece { text: "$name ", ink: .Soft }, Piece { text: used.clone(), ink: .Bad }, Piece { text: more.clone(), ink: .Soft }, Piece { text: key.clone(), ink: .Quiet }]
+        if key.is_empty() || join_text(row).str_width() <= room { return fit_pieces(row, room) }
+    }
+    []
+}
+
+priv fn limit_word(name: str) -> str { match name { "five_hour" => "5h limit", "seven_day" => "week", "" => "limit", _ => clean(name.replace("_", " "), false) } }

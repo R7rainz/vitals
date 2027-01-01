@@ -145,7 +145,8 @@ priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex
             step = 0
             rests = false
         }
-        for n in std.sync.Shared.with_mutex(mail, { b => b.unread.clone() }) {
+        for id in std.sync.Shared.with_mutex(mail, { mut b => std.mem.take(mut b.backs) }) { if std.sync.Shared.with_mutex(mail, { mut b => b.give_back(id) }) is .Some(e) { emit(e) } }
+        for n in std.sync.Shared.with_mutex(mail, { mut b => b.new_since([]) }) {
             if rests { step = 0 }
             rests = false
             t.remember([user_line(n.text)])?
@@ -356,6 +357,8 @@ priv fn judge(t: Talk, a: Answer, r: Reply, tries: u64, now: u64) -> Verdict {
     // No answer, a cut-off one, or a server in trouble. These pass.
     if a.status == 0 || a.status == 200 || a.status == 408 || a.status == 409 || a.status >= 500 {
         if tries < MAX_TRIES { return .Again { seconds: tries * 2, why: "${t.account.shown()} is not answering properly" } }
+        // On this machine it is a server that does not run, and that is the person's to start.
+        if a.is_lost && t.last && t.base.starts_with("https://") { return .Over(.Offline) }
         return .Over(.AccountDown { reason: "error", until: 0 })
     }
     .Over(.Failed("${t.account.shown()} refused the request (status ${a.status}): ${clip(said, 500)}"))

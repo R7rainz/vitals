@@ -44,11 +44,12 @@ fn App.renew_numbers(mut a: App) {
     let accounts = a.command_line().starts_with("/account ")
     if accounts && !a.accounts_before { a.calls.push(.Accounts) }
     a.accounts_before = accounts
-    if !(a.shows_usage() || a.widgets_need_numbers()) { return }
     let busy = a.agents.filter({ x => x.is_busy() }).len()
     // The end of a turn changes what it cost and how full a limit is.
     if busy < a.busy_before { a.numbers_at = 0 }
     a.busy_before = busy
+    // A limit that is nearly reached stands over the box, whatever the person picked. Without a widget nobody asks for it by the clock.
+    if !(a.shows_usage() || a.widgets_need_numbers() || a.has_later() && a.numbers_at == 0) { return }
     let quiet = vitals.core.has_passed(a.typed_at, a.now, QUIET_NUMBERS_MS) && busy == 0
     let every = if a.shows_usage() { NUMBERS_MS } else if quiet { QUIET_NUMBERS_MS } else { CALM_NUMBERS_MS }
     if a.now / every == a.numbers_at / every { return }

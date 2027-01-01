@@ -66,12 +66,19 @@ const R_RUN_END: u32 = 64
 const R_WAITS: u32 = 65
 const R_SHORTEN: u32 = 66
 const R_APP: u32 = 67
+const R_LATER: u32 = 68
+const R_TAKE_BACK: u32 = 69
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
 
 @derive(std.Json)
-struct StateView { agents: Vec<vitals.core.Agent>, slots: u64 }
+struct StateView {
+    agents: Vec<vitals.core.Agent>
+    slots: u64
+    /// That a message can be put off here. A window can be newer than the Vitals it talks to, and an older one would send such a message at once.
+    puts_off: bool = true
+}
 
 @derive(std.Json)
 struct InsightAnswer { accept: bool }
@@ -158,6 +165,8 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/agents", R_CREATE)?
     b.add(.Post, "/api/agents/{id}", R_SETUP)?
     b.add(.Post, "/api/agents/{id}/prompt", R_PROMPT)?
+    b.add(.Post, "/api/agents/{id}/later", R_LATER)?
+    b.add(.Delete, "/api/agents/{id}/later", R_TAKE_BACK)?
     b.add(.Post, "/api/agents/{id}/need", R_NEED)?
     b.add(.Post, "/api/agents/{id}/plan", R_PLAN)?
     b.add(.Post, "/api/agents/{id}/step", R_STEP)?
@@ -270,11 +279,18 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
         R_ELSEWHERE | R_TAKE_OVER | R_FACTS => elsewhere(meta.route_id, req, places)
         R_SERVERS | R_SERVER_SWITCH => servers_view(req, lists, meta.route_id == R_SERVER_SWITCH)
         R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
-        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_WAITS | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_SHORTEN | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
+        R_EVENTS | R_PROMPT | R_LATER | R_TAKE_BACK | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_WAITS | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_SHORTEN | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
                 R_PROMPT => prompt(req, agent)
+                R_LATER => {
+                    let ask = req.json<PutOff>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+                    try { if ask.waiting { put_off_waiting(agent.id)? } else { put_off(agent.id, ask.text, if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? })? } } catch { No { status, message } => return problem(status, message) }
+                    Schedule.look()
+                    current(agent.id)
+                }
+                R_TAKE_BACK => http.Response.json(200, TakenBack { text: call_back(agent) catch { No { status, message } => return problem(status, message) } })
                 R_NEED => need(req, agent)
                 R_STEP => {
                     let ask = req.json<NextStep>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
@@ -395,10 +411,11 @@ priv fn skills(dir: str, user: str) -> http.Response needs { vitals.core.Hub, st
 }
 
 priv fn create(req: http.Request) -> http.Response
-    needs { OwnCommands, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { OwnCommands, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     let ask = req.json<NewAgent>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
     let made = start_agent(ask) catch { No { status, message } => return problem(status, message) }
+    if ask.later { Schedule.look() }
     if !ask.run.is_empty() { run_own(made, ask.run) catch { No { status, message } => return problem(status, message) } }
     http.Response.json(200, made)
 }
@@ -453,7 +470,10 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
     try {
         let shown = if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? }
-        if ask.from.is_empty() && answered(agent, ask.text, ask.question, shown)? { return current(agent.id) }
+        let done = ask.from.is_empty() && answered(agent, ask.text, ask.question, shown)?
+        // An answer closes a question, also one that starts no turn, and what was put off may have waited for that.
+        defer if agent.later_seq > 0 { Schedule.look() }
+        if done { return current(agent.id) }
         if ask.from.is_empty() { send_yours(agent.id, ask.text, "", shown)? } else { send(agent.id, ask.text, ask.from, "", shown)? }
         if agent.paused && ask.from.is_empty() {
             // Whatever they write, they are here, and may have fixed a login without telling Vitals.
