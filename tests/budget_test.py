@@ -172,15 +172,14 @@ class Budget(Measure):
         for what, colours in (("first text, ms", ("000000", "e3e5e7")), ("first text in a terminal that tells no colours, ms", None)):
             took = []
             for _ in range(9):
-                began = time.perf_counter()
                 app = self.open(width=120, height=40, colours=colours)
                 while len(squeeze(app.out)) < 20:
-                    self.assertLess(time.perf_counter() - began, 30)
+                    self.assertLess(time.perf_counter() - app.began, 30)
                     if select.select([app.fd], [], [], 1)[0]:
                         piece = os.read(app.fd, 65536).decode("utf-8", "replace")
                         app.out += piece
                         app.answer(piece)
-                took.append((time.perf_counter() - began) * 1000)
+                took.append((time.perf_counter() - app.began) * 1000)
                 self.apps.remove(app)
                 app.close()
             with self.subTest(what):

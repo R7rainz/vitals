@@ -62,6 +62,7 @@ class App:
         self.size, self.out, self.colours = (height, width), "", colours
         self.before = fresh_terminal()
         path = computer.pretend(home)  # not in the child, which should do nothing but become the app
+        self.began = time.perf_counter()  # getting the terminal ready above can take longer than the app does
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
@@ -959,7 +960,7 @@ if os.fork() == 0:
         # The one that asks comes into the light, and the keys stay with the chat.
         self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
         shown = self.see(app, "Which bread?")
-        self.assertIn(squeeze("Baker  Which bread?  asks you"), shown)
+        self.assertIn(squeeze("Baker  ?  Which bread?  asks you"), shown)
         self.assertIn("Testanswer", shown)  # the chat is still there
         app.keys("\t")
         self.see(app, "Answer Baker")

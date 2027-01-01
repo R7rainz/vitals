@@ -25,7 +25,7 @@ priv fn says(a: App, name: str) -> Vec<str> { ["${w.label}|${w.value}" for w in 
 test "limits are those of the chat's account and model, and one that is nearly used up says until when" {
     let app = numbered(.None)
     assert says(app, "limits") == ["5h limit|64%", "week|91%", "opus|20%"]
-    assert app.widget("limits")[1].ink == Ink.Bad && app.widget("limits")[1].more == "until ${when(90_000_000, app.now, app.zone)}" && app.widget("limits")[0].ink == Ink.Soft
+    assert app.widget("limits")[1].ink == Ink.Bad && app.widget("limits")[1].more == "until ${when(90_000_000, app.now, app.zone)}" && app.widget("limits")[0].ink == Ink.Warn && app.widget("limits")[2].ink == Ink.Good
     // Without a chat, those of the account the next one gets.
     app.agents[0].account = ""
     assert says(app, "limits") == ["5h limit|11%"]
@@ -115,7 +115,7 @@ test "how full the conversation is turns red near the end, and without a known w
     app.agents[0].size = 124_000
     assert says(app, "context") == ["context|124k"] && app.widget("context")[0].more.is_empty()
     app.agents[0].window = 200_000
-    for (size, value, ink, more) in [(124_000u64, "62% full", Ink.Soft, ""), (169_000, "85% full", Ink.Soft, ""), (170_000, "85% full", Ink.Bad, "/compact"), (200_000, "100% full", Ink.Bad, "/compact")] {
+    for (size, value, ink, more) in [(60_000u64, "30% full", Ink.Good, ""), (124_000, "62% full", Ink.Warn, ""), (169_000, "85% full", Ink.Warn, ""), (170_000, "85% full", Ink.Bad, "/compact"), (200_000, "100% full", Ink.Bad, "/compact")] {
         app.agents[0].size = size
         let w = app.widget("context")[0].clone()
         assert w.value == value && w.ink == ink && w.more == more

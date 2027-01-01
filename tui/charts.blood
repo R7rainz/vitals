@@ -12,8 +12,10 @@ fn bar(share: f64, wide: u64, ink: Ink) -> Vec<Piece> {
 /// One column of a chart: how high, what stands on it and what under it.
 struct Column { pub n: u64, pub says: str, pub name: str }
 
-/// Columns side by side, fine to an eighth of a row, each in `wide` cells and at most `tall` rows high. The last one is now, so it is the bright one.
-fn chart(all: Vec<Column>, wide: u64, tall: u64) -> Vec<Line> {
+/// Columns side by side, fine to an eighth of a row, each in `wide` cells and at most `tall` rows high. The last one is now, so its number is the bright one.
+/// Two charts beside each other count different things, so each has an `ink` of its own. Only the accent has a darker one for the days before.
+fn chart(all: Vec<Column>, wide: u64, tall: u64, ink: Ink = .Live) -> Vec<Line> {
+    let before: Ink = if ink is .Live { .Past } else { ink }
     let top: u64 = 1
     for c in all { top = std.num.max<u64>(top, c.n) }
     // A gap between two of them, so each stands alone.
@@ -28,7 +30,7 @@ fn chart(all: Vec<Column>, wide: u64, tall: u64) -> Vec<Line> {
             // In eighths of a row. In parts of `top`, so that no number of tokens is too large for it.
             let high = if c.n == 0 { 0 } else { std.num.max<u64>((c.n.to_f64() / top.to_f64() * (tall * 8).to_f64()).round().to_u64(), 1) }
             let under = (row - 1) * 8
-            if high > under { pieces.push(Piece { text: fill(std.text.repeat(BARS[std.num.min<u64>(high - under, 8) - 1], thick), wide), ink: if now { .Live } else { .Past } }) }
+            if high > under { pieces.push(Piece { text: fill(std.text.repeat(BARS[std.num.min<u64>(high - under, 8) - 1], thick), wide), ink: if now { ink } else { before } }) }
             else if c.n == 0 && row == 1 { pieces.push(Piece { text: fill(std.text.repeat(BARS[0], thick), wide), ink: .Faint }) }
             else if c.n > 0 && under < high + 8 { pieces.push(Piece { text: fill(middle(c.says, thick), wide), ink: if now { .Strong } else { .Soft } }) }
             else { pieces.push(Piece { text: std.text.repeat(" ", wide) }) }

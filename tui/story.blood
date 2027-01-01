@@ -34,6 +34,8 @@ pub struct Item {
     /// All it was given, when the diff does not say it.
     pub input: str = ""
     pub output: str = ""
+    /// The colours it was sent with, if any.
+    pub tints: Vec<Tint> = []
     pub state: StepState = .Running
     pub took: u64 = 0
     /// Unfolded by the person.
@@ -60,6 +62,8 @@ pub struct Item {
     pub pictures: Vec<Picture> = []
     /// A blank line goes before it.
     pub gap: bool = false
+    /// The person's words after something else, so a thin line parts them.
+    pub parted: bool = false
     /// The first thing the agent says after a message.
     pub starts: bool = false
 }
@@ -316,7 +320,9 @@ priv fn Story.end_step(mut s: Story, e: vitals.core.Event) {
         if s.items[i].kind is .Step && s.items[i].state is .Running && mine {
             s.items[i].state = if e.ok { .Ok } else { .Failed }
             s.items[i].why = e.why.clone()
-            s.items[i].output = clean(e.detail, true)
+            let (output, tints) = untinted(e.detail)
+            s.items[i].output = output
+            s.items[i].tints = tints
             s.items[i].took = since(s.items[i].ts, e.ts)
             s.items[i].pictures = pictures_of_step(s.items[i], s.dir)
             s.end_beat(i, e.ok)
@@ -391,7 +397,10 @@ fn Story.push(mut s: Story, move item: Item) -> u64 {
     match item.kind {
         .Asked => {
             s.spoke = false
-            if item.why is "" | "you" { s.asks.push(s.items.len()) }
+            if item.why is "" | "you" {
+                item.parted = !s.items.is_empty()
+                s.asks.push(s.items.len())
+            }
         }
         .Say | .Live | .Question => if !s.spoke {
             item.starts = true

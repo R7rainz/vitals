@@ -38,13 +38,19 @@ fn App.mode_of(a: App, id: str) -> str {
     a.agents[i].mode.clone()
 }
 
+/// Between the mode of now and the one from the next turn on.
+const THEN: str = ", then "
+
 /// The same for the last row of the open chat. The mode of a turn that runs is said first, until it ends.
 fn App.mode_words(a: App) -> str {
     let next = a.mode_now()
     let .Some(i) = a.find(a.cursor) else { return next }
     let now = a.agents[i].runs_in(next)
-    if now == next { next } else { "$now, then $next" }
+    if now == next { next } else { "$now$THEN$next" }
 }
+
+/// Each mode has a colour of its own, wherever it is named.
+fn mode_ink(mode: str) -> Ink { if vitals.core.only_reads(mode) { .Read } else if mode == vitals.core.ASK { .Run } else { .Good } }
 
 fn App.next_mode(mut a: App) {
     let next = vitals.core.next_mode(a.mode_now())
