@@ -281,3 +281,6 @@ start one.
 - **A text on the disk was gone although its window had saved it and lost nothing itself.** Another window on the same chat sent its own, which cleared the
   one place both wrote to, and the first had no reason to write again. In a file of several writers each has a place of its own, and takes away only what
   it put there. Test it with one that stands still while the other one goes on.
+- **Two windows that saved in the same moment still lost a text, with a lock around it.** After 300 ms without the lock a window wrote anyway, and on a busy
+  disk that is soon over. It only showed as one failing test under load. Who does not get a lock keeps what it has and comes back later, and the test for
+  that holds the lock itself instead of hoping for the moment.

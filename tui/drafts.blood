@@ -71,7 +71,8 @@ fn App.saves_now(mut a: App) -> bool {
 fn App.keep_drafts(mut a: App, home: str, typed: std.sync.Channel<str>) needs { std.sys.Fs, std.sys.Clock } {
     if a.typed_in() is .Some(_) { a.tell_typed(home, typed) }
     a.save_drafts(home, false)
-    a.tell_typed(home, typed)
+    // What was sent may still lie there when another window was writing.
+    if a.typed_in() is .Some(_) || a.unsaved.is_empty() || a.save_failed { a.tell_typed(home, typed) }
 }
 
 priv fn App.tell_typed(mut a: App, home: str, typed: std.sync.Channel<str>) needs { std.sys.Fs } {
@@ -85,13 +86,14 @@ priv fn App.tell_typed(mut a: App, home: str, typed: std.sync.Channel<str>) need
 pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs, std.sys.Clock } {
     if !a.saves_now() && !(last && !a.unsaved.is_empty()) { return }
     a.saved_at = a.now
-    // Two that save in the same moment would each write what they read before, and one text would be gone. One that stands still holds up nobody.
-    match try std.sys.Fs.lock_path_within("$home/drafts.json", std.time.millis(300)) {
+    // Two that save in the same moment would each write what they read before, and one text would be gone. On a busy disk the other one can take
+    // long: then this window keeps its text and comes back. Only one that closes writes in the end, so one that stands still takes nothing with it.
+    match try std.sys.Fs.lock_path_within("$home/drafts.json", std.time.millis(if last { 3000 } else { 100 })) {
         .Ok(lock) => {
             a.write_drafts(home)
             std.sys.Fs.Lock.release(move lock)
         }
-        .Err(_) => a.write_drafts(home)
+        .Err(e) => if last || e.kind != .TimedOut { a.write_drafts(home) }
     }
 }
 

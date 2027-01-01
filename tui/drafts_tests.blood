@@ -115,6 +115,29 @@ test "a new version hands on when its window was used, and what the terminal can
     }
 }
 
+test "while another window writes, one keeps its text and its hold, and comes back" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        let typed = std.sync.Channel.new<str>(8)
+        defer std.sync.Channel.release(move typed)
+        let app = App { now: 10_000 }
+        app.box.of = .Some("a")
+        app.set_draft("a", "half a thought")
+        app.keep_drafts(home, typed)
+        assert load_drafts(home).get_cloned("a") == .Some("half a thought") && typed.try_recv() is .Ok("a")
+        let other = std.sys.Fs.lock_path("$home/drafts.json")?
+        app.set_draft("a", "")
+        app.keep_drafts(home, typed)
+        // It was sent, and lies there still: who opens now must not take it for unsent.
+        assert load_drafts(home).contains("a") && !app.unsaved.is_empty() && typed.try_recv() is .Err(_)
+        std.sys.Fs.Lock.release(move other)
+        app.keep_drafts(home, typed)
+        assert load_drafts(home).is_empty() && app.unsaved.is_empty() && typed.try_recv() is .Ok("")
+    }
+}
+
 priv fn types_on(home: str, text: str) needs { std.sys.Fs, std.sys.Clock } {
     let app = opened(Map.new())
     for n in 0..30 { app.types(home, "", "$n $text") }
