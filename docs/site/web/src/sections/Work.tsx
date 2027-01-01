@@ -42,7 +42,7 @@ export function Proof({ scene }: { scene: Scene }) {
 }
 
 /// The same message in each mode, scene by scene. The words are those of the app. All three read and search freely, and what they may do after that
-/// is the difference. Ask has its second question when plan has its yes, so that only one of them is warm at a time. The wave rolls while one works,
+/// is the difference. Ask has its second question when plan has its yes, so that only one of them is warm at a time. The small heartbeat runs while one works,
 /// and is gone when it asks or has answered.
 const Looked = () => <><Row className="mt-4" word="read">package.json</Row><Row word="found" end="in 2 files">build</Row></>
 const Question = ({ children, asks }: { children: ReactNode; asks: string }) => <><Row className="mt-5" look="need">{asks}</Row>{children}</>

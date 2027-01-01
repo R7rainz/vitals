@@ -20,7 +20,7 @@ test "without an answer it says why, when the next try comes and which one that 
     assert now_said(in_phase("retries", e.detail), 3000) == "No answer from the model. Next try in 6s, 2 of 10"
     assert now_said(in_phase("retries", e.detail), 9000) == "No answer from the model. Trying again, 2 of 10"
     assert now_said(in_phase("retries", e.detail), 8900) == "No answer from the model. Next try in 1s, 2 of 10" && now_said(in_phase("retries", e.detail), 21_000) == "No answer from the model. Trying again 12s, 2 of 10"
-    // The wait lies flat, the try itself rolls.
+    // The wait lies flat, the try itself beats.
     assert !rolls(phase_shown(in_phase("retries", e.detail), 8900)) && rolls(phase_shown(in_phase("retries", e.detail), 9000))
     assert now_said(in_phase("retries", vitals.core.Event.retry(529, 0, 1, 0).detail), 1000) == "The model has too much to do. Trying again"
     assert now_said(in_phase("retries", "no json"), 1000) == "The model has trouble. Trying again"
@@ -37,7 +37,7 @@ test "one that waits for its place never says that it works" {
 
 priv fn live(mut a: App, e: vitals.core.Event) { let _ = a.on_msg(frame("event", vitals.core.Event { agent: "a", seq: a.reader.story.last, ts: if e.ts > 0 { e.ts } else { 9000 }, ..e.clone() }.to_line())) }
 
-test "the open chat follows what the model is at, and its wave rolls on where another window has the keys" {
+test "the open chat follows what the model is at, and its heartbeat goes on where another window has the keys" {
     let app = ready(120)
     app.go("a")
     has_said(mut app, [ev(1, "user", "Fix the price"), vitals.core.Event { tool: "Bash", call: "c", ..ev(2, "tool", "Runs the tests") }])
@@ -229,7 +229,7 @@ test "when the next try comes stays in any width, the hint goes first and then t
     }
 }
 
-/// Whether a wave rolls, and what the screen says, a moment after saved event `e`. The daemon sends the record that it changed as well.
+/// Whether a heart beats, and what the screen says, a moment after saved event `e`. The daemon sends the record that it changed as well.
 priv fn screen_after(mut a: App, seq: u64, e: vitals.core.Event) -> (bool, str) {
     a.agents[a.find("a") ?? 0].apply(e)
     let _ = a.on_msg(frame("event", vitals.core.Event { agent: "a", seq, ..e.clone() }.to_line()))
@@ -239,7 +239,7 @@ priv fn screen_after(mut a: App, seq: u64, e: vitals.core.Event) -> (bool, str) 
     (a.is_moving(), t.text())
 }
 
-test "the wave goes when the answer is there though a command still runs, and rolls again when the agent goes on" {
+test "the heartbeat goes when the answer is there though a command still runs, and comes back when the agent goes on" {
     let app = App { pane: .Story }
     app.fit(120, 30, 9000)
     let _ = app.on_msg(online([some_agent("a", "idle")]))
