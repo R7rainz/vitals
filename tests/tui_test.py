@@ -985,6 +985,30 @@ if os.fork() == 0:
         app.keys("\t")
         self.see(app, "Enter open")
 
+    def test_a_click_on_a_notification_brings_the_right_window_forward(self):
+        # It only says which windows there are, and the lines that would move them are written down instead.
+        self.fake("rex", """print(json.dumps({"windows": [{"window_id": f"w-{n}", "layers": [{"blocks": [{"block_id": f"block:{n}"}]}]} for n in ("one", "two")]}))""")
+        windows = []
+        for n in ("one", "two"):  # one after the other, so that only the first starts a daemon
+            windows.append(self.open(env={"REX_BLOCK": f"block:{n}", "PATH": f"{self.home}/bin:{os.environ['PATH']}"}))
+            self.see(windows[-1], "No agents yet")
+        one, two = windows
+        ids = {n: self.new(n, "step") for n in ("Shop", "Garden")}
+        self.see(one, "2 agents"), self.see(two, "2 agents")
+        self.chat(one, "Shop"), self.chat(two, "Garden")
+        one.keys("/usage", ENTER)  # another page is before it
+        for app, n, name in ((two, "two", "Garden"), (one, "one", "Shop")):
+            open(f"{self.home}/data/silenced", "w").close()
+            app.keys("\x1b[I")
+            subprocess.run([f"{ROOT}/vitals", "show", ids[name], "--port", str(PORT)], env={**os.environ, "VITALS_HOME": f"{self.home}/data"}, timeout=20, check=True)
+            lines = lambda: [json.loads(x) for x in open(f"{self.home}/data/silenced") if x.startswith("[")]
+            self.until(lambda: one.read(0.1) is not None and two.read(0.1) is not None and len(lines()) == 3)
+            self.assertEqual(lines(), [["/usr/bin/open", "-b", "com.superlogical.rex"], ["rex", "focus", f"w-{n}"], ["rex", "focus", f"block:{n}"]])
+            self.see(app, f"Write to {name}")
+            app.keys("\x1b[O")
+        self.assertFalse(os.path.exists(f"{self.home}/data/open.command"))
+        self.assertTrue(all(r == ["rex", "window", "ls", "--json"] for r in self.ran()))
+
     def test_a_terminal_that_opens_no_pane_is_no_failure_of_the_helper(self):
         self.fake("rex", "sys.exit('no window to split')")
         with open(f"{self.home}/data/vitals.lua", "a") as f:

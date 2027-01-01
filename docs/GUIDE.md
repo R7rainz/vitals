@@ -1175,12 +1175,24 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 
 ### Notifications
 
+You hear from Vitals when the work you asked for is over, when it failed, or when an agent needs you. Click the notification: the window that shows this chat comes to the front, or else the one you used last. With no window open, a new one opens.
+
 | Setting | What it does | Default |
 |---|---|---|
 | `notify.need` | When an agent asks you something | true |
 | `notify.failed` | When an agent fails | true |
-| `notify.done` | When an agent finishes | true |
-| `notify.helpers` | From helpers too, not only from their lead | false |
+| `notify.done` | When an agent has finished, with all that its helpers do | true |
+| `notify.helpers` | Also when a helper finishes or fails. A helper that asks you something always tells you | false |
+
+<details><summary>When it stays quiet, and what a click can do</summary>
+
+- Nothing comes while helpers still work on it, or while a message of yours waits. You hear it when all of that is over.
+- A command that runs on in the background after the answer holds nothing up. When it ends and the agent has something new to say, you hear that too.
+- An agent that looks at something again and again, with a reminder it sets itself, tells you when it stops looking.
+- Nothing comes about a chat that you are looking at: its window is in front, and you pressed a key or moved the mouse there in the last minute. Your terminal has to tell Vitals when you leave its window. Most do, tmux only with `set -g focus-events on`.
+- In Rex, WezTerm, tmux, and kitty with remote control, a click goes to the very pane. Other terminals come to the front with the window they had there last.
+
+</details>
 
 ### Colours
 

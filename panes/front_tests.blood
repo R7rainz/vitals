@@ -1,0 +1,35 @@
+namespace vitals.panes
+
+priv fn app_from(vars: Vec<(str, str)>) -> str {
+    let map: Map<str, str> = Map.new()
+    for (name, value) in vars { map.insert(name.clone(), value.clone()) }
+    app_in(map)
+}
+
+test "the app around a terminal is known, and only a plain name counts" {
+    assert app_from([("__CFBundleIdentifier", "com.apple.Terminal"), ("TERM_PROGRAM", "Apple_Terminal")]) == "com.apple.Terminal"
+    assert app_from([("REX_BLOCK", "block:1"), ("TERM_PROGRAM", "rex")]) == "com.superlogical.rex"
+    // tmux that was started in Rex, and another terminal that was.
+    assert app_from([("REX_BLOCK", "block:1"), ("TMUX", "/tmp/s"), ("TMUX_PANE", "%3"), ("TERM_PROGRAM", "tmux")]) == "com.superlogical.rex"
+    assert app_from([("REX_BLOCK", "block:1"), ("TERM_PROGRAM", "ghostty"), ("__CFBundleIdentifier", "com.mitchellh.ghostty")]) == "com.mitchellh.ghostty"
+    assert app_from([]).is_empty()
+    for bad in ["-a Calculator", "com.x;ls", "com.x y", "--args", "a/b", "a\nb", std.text.repeat("a", 201)] { assert app_from([("__CFBundleIdentifier", bad.clone())]).is_empty() }
+}
+
+/// One line each, with a `|` between the words.
+priv fn lines_to(terminal: Terminal, app: str, window: str) -> Vec<str> { [std.text.join(l, "|") for l in front_lines(Place { terminal, at: "me" }, app, window)] }
+
+test "each terminal is brought forward by its own words" {
+    assert lines_to(.Rex, "com.superlogical.rex", "window:2") == ["/usr/bin/open|-b|com.superlogical.rex", "rex|focus|window:2", "rex|focus|me"]
+    assert lines_to(.Rex, "", "") == ["rex|focus|me"]
+    assert lines_to(.Tmux, "com.apple.Terminal", "") == ["/usr/bin/open|-b|com.apple.Terminal", "tmux|switch-client|-t|me"]
+    assert lines_to(.Wezterm, "w", "") == ["/usr/bin/open|-b|w", "wezterm|cli|activate-pane|--pane-id|me"]
+    assert lines_to(.Kitty, "k", "") == ["/usr/bin/open|-b|k", "kitten|@|focus-window|--match|id:me"]
+    assert lines_to(.Unknown, "com.apple.Terminal", "") == ["/usr/bin/open|-b|com.apple.Terminal"] && lines_to(.Unknown, "", "").is_empty()
+}
+
+test "the window of a Rex block is found wherever it stands" {
+    let said = r#"{"revision":4,"windows":[{"window_id":"w1","label":"a","layers":[{"layer_id":"l","blocks":[{"block_id":"block:1"}]}]},{"window_id":"w2","layers":[{"blocks":[]},{"blocks":[{"block_id":"block:12","label":"x"},{"block_id":"block:2"}]}]}]}"#
+    assert window_of(said, "block:2") == "w2" && window_of(said, "block:1") == "w1"
+    assert window_of(said, "block:3").is_empty() && window_of("no session", "block:1").is_empty() && window_of("{}", "block:1").is_empty()
+}

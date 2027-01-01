@@ -65,6 +65,7 @@ const R_RUN: u32 = 63
 const R_RUN_END: u32 = 64
 const R_WAITS: u32 = 65
 const R_SHORTEN: u32 = 66
+const R_APP: u32 = 67
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -87,7 +88,7 @@ pub struct PersonWaits { pub person: bool = false }
 @derive(std.Json)
 pub struct TurnStop { pub note: str = "", pub spares: u64 = 0 }
 
-/// How many open apps were told to go to the agent.
+/// How many open apps were told to go to the agent, see `show_in_one`.
 @derive(std.Json)
 pub struct Shown { pub apps: u64 }
 
@@ -185,6 +186,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Get, "/api/elsewhere", R_ELSEWHERE)?
     b.add(.Post, "/api/elsewhere", R_TAKE_OVER)?
     b.add(.Get, "/api/facts", R_FACTS)?
+    b.add(.Post, "/api/apps/{id}", R_APP)?
     b.add(.Get, "/api/deleted", R_DELETED)?
     b.add(.Post, "/api/deleted/{id}", R_BRING_BACK)?
     b.add(.Delete, "/api/deleted/{id}", R_DELETE_FOR_GOOD)?
@@ -192,7 +194,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 
 /// `user` is the person's own folder, `places` where other programs keep their chats, and `lists` the file with the person's MCP servers.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str, places: vitals.elsewhere.Places, lists: str): http.Exchange
-    needs { Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Apps, Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
 
@@ -202,7 +204,8 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str, places: vital
         if guard(req, key, port) is .Some(refusal) { return .Reply(refusal) }
         if meta.route_id == R_HELLO { return .Reply(http.Response.text(200, vitals.core.proof_of(key, req.param(0) ?? "", port))) }
         if meta.route_id == R_STREAM {
-            if !http.SseHub.subscribe(meta.conn_id, "all") { return .Reply(problem(503, "Too many open pages")) }
+            let app = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "app") ?? ""
+            if !http.SseHub.subscribe(meta.conn_id, "all") || !http.SseHub.subscribe(meta.conn_id, line_of(app)) { return .Reply(problem(503, "Too many open pages")) }
             return .Sse { head: http.ResponseHead.sse() }
         }
         .Reply(answer(meta, req, slots, user, places, lists))
@@ -210,7 +213,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str, places: vital
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str, places: vitals.elsewhere.Places, lists: str) -> http.Response
-    needs { Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Apps, Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
         // No web page: a browser would send its key to other programs on this machine.
@@ -231,6 +234,13 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
             http.Response.json(200, Nothing {})
         }
         R_LOGIN | R_LOGIN_NEW | R_LOGIN_VIEW | R_LOGIN_END | R_LOGIN_CODE => login(meta.route_id, req)
+        R_APP => {
+            let id = req.param(0) ?? ""
+            let w = req.json<Window>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+            if !vitals.core.is_safe_id(id) { return problem(422, "This is not the name of an app") }
+            heard_app(id, w)
+            http.Response.json(200, Nothing {})
+        }
         R_WIDGETS => http.Response.json(200, widgets())
         R_UPDATES => http.Response.json(200, Updates.news())
         R_UPDATES_LOOK => http.Response.json(200, Updates.look())
@@ -317,7 +327,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                     current(agent.id)
                 }
                 R_REVIEW => review(agent)
-                R_SHOW => http.Response.json(200, Shown { apps: http.SseHub.publish("all", http.SseFrame { event: "show", data: agent.id.clone() }) })
+                R_SHOW => http.Response.json(200, Shown { apps: show_in_one(agent.id) })
                 R_CONTINUE => {
                     go_on(agent, user) catch { No { status, message } => return problem(status, message) }
                     current(agent.id)

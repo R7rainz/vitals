@@ -1,28 +1,39 @@
 /// Notifications wait here for a thread of their own, because showing one takes a moment and nothing that serves
-/// agents or the screen may wait for it.
+/// agents or the screen may wait for it. That thread also finds out whether finished work is really over.
 namespace vitals.daemon
+
+/// How long after the end of a turn it is looked at: a helper's result or a message may just be coming in.
+const SETTLES_MS: u64 = 1000
+
+pub struct LinedUp {
+    pub notice: vitals.insight.Notice
+    /// When the turn ended, for finished work. Whether that is worth a word is found out a moment later.
+    pub ended: u64 = 0
+    /// Nobody needs to hear it who has that chat before their eyes.
+    pub unless_seen: bool = false
+}
 
 pub shareable service Notices {
     fn push(n: vitals.insight.Notice);
+    fn push_lined_up(d: LinedUp);
     /// Waits for the next one. `.None` once the daemon is closing.
-    fn next() -> Option<vitals.insight.Notice>;
+    fn next() -> Option<LinedUp>;
     fn end();
 }
 
 pub layer Notices.Live: Notices {
-    let line: std.sync.Channel<vitals.insight.Notice> = new_notice_line()
+    let line: std.sync.Channel<LinedUp> = new_notice_line()
     defer release_notice_line(move line)
 
-    fn push(n: vitals.insight.Notice) {
-        let _ = line.try_send(vitals.insight.Notice { title: n.title.clone(), text: n.text.clone(), agent: n.agent.clone() })
-    }
-    fn next() -> Option<vitals.insight.Notice> { (try line.recv()).ok() }
+    fn push(n: vitals.insight.Notice) { let _ = line.try_send(LinedUp { notice: n.clone() }) }
+    fn push_lined_up(d: LinedUp) { let _ = line.try_send(d.clone()) }
+    fn next() -> Option<LinedUp> { (try line.recv()).ok() }
     fn end() { std.sync.Channel.close(line) }
 }
 
-priv fn new_notice_line() -> std.sync.Channel<vitals.insight.Notice> { std.sync.Channel.new(0) }
+priv fn new_notice_line() -> std.sync.Channel<LinedUp> { std.sync.Channel.new(0) }
 
-priv fn release_notice_line(move line: std.sync.Channel<vitals.insight.Notice>) { std.sync.Channel.release(move line) }
+priv fn release_notice_line(move line: std.sync.Channel<LinedUp>) { std.sync.Channel.release(move line) }
 
 /// Lines up a notification when `e` deserves one. Settings are read only then, so ordinary events stay cheap.
 fn notice_of(e: vitals.core.Event) needs { Notices, vitals.core.Hub, std.sys.Fs } {
@@ -30,15 +41,70 @@ fn notice_of(e: vitals.core.Event) needs { Notices, vitals.core.Hub, std.sys.Fs 
     // The planner says that once for all who wait.
     if e.why == vitals.core.NO_ACCOUNT { return }
     let .Some(agent) = vitals.core.Hub.find(e.agent) else { return }
-    // One helper that asks is enough to bring the person here. The others of the same lead show in the app.
-    if e.kind == "need" && !agent.parent.is_empty() {
-        for other in vitals.core.Hub.all() { if other.id != agent.id && other.parent == agent.parent && other.state == "needs_you" && other.closed.is_empty() { return } }
-    }
     let lead = vitals.core.Hub.find(agent.parent)
-    if vitals.insight.notice_for(e, agent, lead, vitals.config.load(vitals.core.Hub.home())) is .Some(n) { Notices.push(n) }
+    if vitals.insight.notice_for(e, agent, lead, vitals.config.load(vitals.core.Hub.home())) is .Some(n) {
+        Notices.push_lined_up(LinedUp { notice: n, ended: if e.kind == "done" { e.ts } else { 0 }, unless_seen: true })
+    }
 }
 
+/// The last turn of an agent of which the person has heard, and the last answer.
+struct Told { turn: u64 = 0, answer: u64 = 0 }
+
 /// `silent`, by `VITALS_NOTIFY=off`, is for tests: the Mac takes what they would show for a notification of the person's own Vitals.
-pub fn notice_loop(home: str, port: u64, silent: bool) needs { Notices, std.sys.Process, std.sys.Fs } {
-    while Notices.next() is .Some(n) { if !silent { let _ = vitals.insight.notify(home, port, n) } }
+pub fn notice_loop(home: str, port: u64, silent: bool) needs { Notices, Apps, Queue, Schedule, vitals.core.Hub, http.SseHub, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    // What was over before this start is no news.
+    let told: Map<str, Told> = Map.new()
+    for a in vitals.core.Hub.all() { told.insert(a.id.clone(), Told { turn: a.turns, answer: a.last_seq }) }
+    while Notices.next() is .Some(d) {
+        let n = if d.ended > 0 { finished(d, mut told) ?? continue } else { d.notice.clone() }
+        if d.unless_seen && is_watched(n.agent) { continue }
+        if silent { vitals.core.note_silenced(home, std.json.encode(n)) } else { let _ = vitals.insight.notify(home, port, n) }
+    }
+}
+
+/// What to say about a turn that has ended, with the words of its answer. `.None` when the work goes on, for then another turn ends later, and
+/// when the person knows this answer already.
+fn finished(d: LinedUp, mut told: Map<str, Told>) -> Option<vitals.insight.Notice> needs { Queue, Schedule, vitals.core.Hub, std.sys.Clock, std.sys.Fs } {
+    while !Queue.is_closed() && !vitals.core.has_passed(d.ended, vitals.core.now_ms(), SETTLES_MS) { std.sys.Clock.sleep(std.time.millis(50)) }
+    let a = vitals.core.Hub.find(d.notice.agent)?
+    let last = last_turn(vitals.core.Hub.home(), a.id)
+    if !is_at_rest(a, last.began, vitals.core.Hub.all()) { return .None }
+    let known = told.get_cloned(a.id) ?? Told {}
+    if !(last.whole && a.turns > known.turn) && last.answer <= known.answer { return .None }
+    told.insert(a.id.clone(), Told { turn: a.turns, answer: std.num.max(last.answer, known.answer) })
+    // One that looks again and again has nothing to tell until it stops doing that.
+    if last.why.starts_with(REMINDER) && Schedule.all().any({ r => r.agent == a.id && r.is_reminder() && r.next > 0 && r.set_at >= last.began }) { return .None }
+    .Some(vitals.insight.Notice { text: if last.words.is_empty() { d.notice.text.clone() } else { last.words.clone() }, ..d.notice.clone() })
+}
+
+/// Whether nothing comes by itself any more. What an agent has answered counts also while a command runs on behind it, which may never end. Then
+/// a message that still waits is one that has to wait for that command.
+fn is_at_rest(a: vitals.core.Agent, began: u64, all: Vec<vitals.core.Agent>) -> bool needs { Queue } {
+    (a.answered && a.state == "working" || a.state == "idle" && !Queue.has_work(a.id)) && !vitals.core.waits_for_helpers(a, began, all)
+}
+
+/// The last turn of an agent: when it began and who asked, and its last answer, by number and first line. `whole` when it was not ended by a
+/// failure or a stop, which the person hears or knows in another way.
+struct LastTurn { began: u64 = 0, why: str = "", answer: u64 = 0, words: str = "", whole: bool = true }
+
+fn last_turn(home: str, id: str) -> LastTurn needs { std.sys.Fs } {
+    let last = LastTurn {}
+    // The newest event comes first.
+    let _: Option<u64> = (try vitals.core.walk_back(home, id, { e =>
+        match e.kind {
+            "user" => {
+                last.began = e.ts
+                last.why = e.why.clone()
+                return false
+            }
+            "say" if last.answer == 0 && last.whole => {
+                last.answer = e.seq
+                last.words = vitals.core.headline(e.text)
+            }
+            "error" | "stopped" if last.answer == 0 => last.whole = false
+            _ => {}
+        }
+        true
+    })).ok()
+    last
 }
