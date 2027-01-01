@@ -12,6 +12,8 @@ pub struct Note {
     pub yours: bool = false
     /// Set when the note `id`, which came before, is to be read at once. It says nothing else.
     pub now: bool = false
+    /// Set when the engine, which has answered, may do no further step: the chat may do less by now than this process. It says nothing else.
+    pub hold: bool = false
 }
 
 /// What the agent reads of a message of the person while it works, or after its turn was ended for it. Claude Code tells it to stop and
@@ -37,12 +39,19 @@ pub struct Notebook {
     wanted: u64 = 0
     /// Whether the engine reads notes at all.
     is_read: bool = true
+    holds: bool = false
+    /// Commands that have outlived their engine, see `cut_from_commands`.
+    left: Vec<vitals.core.Seen> = []
 }
 
 /// In the `why` of its `read` event. What was done before it is no part of it.
 const REQUEST: str = "request"
 
 fn Notebook.add(mut b: Notebook, n: Note) {
+    if n.hold {
+        b.holds = true
+        return
+    }
     if n.now {
         b.wanted = n.id
         return

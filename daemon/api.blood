@@ -491,7 +491,7 @@ priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
 
 /// Whether the project's own Claude settings count. Each answer is on record, because an agent on this machine could do this as well.
 priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent, lists: str) -> http.Response
-    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio }
+    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Queue }
 {
     let home = vitals.core.Hub.home()
     // A chat that came back may have no copy yet. The answer belongs to its project in any case.
@@ -500,6 +500,7 @@ priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent, lists: st
         if route == R_TRUST_SET {
             let answer = req.json<NewTrust>()?
             vitals.core.set_trust(home, dir, answer.trust, answer.seen)?
+            hold_rested()
             tell(agent.id, "note", answered_trust(answer.trust, vitals.core.trust_of(home, dir).on))
         }
         let now = vitals.core.trust_of(home, dir)

@@ -101,6 +101,15 @@ pub shareable service Queue {
     /// the mode. The person's comes in any case. One of others only when the engine can take it as it is, else it waits: only the person may
     /// end a command that runs in the background.
     fn next_behind(a: vitals.core.Agent, setup: str, rest: str) -> Option<Job>;
+    /// The process of `agent` stays behind its answer from here on, until `leaves`. Whether it may do more than its chat is in doubt at first.
+    fn rests(agent: str);
+    fn leaves(agent: str);
+    /// Puts that in doubt for all of them. `doubts` until each has looked.
+    fn doubt();
+    fn doubts() -> bool;
+    /// The number of the doubt about `agent`, 0 for none, and that it is settled. A newer one stays.
+    fn doubt_about(agent: str) -> u64;
+    fn is_sure(agent: str, doubt: u64);
     /// Whether the agent has a turn running or handed over.
     fn is_busy(agent: str) -> bool;
     /// From here on, until `ended`, something of its turn may run, so only the thread of the turn can say that it stopped. `setup` is what the
@@ -147,7 +156,18 @@ struct QueueState {
     reads: Map<str, u64> = Map.new()
     held: Vec<str> = []
     closed: bool = false
+    /// Whose process stays behind an answer, each with the doubt about it, and the newest of those.
+    rested: Map<str, u64> = Map.new()
+    doubt: u64 = 0
 }
+
+fn QueueState.rests(mut s: QueueState, agent: str) {
+    s.doubt += 1
+    let _ = s.rested.insert(agent.clone(), s.doubt)
+}
+fn QueueState.doubt_all(mut s: QueueState) { for agent in [a.clone() for a in s.rested.keys()] { s.rests(agent) } }
+fn QueueState.doubts(s: QueueState) -> bool { s.rested.values().any({ n => n > 0 }) }
+fn QueueState.is_sure(mut s: QueueState, agent: str, doubt: u64) { if s.rested.get_cloned(agent) == .Some(doubt) { let _ = s.rested.insert(agent.clone(), 0) } }
 
 /// Whether the person waits for `job`: they sent it, or something of theirs waits behind it.
 priv fn QueueState.is_yours(s: QueueState, job: Job) -> bool {
@@ -334,6 +354,12 @@ pub layer Queue.Live: Queue {
     fn free(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.free(agent) }) }
     fn asks_person(agent: str) { if std.sync.Shared.with_mutex(state, { mut s => s.asks_person(agent) }) { let _ = line.try_send(true) } }
     fn goes_on(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.goes_on(agent) }) }
+    fn rests(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.rests(agent) }) }
+    fn leaves(agent: str) { let _ = std.sync.Shared.with_mutex(state, { mut s => s.rested.remove(agent) }) }
+    fn doubt() { std.sync.Shared.with_mutex(state, { mut s => s.doubt_all() }) }
+    fn doubts() -> bool { std.sync.Shared.with_mutex(state, { s => s.doubts() }) }
+    fn doubt_about(agent: str) -> u64 { std.sync.Shared.with_mutex(state, { s => s.rested.get_cloned(agent) ?? 0 }) }
+    fn is_sure(agent: str, doubt: u64) { std.sync.Shared.with_mutex(state, { mut s => s.is_sure(agent, doubt) }) }
     fn limit(slots: u64) { std.sync.Shared.with_mutex(state, { mut s => s.slots = slots }) }
     fn give_back(job: Job) -> bool {
         let back = std.sync.Shared.with_mutex(state, { mut s => s.give_back(job) })

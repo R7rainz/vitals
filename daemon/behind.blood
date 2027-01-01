@@ -23,6 +23,9 @@ struct Runner {
     /// The one it was told to read at once, and when.
     hurried: u64 = 0
     hurried_at: u64 = 0
+    /// When it was told to do no further step, see `hold`, and whether it has confirmed that.
+    held_at: u64 = 0
+    holds: bool = false
     pause: u64
     next_look: u64
 }
@@ -93,6 +96,22 @@ fn Runner.hurry(mut r: Runner) needs { Queue, vitals.core.Hub, std.sys.Clock } {
     vitals.core.Hub.ask_stop(r.now.agent)
 }
 
+/// How long the process may take to confirm that it does no further step. After that it is ended, and its commands with it.
+const LONGEST_HOLD_MS: u64 = 10_000
+
+/// Lets a process that has answered do no further step when it may do more than its chat by now. Its commands run on.
+fn Runner.hold(mut r: Runner) needs { vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
+    if r.held_at > 0 || !may_more_than(r.now.agent, r) { return }
+    r.held_at = vitals.core.now_ms()
+    let _: Option<()> = (try r.child.write_all("${std.json.encode(vitals.engines.Note { id: 0, text: "", hold: true })}\n")).ok()
+}
+
+/// To be called when chats may do less than before. Returns when no process that has answered can do a step with the rights it had.
+fn hold_rested() needs { Queue, std.sys.Clock } {
+    Queue.doubt()
+    while Queue.doubts() { std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 }) }
+}
+
 /// Ends it with everything it started. Returns a sentence about what could not be ended, or nothing. `read` gets the numbers of the messages
 /// that it had read and that no longer stand in the line.
 fn end_runner(move r: Runner, mut read: Vec<str>) -> str
@@ -151,6 +170,8 @@ priv fn may_more_than(id: str, r: Runner) -> bool needs { vitals.core.Hub, std.s
 priv fn go_on_anew(id: str, move r: Runner, ended: str) -> Job
     needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
+    // The person may have taken that back while the command ran on.
+    let less = may_more_than(id, r)
     // Its turn may have been asked for in a stricter mode than that of the chat, by another agent.
     let mode = r.setup.split(" ")[0].clone()
     let stuck = end_runner(move r, mut [])
@@ -158,10 +179,11 @@ priv fn go_on_anew(id: str, move r: Runner, ended: str) -> Job
     if !stuck.is_empty() { tell(id, "note", stuck) }
     if vitals.core.Hub.find(id) is .Some(a) { mode = vitals.core.stricter(a.mode, mode) }
     publish(vitals.core.Event { kind: "woke", agent: id.clone(), text: ended.clone(), mode: mode.clone() })
-    Job { agent: id.clone(), prompt: "[Vitals: this is not from the person. $ended. $LESS_NOW]", from: ITSELF, mode }
+    Job { agent: id.clone(), prompt: "[Vitals: this is not from the person. $ended. $WAS_BEHIND${if less { LESS_NOW } else { "" }}]", from: ITSELF, mode }
 }
 
-const LESS_NOW: str = "You had started that in the background. What it printed is in the file that you were told of then, unless you have it already. Since then the person has set that you may do less here than before, and that holds from now on. Go on with what you wanted it for, as far as that allows."
+const WAS_BEHIND: str = "You had started that in the background. What it printed is in the file that you were told of then, unless you have it already. Go on with what you wanted it for."
+const LESS_NOW: str = " Since then the person has set that you may do less here than before. That holds from now on, so go only as far as it allows."
 
 /// The next job of an agent that has answered while a command still runs: a message, which does not wait for that command, or the agent's own
 /// going on once it has ended. The runner stays in `held` for it. In every other case it is over, and this is `next_job`.
@@ -184,7 +206,17 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
     // The project's check had the same place on disk.
     keep_running(vitals.core.Hub.home(), r.now)
     let said = ""
+    // Until it has looked, whoever makes this chat do less waits for it. That ends where the process is gone or has the next turn, see work.blood.
+    Queue.rests(id)
     loop {
+        let doubt = Queue.doubt_about(id)
+        if doubt > 0 {
+            r.hold()
+            if r.held_at == 0 || r.holds { Queue.is_sure(id, doubt) } else if vitals.core.has_passed(r.held_at, vitals.core.now_ms(), LONGEST_HOLD_MS) {
+                said = "What you set for this chat ended the command in the background"
+                break
+            }
+        }
         // In this order, see `run_job`.
         // Nothing has to make room for a message that is taken in anyway.
         let asked = stop_asked(id) && !Queue.makes_room(id)
@@ -200,7 +232,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
             return next_job(id)
         }
         if Queue.has_mail(id) && vitals.core.Hub.find(id) is .Some(a) {
-            if Queue.next_behind(a, r.setup, if login_is_gone(a) { "" } else { runs_as(a)[a.mode.len() + 1..].clone() }) is .Some(job) {
+            if Queue.next_behind(a, if r.held_at > 0 { "" } else { r.setup.clone() }, if login_is_gone(a) { "" } else { runs_as(a)[a.mode.len() + 1..].clone() }) is .Some(job) {
                 held.push_linear(move r)
                 return .Some(job)
             }
@@ -210,12 +242,21 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
             let e = vitals.core.Event.from_line(line) ?? vitals.core.Event.of("", "")
             if e.kind is "session" | "say" | "think" | "tool" | "delta" {
                 let text = if e.text.is_empty() || e.kind != "session" { "Goes on after its command in the background" } else { e.text.clone() }
+                if r.held_at > 0 || may_more_than(id, r) { return .Some(go_on_anew(id, move r, text)) }
+                publish(vitals.core.Event { kind: "woke", agent: id.clone(), text: text.clone() })
+                // What is set after this counts from the next turn on. What was set a moment before it does not.
                 if may_more_than(id, r) { return .Some(go_on_anew(id, move r, text)) }
-                publish(vitals.core.Event { kind: "woke", agent: id.clone(), text })
                 held.push_linear(move r)
                 return .Some(Job { agent: id.clone(), prompt: "", from: ITSELF })
             }
             let _ = try r.lines.remove(0)
+            if e.kind == "held" {
+                r.holds = true
+                // Without their parent they are found by this alone.
+                for s in std.json.decode<Vec<vitals.core.Seen>>(e.detail) ?? [] { if !r.now.seen.contains(s) { r.now.seen.push(s.clone()) } }
+                keep_running(vitals.core.Hub.home(), r.now)
+                continue
+            }
             if e.kind == "behind" && !e.text.is_empty() { what = e.text.clone() }
             if e.kind is "done" | "error" | "paused" {
                 over = true
@@ -224,7 +265,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
                 let ended = if e.kind == "behind" { e.why.clone() } else { "" }
                 take_in(id, move e, r.began)
                 // Before it has asked its model with that.
-                if !ended.is_empty() && may_more_than(id, r) { return .Some(go_on_anew(id, move r, ended)) }
+                if !ended.is_empty() && (r.held_at > 0 || may_more_than(id, r)) { return .Some(go_on_anew(id, move r, ended)) }
             }
         }
         Monitor.turn_runs(vitals.core.now_ms())

@@ -51,6 +51,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Repaired
 
+- Switch a chat to `plan` or `ask`, or take back `/trust`, while a command of its agent still runs in the background: once the switch is made, the agent can do nothing more with what it was allowed before. The command runs on, and the agent hears when it has ended. Before, it could sometimes still do a step with its old rights at that moment.
 - In Rex, a pane with a chat at rest could stay empty until the mouse moved over it. Vitals now gives Rex a reason to draw it every second.
 - The question whether you trust a project hides passwords better and shows better what its servers start. A long password after `--password`, `--secret` or `--token` is hidden whatever it looks like, and so is one within options such as `JAVA_OPTS`, while the rest of them stays readable. Names such as `KEYCLOAK_URL` and `XCODE_PATH` are no longer taken for secrets. However long the settings are, you see the program and the package of a server, and how much was left out. In a small window, a server with many settings no longer pushes the next one out of sight, and a yes counts only when every server has a row on the screen.
 - `/usage` counts what a chat with a Claude login cost only once. Before, each message was booked with the cost of the whole conversation so far, so a long chat showed several times too much. The tokens were right. What was booked wrongly stays, and is gone from `/usage` after 7 days.

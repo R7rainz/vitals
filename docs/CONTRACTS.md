@@ -38,6 +38,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
 | `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `shortened` when it was `/compact` and a summary took the place of the conversation: `text` has the tokens before and after, `call` and `account` name the conversation that counts from then on, empty for a new one, and `Agent.shortened` is true. A `note` with that `why` says that Claude Code did it by itself. `why` = `over` when the last of them ended and nothing followed, or was ended |
+| `held` | from the runner only, never saved: its engine has answered and does no further step, see "After an answer" below | `detail` = the commands that outlived Claude Code, `[{"pid","start"}]` |
 | `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds, `why` = how one ended, when the engine says that before it goes on |
 | `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended, `mode` = the one it goes on with, only when that is in a new process |
 
@@ -65,11 +66,23 @@ Claude Code politely, so what it said that it read is in its conversation. After
 again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
 
 **After an answer, nothing goes on in a process that may do more than the chat shows.** The person can choose `plan` or `ask`, or trust the project no
-longer, while a command still runs behind the answer. The command runs on. When it ends, `go_on_anew` in `daemon/behind.blood` ends the process and lets
-a new one go on. Claude Code says that a command ended about 10 ms before it asks its model, and is ended then. Our own engine first saves what the
-command printed, and may have sent its request by the time it is ended. The answer to that is thrown away. A step could still start only when a
-model answered before Vitals has read one line and sent a signal. Commands that still run in the background end with the process, and the chat says
-so. A change of model or effort ends nothing. A message of anybody else, also a reminder or the results of helpers, waits until the command has ended.
+longer, while a command still runs behind the answer. Once that is saved, `hold_rested` in `daemon/behind.blood` has every process that rests like this
+looked at, and the request gets its answer only when none of them can do a step with the rights it had:
+
+- The daemon sends the runner the note `{"id":0,"text":"","hold":true}`. Claude Code goes on by itself the moment its command ends, and nothing can
+  hold it back (a hook cannot, see docs/LESSONS.md). So its runner ends it and its tool servers at once with SIGKILL, and lets the commands run on. Those
+  lead groups of their own and write into files. Our own engine only stops going on.
+- The runner confirms with a `held` event once the process is gone. `detail` = the commands that run on, as `[{"pid","start"}]`, because without their
+  parent nothing else finds them. The daemon keeps that event to itself.
+- No `held` within 10 seconds: the daemon ends the process and its commands, and the chat says so.
+- When a command has ended, the runner says it in place of Claude Code, without the exit code, which nobody knows any more. `go_on_anew` then lets a
+  new process go on with what the chat may do now. Commands that still run end with that, and the chat says so.
+
+A turn that runs keeps what it began with, also while the project's check runs after its answer. A switch during it counts from the moment in which the
+process would rest. The `setup` event is on record before the processes are held. When the settings of a trusted project change without anybody's
+answer, nobody is waiting for that: the daemon looks at the trust again when the process goes on, and a step that quick may still start.
+
+A change of model or effort ends nothing. A message of anybody else, also a reminder or the results of helpers, waits until the command has ended.
 
 What the person writes (`yours`) is read as soon as the engine can, and never costs the work that runs:
 

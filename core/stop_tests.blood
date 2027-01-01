@@ -85,3 +85,30 @@ test "what cannot be ended is reported, also when the computer cannot say what r
         }
     }
 }
+
+test "a command is what leads a group of its own right below the engine, and all else below it ends with it" {
+    // 21 is a tool server and 22 a browser that it has started. 30 belongs to somebody else. The table has a loop.
+    let rows = rows_of("10 1 10 Mon\n20 10 10 Mon\n41 20 41 Tue\n42 41 41 Tue\n21 20 10 Mon\n22 21 22 Mon\n40 20 40 Mon\n30 1 30 Mon\n20 22 10 Mon\n")
+    let (commands, others) = parts_of(rows, 20)
+    others.sort()
+    assert commands == [Seen { pid: 40, start: "Mon" }, Seen { pid: 41, start: "Tue" }] && others == [21, 22]
+    assert parts_of([], 20).0.is_empty() && parts_of([], 20).1.is_empty()
+}
+
+test "an engine ends at once with its tools, and its command runs on without it" {
+    provide { std.sys.Host } {
+        let child = start("perl -e 'setpgrp(0,0); exec \"sleep\",\"60\"' & sleep 61 & wait")?
+        let root = child.pid().to_u64()
+        // On a busy computer it takes a while until both are there, and until the one has its group.
+        for _ in 0..200 {
+            let rows = process_table()
+            if parts_of(rows, root).0.len() == 1 && parts_of(rows, root).1.len() == 1 { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+        }
+        let server = parts_of(process_table(), root).1[0]
+        let commands = cut_from_commands(root)
+        let _ = child.wait()?
+        assert commands.len() == 1 && still_runs(commands[0]) && running([root, server]).is_empty()
+        assert stop_tree(0, commands).is_empty() && running([commands[0].pid]).is_empty()
+    }
+}

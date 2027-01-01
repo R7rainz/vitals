@@ -43,6 +43,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **With `-p` Claude Code never asks whether a folder is trusted, and it takes settings that appear while it works.** We passed
   `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
   `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
+- **A hook cannot hold Claude Code back for sure.** One that ends with 2 stops every step. When it cannot start, ends with 1, is killed or runs out of
+  time, the step runs, and a trusted project switches it off with `disableAllHooks` or `CLAUDE_CODE_SHELL_PREFIX`. To take rights away, end the process:
+  its commands lead groups of their own, so they run on and still write into their files (`cut_from_commands`). Tried with 2.1.358.
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`total_cost_usd` and `modelUsage` count from the start of the conversation,** also after `--resume`, `--fork-session` and in a copied file. We
   took them for those of the process, and seven turns were booked fourfold. The total before is the last `cost-state` line of the conversation's

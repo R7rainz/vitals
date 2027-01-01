@@ -96,7 +96,7 @@ test "a thread that waits for work hears of a question" {
 
 priv fn in_mode(id: str, mode: str) -> vitals.core.Agent { vitals.core.Agent { id: id.clone(), name: id.clone(), dir: "/tmp", mode: mode.clone() } }
 
-priv fn set_mode_of(id: str, mode: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+priv fn set_mode_of(id: str, mode: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { No } {
     set_up(vitals.core.Hub.find(id) ?? in_mode(id, ""), NewSetup { mode: .Some(mode.clone()) })?
 }
 
@@ -373,3 +373,25 @@ test "a message that was pressed for and is read in the turn ends nothing, and m
     assert s.wanted("a") == 0 && s.pressed("a", 4999) is .Nothing && s.pressed("a", 5000) is .Now && s.wanted("a") == 8
 }
 
+test "whoever makes chats do less waits until each process behind an answer has looked, and a newer doubt stays" {
+    let s = QueueState {}
+    s.doubt_all()
+    assert !s.doubts()
+    s.rests("a")
+    let first = s.rested.get_cloned("a") ?? 0
+    assert s.doubts() && first > 0
+    s.is_sure("a", first)
+    s.is_sure("b", first)
+    assert !s.doubts() && s.rested.len() == 1
+    s.rests("b")
+    s.is_sure("b", s.rested.get_cloned("b") ?? 0)
+    s.doubt_all()
+    let old = s.rested.get_cloned("a") ?? 0
+    // Set again while `a` was looking, so it has to look once more.
+    s.doubt_all()
+    s.is_sure("a", old)
+    s.is_sure("b", s.rested.get_cloned("b") ?? 0)
+    assert s.doubts()
+    let _ = s.rested.remove("a")
+    assert !s.doubts()
+}
