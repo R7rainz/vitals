@@ -168,6 +168,8 @@ def run(name):
     for h in helpers:
         task = next(json.loads(e["detail"]) for e in events(lead, "tool") if "start_helper" in e["tool"] and h["name"] in e["detail"])
         print(f"   helper {h['name']!r} kind={h['kind'] or '-'} model={h['model']} own_copy={h['own_copy']} {h['state']} steps={h['steps']}\n      {task['task'][:700]!r}")
+    for e in [e for a in family() for e in events(a["id"], "tool")]:
+        if re.search(r"/Users/|/home/|/tmp\b|~/|\$HOME|/usr/share", e["detail"].replace(top, "")): print(f"   outside of its folder: {e['detail'][:400]!r}")
     row = {"task": name, "wanted": wanted, "helpers": len(helpers), "requests": sum(requests().values()) - asked, "seconds": round(time.time() - began - 3),
            "tokens": sum(a["tokens_in"] + a["tokens_out"] for a in family()), "dollars": round(sum(a["cost_micros"] for a in family()) / 1e6, 4), "state": family()[0]["state"]}
     if sent:
@@ -181,7 +183,9 @@ os.makedirs(home)
 with open(f"{home}/vitals.lua", "w") as f:  # no banners, and no kind of helper on a dearer model
     f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n"
             f'vitals.agents.quick = {{ model = "{MODEL}", effort = "low" }}\nvitals.agents.reviewer = {{ model = "{MODEL}", effort = "low" }}\n')
-daemon = subprocess.Popen([PROGRAM, "serve", "--port", PORT], env={**os.environ, "VITALS_HOME": home, "PATH": computer.pretend(home)})
+# Agents look around in the folder for temporary files, so it is an empty one of ours, and nothing names another one.
+os.makedirs(f"{top}/tmp")
+daemon = subprocess.Popen([PROGRAM, "serve", "--port", PORT], env={**{k: v for k, v in os.environ.items() if not k.startswith("JCODE")}, "VITALS_HOME": home, "TMPDIR": f"{top}/tmp", "PATH": computer.pretend(home)})
 try:
     time.sleep(1.5)
     rows = []

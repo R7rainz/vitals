@@ -613,7 +613,7 @@ The new agent then works on a Git branch of its own. It is called `vitals/` and 
 
 ![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows how far that helper is and what it does now. A small wave rolls while they work.](media/guide/team.gif)
 
-An agent decides by itself what it gives to helpers: something new that you ask for while it works, a review of its own changes, or parts that are big enough to share. Small things it does alone. To be sure of a team, write `/team` in front. Then it plans the parts, starts a helper for each and checks the result.
+An agent gives work to a helper by itself when you ask for something new while it is busy, and when its own changes need a review. Small things it does alone. It does not yet split a job by itself: in our trials it did the parts one after the other. For that write `/team` in front. Then it plans the parts, starts a helper for each and checks the result.
 
 <details><summary>More about teams</summary>
 
