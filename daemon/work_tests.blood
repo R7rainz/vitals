@@ -1,0 +1,68 @@
+namespace vitals.daemon
+
+test "a turn whose chat was stopped right after its prompt does not begin, and what it was to bring waits for the next one" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        // No account is free, so a turn that begins says so, and no engine starts here.
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}), std.tasks.PoolTasks } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Monitor.Live, Addresses.Live, Schedule.Live(home, []) } {
+                for (id, stop) in [("a1", true), ("a2", false)] {
+                    vitals.core.Hub.add(chat(id))?
+                    send(id, "Done", "helpers")?
+                    // As `stop_agent` does it for a lead that seems to rest.
+                    if stop { publish(vitals.core.Event { kind: "stopped", agent: id.clone(), text: "Stopped, together with its helpers" }) }
+                    let .Some(job) = Queue.take() else { assert false; return }
+                    let held = Vec.new_linear<Runner>()
+                    run_job(job, 0, "", [], mut held)
+                    std.Vec.drain_with(move held, { move r => let _ = end_runner(move r, mut []) })
+                    assert state_of(id).0 == (if stop { "stopped" } else { "queued" }) && state_of(id).1 != stop
+                    if !stop { continue }
+                    let events = vitals.core.read_events(home, id, 0, 0, 100)?
+                    // One that begins has more to say than that.
+                    assert [e.kind.clone() for e in events] == ["user", "stopped"]
+                    events.push(vitals.core.Event { kind: "user", text: "Next", why: "you" })
+                    assert with_unread("Next", events).contains("From helpers, not from the person:\nDone")
+                }
+            }
+        }
+    }
+}
+
+test "a stop ends the turn that it was pressed for, and the person's message that came in the same moment begins after it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}), std.tasks.PoolTasks } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Monitor.Live, Addresses.Live, Schedule.Live(home, []) } {
+                vitals.core.Hub.add(chat("a1"))?
+                // Both found it at rest, so both are on record as a prompt before one of them is in the line.
+                for (text, from) in [("Done", "helpers"), ("Milk", "you")] { publish(vitals.core.Event { kind: "user", agent: "a1", text: text.clone(), why: from.clone() }) }
+                for (text, from) in [("Done", "helpers"), ("Milk", "you")] { let _ = Queue.submit(Job { agent: "a1", prompt: text.clone(), from: from.clone() }) }
+                publish(vitals.core.Event { kind: "stopped", agent: "a1", text: "Stopped, together with its helpers" })
+                scope {
+                    let thread = fork { work_loop(0, "", []) }
+                    // The clock of this test stands still, so the wait needs the real one.
+                    provide { std.sys.Host } {
+                        for _ in 0..500 {
+                            if !Queue.is_busy("a1") { break }
+                            std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+                        }
+                    }
+                    Queue.close()
+                    thread.join_ok()
+                }
+                // No account is free, which only a turn that begins says.
+                assert state_of("a1").0 == "queued" && state_of("a1").1
+                // So it goes on with that message once an account is free.
+                let events = vitals.core.read_events(home, "a1", 0, 0, 100)?
+                events.push(vitals.core.Event { kind: "user", text: vitals.core.GO_ON, why: "you" })
+                assert resume_prompt(events).contains("Milk")
+            }
+        }
+    }
+}

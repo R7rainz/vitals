@@ -7,6 +7,8 @@ namespace vitals.tui
 const SAVE_EVERY: u64 = 1000
 /// Between keys there is time. The screen is drawn once a second at least, so nothing typed is only in memory for longer.
 const SAVE_IDLE: u64 = 250
+/// Who writes for longer than this is no window that saves but one that stands still.
+const STANDS_STILL: u64 = 10_000
 
 pub fn load_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
     std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/drafts.json") ?? "{}") ?? Map.new()
@@ -62,16 +64,17 @@ fn App.saves_now(mut a: App) -> bool {
     let wait = if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
     a.by_key = false
     // What was sent goes from the disk at once, whatever the clock says: this window lets go of the box now, and the next one would take what
-    // lies there for unsent.
-    if !a.save_failed && a.unsaved.items_view().any({ id => !a.drafts.contains(id) }) { return true }
+    // lies there for unsent. Not while another window writes: that would hold up every key.
+    if !a.save_failed && a.save_waits == 0 && a.unsaved.items_view().any({ id => !a.drafts.contains(id) }) { return true }
     !a.unsaved.is_empty() && vitals.core.has_passed(a.saved_at, a.now, wait)
 }
 
-/// Runs with every drawing. The box is held before its text is on the disk, and until it is gone from there.
+/// Runs with every drawing. The box is held before its text is on the disk, and until it is gone from there. So while another window writes, the
+/// hold stays where it is, also when the person already types in the next box.
 fn App.keep_drafts(mut a: App, home: str, typed: std.sync.Channel<str>) needs { std.sys.Fs, std.sys.Clock } {
-    if a.typed_in() is .Some(_) { a.tell_typed(home, typed) }
+    if a.typed_in() is .Some(_) && a.save_waits == 0 { a.tell_typed(home, typed) }
     a.save_drafts(home, false)
-    a.tell_typed(home, typed)
+    if a.save_waits == 0 { a.tell_typed(home, typed) }
 }
 
 priv fn App.tell_typed(mut a: App, home: str, typed: std.sync.Channel<str>) needs { std.sys.Fs } {
@@ -85,13 +88,21 @@ priv fn App.tell_typed(mut a: App, home: str, typed: std.sync.Channel<str>) need
 pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs, std.sys.Clock } {
     if !a.saves_now() && !(last && !a.unsaved.is_empty()) { return }
     a.saved_at = a.now
-    // Two that save in the same moment would each write what they read before, and one text would be gone. One that stands still holds up nobody.
-    match try std.sys.Fs.lock_path_within("$home/drafts.json", std.time.millis(300)) {
+    // Two that save in the same moment would each write what they read before, and one text would be gone. On a busy disk the other one can take
+    // long: then this window keeps its text and comes back, and looks only once each time, so that no key waits. One that closes writes in the end,
+    // and so does one that waited for long, so a window that stands still takes nothing with it.
+    match try std.sys.Fs.lock_path_within("$home/drafts.json", std.time.millis(if last { 3000 } else if a.save_waits > 0 { 0 } else { 100 })) {
         .Ok(lock) => {
+            a.save_waits = 0
             a.write_drafts(home)
             std.sys.Fs.Lock.release(move lock)
         }
-        .Err(_) => a.write_drafts(home)
+        .Err(e) => {
+            if a.save_waits == 0 { a.save_waits = a.now }
+            if !last && e.kind == .TimedOut && !vitals.core.has_passed(a.save_waits, a.now, STANDS_STILL) { return }
+            a.save_waits = 0
+            a.write_drafts(home)
+        }
     }
 }
 

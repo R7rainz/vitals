@@ -79,7 +79,7 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
         let held = Vec.new_linear<Runner>()
         loop {
             // It was shown as a message while it waited. Now it starts a turn of its own.
-            while next is .Some(waited) && waited.late && (try must_save(vitals.core.Event { kind: "user", agent: id.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone(), call: "${waited.note_id}", mode: waited.mode.clone() })) is .Err(e) {
+            while next is .Some(waited) && waited.late && (try begins_now(waited)) is .Err(e) {
                 // Not taken is no failure: a report of helpers that came to the line just after a stop had cleared it.
                 if e.status != NOT_TAKEN { tell(id, "error", "A message that waited could not be saved, so it was not started. Is the disk full? Make room, then send it again") }
                 next = next_job(id)
@@ -90,9 +90,12 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
                 if vitals.core.Hub.find(id) is .Some(a) && a.paused { Schedule.look() }
                 break
             }
-            if job.late {
-                if job.from == "you" { Queue.message_begins(job, vitals.core.now_ms()) }
-                // Helpers that finished between a Stop and this message found nobody to tell.
+            if job.late && job.from == "you" { Queue.message_begins(job, vitals.core.now_ms()) }
+            // An undo and a shortening are no turn, and make nobody who was stopped go on.
+            if job.undo == 0 && !job.shortens {
+                // Its prompt was on record before the turn that was stopped, so the stop was not for this one. What counts as stopped starts nothing.
+                if follows && job.from != ITSELF && vitals.core.Hub.find(id) is .Some(a) && a.state == "stopped" && !a.cut_off { tell(id, "status", vitals.core.STARTING) }
+                // Helpers that finished before or after a Stop found nobody to tell, until now.
                 report_helpers(id)
             }
             // What follows may be the message of another agent, which needs a slot. Not when its engine is there, nor when that only made way for
@@ -114,6 +117,12 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
         Queue.leaves(id)
         Queue.free(id)
     }
+}
+
+/// Puts on record that what waited starts a turn of its own now.
+priv fn begins_now(waited: Job) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    if waited.from == "helpers" && came_along(mail_events(vitals.core.Hub.home(), waited.agent, 500), vitals.core.told(waited.prompt, waited.note)) { fail No { status: NOT_TAKEN, message: "The turn before brought it" } }
+    must_save(vitals.core.Event { kind: "user", agent: waited.agent.clone(), text: waited.prompt.clone(), detail: waited.note.clone(), why: waited.from.clone(), call: "${waited.note_id}", mode: waited.mode.clone() })?
 }
 
 /// What an agent does next, now that its turn has ended.
@@ -164,6 +173,8 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     if job.shortens && (!asked || Queue.is_closed()) && !may_shorten(found) { return }
     if Queue.is_closed() { return cut_off(agent.id, "Vitals closed before this started. It can go on from here.") }
     if asked { return say_stopped(agent.id) }
+    // Pressed between its prompt and this, when nothing of it seemed to run yet.
+    if found.state == "stopped" && !found.cut_off && job.undo == 0 && !job.shortens && job.from != ITSELF { return }
     if agent.own_copy && agent.branch.is_empty() {
         prepares(agent.id, "Making its own copy of the project first")
         let (dir, branch) = make_copy(vitals.core.Hub.home(), agent) catch {

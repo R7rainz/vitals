@@ -110,6 +110,55 @@ test "after a stop somebody asked for, what agents sent comes once with the next
     }
 }
 
+test "results of helpers whose turn ended before it began come with the next one, and nothing else of a turn that the person stopped" {
+    let report = "From helpers, not from the person:\nDone"
+    for (end, sees) in [(ended(""), true), (past("error", "Failed"), true), (past("done", "Finished"), false)] {
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("say", "Blue"), past("done", "Finished"), vitals.core.Event { why: "helpers", ..past("user", "Done") }, end.clone(), past("user", "Next")]
+        let told = with_unread("Next", events)
+        assert told.contains(report) == sees && told.ends_with("Next") && !told.contains("Paint")
+        for e in [past("say", "Good"), past("done", "Finished"), past("user", "And then")] { events.push(e.clone()) }
+        assert with_unread("And then", events) == "And then"
+    }
+    // Its engine had begun, so it stands in that conversation.
+    let begun: Vec<vitals.core.Event> = [vitals.core.Event { why: "helpers", ..past("user", "Done") }, past("session", ""), ended(""), past("user", "Next")]
+    assert with_unread("Next", begun) == "Next"
+    // Unless it failed: nobody knows how far it had come, and nobody sends a report again.
+    assert with_unread("Next", [begun[0].clone(), begun[1].clone(), past("error", "Failed"), past("user", "Next")]).contains(report)
+    for who in ["you", "b1"] { assert with_unread("Next", [vitals.core.Event { why: who.clone(), ..past("user", "Done") }, ended(""), past("user", "Next")]) == "Next" }
+}
+
+test "a report whose turn was stopped before it began comes later, also when a prompt of the person already stood behind it" {
+    let fine: Vec<vitals.core.Event> = [past("session", ""), past("say", "Good"), past("done", "Finished")]
+    let cases: Vec<(Vec<vitals.core.Event>, bool)> = [
+        ([ended("")], true), ([past("error", "Failed")], true), ([past("session", ""), ended("")], false), (fine.clone(), false), ([past("done", "Finished")], false),
+    ]
+    for (first, sees) in cases {
+        let events: Vec<vitals.core.Event> = [vitals.core.Event { why: "helpers", ..past("user", "Done") }, past("user", "Milk")]
+        for e in first { events.push(e.clone()) }
+        for e in fine { events.push(e.clone()) }
+        events.push(past("user", "Next"))
+        let told = with_unread("Next", events)
+        assert told.contains("From helpers, not from the person:\nDone") == sees && told.contains("Milk") == false
+        for e in fine { events.push(e.clone()) }
+        events.push(past("user", "And then"))
+        assert with_unread("And then", events) == "And then"
+    }
+}
+
+test "a report that came along with the person's message after a stop starts no turn of its own" {
+    let report = waits("Done", "helpers")
+    let begun = vitals.core.Event { call: "1", ..past("user", "Milk") }
+    let cases: Vec<(Vec<vitals.core.Event>, bool)> = [
+        ([past("user", "Paint"), waits("Milk", "you"), ended(""), report.clone(), begun.clone(), past("say", "Good"), past("done", "Finished")], true),
+        ([past("user", "Paint"), waits("Milk", "you"), report.clone(), past("done", "Finished"), begun.clone(), past("done", "Finished")], false),
+        ([past("user", "Paint"), past("done", "Finished"), past("user", "Milk"), report.clone(), past("done", "Finished")], false),
+        ([past("user", "Paint"), ended(""), report.clone()], false),
+        // Nobody knows where it is, so it is told.
+        ([past("user", "Paint"), past("done", "Finished")], false),
+    ]
+    for (events, came) in cases { assert came_along(events, "Done") == came }
+}
+
 test "work that was finished before the cut is not asked for again" {
     let told = resume_prompt([past("user", "Paint"), past("done", "Finished"), waits("Milk", "you"), ended(CUT_OFF)])
     assert told.contains("Milk") && !told.contains("Paint")

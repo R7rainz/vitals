@@ -234,6 +234,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Git believes a folder about which project it belongs to.** A `.git` file, a link or a `commondir` can name anybody's project, and the
   saved check of that project then ran in the stranger's folder. Ask `vitals.core.project_at`, which also asks the project.
 
+- **A switch to fewer rights missed every process that was about to begin or had just answered.** Each place read the mode at its own time. Let the
+  work begin with one event under the lock of the switch (`begin_turn`), and try the switch in every wait before and after a turn: the save, the check, the repair.
+
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
 
@@ -284,3 +287,12 @@ start one.
 - **A text on the disk was gone although its window had saved it and lost nothing itself.** Another window on the same chat sent its own, which cleared the
   one place both wrote to, and the first had no reason to write again. In a file of several writers each has a place of its own, and takes away only what
   it put there. Test it with one that stands still while the other one goes on.
+- **A commit went in with a failing test: `blood test | tail -4 && git commit`.** A pipe ends as its last command does, and `tail` always succeeds.
+  Write `set -o pipefail` first. And run a new test once without the repair: one that looked right passed there too, as the state it checked was the
+  same either way.
+- **A Stop swallowed a message of the person.** "The chat counts as stopped, so start nothing" was meant for the turn that was stopped, and met the next one
+  in the line too. A state says how the last turn ended, not which one it was. Before a job is dropped because of it, ask whose end that was, and test
+  it with two jobs.
+- **Two windows that saved in the same moment still lost a text, with a lock around it.** After 300 ms without the lock a window wrote anyway, and on a busy
+  disk that is soon over. The first cure then waited at every key. Who does not get a lock keeps what it has, comes back later without waiting, and gives up
+  on one that stands still. Test each of these with the lock held by the test itself, and type meanwhile.

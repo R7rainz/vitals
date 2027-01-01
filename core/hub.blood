@@ -20,14 +20,14 @@ pub shareable service Hub {
     /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent and for an event that no
     /// longer fits, see `Agent.takes`.
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError };
-    /// Helpers whose work `parent` asked for and has not heard back about, but none while another that the same turn asked for
-    /// is still busy, waits for the person or a reminder, or was cut off. So the parent hears once of all that belongs together, and a quick
-    /// one does not wait for a slow one that has nothing to do with it. Each finished turn is returned only once.
+    /// Helpers that `parent` can hear of now, see `due_for`, as they were a moment before, so `Agent.pieces` says what is due. So the parent
+    /// hears once of all that belongs together, and a quick one does not wait for a slow one that has nothing to do with it. Each piece of work
+    /// is returned only once.
     fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError };
     /// Helpers of `parent` that have nothing left to wait for, each with what keeps it from starting, or an empty reason when
     /// it can start. Each is returned only once.
     fn take_ready(parent: str) -> Vec<(Agent, str)>;
-    /// The parent knows how this helper ended, so `collect` does not repeat it.
+    /// The parent knows how the newest turn of this helper ends, so `collect` does not repeat it.
     fn heard(id: str);
     /// Could not be told what `collect` returned, so it comes again.
     fn not_told(helpers: Vec<Agent>);
@@ -84,6 +84,7 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             let a = take_back_chat(home, id)? ?? return Option<Agent>.None
             // Its lead went on without it. From now on it is the person's: the lead neither waits for it nor hears of what it did back then.
             if !a.parent.is_empty() && a.asked_by == a.parent { a.asked_by = "you" }
+            a.unheard = []
             s.agents.insert(id.clone(), a.clone())
             save_agent(home, a) ?? ()
             Option<Agent>.Some(a)
@@ -105,7 +106,8 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             stored.ts = now_ms()
             stored.seq = if e.is_saved() { a.last_seq + 1 } else { a.last_seq }
             // The first work of a helper may have waited for others, and belongs to the turn that made it.
-            if e.kind == "user" && !a.parent.is_empty() && e.why == a.parent && (a.turns > 0 || a.asked_in == 0) { a.asked_in = turns_of(s.agents, a.parent) }
+            let asks = e.kind == "user" && (a.turns > 0 || a.asked_in == 0) || e.kind == "read" && a.asked_by != a.parent
+            if asks && !a.parent.is_empty() && e.why == a.parent { a.asked_in = turns_of(s.agents, a.parent) }
             a.apply(stored)
             // The event goes first, and memory follows it at once. Otherwise its number would be used again.
             if stored.is_saved() {
@@ -131,13 +133,12 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
 
     fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
-            let mine = s.agents.values().filter { a => a.parent == parent }
-            let open = [a.asked_in for a in mine if (a.is_busy() && !a.answered) || (a.asked_by == parent && a.is_pending())]
-            let ready = [Agent { reported: a.turns, ..a.clone() } for a in mine if a.asked_by == parent && a.turns > a.reported && !open.contains(a.asked_in)]
+            let ready = due_for(parent, s.agents.values())
             for a in ready {
-                s.agents.insert(a.id.clone(), a.clone())
+                let told = Agent { reported: a.turns, unheard: [], ..a.clone() }
                 // With a full disk the parent may hear it again after a restart. That is better than never.
-                save_agent(home, a) ?? ()
+                save_agent(home, told) ?? ()
+                s.agents.insert(a.id.clone(), told)
             }
             ready
         })
@@ -171,7 +172,11 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
         std.sync.Shared.with_mutex(state, { mut s =>
             for h in helpers {
                 let a = s.agents.get_cloned(h.id) ?? continue
-                a.reported = std.num.min(a.reported, h.turns - 1)
+                // Given other work since: what `h` had done then is an earlier piece by now.
+                let due = if a.turns > h.turns { h.pieces() } else { h.unheard.clone() }
+                due.append_cloned(a.unheard)
+                a.unheard = due
+                if a.turns == h.turns { a.reported = h.reported }
                 s.agents.insert(a.id.clone(), a.clone())
                 save_agent(home, a) ?? ()
             }
@@ -201,7 +206,7 @@ priv fn wait_over(ids: Vec<str>, all: Vec<Agent>) -> Option<str> {
             continue
         }
         if a.state == "failed" { return .Some("${a.name} failed") }
-        if a.state == "stopped" { return .Some("${a.name} was stopped") }
+        if a.state == "stopped" && !a.was_done { return .Some("${a.name} was stopped") }
         if !a.is_finished() && !a.answered { return .Some("${a.name} was closed before it had finished") }
     }
     if open { .None } else { .Some("") }

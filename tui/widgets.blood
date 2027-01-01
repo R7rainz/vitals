@@ -28,6 +28,8 @@ pub struct Widget {
     /// The same as one says it: `38.6k tokens`.
     pub words: str
     pub ink: Ink = .Soft
+    /// How much of it is used, for a small bar before the number.
+    pub gauge: Option<f64> = .None
 }
 
 fn App.count_of(a: App, state: str) -> u64 {
@@ -88,8 +90,10 @@ fn App.widget(a: App, name: str) -> Vec<Widget> {
             if x.size == 0 { return [] }
             // Nobody said how much its model takes, and a guess would be worse than none.
             if x.window == 0 { return [Widget { name: name.clone(), label: "context", value: short(x.size), words: "${short(x.size)} tokens in this conversation" }] }
-            let w = share(name, "context", "", x.size.to_f64() / x.window.to_f64(), FULL)
-            [Widget { value: "${w.value} full", words: "${w.value} full", more: if w.ink is .Bad { "/compact" } else { "" }, ..w }]
+            let used = x.size.to_f64() / x.window.to_f64()
+            let w = share(name, "context", "", used, FULL)
+            let left = "${short(std.u64.saturating_sub(x.window, x.size))} left"
+            [Widget { words: "${w.value} full", gauge: .Some(used), more: if w.ink is .Bad { "/compact" } else { left }, ..w }]
         }
         "account" => {
             let x = a.account_now() ?? return []
@@ -134,7 +138,7 @@ priv fn App.limit_widgets(a: App) -> Vec<Widget> {
         let (label, words) = if !l.models.is_empty() { (std.text.join(l.models, " "), std.text.join(l.models, " ")) } else { match l.name { "five_hour" => ("5h limit", "5h"), "seven_day" => ("week", "week"), _ => (l.name.replace("_", " "), l.name.replace("_", " ")) } }
         // Near its end it matters more when it is free again.
         let until = if l.used >= LIMIT_HIGH && l.resets * 1000 > a.now { "until ${when(l.resets * 1000, a.now, a.zone)}" } else { "" }
-        out.push(Widget { more: until, ..share("limits", clean(label, false), clean(words, false), l.used, LIMIT_HIGH) })
+        out.push(Widget { more: until, gauge: .Some(l.used), ..share("limits", clean(label, false), clean(words, false), l.used, LIMIT_HIGH) })
     }
     out
 }
@@ -178,11 +182,18 @@ priv fn App.lists_who_asks(a: App) -> bool {
     true
 }
 
-/// The numbers for the last row while the list is closed, as far as they fit into `room` cells. The last one stays the longest.
+/// The numbers for the last row while the list is closed, as far as they fit into `room` cells. The last one stays the longest. What the
+/// number says already goes first, then the bars, and no limit goes before the words after another one.
 fn App.foot_numbers(a: App, room: u64) -> Vec<Widget> {
     if a.shows_list() { return [] }
     let out = [w.clone() for w in a.list_foot() if w.name != "asks"]
+    if wide_of(out) > room { for i in 0..out.len() { if out[i].name == "context" && !(out[i].ink is .Bad) { out[i].more = "" } } }
+    if wide_of(out) > room { for i in 0..out.len() { out[i].gauge = .None } }
     while !out.is_empty() && wide_of(out) > room {
+        if out[0].name == "limits" && out.any({ w => w.name == "limits" && !w.more.is_empty() }) {
+            for i in 0..out.len() { if out[i].name == "limits" { out[i].more = "" } }
+            continue
+        }
         // Of an address the end goes first. What stands before the `@` says whose it is.
         let left = std.u64.saturating_sub(room, wide_of(out) - out[0].value.str_width())
         if out[0].name == "account" && left > (out[0].value.find("@") ?? ADDRESS) {
@@ -200,12 +211,34 @@ priv fn wide_of(all: Vec<Widget>) -> u64 {
     std.u64.saturating_sub(n, APART)
 }
 
-/// `5h limit  64%`
-fn Widget.row(w: Widget) -> str { "${if w.label.is_empty() { "" } else { "${w.label}  " }}${w.value}${if w.more.is_empty() { "" } else { "  ${w.more}" }}" }
+/// The same with their bars below each other, where all of them have the room.
+fn level(all: Vec<Widget>, room: u64) -> Vec<Widget> {
+    let longest: u64 = 0
+    for w in all { if w.gauge is .Some(_) { longest = std.num.max<u64>(longest, w.label.str_width()) } }
+    let out = [if w.gauge is .Some(_) { Widget { label: pad(w.label, longest), ..w.clone() } } else { w.clone() } for w in all]
+    if out.any({ w => w.gauge is .Some(_) && w.row().str_width() > room }) { all.clone() } else { out }
+}
 
-/// The same in at most `room` cells. Only the number has a colour.
+/// `5h limit  ▄▄▄▖▁ 64%`
+fn Widget.row(w: Widget) -> str { "${if w.label.is_empty() { "" } else { "${w.label}  " }}${std.text.join([p.text.clone() for p in w.bar()], "")}${w.value}${if w.more.is_empty() { "" } else { "  ${w.more}" }}" }
+
+/// Cells of the bar. With one more, a red limit that says until when would not fit under the list.
+const SMALL_BAR: u64 = 5
+priv fn Widget.bar(w: Widget) -> Vec<Piece> {
+    let share = w.gauge ?? return []
+    let out = bar(share, SMALL_BAR, w.ink)
+    out.push(Piece { text: " " })
+    out
+}
+
+/// The same in at most `room` cells. Only the number and its bar have a colour.
 fn Widget.pieces(w: Widget, room: u64) -> Vec<Piece> {
-    fit_pieces([Piece { text: if w.label.is_empty() { "" } else { "${w.label}  " }, ink: .Soft }, Piece { text: w.value.clone(), ink: w.ink }, Piece { text: if w.more.is_empty() { "" } else { "  ${w.more}" }, ink: .Soft }], room)
+    let out: Vec<Piece> = [Piece { text: if w.label.is_empty() { "" } else { "${w.label}  " }, ink: .Soft }]
+    // The bar goes before any word does.
+    if w.row().str_width() <= room { out.append_move(w.bar()) }
+    out.push(Piece { text: w.value.clone(), ink: w.ink })
+    out.push(Piece { text: if w.more.is_empty() { "" } else { "  ${w.more}" }, ink: .Soft })
+    fit_pieces(out, room)
 }
 
 /// As much of `pieces` as goes into `width` cells.
