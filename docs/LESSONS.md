@@ -302,3 +302,6 @@ start one.
 - **The place of an agent was wrong after a plain `cd`.** We took it that every command starts in the agent's folder. In Claude Code a `cd` stays, but only
   within the project and after a command that went well. How another program behaves is no matter of thought: run it against a made-up model, and make its
   real answers the test.
+- **Work without a connection went round for ever, though a test said that it ends after three tries.** The stand-in for Claude Code wrote only the last line of
+  the real one. The line before it, the error as if the model had said it, counted as work that got done. A stand-in writes every line that the real program
+  wrote in a real run, also those that seem to say nothing.

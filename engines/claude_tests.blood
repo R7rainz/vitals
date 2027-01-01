@@ -201,6 +201,15 @@ test "without a connection the work waits, and every answer of a server is a fai
     }
 }
 
+test "what Claude Code says in the model's place about a lost connection is no answer" {
+    // As 2.1.358 writes it just before the result.
+    for (code, says) in [("connection_failed", 0u64), ("overloaded", 1)] {
+        let read = ClaudeRead { account: "main" }
+        let out = translate(mut read, "{\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\",\"content\":[{\"type\":\"text\",\"text\":\"API Error: words\"}]},\"error\":\"server_error\",\"is_api_error_message\":true,\"api_error\":\"$code\"}")
+        assert out.filter({ e => e.kind == "say" }).len() == says && out.len() == says
+    }
+}
+
 test "the code of a failure counts more than its words" {
     assert end("authentication_failed", 0) is .Some(.AccountDown { reason: "login", .. }) && end("account_on_hold", 403) is .Some(.AccountDown { reason: "login", .. })
     assert end("rate_limit", 429) is .Some(.AccountDown { reason: "limit", .. }) && end("billing_error", 400) is .Some(.AccountDown { reason: "limit", .. })

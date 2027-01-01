@@ -382,9 +382,15 @@ message off until one has.
 A turn that cannot reach its model is not over. It waits as `paused`, with `resumes` 0 and the state `queued`, takes no slot, and goes on with a `user` event
 `Goes on, the connection is back`.
 
-- **What counts.** Claude Code ends with `api_error` = `connection_failed` and no HTTP status (seen with 2.1.358, after its own tries). For an API key curl ends without any
-  answer, see `LOST` in `engines/api_curl.blood`, three times and with the last account that is left. An answer of a server is never that, also not 500 or 529, nor is a wrong
-  certificate or a model server on this machine that does not run: those stay errors.
+- **What counts.** Claude Code ends with `api_error` = `connection_failed` and no HTTP status (seen with 2.1.358, after ten tries of its own in three minutes). Just before it says the
+  same as an `assistant` line, which is no answer of the model and gives no event. For an API key curl ends without any answer, see `LOST` in `engines/api_curl.blood`, three times and
+  with the last account that is left. An answer of a server is never that, also not 500 or 529, nor is a wrong certificate: those stay errors. Only the refusal of a proxy (407) Claude
+  Code calls `connection_failed` too, so that work waits until a Stop.
+- **A model server on this machine that does not run.** For an API key that is an error, because only the person can start it. Claude Code with such an `ANTHROPIC_BASE_URL` says no more
+  than `connection_failed`, so that work waits, and goes on once the server runs.
+- **What was written meanwhile.** It goes along with the first try. The conversation of Claude Code then has it, though that run got nowhere, and so has the copy that another login
+  goes on with (both tried with 2.1.358). Without a copy the record of the chat has it. So it is not told again. Our own engine says `session` only with its first answer, so there every try
+  tells it, until one gets through.
 - **Another Claude login is not tried.** It goes to the same address, and would lose the cached conversation.
 - **Looking.** The planner asks the address of the account for its headers, with no key: once for all agents together, after 10, 20 and 40 seconds and then every minute, and
   at once when the person writes. Any answer counts. It also looks when Vitals starts, and within a minute after the computer wakes.
