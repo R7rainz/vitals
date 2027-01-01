@@ -1167,7 +1167,7 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 | `spend` | What all agents cost today |
 | `tokens` | What this chat has used |
 | `context` | How full the conversation of this chat is. Red from 85% on, see [`/compact`](#make-a-long-conversation-short) |
-| `computer` | How busy the whole computer is, with every program on it, not only Vitals |
+| `computer` | How busy the whole computer is, by all programs and not only Vitals |
 | `vitals` | The memory Vitals itself uses |
 | `load` | The memory your agents use, with all they started |
 | `agents` | How many agents there are |
