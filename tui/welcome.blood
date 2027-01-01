@@ -117,7 +117,7 @@ fn App.welcome_lines(a: App) -> Vec<Line> {
 fn App.draw_welcome(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let rows = a.talk_rows()
     let (head, firsts) = (a.welcome_lines(), a.firsts())
-    let edge = std.text.repeat(" ", a.margin())
+    let (edge, gap) = (std.text.repeat(" ", a.margin()), if a.margin() > 1 { " " } else { "" })
     let foot = "${if a.welcome.lit { "Or type" } else { "The arrows choose, or type" }} what you want done. / shows every command"
     let all = head.len() + firsts.len() + 2
     v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
@@ -133,14 +133,14 @@ fn App.draw_welcome(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
             let lit = i == a.welcome.at && a.welcome.lit && !a.welcome.state.is_empty() && a.is_writing() && a.box.input.is_empty()
             let room = std.u64.saturating_sub(width, 2 * a.margin() + 25)
             a.line(mut v, t, width, lit, [
-                Piece { text: pad_left("${if lit { a.look.cursor.clone() } else { " " }} ", a.margin()), ink: .Mark }
+                Piece { text: pad_left("${if lit { a.look.cursor.clone() } else { " " }}$gap", a.margin()), ink: .Mark }
                 Piece { text: fill(firsts[i].text, 25), ink: if lit { .Strong } else { .Text } }
                 Piece { text: ui.tokens.fit(firsts[i].about, room, .Right), ink: .Soft }
             ])
             v.on_click(Msg.Click { on: .First { at: i } })
         }
         a.line(mut v, t, width, false, [])
-        a.line(mut v, t, width, false, [Piece { text: "$edge$foot", ink: .Soft }])
+        a.line(mut v, t, width, false, [Piece { text: "$edge${ui.tokens.fit(foot, std.u64.saturating_sub(width, 2 * a.margin()), .Right)}", ink: .Soft }])
     }
 }
 
