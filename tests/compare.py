@@ -414,7 +414,10 @@ def many_agents(name, size):
         finally:
             memory = watch.stop()
         got = [[max(s[1] for s in shown.values()) - min(began.values())], [max(memory)], [statistics.median(memory)], [spent]]
-        keep("turns", name, at_once=size, commands_each=20, seconds=got[0][0], memory_highest_mb=got[1][0], memory_middle_mb=got[2][0], processor_seconds=spent, other_requests=model.others)
+        # Should be 21 for each. More means that the program asked again, and a long gap tells which one waited.
+        came = [sorted(s["came"] for s in model.seen if s["ask"] == n) for n in shown]
+        gap = max(b - a for times in came for a, b in zip(times, times[1:]))
+        keep("turns", name, at_once=size, requests=sum(map(len, came)), longest_gap_s=gap, commands_each=20, seconds=got[0][0], memory_highest_mb=got[1][0], memory_middle_mb=got[2][0], processor_seconds=spent, other_requests=model.others)
         return got
     finally:
         t.profile.end()
