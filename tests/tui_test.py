@@ -1,6 +1,6 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
+import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
 
 import computer
 
@@ -127,6 +127,7 @@ class App:
 class Tui(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="vitals-tui-test-")
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         os.mkdir(f"{self.home}/data", 0o700)
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
@@ -358,6 +359,7 @@ class Tui(unittest.TestCase):
     def project(self):
         # Longer than one line of the window, as on some build machines.
         repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-")) + "/a-folder-with-quite-a-long-name-as-people-have-them"
+        self.addCleanup(shutil.rmtree, os.path.dirname(repo), ignore_errors=True)
         os.mkdir(repo)
         with open(f"{repo}/work.txt", "w") as f:
             f.write("mine\n")
