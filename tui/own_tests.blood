@@ -32,6 +32,17 @@ test "a window that missed something brings itself up to date, and a command tha
     app.calls.clear()
     let _ = app.on_msg(.Unheard { call: load.clone(), why: "no answer" })
     assert app.calls == [load.clone()] && app.note.is_empty()
+    // But not for ever: then the person hears of it. The next answer that comes starts the count anew.
+    let _ = app.on_msg(.Unheard { call: load.clone(), why: "no answer" })
+    assert app.calls.len() == 2 && app.note.is_empty()
+    let _ = app.on_msg(.Unheard { call: load.clone(), why: "no answer" })
+    assert app.calls.len() == 2 && app.note == "no answer"
+    app.load()
+    let _ = app.on_msg(.Answer { call: load.clone(), text: "[]" })
+    app.load()
+    app.calls.clear()
+    let _ = app.on_msg(.Unheard { call: load.clone(), why: "no answer" })
+    assert app.calls == [load.clone()]
     let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
     app.calls.clear()
     let _ = app.on_msg(.Unheard { call: load.clone(), why: "no answer" })

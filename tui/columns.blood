@@ -298,6 +298,7 @@ fn App.loaded(mut a: App, call: Call, id: str, text: str) {
 priv fn App.take_events(mut a: App, call: Call, id: str, text: str) {
     if a.reader.waiting != .Some(call.clone()) { return }
     a.reader.waiting = .None
+    a.reader.unheard = 0
     let events = std.json.decode<Vec<vitals.core.Event>>(text) ?? return a.say("The history of this agent cannot be read", true)
     let again = a.reader.behind
     if a.find(id) is .Some(i) { a.reader.story.dir = a.agents[i].dir.clone() }
@@ -311,15 +312,21 @@ priv fn App.take_events(mut a: App, call: Call, id: str, text: str) {
     a.hunt_on()
 }
 
+/// How often in a row events are asked for before the person hears that they do not come.
+const LOAD_TRIES: u64 = 3
+
 /// Asks once more for events that did not come over a good connection. An agent at rest has no news that would bring them.
 fn App.loads_again(mut a: App, call: Call) -> bool {
     let .Load { id, .. } = call else { return false }
     if !(a.link is .Online) || !a.not_loaded(call, id) { return false }
     let back = a.focus
     a.turn_to(a.column_of(id) ?? back)
-    a.load()
+    a.reader.unheard += 1
+    // It may fail every time, and what the person sends goes the same way.
+    let again = a.reader.unheard < LOAD_TRIES
+    if again { a.load() }
     a.turn_to(back)
-    true
+    again
 }
 
 /// Events that were asked for did not come. Returns whether a timeline still waited for them.

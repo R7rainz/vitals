@@ -22,7 +22,8 @@ fn say_again() needs { Queue, http.SseHub, std.sys.Clock } {
     while !Queue.is_closed() {
         // A flood is rarely over at once, and each window asks for all it shows.
         std.sys.Clock.sleep(if wait == 0 { FIRST_WAIT } else { std.time.millis(wait.to_i64()) })
-        if http.SseHub.publish("all", http.SseFrame { event: "again" }) >= http.SseHub.subscriber_count("all") { return }
+        let windows = http.SseHub.subscriber_count("all")
+        if http.SseHub.publish("all", http.SseFrame { event: "again" }) >= windows { return }
         wait = std.num.min<u64>(wait * 2 + 500, LONGEST_WAIT_MS)
     }
 }
