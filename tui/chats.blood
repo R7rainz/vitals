@@ -95,7 +95,7 @@ fn App.row_of_ours(a: App, x: vitals.core.Agent) -> ChatRow {
     ChatRow {
         key: x.id.clone(), title: clean(x.name, false), from: "Vitals", branch: clean(x.branch, false), dir: short_dir(project_dir(x), a.user_home), model: model_name(x.model)
         words: if open { "$word $doing".trim().clone() } else { "Closed" }, used: if x.updated > 0 { x.updated } else { x.created }
-        group: if !open { .Closed } else if a.is_ours_here(x) { .Here } else { .Elsewhere }, sign: a.sign_of(x), ink: if open { ink_of(state_of(x)) } else { .Soft }
+        group: if !open { .Closed } else if a.is_ours_here(x) { .Here } else { .Elsewhere }, sign: a.sign_of(x).text, ink: if open { a.sign_of(x).ink } else { .Soft }
         messages: facts.messages, bytes: facts.bytes, asked: clean(facts.asked, false), answer: clean(facts.answer, false), theirs: facts.theirs,
     }
 }
@@ -153,8 +153,8 @@ fn App.draw_chats(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker) {
     let inner = std.num.min<u64>(a.width - left - if a.is_roomy() { AIR } else { 1 }, 150)
     v.overlay("picker", anchor: .Absolute, offset_x: 0, offset_y: 0, width: wide(a.width), height: wide(a.height - a.foot_rows()), background: t.overlay, padding: .xy(left.to_u8(), above.to_u8()), backdrop: false) { mut v =>
         let count = if p.input.text().trim().is_empty() { plural(p.shown.len(), "chat") } else { "${p.shown.len()} of ${p.all.len()}" }
-        a.line(mut v, t, inner, false, [Piece { text: pad("   ${p.title}", std.u64.saturating_sub(inner, count.str_width())), ink: .Strong }, Piece { text: count, ink: .Soft }])
-        for _ in 0..between { a.line(mut v, t, inner, false, []) }
+        a.line(mut v, t, inner, false, [Piece { text: pad("   ${p.title}", std.u64.saturating_sub(inner, count.str_width())), ink: .Head }, Piece { text: count, ink: .Soft }])
+        for _ in 0..between { a.line(mut v, t, inner, false, if a.has_lines() { [Piece { text: " ${std.text.repeat("─", inner - 1)}", ink: .Rule }] } else { [] }) }
         a.draw_line_input(mut v, t, " > ", p.input, inner)
         for _ in 0..between { a.line(mut v, t, inner, false, []) }
         a.draw_chat_rows(mut v, t, p, inner)
@@ -174,12 +174,12 @@ priv fn App.draw_chat_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, p: Picker
         let r = a.row_called(p.all[p.shown[i]].key) ?? continue
         if before is .None {
             let names = "${column_of("from", c.from)}${column_of("branch", c.branch)}${number_of("messages", c.messages)}${number_of("size", c.size)}${number_of("used", c.used)}"
-            a.line(mut v, t, inner, false, [Piece { text: "   ${pad(if grouped { group_name(r.group) } else { "chat" }, c.title(room))}$names", ink: .Soft }])
+            a.line(mut v, t, inner, false, [Piece { text: "   ${pad(if grouped { group_name(r.group) } else { "chat" }, c.title(room))}", ink: .Below }, Piece { text: names, ink: .Soft }])
             left -= 1
         } else if grouped && before != .Some(r.group) {
             if left < 3 { return }
             a.line(mut v, t, inner, false, [])
-            a.line(mut v, t, inner, false, [Piece { text: "   ${group_name(r.group)}", ink: .Soft }])
+            a.line(mut v, t, inner, false, [Piece { text: "   ${group_name(r.group)}", ink: .Below }])
             left -= 2
         }
         before = .Some(r.group)
@@ -216,7 +216,7 @@ priv fn App.chat_cells(a: App, r: ChatRow, c: Columns, room: u64, query: str, he
         let end = begins + if text == cells[k] { text.len() } else { std.u64.saturating_sub(text.len(), "…".len()) }
         if widths[k] > 0 {
             if k > 0 { out.push(Piece { text: "  " }) }
-            out.append_move(lit_up(text, [x - begins for x in places if x >= begins && x < end], if k > 0 || r.helper && !held { .Soft } else if held { .Strong } else { .Text }))
+            out.append_move(lit_up(text, [x - begins for x in places if x >= begins && x < end], if k == 2 { .Kind } else if k == 1 || r.helper && !held { .Soft } else if held { .Strong } else { .Text }))
             out.push(Piece { text: std.text.repeat(" ", std.u64.saturating_sub(widths[k], text.str_width())) })
         }
         begins += cells[k].len() + 2

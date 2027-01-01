@@ -1,0 +1,79 @@
+/// The lines around the chat: where they stand, that they are whole, and that small windows have none.
+namespace vitals.tui
+
+priv fn has_any(text: str) -> bool { ["╭", "╮", "╰", "╯", "│", "─"].any({ x => text.contains(x) }) }
+
+test "a small window has no lines, and there the box is as high as ever" {
+    for (w, h) in [(79u16, 40u16), (120u16, 23u16), (60u16, 15u16), (40u16, 10u16)] {
+        let app = ready(w.to_u64())
+        app.go("a")
+        app.write()
+        assert !has_any(picture_of(mut app, w, h)) && !app.has_lines()
+        assert app.box_height() == app.box_low() - app.foot_rows() + app.helper_rows() + if app.is_roomy() { 1 } else { 0 }
+    }
+}
+
+test "the message box is closed all around at every width, with one line of text and with many" {
+    for width in 80u64..170 {
+        for text in ["", "one", "one\ntwo\nthree"] {
+            let app = ready(width)
+            app.go("a")
+            app.write()
+            app.box.input.set_text(text.clone())
+            let rows = picture_of(mut app, width.to_u16(), 34).lines()
+            let tops = [i for i in 0..rows.len() if rows[i].contains("╭")]
+            let feet = [i for i in 0..rows.len() if rows[i].contains("╰")]
+            assert tops.len() == 1 && feet.len() == 1 && feet[0] == tops[0] + app.text_rows() + 1
+            let edge = rows[tops[0]].trim_end().str_width()
+            for i in tops[0]..feet[0] + 1 { assert rows[i].trim_end().str_width() == edge }
+            for i in tops[0] + 1..feet[0] { assert rows[i].trim_end().ends_with("│") }
+        }
+    }
+}
+
+test "the line beside the list goes from the top to the bottom, and nothing of the list stands in it" {
+    let app = ready(160)
+    app.go("a")
+    app.write()
+    app.list_open = true
+    let rows = picture_of(mut app, 160, 44).split("\n")
+    assert app.body_left() == app.panel()
+    for row in rows[0..44] { assert ui.tokens.fit(row, app.panel() + 1, .Right).contains("│") }
+}
+
+test "the lines take one row from the chat, and nothing from the width of its text" {
+    let app = ready(120)
+    app.go("a")
+    app.write()
+    app.fit(120, 34, 10_000)
+    assert app.has_lines() && app.box_height() == 1 + app.box_low() - app.foot_rows() + app.helper_rows() + 1
+    assert app.text_width() == app.box_width() - 2 * app.margin()
+}
+
+test "the box has the colour of a question only while the agent that gets the message asks" {
+    let app = ready(120)
+    app.go("a")
+    app.write()
+    app.fit(120, 34, 10_000)
+    assert app.box_ink() == Ink.Live
+    app.go("b")
+    app.write()
+    app.fit(120, 34, 10_000)
+    assert app.box_ink() == Ink.Need
+    app.go("a")
+    app.fit(120, 34, 10_000)
+    let _ = app.on_key(terminal.KEY_ESCAPE, 0)
+    assert app.box_ink() == Ink.Rule
+}
+
+test "what opens has its title in its edge, once" {
+    let app = ready(120)
+    app.go("a")
+    app.write()
+    press(mut app, "/")
+    let list = picture_of(mut app, 120, 34)
+    assert list.contains("╭─ Commands ─") && list.contains(app.offered()[0].text)
+    let other = ready(120)
+    press(mut other, " ")
+    assert picture_of(mut other, 120, 34).contains("╭─ Keys ─")
+}

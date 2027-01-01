@@ -1,0 +1,38 @@
+namespace vitals.tui
+
+test "colours of a program become inks, and none of its codes is left" {
+    let (text, tints) = untinted("\u{1b}[1;32mok\u{1b}[0m three\n\u{1b}[31mbad\u{1b}[39m \u{1b}[2mold\u{1b}[22m")
+    assert text == "ok three\nbad old"
+    assert tints == [Tint { at: 0, ink: .Good }, Tint { at: 2, ink: .Quiet }, Tint { at: 9, ink: .Bad }, Tint { at: 12, ink: .Quiet }, Tint { at: 13, ink: .Soft }, Tint { at: 16, ink: .Quiet }]
+    assert tinted("ok three", 0, tints, .Text) == [Piece { text: "ok", ink: .Good }, Piece { text: " three" }]
+    assert tinted("bad old", 9, tints, .Text) == [Piece { text: "bad", ink: .Bad }, Piece { text: " " }, Piece { text: "old", ink: .Soft }]
+    // A colour goes on over the end of a line.
+    let (_, over) = untinted("\u{1b}[34ma\nb")
+    assert tinted("b", 2, over, .Text) == [Piece { text: "b", ink: .Func }]
+}
+
+test "every kind of colour finds the nearest one of the theme" {
+    for (code, ink) in [("33", Ink.Warn), ("35", Ink.Word), ("36", Ink.Path), ("90", Ink.Soft), ("91", Ink.Bad), ("1", Ink.Strong), ("38;5;208", Ink.Num), ("38;5;10", Ink.Good), ("38;5;240", Ink.Soft), ("38;5;252", Ink.Text), ("38;2;250;73;52", Ink.Bad), ("38;2;131;165;250", Ink.Func), ("48;5;1;32", Ink.Good), ("38;2;180;80;220", Ink.Word), ("38", Ink.Soft), ("4", Ink.Quiet)] {
+        let (text, tints) = untinted("\u{1b}[${code}mx")
+        assert text == "x" && (if tints.is_empty() { Ink.Quiet } else { tints[0].ink }) == ink
+    }
+}
+
+test "nothing a terminal obeys gets through, however it is hidden" {
+    let parts = ["\u{1b}", "[", "\u{1b}[", "31", ";", "m", "\u{1b}]0;x", "\u{7}", "\u{9b}", "a", "\n", "\t", "\u{1b}[31m", "\u{1b}[2J", "é", "漢", "\u{1b}P", "\u{1b}\\"]
+    let seed: u64 = 3
+    for _ in 0..5000 {
+        let text = ""
+        for _ in 0..10 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            text.push(parts[seed / 65536 % parts.len()])
+        }
+        let (shown, tints) = untinted(text)
+        assert !terminal.has_term_hazard(shown.replace("\n", ""))
+        let at: u64 = 0
+        for line in shown.lines() {
+            assert join_text(tinted(line, at, tints, .Text)) == line
+            at += line.len() + 1
+        }
+    }
+}

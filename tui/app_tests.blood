@@ -53,7 +53,7 @@ test "the question is on the screen, and one key answers it" {
     let app = ready(80)
     app.go("a")
     let text = picture(mut app, 80, false)
-    assert text.contains("Agent b            asks you") && text.contains("a answer")
+    assert text.contains("${app.look.sign("needs_you")} Agent b          asks you") && text.contains("a answer")
     // Without the list it stands at the top.
     app.write()
     assert picture(mut app, 80, false).lines()[1].contains("1 asks you")
@@ -73,8 +73,8 @@ test "the question can be answered from the accounts screen too" {
 test "state shows as a word without colour too" {
     let app = ready(80)
     let text = picture(mut app, 80, true)
-    // Who asks says so, who works has the sign, and who rests has neither.
-    assert text.contains("Agent b            asks you") && text.contains("Agent a         ${rolled(app, SIGN)}     9s") && text.contains("Agent c                 now")
+    // Each has the sign of its state. Who asks says so too, and who works has the wave.
+    assert text.contains("${app.look.sign("needs_you")} Agent b          asks you") && text.contains("${app.look.sign("working")} Agent a       ${rolled(app, SIGN)}     9s") && text.contains("${app.look.sign("idle")} Agent c               now")
 }
 
 test "an agent that starts late does not take the person away from what is being typed" {
@@ -265,7 +265,7 @@ test "agents that were cut off are offered to go on, one or all, and look differ
     let _ = app.on_msg(online(cut.to_vec()))
     app.calls.clear()
     let text = picture(mut app, 80, false)
-    assert text.contains("2 agents were cut off. Press C to continue") && text.contains("Agent a             cut off") && !text.contains("Agent c             cut off") && text.contains("Cut off")
+    assert text.contains("2 agents were cut off. Press C to continue") && text.contains("Agent a           cut off") && !text.contains("Agent c           cut off") && text.contains("Cut off")
     app.go("c")
     app.calls.clear()
     press(mut app, "o")
