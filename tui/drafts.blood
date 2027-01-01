@@ -1,5 +1,5 @@
 /// What the app keeps between starts, in the Vitals home. `drafts.json` has messages that were typed and not sent, so
-/// closing the app or a crash does not lose them. A window that becomes a new version hands its own on beside it. Only messages come here, never a key typed for an account. `view.json`
+/// closing the app or a crash does not lose them. A window that becomes a new version hands on beside it what only it knows. Only messages come here, never a key typed for an account. `view.json`
 /// has how the person left the app.
 namespace vitals.tui
 
@@ -103,16 +103,28 @@ pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
     }
 }
 
-/// What this window alone knows, for the new version in it, which has the same process id. In `drafts.json` nobody could tell its texts from
-/// those of other windows that change with it.
-priv fn own_drafts(home: str) -> str needs { std.sys.Process } { "$home/drafts-${std.sys.Process.pid()}.json" }
+/// What a window alone knows, for the new version in it, which may be one that is made years from now: a field only ever comes to it.
+@derive(std.Json)
+struct Own {
+    /// In `drafts.json` nobody could tell its texts from those of other windows that change with it.
+    pub drafts: Map<str, str> = Map.new()
+    /// So a click on a notification still goes to the window that was used last, see front.blood.
+    pub used_at: u64 = 0
+    /// What the terminal can do. In tmux nothing would say so again until the person leaves the window. Whether they are in it is not handed on.
+    pub tells_focus: bool = false
+}
 
-fn App.hand_on_drafts(a: App, home: str) needs { std.sys.Fs, std.sys.Process } { let _ = try write_own(own_drafts(home), std.json.encode(a.drafts)) }
+/// The new version has the same process id.
+priv fn own_file(home: str) -> str needs { std.sys.Process } { "$home/drafts-${std.sys.Process.pid()}.json" }
 
-/// Takes them, once. If they could not be written, it is like any window that opens.
-fn take_drafts(home: str) -> Map<str, str> needs { std.sys.Fs, std.sys.Process } {
-    let path = own_drafts(home)
-    let own = std.json.decode<Map<str, str>>(std.sys.Fs.read_text(path) ?? "") ?? free_drafts(home)
+fn App.hand_on(a: App, home: str) needs { std.sys.Fs, std.sys.Process } {
+    let _ = try write_own(own_file(home), std.json.encode(Own { drafts: a.drafts.clone(), used_at: a.used_at, tells_focus: a.tells_focus }))
+}
+
+/// Takes it, once. Nothing when it could not be written: then it is like any window that opens.
+fn take_own(home: str) -> Option<Own> needs { std.sys.Fs, std.sys.Process } {
+    let path = own_file(home)
+    let own = (try std.json.decode<Own>(std.sys.Fs.read_text(path) ?? "")).ok()
     let _ = try std.sys.Fs.remove(path)
     own
 }

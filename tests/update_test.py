@@ -331,6 +331,35 @@ class Install(unittest.TestCase):
         self.app.keys(tui_test.ENTER)
         self.until(lambda: texts[0] in self.said(chat), 10)
 
+    def test_a_click_on_a_notification_finds_the_window_used_last_also_after_an_update(self):
+        self.app = tui_test.App(self.home, width=100, env=self.env)
+        self.see(self.app, "No agents yet", 15)
+        self.app.keys("step say", tui_test.ENTER)
+        self.see(self.app, "Test answer from one")
+        chat = self.call("GET", "/api/state")["agents"][0]["id"]
+        windows = [self.app, self.another(words=("new",)), self.another(words=("new",))]
+        windows[0].keys("/new", tui_test.ENTER)  # none of them shows the chat, so only the last use decides
+        for app in windows:
+            self.see(app, "What should be done in")
+        for app in (windows[0], windows[2], windows[1]):  # the one in the middle is neither the first nor the last to come back
+            app.keys("x", "\x7f")
+            time.sleep(0.3)
+        for app in windows:
+            app.read(0.1)
+            app.out = ""
+        code, said = self.vitals("update")
+        self.assertEqual((code, self.version()), (0, NEW), said)
+        for app in windows:
+            self.until(lambda: app.read(0.2) is not None and "\x1b[?1049l" in app.out, 30)
+        for app in windows:
+            self.see(app, "What should be done in", 15)
+        time.sleep(1.5)  # each has to tell the background part where it is
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}/show", {})["apps"], 1)
+        self.see(windows[1], "Test answer from one")
+        for app in (windows[0], windows[2]):
+            app.read(1)
+            self.assertNotIn(tui_test.squeeze("Test answer from one"), app.screen())
+
     def test_a_window_outlives_a_terminal_that_stands_still_while_it_changes(self):
         """The last codes of the old program wait in the terminal then, and the first ones of the new one do not fit beside them."""
         for _ in range(3):

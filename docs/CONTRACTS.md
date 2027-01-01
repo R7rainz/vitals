@@ -565,7 +565,8 @@ with the first line of that answer. The same answer is never told twice, and in 
 **An app** tells with `POST /api/apps/{id}` where it is, whenever that changes and after every connection. `agents` are the chats in sight, the one in use
 first. `front` is whether the person is in this window, and only true in a terminal that tells when they leave (`CSI ? 1004 h`). `app` is the Mac app
 of that terminal. `pane` is an app that was opened for one chat. `used` is when the person last pressed a key or moved the mouse there, told again
-after 10 seconds at the earliest. An app whose stream has ended counts no more.
+after 10 seconds at the earliest. An app whose stream has ended counts no more, and one that became a new version by itself comes back with the
+`used` it had.
 
 **A chat in sight** is not told about, except for what no setting turns off. It counts only when the window has `front`, was used within the last 60
 seconds, and on a Mac belongs to the app in front, which `lsappinfo` says without any permission. When that says nothing, the person is told.

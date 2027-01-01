@@ -80,11 +80,32 @@ test "two windows with a text for the same chat keep both, whatever one of them 
             two.types(home, id, "")
             one.types(home, id, "x")
             two.types(home, id, "y")
-            two.hand_on_drafts(home)
-            let new = opened(take_drafts(home))
+            two.hand_on(home)
+            let new = opened((take_own(home) ?? Own {}).drafts)
             assert new.unsent(id) == "y"
             new.types(home, id, "")
             assert load_drafts(home).len() == 1 && load_drafts(home).get_cloned(id) == .Some("x")
         }
+    }
+}
+
+test "a new version hands on when its window was used, and what the terminal can do, but not that the person is there" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        assert take_own(home) is .None
+        let old = App { now: 20_000 }
+        old.note_person(.Focus { gained: true })
+        old.note_person(.Key { code: 'x', mods: 0, kind: terminal.KEY_PRESS })
+        old.hand_on(home)
+        let own = take_own(home) ?? Own {}
+        let new = App { now: 50_000, used_at: own.used_at, tells_focus: own.tells_focus }
+        assert new.used_at == 20_000 && !new.front
+        // The first key says it, as it did before.
+        new.note_person(.Key { code: 'x', mods: 0, kind: terminal.KEY_PRESS })
+        assert new.front && new.used_at == 50_000
+        // It is taken once.
+        assert take_own(home) is .None
     }
 }
