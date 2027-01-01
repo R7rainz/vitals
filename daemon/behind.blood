@@ -184,6 +184,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
     // The project's check had the same place on disk.
     keep_running(vitals.core.Hub.home(), r.now)
     let said = ""
+    let reported = false
     loop {
         // In this order, see `run_job`.
         // Nothing has to make room for a message that is taken in anyway.
@@ -205,6 +206,9 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
                 return .Some(job)
             }
         }
+        // Its lead does not wait for that command, which may be a server.
+        if !reported { report_to_lead(id) }
+        reported = true
         let over = false
         while !over && r.lines.get_cloned(0) is .Some(line) {
             let e = vitals.core.Event.from_line(line) ?? vitals.core.Event.of("", "")

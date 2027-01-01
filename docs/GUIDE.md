@@ -237,7 +237,7 @@ Press Esc, then `y` for yes. To say no, write what it should do instead.
 <details><summary>When a yes counts</summary>
 
 - The agent asks in the chat, and a Mac notification tells you. Click it to open that chat. You can also type `yes` and press Enter.
-- Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, a row says so, as in "↓ 24 more lines of this plan. Enter reads on". A yes counts only once you have seen the end.
+- Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, a row says so, as in "↓ 24 more lines. Enter reads on". A yes counts only once you have seen the end.
 - In the first 0.7 seconds after such a question came up a yes does not count, because it was meant for something else. A key that you hold down says yes once, and not to the next question too.
 - Whatever else you write goes to the agent, and under the question stands "Nothing was changed".
 - Afterwards the question is one row, as in `You said yes: npm test`. Click it to see all of it again, or press Esc, go there with the arrow keys and press Enter.
@@ -436,7 +436,7 @@ Type `@` and some letters of its name. Enter puts the name into your message.
 
 With every message the agent reads the whole conversation again, so a long one costs more and is slower. `/compact` has it write a summary and go on from that.
 
-`context  62% full` under the list of agents, or in the last row, says how full the conversation is. From 85% on it is red and offers `/compact`.
+`context  ▄▄▄▄▁▁  62%  76.0k left` under the list of agents, or in the last row, says how full the conversation is and how many tokens still fit. From 85% on it is red and offers `/compact`.
 
 <details><summary>More about long conversations</summary>
 
@@ -632,7 +632,7 @@ The new agent then works on a Git branch of its own. It is called `vitals/` and 
 
 ![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows how far that helper is and what it does now. A small wave rolls while they work.](media/guide/team.gif)
 
-With `/team` in front, the agent plans the parts, starts a helper for each and checks the result.
+An agent gives work to a helper by itself when you ask for something new while it is busy, and when its own changes need a review. Small things it does alone. It does not yet split a job by itself: in our trials it did the parts one after the other. For that write `/team` in front. Then it plans the parts, starts a helper for each and checks the result.
 
 <details><summary>More about teams</summary>
 
@@ -642,7 +642,8 @@ You can also just ask in your own words:
 
 - Every helper is a chat of its own, and you see them all inside the chat of their lead.
 - A helper can wait for others, for example a reviewer that starts when the page and the tests are done.
-- The first agent leads. It is woken when its helpers are done, and only it notifies you.
+- You can write to the first agent while its helpers work.
+- The first agent leads. It is woken when the helpers it started together are done, also while others still work, and only it notifies you.
 - Stopping the lead stops its helpers. One lead has 8 of them at work at most, and a helper starts none of its own.
 
 </details>
@@ -1181,7 +1182,7 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 | `failed` | How many agents failed |
 | `cut_off` | How many agents were cut off in the middle |
 | `queued` | How many agents wait for their turn |
-| `limits` | How much of each limit of that account is used. Red from 80% on |
+| `limits` | How much of each limit of that account is used, with a small bar where there is room. Red from 80% on |
 | `account` | Whose login this chat works with: its mail address, or the name of an API key. In a new chat, the one it would use |
 | `spend` | What all agents cost today |
 | `tokens` | What this chat has used |
