@@ -2589,8 +2589,10 @@ out(type="result", is_error=False, result="Done")
     def put(self, name, text):
         """Writes a file that the fake Claude Code reads, or takes it away."""
         if text:
-            with open(f"{self.home}/{name}", "w") as f:
+            # In one step, as Vitals does it. It may look at any moment, and an empty file says that no account has a limit.
+            with open(f"{self.home}/{name}.new", "w") as f:
                 f.write(text)
+            os.replace(f"{self.home}/{name}.new", f"{self.home}/{name}")
         elif os.path.exists(f"{self.home}/{name}"):
             os.remove(f"{self.home}/{name}")
 
