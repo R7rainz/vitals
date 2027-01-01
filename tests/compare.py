@@ -3,10 +3,10 @@ Usage: ./build.sh && python3 tests/compare.py [rest|settle|typing|work|first|lon
   rest    starting, and memory and processor time with nothing asked. About 4 minutes a run
   settle  one look at whether memory still falls after the minute that `rest` waits. About 7 minutes
   typing  how long a typed letter takes to show
-  work    a small real task by one and by five agents: memory, time, tokens, price. Needs a Claude Code login, and costs a little
-  first   how much an agent reads before it does anything. Needs the login too
+  work    a small real task by one and by five agents: memory, time, tokens, price. Needs a Claude Code login: 54 short conversations
+  first   how much an agent reads before it does anything. Needs the login too: 9 conversations
   turns   what Vitals and jcode add to the model's own time: first word, a row of commands, 5, 12 and 50 at once. A made-up model on this
-          computer answers both the same way. No account, nothing is sent
+          computer answers both the same way. Needs no account
   long    Vitals alone: memory with a chat of 6 MB. About 7 minutes
 Without words: `rest` and `typing`, which need no account and send nothing to a model. A program that is not installed is left out.
 Every single number goes to numbers-<date>-<time>.jsonl in this folder at once, with the load of the computer beside it.
@@ -25,6 +25,7 @@ REST = 60  # seconds. jcode gives half of its memory back after about 30, so a s
 TASK = "Shipping should be free from 5 items on, but 5 items still cost 49. Fix it in price.py and prove that it works."
 QUIET = "vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n"
 AT_ONCE = [int(n) for n in os.environ.get("VITALS_AT_ONCE", "5 12 50").split()]  # windows with an agent at work, for `turns`
+SAME = {"DISABLE_AUTOUPDATER": "1"}  # Claude Code must not become another version between two runs
 CLEAN, INSTALLED = "Claude Code, no add-ons", "Claude Code, as installed"
 RAW = f"numbers-{datetime.datetime.now():%Y%m%d-%H%M%S}.jsonl"
 loads = []  # since the last table
@@ -72,11 +73,11 @@ def start_claude(p):
     os.mkdir(f"{p.dir}/c")
     with open(f"{p.dir}/c/.claude.json", "w") as f:
         json.dump({"hasCompletedOnboarding": True, "theme": "dark", "projects": {f"{p.dir}/work": {"hasTrustDialogAccepted": True}}}, f)
-    return ["claude", "--safe-mode"], {"CLAUDE_CONFIG_DIR": f"{p.dir}/c"}
+    return ["claude", "--safe-mode"], {"CLAUDE_CONFIG_DIR": f"{p.dir}/c", **SAME}
 
 
 def start_installed(p):
-    return ["claude"], {**login(), "CLAUDE_CODE_SANDBOXED": "1"}  # so it does not ask whether to trust the throwaway folder
+    return ["claude"], {**login(), "CLAUDE_CODE_SANDBOXED": "1", **SAME}  # so it does not ask whether to trust the throwaway folder
 
 
 TOOLS = {"Vitals": start_vitals, "jcode": start_jcode, CLEAN: start_claude, INSTALLED: start_installed}
@@ -157,7 +158,8 @@ def at_rest():
     seen = {n: [[] for _ in range(7)] for n in names}
     for run in range(count):
         said(f"rest, run {run + 1} of {count}")
-        tools, windows = {n: Tool(n) for n in names}, []
+        # Another one begins each time, because it opens beside the fewest windows.
+        tools, windows = {n: Tool(n) for n in names[run % len(names):] + names[:run % len(names)]}, []
         try:
             for name, t in tools.items():  # one after the other, and each has time to finish what it does after its start
                 t.first, took = t.open()
@@ -344,60 +346,97 @@ def ask(windows, model, numbers, steps):
         ready = select.select([w.fd for w in windows], [], [], 0.05)[0]
         for w, n in zip(windows, numbers):
             if w.fd in ready:
+                new = max(len(w.out) - 2, w.mark)  # a sign has 3 bytes, and the last read may have ended within it
                 assert w.take(), f"it ended:\n{w.text()[-600:]}"
-                now, drawn = time.perf_counter(), CODES.sub(b"", w.out[w.mark:]).decode("utf-8", "ignore")
+                now = time.perf_counter()
+                # Only what is new, and as it came: this loop shares its processor with the made-up model, and who draws most would pay for it.
                 for i, sign in enumerate(stand_in.letters(n)):
-                    if shown[n][i] is None and sign in drawn:
+                    if shown[n][i] is None and w.out.find(sign.encode(), new) >= 0:
                         shown[n][i] = now
     return began, shown
 
 
+def one_agent(name):
+    """Milliseconds: first word in a new chat, first words later, last words, and answers after ten commands."""
+    asks, steps, new, later, last, row = 10, 10, [], [], [], []
+    model = stand_in.Model()
+    t = with_stand_in(name, model)
+    try:
+        w = t.open()[0]
+        rest([w], 8)
+        for n in range(asks + 1):  # the first one of a new chat does more, so it is told on its own
+            began, shown = ask([w], model, [n], 0)
+            came = next(s["came"] for s in model.seen if s["ask"] == n)
+            first, late = (shown[n][0] - began[n]) * 1000, (shown[n][1] - model.ended[n]) * 1000
+            keep("turns", name, request_ms=(came - began[n]) * 1000, first_word_ms=first, last_word_late_ms=late, new_chat=n == 0)
+            (later if n else new).append(first)
+            if n:
+                last.append(late)
+            rest([w], 1.5)
+        for n in range(50, 53):
+            began, shown = ask([w], model, [n], steps)
+            row.append((shown[n][0] - began[n]) * 1000)
+            keep("turns", name, commands=steps, until_answer_ms=row[-1])
+            rest([w], 1.5)
+        return new, later, last, row
+    finally:
+        t.profile.end()
+        model.end()
+
+
+def many_agents(name, size):
+    """Seconds until all have answered, memory at its highest and in the middle, processor time."""
+    model = stand_in.Model()
+    t = with_stand_in(name, model)
+    try:
+        windows = []
+        for _ in range(size):
+            windows.append(t.open()[0])
+            rest(windows, 0.1)  # those that are open already go on drawing
+        rest(windows, 8)
+        before, watch = t.profile.seconds(), Watch(t.profile)
+        try:
+            began, shown = ask(windows, model, list(range(size * 100, size * 101)), 20)
+            spent = t.profile.seconds() - before
+        finally:
+            memory = watch.stop()
+        got = [[max(s[1] for s in shown.values()) - min(began.values())], [max(memory)], [statistics.median(memory)], [spent]]
+        keep("turns", name, at_once=size, commands_each=20, seconds=got[0][0], memory_highest_mb=got[1][0], memory_middle_mb=got[2][0], processor_seconds=spent, other_requests=model.others)
+        return got
+    finally:
+        t.profile.end()
+        model.end()
+
+
 def turns():
-    count, names, asks, steps = runs(3), installed(["Vitals", "jcode"]), 10, 10
-    one = {n: [[] for _ in range(4)] for n in names}
-    many = {size: {n: [[] for _ in range(4)] for n in names} for size in AT_ONCE}
+    count, names = runs(3), installed(["Vitals", "jcode"])
+    seen = {size: {n: [[] for _ in range(4)] for n in names} for size in (1, *AT_ONCE)}
+    lost = {size: dict.fromkeys(names, 0) for size in seen}
     for run in range(count):
-        for name in names:
-            said(f"turns, run {run + 1} of {count}, {name}")
-            model = stand_in.Model()
-            t = with_stand_in(name, model)
-            try:
-                w = t.open()[0]
-                rest([w], 8)
-                for n in range(asks + 1):  # the first one of a new chat does more, so it is told on its own
-                    began, shown = ask([w], model, [n], 0)
-                    came = next(s["came"] for s in model.seen if s["ask"] == n)
-                    keep("turns", name, request_ms=(came - began[n]) * 1000, first_word_ms=(shown[n][0] - began[n]) * 1000, last_word_late_ms=(shown[n][1] - model.ended[n]) * 1000, new_chat=n == 0)
-                    one[name][0 if n == 0 else 1].append((shown[n][0] - began[n]) * 1000)
-                    if n:
-                        one[name][2].append((shown[n][1] - model.ended[n]) * 1000)
-                    rest([w], 1.5)
-                for n in range(50, 53):
-                    began, shown = ask([w], model, [n], steps)
-                    one[name][3].append((shown[n][0] - began[n]) * 1000)
-                    keep("turns", name, commands=steps, until_answer_ms=one[name][3][-1])
-                    rest([w], 1.5)
-                windows = [w]
-                for size in AT_ONCE:
-                    windows += [t.open()[0] for _ in range(size - len(windows))]
-                    rest(windows, 8)
-                    before, watch = t.profile.seconds(), Watch(t.profile)
-                    began, shown = ask(windows, model, list(range(size * 100, size * 101)), 20)
-                    spent = t.profile.seconds() - before
-                    memory = watch.stop()
-                    got = (max(s[1] for s in shown.values()) - min(began.values()), max(memory), statistics.median(memory), spent)
-                    for seen, value in zip(many[size][name], got):
-                        seen.append(value)
-                    keep("turns", name, at_once=size, commands_each=20, seconds=got[0], memory_highest_mb=got[1], memory_middle_mb=got[2], processor_seconds=spent, other_requests=model.others)
-            finally:
-                t.profile.end()
-                model.end()
+        for size in seen:
+            for name in names:
+                said(f"turns, run {run + 1} of {count}, {size} at once, {name}")
+                try:
+                    got = one_agent(name) if size == 1 else many_agents(name, size)
+                except Exception as e:  # the others are worth having, and the table tells of this one
+                    traceback.print_exc()
+                    lost[size][name] += 1
+                    keep("turns", name, at_once=size, not_finished=str(e)[:300])
+                    continue
+                for all, values in zip(seen[size][name], got):
+                    all += values
+
+    def row(size, name, *units):
+        gone = f"not finished in {lost[size][name]} of {count} runs"
+        return [(cell(v, *unit) + (f", {gone}" if lost[size][name] else "")) if v else gone for v, unit in zip(seen[size][name], units)]
+
     table(f"One agent and a made-up model that answers at once: middle of {count} runs (lowest to highest)",
-          ["Enter to first word, new chat", "Enter to first word, later", "Last word shown after it was sent", f"{steps} commands in a row, until the answer"],
-          {n: [cell(v, " ms") for v in s] for n, s in one.items()})
+          ["Enter to first word, new chat", "Enter to first word, later", "Last word shown after it was sent", "10 commands in a row, until the answer"],
+          {n: row(1, n, *[(" ms",)] * 4) for n in names})
     for size in AT_ONCE:
         table(f"{size} agents at once, 20 commands each: middle of {count} runs (lowest to highest)", ["Time", "Memory, highest", "Memory, middle", "Processor time"],
-              {n: [cell(v[0], " s", 1), cell(v[1], " MB"), cell(v[2], " MB"), cell(v[3], " s", 1)] for n, v in many[size].items()})
+              {n: row(size, n, (" s", 1), (" MB",), (" MB",), (" s", 1)) for n in names})
+    assert not any(n for size in lost.values() for n in size.values()), f"not every run finished: {lost}"
 
 
 def with_vitals(t, works, prompt):
@@ -406,6 +445,7 @@ def with_vitals(t, works, prompt):
     while time.time() < end:
         agents = [a for a in t.call("/api/state")["agents"] if a["id"] in ids]
         if not any(a["state"] in ("queued", "working") for a in agents):
+            assert all(a["state"] == "idle" for a in agents), f"no answer: {[(a['state'], a.get('doing')) for a in agents]}"
             return [sum(a[k] for a in agents) for k in ("tokens_in", "tokens_out")] + [sum(a["cost_micros"] for a in agents) / 1e6]
         time.sleep(0.05)
     raise AssertionError(f"not done within 10 minutes: {[(a['state'], a.get('doing')) for a in agents]}")
@@ -418,6 +458,7 @@ def with_claude(t, works, prompt):
     total = [0, 0, 0]
     for one in all:
         got = json.loads(one.communicate(timeout=600)[0])
+        assert not got["is_error"], f"no answer: {got.get('result')}"
         u = got["usage"]
         for i, more in enumerate((u["input_tokens"] + u["cache_read_input_tokens"] + u["cache_creation_input_tokens"], u["output_tokens"], got["total_cost_usd"])):
             total[i] += more
@@ -489,6 +530,6 @@ if __name__ == "__main__":
         except Exception:  # the other parts are worth having
             failed = True
             traceback.print_exc()
-            print(f"\n`{part}` broke off. What it had measured is in {RAW}", flush=True)
+            print(f"\n`{part}` did not get through whole. All it had measured is in {RAW}", flush=True)
     print(f"Load {os.getloadavg()[0]:.1f} at the end, after {(time.time() - began) / 60:.0f} minutes")
     sys.exit(failed)

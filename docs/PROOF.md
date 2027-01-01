@@ -7,11 +7,14 @@ wrong number here is a bug like any other.
 
 ```sh
 ./build.sh
-python3 tests/compare.py                # starting, memory, processor time, typing. No account, nothing is sent
-python3 tests/compare.py turns          # Vitals and jcode at work, with a made-up model on this computer. No account, nothing is sent
-python3 tests/compare.py first work     # a real task, with your Claude Code login. It costs a few cents
-python3 tests/compare.py settle long    # two more looks at memory, see below. No account, nothing is sent
+python3 tests/compare.py                # starting, memory, processor time, typing. Needs no account
+python3 tests/compare.py turns          # Vitals and jcode at work, with a made-up model on this computer. Needs no account
+python3 tests/compare.py first work     # a real task, with your Claude Code login: 63 short conversations with Claude Haiku
+python3 tests/compare.py settle long    # two more looks at memory, see below. Needs no account
 ```
+
+Only `first` and `work` send anything to a real model. "Claude Code, as installed" opens with your login and your add-ons, though, and those may
+go online by themselves.
 
 It needs a Mac or Linux with Python 3.9. jcode and Claude Code are measured when they are installed. Close what you can, because a busy
 computer makes every number worse. The script prints the load with each table, and says so when it is above 3 at the start. Every single
@@ -22,8 +25,9 @@ computer of GitHub, in your own fork too.
 
 ## How it is measured
 
-- **In turns.** Each run measures all programs one after the other, then the next run begins. A slow minute hits all of them.
-- **Middle, lowest and highest.** Ten runs at rest, three with a model. No run is left out.
+- **In turns.** Each run measures all programs, then the next run begins. A slow minute hits all of them. In `rest` and `settle` all are open at the same time, and
+  in `rest` another one begins each time. Everywhere else one is measured after the other.
+- **Middle, lowest and highest.** Ten runs at rest, three with a model. No run is left out: one that did not finish stands in the table as that.
 - **Everything counts.** Each program gets a throwaway folder whose name is in its environment. By that name the script finds every process
   that belongs to it, also those that cut themselves loose, such as the background part of Vitals and of jcode.
 - **Memory** is the footprint on a Mac, the number that Activity Monitor shows. On Linux it is the process' own memory and its share of what
@@ -37,7 +41,7 @@ computer of GitHub, in your own fork too.
   and jcode is running. Claude Code has none.
 - **A typed letter** is timed from the key to its picture in the terminal's stream, 100 letters a run, each a different one.
 - **At work** (`turns`) Vitals and jcode talk to the same made-up model with an API key each. It answers at once and in the same words, so what
-  is left is the program's own time: from Enter to the first word, ten commands in a row, and five windows with 20 commands each. With a
+  is left is the program's own time: from Enter to the first word, ten commands in a row, and 5, 12 and 50 windows with 20 commands each. With a
   Claude login Vitals runs Claude Code instead, which this does not show. Vitals saves the project before a turn, so that `/undo` works.
 - **Processor time** is what all processes use in one minute with five windows open and nobody typing.
 

@@ -320,3 +320,5 @@ start one.
   wrote in a real run, also those that seem to say nothing.
 - **A message went out before the limit was over, once on GitHub, and the program was right.** The test wrote `health.json` in two steps, Vitals looked between
   them, and an empty file says that nobody has a limit. What a test writes for a running Vitals goes into a file beside it and is renamed, as Vitals does it.
+- **The benchmark slowed down what it measured.** It searched everything a window had drawn after each read, in the same process as the made-up model, so who
+  draws most would have paid most at 50 windows, and that was not Vitals. Look only at what is new, and ask of every measuring loop whom its own cost hits.
