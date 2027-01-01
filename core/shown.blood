@@ -7,8 +7,16 @@ const TYPED: str = "typed"
 /// Stands for a chat that has not begun, and so has no folder. No id is called so.
 pub const NEW_CHAT: str = "+"
 
-priv fn held_in(home: str, id: str) -> str { if id == NEW_CHAT { home.clone() } else { agent_dir(home, id) } }
-priv fn can_hold(id: str) -> bool { id == NEW_CHAT || is_safe_id(id) }
+/// Parts a chat from a number, for texts of several windows for the same chat: "id~1" has a lock of its own.
+pub const PLACE_MARK: str = "~"
+
+/// The folder of the lock and its name. Nothing for what is no chat.
+priv fn lock_of(home: str, id: str, what: str) -> Option<(str, str)> {
+    let chat = std.text.split(id, PLACE_MARK)[0].clone()
+    let more = id[chat.len()..id.len()]
+    if !(chat == NEW_CHAT || is_safe_id(chat)) || !(more.is_empty() || is_safe_id(more[PLACE_MARK.len()..more.len()])) { return .None }
+    .Some((if chat == NEW_CHAT { home.clone() } else { agent_dir(home, chat) }, "$what$more"))
+}
 
 /// For a window, on a thread of its own: shows the chat whose id came last through `ids`, none for an empty one.
 pub fn hold_shown(home: str, ids: std.sync.Channel<str>) needs { std.sys.Fs } { hold(home, ids, SHOWN) }
@@ -22,7 +30,7 @@ priv fn hold(home: str, ids: std.sync.Channel<str>, what: str) needs { std.sys.F
     let id = ids.recv() ?? return
     loop {
         // Several windows can hold the same one.
-        if can_hold(id) && (try std.sys.Fs.lock_path("${held_in(home, id)}/$what", .Shared)) is .Ok(lock) {
+        if lock_of(home, id, what) is .Some(at) && (try std.sys.Fs.lock_path("${at.0}/${at.1}", .Shared)) is .Ok(lock) {
             let next = (try ids.recv()).ok()
             std.sys.Fs.Lock.release(move lock)
             id = next ?? return
@@ -35,8 +43,9 @@ priv fn hold(home: str, ids: std.sync.Channel<str>, what: str) needs { std.sys.F
 
 priv fn is_held(home: str, id: str, what: str) -> bool needs { std.sys.Fs } {
     // `std.sys.Fs.Lock` keeps this file beside the path. Without it nobody ever held it, and a look must not make one.
-    if !can_hold(id) || !(std.sys.Fs.exists("${held_in(home, id)}/.$what.lock") ?? true) { return false }
-    match std.sys.Fs.try_lock_path("${held_in(home, id)}/$what") ?? .None {
+    let (dir, name) = lock_of(home, id, what) ?? return false
+    if !(std.sys.Fs.exists("$dir/.$name.lock") ?? true) { return false }
+    match std.sys.Fs.try_lock_path("$dir/$name") ?? .None {
         .Some(lock) => {
             std.sys.Fs.Lock.release(move lock)
             false
