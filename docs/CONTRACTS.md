@@ -65,10 +65,11 @@ Nothing is passed on while the agent asks the person something. Reminders and th
 Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
 again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
 
-**When a mode counts.** Every turn of an engine, and every repair after a failed check, begins in `begin_turn` (`daemon/work.blood`) with the `phase`
+**When a mode counts.** Every turn of an engine, and every repair after a failed check, begins in `take_mode` (`daemon/work.blood`) with the `phase`
 `starts`. It is recorded under the same lock as the `setup` event of a switch, and sets `Agent.turn_mode` to the stricter one of the mode of the chat and
 that of the event. So a switch is either before it and counts, also when the project was being saved, or after it. Then the turn keeps its mode until its
-answer, `Agent.runs_in` says so (`auto, then plan`), and a `note` says that Stop ends it. A turn that an agent begins by itself begins with `woke` in
+answer, `Agent.runs_in` says so (`auto, then plan`), and a `note` says that Stop ends it. Another one names the helpers below that still work as
+before, and after `/trust off` every chat of the project whose turn still has its Claude settings. A turn that an agent begins by itself begins with `woke` in
 the same way. From the answer on the new mode counts: in a chat that only reads by now neither the project's check nor a repair runs, and the next turn
 that may run commands makes up for the check (`unchecked`). In `ask` the check runs, as in every turn there, and a repair asks.
 
@@ -85,7 +86,8 @@ of them can do a step with the rights it had. `settle` does that, also while the
 - No `held` within 10 seconds, or the process had just gone on by itself: the daemon ends it and its commands, and the chat says so.
 - When a command has ended, or had ended before Claude Code could say so, the runner says it in its place, without the exit code, which nobody knows any
   more. `go_on_anew` then lets a new process go on with what the chat may do now. Commands that still run end with that, and the chat says so.
-- While such a process is held, work that failed the check is not sent back. That would need a new process, which would end the command.
+- Work that failed the check is not sent back while a process rests that is held, or that began with another mode, model, effort, trust or login than
+  counts now (`is_outdated`). That would need a new process, which would end the command.
 - It stays held when the person goes back to `auto`, so their next message begins a new process and ends the command all the same.
 
 When the settings of a trusted project change without anybody's answer, nobody is waiting for that: the daemon looks at the trust again when the process
@@ -246,7 +248,8 @@ no reader of the history takes it for a message, and no message is passed to it.
   against one with a shell, which can read the key.
 - A helper starts in the mode of its lead, and a change goes on to all helpers below. One that comes back from the deleted chats missed such
   a change, so it gets the stricter one of its own mode and that of its lead, and so do those below it.
-- It is read when a turn starts and stays for that turn, also when failed work is sent back.
+- It is read when a turn starts and stays until its answer. Failed work is sent back in the stricter one of it and the mode of the chat by then, see
+  "When a mode counts" above.
 - **A turn never allows more than the person saw when they wrote its prompt.** The app sends that mode along, because a change of it may never have
   arrived. It is `Event.mode` of their `user` and `message`, and the turn gets the stricter one of it and `Agent.mode`: `plan`, then `ask`, then
   `auto`. It does not change the chat. `Agent.turn_mode` is what came out for the last turn. While that runs, a new helper gets no more either, and

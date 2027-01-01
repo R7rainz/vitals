@@ -502,9 +502,12 @@ priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent, lists: st
             let had = vitals.core.trust_of(home, dir).on
             vitals.core.set_trust(home, dir, answer.trust, answer.seen)?
             hold_rested()
-            let on = vitals.core.trust_of(home, dir).on
-            let runs = had && !on && vitals.core.Hub.find(agent.id) is .Some(a) && a.is_in_turn()
-            tell(agent.id, "note", "${answered_trust(answer.trust, on)}${if runs { ". The turn that runs now still has them. Stop ends it at once" } else { "" }}")
+            let by_now = vitals.core.trust_of(home, dir)
+            tell(agent.id, "note", answered_trust(answer.trust, by_now.on))
+            // Its settings never count in `ask`, and its MCP servers end with the no.
+            if had && !by_now.on {
+                tell_at_work(agent.id, [(a.clone(), "trusted") for a in vitals.core.Hub.all() if a.is_in_turn() && a.turn_mode != vitals.core.ASK && vitals.core.project_at(a.dir).1 == by_now.project])
+            }
         }
         let now = vitals.core.trust_of(home, dir)
         if now.servers { now.starts = vitals.servers.starts_of(home, lists, dir) }

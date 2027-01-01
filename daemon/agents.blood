@@ -149,16 +149,23 @@ pub fn set_up(agent: vitals.core.Agent, ask: NewSetup) needs { Queue, vitals.cor
     if now.mode == agent.mode { return }
     // Also when a helper could not be changed.
     defer hold_rested()
-    if vitals.core.Hub.find(agent.id) is .Some(a) && runs_with_more(a, now.mode) {
-        tell(agent.id, "note", "The turn that runs now still works as before (${a.runs_in(now.mode)}). Stop ends it at once")
-    }
+    if vitals.core.Hub.find(agent.id) is .Some(a) && runs_with_more(a, now.mode) { tell_at_work(agent.id, [(a.clone(), a.runs_in(now.mode))]) }
     // Its helpers go along, or they would still change files for a chat that only plans.
-    let more: Vec<str> = []
+    let more: Vec<(vitals.core.Agent, str)> = []
     for h in below(agent.id) {
         change_mode(h, now.mode)?
-        if vitals.core.Hub.find(h.id) is .Some(a) && runs_with_more(a, now.mode) { more.push("${a.name} (${a.runs_in(now.mode)})") }
+        if vitals.core.Hub.find(h.id) is .Some(a) && runs_with_more(a, now.mode) { more.push((a.clone(), a.runs_in(now.mode))) }
     }
-    if !more.is_empty() { tell(agent.id, "note", "Still at work as before, until their turn ends: ${std.text.join(more, ", ")}") }
+    tell_at_work(agent.id, more)
+}
+
+/// Says in the chat `id` whose turn began before a change and keeps what that took away, each with what it is.
+fn tell_at_work(id: str, all: Vec<(vitals.core.Agent, str)>) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let others: Vec<str> = []
+    for (a, has) in all {
+        if a.id == id { tell(id, "note", "The turn that runs now still works as before ($has). Stop ends it at once") } else { others.push("${a.name} ($has)") }
+    }
+    if !others.is_empty() { tell(id, "note", "Still at work as before, until their turn ends: ${std.text.join(others, ", ")}") }
 }
 
 /// Whether the turn of `a` that runs now may do more than one in `mode`.

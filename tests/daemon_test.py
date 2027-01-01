@@ -1690,6 +1690,49 @@ if prompt in ("one", "later"): open("made.txt", "a").write(prompt), stay()
                 self.wait(chat, "idle", seconds=10)
                 self.assertEqual(([r["mode"] for r in runs()[before:]], self.events(chat, "held"), os.path.exists(f"{repo}/late.txt")), (["manual"], [], False))
 
+    def test_failed_work_is_not_sent_back_when_that_would_end_a_command(self):
+        """The process that rests was started without trust, and the person gives it while the check runs."""
+        runs = self.claude_that(self.BEHIND + """
+if prompt == "one": open("made.txt", "a").write("x"), stay()
+""")
+        repo, _ = self.project()
+        self.checks(repo)
+        before, starts, chat = len(runs()), len(self.starts()), self.in_project(repo, "one")
+        self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
+        pid, command = self.starts()[-1][0], self.read(f"{self.home}/cfg-command")
+        self.assertTrue(self.trust(chat, True))
+        self.put("go", "1")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        self.assertEqual([e["text"].partition(" Sent")[0][-7:] for e in self.events(chat, "check")], [" failed"])
+        self.assertEqual((self.lives(pid), self.lives(command), len(self.starts()), self.agent(chat)["behind"]), (True, True, starts + 1, 1))
+
+    def trust(self, chat, yes):
+        return self.call("POST", f"/api/agents/{chat}/trust", {"trust": yes, "seen": self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]})[1]["on"]
+
+    def test_when_trust_is_taken_back_the_chat_names_every_turn_that_still_has_it(self):
+        self.claude_that(self.HEARS + """
+open(folder + "-starts", "a").write(f"{os.getpid()}\\n")
+if prompt == "later": until("answers")
+""")
+        (repo, _), (elsewhere, _) = self.project(), self.project()
+        lead = self.in_project(repo, "hello")
+        self.wait(lead, "idle")
+        self.assertTrue(self.trust(lead, True))
+        still = lambda: [e["text"] for e in self.events(lead, "note") if "still works as before" in e["text"] or "Still at work" in e["text"]]
+        for name, where, more in (("painter", repo, {"parent": lead}), ("writer", repo, {}), ("asks", repo, {"mode": "ask"}), ("other", elsewhere, {})):
+            self.in_project(where, "later", name=name, **more)
+        self.assertTrue(self.until(lambda: len(self.starts()) == 5))
+        self.assertFalse(self.trust(lead, False))
+        named = "Still at work as before, until their turn ends: painter (trusted), writer (trusted)"
+        self.assertEqual(still(), [named])
+        self.assertTrue(self.trust(lead, True))
+        self.answer(lead, "later")
+        self.assertTrue(self.until(lambda: len(self.starts()) == 6))
+        self.assertFalse(self.trust(lead, False))
+        self.assertEqual(still()[1:], ["The turn that runs now still works as before (trusted). Stop ends it at once", named])
+        self.put("cfg-answers", "yes")
+        self.wait(lead, "idle")
+
     def test_after_the_answer_neither_the_check_nor_a_repair_has_more_than_was_picked(self):
         runs = self.claude_that(self.HEARS + """
 open(folder + "-starts", "a").write(f"{os.getpid()}\\n")

@@ -280,8 +280,13 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
         // What the check itself wrote is not the agent's work.
         if !before.is_empty() { after = save_beside(home, agent, false, "", mut held) ?? after.clone() }
         verdict = .Some(result.clone())
-        // Nor does a repair begin where the person has set that the chat may do less. A new process for it would end the command of the one that is held.
-        if result.ok || sent_back == MAX_SENT_BACK || reads_now(agent) || held.view_linear().any({ r => r.held_at > 0 }) { break }
+        if result.ok || sent_back == MAX_SENT_BACK { break }
+        // The repair begins here, so no later change can end a process for it. None begins where the chat only reads by now, nor where it would need
+        // a new process: that would end the command of the one that is there.
+        take_mode(mut agent)
+        if vitals.core.only_reads(agent.mode) || is_outdated(agent, runs_as(agent), held) { break }
+        Queue.leaves(agent.id)
+        goes_on = true
         sent_back += 1
         publish(vitals.core.Event { agent: agent.id.clone(), text: "${result.text}. Sent back to fix it ($sent_back of $MAX_SENT_BACK)", ..result.clone() })
         prompt = "The project's check failed after your changes. Fix the cause in the work, not the check. If your changes did not cause it, change nothing and say so.\n\n${result.detail}"
@@ -307,30 +312,38 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
 }
 
 /// The beginning of every turn of an engine, and of every repair after a failed check. With this one event the turn has its mode, under the lock
-/// that each change of the mode takes as well. A change before it counts, also for a process that is there: when that began with anything else,
-/// it ends. A change after it waits for the next turn, and `runs_in` says so. Only a process that goes on by itself began before, with `woke`.
-/// Returns whether the one that ended had read the message `note_id`.
+/// that each change of the mode takes as well. A change before it counts. A change after it waits for the next turn, and `runs_in` says so. Only
+/// a process that goes on by itself began before, with `woke`.
+fn take_mode(mut agent: vitals.core.Agent) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    publish(vitals.core.Event { agent: agent.id.clone(), mode: agent.mode.clone(), ..vitals.core.Event.phase("starts") })
+    if vitals.core.Hub.find(agent.id) is .Some(now) { agent.mode = now.turn_mode.clone() }
+}
+
+/// `take_mode` for a turn. A process that is there and began with anything else ends. Returns whether that had read the message `note_id`.
 fn begin_turn(mut agent: vitals.core.Agent, note_id: u64, mut held: Vec<Runner>) -> bool
     needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
-    publish(vitals.core.Event { agent: agent.id.clone(), mode: agent.mode.clone(), ..vitals.core.Event.phase("starts") })
-    if vitals.core.Hub.find(agent.id) is .Some(now) { agent.mode = now.turn_mode.clone() }
+    take_mode(mut agent)
     let had = end_other(agent, note_id, runs_as(agent), mut held)
     Queue.leaves(agent.id)
     had
 }
 
-/// Ends the process in `held` when the person wants another mode, model, effort, trust or login by now than it began with. Returns whether it
-/// had read the message `note_id`, handed over in that moment. It stands in the conversation then, and may not count twice.
+/// Whether the person wants another mode, model, effort, trust or login by now than the process in `held` began with.
+fn is_outdated(agent: vitals.core.Agent, setup: str, held: Vec<Runner>) -> bool needs { vitals.core.Hub, std.sys.Fs } {
+    !held.is_empty_linear() && (login_is_gone(agent) || held.view_linear().any({ r => r.held_at > 0 || r.setup != setup }))
+}
+
+/// Ends the process in `held` when it is outdated. Returns whether it had read the message `note_id`, handed over in that moment. It stands in the
+/// conversation then, and may not count twice.
 priv fn end_other(agent: vitals.core.Agent, note_id: u64, setup: str, mut held: Vec<Runner>) -> bool
     needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
-    let gone = !held.is_empty_linear() && login_is_gone(agent)
-    if !held.view_linear().any({ r => gone || r.held_at > 0 || r.setup != setup }) { return false }
+    if !is_outdated(agent, setup, held) { return false }
     let r = held.pop_linear() ?? return false
     let read: Vec<str> = []
     let stuck = end_runner(move r, mut read)
-    tell_behind_ended(agent.id, if gone { "The end of its login" } else { "What you set for this chat" })
+    tell_behind_ended(agent.id, if login_is_gone(agent) { "The end of its login" } else { "What you set for this chat" })
     if !stuck.is_empty() { tell(agent.id, "note", stuck) }
     note_id > 0 && read.contains("$note_id")
 }
