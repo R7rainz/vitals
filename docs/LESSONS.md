@@ -43,6 +43,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **With `-p` Claude Code never asks whether a folder is trusted, and it takes settings that appear while it works.** We passed
   `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
   `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
+- **A hook cannot hold Claude Code back for sure.** One that ends with 2 stops every step. When it cannot start, ends with 1, is killed or runs out of
+  time, the step runs, and a trusted project switches it off with `disableAllHooks` or `CLAUDE_CODE_SHELL_PREFIX`. To take rights away, end the process:
+  its commands lead groups of their own, so they run on and still write into their files (`cut_from_commands`). Tried with 2.1.358, and `tests/real_trust.py` tries it again.
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`total_cost_usd` and `modelUsage` count from the start of the conversation,** also after `--resume`, `--fork-session` and in a copied file. We
   took them for those of the process, and seven turns were booked fourfold. The total before is the last `cost-state` line of the conversation's
@@ -231,8 +234,14 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Git believes a folder about which project it belongs to.** A `.git` file, a link or a `commondir` can name anybody's project, and the
   saved check of that project then ran in the stranger's folder. Ask `vitals.core.project_at`, which also asks the project.
 
+- **A switch to fewer rights missed every process that was about to begin or had just answered.** Each place read the mode at its own time. Let the
+  work begin with one event under the lock of the switch (`take_mode`), and try the switch in every wait before and after a turn: the save, the check, the repair.
+
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
+
+- **A test that failed work is not sent back passed while none was sent back at all.** Beside each test that something does not happen, have one
+  with the same steps where it does. Try a first turn too: until its `session` event the record of an agent has no session and no login.
 
 - **A test looked for "No agents yet" in a list that never opened.** The header behind it says the same. Check first that the thing is on
   the screen, or let the test fail once on purpose.

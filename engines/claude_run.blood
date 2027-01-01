@@ -12,6 +12,8 @@ const LOOK_NS: u64 = 200_000_000
 const MAX_SILENT: u64 = 50
 const LAST_LOOK_NS: u64 = 200_000_000
 const LAST_LOOKS_NS: u64 = 500_000_000
+/// The longest that it may take to be gone after it was killed.
+const LONGEST_END_NS: u64 = 5_000_000_000
 
 /// The program to start. Its installer puts it into `~/.local/bin`, which a new computer has not in its PATH, and Vitals may have
 /// been started before it was there.
@@ -105,6 +107,8 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
     let (open, results, looks, goes_on): (bool, u64, u64, bool) = (true, 0, 0, false)
     // Whether it has answered and has not begun with anything else.
     let rests = false
+    // The commands that it left, once it was ended because the chat may do less by now.
+    let left: Option<Vec<vitals.core.Seen>> = .None
     let rush = Rush {}
     loop {
         if open {
@@ -113,6 +117,13 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
                 looks = 0
                 if (try child.write_all(input_line(n.text, note_uuid(n.id)))).is_ok() { unread.push(n.id) }
             }
+        }
+        // What it goes on with has to begin in a new process. What it has said by now is still told, and shows when it had begun already.
+        if open && rests && std.sync.Shared.with_mutex(mail, { b => b.holds }) {
+            let commands = vitals.core.cut_from_commands(child.pid().to_u64())
+            std.sync.Shared.with_mutex(mail, { mut b => b.left = commands.clone() })
+            left = .Some(commands)
+            open = false
         }
         let (waits, cuts) = std.sync.Shared.with_mutex(mail, { b => b.hurries() })
         if open && waits {
@@ -187,8 +198,13 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
                     open = false
                 }
             }
-            .Err(e) => if e.kind is std.sys.IoKind.TimedOut { note_life(mut child, false, mut told) } else { break }
+            .Err(e) => if e.kind is std.sys.IoKind.TimedOut && left is .None { note_life(mut child, false, mut told) } else { break }
         }
+    }
+    if left is .Some(commands) {
+        // Only for what is gone. Without this the daemon ends everything a little later.
+        if (try child.wait_within(LONGEST_END_NS)) is .Ok(.Some(_)) { emit(vitals.core.Event { kind: "held", detail: std.json.encode(commands) }) }
+        watch_commands(read, commands)
     }
     // It was done and never began with what came late, so that waits for a turn of its own.
     if read.ending is .None && ((goes_on && !unread.is_empty()) || (!open && rests)) { read.ending = .Some(.Done) }
@@ -196,6 +212,29 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
     let end = std.sys.Clock.now() + LAST_LOOKS_NS
     while !silent && std.sys.Clock.now() < end && take_errors(mut child, mut said, LAST_LOOK_NS) {}
     said
+}
+
+/// Waits in place of Claude Code until one of its commands has ended, and says so as it would. The daemon lets a new process go on with that.
+priv fn watch_commands(read: ClaudeRead, commands: Vec<vitals.core.Seen>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    // One ended just before, and Claude Code had no time to say so.
+    if commands.len() < read.behind { return emit(ended_behind(if read.behind == 1 { read.behind_all.clone() } else { [] }, commands.len() + 1, 0)) }
+    if commands.is_empty() { return }
+    let ended: Option<u64> = .None
+    while ended is .None {
+        std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS.to_i64() })
+        ended = commands.find_index { c => !vitals.core.still_runs(c) }
+    }
+    emit(ended_behind(read.behind_all, commands.len(), ended ?? 0))
+}
+
+/// That the command `i` of `many` ended, by its name when it is known which one that is. `names` are theirs, as Claude Code told them.
+fn ended_behind(names: Vec<str>, many: u64, i: u64) -> vitals.core.Event {
+    let others = names.clone()
+    let what = if names.len() == many { (try others.remove(i)).ok() ?? "" } else { "" }
+    vitals.core.Event {
+        kind: "behind", call: "${many - 1}", text: others.get_cloned(std.u64.saturating_sub(others.len(), 1)) ?? "",
+        why: if what.is_empty() { "One of the commands in the background ended" } else { "The command in the background ended: $what" },
+    }
 }
 
 /// Adds what came as errors to `said`, which keeps only the end. False when nothing more will come within the time.

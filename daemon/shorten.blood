@@ -37,11 +37,13 @@ fn may_shorten(a: vitals.core.Agent) -> bool needs { vitals.core.Hub, Queue, Not
     false
 }
 
-fn shorten_chat(a: vitals.core.Agent, wish: str, setup: str, port: u64, vars: Vec<(str, str)>, mut held: Vec<Runner>)
+fn shorten_chat(found: vitals.core.Agent, wish: str, setup: str, port: u64, vars: Vec<(str, str)>, mut held: Vec<Runner>)
     needs { Monitor, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
 {
+    let a = found.clone()
     // Nobody waits for it any more, which its `detail` says.
     if a.doing != vitals.engines.SHORTENING { publish(vitals.core.Event { kind: "status", agent: a.id.clone(), text: vitals.engines.SHORTENING, detail: vitals.core.SHORTENED }) }
+    let _ = begin_turn(mut a, 0, mut held)
     let (began, freed) = vitals.accounts.settle(vitals.core.Hub.home(), vars)
     if freed { Schedule.look() }
     let turn = vitals.engines.Turn { shortens: true, ..turn_for(a, wish, port, 0) }

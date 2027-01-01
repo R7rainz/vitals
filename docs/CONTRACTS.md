@@ -11,7 +11,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `user` | a prompt starts a turn | `text`, `account` = only when an agent goes on that waited for an account: the one it goes on with. `why` = who sent it: `you`, an agent's id, `helpers`, `automation:<id>` or `reminder:<id>`. In the part of a chat that came from another program also `another` (another agent), `through` (through another program, most likely the person) and `unsure` (nobody can tell). Only `you` is certainly the person. `text` is always what was written. `detail` = what only the agent reads beside it: what Vitals did at once at a yes, and what the person ran with `!`. `call` = only when it waited as a `message` before: its number in the line |
 | `status` | the turn moved on | `text` |
 | `delta` | piece of an answer. Shown live, never saved | `text` |
-| `phase` | what the turn is at until the next event. Shown live, never saved, about two for each request to a model | `why` = `prepares` (the turn has its place, and Vitals copies or saves the project before the engine starts. It counts only while the agent is `queued`, and `doing` becomes its `detail`), `asks` (sent, no word yet), `thinks`, `writes`, `calls` (writes what a tool shall do), `retries`, `shortens`, `alive` (the engine said something, and nothing changed) or `quiet` (it said nothing, and its process is there). One of the last two comes every 5 s. `detail` = the words for `prepares`, the tool for `calls`, `{"why":"silent\|busy\|limit\|trouble","wait":<ms>,"number":2,"most":10}` for `retries`. `core/phase.blood` adds what other events prove: `starts`, `writes`, `runs`, `checks`, `ends` |
+| `phase` | what the turn is at until the next event. Shown live, never saved, about two for each request to a model | `why` = `prepares` (the turn has its place, and Vitals copies or saves the project before the engine starts. It counts only while the agent is `queued`, and `doing` becomes its `detail`), `starts` (Vitals gives the turn to an engine now. `mode` = the most it may do, see "When a mode counts" below), `asks` (sent, no word yet), `thinks`, `writes`, `calls` (writes what a tool shall do), `retries`, `shortens`, `alive` (the engine said something, and nothing changed) or `quiet` (it said nothing, and its process is there). One of the last two comes every 5 s. `detail` = the words for `prepares`, the tool for `calls`, `{"why":"silent\|busy\|limit\|trouble","wait":<ms>,"number":2,"most":10}` for `retries`. `core/phase.blood` adds what other events prove: `starts`, `writes`, `runs`, `checks`, `ends` |
 | `say` | the full answer text | `text`. `ok` = false when it broke off because its turn had to end for a message of the person |
 | `think` | reasoning the model chose to show | `text` |
 | `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none, `at` = where it works, see "Where an agent works" |
@@ -38,6 +38,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `error` | the turn failed. A question asked before that stays open | `text` = what happened and what to do |
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
 | `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `shortened` when it was `/compact` and a summary took the place of the conversation: `text` has the tokens before and after, `call` and `account` name the conversation that counts from then on, empty for a new one, and `Agent.shortened` is true. A `note` with that `why` says that Claude Code did it by itself. `why` = `over` when the last of them ended and nothing followed, or was ended |
+| `held` | from the runner only, never saved: its engine has answered and does no further step, see "After an answer" below | `detail` = the commands that outlived Claude Code, `[{"pid","start"}]` |
 | `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds, `why` = how one ended, when the engine says that before it goes on |
 | `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended, `mode` = the one it goes on with, only when that is in a new process |
 
@@ -64,12 +65,35 @@ Nothing is passed on while the agent asks the person something. Reminders and th
 Claude Code politely, so what it said that it read is in its conversation. After an `error` right behind a `read` the next turn is told of the message
 again, because an engine that was killed may have forgotten it. An undo takes back the whole turn, with what was read in it.
 
+**When a mode counts.** Every turn of an engine, and every repair after a failed check, begins in `take_mode` (`daemon/work.blood`) with the `phase`
+`starts`. It is recorded under the same lock as the `setup` event of a switch, and sets `Agent.turn_mode` to the stricter one of the mode of the chat and
+that of the event. So a switch is either before it and counts, also when the project was being saved, or after it. Then the turn keeps its mode until its
+answer, `Agent.runs_in` says so (`auto, then plan`), and a `note` says that Stop ends it. Another one names the helpers below that still work as
+before, and after `/trust off` every chat of the project whose turn still has its Claude settings. A turn that an agent begins by itself begins with `woke` in
+the same way. From the answer on the new mode counts: in a chat that only reads by now neither the project's check nor a repair runs, and the next turn
+that may run commands makes up for the check (`unchecked`). In `ask` the check runs, as in every turn there, and a repair asks.
+
 **After an answer, nothing goes on in a process that may do more than the chat shows.** The person can choose `plan` or `ask`, or trust the project no
-longer, while a command still runs behind the answer. The command runs on. When it ends, `go_on_anew` in `daemon/behind.blood` ends the process and lets
-a new one go on. Claude Code says that a command ended about 10 ms before it asks its model, and is ended then. Our own engine first saves what the
-command printed, and may have sent its request by the time it is ended. The answer to that is thrown away. A step could still start only when a
-model answered before Vitals has read one line and sent a signal. Commands that still run in the background end with the process, and the chat says
-so. A change of model or effort ends nothing. A message of anybody else, also a reminder or the results of helpers, waits until the command has ended.
+longer, while a command still runs behind the answer. A process rests from its answer until `begin_turn` gives it the next turn. Once the switch is
+saved, `hold_rested` in `daemon/behind.blood` has each resting process that may do more by now looked at, and the request gets its answer only when none
+of them can do a step with the rights it had. `settle` does that, also while the project is saved or its check runs:
+
+- The daemon sends the runner the note `{"id":0,"text":"","hold":true}`. Claude Code goes on by itself the moment its command ends, and nothing can
+  hold it back (a hook cannot, see docs/LESSONS.md). So its runner ends it and its tool servers at once with SIGKILL, and lets the commands run on. Those
+  lead groups of their own and write into files. Our own engine only stops going on.
+- The runner confirms with a `held` event once the process is gone. `detail` = the commands that run on, as `[{"pid","start"}]`, because without their
+  parent nothing else finds them. The daemon keeps that event to itself.
+- No `held` within 10 seconds, or the process had just gone on by itself: the daemon ends it and its commands, and the chat says so.
+- When a command has ended, or had ended before Claude Code could say so, the runner says it in its place, without the exit code, which nobody knows any
+  more. `go_on_anew` then lets a new process go on with what the chat may do now. Commands that still run end with that, and the chat says so.
+- Work that failed the check is not sent back while a process rests that is held, or that began with another mode, model, effort, trust or login than
+  counts now (`is_outdated`). That would need a new process, which would end the command.
+- It stays held when the person goes back to `auto`, so their next message begins a new process and ends the command all the same.
+
+When the settings of a trusted project change without anybody's answer, nobody is waiting for that: the daemon looks at the trust again when the process
+goes on, and a step that quick may still start.
+
+A change of model or effort ends nothing. A message of anybody else, also a reminder or the results of helpers, waits until the command has ended.
 
 What the person writes (`yours`) is read as soon as the engine can, and never costs the work that runs:
 
@@ -224,7 +248,8 @@ no reader of the history takes it for a message, and no message is passed to it.
   against one with a shell, which can read the key.
 - A helper starts in the mode of its lead, and a change goes on to all helpers below. One that comes back from the deleted chats missed such
   a change, so it gets the stricter one of its own mode and that of its lead, and so do those below it.
-- It is read when a turn starts and stays for that turn, also when failed work is sent back.
+- It is read when a turn starts and stays until its answer. Failed work is sent back in the stricter one of it and the mode of the chat by then, see
+  "When a mode counts" above.
 - **A turn never allows more than the person saw when they wrote its prompt.** The app sends that mode along, because a change of it may never have
   arrived. It is `Event.mode` of their `user` and `message`, and the turn gets the stricter one of it and `Agent.mode`: `plan`, then `ask`, then
   `auto`. It does not change the chat. `Agent.turn_mode` is what came out for the last turn. While that runs, a new helper gets no more either, and

@@ -457,9 +457,7 @@ class Api(unittest.TestCase):
     def test_a_chat_that_may_do_less_by_now_goes_on_after_its_command_only_with_that(self):
         self.accounts("first")
         tests = ("run_command", {"command": f"while [ ! -e {self.dir}/tests ]; do sleep 0.1; done; echo tests passed", "description": "Test"})
-        lines = anthropic(("run_command", {"command": f"touch {self.dir}/late", "description": "Note it"}))
-        # The old process may have asked already when it is ended. Else the new one gets that answer, which it may not follow either.
-        Model.script = {"first": [anthropic(tests), anthropic("In cents then"), (lines[0], lines[1], lines[2][:1] + [1] + lines[2][1:]), anthropic("Here is my plan"), anthropic("Here is my plan")]}
+        Model.script = {"first": [anthropic(tests), anthropic("In cents then"), anthropic("Here is my plan")]}
         id = self.start()
         self.until(lambda: "tool" in [e["kind"] for e in self.events(id)])
         self.write(id, "Use cents")
@@ -468,8 +466,8 @@ class Api(unittest.TestCase):
         open(f"{self.dir}/tests", "w").close()
         self.wait(id, "idle")
         self.assertEqual((self.said(id, "woke"), self.said(id, "say"), self.said(id, "stopped", "error")), (["The command in the background ended: Test"], ["In cents then", "Here is my plan"], []))
-        self.assertFalse(os.path.exists(f"{self.dir}/late"))
-        # It knows what the command printed, and that it may do less.
+        # The old process has asked its model nothing more. The new one knows what the command printed, and that it may do less.
+        self.assertEqual(len(Model.seen), 3)
         told = json.dumps(Model.seen[-1]["body"]["messages"])
         self.assertEqual((told.count("\\n\\ntests passed"), told.count("you may do less here than before"), "run_command" in json.dumps(Model.seen[-1]["body"]["tools"])), (1, 1, False), told)
 

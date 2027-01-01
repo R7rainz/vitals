@@ -68,7 +68,7 @@ pub fn work_loops(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
 }
 
 /// One thread's life: take a job, run it and any prompt that waited behind it, repeat.
-priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, Addresses, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, Addresses, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     while Queue.take() is .Some(first) {
         let id = first.agent.clone()
         // The turn it was to wait for may have ended with a question in the same moment.
@@ -111,8 +111,10 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
             if stop_asked(job.agent) && !Queue.makes_room(job.agent) { tell(job.agent, "stopped", "Stopped") }
             if vitals.core.Hub.find(job.agent) is .Some(a) && a.state == "stopped" && !Queue.makes_room(job.agent) { Queue.forget(job.agent) }
             next = job_behind(id, mut held)
+            if held.is_empty_linear() { Queue.leaves(id) }
         }
         std.Vec.drain_with(move held, { move r => let _ = end_runner(move r, mut []) })
+        Queue.leaves(id)
         Queue.free(id)
     }
 }
@@ -158,11 +160,13 @@ pub fn say_stopped(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.s
     tell(id, "stopped", if kept { "Stopped. What you wrote meanwhile goes along with your next message" } else { "Stopped" })
 }
 
-priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held: Vec<Runner>) needs { Monitor, Addresses, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held: Vec<Runner>) needs { Monitor, Addresses, Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     defer Queue.goes_on(job.agent)
     let .Some(found) = vitals.core.Hub.find(job.agent) else { return }
     let agent = found.clone()
-    agent.mode = vitals.core.stricter(agent.mode, job.mode)
+    // A process that goes on by itself is in its turn already, and keeps what that began with.
+    let goes_on = job.from == ITSELF && !held.is_empty_linear()
+    agent.mode = if goes_on { found.turn_mode.clone() } else { vitals.core.stricter(agent.mode, job.mode) }
     // Read in this order: closing presses Stop for everyone, after it has closed the queue. So this tells who pressed it.
     let asked = stop_asked(agent.id)
     if Queue.is_closed() && job.undo > 0 { return tell(agent.id, "error", "The undo did not happen, because Vitals closed. Press it again.") }
@@ -187,16 +191,8 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     let known = root_known(home, agent)
     let root = if known.is_empty() { project_root(agent.dir) ?? "" } else { known.clone() }
     let setup = runs_as(agent)
-    let (had, gone) = (job.had, job.from != ITSELF && login_is_gone(agent))
-    // The person wants another mode, model, effort, trust or login from here on, and the process that is there has the old one.
-    if job.from != ITSELF && held.view_linear().any({ r => gone || r.setup != setup }) && (try held.pop_linear()) is .Ok(r) {
-        let read: Vec<str> = []
-        let stuck = end_runner(move r, mut read)
-        // Handed over in the moment in which the setting changed. It stands in the conversation then, and may not count twice.
-        had = had || (job.note_id > 0 && read.contains("${job.note_id}"))
-        tell_behind_ended(agent.id, if gone { "The end of its login" } else { "What you set for this chat before your message" })
-        if !stuck.is_empty() { tell(agent.id, "note", stuck) }
-    }
+    let had = job.had
+    if !goes_on { had = end_other(agent, job.note_id, setup, mut held) || had }
     let blocked = clear_place(home, agent.dir, root)
     if !blocked.is_empty() { return tell(agent.id, "error", blocked) }
     if job.undo > 0 { return undo_change(agent, job.undo, root) }
@@ -204,7 +200,7 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     let unsure = ""
     let began = vitals.core.now_ms()
     if !root.is_empty() { prepares(agent.id, "Saving the state of the project first") }
-    let before = save_files(home, agent, true, known) catch {
+    let before = save_beside(home, agent, true, known, mut held) catch {
         CopyError { message } => {
             if !root.is_empty() { unsure = message } else if agent.turns == 1 && job.from != ITSELF { tell(agent.id, "note", "Work here cannot be undone or checked: $message") }
             ""
@@ -228,7 +224,6 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     let prompt = with_undo_note(with_unread_as(vitals.core.told(vitals.skills.with_skill(job.prompt, home, user, agent.dir), job.note), recent, { words => vitals.skills.with_skill(words, home, user, agent.dir) }), recent)
     let (put_aside, unchecked) = left_open(recent)
     if put_aside { prompt = "${lost_text(put_aside_work(home, agent.id))}${vitals.engines.person_text(prompt, can_lead(agent, agent.mode))}" }
-    if had { prompt = "$HAD\n\n$prompt" }
     // Before the last look for a Stop. So whoever pressed it and saw that nothing had begun is heard here, and nothing starts.
     Queue.begins(agent.id, setup_of(found))
     defer Queue.ended(agent.id)
@@ -243,6 +238,11 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     let request = vitals.core.Event { kind: "user", seq: agent.last_seq + 1 }
     for e in recent { if e.kind == "user" { request = e.clone() } }
     loop {
+        if !goes_on { had = begin_turn(mut agent, job.note_id, mut held) || had }
+        setup = runs_as(agent)
+        if had { prompt = "$HAD\n\n$prompt" }
+        had = false
+        goes_on = false
         // Before the accounts are chosen by their limits. What this turn learns about those belongs to whoever is logged in now.
         let (began, freed) = vitals.accounts.settle(home, vars)
         if freed { Schedule.look() }
@@ -258,17 +258,19 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
         ending = if turn.accounts.is_empty() { vitals.core.Event.of("paused", "") } else { run_part(turn, began, setup, if sent_back > 0 { OWN_NOTES } else { job.note_id }, path_of(vars), mut held) }
         let last = after.clone()
         if !before.is_empty() {
-            after = save_files(home, agent, false) catch { CopyError { message } => { unsure = message; last.clone() } }
+            after = save_beside(home, agent, false, "", mut held) catch { CopyError { message } => { unsure = message; last.clone() } }
         }
         if ending.kind == "done" && stop_asked(agent.id) && !Queue.makes_room(agent.id) { ending = vitals.core.Event.of("stopped", "Stopped") }
         let asks = if vitals.core.Hub.find(agent.id) is .Some(now) { now.is_asking() } else { true }
         // A message that somebody pressed Ctrl+C for does not wait for the check either. The next turn makes up for it.
-        if !command.is_empty() && after != before && Queue.wanted(agent.id) > 0 { unchecked = true }
-        if ending.kind != "done" || asks || command.is_empty() || Queue.wanted(agent.id) > 0 { break }
+        // Nor does one run in a chat that only reads by now.
+        let reads = ending.kind == "done" && reads_now(agent)
+        if !command.is_empty() && after != before && (Queue.wanted(agent.id) > 0 || reads) { unchecked = true }
+        if ending.kind != "done" || asks || command.is_empty() || Queue.wanted(agent.id) > 0 || reads { break }
         // Nothing new since the last check would only end the same way again.
         if unsure.is_empty() && after == last && !unchecked { break }
         tell(agent.id, "status", "$CHECKING`$command`")
-        let result = run_check(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, 0) }, path_of(vars))
+        let result = run_part(vitals.engines.Turn { check: command.clone(), dir: if root.is_empty() { agent.dir.clone() } else { root.clone() }, ..turn_for(agent, "", port, 0) }, [], "", 0, path_of(vars), mut held)
         if result.kind != "check" {
             ending = result
             unchecked = Queue.makes_room(agent.id)
@@ -276,14 +278,18 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
         }
         unchecked = false
         // What the check itself wrote is not the agent's work.
-        if !before.is_empty() { after = save_files(home, agent, false) ?? after.clone() }
+        if !before.is_empty() { after = save_beside(home, agent, false, "", mut held) ?? after.clone() }
         verdict = .Some(result.clone())
         if result.ok || sent_back == MAX_SENT_BACK { break }
+        // The repair begins here, so no later change can end a process for it. None begins where the chat only reads by now, nor where it would need
+        // a new process: that would end the command of the one that is there.
+        take_mode(mut agent)
+        if vitals.core.only_reads(agent.mode) || is_outdated(agent, runs_as(agent), held) { break }
+        Queue.leaves(agent.id)
+        goes_on = true
         sent_back += 1
         publish(vitals.core.Event { agent: agent.id.clone(), text: "${result.text}. Sent back to fix it ($sent_back of $MAX_SENT_BACK)", ..result.clone() })
         prompt = "The project's check failed after your changes. Fix the cause in the work, not the check. If your changes did not cause it, change nothing and say so.\n\n${result.detail}"
-        // The person may have picked something else since. That is for the next turn.
-        agent = vitals.core.Agent { model: agent.model.clone(), effort: agent.effort.clone(), mode: agent.mode.clone(), ..vitals.core.Hub.find(agent.id) ?? return }
     }
     // It may have moved on to another one.
     if vitals.core.Hub.find(agent.id) is .Some(a) { Addresses.look(.Turn(a.account.clone())) }
@@ -301,6 +307,50 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     if ending.kind == "stopped" && Queue.makes_room(agent.id) { ending = vitals.core.Event { why: vitals.core.NEXT, text: "$PUT_ASIDE${std.text.strip_prefix(ending.text, "Stopped") ?? ""}", ..ending } }
     if unchecked { ending.detail = UNCHECKED }
     publish(vitals.core.Event { agent: agent.id.clone(), ..ending })
+}
+
+/// The beginning of every turn of an engine, and of every repair after a failed check. With this one event the turn has its mode, under the lock
+/// that each change of the mode takes as well. A change before it counts. A change after it waits for the next turn, and `runs_in` says so. Only
+/// a process that goes on by itself began before, with `woke`. Then `agent` is as the chat is now, such as with the login that its conversation
+/// moved to. Only another model or effort that the person has picked since is for the next turn.
+fn take_mode(mut agent: vitals.core.Agent) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    publish(vitals.core.Event { agent: agent.id.clone(), mode: agent.mode.clone(), ..vitals.core.Event.phase("starts") })
+    let now = vitals.core.Hub.find(agent.id) ?? return
+    agent = vitals.core.Agent { model: agent.model.clone(), effort: agent.effort.clone(), mode: now.turn_mode.clone(), ..now.clone() }
+}
+
+/// `take_mode` for a turn. A process that is there and began with anything else ends. Returns whether that had read the message `note_id`.
+fn begin_turn(mut agent: vitals.core.Agent, note_id: u64, mut held: Vec<Runner>) -> bool
+    needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+{
+    take_mode(mut agent)
+    let had = end_other(agent, note_id, runs_as(agent), mut held)
+    Queue.leaves(agent.id)
+    had
+}
+
+/// Whether the person wants another mode, model, effort, trust or login by now than the process in `held` began with.
+fn is_outdated(agent: vitals.core.Agent, setup: str, held: Vec<Runner>) -> bool needs { vitals.core.Hub, std.sys.Fs } {
+    !held.is_empty_linear() && (login_is_gone(agent) || held.view_linear().any({ r => r.held_at > 0 || r.setup != setup }))
+}
+
+/// Ends the process in `held` when it is outdated. Returns whether it had read the message `note_id`, handed over in that moment. It stands in the
+/// conversation then, and may not count twice.
+priv fn end_other(agent: vitals.core.Agent, note_id: u64, setup: str, mut held: Vec<Runner>) -> bool
+    needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+{
+    if !is_outdated(agent, setup, held) { return false }
+    let r = held.pop_linear() ?? return false
+    let read: Vec<str> = []
+    let stuck = end_runner(move r, mut read)
+    tell_behind_ended(agent.id, if login_is_gone(agent) { "The end of its login" } else { "What you set for this chat" })
+    if !stuck.is_empty() { tell(agent.id, "note", stuck) }
+    note_id > 0 && read.contains("$note_id")
+}
+
+/// Whether the chat only reads by now, or this turn of it did.
+priv fn reads_now(agent: vitals.core.Agent) -> bool needs { vitals.core.Hub } {
+    vitals.core.only_reads(if vitals.core.Hub.find(agent.id) is .Some(now) { vitals.core.stricter(now.mode, agent.mode) } else { agent.mode.clone() })
 }
 
 /// Before a message that the process before had read and could not begin with. The words come along, because another account may go on.
@@ -433,15 +483,15 @@ priv fn picked(own: str, usual: str) -> str { if own.is_empty() { usual.clone() 
 priv enum RunnerEnd { Clean(vitals.core.Event), Stopped, Crashed(str) }
 
 /// How the turn ended, and what is to be said about something it started that could not be ended. A runner in `held` takes the prompt as
-/// the message `note_id`, or goes on by itself when that is 0. One that has answered while a command of it still runs is put there. `path` is where a new one looks
-/// for programs.
+/// the message `note_id`, or goes on by itself when that is 0. One that has answered while a command of it still runs is put there, and while the
+/// project's check runs, one that is there only stays. `path` is where a new one looks for programs.
 priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>, setup: str, note_id: u64, path: str, mut held: Vec<Runner>) -> (RunnerEnd, str)
     needs { Monitor, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
     let home = vitals.core.Hub.home()
     // In a process that is there already the prompt is a message, and `mine` its number until it was read.
     let mine = if held.is_empty_linear() { 0 } else { note_id }
-    let r = held.pop_linear() ?? start_runner(turn, setup, began, path)?
+    let r = if turn.check.is_empty() { held.pop_linear() ?? start_runner(turn, setup, began, path)? } else { start_runner(turn, setup, began, path)? }
     if mine > 0 {
         if mine == OWN_NOTES { mine += r.passed.len() }
         publish(vitals.core.Event { kind: "status", agent: turn.agent.clone(), text: "Starting", account: turn.session_account.clone() })
@@ -462,7 +512,8 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
             return (RunnerEnd.Stopped, end_runner(move r, mut []))
         }
         Monitor.turn_runs(vitals.core.now_ms())
-        // Not into a process that still has the mode of before.
+        for i in 0..held.len_linear() { held[i].settle() }
+        // Not into a process that still has the model of before.
         if turn.check.is_empty() && !turn.shortens && r.setup == setup { pass_notes(mut r.child, turn, mut r.passed) }
         r.hurry()
         r.look_if_due()
@@ -485,6 +536,9 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
                 // It had gone on by itself in that moment, and reads the prompt next.
                 if mine > 0 { continue }
                 r.kept = true
+                // From here on whoever makes this chat do less waits until it is settled for this process. They may have done so while it worked.
+                Queue.rests(turn.agent, r.setup)
+                r.settle()
                 held.push_linear(move r)
                 return (RunnerEnd.Clean(e), "")
             }

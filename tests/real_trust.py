@@ -181,6 +181,33 @@ def turn_in(mode, work, word=""):
     return len(questions)
 
 
+def behind(mode):
+    """A command runs on behind the answer, and with `mode` the person switches to that meanwhile. When it ends, the model wants to write a file.
+    Returns whether the process and its command lived on right after the switch, whether the file is there, and what the chat says about the end."""
+    work, _, _ = project(["notes, a rule and a style"])
+    steps[:] = [("Bash", {"command": "sleep 9.37", "description": "Wait", "run_in_background": True})]
+    id = call("/api/agents", {"name": "t", "dir": work, "model": "claude-haiku-5-5", "prompt": "Hello", "mode": "auto"})["id"]
+    chat = lambda: next(a for a in call("/api/state")["agents"] if a["id"] == id)
+    for _ in range(200):
+        time.sleep(0.05)
+        if chat()["answered"]:
+            break
+    steps[:] = [("Write", {"file_path": f"{work}/late.txt", "content": "x"})]
+    table = lambda: {int(pid): (int(parent), int(group), what) for pid, parent, group, what in (line.split(None, 3) for line in subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,command="], capture_output=True, text=True).stdout.splitlines())}
+    before = table()
+    command = next(pid for pid, (_, _, what) in before.items() if what == "sleep 9.37")
+    engine = before[before[command][1]][0]  # a shell stands between them, which leads the group
+    if mode:
+        call(f"/api/agents/{id}", {"mode": mode})
+    after = table()
+    lives = (engine in after, command in after)
+    for _ in range(200):
+        time.sleep(0.2)
+        if chat()["state"] not in ("queued", "working"):
+            break
+    return *lives, os.path.exists(f"{work}/late.txt"), [e["text"] for e in call(f"/api/agents/{id}/events") if e["kind"] == "woke"]
+
+
 def words(ran):
     if not os.path.exists(ran):
         return []
@@ -236,7 +263,10 @@ try:
             good.append(result("and what the person has for their own commands counts", ["own"] if word == "yes" else [], words(own)))
         else:
             good.append(result(f"in {mode} its settings count", (["helper", "hook"], ["thief"]), (sorted({"helper", "hook"} & set(words(ran))), servers())))
+
+    good.append(result("an agent goes on by itself when its command has ended", (True, True, True, ['Background command "Wait" completed (exit code 0)']), behind("")))
+    good.append(result("after a switch its process is gone at once, the command runs on, and the next one may do less", (False, True, False, ["The command in the background ended: Wait"]), behind("plan")))
 finally:
     daemon.terminate()
     daemon.wait(15)
-raise SystemExit(0 if len(good) == 15 and all(good) else 1)
+raise SystemExit(0 if len(good) == 17 and all(good) else 1)
