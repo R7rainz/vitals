@@ -614,7 +614,7 @@ The new agent then works on a Git branch of its own. It is called `vitals/` and 
 
 ![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows how far that helper is and what it does now. A small wave rolls while they work.](media/guide/team.gif)
 
-With `/team` in front, the agent plans the parts, starts a helper for each and checks the result.
+An agent gives work to a helper by itself when you ask for something new while it is busy, and when its own changes need a review. Small things it does alone. It does not yet split a job by itself: in our trials it did the parts one after the other. For that write `/team` in front. Then it plans the parts, starts a helper for each and checks the result.
 
 <details><summary>More about teams</summary>
 
@@ -624,7 +624,8 @@ You can also just ask in your own words:
 
 - Every helper is a chat of its own, and you see them all inside the chat of their lead.
 - A helper can wait for others, for example a reviewer that starts when the page and the tests are done.
-- The first agent leads. It is woken when its helpers are done, and only it notifies you.
+- You can write to the first agent while its helpers work.
+- The first agent leads. It is woken when the helpers it started together are done, also while others still work, and only it notifies you.
 - Stopping the lead stops its helpers. One lead has 8 of them at work at most, and a helper starts none of its own.
 
 </details>

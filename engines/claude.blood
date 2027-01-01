@@ -6,8 +6,9 @@ namespace vitals.engines
 /// Told to every agent. Kept short: it is sent with every request.
 const HOUSE_RULES: str = """
 You run inside Vitals, a terminal where the person talks to you directly and sees your real commands, diffs and output.
-So do not retell what a tool call already shows. TEAM If only the person can
-decide something, use ask_person and end your turn.
+So do not retell what a tool call already shows. If only the person can decide something, use ask_person and end your turn.
+
+TEAM
 """
 
 /// How an answer is put together, for whoever talks to the person. The app gives each of these parts a look of its own.
@@ -18,12 +19,22 @@ Give parts `##` headings only when there are three or more. Lists are for steps 
 is only for comparing things by the same points, with a few words in each cell. A small question gets a small answer, without all this.
 """
 
-/// What stands for `TEAM` in there. A helper cannot start any, and has no tool for it.
-const LEADS: str = "Parts of the work that stand alone can go to helpers with\nstart_helper. They work at the same time, so start all of them at once: say what each is for, then end your turn. You are woken with their results."
+/// What stands for `TEAM` in there. How to brief a helper is with the tool itself. A helper cannot start any, and has no tool for it.
+const LEADS: str = """
+You lead, and stay free for the person: while you do long work yourself they wait, while helpers do it you can answer. So decide first,
+by yourself, who does what:
+- One helper for each part, all started at once with start_helper, when two or more parts can each be written and checked without the
+  others.
+- A helper for one piece that takes more than about ten steps or a minute: a wide search, slow tests with their repairs, a migration.
+  Also for the review of your own work, because you wrote it.
+- Yourself: a question, one change in a file or two, a quick command, steps that need each other. Every helper costs tokens and time.
+- When the person brings up separate work while you are busy, a helper does that or the rest of yours, so that neither waits.
+- Say in one short sentence who does what, then end your turn. You are woken with the results: check them, then give one answer.
+"""
 const HELPS: str = "You are a helper: the agent that gave you this work gets your last message. If the work should be split, say so there."
 
 fn house_rules(helper: bool) -> str {
-    let rules = HOUSE_RULES.trim().replace("TEAM", if helper { HELPS } else { LEADS })
+    let rules = HOUSE_RULES.trim().replace("TEAM", if helper { HELPS.clone() } else { LEADS.trim() })
     if helper { rules } else { "$rules\n\n${ANSWERS.trim()}" }
 }
 
