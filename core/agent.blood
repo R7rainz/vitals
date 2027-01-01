@@ -142,6 +142,16 @@ pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "s
 /// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does.
 pub fn Agent.is_pending(a: Agent) -> bool { a.is_running() || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
 
+/// Whether the work of `lead`, whose last turn began at `began`, goes on in helpers: one works on what it asked for, asks the person something,
+/// or has a result that the lead is about to read. What can take forever holds up nothing: a command behind an answer, a reminder, a cut, or a
+/// question that was open already when the person themselves asked for more. Results come together, so then those of the others are not near either.
+pub fn waits_for_helpers(lead: Agent, began: u64, all: Vec<Agent>) -> bool {
+    let team = all.filter { h => h.parent == lead.id }
+    let its = team.filter { h => h.asked_by == lead.id || !h.after.is_empty() }
+    if its.any({ h => h.is_running() && !h.answered || h.state == "needs_you" && h.closed.is_empty() && (lead.asked_by != "you" || h.updated >= began) }) { return true }
+    !team.any({ h => h.is_busy() }) && !its.any({ h => h.is_pending() }) && its.any({ h => h.turns > h.reported && h.updated >= began })
+}
+
 /// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
 /// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
 pub fn Agent.takes(a: Agent, e: Event) -> bool {

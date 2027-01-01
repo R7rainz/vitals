@@ -1,0 +1,77 @@
+/// Brings the window that the app runs in to the front, after a click on a notification. Only with what a terminal or `open` offers for
+/// that: nothing here may make the Mac ask the person for a permission, as steering other apps by script would.
+namespace vitals.panes
+
+const REX: str = "com.superlogical.rex"
+const FRONT_NS: u64 = 5_000_000_000
+
+/// The Mac app around this program, by the name that `open -b` takes. Empty when nobody knows. Rex does not say it, unlike the others.
+pub fn app_in(vars: Map<str, str>) -> str {
+    let told = var(vars, "__CFBundleIdentifier")
+    if place_in(vars).terminal is .Rex || told.is_empty() && !var(vars, "REX_BLOCK").is_empty() { return REX.clone() }
+    if is_app_id(told) { told } else { "" }
+}
+
+/// It is somebody else's text, and may not be read as an option either.
+priv fn is_app_id(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-') { return false }
+    }
+    !text.is_empty() && text.len() <= 200 && !text.starts_with("-")
+}
+
+/// What the app writes to its own terminal for that. The first raises the window in Terminal.app and xterm, the second works in iTerm2.
+/// The others leave both alone.
+pub const RAISE: str = "\u{1b}[5t\u{1b}]1337;StealFocus\u{7}"
+
+/// The lines that bring `app` to the front and then the pane at `p`, one after the other. `window` is the one of Rex that holds it.
+fn front_lines(p: Place, app: str, window: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    if !app.is_empty() { out.push(["/usr/bin/open", "-b", app.clone()]) }
+    match p.terminal {
+        .Rex => {
+            if !window.is_empty() { out.push(["rex", "focus", window.clone()]) }
+            out.push(["rex", "focus", p.at.clone()])
+        }
+        // This one goes to the session, the window and the pane at once.
+        .Tmux => out.push(["tmux", "switch-client", "-t", p.at.clone()])
+        .Wezterm => out.push(["wezterm", "cli", "activate-pane", "--pane-id", p.at.clone()])
+        .Kitty => out.push(["kitten", "@", "focus-window", "--match", "id:${p.at}"])
+        .Zellij | .Unknown => {}
+    }
+    out
+}
+
+@derive(std.Json)
+struct RexBlock { block_id: str = "" }
+@derive(std.Json)
+struct RexLayer { blocks: Vec<RexBlock> = [] }
+@derive(std.Json)
+struct RexWindow { window_id: str = "", layers: Vec<RexLayer> = [] }
+@derive(std.Json)
+struct RexWindows { windows: Vec<RexWindow> = [] }
+
+/// The window that holds `block`, in what `rex window ls --json` says. Empty when none does.
+fn window_of(said: str, block: str) -> str {
+    for w in (std.json.decode<RexWindows>(said) ?? RexWindows {}).windows {
+        if w.layers.any({ l => l.blocks.any({ b => b.block_id == block }) }) { return w.window_id.clone() }
+    }
+    ""
+}
+
+/// Brings the app of `o` to the front. One line that fails does not keep the next from being tried.
+pub fn to_front(o: Opener) needs { std.sys.Process, std.sys.Fs } {
+    let window = if o.place.terminal is .Rex { window_of(front_run(["rex", "window", "ls", "--json"]), o.place.at) } else { "" }
+    for line in front_lines(o.place, o.app, window) {
+        if o.silent { vitals.core.note_silenced(o.home, std.json.encode(line)) } else { let _ = front_run(line) }
+    }
+}
+
+priv fn front_run(line: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(line[0])
+    cmd.args = [line[i].clone() for i in 1..line.len()]
+    cmd.timeout_ns = FRONT_NS
+    let done: Option<std.sys.Output> = (try std.sys.Process.run(cmd)).ok()
+    if done is .Some(said) { said.stdout.clone() } else { "" }
+}

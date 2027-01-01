@@ -42,7 +42,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
     let told_home = std.sys.Env.var("HOME") ?? ""
     let user_home = std.sys.Fs.resolve(told_home) ?? told_home  // as the folder of the app is written
     let at = vitals.tools.Caller { agent: "", home: vitals.core.home_dir(), port: port.to_u64() }
-    let opener = vitals.panes.Opener { place: beside.place.clone(), home: std.sys.Fs.resolve(at.home) ?? at.home.clone(), port: at.port, dir: here.clone(), program: std.sys.Process.self_path() ?? "vitals", path: std.sys.Env.var("PATH") ?? "" }
+    let opener = vitals.panes.Opener { place: beside.place.clone(), home: std.sys.Fs.resolve(at.home) ?? at.home.clone(), port: at.port, dir: here.clone(), program: std.sys.Process.self_path() ?? "vitals", path: std.sys.Env.var("PATH") ?? "", app: beside.app.clone(), silent: beside.silent }
     let local = http.ClientFetchConfig { allow_private_ips: true, ..http.ClientFetchConfig.default().with_allow_http(true) }
     provide { http.DnsLookup, http.ClientFetch(local), http.TlsNone } {
         let config = tui.RunConfig { title: "Vitals", tick_ms: TICK_MS }
@@ -75,14 +75,15 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         let waker = wake.waker()
         let view = load_view(at.home)
         let drafts = if beside.follows { take_drafts(at.home) } else { free_drafts(at.home) }
+        let me = vitals.core.random_hex(8) ?? ""
         // The console of Linux without a desktop has no dots in its letters. No other terminal says so.
         let look = Look { dots: (std.sys.Env.var("TERM") ?? "") != "linux" }
         // One that lies where it was built is for whoever builds it: nothing changes under them.
         let program = std.sys.Fs.resolve(vitals.core.own_program() ?? "") ?? ""
         let follow = Follow { was: if vitals.updates.source_of(program).is_empty() { vitals.core.mark_of(program) } else { "" } }
-        let app = App { follow, look, start, port: port.to_u64(), here, user_home, old_draft: drafts.get_cloned("") ?? "", on_disk: drafts.clone(), drafts, list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, answers: 0, opening: true, fresh: true, writing: true, pane: .Story, beside }
+        let app = App { follow, look, start, port: port.to_u64(), here, user_home, old_draft: drafts.get_cloned("") ?? "", on_disk: drafts.clone(), drafts, list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, answers: 0, me: me.clone(), used_at: if beside.mark.is_empty() { vitals.core.now_ms() } else { 0 }, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
-            let listener = fork { listen(at, news.sink()) }
+            let listener = fork { listen(at, me, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
             let caller = fork { make_calls(at, clipboard, vars, calls, inbox.sink(), waker) }
             // Pictures and an update have a queue of their own, so none of them holds up a message.
@@ -96,6 +97,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                 { mut a, mut v =>
                     if !a.colours_asked {
                         a.colours_asked = true
+                        // tmux and others in between say yes also when they pass nothing on.
+                        if mux is .None { tell_terminal(ASK_FOCUS) }
                         tell_terminal(ASK_TEXT)
                         a.beating = beats.try_send(ANSWER_MS) is .Ok(_)
                         if !a.beating { a.answers = ANSWERS }
@@ -110,6 +113,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     a.colour_caret(v.color_depth())
                     if a.answers >= ANSWERS { a.draw(mut v) }
                     if !a.beating && a.is_moving() { a.beating = beats.try_send(a.frame_ms().to_i64()) is .Ok(_) }
+                    a.tell_where()
                     // A new size can open a timeline.
                     send_calls(mut a, calls, panes, files)
                     if a.shown() != a.shown_told {
@@ -124,6 +128,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     a.now = vitals.core.now_ms()
                     let act = a.on_msg(msg)
                     if act is .Quit { tell_terminal(a.drop_pictures()) }
+                    if a.calls.contains(Call.Raise) { tell_terminal(vitals.panes.RAISE) }
                     send_calls(mut a, calls, panes, files)
                     // Between two drawings, so it never lands inside one.
                     if a.to_terminal is .Some(text) {
@@ -137,6 +142,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     a.now = vitals.core.now_ms()
                     a.dropped = if ev is .Paste { span } { files_in(std.bytes.to_str(raw[span.off..span.off + span.len]) ?? "") } else { [] }
                     if ev is .Background { rgb: .None, .. } { tell_terminal(ASK_TEXT) }
+                    a.note_person(ev)
                     let act = a.on_event(ev, raw)
                     if act is .Quit { tell_terminal(a.drop_pictures()) }
                     send_calls(mut a, calls, panes, files)
@@ -229,7 +235,7 @@ priv fn App.learn_cells(mut a: App, home: str, size: (u64, u64), depth: std.sys.
 
 priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>, panes: std.sync.Channel<Call>, files: std.sync.Channel<Call>) {
     for c in a.calls {
-        if c is .OpenPane { .. } | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else if c is .Look { .. } | .Files { .. } | .OpenFile { .. } | .Picture { .. } | .Install | .LookAtProgram { .. } { let _ = files.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
+        if c is .OpenPane { .. } | .Raise | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else if c is .Look { .. } | .Files { .. } | .OpenFile { .. } | .Picture { .. } | .Install | .LookAtProgram { .. } { let _ = files.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
     }
     a.calls.clear()
 }

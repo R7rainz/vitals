@@ -109,6 +109,10 @@ pub enum Call {
     OpenPane { id: str, most: u64 }
     /// Closes this app, which runs in such a pane.
     Leave
+    /// What this window shows and whether the person is in it, as `vitals.daemon.Window`.
+    Here { app: str, body: str }
+    /// Brings this window to the front.
+    Raise
     /// Closes this app for tmux. Comes only from the question that shows `install`.
     GoToTmux { install: Vec<str> }
 }
@@ -163,14 +167,14 @@ struct NewLine { line: str }
 struct TypedCode { code: str }
 
 /// Follows the live stream and connects again whenever it ends. Returns when the app closes.
-pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
+pub fn listen(at: vitals.tools.Caller, me: str, move news: std.sync.Sink<Signal>)
     needs { http.Client, std.sys.Random, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
 {
     defer std.sync.Sink.release(move news)
     let tries: u64 = 0
     while !std.tasks.scope_cancelled() {
         tries += 1
-        let foreign = try { follow(at, news)?; tries = 0; false } catch {
+        let foreign = try { follow(at, me, news)?; tries = 0; false } catch {
             vitals.tools.DaemonError { status, .. } => status > 0
             _ => false
         }
@@ -180,12 +184,12 @@ pub fn listen(at: vitals.tools.Caller, move news: std.sync.Sink<Signal>)
 }
 
 /// One connection, until it breaks.
-priv fn follow(at: vitals.tools.Caller, news: std.sync.Sink<Signal>)
+priv fn follow(at: vitals.tools.Caller, me: str, news: std.sync.Sink<Signal>)
     needs { http.Client, std.sys.Random, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs }
     fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.Malformed, vitals.tools.DaemonError }
 {
     let key = vitals.tools.key_for(at)?
-    let ask = http.ClientRequest.get("http://127.0.0.1:${at.port}/api/stream").with_timeout(http.ClientTimeout.streaming())
+    let ask = http.ClientRequest.get("http://127.0.0.1:${at.port}/api/stream?app=$me").with_timeout(http.ClientTimeout.streaming())
         .with_header("Authorization", "Bearer $key")?
     let stream = http.HttpStream.open(ask, http.StreamConfig { allow_http: true, allow_private_ips: true })?
     defer http.HttpStream.close(move stream)
@@ -318,8 +322,9 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .LoginView { id } => vitals.tools.get(at, "/api/accounts/$id/login")?
         .LoginCode { id, code } => vitals.tools.post(at, "/api/accounts/$id/login/code", std.json.encode(TypedCode { code: code.clone() }))?
         .EndLogin { id } => vitals.tools.delete(at, "/api/accounts/$id/login")?
+        .Here { app, body } => vitals.tools.post(at, "/api/apps/$app", body)?
         // Those go to `keep_panes`.
-        .OpenPane { .. } | .Leave | .GoToTmux { .. } => ""
+        .OpenPane { .. } | .Raise | .Leave | .GoToTmux { .. } => ""
     }
 }
 

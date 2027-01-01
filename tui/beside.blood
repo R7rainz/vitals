@@ -16,6 +16,9 @@ const AWAY_MS: u64 = 600_000
 pub struct Beside {
     pub place: vitals.panes.Place = vitals.panes.Place {}
     pub setup: vitals.panes.Setup = vitals.panes.Setup {}
+    /// The Mac app around this terminal, see `vitals.panes.app_in`, and whether nothing may be brought to the front, for tests.
+    pub app: str = ""
+    pub silent: bool = false
     /// Not empty when this app runs in a pane that Vitals opened, see `vitals.panes.MARK`.
     pub mark: str = ""
     /// This app goes on for an older one, see follow.blood.
@@ -43,7 +46,7 @@ pub fn Beside.here() -> Beside needs { std.sys.Env, std.sys.Fs, std.sys.Process 
     for (name, value) in std.sys.Env.vars() { vars.insert(name.clone(), value.clone()) }
     let place = vitals.panes.place_in(vars)
     let setup = if place.has_panes() { vitals.panes.Setup {} } else { vitals.panes.setup_here() }
-    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "", follows: vars.get_cloned(FOLLOWS) == .Some("${std.sys.Process.pid()}") }
+    Beside { place, setup, mark: vars.get_cloned(vitals.panes.MARK) ?? "", app: vitals.panes.app_in(vars), silent: vars.get_cloned("VITALS_NOTIFY") == .Some("off"), follows: vars.get_cloned(FOLLOWS) == .Some("${std.sys.Process.pid()}") }
 }
 
 /// Opens a chat in a pane because the person asked for it.
@@ -167,6 +170,7 @@ fn keep_panes(o: vitals.panes.Opener, calls: std.sync.Channel<Call>, move inbox:
     loop {
         let call = calls.recv() ?? return
         let msg = try {
+            if call is .Raise { vitals.panes.to_front(opener) }
             let text = if call is .OpenPane { id, most } {
                 match vitals.panes.open(mut opener, id, most)? { .New => "new", .Here => "here", .Full => "full" }
             } else { "" }
