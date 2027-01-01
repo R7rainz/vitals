@@ -136,7 +136,8 @@ class AtTheLimit(unittest.TestCase):
         # The other one works on with the answer, and gets it meanwhile as any message.
         self.call("POST", f"/api/agents/{works}/prompt", {"text": "slow slow slow slow slow slow"})
         self.assertTrue(self.until(lambda: self.agent(works)["later_seq"] == 0, 3), self.agent(works))
-        self.assertEqual(self.agent(works)["state"], "working")
+        # It may still be on its way to its start.
+        self.wait(works, "working")
         self.goes_once(works, "say step")
 
     def test_a_chat_that_was_deleted_and_is_back_sends_it(self):
