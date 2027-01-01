@@ -1,0 +1,102 @@
+namespace vitals.daemon
+
+/// At `NOON`, the week of the only account is used up to 96%. It starts over at `at`, in Unix seconds.
+priv fn nearly_out(home: str, at: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$home/accounts.json", std.bytes.of_str(r#"[{"id":"main","kind":"claude"}]"#))?
+    std.sys.Fs.write("$home/health.json", std.bytes.of_str("[{\"id\":\"main\",\"windows\":[{\"name\":\"seven_day\",\"used\":0.96,\"resets\":$at}]}]"))?
+}
+
+const SOON: u64 = NOON / 1000 + 600
+
+priv fn now_a() -> vitals.core.Agent needs { vitals.core.Hub } { vitals.core.Hub.find("a") ?? chat("a") }
+
+/// What the planner does at `ms`: what it sent, and when it would look next. The turn of that ends at once.
+priv fn plans(ms: u64) -> (str, u64) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let next = provide { At(ms) } { send_put_off() }
+    if !Queue.is_busy("a") { return ("", next) }
+    let sent = if Queue.take() is .Some(j) { "${j.from}: ${j.prompt}" } else { "" }
+    let _ = Queue.finish("a")
+    Queue.free("a")
+    (sent, next)
+}
+
+test "a message that was put off goes once, when the limit starts over, also when that changed or Vitals was closed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        nearly_out(home, SOON)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live } {
+                vitals.core.Hub.add(chat("a"))?
+                put_off("a", "Paint it\nblue", "plan")?
+                assert (now_a().later, now_a().state) == ("Paint it", "idle") && !Queue.is_busy("a")
+                // The second one comes behind it.
+                put_off("a", "And dry it", "auto")?
+                assert plans(NOON) == ("", SOON * 1000)
+                // It is over later than was said.
+                nearly_out(home, SOON + 60)?
+                assert plans(SOON * 1000) == ("", (SOON + 60) * 1000)
+            }
+            // Vitals starts anew, with what is on the disk. By now it is over earlier.
+            nearly_out(home, SOON - 60)?
+            provide { vitals.core.Hub.Live(home, vitals.core.load_agents(home, mut [])?), Queue.Live, Notices.Live } {
+                assert now_a().later == "Paint it"
+                assert plans(SOON * 1000 - 60_001) == ("", SOON * 1000 - 60_000)
+                // The computer slept for long after that.
+                assert plans(NOON + 90_000_000) == ("you: Paint it\nblue\n\nAnd dry it", 0)
+                assert now_a().later_seq == 0 && now_a().turn_mode == "plan"
+                assert plans(NOON + 90_000_000) == ("", 0)
+            }
+            // Nor does it go again after another start.
+            provide { vitals.core.Hub.Live(home, vitals.core.load_agents(home, mut [])?), Queue.Live, Notices.Live } { assert plans(NOON + 90_000_000) == ("", 0) }
+        }
+    }
+}
+
+test "what was put off comes back whole, and only what has to wait can be put off" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        nearly_out(home, SOON)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live } {
+                vitals.core.Hub.add(chat("a"))?
+                assert (try call_back(now_a())) is .Err(e) && e.status == 409
+                assert (try put_off("a", " \n", "")) is .Err(e) && e.status == 422
+                put_off("a", "Paint it\nblue", "")?
+                let seen = now_a()
+                assert call_back(seen)? == "Paint it\nblue" && now_a().later_seq == 0
+                // Another window pressed the same key, and the planner was about to send it.
+                assert (try call_back(seen)) is .Err(_)
+                assert (try send_now(seen)) is .Err(_)
+                assert !Queue.is_busy("a") && plans(SOON * 1000) == ("", 0)
+                provide { At(SOON * 1000) } { assert (try put_off("a", "Now", "")) is .Err(e) && e.status == 409 && e.message.contains("There is room again") }
+            }
+        }
+    }
+}
+
+test "what was put off is no answer, and waits for a turn that runs" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        nearly_out(home, SOON)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live } {
+                vitals.core.Hub.add(chat("a"))?
+                put_off("a", "Paint it", "")?
+                tell("a", "need", "Which colour?")
+                assert plans(SOON * 1000) == ("", 0) && now_a().is_asking() && now_a().later_seq > 0
+                // The answer starts a turn, and it comes after that.
+                send("a", "Blue", "you")?
+                let _ = Queue.take()
+                provide { At(SOON * 1000) } { assert send_put_off() == 0 }
+                assert now_a().later_seq == 0 && now_a().unread == 1
+                assert next_job("a") is .Some(j) && j.prompt == "Paint it" && j.late
+            }
+        }
+    }
+}

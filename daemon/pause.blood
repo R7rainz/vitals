@@ -39,7 +39,7 @@ pub fn pause(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
     }
 }
 
-/// Lets every agent go on that an account can serve now, and plans the next look.
+/// Lets every agent go on that an account can serve now, sends what was put off until now, and plans the next look.
 pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let now = vitals.core.now_ms()
     let next: u64 = 0
@@ -79,7 +79,7 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
             still = .Some(move b)
         }
     }
-    Schedule.look_at(next)
+    Schedule.look_at(sooner(next, send_put_off()))
     let wants = vitals.config.load(vitals.core.Hub.home()).notify.need
     if still is .Some(a) {
         // While others work there is no hurry. When only the person can help there is.

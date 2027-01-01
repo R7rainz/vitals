@@ -23,6 +23,8 @@ pub struct NewAgent {
     pub after: Vec<str> = []
     /// A command that the person runs in it, see own_commands.blood. It needs no first turn.
     pub run: str = ""
+    /// Whether the person puts `prompt` off, see later.blood.
+    pub later: bool = false
 }
 
 /// The model and the effort as they are kept. Refuses a word that is neither.
@@ -52,7 +54,7 @@ pub fn start_agent(wish: NewAgent) -> vitals.core.Agent
     }
     vitals.core.Hub.add(agent) catch { std.sys.IoError { kind, .. } => fail No { status: 500, message: "The agent could not be saved ($kind)" } }
     if ask.after.is_empty() && ask.prompt.trim().is_empty() { publish_agent(agent.id) } else {
-        try { if ask.after.is_empty() { send(agent.id, ask.prompt, ask.parent)? } else { wait_for(agent, ask.after, ask.prompt)? } } catch {
+        try { if ask.later { put_off(agent.id, ask.prompt, agent.mode)? } else if ask.after.is_empty() { send(agent.id, ask.prompt, ask.parent)? } else { wait_for(agent, ask.after, ask.prompt)? } } catch {
             No { status, message } => {
                 // Nobody asked for an agent without its task.
                 vitals.core.Hub.remove(agent.id) ?? ()
@@ -187,8 +189,8 @@ pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.is_asking() && who 
 /// Queues a prompt. For a busy agent it is shown as a message now and read when the turn ends, and for one that asks the
 /// person something, together with the answer. Refuses, and asks the person, when agents have kept this one going for too
 /// long. Refuses too when it cannot be saved. Only the agent reads `note` and `ran`, beside the text: see `Job`. Its turn never allows more than `shown`, such as
-/// the mode the person saw, and never more than an agent may do that sends it.
-pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "", ran: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+/// the mode the person saw, and never more than an agent may do that sends it. `off` is the mark of one that was put off, see `PUT_OFF`.
+pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "", ran: str = "", off: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let who = if from.is_empty() { "you" } else { from.clone() }
     let beside = if note.is_empty() { ran.clone() } else { vitals.core.told(note, ran) }
     if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
@@ -209,7 +211,7 @@ pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "", ran:
     // It brings along what others wrote while the question was open.
     if answers { mode = vitals.core.stricter(mode, strictest(waiting_mail(id))) }
     must_save(vitals.core.Event {
-        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(), detail: beside.clone(), mode: mode.clone(),
+        kind: if busy { "message" } else { "user" }, agent: id.clone(), why: who.clone(), detail: beside.clone(), mode: mode.clone(), tool: off.clone(),
         text: if asks { "${vitals.core.WAITS_FOR_ANSWER}$text" } else if busy { "${vitals.core.WAITS}$text" } else { text.clone() },
     })?
     if holds {

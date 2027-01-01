@@ -87,7 +87,8 @@ priv fn work_loop(port: u64, user: str, vars: Vec<(str, str)>) needs { Monitor, 
             let .Some(job) = next else {
                 report_to_lead(id)
                 end_runs()
-                if vitals.core.Hub.find(id) is .Some(a) && a.paused { Schedule.look() }
+                // This turn may have learned of a limit for which a message of any chat waits, or its question is answered.
+                if vitals.core.Hub.all().any({ a => a.later_seq > 0 || (a.id == id && a.paused) }) { Schedule.look() }
                 break
             }
             if job.late && job.from == "you" { Queue.message_begins(job, vitals.core.now_ms()) }

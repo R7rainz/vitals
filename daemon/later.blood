@@ -1,0 +1,67 @@
+/// Messages that the person put off until a limit starts over: puts them off, takes them back, and sends them when that has happened. Only the
+/// planner's thread sends, and `Agent.takes` lets each go once. When that will be is kept nowhere: the newest word of the accounts counts.
+namespace vitals.daemon
+
+@derive(std.Json)
+struct TakenBack { text: str }
+
+/// Puts `text` off, behind what the person has put off in this chat already. `shown` is the mode they saw.
+fn put_off(id: str, text: str, shown: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { No } {
+    let .Some(a) = vitals.core.Hub.find(id) else { fail No { status: 404, message: "There is no such agent" } }
+    if text.trim().is_empty() { fail No { status: 422, message: "The prompt is empty" } }
+    // A message may only wait for something that comes.
+    if waits_until(a) == 0 { fail No { status: 409, message: "There is room again. Press Enter to send it now" } }
+    let before = all_put_off(a)?
+    must_save(vitals.core.Event {
+        kind: "later", agent: id.clone(), why: "you", call: "${a.later_seq}", mode: vitals.core.stricter(before.mode, shown),
+        text: if before.text.is_empty() { text.clone() } else { "${before.text}\n\n$text" },
+    })?
+}
+
+/// Takes all of it back and returns it.
+fn call_back(a: vitals.core.Agent) -> str needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    if a.later_seq == 0 { fail No { status: 409, message: "It has been sent already" } }
+    let all = all_put_off(a)?
+    must_save(vitals.core.Event { kind: "later", agent: a.id.clone(), why: "you", call: "${a.later_seq}" })?
+    all.text
+}
+
+/// Sends what need not wait any more, and returns when the next one may go, 0 for none. To be called by the planner alone.
+fn send_put_off() -> u64 needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let next: u64 = 0
+    for a in vitals.core.Hub.all() {
+        // It is no answer. The planner looks again when there was one.
+        if a.later_seq == 0 || a.is_asking() { continue }
+        let at = waits_until(a)
+        if at == 0 {
+            if (try send_now(a)) is .Ok(_) { continue }
+            // Taken back a moment ago. Otherwise it could not be read or saved, such as on a full disk.
+            if !(vitals.core.Hub.find(a.id) is .Some(b) && b.later_seq == a.later_seq) { continue }
+            at = vitals.core.now_ms() + TRY_AGAIN_MS
+        }
+        next = sooner(next, at)
+    }
+    next
+}
+
+priv fn send_now(a: vitals.core.Agent) needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    let all = all_put_off(a)?
+    send(a.id, all.text, "you", "", all.mode, "", "${vitals.core.PUT_OFF}${a.later_seq}")?
+}
+
+/// Until when its model has no room with any account, in Unix milliseconds, 0 when it has some.
+priv fn waits_until(a: vitals.core.Agent) -> u64 needs { vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
+    if vitals.accounts.no_room_in(vitals.core.Hub.home(), vitals.core.now_ms() / 1000, model_of(a)) is .Some(w) { w.resets * 1000 } else { 0 }
+}
+
+/// The event that has it. The record only knows how it begins.
+priv fn all_put_off(a: vitals.core.Agent) -> vitals.core.Event needs { vitals.core.Hub, std.sys.Fs } fails { No } {
+    let found = vitals.core.Event.of("later", "")
+    if a.later_seq == 0 { return found }
+    let _ = vitals.core.walk_back(vitals.core.Hub.home(), a.id, { e =>
+        if e.seq == a.later_seq { found = e.clone() }
+        e.seq > a.later_seq
+    }) ?? 0
+    if found.text.is_empty() { fail No { status: 500, message: "What you put off cannot be read. It is still in the history of this chat" } }
+    found
+}
