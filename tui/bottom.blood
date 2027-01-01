@@ -39,11 +39,11 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let hints: Vec<Hint> = if opened || wanted { a.hints() } else if a.runs_box() { [hint("Enter", terminal.KEY_ENTER, IN_SHELL)] } else { [] }
     // What the next message goes to says nothing about what has opened, and its keys need the room.
     let facts = a.has_box() && !opened
-    let numbers = if facts && hints.is_empty() { a.foot_numbers(width / 2) } else { [] }
     let left: Vec<(Vec<Piece>, Option<Target>)> = if facts { a.tags() } else { [] }
     let taken = 2 * a.margin()
     for (p, _) in left { taken += join_text(p).str_width() }
     let room = std.u64.saturating_sub(width, taken)
+    let numbers = if facts && hints.is_empty() { a.foot_numbers(std.num.max<u64>(width / 2, std.u64.saturating_sub(room, KEYS_APART))) } else { [] }
     if facts {
         let least = if hints.is_empty() { wide_of(numbers) } else if a.is_writing() { cells_of([hints[0].clone()]) } else { cells_of([hints[0].clone(), hints[hints.len() - 1].clone()]) }
         // While single keys work, the first of them and the one that shows all come before every fact.

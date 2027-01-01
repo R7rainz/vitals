@@ -35,7 +35,7 @@ priv fn foot_in(a: App, room: u64) -> str { std.text.join([w.row() for w in a.fo
 
 test "the login stands over its limits, and in a narrow last row it loses its end before the limits go" {
     let app = numbered(.None)
-    assert [w.row() for w in app.list_foot()] == ["one@example.com", "5h limit  ▄▄▄▄▁▁  64%", "week  ▄▄▄▄▄▖  91%  until ${when(90_000_000, app.now, app.zone)}"]
+    assert [w.row() for w in app.list_foot()] == ["one@example.com", "5h limit  ▄▄▄▁▁ 64%", "week  ▄▄▄▄▖ 91%  until ${when(90_000_000, app.now, app.zone)}"]
     // The last of them is level with the last row of the app.
     for height in [24u16, 30, 43] { assert picture_of(mut app, 200, height).lines().any({ l => l.contains("week  ") && l.contains("91%") && l.contains("auto  ") }) }
     app.list_open = false
@@ -121,7 +121,7 @@ test "how full the conversation is turns red near the end, and without a known w
         assert w.value == value && w.ink == ink && w.more == more
     }
     // By default it stands under the list, and in the last row it stays the longest.
-    assert picture_of(mut app, 200, 43).contains("context  ▄▄▄▄▄▄  100%  /compact")
+    assert picture_of(mut app, 200, 43).contains("context   ▄▄▄▄▄ 100%  /compact")
     app.list_open = false
     app.write()
     app.used = [Used { name: "model", n: 1 }]
@@ -134,22 +134,52 @@ test "how full the conversation is turns red near the end, and without a known w
 test "under the list stand two numbers by default, and with the list closed as many as fit in the last row" {
     let app = numbered(.None)
     let text = picture_of(mut app, 200, 43)
-    assert text.contains("5h limit  ▄▄▄▄▁▁  64%") && text.contains("91%  until ") && !text.contains("opus  20%")
+    assert text.contains("5h limit  ▄▄▄▁▁ 64%") && text.contains("91%  until ") && !text.contains("opus  20%")
     app.list_open = false
     // The keys come first, until the person has found the commands.
     app.write()
     assert !picture_of(mut app, 200, 43).contains("64%")
     app.used = [Used { name: "model", n: 1 }]
     let wide = picture_of(mut app, 200, 43)
-    assert wide.contains("5h limit  ▄▄▄▄▁▁  64%   week  ▄▄▄▄▄") && wide.contains("91%  until ")
+    assert wide.contains("5h limit  ▄▄▄▁▁ 64%   week  ▄▄▄▄▖") && wide.contains("91%  until ")
     // The last one stays the longest, and the branch keeps its place beside them.
     for w in 60u16..120 {
         let text = picture_of(mut app, w, 43)
-        assert !text.contains("64%") || text.contains("91%  until ")
-        assert w < 80 || text.contains("91%  until ") && text.contains("work")
+        assert !text.contains("64%") || text.contains("91%")
+        assert w < 80 || text.contains("64%") && text.contains("91%") && text.contains("work")
     }
     app.settings.widgets = "none"
     assert !picture_of(mut app, 200, 43).contains("91%")
+}
+
+test "a limit keeps its place in the last row before the words about the conversation, and bars stay while cells are blank" {
+    let app = numbered(.None)
+    app.list_open = false
+    app.write()
+    app.used = [Used { name: "model", n: 1 }]
+    app.agents[0].size = 124_000
+    app.agents[0].window = 200_000
+    for w in 116u16..130 { let p = picture_of(mut app, w, 43); assert p.contains("5h limit  ") && p.contains("64%") && p.contains("91%  until ") && p.contains("context  ") && p.contains("62%") }
+    // Where no cell is blank the bars go, then the words, and all numbers still stand there.
+    for room in 40u64..53 { assert foot_in(app, room) == "5h limit  64% | week  91% | context  62%" }
+    for room in 54u64..66 { let text = foot_in(app, room); assert text.contains("5h limit  64%") && text.contains("91%  until ") && text.contains("context  62%") }
+    let wide = picture_of(mut app, 200, 43)
+    assert wide.contains("5h limit  ▄▄▄▁▁ 64%") && wide.contains("context  ▄▄▄▁▁ 62%  76.0k left") && wide.contains("work")
+    // What to do about a full one is no mere number.
+    app.agents[0].size = 180_000
+    assert picture_of(mut app, 120, 43).contains("/compact")
+}
+
+test "a limit that is nearly used up keeps its bar under the list, below the others" {
+    let app = numbered(.None)
+    let w = app.numbers.clone() ?? return
+    app.agents[0].size = 124_000
+    app.agents[0].window = 200_000
+    for share in [0.85f64, 1.0] {
+        app.numbers = .Some(vitals.daemon.Widgets { limits: [vitals.daemon.Limits { windows: [used("five_hour", share, app.now / 1000 + 3600), used("seven_day", 0.5, 0)], ..w.limits[1].clone() }], ..w.clone() })
+        let text = picture_of(mut app, 200, 50)
+        assert text.contains("5h limit  ▄▄▄▄") && text.contains("%  until ") && text.contains("week      ▄▄▖▁▁ 50%") && text.contains("context   ▄▄▄▁▁ 62%  76.0k left")
+    }
 }
 
 test "/widgets switches numbers on and off, keeps the list open and the order" {
@@ -164,7 +194,7 @@ test "/widgets switches numbers on and off, keeps the list open and the order" {
     press(mut app, "limits")
     enter(mut app)
     assert app.calls.contains(Call.SetConfig { line: "vitals.widgets = \"asks limits tokens\"" }) && app.settings.widgets == "asks limits tokens"
-    assert app.box.input.text() == "/widgets limits" && picture_of(mut app, 200, 43).contains("5h limit  ▄▄▄▄▁▁  64%")
+    assert app.box.input.text() == "/widgets limits" && picture_of(mut app, 200, 43).contains("5h limit  ▄▄▄▁▁ 64%")
     enter(mut app)
     for name in ["asks", "tokens"] { app.switch_widget(name) }
     assert app.settings.widgets == "none" && app.widgets_on().is_empty() && !picture_of(mut app, 200, 43).contains("5h limit")

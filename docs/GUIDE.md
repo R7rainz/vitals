@@ -436,7 +436,7 @@ Type `@` and some letters of its name. Enter puts the name into your message.
 
 With every message the agent reads the whole conversation again, so a long one costs more and is slower. `/compact` has it write a summary and go on from that.
 
-`context  ▄▄▄▄▁▁  62%  76.0k left` under the list of agents, or in the last row, says how full the conversation is and how many tokens still fit. From 85% on it is red and offers `/compact`.
+`context  ▄▄▄▁▁ 62%  76.0k left` under the list of agents, or in the last row, says how full the conversation is and how many tokens still fit. From 85% on it is red and offers `/compact`.
 
 <details><summary>More about long conversations</summary>
 
