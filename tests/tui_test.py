@@ -1,6 +1,6 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
+import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
 
 import computer
 
@@ -127,6 +127,7 @@ class App:
 class Tui(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="vitals-tui-test-")
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         os.mkdir(f"{self.home}/data", 0o700)
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
@@ -358,6 +359,7 @@ class Tui(unittest.TestCase):
     def project(self):
         # Longer than one line of the window, as on some build machines.
         repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-")) + "/a-folder-with-quite-a-long-name-as-people-have-them"
+        self.addCleanup(shutil.rmtree, os.path.dirname(repo), ignore_errors=True)
         os.mkdir(repo)
         with open(f"{repo}/work.txt", "w") as f:
             f.write("mine\n")
@@ -513,6 +515,38 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}
                 self.assertIn(squeeze("Change this setting?"), shown)
                 self.assertEqual("Nothingwaschanged" in shown, answer == "no", shown)
                 self.assertNotIn(squeeze("already done it"), shown)
+
+    def test_the_chat_says_where_its_agent_really_works(self):
+        repo, link, fake = self.project(), f"{self.home}/shop-link", f"{self.home}/fake-claude"
+        subprocess.run(["git", "-C", repo, "worktree", "add", "-qb", "fix/login", link], check=True)
+        steps = {"there": ("Bash", {"command": f"cd {link} && make"}), "look": ("Read", {"file_path": f"{repo}/work.txt"}), "back": ("Edit", {"file_path": f"{repo}/work.txt"})}
+        with open(fake, "w") as f:  # Claude Code that takes the step that it is asked for
+            f.write(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1] == "auth": sys.exit(1)
+word = json.loads(sys.stdin.readline())["message"]["content"].split()[-1]
+name, given = {steps!r}[word]
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "t1", "name": name, "input": given}}]}}}}))
+print(json.dumps({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}}]}}}}))
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "Did " + word}}]}}}}))
+print(json.dumps({{"type": "result", "is_error": False, "result": "Did " + word}}))
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/data/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        app = self.open(env={"VITALS_CLAUDE": fake})
+        self.see(app, "No agents yet")
+        branch = subprocess.run(["git", "-C", repo, "branch", "--show-current"], capture_output=True, text=True, check=True).stdout.strip()
+        id = self.call("POST", "/api/agents", {"name": "Cook", "dir": repo, "prompt": "there"})["id"]
+        self.chat(app, "Cook")
+        self.see(app, "shop-link branch fix/login worktree")
+        self.assertEqual(self.agent(id)["at"], os.path.realpath(link))
+        for word, place in (("look", "shop-link branch fix/login worktree"), ("back", f"{os.path.basename(repo)} {branch}")):
+            app.keys(word, ENTER)
+            self.see(app, f"Did {word}")
+            self.see(app, place)
+        self.assertEqual(self.agent(id)["at"], "")
+        self.assertNotIn(squeeze("shop-link"), app.screen())
 
     def test_undo_takes_back_changed_files(self):
         repo = self.project()
@@ -842,10 +876,12 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app.keys("\x1b[I", "/settings motion false", ENTER)
         self.see(app, "motion")
         app.read(1)
+        began = time.time()
         still = pictures()
+        took = time.time() - began  # on a busy computer each tenth is longer
         self.assertGreater(moving, 12)
         self.assertGreater(away, 8)  # a pane beside the active one is still in sight
-        self.assertLessEqual(still, 5)  # the clock beside it goes on, once a second
+        self.assertLessEqual(still, took + 2)  # the clock beside it goes on, once a second
         self.call("POST", f"/api/agents/{id}/stop")
         self.until(lambda: self.agent(id)["state"] == "stopped")
         app.keys("/settings motion true", ENTER)

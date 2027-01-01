@@ -1,0 +1,104 @@
+namespace vitals.engines
+
+priv fn step_of(tool: str, key: str, text: str) -> vitals.core.Event {
+    vitals.core.Event { tool: tool.clone(), detail: "{\"$key\":${std.json.encode(text)}}", ..vitals.core.Event.of("tool", "Works") }
+}
+
+/// The place of a step of an agent in the folder `shop`.
+priv fn at(base: str, tool: str, key: str, text: str) -> str needs { std.sys.Fs } { step_place(step_of(tool, key, text), "$base/shop", "$base/shop", base).0 }
+
+test "a step says in which project or copy it works" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = std.sys.Fs.resolve(tmp.path())?
+        for dir in ["shop/.git/worktrees/link", "shop/src", "link/src", "other/.git", "notes/deep"] { std.sys.Fs.make_dir_all("$base/$dir")? }
+        for (file, text) in [("shop/.git/HEAD", "ref: refs/heads/main\n"), ("other/.git/HEAD", "ref: refs/heads/main\n"), ("link/.git", "gitdir: $base/shop/.git/worktrees/link\n")] { std.sys.Fs.write("$base/$file", std.bytes.of_str(text))? }
+        assert at(base, "Edit", "file_path", "$base/link/src/a.py") == "$base/link"
+        assert at(base, "Write", "file_path", "$base/link/new/and/deeper/a.py") == "$base/link"
+        assert at(base, "Edit", "file_path", "$base/shop/src/a.py") == "$base/shop" && at(base, "edit_file", "file_path", "src/a.py") == "$base/shop"
+        assert at(base, "Bash", "command", "cd ~/link && make") == "$base/link" && at(base, "run_command", "command", "git -C ../link/src status") == "$base/link"
+        assert at(base, "Bash", "command", "cd $base/other && git pull; cd $base/shop/src && make") == "$base/shop"
+        // The notes have no Git, so the other one counts.
+        assert at(base, "Bash", "command", "cd ~/other && make > log; cd ~/notes/deep && ls") == "$base/other"
+        // Nothing of this is work elsewhere: a look, a command that names no folder, a note, and folders that are not there.
+        assert at(base, "Read", "file_path", "$base/link/src/a.py").is_empty() && at(base, "Bash", "command", "make test").is_empty()
+        assert at(base, "Bash", "other", "x").is_empty()
+        // And here nobody can tell: a folder without Git, one that is not there yet, a file, and what can be no name.
+        std.sys.Fs.write("$base/shop/a.txt", std.bytes.of_str("x"))?
+        let long = std.text.repeat("x", 3000)
+        for to in ["~/notes", "~/gone", "a.txt", "$base/other/a.txt", ".copies/new", "'../no\u{0}name'", "../$long", "$$X"] { assert at(base, "Bash", "command", "cd $to && ls") == "?" }
+        for file in ["$base/notes/a.md", "", "../no\u{0}name/a", "../$long"] { assert at(base, "Write", "file_path", file) == "?" }
+        // An input that was cut.
+        assert step_place(vitals.core.Event { tool: "Bash", detail: "{\"command\":\"cd ../link && ma", ..vitals.core.Event.of("tool", "Works") }, "$base/shop", "$base/shop", base).0 == "?"
+        // A folder without Git that holds projects: each of them is a place of its own, and the rest is the folder itself.
+        assert step_place(step_of("Write", "file_path", "notes/a.md"), base, base, base).0 == base && step_place(step_of("Write", "file_path", "shop/a.py"), base, base, base).0 == "$base/shop"
+    }
+}
+
+/// What Claude Code 2.1.358 did with these commands, one after the other in one turn: what it answered, and where the next command started.
+test "the shell of Claude Code stays where a command went, as long as that is in its first folder" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = std.sys.Fs.resolve(tmp.path())?
+        for dir in ["shop/.git/worktrees/in", "shop/src", "shop/.copies/in/src", "out/.git", "blog/.git"] { std.sys.Fs.make_dir_all("$base/$dir")? }
+        for (file, text) in [("shop/.git/HEAD", "x"), ("out/.git/HEAD", "x"), ("blog/.git/HEAD", "x"), ("shop/.copies/in/.git", "gitdir: $base/shop/.git/worktrees/in\n")] { std.sys.Fs.write("$base/$file", std.bytes.of_str(text))? }
+        let (shop, copy) = ("$base/shop", "$base/shop/.copies/in")
+        let reset = "ok\nShell cwd was reset to $shop"
+        let shell = Shell.in_folder(shop, true)
+        let n: u64 = 0
+        let steps: Vec<(str, bool, str, str, str)> = [
+            ("make", true, "ok", "", "$shop")
+            // It went wrong, so the folder is not kept.
+            ("cd .copies/in && false", false, "Exit code 1", "$copy", "$shop")
+            ("cd .copies/in && make", true, "ok", "$copy", "$copy")
+            ("make", true, "ok", "$copy", "$copy"), ("make", false, "Exit code 1", "$copy", "$copy"), ("cd src", true, "", "$copy", "$copy/src"), ("git status", true, "ok", "$copy", "$copy/src")
+            ("(cd ../../.. && make)", true, "ok", "$shop", "$copy/src")
+            // Now `..` is that of the copy, not of the first folder.
+            ("cd ../../../../out && make", true, "$reset", "$base/out", "$shop"), ("make", true, "ok", "", "$shop")
+            ("cd ../out && make && false", false, "Exit code 1", "$base/out", "$shop"), ("cd ../blog && make", true, "$reset", "$base/blog", "$shop")
+            ("cd .copies/in && make", true, "Command running in background with ID: x.\nSession cwd remains $shop; directory changes", "$copy", "$shop")
+            // Nobody can tell, until a whole path comes.
+            ("cd \"$$W\" && make", true, "ok", "?", "?"), ("make", true, "ok", "?", "?"), ("cd src && make", true, "ok", "?", "?"), ("cd $copy", true, "", "$copy", "$copy"), ("make", true, "ok", "$copy", "$copy")
+            // A folder that the project allows: it stayed there, and said nothing.
+            ("cd $base/out", true, "", "$base/out", "?"), ("make", true, "ok", "?", "?"), ("cd $$X", true, "$reset", "?", "$shop"), ("make", true, "ok", "", "$shop")
+            // It is made by the same command, so only the next one is certain.
+            ("git worktree add .copies/new && cd .copies/new", true, "", "?", "$shop/.copies/new"), ("make", true, "ok", "$shop/.copies/new", "$shop/.copies/new")
+        ]
+        for (command, ok, said, at, then) in steps {
+            n += 1
+            let begun = shell.follows(vitals.core.Event { call: "$n", ..step_of("Bash", "command", command) }, false, base)
+            if command.starts_with("git worktree add") {
+                std.sys.Fs.make_dir_all("$shop/.copies/new")?
+                std.sys.Fs.write("$shop/.copies/new/.git", std.bytes.of_str("gitdir: $shop/.git/worktrees/new\n"))?
+            }
+            let _ = shell.follows(vitals.core.Event { kind: "result", tool: "Bash", call: "$n", ok, detail: said.clone() }, is_put_back(said), base)
+            assert "$n $command: ${begun.at} ${shell.at}" == "$n $command: $at $then"
+        }
+        // The copy is removed under it. Claude Code goes back by itself then.
+        std.sys.Fs.remove_tree("$shop/.copies/new")?
+        assert shell.follows(step_of("Bash", "command", "make"), false, base).at.is_empty() && shell.at == shop
+        // Two that begin before the first has a result.
+        let one = shell.follows(vitals.core.Event { call: "a", ..step_of("Bash", "command", "cd .copies/in") }, false, base)
+        let two = shell.follows(vitals.core.Event { call: "b", ..step_of("Bash", "command", "make") }, false, base)
+        assert one.at == copy && two.at == "?"
+        for call in ["a", "b"] { let _ = shell.follows(vitals.core.Event { kind: "result", tool: "Bash", call: call.clone(), ok: true }, false, base) }
+        assert shell.at == copy
+        // In `ask` it is put back each time, and nothing says so.
+        let asks = Shell.in_folder(shop, false)
+        for (command, at) in [("cd .copies/in && make", copy.clone()), ("make", "")] {
+            assert asks.follows(vitals.core.Event { call: "c", ..step_of("Bash", "command", command) }, false, base).at == at
+            let _ = asks.follows(vitals.core.Event { kind: "result", tool: "Bash", call: "c", ok: true }, false, base)
+        }
+        assert is_put_back("Shell cwd was reset to /w") && is_put_back("a\nShell cwd was reset to /w") && !is_put_back("Shell cwd was reset to /w\nb") && !is_put_back("")
+    }
+}
+
+test "a cd stays unless it is a turn in ask, or the person has set that it does not" {
+    assert cd_stays("auto", []) && !cd_stays(vitals.core.ASK, [])
+    // What each value does in Claude Code 2.1.358.
+    for (value, stays) in [("", true), ("0", true), ("false", true), ("no", true), ("off", true), ("x", true), ("1", false), ("true", false), ("yes", false), ("on", false)] {
+        assert "$value ${cd_stays("auto", [("A", "1"), ("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", value.clone())])}" == "$value $stays"
+    }
+}

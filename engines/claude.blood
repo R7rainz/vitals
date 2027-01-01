@@ -63,6 +63,8 @@ pub struct ClaudeRead {
     pub tools: Map<str, str> = Map.new()
     /// The calls that Claude Code did not let through. Their results only say that something went wrong.
     pub refused: Vec<str> = []
+    /// The commands after which its shell was put back, see place.blood. It says so at the very end, which `detail` may not have.
+    pub put_back: Vec<str> = []
     /// How often it has said that it is done. A message that came during its last answer makes it go on, and then it says so again.
     pub results: u64 = 0
     /// What the conversation had used by the last one. Each counts from its start, see `spent_before`.
@@ -295,6 +297,7 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
                 let (id, said) = (text_at(block, "tool_use_id"), result_text(block))
                 read.open.retain({ o => o != id })
                 read.commands.retain({ c => c.1 != id })
+                if is_put_back(said) { read.put_back.push(id.clone()) }
                 let refused = bad && (read.refused.contains(id) || said.starts_with(vitals.core.SAID_NO))
                 out.push(vitals.core.Event {
                     kind: "result", tool: read.tools.get_cloned(id) ?? "", ok: !bad, detail: clip(said, MAX_DETAIL),

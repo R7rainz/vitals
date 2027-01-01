@@ -1,31 +1,41 @@
-/// Which Git branch a folder is on, read from Git's own files, because starting Git for every look would be slow.
+/// What Git says about a folder: its branch, and whether it is one of several copies. Read from Git's own files, because starting Git for every
+/// look would be slow.
 namespace vitals.tui
 
 /// The branch may change under us, so it is read again after this long.
 const FRESH_MS: u64 = 3000
 
-/// Learns the branch of the open chat's folder.
-pub fn App.learn_branch(mut a: App) needs { std.sys.Fs } {
-    let dir = a.dir_now()
-    if dir.is_empty() || dir == a.branch_of && !vitals.core.has_passed(a.branch_at, a.now, FRESH_MS) { return }
-    a.branch_of = dir.clone()
-    a.branch_at = a.now
-    a.branches.insert(dir.clone(), branch_in(dir))
+@derive(std.Eq)
+pub struct Checkout {
+    /// Empty when no branch is checked out.
+    pub branch: str = ""
+    /// Made by `git worktree`, so the same project has another folder somewhere.
+    pub copy: bool = false
+    /// Where that project or copy begins. Empty outside of one, and for a folder that is gone.
+    pub top: str = ""
 }
 
-/// Empty outside a project, and when no branch is checked out.
-pub fn branch_in(dir: str) -> str needs { std.sys.Fs } {
+/// Learns it for the folders that are in sight. At rest that is the one of the chat.
+pub fn App.learn_checkouts(mut a: App) needs { std.sys.Fs } {
+    let all = a.folders_in_sight()
+    if !vitals.core.has_passed(a.checked_at, a.now, FRESH_MS) && !all.any({ d => !a.checkouts.contains(d) }) { return }
+    a.checked_at = a.now
+    for d in all { a.checkouts.insert(d.clone(), checkout_at(d)) }
+}
+
+pub fn checkout_at(dir: str) -> Checkout needs { std.sys.Fs } {
     loop (at: str = dir.clone()) {
-        if at.is_empty() { break "" }
-        let git = "$at/.git"
-        // A copy of its own has a file that says where its data is.
+        if at.is_empty() { break Checkout {} }
+        let (git, copy) = ("$at/.git", false)
+        // A copy of its own has a file that says where its data is. So has a part of a project that is one itself, which is no copy.
         let link = small_text(git)
         if link.starts_with("gitdir: ") {
             let to = link[8..].trim()
             git = if to.starts_with("/") { to } else { "$at/$to" }
+            copy = git.contains("/worktrees/")
         }
         let head = small_text("$git/HEAD")
-        if !head.is_empty() { break if head.starts_with("ref: refs/heads/") { head[16..].trim() } else { "" } }
+        if !head.is_empty() { break Checkout { branch: if head.starts_with("ref: refs/heads/") { head[16..].trim() } else { "" }, copy, top: at } }
         continue(at[0..at.rfind("/") ?? 0].clone())
     }
 }

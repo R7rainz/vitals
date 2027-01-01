@@ -28,6 +28,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Changed
 
+- The whole path of the folder and its Git branch stand with the name of the chat now, and are no longer cut in the last row. When the agent works somewhere else, you see that place: `works in ~/shop-login   branch fix/login   worktree`. The lists of agents say it too.
 - More of the window is for the chat. The margins are half as wide, and up to 8 blank rows around the title, the message box and the last row are gone.
 - Each of your limits has a small bar beside its number, such as `week  ▄▄▖▁▁ 52%`.
 - Ask for something new while an agent is busy, and it can give that to a helper instead of making you wait. It can also have a helper review its own work. It does not split one job by itself yet: write `/team` in front for that.

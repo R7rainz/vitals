@@ -17,6 +17,7 @@ def write(path, text):
 class Install(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="vitals-install-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.home, self.release = f"{self.dir}/home", f"{self.dir}/release"
         os.mkdir(self.home)
         os.mkdir(self.release)
@@ -127,6 +128,7 @@ class Release(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="vitals-release-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         os.mkdir(f"{self.dir}/tools")
         for name in ("release.sh", "build.sh", "tools/get_bgrep.sh", "LICENSE"):
             shutil.copy(f"{ROOT}/{name}", f"{self.dir}/{name}")

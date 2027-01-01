@@ -14,7 +14,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `phase` | what the turn is at until the next event. Shown live, never saved, about two for each request to a model | `why` = `prepares` (the turn has its place, and Vitals copies or saves the project before the engine starts. It counts only while the agent is `queued`, and `doing` becomes its `detail`), `starts` (Vitals gives the turn to an engine now. `mode` = the most it may do, see "When a mode counts" below), `asks` (sent, no word yet), `thinks`, `writes`, `calls` (writes what a tool shall do), `retries`, `shortens`, `alive` (the engine said something, and nothing changed) or `quiet` (it said nothing, and its process is there). One of the last two comes every 5 s. `detail` = the words for `prepares`, the tool for `calls`, `{"why":"silent\|busy\|limit\|trouble","wait":<ms>,"number":2,"most":10}` for `retries`. `core/phase.blood` adds what other events prove: `starts`, `writes`, `runs`, `checks`, `ends` |
 | `say` | the full answer text | `text`. `ok` = false when it broke off because its turn had to end for a message of the person |
 | `think` | reasoning the model chose to show | `text` |
-| `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none |
+| `tool` | a step starts | `text` = plain sentence, `why`, `tool`, `detail` = input, `call` = id of this step, empty if the engine has none, `at` = where it works, see "Where an agent works" |
 | `result` | the step ended | `tool`, `call`, `ok`, `detail` = output, cut to 4,000 characters, `why` = `refused` when Claude Code did not let it through |
 | `usage` | tokens and cost of this turn alone. One that was stopped before its end has none | token fields, `account`, `model`, `detail` = `paid` when an API key is charged. `size` and `window`, see "How full a conversation is" |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
@@ -597,6 +597,21 @@ summary for another account, so there is no second way for that. It grows in `<h
 the same chat is never taken over twice, also not when it is closed.
 
 Reading a whole chat can take seconds, so one thread does it, one after the other: taking over first, then counting what is on somebody's screen.
+
+## Where an agent works
+
+An agent belongs in `dir`, but it can work in another project or in another copy of it. The runner finds out at each step (`engines/place.blood`), and only
+for steps that change a file or run a command. `Event.at` is the top folder of the Git project that the step names, by its `file_path`, by `cd` or by
+`git -C`, or `dir` when that is the one it belongs in. It is empty for a command that names no folder and runs in `dir`, and `?` when nobody can tell:
+a name that only the shell knows (`cd "$W"`), a folder that is not there yet, or one without Git.
+
+Where a command starts depends on the engine. Our own starts each one in `dir`. In Claude Code a `cd` stays for the next command of the same turn, when the
+command went well and the folder is within `dir`. From elsewhere it is put back, and the result says so. `Shell` follows that. In `ask` we have it put
+back every time.
+
+`Agent.at` follows: a place that is named counts at once, `?` changes nothing, and three commands in a row in `dir` that name none lead back there
+(`Agent.goes`). A step that the person refused is undone (`Agent.stays`). Empty means `dir`. The app reads the branch from Git's files there, and whether it is a worktree, when it shows them. Nothing here starts Git, and the
+text of a command is only read.
 
 ## Notifications
 

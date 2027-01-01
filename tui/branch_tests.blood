@@ -11,9 +11,10 @@ test "the branch is read from the folder, one above it, and a copy of its own" {
         std.sys.Fs.write("$root/shop/.git/HEAD", std.bytes.of_str("ref: refs/heads/feature/login\n"))?
         std.sys.Fs.write("$root/shop/.git/worktrees/copy/HEAD", std.bytes.of_str("ref: refs/heads/other\n"))?
         std.sys.Fs.write("$root/copy/.git", std.bytes.of_str("gitdir: $root/shop/.git/worktrees/copy\n"))?
-        assert branch_in("$root/shop") == "feature/login" && branch_in("$root/shop/src/deep") == "feature/login" && branch_in("$root/copy") == "other"
+        let login = Checkout { branch: "feature/login", top: "$root/shop" }
+        assert checkout_at("$root/shop") == login && checkout_at("$root/shop/src/deep") == login && checkout_at("$root/copy") == (Checkout { branch: "other", copy: true, top: "$root/copy" })
         // In the middle of a rebase there is none.
         std.sys.Fs.write("$root/shop/.git/HEAD", std.bytes.of_str("1f2e3d\n"))?
-        assert branch_in("$root/shop") == ""
+        assert checkout_at("$root/shop") == (Checkout { top: "$root/shop" }) && checkout_at("$root/gone") == (Checkout {})
     }
 }

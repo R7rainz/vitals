@@ -1,0 +1,92 @@
+namespace vitals.core
+
+test "a command says by cd and git -C where it works" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("cd ~/shop-link && make test", ["/Users/me/shop-link"])
+        ("cd /w/shop-link; ls", ["/w/shop-link"])
+        ("cd ../shop-link\nnpm test", ["/w/shop/../shop-link"])
+        ("cd \"/w/two words\" && ls", ["/w/two words"])
+        ("cd /w/two\\ words && ls", ["/w/two words"])
+        ("cd '/w/it is' && ls", ["/w/it is"])
+        ("cd $$HOME/shop && ls", ["/Users/me/shop"])
+        ("cd \"$${HOME}/shop\" && ls", ["/Users/me/shop"])
+        ("# Runs the tests\nset -e; CI=1 cd -- /w/a && cd b && ls", ["/w/a", "/w/a/b"])
+        ("(cd /w/a && make) && cd /w/b", ["/w/a", "/w/b"])
+        ("if true; then cd /w/a; fi", ["/w/a"])
+        ("git -C ~/shop-link push origin HEAD", ["/Users/me/shop-link"])
+        ("git -c color.ui=never -C /w/a -C b log | cat", ["/w/a/b"])
+        ("cd /w/a && \\\n  git -C ../b status", ["/w/a", "/w/a/../b"])
+        ("make && cd /w/ä", ["/w/ä"])
+    ]
+    for (command, want) in cases { assert "$command: ${std.text.join(named_folders(command, "/w/shop", "/Users/me").0, ", ")}" == "$command: ${std.text.join(want, ", ")}" }
+}
+
+test "what names no folder names none" {
+    for command in [
+        "", " ", "ls /w/a", "echo cd /w/a", "echo \"x; cd /w/a\"", "git status", "git log -C /w/a", "cat > a.sh <<'EOF'\ncd /w/a\nEOF", "# cd /w/a", "abcd /w/a", "cd \"/w/a", "cd '",
+    ] { assert named_folders(command, "/w/shop", "/Users/me").0.is_empty() }
+}
+
+test "a folder that only the shell knows is told apart from none at all" {
+    for command in [
+        "cd -", "popd", "cd $$DIR && ls", "W=/w/a; cd \"$$W\" && make", "cd \"$$(git rev-parse --show-toplevel)\"", "cd `pwd`", "cd ~root", "cd /w/*", "cd \"\"", "git -C $$X push", "git -C",
+    ] { assert "$command: ${std.text.join(named_folders(command, "/w/shop", "/Users/me").0, ", ")}" == "$command: ?" }
+    // From there only a whole path is certain again.
+    assert named_folders("cd $$X; cd b; cd /w/a; cd b", "/w/shop", "/Users/me").0 == ["?", "?", "/w/a", "/w/a/b"]
+}
+
+test "where a shell is after a command" {
+    for (command, from, want) in [
+        ("make", "/w/shop", "/w/shop"), ("cd .copies/a && make", "/w/shop", "/w/shop/.copies/a"), ("cd /w/a; cd b", "/w/shop", "/w/a/b"), ("cd", "/w/shop", "/Users/me")
+        // In brackets it is another shell, and `git -C` moves none.
+        ("(cd /w/a && make)", "/w/shop", "/w/shop"), ("x=$$(cd /w/a && pwd); echo $$x", "/w/shop", "/w/shop"), ("cd /w/a && (cd b; (cd c)) && ls", "/w/shop", "/w/a"), ("git -C /w/a log", "/w/shop", "/w/shop")
+        ("cd $$X", "/w/shop", "?"), ("cd /w/a; exit 0", "/w/shop", "?"), ("cd b", "?", "?"), ("cd /w/a", "?", "/w/a"), (")) cd /w/a", "/w/shop", "/w/a")
+    ] { assert "$command: ${named_folders(command, from, "/Users/me").1}" == "$command: $want" }
+}
+
+test "any text at all is read to its end" {
+    let parts = ["cd ", "git -C ", "/w/a", "\"", "'", "\\", "\n", " ", ";", "&&", "#", "<", "<<", "ä", "$$", "("]
+    for n in 0..4096 { let _ = named_folders("${parts[n % 16]}${parts[n / 16 % 16]}${parts[n / 256]}", "/w", "/u") }
+}
+
+priv fn step_at(tool: str, at: str) -> Event { Event { tool: tool.clone(), at: at.clone(), ..Event.of("tool", "Works") } }
+
+test "the record follows to another folder and back" {
+    let a = Agent { id: "a", name: "A", dir: "/w/shop" }
+    a.apply(step_at("Bash", ""))
+    assert a.at.is_empty()
+    a.apply(step_at("Bash", "/w/link"))
+    assert a.at == "/w/link"
+    // Reading is no move, and neither are a few commands that name no folder.
+    for tool in ["Read", "Grep", "Bash", "Bash"] { a.apply(step_at(tool, "")) }
+    assert a.at == "/w/link"
+    a.apply(step_at("Edit", "/w/link"))
+    for _ in 0..2 { a.apply(step_at("Bash", "")) }
+    assert a.at == "/w/link"
+    a.apply(step_at("Bash", ""))
+    assert a.at.is_empty()
+    // One that nobody can tell counts neither way.
+    a.apply(step_at("Bash", "/w/link"))
+    for at in ["?", "?", "?", "", "?", "", "?"] { a.apply(step_at("Bash", at)) }
+    assert a.at == "/w/link"
+    a.apply(step_at("Bash", ""))
+    assert a.at.is_empty()
+    // A change in its own folder says it at once.
+    a.apply(step_at("Write", "/w/other"))
+    a.apply(step_at("Edit", "/w/shop"))
+    assert a.at.is_empty()
+}
+
+test "a step that was refused is no move" {
+    let a = Agent { id: "a", name: "A", dir: "/w/shop" }
+    for (first, second) in [("/w/a", ""), ("/w/link", "/w/a")] {
+        let before = a.at.clone()
+        a.apply(Event { call: "1", ..step_at("Bash", first) })
+        a.apply(Event { kind: "result", call: "1", ok: false, why: REFUSED })
+        assert a.at == before
+        a.apply(Event { call: "2", ..step_at("Bash", if second.is_empty() { first } else { second }) })
+        // One that only went wrong did go there.
+        a.apply(Event { kind: "result", call: "2", ok: false })
+        assert a.at == "/w/a"
+    }
+}
