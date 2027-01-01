@@ -281,7 +281,7 @@ priv struct Mail {
     left: Vec<(str, str, str)>
     /// What the newest turn has to be told besides its prompt.
     due: Vec<(str, str, str)>
-    /// Given to the newest turn, whose engine has not shown a sign of life yet.
+    /// Given to the newest turn, or to two whose prompts came at once, while no engine has shown a sign of life yet.
     given: Vec<(str, str, str)>
     /// Everything the newest turn was told, with its own request, until its engine has done or said something.
     told: Vec<(str, str, str)> = []
@@ -339,6 +339,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 m.given = []
                 asks = true
             } else if !ends_short(e) {
+                m.given = []
                 m.told = []
                 m.asked = []
                 room = false
@@ -383,11 +384,13 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 } else {
                     if !room { m.asked = [] }
                     m.asked.push(own.clone())
-                    m.told = m.left.clone()
+                    m.told = m.given.clone()
+                    m.told.append_cloned(m.left)
                     m.told.push(own)
                 }
                 room = false
-                m.given = std.mem.take(mut m.left)
+                // What is still in it belongs to a prompt just before this one, whose turn has not begun.
+                m.given.append_move(std.mem.take(mut m.left))
                 // The person may stop this turn before it begins, but not what the helpers did. That is reported only once.
                 if e.why == "helpers" && !vitals.core.is_go_on(e) { m.given.push((vitals.core.told(e.text, e.detail), e.why.clone(), e.mode.clone())) }
                 for i in 0..m.waiting.len() { if m.waiting[i].0 == said { let _ = try m.waiting.remove(i); break } }

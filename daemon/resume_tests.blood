@@ -127,6 +127,24 @@ test "results of helpers whose turn ended before it began come with the next one
     for who in ["you", "b1"] { assert with_unread("Next", [vitals.core.Event { why: who.clone(), ..past("user", "Done") }, ended(""), past("user", "Next")]) == "Next" }
 }
 
+test "a report whose turn was stopped before it began comes later, also when a prompt of the person already stood behind it" {
+    let fine: Vec<vitals.core.Event> = [past("session", ""), past("say", "Good"), past("done", "Finished")]
+    let cases: Vec<(Vec<vitals.core.Event>, bool)> = [
+        ([ended("")], true), ([past("error", "Failed")], true), ([past("session", ""), ended("")], false), (fine.clone(), false), ([past("done", "Finished")], false),
+    ]
+    for (first, sees) in cases {
+        let events: Vec<vitals.core.Event> = [vitals.core.Event { why: "helpers", ..past("user", "Done") }, past("user", "Milk")]
+        for e in first { events.push(e.clone()) }
+        for e in fine { events.push(e.clone()) }
+        events.push(past("user", "Next"))
+        let told = with_unread("Next", events)
+        assert told.contains("From helpers, not from the person:\nDone") == sees && told.contains("Milk") == false
+        for e in fine { events.push(e.clone()) }
+        events.push(past("user", "And then"))
+        assert with_unread("And then", events) == "And then"
+    }
+}
+
 test "a report that came along with the person's message after a stop starts no turn of its own" {
     let report = waits("Done", "helpers")
     let begun = vitals.core.Event { call: "1", ..past("user", "Milk") }
