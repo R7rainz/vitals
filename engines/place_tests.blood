@@ -94,3 +94,11 @@ test "the shell of Claude Code stays where a command went, as long as that is in
         assert is_put_back("Shell cwd was reset to /w") && is_put_back("a\nShell cwd was reset to /w") && !is_put_back("Shell cwd was reset to /w\nb") && !is_put_back("")
     }
 }
+
+test "a cd stays unless it is a turn in ask, or the person has set that it does not" {
+    assert cd_stays("auto", []) && !cd_stays(vitals.core.ASK, [])
+    // What each value does in Claude Code 2.1.358.
+    for (value, stays) in [("", true), ("0", true), ("false", true), ("no", true), ("off", true), ("x", true), ("1", false), ("true", false), ("yes", false), ("on", false)] {
+        assert "$value ${cd_stays("auto", [("A", "1"), ("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", value.clone())])}" == "$value $stays"
+    }
+}
