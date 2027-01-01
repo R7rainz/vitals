@@ -1,0 +1,32 @@
+namespace vitals.daemon
+
+test "a turn whose chat was stopped right after its prompt does not begin, and what it was to bring waits for the next one" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        // No account is free, so a turn that begins says so, and no engine starts here.
+        used_up(home)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Monitor.Live, Addresses.Live, Schedule.Live(home, []) } {
+                for (id, stop) in [("a1", true), ("a2", false)] {
+                    vitals.core.Hub.add(chat(id))?
+                    send(id, "Done", "helpers")?
+                    // As `stop_agent` does it for a lead that seems to rest.
+                    if stop { publish(vitals.core.Event { kind: "stopped", agent: id.clone(), text: "Stopped, together with its helpers" }) }
+                    let .Some(job) = Queue.take() else { assert false; return }
+                    let held = Vec.new_linear<Runner>()
+                    run_job(job, 0, "", [], mut held)
+                    std.Vec.drain_with(move held, { move r => let _ = end_runner(move r, mut []) })
+                    assert state_of(id).0 == (if stop { "stopped" } else { "queued" }) && state_of(id).1 != stop
+                    if !stop { continue }
+                    let events = vitals.core.read_events(home, id, 0, 0, 100)?
+                    // One that begins has more to say than that.
+                    assert [e.kind.clone() for e in events] == ["user", "stopped"]
+                    events.push(vitals.core.Event { kind: "user", text: "Next", why: "you" })
+                    assert with_unread("Next", events).contains("From helpers, not from the person:\nDone")
+                }
+            }
+        }
+    }
+}

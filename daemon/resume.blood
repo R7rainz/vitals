@@ -250,6 +250,14 @@ priv fn resume_events(home: str, id: str) -> Vec<vitals.core.Event> needs { std.
     }) ?? []
 }
 
+/// Whether the agent got this report of its helpers with a prompt already, although it still stands in the line: it came just after a Stop had
+/// cleared that, and a message of the person went first.
+fn came_along(events: Vec<vitals.core.Event>, report: str) -> bool {
+    let m = sort_mail(events)
+    let waits = m.waiting.any({ w => w.0 == report }) || m.left.any({ w => w.0 == report })
+    !waits && events.any({ e => e.why == "helpers" && e.mail() == .Some(report.clone()) })
+}
+
 /// Whether something of the person's is among what the agent has not read.
 pub fn has_unread_words(events: Vec<vitals.core.Event>) -> bool {
     let m = sort_mail(events)

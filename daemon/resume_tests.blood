@@ -125,6 +125,20 @@ test "results of helpers whose turn ended before it began come with the next one
     for who in ["you", "b1"] { assert with_unread("Next", [vitals.core.Event { why: who.clone(), ..past("user", "Done") }, ended(""), past("user", "Next")]) == "Next" }
 }
 
+test "a report that came along with the person's message after a stop starts no turn of its own" {
+    let report = waits("Done", "helpers")
+    let begun = vitals.core.Event { call: "1", ..past("user", "Milk") }
+    let cases: Vec<(Vec<vitals.core.Event>, bool)> = [
+        ([past("user", "Paint"), waits("Milk", "you"), ended(""), report.clone(), begun.clone(), past("say", "Good"), past("done", "Finished")], true),
+        ([past("user", "Paint"), waits("Milk", "you"), report.clone(), past("done", "Finished"), begun.clone(), past("done", "Finished")], false),
+        ([past("user", "Paint"), past("done", "Finished"), past("user", "Milk"), report.clone(), past("done", "Finished")], false),
+        ([past("user", "Paint"), ended(""), report.clone()], false),
+        // Nobody knows where it is, so it is told.
+        ([past("user", "Paint"), past("done", "Finished")], false),
+    ]
+    for (events, came) in cases { assert came_along(events, "Done") == came }
+}
+
 test "work that was finished before the cut is not asked for again" {
     let told = resume_prompt([past("user", "Paint"), past("done", "Finished"), waits("Milk", "you"), ended(CUT_OFF)])
     assert told.contains("Milk") && !told.contains("Paint")
