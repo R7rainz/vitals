@@ -571,7 +571,7 @@ vitals resume
 
 ### See where an agent works
 
-Under the name of a chat you see its folder and its Git branch: `~/shop   main`. Agents sometimes go to another project, or to another copy of yours. Then you see that place instead:
+Beside the name of a chat, or under it where there is no room, you see its folder and its Git branch: `~/shop   main`. Agents sometimes go to another project, or to another copy of yours. Then you see that place instead:
 
 ```
 works in ~/shop-login   branch fix/login   worktree

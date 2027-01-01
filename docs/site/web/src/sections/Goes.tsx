@@ -61,7 +61,7 @@ export function Old() {
           ))}
         </App>
         <App className={cn("relative -mt-24 ml-6 p-5 transition-[opacity,translate] duration-500 ease-(--ease) md:-mt-26 md:-mr-10 md:ml-28 md:p-7", scene < 3 && "translate-y-8 opacity-0")}>
-          <Row look="strong" end="~/shop   login">Move the login</Row>
+          <Row look="strong" end={"~/shop\u00a0\u00a0\u00a0login"}>Move the login</Row>
           <Row className="mt-3" look="soft">This chat goes on here. The original in Claude Code stays as it is.</Row>
           <Row className="mt-4" look="soft">Write to Move the login</Row>
           <Beat count={84} className="mt-0.5" />
