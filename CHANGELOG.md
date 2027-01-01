@@ -9,7 +9,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 ### New
 
 - Near a limit you can let a message wait. From 95% on, when no other account has room, a line over the message box says how full the limit is and when it starts over. `Ctrl+R` puts your message off until then, and `Enter` still sends it at once. It goes by itself, also when you have closed the window or started Vitals again. `Ctrl+R` in an empty box puts off what you sent while the agent works and it has not read, or takes back what you put off.
-- When the connection is lost, the agent waits and goes on by itself as soon as it is back. Before, the turn ended with an error.
+- When the connection is lost, the agent waits and goes on by itself when it is back. Before, the turn ended with an error.
 - You see how full the conversation is: `context  ▄▄▄▁▁ 62%  76.0k left` under the list of agents, or in the last row. From 85% on it is red and offers `/compact`. When nobody says how much a model takes, it shows the tokens alone. If you picked your own numbers, `/widgets context` adds it.
 - Agents can use your MCP servers, those you have set up for Claude Code. Ask for what you want, and the agent finds the tool for it. A server starts only when it is needed. `/servers` shows them all and switches one off or on. Those of a project need your `/trust` first, and the question shows what each of them would start.
 - `@` in a message finds files and folders of the project while you type: `look at @appbl`. Enter puts the name in, Tab looks into a folder. What Git ignores is left out.
