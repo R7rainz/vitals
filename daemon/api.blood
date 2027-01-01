@@ -302,8 +302,6 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                     if (std.url.query_param(query, "only") ?? "") == "turn" { return stop_turn(agent) }
                     OwnCommands.end(agent.id)
                     stop_agent(agent, std.url.query_param(query, "by") ?? "")
-                    // A question is closed now, and what was put off may have waited for that.
-                    if agent.later_seq > 0 { Schedule.look() }
                     current(agent.id)
                 }
                 R_SETUP => {
@@ -467,7 +465,10 @@ priv fn prompt(req: http.Request, agent: vitals.core.Agent) -> http.Response
     if ask.text.trim().is_empty() { return problem(422, "The prompt is empty") }
     try {
         let shown = if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? }
-        if ask.from.is_empty() && answered(agent, ask.text, ask.question, shown)? { return current(agent.id) }
+        let done = ask.from.is_empty() && answered(agent, ask.text, ask.question, shown)?
+        // An answer closes a question, also one that starts no turn, and what was put off may have waited for that.
+        defer if agent.later_seq > 0 { Schedule.look() }
+        if done { return current(agent.id) }
         if ask.from.is_empty() { send_yours(agent.id, ask.text, "", shown)? } else { send(agent.id, ask.text, ask.from, "", shown)? }
         if agent.paused && ask.from.is_empty() {
             // Whatever they write, they are here, and may have fixed a login without telling Vitals.

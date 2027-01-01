@@ -151,3 +151,36 @@ test "a message that its agent reads just now is not put off, and waits on when 
     s.set_given("a", id[0], true)
     assert s.take_back("a", id, false) is .None && s.take_back("a", id, true) is .Some(none) && none.is_empty() && s.waiting.len() == 3
 }
+
+/// The planner, and a file that is there once somebody has woken it.
+priv layer Woken(file: str): Schedule needs { Schedule, std.sys.Fs } {
+    fn look() {
+        std.sys.write_text(file, "x") ?? ()
+        Schedule.look()
+    }
+    ..
+}
+
+test "a stop that closes the question of a helper wakes the planner, for what was put off behind that question" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let (home, woken) = (tmp.path(), "${tmp.path()}/woken")
+        nearly_out(home, SOON)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live, Schedule.Live(home, []) } {
+                vitals.core.Hub.add(chat("lead"))?
+                vitals.core.Hub.add(vitals.core.Agent { parent: "lead", ..chat("a") })?
+                send("a", "Paint", "you")?
+                let _ = Queue.take()
+                publish(vitals.core.Event { kind: "need", agent: "a", text: "Log in", why: vitals.core.NO_ACCOUNT })
+                let _ = Queue.finish_paused("a")
+                put_off("a", "And dry it", "auto")?
+                assert plans(SOON * 1000) == ("", 0)
+                provide { Woken(woken) } { stop_agent(vitals.core.Hub.find("lead") ?? chat("lead"), "") }
+                assert now_a().state == "stopped" && std.sys.Fs.exists(woken)?
+                assert plans(SOON * 1000).0 == "you: And dry it"
+            }
+        }
+    }
+}
