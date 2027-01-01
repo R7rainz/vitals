@@ -49,16 +49,17 @@ computer of GitHub, in your own fork too.
 
 | | Starts with |
 |---|---|
-| Vitals | an empty home, no login |
+| Vitals | an empty home, no login, no old chats in reach |
 | jcode | an empty home, a made-up key, because without one it stays at its login page. Usage reports off |
 | Claude Code, no add-ons | an empty home, `--safe-mode`, first questions answered, no login |
 | Claude Code, as installed | the setup of the person who runs the script, with all their add-ons. It is theirs, so it says nothing about yours |
 
 Compare Vitals with "no add-ons". "As installed" is only there to show what add-ons cost.
 
-With a real task, Vitals and Claude Code use the same login, model and words. Two things to know:
+With a real task, Vitals and Claude Code use the same login, model and words. Three things to know:
 
 - Vitals starts Claude Code for each turn, so its memory comes on top. That is counted here.
+- Vitals' first page looks for old chats of Claude Code to go on with, and this login may have many. That memory is counted too.
 - Vitals has one window open, as a person would. Claude Code runs as `claude -p`, without any window, which is the least it can use.
 
 jcode is not in `work`, so nothing here compares it on a real task with a real model.

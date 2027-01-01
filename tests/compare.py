@@ -60,7 +60,7 @@ def start_vitals(p):
     with socket.socket() as probe:  # a free one
         probe.bind(("127.0.0.1", 0))
         p.port = probe.getsockname()[1]
-    return [VITALS, "--port", str(p.port)], {"VITALS_HOME": f"{p.dir}/v"}
+    return [VITALS, "--port", str(p.port)], {"VITALS_HOME": f"{p.dir}/v", "JCODE_HOME": f"{p.dir}/j"}  # its welcome page looks for chats of jcode too
 
 
 def start_jcode(p):
@@ -133,6 +133,19 @@ def cell(values, unit, digits=0):
     """The middle one, and the lowest and the highest."""
     low, middle, high = (f"{v:,.{digits}f}" for v in (min(values), statistics.median(values), max(values)))
     return f"{middle}{unit} ({low} to {high})"
+
+
+def cells(all, units, lost, count):
+    """One cell for each of the numbers. Runs that broke off are told in it, because the others alone would look too good."""
+    gone = f"not finished in {lost} of {count} runs"
+    return [(cell(v, *unit) + (f", {gone}" if lost else "")) if v else gone for v, unit in zip(all, units)]
+
+
+def broke_off(part, name, error, **more):
+    """The others are worth having, so a run that failed is only noted."""
+    traceback.print_exc()
+    keep(part, name, not_finished=str(error)[:300], **more)
+    return 1
 
 
 def keep(part, name, **seen):
@@ -418,24 +431,18 @@ def turns():
                 said(f"turns, run {run + 1} of {count}, {size} at once, {name}")
                 try:
                     got = one_agent(name) if size == 1 else many_agents(name, size)
-                except Exception as e:  # the others are worth having, and the table tells of this one
-                    traceback.print_exc()
-                    lost[size][name] += 1
-                    keep("turns", name, at_once=size, not_finished=str(e)[:300])
+                except Exception as e:
+                    lost[size][name] += broke_off("turns", name, e, at_once=size)
                     continue
                 for all, values in zip(seen[size][name], got):
                     all += values
 
-    def row(size, name, *units):
-        gone = f"not finished in {lost[size][name]} of {count} runs"
-        return [(cell(v, *unit) + (f", {gone}" if lost[size][name] else "")) if v else gone for v, unit in zip(seen[size][name], units)]
-
     table(f"One agent and a made-up model that answers at once: middle of {count} runs (lowest to highest)",
           ["Enter to first word, new chat", "Enter to first word, later", "Last word shown after it was sent", "10 commands in a row, until the answer"],
-          {n: row(1, n, *[(" ms",)] * 4) for n in names})
+          {n: cells(seen[1][n], [(" ms",)] * 4, lost[1][n], count) for n in names})
     for size in AT_ONCE:
         table(f"{size} agents at once, 20 commands each: middle of {count} runs (lowest to highest)", ["Time", "Memory, highest", "Memory, middle", "Processor time"],
-              {n: row(size, n, (" s", 1), (" MB",), (" MB",), (" s", 1)) for n in names})
+              {n: cells(seen[size][n], [(" s", 1), (" MB",), (" MB",), (" s", 1)], lost[size][n], count) for n in names})
     assert not any(n for size in lost.values() for n in size.values()), f"not every run finished: {lost}"
 
 
@@ -484,30 +491,41 @@ def asked(name, prompt, agents):
 
 
 def at_work():
-    count, names = runs(3), installed(["Vitals", CLEAN, INSTALLED])
+    count, names, failed = runs(3), installed(["Vitals", CLEAN, INSTALLED]), 0
+    units = [(" s", 1), (" MB",), (" MB",), ("",), ("",), (" $", 4)]
     for agents in (1, 5):
         loads.clear()
-        seen = {n: [] for n in names}
+        seen, lost = {n: [] for n in names}, dict.fromkeys(names, 0)
         for run in range(count):  # in turns, so a slow minute at the provider hits all of them
             for name in names:
                 said(f"work, {agents} at once, run {run + 1} of {count}, {name}")
-                seen[name].append(asked(name, TASK, agents))
+                try:
+                    seen[name].append(asked(name, TASK, agents))
+                except Exception as e:
+                    lost[name] += broke_off("work", name, e, agents=agents)
+                    continue
                 keep("work", name, agents=agents, **dict(zip(("seconds", "memory_highest_mb", "memory_middle_mb", "tokens_read", "tokens_written", "dollars", "right"), seen[name][-1])))
         table(f"One fault repaired and proven by each of {agents}, {MODEL}, middle of {count} runs (lowest to highest)",
               ["Right", "Time", "Memory, highest", "Memory, middle", "Tokens read", "Tokens written", "Price"],
-              {n: [f"{sum(s[6] for s in got)} of {agents * count}", *(cell([s[i] for s in got], unit, digits) for i, unit, digits in ((0, " s", 1), (1, " MB", 0), (2, " MB", 0), (3, "", 0), (4, "", 0), (5, " $", 4)))]
-               for n, got in seen.items()})
+              {n: [f"{sum(s[6] for s in got)} of {agents * count}", *cells([[s[i] for s in got] for i in range(6)], units, lost[n], count)] for n, got in seen.items()})
+        failed += sum(lost.values())
+    assert not failed, f"{failed} runs did not finish"
 
 
 def first_request():
     count, names = runs(3), installed(["Vitals", CLEAN, INSTALLED])
-    seen = {n: [] for n in names}
+    seen, lost = {n: [] for n in names}, dict.fromkeys(names, 0)
     for run in range(count):
         for name in names:
             said(f"first request, run {run + 1} of {count}, {name}")
-            seen[name].append(asked(name, "Say only: ok", 1)[3])
+            try:
+                seen[name].append(asked(name, "Say only: ok", 1)[3])
+            except Exception as e:
+                lost[name] += broke_off("first", name, e)
+                continue
             keep("first", name, tokens_read=seen[name][-1])
-    table(f"What is read for the first answer, {MODEL}, middle of {count} runs (lowest to highest)", ["Tokens"], {n: [cell(v, "")] for n, v in seen.items()})
+    table(f"What is read for the first answer, {MODEL}, middle of {count} runs (lowest to highest)", ["Tokens"], {n: cells([v], [("",)], lost[n], count) for n, v in seen.items()})
+    assert not any(lost.values()), f"not every run finished: {lost}"
 
 
 def version(cmd):
