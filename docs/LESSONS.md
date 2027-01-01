@@ -102,6 +102,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Follow Claude's own guides, and read the page of the exact model**: platform.claude.com/docs, "Prompting best practices".
   Add a rule only for a behaviour you have seen. Old habits such as "CRITICAL: you MUST" make current models worse.
 
+- **"Or start a helper for it" beside a new message changed nothing, "call start_helper for it now, or one of the two would wait" did** (Haiku, one run each).
+  The second request was then done after 14 s, not 74. Name the tool, the moment and the reason, and compare with `tests/real_hand_off.py`.
+  No wording of three made Haiku split a job of two or three small parts, nor the one we tried with Sonnet: it finds the files too small.
+- **"Compare it on real files" made a test agent read texts nearby that were not ours**, and which ones could not be told later, because the transcript was
+  deleted with the test. A trial with a real model brings its own samples and names their folder in the task, or the model picks real files. Give it an
+  empty `TMPDIR`, and print each step that left its folder before you clean up.
+
 ## Telling the truth about agents
 
 - **Our own tool said "agent finished" two seconds after it started, with 0 of 7 tasks done.** Vitals reports a turn as
@@ -128,6 +135,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
   engine too. A child should watch something that closes when its parent dies.
+- **Vitals ended five times without a word, and we looked for the fault in new code.** `kill_daemon` in `tests/tui_test.py` ends whatever listens on its port,
+  and somebody else had picked the same `VITALS_TEST_PORT`. Leave it unset for the app tests, which find a free one, and agree on one for every other run.
 - **`pgrep` for a common command finds other people's.** A test waited for `sleep 20`, found a stranger's, and went on too
   early. Use a value nobody else would pick.
 
@@ -268,3 +277,10 @@ start one.
   project's own `compact` comes before its own. Ask for something that only the right answer has, and give a run no more settings than it needs.
 - **A stop in the very moment of a swap made the chat say the opposite of the truth.** The new conversation counted by one event or file, and "it was shortened"
   came with the next. Whatever has to be true together goes into one event, and nothing is written over what the event before still needs.
+- **Two windows that became a new version together lost one of their texts.** `drafts.json` had one text for a chat and one for all new ones, and only the
+  memory of each window told them apart. What a program hands on to the next one goes where nobody else writes. Test it with two that both have something.
+- **A new window had the unsent text of one that was still open.** `drafts.json` was made for a window that is gone, and nobody asked whether it is. A lone
+  letter in a box, once in 85 runs, was the only sign. Before you read what another process left, ask whether it still has it: with a lock, not a pid.
+- **A text on the disk was gone although its window had saved it and lost nothing itself.** Another window on the same chat sent its own, which cleared the
+  one place both wrote to, and the first had no reason to write again. In a file of several writers each has a place of its own, and takes away only what
+  it put there. Test it with one that stands still while the other one goes on.

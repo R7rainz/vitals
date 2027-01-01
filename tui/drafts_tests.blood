@@ -1,0 +1,138 @@
+/// Who has an unsent text when several windows are open.
+namespace vitals.tui
+
+test "a text stays with the window that has it in its box, and the next one finds it once that is gone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        for id in ["a", "b"] { std.sys.Fs.make_dir_all(vitals.core.agent_dir(home, id))? }
+        // Of a window that is gone.
+        std.sys.Fs.write("$home/drafts.json", b"{\"b\":\"old\"}")?
+        for id in ["", "a"] {
+            let app = App { now: 10_000 }
+            app.box = Box { of: .Some(id.clone()) }
+            assert app.typed_in() is .None
+            // The first letter is saved at once, the rest later.
+            app.set_draft(id, "s")
+            let ids = std.sync.Channel.new<str>(0)
+            defer std.sync.Channel.release(move ids)
+            scope {
+                let window = fork { vitals.core.hold_typed(home, ids) }
+                app.keep_drafts(home, ids)
+                for _ in 0..200 { if vitals.core.is_typed(home, lock_name(id)) { break } else { std.sys.Clock.sleep(std.time.millis(10)) } }
+                let found = free_drafts(home)
+                assert !found.contains(id) && found.get_cloned("b") == .Some("old") && load_drafts(home).contains(id)
+                // Another window had one for the same chat and is gone: that one is free all the same.
+                let gone = opened(Map.new())
+                gone.types(home, id, "of another window")
+                assert free_drafts(home).get_cloned(id) == .Some("of another window")
+                gone.types(home, id, "")
+                // It is sent in the same moment: nothing is left on the disk when the box is let go.
+                app.set_draft(id, "")
+                app.keep_drafts(home, ids)
+                assert !load_drafts(home).contains(id) && app.typed_told is .None
+                // Written again, and then the window is gone.
+                app.set_draft(id, "half a thought")
+                app.save_drafts(home, true)
+                std.sync.Channel.close(ids)
+                window.join_ok()
+            }
+            assert free_drafts(home).get_cloned(id) == .Some("half a thought")
+        }
+    }
+}
+
+/// A window that opens now, or goes on for the one that handed `drafts` on.
+priv fn opened(drafts: Map<str, str>) -> App { App { now: 10_000, on_disk: drafts.clone(), drafts: drafts.clone() } }
+
+priv fn App.types(mut a: App, home: str, id: str, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    a.set_draft(id, text)
+    a.save_drafts(home, true)
+}
+
+test "two windows with a text for the same chat keep both, whatever one of them does with its own" {
+    provide { std.sys.Host } {
+        for id in ["", "a"] {
+            let tmp = std.test.TempDir.with_prefix("vitals")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let home = tmp.path().clone()
+            let (one, two) = (opened(Map.new()), opened(Map.new()))
+            one.types(home, id, "half a thought")
+            two.types(home, id, "say")
+            two.types(home, id, "say hello")
+            assert load_drafts(home).len() == 2
+            // The second one sends it. The first believes that its own is safe, and it is.
+            two.types(home, id, "")
+            assert one.unsaved.is_empty() && load_drafts(home).len() == 1 && free_drafts(home).get_cloned(id) == .Some("half a thought")
+            // Now the first one does, and the second goes on with what it has.
+            two.types(home, id, "another")
+            one.types(home, id, "")
+            two.types(home, id, "another one")
+            assert load_drafts(home).len() == 1 && free_drafts(home).get_cloned(id) == .Some("another one")
+            // Both are gone with a text in their box: each is found, one after the other.
+            one.types(home, id, "the last")
+            let found: Vec<str> = []
+            for _ in 0..2 {
+                let next = opened(free_drafts(home))
+                found.push(next.unsent(id))
+                next.types(home, id, "")
+            }
+            found.sort()
+            assert found == ["another one", "the last"] && load_drafts(home).is_empty()
+            // A new version knows its own again, so what it sends leaves nothing behind.
+            one.types(home, id, "")
+            two.types(home, id, "")
+            one.types(home, id, "x")
+            two.types(home, id, "y")
+            two.hand_on(home)
+            let new = opened((take_own(home) ?? Own {}).drafts)
+            assert new.unsent(id) == "y"
+            new.types(home, id, "")
+            assert load_drafts(home).len() == 1 && load_drafts(home).get_cloned(id) == .Some("x")
+        }
+    }
+}
+
+test "a new version hands on when its window was used, and what the terminal can do, but not that the person is there" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        assert take_own(home) is .None
+        let old = App { now: 20_000 }
+        old.note_person(.Focus { gained: true })
+        old.note_person(.Key { code: 'x', mods: 0, kind: terminal.KEY_PRESS })
+        old.hand_on(home)
+        let own = take_own(home) ?? Own {}
+        let new = App { now: 50_000, used_at: own.used_at, tells_focus: own.tells_focus }
+        assert new.used_at == 20_000 && !new.front
+        // The first key says it, as it did before.
+        new.note_person(.Key { code: 'x', mods: 0, kind: terminal.KEY_PRESS })
+        assert new.front && new.used_at == 50_000
+        // It is taken once.
+        assert take_own(home) is .None
+    }
+}
+
+priv fn types_on(home: str, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    let app = opened(Map.new())
+    for n in 0..30 { app.types(home, "", "$n $text") }
+}
+
+test "windows that save in the same moment lose none of their texts" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        scope {
+            let one = fork { types_on(home, "of one") }
+            let two = fork { types_on(home, "of two") }
+            one.join_ok()
+            two.join_ok()
+        }
+        let found = [t.clone() for t in load_drafts(home).values_view()]
+        found.sort()
+        assert found == ["29 of one", "29 of two"]
+    }
+}

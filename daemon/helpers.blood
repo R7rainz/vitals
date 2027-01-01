@@ -24,7 +24,7 @@ pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
         }
     }
     if done.is_empty() { return }
-    let parts: Vec<str> = ["Your helpers are done. Check their results, then continue or report to the person."]
+    let parts: Vec<str> = ["Your helpers are done. Check their results, then continue or report to the person.${still_open(vitals.core.Hub.all().filter({ a => a.parent == id && a.asked_by == id && a.is_pending() }))}"]
     for h in done { parts.push("## ${h.name} (${h.id}): ${outcome(h)}\n${last_answer(h)}") }
     send(id, std.text.join(parts, "\n\n"), "helpers") catch {
         No { message, .. } => {
@@ -33,6 +33,9 @@ pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
         }
     }
 }
+
+/// Names the helpers with other work, so that nobody takes that for done or does it again.
+priv fn still_open(others: Vec<vitals.core.Agent>) -> str { if others.is_empty() { "" } else { " Not done yet, and you are woken again for it: ${std.text.join([a.name.clone() for a in others], ", ")}." } }
 
 /// One that cannot start can be what another waits for, so this looks again until nothing changes.
 priv fn start_waiting(lead: str) needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
@@ -94,7 +97,7 @@ pub fn wait_for(h: vitals.core.Agent, ids: Vec<str>, task: str) needs { vitals.c
 }
 
 priv fn outcome(h: vitals.core.Agent) -> str {
-    let how = match h.state {
+    let how = match if h.answered { "idle" } else { h.state } {
         "idle" => match h.proof {
             "proved" => "finished, and the project's check passed"
             "not_proved" => "finished, but the project's check FAILS"
@@ -104,6 +107,7 @@ priv fn outcome(h: vitals.core.Agent) -> str {
         "needs_you" => "was closed by the person while it asked: ${h.doing}"
         _ => "failed: ${h.doing}"
     }
+    if h.answered { how.push(", and left a command running: ${h.behind_what}. You hear of it again if it goes on after that") }
     if h.branch.is_empty() { how } else { "$how. Its work is on branch ${h.branch} in ${h.dir}" }
 }
 

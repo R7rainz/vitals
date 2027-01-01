@@ -91,7 +91,8 @@ What the person writes (`yours`) is read as soon as the engine can, and never co
   the message, and gets the result later. Claude Code does this itself when it is sent the `control_request` `background_tasks`, which is Ctrl+B in
   its own window. For our own engine see `engines/api_behind.blood`. There, calls of the same reply that had not started do not run, and say so,
   and the commands in the background go on while another tool works or waits for a yes.
-- `person_text` in `engines/note.blood` puts words around it: do what the message asks, then go on with the work, unless it says otherwise.
+- `person_text` in `engines/note.blood` puts words around it: do what the message asks, then go on with the work, unless it says otherwise. An agent
+  that has `start_helper` in this turn is first told to give separate work of more than one step to a helper at once.
 - Ctrl+C while it waits sends `{"id","now":true}`. Then the engine also cuts off what the model thinks or writes (`interrupt` for Claude Code). The
   turn goes on, so there is no `stopped`. An engine that cannot do it says so with `read` and `ok` = false. Then the turn ends with `stopped` and
   `why` = `next`, and the next one gets the message in the same words. It is also how a message goes on that may not join the turn at all.
@@ -486,6 +487,18 @@ with the last sender as `why`. A restart of Vitals changes none of this.
 The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear, or
 `vitals.agents.*`, because later agents get it as an instruction. One question can hold all parts of a kind.
 
+## When a lead hears of its helpers
+
+An agent decides by itself what it gives to helpers. The words for that are `LEADS` in `engines/claude.blood`, for both engines, and how to brief one is in
+the schema of `start_helper`. Claude Code's own agent tool is not in `--tools`, so there is one way only.
+
+A lead is woken once for all that one turn of it asked for, when nothing of that is left to do. `Agent.asked_in` is that turn, by `Agent.turns` of the lead.
+What another turn asked for holds nothing up, and is named in the report as not done yet. So a lead can be `idle` with an answer while helpers still work.
+Each finished turn of a helper is reported once (`Hub.collect`).
+
+A helper that has answered counts as done, also when a command that it started still runs, such as a server. The report says so. If the helper goes on
+by itself once that command has ended (`woke`), its new answer is reported too. A helper that waits for its result starts with the first answer.
+
 ## Helpers that wait for others
 
 `after` in `POST /api/agents` names helpers of the same lead that must finish first. The new one is `queued`, `Agent.after`
@@ -519,7 +532,9 @@ A lead closes a helper with `stop_helper` once that has finished. On one that wo
 second one closes it. Refused, with the reason, for a helper that works, waits, asks something, failed or was cut off, whose check fails, that
 has a reminder or an automation, that the person has open, or that they ever used themselves: wrote to it, opened it, brought it back from the
 deleted chats, changed its name or settings, or undid what it did. An app says what it shows with a shared lock on
-`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. When a lead is faster than that lock, the app opens the chat
+`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. In the same way `.typed.lock` there, or in `<home>` for a chat
+that has not begun, says that unsent text stands in its box, and an app that opens leaves that text in `drafts.json` to it. A second
+app's text for the same chat lies there under `<id>~1`, with `.typed~1.lock`, and each app takes away only its own. When a lead is faster than that lock, the app opens the chat
 again. No tool deletes. A closed lead opens by itself when one of its helpers brings a result.
 
 The person can close every chat in which no turn runs. An open question stays in it, but one about a step (`asks_step`) belongs to a turn that
@@ -576,7 +591,8 @@ with the first line of that answer. The same answer is never told twice, and in 
 **An app** tells with `POST /api/apps/{id}` where it is, whenever that changes and after every connection. `agents` are the chats in sight, the one in use
 first. `front` is whether the person is in this window, and only true in a terminal that tells when they leave (`CSI ? 1004 h`). `app` is the Mac app
 of that terminal. `pane` is an app that was opened for one chat. `used` is when the person last pressed a key or moved the mouse there, told again
-after 10 seconds at the earliest. An app whose stream has ended counts no more.
+after 10 seconds at the earliest. An app whose stream has ended counts no more, and one that became a new version by itself comes back with the
+`used` it had.
 
 **A chat in sight** is not told about, except for what no setting turns off. It counts only when the window has `front`, was used within the last 60
 seconds, and on a Mac belongs to the app in front, which `lsappinfo` says without any permission. When that says nothing, the person is told.

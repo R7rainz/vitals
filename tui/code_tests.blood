@@ -55,6 +55,29 @@ test "tags have their names and what they are given, and the text between them s
     assert c.line("<a b=\"one")[4].ink == Ink.Str && c.line("two\" c>")[0].ink == Ink.Str && !c.in_tag && c.until.is_empty()
 }
 
+test "code that is indented with tabs has the colours of code with blanks, and keeps its tabs" {
+    let tab = clean("\t", true)
+    for (name, line) in [("py", "return 1 # why"), ("sh", "if true # why"), ("go", "return x // why"), ("rb", "# why"), ("yaml", "a: 1 # why"), ("css", "color: red;"), ("html", "<a href='x'>"), ("c", "#include <a.h>"), ("", "# why")] {
+        assert inks(name, "$tab$tab$line") == inks(name, "    $line") && inks(name, line) != ""
+        assert inks(name, "$line$tab# why").replace("\u{a0}", " ") == inks(name, "$line    # why")
+    }
+    assert inks("py", "${tab}return 1$tab# why") == "Word:return | Num:1 | Soft:# why"
+    // Every way to cut a line falls between two letters, wherever such a blank stands.
+    let parts = ["\u{a0}", tab, " ", "é", "漢", "a", "return", "\"", "'", "`", "\\", "#", "//", "/*", "*/", "$$", "$${", "-", ":", "=", "<", ">", "1", "@a", "#[", "[", "]", "(", ";", "{", "- "]
+    let seed: u64 = 5
+    for n in 0u64..6000 {
+        let c = Code { tongue: n % (TONGUES.len() + 1) }
+        for _ in 0..2 {
+            let line = ""
+            for _ in 0..9 {
+                seed = (seed * 1103515245 + 12345) % 2147483648
+                line.push(parts[seed / 65536 % parts.len()])
+            }
+            assert join_text(c.line(line)) == line
+        }
+    }
+}
+
 test "a comment and a long text go on over the lines" {
     let c = Code { tongue: tongue_of("go") }
     assert c.line("x /* one").len() == 2 && c.line("if two")[0].ink == Ink.Soft && c.line("*/ if")[1].text == " " && c.until.is_empty()

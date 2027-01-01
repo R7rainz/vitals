@@ -169,7 +169,7 @@ NEW = b"0.9.0"
 @unittest.skipIf(install_test.TARGET is None, "there is no download for this computer")
 class Install(unittest.TestCase):
     """The whole way in the real app."""
-    see, call, until, daemon, kill_daemon, agent = (getattr(tui_test.Tui, name) for name in ("see", "call", "until", "daemon", "kill_daemon", "agent"))
+    see, call, until, said, daemon, kill_daemon, agent = (getattr(tui_test.Tui, name) for name in ("see", "call", "until", "said", "daemon", "kill_daemon", "agent"))
 
     @classmethod
     def setUpClass(cls):
@@ -263,6 +263,132 @@ class Install(unittest.TestCase):
         agent = self.call("GET", "/api/state")["agents"][0]
         self.assertEqual((agent["state"], agent["cut_off"]), ("idle", False))
         self.see(self.app, "Test answer from one")
+
+    def another(self, **options):
+        app = tui_test.App(self.home, width=100, **{**options, "env": {**self.env, **options.get("env", {})}})
+        self.addCleanup(app.close)
+        return app
+
+    def test_every_open_window_follows_an_update_from_elsewhere_and_loses_nothing(self):
+        self.app = tui_test.App(self.home, width=100, env=self.env)
+        self.app.keys("step say", tui_test.ENTER)
+        self.see(self.app, "Test answer from one")
+        chat = self.call("GET", "/api/state")["agents"][0]["id"]
+        pane = self.another(words=("resume", chat), env={"VITALS_PANE": "auto somewhere"})
+        self.see(pane, "Test answer from one")
+        pane.keys("mine", *["\x7f"] * 4)  # so the person uses this pane, and it stays
+        busy = self.another(words=("new",))
+        busy.keys("not yet", "\x06")
+        self.see(busy, "Chats in")
+        lines = "\n".join(f"line {n} of what was pasted" for n in range(12))
+        self.app.keys("half a sentence ", f"\x1b[200~{lines}\x1b[201~")
+        self.see(self.app, "[pasted 12 lines]")
+        for app in (self.app, pane, busy):
+            app.out = ""
+        code, said = self.vitals("update")
+        self.assertEqual((code, self.version()), (0, NEW), said)
+        for app in (self.app, pane):
+            self.until(lambda: app.read(0.2) is not None and "\x1b[?1049l" in app.out, 30)  # the old one gave the terminal back
+            self.see(app, "Test answer from one", 15)
+        self.see(self.app, "line 11 of what was pasted")  # all of it shows when it is sent
+        self.see(pane, "Write to step say")  # what is typed in another window on this chat is not its own
+        # Something is open in this one.
+        busy.read(1)
+        self.assertNotIn("\x1b[?1049l", busy.out)
+        busy.keys(tui_test.ESC)
+        self.until(lambda: busy.read(0.2) is not None and "\x1b[?1049l" in busy.out, 30)
+        self.see(busy, "not yet", 15)
+        self.app.keys(tui_test.ENTER)
+        self.until(lambda: f"half a sentence {lines}" in self.said(chat), 10)
+        self.see(pane, "half a sentence")
+        for app in (self.app, pane, busy):
+            app.keys("/quit", tui_test.ENTER)
+        self.assertEqual([app.end() for app in (self.app, pane)], [0, 0])
+
+    def test_windows_that_change_together_keep_each_their_own_text(self):
+        self.app = tui_test.App(self.home, width=100, env=self.env)
+        self.app.keys("step say", tui_test.ENTER)
+        self.see(self.app, "Test answer from one")
+        chat = self.call("GET", "/api/state")["agents"][0]["id"]
+        # Two on one chat, and two new ones.
+        windows = [self.app, self.another(words=("resume", chat)), self.another(words=("new",)), self.another(words=("new",))]
+        texts = ["apples for one", "pears for two", "plums for three", "cherries for four"]
+        for app, text in zip(windows, texts):
+            app.screen()
+            app.keys("\x15", text)
+            self.see(app, text)
+        for app in windows:
+            app.read(0.1)
+            app.out = ""
+        code, said = self.vitals("update")
+        self.assertEqual((code, self.version()), (0, NEW), said)
+        for app in windows:
+            self.until(lambda: app.read(0.2) is not None and "\x1b[?1049l" in app.out, 30)
+        for app, text in zip(windows, texts):
+            shown = self.see(app, text, 15)
+            self.assertEqual([other for other in texts if other != text and tui_test.squeeze(other) in shown], [])
+        self.assertEqual([f for f in os.listdir(f"{self.home}/data") if f.startswith("drafts-")], [])
+        self.app.keys(tui_test.ENTER)
+        self.until(lambda: texts[0] in self.said(chat), 10)
+
+    def test_a_click_on_a_notification_finds_the_window_used_last_also_after_an_update(self):
+        self.app = tui_test.App(self.home, width=100, env=self.env)
+        self.see(self.app, "No agents yet", 15)
+        self.app.keys("step say", tui_test.ENTER)
+        self.see(self.app, "Test answer from one")
+        chat = self.call("GET", "/api/state")["agents"][0]["id"]
+        windows = [self.app, self.another(words=("new",)), self.another(words=("new",))]
+        windows[0].keys("/new", tui_test.ENTER)  # none of them shows the chat, so only the last use decides
+        for app in windows:
+            self.see(app, "What should be done in")
+        for app in (windows[0], windows[2], windows[1]):  # the one in the middle is neither the first nor the last to come back
+            app.keys("x", "\x7f")
+            time.sleep(0.3)
+        for app in windows:
+            app.read(0.1)
+            app.out = ""
+        code, said = self.vitals("update")
+        self.assertEqual((code, self.version()), (0, NEW), said)
+        for app in windows:
+            self.until(lambda: app.read(0.2) is not None and "\x1b[?1049l" in app.out, 30)
+        for app in windows:
+            self.see(app, "What should be done in", 15)
+        time.sleep(1.5)  # each has to tell the background part where it is
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}/show", {})["apps"], 1)
+        self.see(windows[1], "Test answer from one")
+        for app in (windows[0], windows[2]):
+            app.read(1)
+            self.assertNotIn(tui_test.squeeze("Test answer from one"), app.screen())
+
+    def test_a_window_outlives_a_terminal_that_stands_still_while_it_changes(self):
+        """The last codes of the old program wait in the terminal then, and the first ones of the new one do not fit beside them."""
+        for _ in range(3):
+            app = self.another(words=("new",))
+            app.read(4)
+            app.out = ""
+            shutil.copy2(f"{self.bin}/vitals", f"{self.bin}/.vitals.new")  # the same program, as another file
+            os.replace(f"{self.bin}/.vitals.new", f"{self.bin}/vitals")
+            self.assertEqual(self.vitals("restart")[0], 0)  # nobody reads before this has ended
+            self.until(lambda: app.read(0.2) is not None and "\x1b[?1049l" in app.out, 30)
+            app.keys("still here")
+            self.see(app, "still here")
+
+    def test_a_window_stays_when_the_new_program_does_not_start(self):
+        self.app = tui_test.App(self.home, width=120, env=self.env)
+        self.app.keys("step say", tui_test.ENTER)
+        self.see(self.app, "Test answer from one")
+        self.app.keys("half a sen")
+        with open(f"{self.bin}/.vitals.new", "wb") as f:
+            f.write(b"no program")
+        os.chmod(f"{self.bin}/.vitals.new", 0o755)
+        os.replace(f"{self.bin}/.vitals.new", f"{self.bin}/vitals")
+        broken, self.bin = self.bin, self.root
+        code, said = self.vitals("restart")
+        self.bin = broken
+        self.assertEqual(code, 0, said)
+        self.see(self.app, "The new Vitals does not start. This window goes on with the old one", 40)
+        self.app.keys("tence", tui_test.ENTER)
+        self.until(lambda: "half a sentence" in self.said(self.call("GET", "/api/state")["agents"][0]["id"]), 10)
 
     def test_a_damaged_download_changes_nothing_and_says_why(self):
         with open(self.archive, "ab") as f:

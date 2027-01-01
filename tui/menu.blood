@@ -111,7 +111,10 @@ priv fn packed(groups: Vec<Group>, most: u64) -> Vec<Vec<Cell>> {
 priv fn App.menu_columns(a: App) -> Vec<Vec<Cell>> { packed(a.groups(), std.num.max<u64>(a.menu_room() / CELL, 1)) }
 
 /// Cells for the columns. An edge stands in line with the message box.
-priv fn App.menu_room(a: App) -> u64 { if a.has_lines() { a.width - 2 * a.margin() } else { a.width - a.margin() + 1 } }
+priv fn App.menu_room(a: App) -> u64 { if a.has_lines() { a.width - 2 * a.menu_left() - 4 } else { a.width - a.margin() + 1 } }
+
+/// The blank cells before its edge. Over the list it begins before the names there, so nothing of them sticks out.
+priv fn App.menu_left(a: App) -> u64 { std.num.min<u64>(a.margin() - 2, if a.body_left() > 0 { 1 } else { AIR }) }
 
 /// `(rows on the screen, rows in all)`
 fn App.menu_size(a: App) -> (u64, u64) {
@@ -143,7 +146,7 @@ fn App.draw_menu(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let top = std.num.min<u64>(a.menu_top, rows - seen)
     let width = std.num.min<u64>(a.menu_room() / columns.len(), 40)
     let lines = a.has_lines()
-    let before = if lines { a.margin() - 2 } else { 0 }
+    let before = if lines { a.menu_left() } else { 0 }
     let tall = seen + a.menu_air()
     // Above the bottom line.
     a.window(mut v, t, "menu", (before, a.height - a.foot_rows() - tall), (a.width - 2 * before, tall), [Piece { text: "Keys", ink: .Below }], .Rule, .xy(0, 0), true) { mut v =>

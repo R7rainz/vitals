@@ -412,6 +412,20 @@ esac
         for part in ("Test answer", "failed: The test asked for a failure", "slow step"):
             self.assertIn(part, report[0]["text"])
 
+    def test_a_quick_helper_does_not_wait_for_a_slow_one_of_another_turn(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        slow = self.helper(lead, "slow slow slow slow slow slow")
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
+        self.until(lambda: self.agent(lead)["turns"] == 2)
+        quick = self.helper(lead, "step")
+        self.until(lambda: self.agent(lead)["turns"] == 3)
+        self.assertEqual(self.agent(slow)["state"], "working")
+        self.until(lambda: self.agent(lead)["turns"] == 4)
+        self.wait(lead, "idle")
+        first, second = [e["text"] for e in self.events(lead, "user") if e["why"] == "helpers"]
+        self.assertTrue(quick in first and slow not in first and "Not done yet, and you are woken again for it: slow." in first, first)
+        self.assertTrue(slow in second and quick not in second and "Not done yet" not in second, second)
+
     def test_a_lead_hears_of_the_good_helper_when_the_other_is_deleted(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         helper = lambda prompt: self.call("POST", "/api/agents", {"name": prompt, "dir": "/tmp", "prompt": prompt, "parent": lead})[1]["id"]
@@ -1372,6 +1386,34 @@ def stay():
         self.assertTrue(self.until(lambda: not any(a["state"] == "working" for a in self.call("GET", "/api/state")[1]["agents"])))
         self.assertEqual(self.call("POST", f"/api/agents/{chat}/undo", {"seq": self.events(chat, "changed")[0]["seq"], "sure": True})[0], 200)
         self.assertTrue(self.until(lambda: not os.path.exists(f"{repo}/written.txt")))
+
+    def test_a_lead_hears_of_a_helper_that_left_a_command_running(self):
+        """Such as a server, which may never end. The answer counts once, and what the helper says after the command counts once more."""
+        self.claude_that(self.BEHIND + 'if prompt == "serve": stay()\n')
+        lead = self.wait(self.new("go"), "idle")["id"]
+        helper = self.helper(lead, "serve")
+        last = self.helper(lead, "then this", after=[helper])
+        reports = lambda: [e["text"] for e in self.events(lead, "user") if e["why"] == "helpers"]
+        self.assertTrue(self.until(lambda: len(reports()) == 1, seconds=10))
+        self.assertEqual((self.agent(helper)["state"], self.agent(helper)["answered"], self.agent(last)["state"]), ("working", True, "idle"))
+        for part in ("The answer to serve", "finished, and left a command running: Watch the CI run", last): self.assertIn(part, reports()[0])
+        self.wait(lead, "idle")
+        # Another piece of work of the lead does not wait for that command either, and it says nothing twice.
+        other = self.helper(lead, "more")
+        self.assertTrue(self.until(lambda: len(reports()) == 2))
+        self.assertTrue(other in reports()[1] and helper not in reports()[1] and "Not done yet" not in reports()[1], reports()[1])
+        self.wait(lead, "idle")
+        self.put("cfg-ends", "yes")
+        self.assertTrue(self.until(lambda: len(reports()) == 3, seconds=10))
+        self.assertTrue("It is green" in reports()[2] and "left a command" not in reports()[2], reports()[2])
+        self.put("cfg-ends", "")
+        # One that ends without a word of the helper is no news.
+        quiet = self.helper(lead, "serve")
+        self.assertTrue(self.until(lambda: len(reports()) == 4, seconds=10))
+        self.put("cfg-ends-quietly", "yes")
+        self.wait(quiet, "idle", seconds=10)
+        time.sleep(0.5)
+        self.assertEqual((len(reports()), self.agent(lead)["turns"]), (4, 5))
 
     def test_a_chat_that_may_do_less_by_now_never_goes_on_in_its_old_process(self):
         """The command runs on after the switch. When it ends the agent goes on by itself, and this one does its next step in the same moment."""

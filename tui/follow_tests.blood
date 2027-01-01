@@ -1,0 +1,123 @@
+/// When an open window becomes the new version, and what holds it.
+namespace vitals.tui
+
+/// A window whose background part went away and came back.
+priv fn is_back() -> App {
+    let app = App { user_home: "/Users/me", here: "/Users/me/work" }
+    app.follow.was = "1 2 3"
+    app.opening = true
+    app.fit(120, 34, 10_000)
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    app.go("a")
+    app.write()
+    comes_back(mut app)
+    app
+}
+
+priv fn comes_back(mut app: App) {
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    let _ = app.on_msg(online([some_agent("a", "idle")]))
+    app.calls.clear()
+}
+
+/// Draws at `now`, and tells whether it looks at its program.
+priv fn looks_at(mut app: App, now: u64) -> bool {
+    app.calls.clear()
+    app.fit(120, 34, now)
+    let looks = app.calls.any({ c => c is .LookAtProgram { .. } })
+    app.calls.clear()
+    looks
+}
+
+priv fn lies_there(mut app: App, version: str) { let _ = app.on_msg(Msg.Answer { call: .LookAtProgram { was: "1 2 3" }, text: version.clone() }) }
+
+test "a window looks at its program when Vitals comes back, and goes on as the new one" {
+    let app = is_back()
+    assert looks_at(mut app, 100_000) && !looks_at(mut app, 100_100)
+    lies_there(mut app, "0.3.0")
+    assert app.leaving && app.reopen && app.cursor == "a"
+}
+
+test "the same program is no news, and at the start nobody looks" {
+    let app = is_back()
+    assert looks_at(mut app, 100_000)
+    lies_there(mut app, "")
+    assert !app.leaving && !looks_at(mut app, 200_000)
+    // One that lies where it was built has no mark.
+    let built = is_back()
+    built.follow = Follow {}
+    comes_back(mut built)
+    assert !looks_at(mut built, 100_000)
+    let first = App { opening: true, follow: Follow { was: "1 2 3" } }
+    first.fit(120, 34, 10_000)
+    let _ = first.on_msg(online([some_agent("a", "idle")]))
+    assert !looks_at(mut first, 100_000)
+}
+
+test "whatever would be lost holds it, and it changes once that is over" {
+    for what in ["key", "draft", "disk", "outbox", "wish", "form", "picker", "menu", "question", "search", "page", "reads", "overview", "folder", "update"] {
+        let app = is_back()
+        assert looks_at(mut app, 100_000)
+        match what {
+            "key" => app.typed_at = 99_000
+            "draft" => app.set_draft("a", "half a sen")
+            "disk" => app.save_failed = true
+            "outbox" => app.outbox.push(Outgoing { id: "a", text: "Go" })
+            "wish" => app.wishes.push(Wish { id: "a", mode: "plan", at: 1 })
+            "form" => app.form = .Some(app.setup_form())
+            "picker" => app.open_picker(.Agents)
+            "menu" => app.menu = true
+            "question" => app.confirm = .Some(.Stop { id: "a" })
+            "search" => app.typing = .Some(app.box.input.clone())
+            "page" => app.page = .Some(0)
+            "overview" => app.overview = true
+            // Further up in the chat, where the newest is not in sight.
+            "reads" => {
+                app.reader.story.items.push(Item { kind: .Say, text: "Hi" })
+                app.reader.place = .Some(Place { seq: 1, row: 0 })
+            }
+            "folder" => {
+                app.new_chat()
+                app.setup.dir = "/other"
+            }
+            _ => app.updating.waits = "0.3.0"
+        }
+        app.calls.clear()
+        lies_there(mut app, "0.3.0")
+        // With its name, so a failure tells which one.
+        assert "$what ${app.leaving || app.reopen}" == "$what false"
+    }
+}
+
+test "it waits for the person, says so once after a minute, and looks again before it changes" {
+    let app = is_back()
+    assert looks_at(mut app, 20_000)
+    app.menu = true
+    lies_there(mut app, "0.3.0")
+    assert !looks_at(mut app, 60_000) && app.note.is_empty()
+    assert !looks_at(mut app, 80_000) && app.note.contains("Another Vitals is ready")
+    app.note = ""
+    assert !looks_at(mut app, 270_000) && app.note.is_empty()
+    app.menu = false
+    assert looks_at(mut app, 280_000) && !app.leaving
+    lies_there(mut app, "0.3.0")
+    assert app.leaving
+}
+
+test "a program that does not start is tried three times, and then the old window stays" {
+    let app = is_back()
+    for now in [100_000u64, 110_000, 120_000] {
+        assert looks_at(mut app, now) && app.note.is_empty()
+        let _ = app.on_msg(Msg.Refused { call: .LookAtProgram { was: "1 2 3" }, why: "it does not start" })
+    }
+    assert !app.leaving && app.note.contains("does not start") && !looks_at(mut app, 200_000)
+    comes_back(mut app)
+    assert looks_at(mut app, 300_000)
+}
+
+test "a lead that goes on for an older window opens no pane again for the helpers it finds" {
+    let app = App { opening: true }
+    app.beside.follows = true
+    let _ = app.on_msg(online([some_agent("a", "working"), vitals.core.Agent { parent: "a", turns: 2, ..some_agent("h", "working") }]))
+    assert app.beside.had.get_cloned("h") == .Some(2) && !app.beside.had.contains("a") && !app.beside.follows
+}

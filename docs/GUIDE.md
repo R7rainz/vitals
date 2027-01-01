@@ -79,7 +79,8 @@ Type what you want done and press Enter. The agent works in this folder. It chan
 - Vitals takes no yes from an agent. But an agent works with your rights, so this prevents an accident, not an agent that wants to get around it.
 - While an agent works, Vitals waits until it is done, as long as the app stays open. Then the app opens again in the same chat, with what you had typed. If the download fails, your version goes on and Vitals says why.
 - `/changelog` shows what changed in your version and before.
-- In a terminal, `vitals update` does the same and `vitals update --check` only looks. There, Vitals is not restarted while an agent works: run `vitals restart` when it is done, then close the app and open it again.
+- In a terminal, `vitals update` does the same and `vitals update --check` only looks. There, Vitals is not restarted while an agent works: run `vitals restart` when it is done.
+- Windows that are open meanwhile become the new version by themselves, in the same chat and with what you had typed. One in which something is open, such as a list or a form, waits until you close that. So does one that shows several chats, or where you read further up. If the new version does not start, the window goes on with the old one and says so.
 - Did you build Vitals from source? Then `/update` shows what is new and the line that updates it: `git pull && ./build.sh && ./vitals restart` in the folder of Vitals.
 
 </details>
@@ -613,7 +614,7 @@ The new agent then works on a Git branch of its own. It is called `vitals/` and 
 
 ![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows how far that helper is and what it does now. A small wave rolls while they work.](media/guide/team.gif)
 
-With `/team` in front, the agent plans the parts, starts a helper for each and checks the result.
+An agent gives work to a helper by itself when you ask for something new while it is busy, and when its own changes need a review. Small things it does alone. It does not yet split a job by itself: in our trials it did the parts one after the other. For that write `/team` in front. Then it plans the parts, starts a helper for each and checks the result.
 
 <details><summary>More about teams</summary>
 
@@ -623,7 +624,8 @@ You can also just ask in your own words:
 
 - Every helper is a chat of its own, and you see them all inside the chat of their lead.
 - A helper can wait for others, for example a reviewer that starts when the page and the tests are done.
-- The first agent leads. It is woken when its helpers are done, and only it notifies you.
+- You can write to the first agent while its helpers work.
+- The first agent leads. It is woken when the helpers it started together are done, also while others still work, and only it notifies you.
 - Stopping the lead stops its helpers. One lead has 8 of them at work at most, and a helper starts none of its own.
 
 </details>
@@ -1167,7 +1169,7 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 | `spend` | What all agents cost today |
 | `tokens` | What this chat has used |
 | `context` | How full the conversation of this chat is. Red from 85% on, see [`/compact`](#make-a-long-conversation-short) |
-| `computer` | How busy the computer is |
+| `computer` | How busy the whole computer is, by all programs and not only Vitals |
 | `vitals` | The memory Vitals itself uses |
 | `load` | The memory your agents use, with all they started |
 | `agents` | How many agents there are |

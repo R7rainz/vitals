@@ -219,7 +219,7 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     tell_trust(home, agent)
     let prompt = with_undo_note(with_unread_as(vitals.core.told(vitals.skills.with_skill(job.prompt, home, user, agent.dir), job.note), recent, { words => vitals.skills.with_skill(words, home, user, agent.dir) }), recent)
     let (put_aside, unchecked) = left_open(recent)
-    if put_aside { prompt = "${lost_text(put_aside_work(home, agent.id))}${vitals.engines.person_text(prompt)}" }
+    if put_aside { prompt = "${lost_text(put_aside_work(home, agent.id))}${vitals.engines.person_text(prompt, can_lead(agent, agent.mode))}" }
     if had { prompt = "$HAD\n\n$prompt" }
     // Before the last look for a Stop. So whoever pressed it and saw that nothing had begun is heard here, and nothing starts.
     Queue.begins(agent.id, setup_of(found))
@@ -531,6 +531,9 @@ fn heard(agent: str, e: vitals.core.Event) -> bool needs { Queue, vitals.core.Hu
 /// For a tool that only waits, see `person_waits` in tools/local_api.blood.
 fn person_waits(a: vitals.core.Agent) -> bool needs { Queue } { !a.is_asking() && Queue.person_waits(a.id, a.turn_mode, setup_of(a)) }
 
+/// Whether it has `start_helper` in a turn of this mode.
+priv fn can_lead(a: vitals.core.Agent, mode: str) -> bool { a.parent.is_empty() && !vitals.core.only_reads(mode) }
+
 /// Hands the runner what was written to this agent since. Not while it asks the person something: what they write then is the answer, and
 /// the rest waits for it.
 priv fn pass_notes(mut child: std.sys.IoChild, turn: vitals.engines.Turn, mut passed: Vec<u64>) needs { Queue, vitals.core.Hub } {
@@ -539,7 +542,7 @@ priv fn pass_notes(mut child: std.sys.IoChild, turn: vitals.engines.Turn, mut pa
         passed.push(job.note_id)
         let who = if vitals.core.Hub.find(job.from) is .Some(a) { "${a.name} (${a.id})" } else { job.from.clone() }
         let text = "${if job.had { "$HAD\n\n" } else { "" }}${vitals.core.told(job.prompt, job.note)}"
-        let note = vitals.engines.Note { id: job.note_id, text: if job.from == "you" { vitals.engines.person_text(text) } else { vitals.engines.note_text(who, text) }, yours: job.from == "you" }
+        let note = vitals.engines.Note { id: job.note_id, text: if job.from == "you" { vitals.engines.person_text(text, can_lead(me, turn.mode)) } else { vitals.engines.note_text(who, text) }, yours: job.from == "you" }
         // A runner that is ending does not take it. Then it stays in the line and gets a turn of its own.
         let _: Option<()> = (try child.write_all("${std.json.encode(note)}\n")).ok()
     }

@@ -77,6 +77,8 @@ pub enum Call {
     LookForUpdate
     /// The newest one over this one. Comes only from the question for it.
     Install
+    /// Whether another program lies where the one of this window did.
+    LookAtProgram { was: str }
     /// What Vitals would change, learned from how it is used.
     Tips
     TakeTip { id: str, accept: bool }
@@ -294,6 +296,7 @@ priv fn make(at: vitals.tools.Caller, to: Clipboard, vars: Vec<(str, str)>, call
         .Updates => vitals.tools.get(at, "/api/updates")?
         .LookForUpdate => vitals.tools.post(at, "/api/updates", "{}")?
         .Install => install_update(at.port, vars)?
+        .LookAtProgram { was } => look_at_program(was)?
         .Tips => vitals.tools.get(at, "/api/insights")?
         .TakeTip { id, accept } => vitals.tools.post(at, "/api/insights/$id", "{\"accept\":$accept}")?
         .DeleteAutomation { id } => vitals.tools.delete(at, "/api/automations/$id")?
@@ -335,6 +338,17 @@ priv fn install_update(port: u64, vars: Vec<(str, str)>) -> str needs { std.sys.
     let why = vitals.updates.install(dir, port, other)
     if !why.is_empty() { fail vitals.tools.DaemonError { message: why, status: 0 } }
     vitals.updates.version_in(dir)
+}
+
+/// The version of the program that lies where this one did, or nothing when it is still the same.
+priv fn look_at_program(was: str) -> str needs { std.sys.Process, std.sys.Fs } fails { vitals.tools.DaemonError } {
+    let program = vitals.core.own_program() ?? ""
+    let now = vitals.core.mark_of(program)
+    if now == was { return "" }
+    let version = if now.is_empty() { "" } else { vitals.updates.version_of(program) }
+    // One that changed meanwhile is still being written.
+    if version.is_empty() || vitals.core.mark_of(program) != now { fail vitals.tools.DaemonError { message: "it does not start", status: 0 } }
+    version
 }
 
 /// What this computer has for a clipboard. Read once at the start, because the task that makes the calls cannot.
