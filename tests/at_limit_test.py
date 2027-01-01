@@ -9,7 +9,7 @@ DAEMON = vars(daemon_test.Daemon)
 
 
 class AtTheLimit(unittest.TestCase):
-    for name in ("setUp", "tearDown", "start", "shell", "call", "new", "agent", "until", "wait", "events", "read", "put", "again"):
+    for name in ("setUp", "tearDown", "start", "shell", "call", "new", "agent", "until", "wait", "events", "read", "put", "again", "loud", "notified"):
         locals()[name] = DAEMON[name]
 
     def nearly_out(self, seconds, used=0.96, ids=("one", "last")):
@@ -119,6 +119,36 @@ class AtTheLimit(unittest.TestCase):
         self.goes_once(asks, "step step")
         self.assertEqual([e["text"] for e in self.events(asks, "user")], ["ask", "blue", "step step"])
 
+    def test_a_question_that_closes_lets_it_go(self):
+        status, auto = self.call("POST", "/api/automations", {"name": "nightly", "prompt": "step", "dir": "/tmp", "when": "daily 04:00", "enabled": False})
+        self.assertEqual(status, 200, auto)
+        yes, works = self.new("step"), self.new("ask")
+        self.wait(yes, "idle"), self.wait(works, "needs_you")
+        # The agent wants to delete something, and a yes to that starts no turn.
+        self.call("DELETE", f"/api/automations/{auto['id']}?by={yes}")
+        question = self.wait(yes, "needs_you")["question"]
+        self.nearly_out(5)
+        self.put_off(yes, "step say"), self.put_off(works, "say step")
+        time.sleep(max(self.over - time.time(), 0) + 1.5)
+        self.assertEqual((self.agent(yes)["later"], self.agent(works)["later"]), ("step say", "say step"))
+        self.assertEqual(self.call("POST", f"/api/agents/{yes}/prompt", {"text": "yes", "question": question, "mode": "auto"})[0], 200)
+        self.goes_once(yes, "step say", 5)
+        # The other one works on with the answer, and gets it meanwhile as any message.
+        self.call("POST", f"/api/agents/{works}/prompt", {"text": "slow slow slow slow slow slow"})
+        self.assertTrue(self.until(lambda: self.agent(works)["later_seq"] == 0, 3), self.agent(works))
+        self.assertEqual(self.agent(works)["state"], "working")
+        self.goes_once(works, "say step")
+
+    def test_a_chat_that_was_deleted_and_is_back_sends_it(self):
+        self.nearly_out(4)
+        id = self.new("step")
+        self.wait(id, "idle")
+        self.put_off(id, "step say")
+        self.assertEqual(self.call("DELETE", f"/api/agents/{id}")[0], 200)
+        time.sleep(max(self.over - time.time(), 0) + 1.5)
+        self.assertEqual(self.call("POST", f"/api/deleted/{id}")[0], 200)
+        self.goes_once(id, "step say", 5)
+
     def claude_with_mail(self):
         """A Claude Code that works until there is a file `go`, and then reads what it has got and not given back. As 2.1.358 does it."""
         fake = f"{self.home}/fake-claude"
@@ -180,37 +210,46 @@ say(type="result", is_error=False, result="ok")
         self.assertTrue(self.until(lambda: self.agent(id)["turns"] == 2 and self.agent(id)["state"] == "idle"), self.agent(id))
         self.assertEqual(sum("Paint it" in json.dumps(run) for run in seen()), 1)
 
-    def service(self, port=0):
-        """Something that answers, as the service of a model does to anybody: with a refusal. Returns its port."""
+    def service(self, port, seen=None):
+        """Something that answers, as the service of a model does to anybody: with a refusal. What it is asked comes to `seen`, if given."""
         class Refuses(http.server.BaseHTTPRequestHandler):
-            def do_HEAD(self): self.send_response(404), self.end_headers()
+            def do_HEAD(self):
+                if seen is not None: seen.append((self.path, dict(self.headers)))
+                self.send_response(404), self.end_headers()
             def log_message(self, *_): pass
         server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Refuses)
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close), self.addCleanup(server.shutdown)
-        return server.server_address[1]
 
-    def claude_without_connection(self):
-        """A Claude Code that ends as 2.1.358 does when nothing answers, until there is a file `up`. Returns a port where nobody listens."""
+    def claude_without_connection(self, address="http://127.0.0.1:{}"):
+        """A Claude Code that writes line by line what 2.1.358 does when nothing answers, but for its ten tries in three minutes, until there is
+        a file `up`. Returns a port where nobody listens, which stands in its `address`."""
         fake = f"{self.home}/fake-claude"
         with open(fake, "w") as f:
             f.write(f"""#!{sys.executable}
 import json, os, sys
 say = lambda **v: print(json.dumps(v), flush=True)
-first = json.loads(sys.stdin.readline())["message"]["content"]
+got = json.loads(sys.stdin.readline())["message"]
+first = got["content"]
 with open({self.home!r} + "/asked", "a") as f: f.write(json.dumps(first) + "\\n")
 say(type="system", subtype="init", session_id="11111111-2222-4333-8444-555555555555")
+say(type="system", subtype="status", status="requesting")
 if os.path.exists({self.home!r} + "/refuses"): say(type="result", is_error=True, api_error_status=529, result="API Error: 529 Overloaded")
 elif os.path.exists({self.home!r} + "/up"): say(type="assistant", message=dict(content=[dict(type="text", text="Painted")])), say(type="result", is_error=False, result="Painted")
-else: say(type="result", is_error=True, api_error_status=None, api_error="connection_failed", result="API Error: Can't reach the API server")
+else:
+    why = "API Error: Connection refused \\u2014 a firewall or proxy may be blocking it (ECONNREFUSED)"
+    say(type="system", subtype="api_retry", attempt=1, max_retries=10, retry_delay_ms=543, error_status=None, error="unknown")
+    say(type="user", message=got, parent_tool_use_id=None, uuid="7b9332ac-61ee-4a39-859c-f17cca7f88e7", isReplay=True)
+    say(type="assistant", message=dict(model="<synthetic>", role="assistant", type="message", stop_reason="stop_sequence", usage=dict(input_tokens=0, output_tokens=0), content=[dict(type="text", text=why)]), error="server_error", is_api_error_message=True, api_error="connection_failed", api_error_params=dict(connection="network", connection_code="ECONNREFUSED"))
+    say(type="result", subtype="success", is_error=True, api_error_status=None, api_error="connection_failed", terminal_reason="api_error", total_cost_usd=0, usage=dict(input_tokens=0, output_tokens=0), result=why)
 """)
         os.chmod(fake, 0o755)
         self.put("accounts.json", json.dumps([{"id": id, "kind": "claude", "config_dir": f"{self.home}/{id}"} for id in ("one", "two")]))
         free = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
         port = free.server_address[1]
         free.server_close()
-        os.environ["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}"
+        os.environ["ANTHROPIC_BASE_URL"] = address.format(port)
         self.addCleanup(os.environ.pop, "ANTHROPIC_BASE_URL", None)
         self.again(fake)
         return port, lambda: [json.loads(line) for line in self.read(f"{self.home}/asked").splitlines()]
@@ -237,6 +276,60 @@ else: say(type="result", is_error=True, api_error_status=None, api_error="connec
         self.assertTrue("Paint it" in asked()[1] and "Use blue" in asked()[1] and "there was no connection" in asked()[1], asked()[1])
         self.assertEqual([e["text"] for e in self.events(id, "user")], ["Paint it", "Goes on, the connection is back"])
         self.assertEqual(len(self.events(id, "paused")), 1)
+        self.assertEqual([e["text"] for e in self.events(id, "say")], ["Painted"])
+
+    def test_work_that_never_gets_through_ends_with_a_reason(self):
+        port, asked = self.claude_without_connection()
+        self.service(port)
+        id = self.new("Paint it")
+        # It goes on at once, and then every 30 seconds.
+        a = self.wait(id, "failed", seconds=180)
+        self.assertEqual((a["paused"], "cannot be reached" in a["doing"], len(asked())), (False, True, 4), a["doing"])
+        self.assertEqual(self.events(id, "say"), [])
+        # It says what helps then.
+        self.put("up", "1")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Try again", "mode": "auto"})
+        self.assertEqual((self.wait(id, "idle")["state"], len(asked())), ("idle", 5))
+
+    def test_another_login_that_goes_on_after_it_hears_what_was_written_meanwhile(self):
+        port, asked = self.claude_without_connection()
+        id = self.new("Paint it")
+        self.assertTrue(self.until(lambda: self.agent(id)["paused"]))
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Use blue", "mode": "auto"})
+        self.service(port)
+        # It goes on, and the connection is gone again.
+        self.assertTrue(self.until(lambda: len(asked()) == 2 and self.agent(id)["paused"], 90), self.agent(id))
+        self.put("health.json", json.dumps([{"id": "one", "down": "limit", "until": int(time.time()) + 3600}])), self.put("up", "1")
+        a = self.wait(id, "idle", seconds=90)
+        # That login has never seen the conversation, and this stand-in keeps none that could be copied.
+        self.assertEqual((a["account"], len(asked())), ("two", 3))
+        self.assertEqual([("Paint it" in a, a.count("Use blue")) for a in asked()], [(True, 0), (True, 1), (True, 1)], asked()[2])
+
+    def test_the_look_for_a_connection_shows_no_secret_of_the_address(self):
+        port, asked = self.claude_without_connection("http://bob:hidden@127.0.0.1:{}/hidden/v1?token=hidden")
+        seen = []
+        self.service(port, seen)
+        id = self.new("Paint it")
+        self.assertTrue(self.until(lambda: seen), self.agent(id))
+        self.assertEqual((seen[0][0], [k for k in seen[0][1] if k.lower() in ("authorization", "x-api-key")]), ("/", []))
+        for root, _, files in os.walk(self.home):
+            for name in files:
+                with open(f"{root}/{name}", errors="replace") as f:
+                    self.assertNotIn("hidden", f.read(), name)
+
+    def test_nobody_hears_that_an_account_is_free_when_only_the_connection_was_gone(self):
+        port, asked = self.claude_without_connection()
+        self.loud()
+        id = self.new("Paint it")
+        self.assertTrue(self.until(lambda: self.agent(id)["paused"]))
+        self.proc.kill(), self.proc.wait(20)
+        self.service(port), self.put("up", "1")
+        os.environ["VITALS_CLAUDE"] = f"{self.home}/fake-claude"
+        self.addCleanup(os.environ.pop, "VITALS_CLAUDE", None)
+        self.start()
+        self.wait(id, "idle")
+        time.sleep(3)
+        self.assertNotIn("Work goes on", [title for title, _, _ in self.notified()])
 
     def test_writing_looks_at_once_and_stop_ends_the_wait(self):
         port, asked = self.claude_without_connection()
