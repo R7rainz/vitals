@@ -28,6 +28,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Changed
 
+- The whole path of the folder and its Git branch stand with the name of the chat now, and are no longer cut in the last row. When the agent works somewhere else, you see that place: `works in ~/shop-login   branch fix/login   worktree`. The lists of agents say it too.
 - Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
 - The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
 - A click on a notification brings you to the agent it is about: the window that shows its chat comes to the front, or else the one you used last. Before, every open window went to that chat and none came to the front.

@@ -48,8 +48,8 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         let least = if hints.is_empty() { wide_of(numbers) } else if a.is_writing() { cells_of([hints[0].clone()]) } else { cells_of([hints[0].clone(), hints[hints.len() - 1].clone()]) }
         // While single keys work, the first of them and the one that shows all come before every fact.
         while room < least && left.len() > 1 { room += join_text((left.pop() ?? break).0).str_width() }
-        // The folder and the branch take what is left.
-        let place = a.place(std.u64.saturating_sub(room, if least == 0 { 0 } else { least + KEYS_APART }))
+        // The folder and the branch take what is left, where they are not above the chat.
+        let place = if a.place_stands() is .Foot && !a.lists_places() { place_pieces(a.place_now(), a.user_home, std.u64.saturating_sub(room, if least == 0 { 0 } else { least + KEYS_APART })) } else { [] }
         if !place.is_empty() {
             room -= join_text(place).str_width()
             left.push((move place, .None))
@@ -93,20 +93,6 @@ priv fn App.tags(a: App) -> Vec<(Vec<Piece>, Option<Target>)> {
     ]
     if !effort.is_empty() { out.push(([Piece { text: "$effort   ", ink: .Quiet }], .Some(Target.Effort))) }
     out
-}
-
-/// The folder and the branch in at most `width` cells. Nothing where not even the folder fits.
-priv fn App.place(a: App, width: u64) -> Vec<Piece> {
-    let dir = a.dir_now()
-    let branch = ""
-    if a.find(a.cursor) is .Some(i) {
-        dir = project_dir(a.agents[i])
-        branch = branch_word(a.agents[i])
-    }
-    if branch.is_empty() { branch = a.branches.get_cloned(dir) ?? "" }
-    let path = short_dir(dir, a.user_home)
-    let folder = clean(path[(path.rfind("/") ?? 0) + if path.contains("/") { 1 } else { 0 }..].clone(), false)
-    if folder.str_width() > width { [] } else { fit_pieces([Piece { text: folder, ink: .Path }, Piece { text: if branch.is_empty() { "" } else { "   ${clean(branch, false)}" }, ink: .Kind }], width) }
 }
 
 /// Cells between two keys.

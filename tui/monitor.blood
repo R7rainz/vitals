@@ -1,5 +1,5 @@
-/// The top of the app, one row: the name of the chat, and at the right who asks where no list says so. Only draws, from the records that
-/// are in memory anyway.
+/// The top of the app: the name of the chat with the place where it works, and at the right who asks where no list says so. Only draws, from the
+/// records that are in memory anyway.
 namespace vitals.tui
 
 /// Rows from which a window has room for wide air above and below.
@@ -13,7 +13,7 @@ fn App.is_tall(a: App) -> bool { a.is_roomy() && a.height >= TALL }
 
 /// The blank rows above the top row, and all rows down to the body. The team stands between, so it stays while the chat moves.
 fn App.air_above(a: App) -> u64 { if !a.is_roomy() { 0 } else if a.is_tall() { 2 } else { 1 } }
-fn App.top_rows(a: App) -> u64 { a.team_head() + if !a.is_roomy() { 1 } else if a.is_tall() { 6 } else { 3 } }
+fn App.top_rows(a: App) -> u64 { a.team_head() + a.place_rows() + if !a.is_roomy() { 1 } else if a.is_tall() { 6 } else { 3 } }
 
 /// What the screen is about: who leads that chat, its name, and what there is to say about it.
 priv fn App.title(a: App) -> (str, str, str) {
@@ -43,11 +43,13 @@ fn App.news_of(a: App, x: vitals.core.Agent) -> str {
     }
 }
 
-/// `Lead   Name   more                 1 asks you`
+/// `Lead   Name   more     ~/shop   main   1 asks you`, with the place in a row of its own where it is too long for that.
 fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let room = a.main_width() - 2 * a.margin()
     let asks = a.top_asks()
-    let rest = if asks is .Some(w) { std.u64.saturating_sub(room, w.words.str_width() + APART) } else { room }
+    let (place, stands) = (place_pieces(a.place_now(), a.user_home, room), a.place_stands())
+    let beside = if stands is .Beside { join_text(place).str_width() + APART } else { 0 }
+    let rest = std.u64.saturating_sub(room, beside + if asks is .Some(w) { w.words.str_width() + APART } else { 0 })
     let (lead, title, more) = a.title()
     // Who leads it gives way first, then what else there is to say. Of the name something always stays.
     let before = if lead.is_empty() || lead.str_width() + 2 + title.str_width() > rest { "" } else { "$lead  " }
@@ -65,9 +67,19 @@ fn App.draw_top(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     parts.push(Piece { text: pad(if more.is_empty() { "" } else { "${if at is .None { "   " } else { "  " }}$more" }, left), ink: if ink is .Warn | .Read { ink } else { .Soft } })
     v.row(width: wide(a.main_width()), height: .fixed(1)) { mut v =>
         a.line(mut v, t, a.margin() + rest, false, parts)
+        if beside > 0 {
+            let words: Vec<Piece> = [Piece { text: std.text.repeat(" ", APART) }]
+            words.append_move(place.clone())
+            a.line(mut v, t, beside, false, words)
+        }
         if asks is .Some(w) {
             a.line(mut v, t, APART + w.words.str_width(), false, [Piece { text: "${std.text.repeat(" ", APART)}${w.words}", ink: w.ink }])
             v.on_click(Msg.Click { on: .Asking })
         }
+    }
+    if stands is .Under {
+        let words: Vec<Piece> = [Piece { text: a.edge() }]
+        words.append_move(move place)
+        a.line(mut v, t, a.main_width(), false, words)
     }
 }

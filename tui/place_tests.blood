@@ -1,0 +1,73 @@
+namespace vitals.tui
+
+const COPY_DIR: str = "/Users/me/Documents/shop-link-creator"
+
+fn words_in_place(p: Workplace, width: u64) -> str { join_text(place_pieces(p, "/Users/me", width)) }
+
+/// A chat of the folder `/Users/me/Documents/shop`, whose agent works at `at` when that is not empty.
+priv fn works_at(at: str, width: u64, height: u64) -> App {
+    let app = App { user_home: "/Users/me", here: "/Users/me/Documents/shop", pane: .Story, fresh: true }
+    app.checkouts.insert("/Users/me/Documents/shop", Checkout { branch: "main", git: true })
+    app.checkouts.insert(COPY_DIR.clone(), Checkout { branch: "fix/newer-ffmpeg", copy: true, git: true })
+    app.fit(width, height, 10_000)
+    let _ = app.on_msg(online([vitals.core.Agent { dir: "/Users/me/Documents/shop", at: at.clone(), ..some_agent("a", "idle") }]))
+    app.go("a")
+    app.write()
+    app.fit(width, height, 10_000)
+    app
+}
+
+test "where it is narrow the middle of the path goes first, and the branch and the last folder last" {
+    let away = Workplace { dir: COPY_DIR.clone(), branch: "fix/newer-ffmpeg", copy: true, away: true }
+    for (width, want) in [
+        (100u64, "works in ~/Documents/shop-link-creator   branch fix/newer-ffmpeg   worktree")
+        (70, "works in ~/Documents/shop-link-creator   fix/newer-ffmpeg   worktree")
+        (66, "in ~/Documents/shop-link-creator   fix/newer-ffmpeg   worktree")
+        (60, "in ~/Docume…/shop-link-creator   fix/newer-ffmpeg   worktree")
+        (50, "…/shop-link-creator   fix/newer-ffmpeg   worktree")
+        (40, "…/shop-link-creator   fix/newer-ffmpeg")
+        (30, "shop-link-creator   fix/newer…")
+        (17, "shop-link-creator")
+        (16, "")
+    ] { assert words_in_place(away, width) == want }
+    for width in 0u64..120 { assert words_in_place(away, width).str_width() <= width }
+    assert words_in_place(Workplace { dir: "/Users/me/Documents/shop", branch: "main" }, 80) == "~/Documents/shop   main"
+    assert words_in_place(Workplace { dir: "/Users/me" }, 80) == "~" && words_in_place(Workplace { dir: "/" }, 80) == "/"
+    // A folder can be called anything.
+    assert !words_in_place(Workplace { dir: "/w/a\u{1b}[2Jb" }, 80).contains("\u{1b}")
+}
+
+test "the place stands beside the name, or in a row under it, and then no longer in the last row" {
+    for (at, width, row, words) in [
+        (COPY_DIR[0..0].clone(), 120u64, 2u64, "~/Documents/shop   main"), (COPY_DIR[0..0].clone(), 60, 3, "~/Documents/shop   main")
+        (COPY_DIR.clone(), 170, 2, "works in ~/Documents/shop-link-creator   branch fix/newer-ffmpeg   worktree")
+        (COPY_DIR.clone(), 85, 3, "works in ~/Documents/shop-link-creator   fix/newer-ffmpeg   worktree")
+    ] {
+        let app = works_at(at, width, 43)
+        let rows = picture_of(mut app, width.to_u16(), 43).split("\n")
+        assert rows[2].contains("Agent a") && rows[row].trim_end().ends_with(words)
+        assert [r.clone() for r in rows if r.contains("shop")].len() == 1
+        assert app.body_top() == if row == 2 { 6 } else { 7 }
+    }
+    // A very low window keeps it in the last row.
+    let low = works_at("", 60, 12)
+    assert picture_of(mut low, 60, 12).split("\n")[11].contains("shop   main")
+}
+
+test "once the copy is gone, the chat is back in its own folder" {
+    let app = works_at(COPY_DIR, 120, 43)
+    assert app.place_now().away && app.folders_in_sight() == [COPY_DIR.clone()]
+    app.checkouts.insert(COPY_DIR.clone(), Checkout {})
+    assert !app.place_now().away && app.place_now().branch == "main"
+    assert app.folders_in_sight() == [COPY_DIR.clone(), "/Users/me/Documents/shop"]
+}
+
+test "the lists say where an agent works that left its folder" {
+    let app = works_at(COPY_DIR, 170, 45)
+    let _ = app.on_key('l', terminal.MOD_CTRL)
+    app.fit(170, 45, 10_000)
+    assert picture_of(mut app, 170, 45).split("\n").any({ r => r[0..r.floor_char_boundary(40)].contains("fix/newer-ffmpeg") })
+    let _ = app.on_key('g', terminal.MOD_CTRL)
+    let shown = picture_of(mut app, 170, 45)
+    assert app.is_overview() && shown.contains("shop-link-creator") && shown.contains("fix/newer-ffmpeg   worktree")
+}

@@ -185,11 +185,11 @@ One task for each message. For the next one, start another chat with `/new`.
 3. What the agent did for it
 4. The files that changed
 5. Where you type. The line beats while the agent works
-6. Mode, model, folder and branch
+6. Mode and model
 
 <details><summary>More about the screen</summary>
 
-- The first row has the name of the chat, and at the right how many agents ask you something. Under it stand [the helpers of this chat](#answer-a-helper), while they work.
+- The first row has the name of the chat, and at the right how many agents ask you something. Beside the name or under it stands [where it works](#see-where-an-agent-works). Under it stand [the helpers of this chat](#answer-a-helper), while they work.
 - What the agent did is one quiet row with the time it took. Under it stand the files that changed, each with its new and gone lines, and the result of your [check](#prove-that-it-works).
 - The last row also says how hard the agent thinks, and which keys matter now. Once you know the commands, the login this chat uses and its limit stand there instead of the keys.
 - [Your agents](#see-all-your-chats) come up at the left side with Ctrl+L.
@@ -565,6 +565,24 @@ vitals resume
 - Chats of helpers in jcode show in grey when you search for them, also by the name jcode gave them, such as `owl`. Two chats with the same title also show what you wrote last. The list leaves out runs that a program started, side agents of Claude Code, and empty chats.
 - A chat you took over is there once, as the one in Vitals. When the original changed since, Vitals says so as you open it.
 - jcode keeps its files in `~/.jcode`, and Claude Code in `~/.claude`. For another place start Vitals with `JCODE_HOME` or `CLAUDE_CONFIG_DIR` set. The folders of your Claude accounts in Vitals count too.
+
+</details>
+
+### See where an agent works
+
+Under the name of a chat you see its folder and its Git branch: `~/shop   main`. Agents sometimes go to another project, or to another copy of yours. Then you see that place instead:
+
+```
+works in ~/shop-login   branch fix/login   worktree
+```
+
+<details><summary>More about the place</summary>
+
+- **`worktree`** means a second folder of the same Git project, on a branch of its own. What changes there does not change your first folder. [A copy that Vitals made](#keep-two-agents-apart) says so too.
+- Vitals goes by what the agent does, not by what it says: a file that it changes there, or a command that starts there. Reading a file is no move.
+- It is back in its own folder when it changes a file there, or after three commands in a row that run there. When the other folder is gone, too.
+- Only folders with Git count, so a note in a temporary folder changes nothing.
+- The list of agents shows the branch of those that work elsewhere, and `/agents` shows folder and branch of each.
 
 </details>
 

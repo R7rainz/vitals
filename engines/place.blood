@@ -1,0 +1,45 @@
+/// Finds the Git project in which a step changes a file or runs a command, for `Event.at`. It goes by the step itself and not by what the agent says
+/// about it. Looks at folders only, and starts no Git, because this runs at every step.
+namespace vitals.engines
+
+/// Of the folders that one command names, so many are looked at.
+const MOST_FOLDERS: u64 = 4
+
+/// The event of a step with its place, for an agent that belongs in `dir`.
+fn with_place(move e: vitals.core.Event, dir: str) -> vitals.core.Event needs { std.sys.Fs, std.sys.Env } {
+    if e.kind != "tool" { return e }
+    let at = step_place(e, dir, vitals.core.user_dir())
+    vitals.core.Event { at, ..e }
+}
+
+/// The top folder of that project, or `dir` when it is the one that `dir` is in. Empty when the step names no folder, or one without Git: there
+/// are notes and temporary files in those, and no work.
+fn step_place(e: vitals.core.Event, dir: str, user: str) -> str needs { std.sys.Fs } {
+    let named: Vec<str> = []
+    if vitals.core.writes_file(e.tool) {
+        let file = vitals.core.named_file(e.detail)
+        if !file.is_empty() { named.push(first_there(std.path.join(dir, file))) }
+    } else if vitals.core.runs_command(e.tool) {
+        let v = std.json.Value.parse(e.detail) ?? return ""
+        named = vitals.core.named_folders(text_at(v, "command"), dir, user)
+    }
+    if named.is_empty() { return "" }
+    let (own, _) = vitals.core.project_at(dir)
+    // The last one is where it ends up.
+    for n in 0..std.num.min<u64>(named.len(), MOST_FOLDERS) {
+        let (top, _) = vitals.core.project_at(named[named.len() - 1 - n])
+        let has_git = vitals.core.has_git(top)
+        if top == own || !has_git && top.starts_with("$own/") { return dir.clone() }
+        if has_git { return top }
+    }
+    ""
+}
+
+/// The closest folder above a file that is there already. A step may be about to make those between.
+priv fn first_there(file: str) -> str needs { std.sys.Fs } {
+    let at = file.clone()
+    loop {
+        at = std.path.parent(at) ?? return file.clone()
+        if std.sys.Fs.exists(at) ?? true { return at }
+    }
+}

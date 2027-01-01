@@ -1,0 +1,31 @@
+namespace vitals.engines
+
+priv fn step_of(tool: str, key: str, text: str) -> vitals.core.Event {
+    vitals.core.Event { tool: tool.clone(), detail: "{\"$key\":${std.json.encode(text)}}", ..vitals.core.Event.of("tool", "Works") }
+}
+
+/// The place of a step of an agent in the folder `shop`.
+priv fn at(base: str, tool: str, key: str, text: str) -> str needs { std.sys.Fs } { step_place(step_of(tool, key, text), "$base/shop", base) }
+
+test "a step says in which project or copy it works" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = std.sys.Fs.resolve(tmp.path())?
+        for dir in ["shop/.git/worktrees/link", "shop/src", "link/src", "other/.git", "notes/deep"] { std.sys.Fs.make_dir_all("$base/$dir")? }
+        for (file, text) in [("shop/.git/HEAD", "ref: refs/heads/main\n"), ("other/.git/HEAD", "ref: refs/heads/main\n"), ("link/.git", "gitdir: $base/shop/.git/worktrees/link\n")] { std.sys.Fs.write("$base/$file", std.bytes.of_str(text))? }
+        assert at(base, "Edit", "file_path", "$base/link/src/a.py") == "$base/link"
+        assert at(base, "Write", "file_path", "$base/link/new/and/deeper/a.py") == "$base/link"
+        assert at(base, "Edit", "file_path", "$base/shop/src/a.py") == "$base/shop" && at(base, "edit_file", "file_path", "src/a.py") == "$base/shop"
+        assert at(base, "Bash", "command", "cd ~/link && make") == "$base/link" && at(base, "run_command", "command", "git -C ../link/src status") == "$base/link"
+        assert at(base, "Bash", "command", "cd $base/other && git pull; cd $base/shop/src && make") == "$base/shop"
+        // The notes have no Git, so the other one counts.
+        assert at(base, "Bash", "command", "cd ~/other && make > log; cd ~/notes/deep && ls") == "$base/other"
+        // Nothing of this is work elsewhere: a look, a command that names no folder, a note, and folders that are not there.
+        assert at(base, "Read", "file_path", "$base/link/src/a.py").is_empty() && at(base, "Bash", "command", "make test").is_empty()
+        assert at(base, "Write", "file_path", "$base/notes/a.md").is_empty() && at(base, "Bash", "command", "cd ~/notes && ls").is_empty()
+        assert at(base, "Bash", "command", "cd ~/gone && ls").is_empty() && at(base, "Bash", "other", "x").is_empty() && at(base, "Edit", "file_path", "").is_empty()
+        // A folder without Git that holds projects: each of them is a place of its own, and the rest is the folder itself.
+        assert step_place(step_of("Write", "file_path", "notes/a.md"), base, base) == base && step_place(step_of("Write", "file_path", "shop/a.py"), base, base) == "$base/shop"
+    }
+}

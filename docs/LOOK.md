@@ -64,6 +64,7 @@ All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
 
 ```
       Card payment   Waiting for 3 of 4 helpers                                        1 asks you
+      ~/Documents/shop   main
 
       Page          ⠤⠤⠤⠤⠤⠤⠤⠤ 3 of 4   Builds the card form                                    3m
       Tests         ⠤⠤⠤⠤⠤⠤⠤⠤ 1 of 3   Writes the test for a refused card                      1m
@@ -82,7 +83,7 @@ All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
     │ |Write to Card payment                                                                       │
     ╰⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣧⠤⠴⠦⠤⠤⠤⠤⠤⠤⠤⠤⠴⣦⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠼⣦⠤⠤⠤⠤⠤⠤⠤╯
 
-      auto   opus 5.6   shop   main                        / commands    Ctrl+L agents    Ctrl+O work
+      auto   opus 5.6                                      / commands    Ctrl+L agents    Ctrl+O work
 ```
 
 - **The top row** has the name, for a helper its lead before it, what the chat itself does not show, and at the right who asks, unless the list shows
@@ -103,7 +104,10 @@ All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
   window says it in the box.
 - **A yes counts only for what was on the screen for `PAUSE_MS`**, and never from a key that is held down (`App.takes_yes`). A key that decides
   something at once, without a question, looks at `App.held` too.
-- **The last row** says what the next message goes to: mode, model, effort, folder, branch. While a turn runs on in another mode it says both, such as
+- **The place** is the folder from `~` on and the Git branch, in the inks of both. Where the agent works elsewhere it is `works in ~/shop-login   branch fix/login
+  worktree`. It stands at the right of the name, or in a row of its own under it where both do not fit. What gives way first are the words `branch` and `works`,
+  then the middle of the path. The last folder and the branch stay the longest (`place_pieces`). Without a row above the chat it is in the last row.
+- **The last row** says what the next message goes to: mode, model, effort. While a turn runs on in another mode it says both, such as
   `auto, then plan` (`Agent.runs_in`). At its right stand the keys, until the person has used a
   command and writes. Then, with the list closed, the numbers stand there.
 
@@ -199,7 +203,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 
 - Ctrl+L opens and closes it, also while typing, and its first row says so. It is remembered. Under 100 columns it is slim and closed by itself, and
   open only while the keys are in it. Under 77 it takes the window.
-- One row for each: the sign of its state in the colour of that state (`state_ink`), name, branch of a copy of its own, a wave while it works, how long.
+- One row for each: the sign of its state in the colour of that state (`state_ink`), name, branch of a copy of its own or of the place where it works instead, a wave while it works, how long.
   Who asks is in that colour and says "asks you". The name of the open chat has the accent. What is over is soft. Helpers stand two columns in under their lead.
 - Left and Right fold a team. A folded lead says how many it hides, and "asks you" when one of those does.
 - **Order:** `tui/tree.blood`. While the keys are in the list everybody keeps the place, so no row moves away under them.
@@ -234,7 +238,7 @@ The same thing has the same colour on every screen, and its sign or word stands 
 
 Ctrl+G or `/agents` from everywhere. It is where the person runs the work from, without opening a chat.
 
-- Two rows for each: name, beat, folder, how long, and what it does now. Order and indents are those of the list, but who needs the person goes to
+- Two rows for each: name, beat, how long, and under that what it does now and the place where it works. With one row each only the last folder is left. Order and indents are those of the list, but who needs the person goes to
   the top at once.
 - **The message line** writes to the lit agent, and its name stands before the text. The arrows light another one. `@name` picks one, or
   sends the whole line to it. Above the first agent nothing is lit, and a message starts a new chat. Every agent keeps its own draft.
