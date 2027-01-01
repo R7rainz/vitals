@@ -1,4 +1,4 @@
-/// Checks the looks of the app on the front page against config/themes.blood, where they are made, and its wave against the one in tui/sign_tests.blood.
+/// Checks the looks of the app on the front page against config/themes.blood, where they are made, and its small heartbeat against the one in tui/sign_tests.blood.
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
@@ -21,9 +21,9 @@ test("the looks on the page are those of the app", () => {
   for (const name of themes.text.match(/also (.*?)\. /)[1].split(/, | and /)) assert.ok(made.has(name), `there is no ${name}`)
 })
 
-test("the wave is that of the app", () => {
+test("the small heartbeat is that of the app", () => {
   const BITS = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]]
   const text = (dots) => Array.from({ length: dots.length / 8 }, (_, c) => String.fromCharCode(dots.slice(c * 8, c * 8 + 8).reduce((cell, light, i) => (light ? cell | BITS[i >> 2][i % 4] : cell), 0x2800))).join("")
-  assert.equal(text(wave(0, 8)), "⠖⠛⠶⣤⠴⠚⠳⢦")
-  assert.equal(text(wave(0.5, 8)), "⠦⣤⠶⠛⠲⢤⡴⠞")
+  assert.equal(text(wave(0, 8)), "⠀⠒⠤⡸⣦⠤⠒⠤")
+  assert.equal(text(wave(0.5, 8)), "⠤⠒⠤⡸⠀⠤⠒⠤")
 })

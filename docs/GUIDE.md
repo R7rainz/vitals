@@ -57,7 +57,7 @@ cd your-project
 vitals
 ```
 
-![Somebody types: Fix the invoice total. Enter sends it. While a small wave rolls, the agent reads the file, changes one line and runs the test. Then it says what was wrong.](media/guide/ask.gif)
+![Somebody types: Fix the invoice total. Enter sends it. While a small heartbeat runs, the agent reads the file, changes one line and runs the test. Then it says what was wrong.](media/guide/ask.gif)
 
 Type what you want done and press Enter. The agent works in this folder. It changes files and runs commands without asking you, and Shift+Tab changes that.
 
@@ -221,9 +221,9 @@ Ctrl+O shows each file, each changed line and each command.
 <details><summary>What happens right now, and when it is quiet</summary>
 
 - While an agent works, the last row of the chat says what happens and for how long: it starts, waits for the model, thinks, writes, or runs a step.
-- The wave before it rolls while something goes on. It lies flat while the agent only waits, for a free place or for the next try. A small one stands beside every agent at work in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
+- The small heartbeat before it runs while something goes on. It lies flat while the agent only waits, for a free place or for the next try. A small one stands beside every agent at work in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
 - When the model does not answer, the row says so, and when the next try comes.
-- After two minutes without a word from an agent that is still there, the wave lies flat and the row says "Quiet for 2m 5s, still running". "No sign of life" stands there only when nobody can tell any more whether it lives.
+- After two minutes without a word from an agent that is still there, the small heartbeat lies flat and the row says "Quiet for 2m 5s, still running". "No sign of life" stands there only when nobody can tell any more whether it lives.
 - Ctrl+C stops the turn, and the helpers at work with it. Then you can send your message again.
 
 </details>
@@ -474,13 +474,13 @@ Ctrl+L opens the list. Whoever asks you something is on top.
 
 - Ctrl+L closes it again. In a narrow window it closes by itself when you go back to the chat.
 - Helpers stand under the agent that started them. Left and Right fold and unfold them.
-- Whoever works has a small wave that rolls.
+- Whoever works has a small heartbeat that runs.
 
 </details>
 
 ### See what everyone does
 
-![All agents on one screen. Under the name of each one stands what it does now, and at the right for how long. In a wide window a small wave marks those at work. The one called Logo asks a question and is chosen, and the line at the bottom holds the answer for it.](media/guide/agents.png)
+![All agents on one screen. Under the name of each one stands what it does now, and at the right for how long. In a wide window a small heartbeat marks those at work. The one called Logo asks a question and is chosen, and the line at the bottom holds the answer for it.](media/guide/agents.png)
 
 Ctrl+G shows them all. What you type goes to the one you chose.
 
@@ -631,7 +631,7 @@ The new agent then works on a Git branch of its own. It is called `vitals/` and 
 
 ### Let helpers share the work
 
-![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows how far that helper is and what it does now. A small wave rolls while they work.](media/guide/team.gif)
+![Somebody types /team build card payment and presses Enter. Three helpers called Page, Tests and Receipts start, and each row shows how far that helper is and what it does now. A small heartbeat runs while they work.](media/guide/team.gif)
 
 An agent gives work to a helper by itself when you ask for something new while it is busy, and when its own changes need a review. Small things it does alone. It does not yet split a job by itself: in our trials it did the parts one after the other. For that write `/team` in front. Then it plans the parts, starts a helper for each and checks the result.
 
@@ -658,7 +658,7 @@ Tab goes to the helper that asks. Tab again leads back to the chat.
 
 <details><summary>More about the rows of helpers</summary>
 
-- While helpers work, they stand under the name of the chat that started them, and stay there while you scroll. Each row has the name, how far it is, what it does now, and for how long. How far comes from the helper's own list of tasks. The wave before it rolls while it works.
+- While helpers work, they stand under the name of the chat that started them, and stay there while you scroll. Each row has the name, how far it is, what it does now, and for how long. How far comes from the helper's own list of tasks. The small heartbeat before it runs while it works.
 - The arrows go to the next one. What you type goes to that helper, and its name stands in the text field.
 - Enter in the empty line, or a click on a row, opens its chat.
 - After Esc, `s` stops the helper and `a` answers it, as in every chat.
@@ -1160,7 +1160,7 @@ vitals.keys.next = "l"
 |---|---|---|
 | `work` | What an agent did for each message: `closed` behind one row, or `open` with every step | closed |
 | `hints` | The line of keys at the bottom | true |
-| `motion` | The wave beside what an agent does now rolls. With `false` it stands still | true |
+| `motion` | The small heartbeat beside what an agent does now moves. With `false` it stands still | true |
 | `widgets` | The numbers under the list of agents, in your order. `none` is none | account limits context |
 
 ### Helpers

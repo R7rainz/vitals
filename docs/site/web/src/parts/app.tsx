@@ -1,4 +1,4 @@
-/// Pieces of the terminal app as docs/LOOK.md describes it: words and space, one heartbeat and one wave. They show what it writes, and do nothing.
+/// Pieces of the terminal app as docs/LOOK.md describes it: words and space, one heartbeat in two sizes. They show what it writes, and do nothing.
 import { useRef, type CSSProperties, type ReactNode, type Ref } from "react"
 import { cn } from "cn"
 import { themes } from "@/content"
@@ -27,7 +27,7 @@ export const Row = ({ word, end, look = "text", endLook = "soft", className, chi
   </p>
 )
 
-/// Rolls while an agent works, and only in sight. Who waits or has answered has none.
+/// The small heartbeat. Runs while an agent works, and only in sight. Who waits or has answered has none.
 export function Wave() {
   const ref = useRef<SVGSVGElement>(null), shown = useRef(0)
   useFrames(ref, (now) => {
