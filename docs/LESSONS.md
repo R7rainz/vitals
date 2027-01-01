@@ -281,3 +281,6 @@ start one.
 - **A text on the disk was gone although its window had saved it and lost nothing itself.** Another window on the same chat sent its own, which cleared the
   one place both wrote to, and the first had no reason to write again. In a file of several writers each has a place of its own, and takes away only what
   it put there. Test it with one that stands still while the other one goes on.
+- **A commit went in with a failing test: `blood test | tail -4 && git commit`.** A pipe ends as its last command does, and `tail` always succeeds.
+  Write `set -o pipefail` first. And run a new test once without the repair: one that looked right passed there too, as the state it checked was the
+  same either way.
