@@ -331,6 +331,19 @@ class Install(unittest.TestCase):
         self.app.keys(tui_test.ENTER)
         self.until(lambda: texts[0] in self.said(chat), 10)
 
+    def test_a_window_outlives_a_terminal_that_stands_still_while_it_changes(self):
+        """The last codes of the old program wait in the terminal then, and the first ones of the new one do not fit beside them."""
+        for _ in range(3):
+            app = self.another(words=("new",))
+            app.read(4)
+            app.out = ""
+            shutil.copy2(f"{self.bin}/vitals", f"{self.bin}/.vitals.new")  # the same program, as another file
+            os.replace(f"{self.bin}/.vitals.new", f"{self.bin}/vitals")
+            self.assertEqual(self.vitals("restart")[0], 0)  # nobody reads before this has ended
+            self.until(lambda: app.read(0.2) is not None and "\x1b[?1049l" in app.out, 30)
+            app.keys("still here")
+            self.see(app, "still here")
+
     def test_a_window_stays_when_the_new_program_does_not_start(self):
         self.app = tui_test.App(self.home, width=120, env=self.env)
         self.app.keys("step say", tui_test.ENTER)

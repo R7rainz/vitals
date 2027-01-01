@@ -11,7 +11,10 @@ const ANSWER_MS: i64 = 100
 /// Asks for the colour of its text, and then for what every terminal answers. The terminal package asks for the one of its ground.
 const ASK_TEXT: str = "\u{1b}]10;?\u{1b}\\\u{1b}[c"
 
-pub extern service Handlers { fn signal(signo: i32, handler: u64) -> u64 = "signal" }
+pub extern service Handlers {
+    fn signal(signo: i32, handler: u64) -> u64 = "signal"
+    fn drained(fd: i32) -> i32 = "tcdrain"
+}
 
 /// How the app ended: its exit status, and what the person wants done in the plain terminal next. `again` is the chat to open in the
 /// new version, after an update.
@@ -155,6 +158,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         }
         // It never drew anything, which is so only without a terminal.
         if status != 0 && app.now == 0 { std.sys.Stdio.eprintln("vitals: the app needs a terminal. In a script, use: vitals run \"what you want done\"") }
+        // The new version gives up when its first codes do not fit beside the last ones of this one, in a terminal that did not read for a moment.
+        if app.reopen { let _ = Handlers.drained(1) }
         Ended { status: if status == 0 { 0 } else { 1 }, next: app.beside.next, again: if app.reopen { .Some(Again { id: app.cursor.clone(), keeps: app.beside.touched }) } else { .None } }
     }
 }
