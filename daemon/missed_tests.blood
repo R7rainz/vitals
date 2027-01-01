@@ -1,0 +1,23 @@
+namespace vitals.daemon
+
+test "a window whose line was full is told to ask for everything anew, and nobody else is bothered" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        for (sent, missed) in [(2u64, false), (3, true), (9, true)] {
+            provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 2 }) } {
+                let window = http.ConnId { slot: 1, gen: 1 }
+                assert http.SseHub.subscribe(window, "all")
+                for i in 0..sent { tell_all("event", "$i") }
+                // The line has room again, and what was dropped never comes.
+                assert [d.frame.data.clone() for d in http.SseHub.drain_pending()] == ["0", "1"]
+                Notices.end()
+                assert Notices.next_missed() == missed
+                // However much it was, one word is enough.
+                assert !Notices.next_missed()
+                say_again()
+                assert [d.frame.event.clone() for d in http.SseHub.drain_pending()] == ["again"]
+            }
+        }
+    }
+}
