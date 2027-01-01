@@ -19,7 +19,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `usage` | tokens and cost of this turn alone. One that was stopped before its end has none | token fields, `account`, `model`, `detail` = `paid` when an API key is charged. `size` and `window`, see "How full a conversation is" |
 | `limit` | how full an account is | `account`, `text`, `detail` = `{"used":0.34,"resets":<unix seconds>,"windows":[Window]}`. See "Accounts" |
 | `account` | an account failed | `account` = the failed one, `text` = one line for the chat, such as `Goes on with the login work-2, because the login main is used up until 15:40`, `detail` = `{"reason":"login\|limit\|error","until":<unix seconds>,"window":"","model":""}` |
-| `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds |
+| `paused` | no account can go on with this turn, so it waits | `text` = `Waits for main, free again at 15:40`, `detail` = when it goes on in Unix milliseconds. `why` = `connection` and no `detail` when it waits for the connection instead |
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
 | `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note, and `ok` = false when it was wanted at once and the engine cannot do that |
@@ -144,7 +144,7 @@ Status 0 means it printed `done`, `error` or `paused` itself. `paused` has no te
 ## An engine
 
 One function in `engines/`: `fn run_<name>(turn: Turn, account: Account) -> Ending`. It emits events as it goes.
-`Ending` is `.Done`, `.Failed(message)` or `.AccountDown { reason, until, window }`. Only the last one makes the runner try
+`Ending` is `.Done`, `.Failed(message)`, `.Offline` or `.AccountDown { reason, until, window }`. Only the last one makes the runner try
 the next account.
 
 ## A tool
@@ -360,6 +360,7 @@ Claude Code gives. A window with `models` counts only for those: `opus`, or the 
 - **All need a login.** Then waiting does not help: the agent is `needs_you` with `paused` true and `resumes` 0, and its question says what
   to run. It still goes on by itself as soon as an account works. An answer waits as a `message` and lets Vitals try the logins again.
 - **None answers.** When all accounts only fail to answer, the turn ends in an `error` as any other failure. Nobody waits for that.
+- **No connection.** See "Waiting for the connection".
 - One notification says that work stands still, as soon as nobody works any more, and one that it goes on, however many agents wait.
 
 ### Putting a message off
@@ -375,6 +376,20 @@ message off until one has.
   it off and ends its waiting.
 - **It is no answer.** While a question is open it waits for that. While the agent works it becomes a `message` as any other.
 - **Stop leaves it.** It was no part of the work. A restart leaves it too.
+
+### Waiting for the connection
+
+A turn that cannot reach its model is not over. It waits as `paused`, with `resumes` 0 and the state `queued`, takes no slot, and goes on with a `user` event
+`Goes on, the connection is back`.
+
+- **What counts.** Claude Code ends with `api_error` = `connection_failed` and no HTTP status (seen with 2.1.358, after its own tries). For an API key curl ends without any
+  answer, see `LOST` in `engines/api_curl.blood`, three times and with the last account that is left. An answer of a server is never that, also not 500 or 529, nor is a wrong
+  certificate or a model server on this machine that does not run: those stay errors.
+- **Another Claude login is not tried.** It goes to the same address, and would lose the cached conversation.
+- **Looking.** The planner asks the address of the account for its headers, with no key: once for all agents together, after 10, 20 and 40 seconds and then every minute, and
+  at once when the person writes. Any answer counts. It also looks when Vitals starts, and within a minute after the computer wakes.
+- **When that is no use.** Work that went on 3 times in a row and got nothing done, though something answers, ends in an `error` that says so.
+- The person gets no notification: it is short most times.
 
 ### Logging in from the app
 
