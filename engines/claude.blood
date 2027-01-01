@@ -415,7 +415,8 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     let why = text_at(v, "result")
     // Some failures come without a result, only as a list.
     if why.is_empty() && v.get_view("errors") is .Some(all) && all.at_view(0) is .Some(e) { why = e.as_str() ?? "" }
-    read.ending = .Some(if bad { classify(read.fault, number_at(v, "api_error_status"), why) } else { Ending.Done })
+    let status = number_at(v, "api_error_status")
+    read.ending = .Some(if !bad { Ending.Done } else if status == 0 && text_at(v, "api_error") == "connection_failed" { Ending.Offline } else { classify(read.fault, status, why) })
 }
 
 /// How Claude Code says that the conversation is not in its folder, or not the message in it from where it goes on.

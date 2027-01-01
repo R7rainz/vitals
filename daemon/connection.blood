@@ -1,0 +1,69 @@
+/// Agents whose model could not be reached: when to look again whether the connection is back, once for all of them, and when that is no use.
+/// `pause.blood` lets them wait and go on.
+namespace vitals.daemon
+
+/// What the person reads meanwhile, and when it goes on.
+const NO_CONNECTION: str = "Waits for the connection, and goes on by itself when it is back"
+const CONNECTED: str = "Goes on, the connection is back"
+const NEVER_REACHED: str = "The model cannot be reached, though there is a connection. Something may be in the way, such as a firewall or a VPN. Send your message again to try once more"
+
+/// From the first look to the second. Each wait is twice the one before, up to the longest.
+const FIRST_WAIT_MS: u64 = 10_000
+const LONGEST_WAIT_MS: u64 = 60_000
+/// Least time between two looks. The person may write, or a turn may end, at any time in between, and then it looks at once.
+const LEAST_WAIT_MS: u64 = 3_000
+
+/// Most times in a row that work goes on and comes to nothing, though something answers at the address.
+const MAX_VAIN: u64 = 3
+
+/// What the planner remembers about the connection.
+struct Looks {
+    /// See `addresses_for`.
+    gateway: str = ""
+    /// How many in a row, and when the last was.
+    many: u64 = 0
+    last: u64 = 0
+    /// Whether this is one of them, and what it found at each address.
+    now: bool = false
+    found: Map<str, bool> = Map.new()
+}
+
+/// Begins a round of the planner. `lost` is whether anybody waits for the connection.
+fn Looks.begin(mut l: Looks, lost: bool, now: u64) {
+    if !lost { l.many = 0 }
+    l.now = lost && vitals.core.has_passed(l.last, now, LEAST_WAIT_MS)
+    l.found = Map.new()
+    if l.now {
+        l.many += 1
+        l.last = now
+    }
+}
+
+/// When to look again, after this round found nothing or came too soon.
+fn Looks.next(l: Looks) -> u64 {
+    if !l.now { return l.last + LEAST_WAIT_MS }
+    let wait = FIRST_WAIT_MS
+    for _ in 1..l.many { wait = std.num.min(wait * 2, LONGEST_WAIT_MS) }
+    l.last + wait
+}
+
+/// Whether the work of `a` can reach a model again.
+fn Looks.reaches(mut l: Looks, a: vitals.core.Agent) -> bool needs { vitals.core.Hub, std.sys.Fs, std.sys.Process } {
+    if !l.now { return false }
+    for address in vitals.accounts.addresses_for(vitals.core.Hub.home(), l.last / 1000, model_of(a), a.session_account, l.gateway) {
+        let there = l.found.get_cloned(address) ?? vitals.accounts.is_reached(address)
+        l.found.insert(address.clone(), there)
+        if there { return true }
+    }
+    false
+}
+
+/// How often in a row it went on because the connection was back, and then got nothing done.
+priv fn went_in_vain(home: str, id: str) -> u64 needs { std.sys.Fs } {
+    let many: u64 = 0
+    let _ = vitals.core.walk_back(home, id, { e =>
+        if e.kind == "user" && e.text == CONNECTED { many += 1 }
+        !(e.kind is "say" | "tool" | "done" | "error" | "stopped") && !(e.kind == "user" && e.text != CONNECTED)
+    }) ?? 0
+    many
+}

@@ -1,6 +1,6 @@
-"""What the real ./vitals does when a limit is nearly reached, checked from outside with stand-ins for the engines.
+"""What the real ./vitals does when a limit is nearly reached or the connection is gone, checked from outside with stand-ins for the engines.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/at_limit_test.py"""
-import json, os, sys, time, unittest
+import http.server, json, os, sys, threading, time, unittest
 
 import daemon_test
 
@@ -168,6 +168,84 @@ say(type="result", is_error=False, result="ok")
         # It said nothing about it and did not read it, so it gets a turn of its own.
         self.assertTrue(self.until(lambda: self.agent(id)["turns"] == 2 and self.agent(id)["state"] == "idle"), self.agent(id))
         self.assertEqual(sum("Paint it" in json.dumps(run) for run in seen()), 1)
+
+    def service(self, port=0):
+        """Something that answers, as the service of a model does to anybody: with a refusal. Returns its port."""
+        class Refuses(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self): self.send_response(404), self.end_headers()
+            def log_message(self, *_): pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Refuses)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close), self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def claude_without_connection(self):
+        """A Claude Code that ends as 2.1.358 does when nothing answers, until there is a file `up`. Returns a port where nobody listens."""
+        fake = f"{self.home}/fake-claude"
+        with open(fake, "w") as f:
+            f.write(f"""#!{sys.executable}
+import json, os, sys
+say = lambda **v: print(json.dumps(v), flush=True)
+first = json.loads(sys.stdin.readline())["message"]["content"]
+with open({self.home!r} + "/asked", "a") as f: f.write(json.dumps(first) + "\\n")
+say(type="system", subtype="init", session_id="11111111-2222-4333-8444-555555555555")
+if os.path.exists({self.home!r} + "/refuses"): say(type="result", is_error=True, api_error_status=529, result="API Error: 529 Overloaded")
+elif os.path.exists({self.home!r} + "/up"): say(type="assistant", message=dict(content=[dict(type="text", text="Painted")])), say(type="result", is_error=False, result="Painted")
+else: say(type="result", is_error=True, api_error_status=None, api_error="connection_failed", result="API Error: Can't reach the API server")
+""")
+        os.chmod(fake, 0o755)
+        self.put("accounts.json", json.dumps([{"id": id, "kind": "claude", "config_dir": f"{self.home}/{id}"} for id in ("one", "two")]))
+        free = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+        port = free.server_address[1]
+        free.server_close()
+        os.environ["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}"
+        self.addCleanup(os.environ.pop, "ANTHROPIC_BASE_URL", None)
+        self.again(fake)
+        return port, lambda: [json.loads(line) for line in self.read(f"{self.home}/asked").splitlines()]
+
+    def test_work_waits_for_the_connection_also_through_a_restart(self):
+        port, asked = self.claude_without_connection()
+        id = self.new("Paint it")
+        a = self.wait(id, "queued", "failed") if self.until(lambda: self.agent(id)["paused"]) else self.agent(id)
+        self.assertEqual((a["state"], a["paused"], a["resumes"], a["doing"]), ("queued", True, 0, "Waits for the connection, and goes on by itself when it is back"))
+        # The other login is no help, and nothing is started to find out.
+        time.sleep(4)
+        self.assertEqual(len(asked()), 1)
+        self.proc.kill(), self.proc.wait(20)
+        os.environ["VITALS_CLAUDE"] = f"{self.home}/fake-claude"
+        self.addCleanup(os.environ.pop, "VITALS_CLAUDE", None)
+        self.start()
+        self.assertEqual((self.agent(id)["paused"], self.agent(id)["state"]), (True, "queued"))
+        # What is written meanwhile is read with it.
+        self.assertEqual(self.call("POST", f"/api/agents/{id}/prompt", {"text": "Use blue", "mode": "auto"})[0], 200)
+        self.assertEqual(len(asked()), 1)
+        self.service(port), self.put("up", "1")
+        a = self.wait(id, "idle", seconds=90)
+        self.assertEqual((a["paused"], len(asked())), (False, 2), asked())
+        self.assertTrue("Paint it" in asked()[1] and "Use blue" in asked()[1] and "there was no connection" in asked()[1], asked()[1])
+        self.assertEqual([e["text"] for e in self.events(id, "user")], ["Paint it", "Goes on, the connection is back"])
+        self.assertEqual(len(self.events(id, "paused")), 1)
+
+    def test_writing_looks_at_once_and_stop_ends_the_wait(self):
+        port, asked = self.claude_without_connection()
+        id, other = self.new("Paint it"), self.new("Dry it")
+        self.assertTrue(self.until(lambda: self.agent(id)["paused"] and self.agent(other)["paused"]))
+        self.call("POST", f"/api/agents/{other}/stop", {})
+        self.assertEqual((self.agent(other)["paused"], self.agent(other)["state"]), (False, "stopped"))
+        time.sleep(30)  # by now it looks only every 20 to 40 seconds
+        self.service(port), self.put("up", "1")
+        self.call("POST", f"/api/agents/{id}/prompt", {"text": "Use blue", "mode": "auto"})
+        self.wait(id, "idle", "failed", seconds=8)
+        self.assertEqual((self.agent(id)["state"], self.agent(other)["state"]), ("idle", "stopped"))
+        self.assertEqual(sum("Dry it" in a for a in asked()), 1)
+
+    def test_a_service_that_answers_with_a_refusal_is_a_failure_as_before(self):
+        port, asked = self.claude_without_connection()
+        self.service(port), self.put("refuses", "1")
+        id = self.new("Paint it")
+        a = self.wait(id, "failed", "queued") if self.until(lambda: self.agent(id)["state"] == "failed") else self.agent(id)
+        self.assertEqual((a["state"], a["paused"], len(asked())), ("failed", False, 1), a)
 
 
 if __name__ == "__main__":

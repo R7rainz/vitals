@@ -192,6 +192,15 @@ priv fn end(fault: str, status: u64) -> Option<Ending> {
     std.mem.take(mut read.ending)
 }
 
+test "without a connection the work waits, and every answer of a server is a failure as before" {
+    // As Claude Code 2.1 ends when nothing answers, and when something refuses.
+    for (code, status, waits) in [("connection_failed", "null", true), ("connection_failed", "502", false), ("request_forbidden", "403", false), ("", "529", false)] {
+        let read = ClaudeRead { account: "main" }
+        let _ = translate(mut read, "{\"type\":\"result\",\"is_error\":true,\"api_error_status\":$status,\"api_error\":\"$code\",\"result\":\"API Error: words\"}")
+        assert (read.ending is .Some(.Offline)) == waits && (read.ending is .Some(.Failed(_))) != waits
+    }
+}
+
 test "the code of a failure counts more than its words" {
     assert end("authentication_failed", 0) is .Some(.AccountDown { reason: "login", .. }) && end("account_on_hold", 403) is .Some(.AccountDown { reason: "login", .. })
     assert end("rate_limit", 429) is .Some(.AccountDown { reason: "limit", .. }) && end("billing_error", 400) is .Some(.AccountDown { reason: "limit", .. })

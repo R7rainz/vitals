@@ -1,0 +1,33 @@
+/// Whether the services behind the accounts can be reached at all. It asks for nothing but a sign of life, with no key and no login, so it uses
+/// nothing up and starts no work.
+namespace vitals.accounts
+
+/// Longest wait for one address. Whoever asks waits that long.
+const ANSWER_SECONDS: u64 = 5
+
+/// curl's word for a certificate that it does not trust. Somebody answered, and what runs next says it better.
+const BAD_CERTIFICATE: u8 = 60
+
+/// The addresses that work with `model` needs one of, in the order of `ready`. Nothing after a Claude login: work that lost its connection there
+/// waits for that one, see `Ending.Offline`. `gateway` is where Claude Code goes instead of its own address, or empty.
+pub fn addresses_for(home: str, now: u64, model: str, current: str, gateway: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = load(home) ?? return out
+    for id in ready_order(all, load_health(home), now, model, current) {
+        let .Some(a) = all.find({ a => a.id == id }) else { continue }
+        let address = if a.kind == "claude" && !gateway.is_empty() { gateway.clone() } else { a.base() ?? "" }
+        if !address.is_empty() && !out.contains(address) { out.push(move address) }
+        if a.kind == "claude" { break }
+    }
+    out
+}
+
+/// Whether anything answers there, whatever it says.
+// shortcut: it does not know a proxy that only Claude Code's own settings name. Stop and sending again start work without this question.
+pub fn is_reached(address: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    cmd.args = ["-q", "--silent", "--head", "--globoff", "--output", "/dev/null", "--max-time", "$ANSWER_SECONDS", "--proto", "=https,http", "--url", address.clone()]
+    cmd.timeout_ns = (ANSWER_SECONDS + 1) * 1_000_000_000
+    let done = std.sys.Process.run_status(cmd) ?? return false
+    done.status is .Code { code } && (code == 0 || code == BAD_CERTIFICATE)
+}
