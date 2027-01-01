@@ -36,3 +36,27 @@ test "a chat counts as shown while a window shows it, and a look leaves nothing 
         assert !is_shown(home, "a1")
     }
 }
+
+test "text in a box is held apart from the chat on the screen, also for a chat that has not begun" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        std.sys.Fs.make_dir_all(agent_dir(home, "a1"))?
+        assert !is_typed(home, NEW_CHAT) && !is_safe_id(NEW_CHAT)
+        let ids = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move ids)
+        scope {
+            let window = fork { hold_typed(home, ids) }
+            for id in [NEW_CHAT, "a1"] {
+                let _ = ids.try_send(id.clone())
+                for _ in 0..200 { if is_typed(home, id) { break } else { std.sys.Clock.sleep(std.time.millis(10)) } }
+                assert is_typed(home, id) && !is_shown(home, id)
+            }
+            assert !is_typed(home, NEW_CHAT)
+            std.sync.Channel.close(ids)
+            window.join_ok()
+        }
+        assert !is_typed(home, "a1")
+    }
+}

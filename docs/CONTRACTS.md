@@ -505,7 +505,8 @@ A lead closes a helper with `stop_helper` once that has finished. On one that wo
 second one closes it. Refused, with the reason, for a helper that works, waits, asks something, failed or was cut off, whose check fails, that
 has a reminder or an automation, that the person has open, or that they ever used themselves: wrote to it, opened it, brought it back from the
 deleted chats, changed its name or settings, or undid what it did. An app says what it shows with a shared lock on
-`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. When a lead is faster than that lock, the app opens the chat
+`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. In the same way `.typed.lock` there, or in `<home>` for a chat
+that has not begun, says that unsent text stands in its box, and an app that opens leaves that text in `drafts.json` to it. When a lead is faster than that lock, the app opens the chat
 again. No tool deletes. A closed lead opens by itself when one of its helpers brings a result.
 
 The person can close every chat in which no turn runs. An open question stays in it, but one about a step (`asks_step`) belongs to a turn that

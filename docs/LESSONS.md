@@ -265,3 +265,5 @@ start one.
   came with the next. Whatever has to be true together goes into one event, and nothing is written over what the event before still needs.
 - **Two windows that became a new version together lost one of their texts.** `drafts.json` has one text for a chat and one for all new ones, and only the
   memory of each window told them apart. What a program hands on to the next one goes where nobody else writes. Test it with two that both have something.
+- **A new window had the unsent text of one that was still open.** `drafts.json` was made for a window that is gone, and nobody asked whether it is. A lone
+  letter in a box, once in 85 runs, was the only sign. Before you read what another process left, ask whether it still has it: with a lock, not a pid.

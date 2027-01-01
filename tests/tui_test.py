@@ -554,6 +554,31 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}
         with open(f"{self.home}/data/drafts.json") as f:
             self.assertEqual(json.load(f), {})
 
+    def test_unsent_text_stays_in_its_window_until_that_is_gone(self):
+        first = self.open()
+        first.keys("step mauve", ENTER)
+        self.see(first, "Test answer from one", 15)
+        first.keys("for this chat")
+        new = self.open(words=("new",))
+        self.see(new, "What should be done in")
+        new.keys("for a new one")
+        time.sleep(1.5)  # both lie on the disk
+        for app in (first, new):
+            app.read(0.1)
+        with open(f"{self.home}/data/drafts.json") as f:
+            self.assertEqual(sorted(json.load(f).values()), ["for a new one", "for this chat"])
+        second = self.open()
+        shown = self.see(second, "Write to step mauve")
+        for text in ("for this chat", "for a new one"):
+            self.assertNotIn(squeeze(text), shown)
+        # A window without text takes none from the others when it ends.
+        second.keys(ESC, "q")
+        self.assertEqual(second.end(), 0)
+        os.kill(first.pid, signal.SIGKILL)
+        again = self.open()
+        self.see(again, "for this chat")
+        self.see(new, "for a new one")
+
     def test_work_cut_off_by_a_crash_goes_on(self):
         app = self.open()
         self.see(app, "No agents yet")

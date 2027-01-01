@@ -7,11 +7,25 @@ namespace vitals.tui
 const SAVE_EVERY: u64 = 1000
 /// Between keys there is time. The screen is drawn once a second at least, so nothing typed is only in memory for longer.
 const SAVE_IDLE: u64 = 250
-/// What was sent goes from the disk soon: a window that opens in between would take the rest of it for something the person still writes.
-const SAVE_GONE: u64 = 100
 
 pub fn load_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
     std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/drafts.json") ?? "{}") ?? Map.new()
+}
+
+/// Those that stand in the box of no other window. The person would have such a text in two boxes, and could send it twice. When that window is
+/// gone, also by a crash, the next one finds it.
+fn free_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
+    let all = load_drafts(home)
+    for id in [k.clone() for k in all.keys()] { if vitals.core.is_typed(home, name_of_box(id)) { let _ = all.remove(id) } }
+    all
+}
+
+priv fn name_of_box(id: str) -> str { if id.is_empty() { vitals.core.NEW_CHAT.clone() } else { id.clone() } }
+
+/// The chat whose box has text in this window, also while that is on its way, for `vitals.core.hold_typed`.
+fn App.typed_in(a: App) -> str {
+    let id = a.box.of ?? return ""
+    if a.drafts.contains(id) { name_of_box(id) } else { "" }
 }
 
 pub fn App.set_draft(mut a: App, id: str, text: str) {
@@ -22,10 +36,26 @@ pub fn App.set_draft(mut a: App, id: str, text: str) {
 
 /// Whether it is time to write what changed. Runs with every drawing.
 fn App.saves_now(mut a: App) -> bool {
-    let gone = a.unsaved.items_view().any({ id => !a.drafts.contains(id) })
-    let wait = if gone && !a.save_failed { SAVE_GONE } else if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
+    let wait = if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
     a.by_key = false
+    // What was sent goes from the disk at once, whatever the clock says: this window lets go of the box now, and the next one would take what
+    // lies there for unsent.
+    if !a.save_failed && a.unsaved.items_view().any({ id => !a.drafts.contains(id) }) { return true }
     !a.unsaved.is_empty() && vitals.core.has_passed(a.saved_at, a.now, wait)
+}
+
+/// Runs with every drawing. The box is held before its text is on the disk, and until it is gone from there.
+fn App.keep_drafts(mut a: App, home: str, typed: std.sync.Channel<str>) needs { std.sys.Fs } {
+    if !a.typed_in().is_empty() { a.tell_typed(typed) }
+    a.save_drafts(home, false)
+    a.tell_typed(typed)
+}
+
+priv fn App.tell_typed(mut a: App, typed: std.sync.Channel<str>) {
+    let now = a.typed_in()
+    if now == a.typed_told { return }
+    let _ = typed.try_send(now.clone())
+    a.typed_told = now
 }
 
 /// Writes changed drafts, not too often unless it is `last`.
@@ -56,7 +86,7 @@ fn App.hand_on_drafts(a: App, home: str) needs { std.sys.Fs, std.sys.Process } {
 /// Takes them, once. If they could not be written, what the windows share has to do.
 fn take_drafts(home: str) -> Map<str, str> needs { std.sys.Fs, std.sys.Process } {
     let path = own_drafts(home)
-    let own = std.json.decode<Map<str, str>>(std.sys.Fs.read_text(path) ?? "") ?? load_drafts(home)
+    let own = std.json.decode<Map<str, str>>(std.sys.Fs.read_text(path) ?? "") ?? free_drafts(home)
     let _ = try std.sys.Fs.remove(path)
     own
 }

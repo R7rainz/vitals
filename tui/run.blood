@@ -62,6 +62,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         defer std.sync.Channel.release(move files)
         let shown = std.sync.Channel.new<str>(0)
         defer std.sync.Channel.release(move shown)
+        let typed = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move typed)
         let beats = std.sync.Channel.new<i64>(1)
         defer std.sync.Channel.release(move beats)
         let mux = terminal.caps_from_env().mux
@@ -69,7 +71,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         let vars = std.sys.Env.vars()
         let waker = wake.waker()
         let view = load_view(at.home)
-        let drafts = if beside.follows { take_drafts(at.home) } else { load_drafts(at.home) }
+        let drafts = if beside.follows { take_drafts(at.home) } else { free_drafts(at.home) }
         // The console of Linux without a desktop has no dots in its letters. No other terminal says so.
         let look = Look { dots: (std.sys.Env.var("TERM") ?? "") != "linux" }
         // One that lies where it was built is for whoever builds it: nothing changes under them.
@@ -84,6 +86,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
             let filer = fork { make_calls(at, clipboard, vars, files, inbox.sink(), waker) }
             let pane_opener = fork { keep_panes(opener, panes, inbox.sink(), waker) }
             let shower = fork { vitals.core.hold_shown(at.home, shown) }
+            let typist = fork { vitals.core.hold_typed(at.home, typed) }
             let clock = fork { keep_time(beats, inbox.sink(), waker) }
             let status = tui.run(
                 mut screen, mut app, config, wake, inbox,
@@ -110,7 +113,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                         a.shown_told = a.shown()
                         let _ = shown.try_send(a.shown_told.clone())
                     }
-                    a.save_drafts(at.home, false)
+                    a.keep_drafts(at.home, typed)
                     // A pane is not where the person left the app.
                     if a.beside.mark.is_empty() { a.save_view(at.home) }
                 },
@@ -147,6 +150,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
             filer.cancel()
             clock.cancel()
             shower.cancel()
+            typist.cancel()
             status
         }
         // It never drew anything, which is so only without a terminal.

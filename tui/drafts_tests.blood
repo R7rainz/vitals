@@ -1,0 +1,39 @@
+/// Who has an unsent text when several windows are open.
+namespace vitals.tui
+
+test "a text stays with the window that has it in its box, and the next one finds it once that is gone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        for id in ["a", "b"] { std.sys.Fs.make_dir_all(vitals.core.agent_dir(home, id))? }
+        // Of a window that is gone.
+        std.sys.Fs.write("$home/drafts.json", b"{\"b\":\"old\"}")?
+        for id in ["", "a"] {
+            let app = App { now: 10_000 }
+            app.box = Box { of: .Some(id.clone()) }
+            assert app.typed_in().is_empty()
+            // The first letter is saved at once, the rest later.
+            app.set_draft(id, "s")
+            let ids = std.sync.Channel.new<str>(0)
+            defer std.sync.Channel.release(move ids)
+            scope {
+                let window = fork { vitals.core.hold_typed(home, ids) }
+                app.keep_drafts(home, ids)
+                for _ in 0..200 { if vitals.core.is_typed(home, app.typed_told) { break } else { std.sys.Clock.sleep(std.time.millis(10)) } }
+                let found = free_drafts(home)
+                assert !found.contains(id) && found.get_cloned("b") == .Some("old") && load_drafts(home).contains(id)
+                // It is sent in the same moment: nothing is left on the disk when the box is let go.
+                app.set_draft(id, "")
+                app.keep_drafts(home, ids)
+                assert !load_drafts(home).contains(id) && app.typed_told.is_empty()
+                // Written again, and then the window is gone.
+                app.set_draft(id, "half a thought")
+                app.save_drafts(home, true)
+                std.sync.Channel.close(ids)
+                window.join_ok()
+            }
+            assert free_drafts(home).get_cloned(id) == .Some("half a thought")
+        }
+    }
+}
