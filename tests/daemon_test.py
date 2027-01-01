@@ -1464,6 +1464,33 @@ say(type="assistant", message={"content": [{"type": "text", "text": "The answer 
         self.assertEqual((self.told(lead, "mix"), len(self.reports(lead))), ([1], 1))
         self.assertIn(f"({slow}): was stopped", self.reports(lead)[0])
 
+    def stays_stopped_after(self, path, body):
+        """A stopped lead with results that it has not heard. What the person does to its chat is no turn, so it says nothing yet."""
+        self.claude_that(self.PIECES + 'if prompt == "paint": open("work.txt", "a").write("line\\n")\n')
+        repo, _ = self.project()
+        lead = self.in_project(repo, "paint")
+        self.wait(lead, "idle")
+        quick, slow = self.helper(lead, "mix"), self.helper(lead, "bake")
+        self.wait(quick, "idle"), self.wait(slow, "working")
+        self.call("POST", f"/api/agents/{lead}/stop")
+        self.wait(slow, "stopped"), self.wait(lead, "stopped")
+        status, answer = self.call("POST", f"/api/agents/{lead}/{path}", body(lead))
+        self.assertEqual(status, 200, answer)
+        self.until(lambda: self.agent(lead)["state"] not in ("working", "queued", "stopped"), seconds=10)
+        time.sleep(1)
+        self.assertEqual((self.agent(lead)["turns"], self.reports(lead)), (1, []), self.agent(lead)["doing"])
+        # It is still owed, and comes with the next word of the person.
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "go"})
+        self.assertTrue(self.until(lambda: self.reports(lead), seconds=10))
+        self.assertEqual((self.told(lead, "mix"), len(self.reports(lead))), ([1], 1))
+        self.assertIn(f"({slow}): was stopped", self.reports(lead)[0])
+
+    def test_an_undo_does_not_start_a_stopped_lead(self):
+        self.stays_stopped_after("undo", lambda lead: {"seq": self.events(lead, "changed")[0]["seq"], "sure": True})
+
+    def test_a_compact_does_not_start_a_stopped_lead(self):
+        self.stays_stopped_after("compact", lambda lead: {"wish": ""})
+
     def test_a_helper_whose_server_was_stopped_has_done_its_work_all_the_same(self):
         self.claude_that(self.PIECES)
         for by_lead in (False, True):
