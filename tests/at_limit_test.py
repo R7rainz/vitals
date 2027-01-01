@@ -1,6 +1,6 @@
 """What the real ./vitals does when a limit is nearly reached or the connection is gone, checked from outside with stand-ins for the engines.
 No network and no AI account needed. Usage: ./build.sh && python3 tests/at_limit_test.py"""
-import http.server, json, os, sys, threading, time, unittest
+import http.server, json, os, signal, sys, threading, time, unittest
 
 import daemon_test
 
@@ -62,6 +62,17 @@ class AtTheLimit(unittest.TestCase):
         self.start()
         time.sleep(2)
         self.assertEqual(len(self.sent(id, "step step")), 1)
+
+    def test_it_goes_once_after_a_sleep(self):
+        self.nearly_out(8)
+        id = self.new("step")
+        self.wait(id, "idle")
+        self.put_off(id, "step step")
+        # As good as asleep: nothing of it runs while the time passes.
+        self.proc.send_signal(signal.SIGSTOP)
+        time.sleep(max(self.over - time.time(), 0) + 3)
+        self.proc.send_signal(signal.SIGCONT)
+        self.goes_once(id, "step step", 70)
 
     def test_the_newest_word_about_the_limit_counts(self):
         self.nearly_out(8)
