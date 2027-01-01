@@ -153,7 +153,11 @@ priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
     if s.pulse is .Some(p) && s.items[p].began == 0 && !(e.kind is "user" | "message" | "waits" | "wake" | "copy" | "setup" | "paused" | "closed" | "opened" | "busy" | "behind" | "ran" | "later") { s.items[p].began = e.ts }
     match e.kind {
         // What is put off stands over the box, from the record of the agent.
-        "limit" | "session" | "opened" | "busy" | "behind" | "later" => {}
+        "limit" | "session" | "opened" | "busy" | "behind" => {}
+        "later" => for text in e.waited() {
+            let said = clean(text, true)
+            if s.waiting.find_index({ w => w.from == "you" && w.text == said }) is .Some(i) { let _ = try s.waiting.remove(i) }
+        }
         "tool" => s.add_step(e)
         "think" => s.add_thought(e)
         "result" => s.end_step(e)

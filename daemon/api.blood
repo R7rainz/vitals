@@ -280,8 +280,8 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                 R_EVENTS => events(req, agent.id)
                 R_PROMPT => prompt(req, agent)
                 R_LATER => {
-                    let ask = req.json<NewPrompt>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
-                    try { put_off(agent.id, ask.text, if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? })? } catch { No { status, message } => return problem(status, message) }
+                    let ask = req.json<PutOff>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+                    try { if ask.waiting { put_off_waiting(agent.id)? } else { put_off(agent.id, ask.text, if ask.mode.is_empty() { "" } else { known_mode(ask.mode)? })? } } catch { No { status, message } => return problem(status, message) }
                     Schedule.look()
                     current(agent.id)
                 }

@@ -34,6 +34,10 @@ priv fn hear_daemon(came: std.bytes.Bytes, alone: std.sync.Shared<std.sync.Mutex
     loop {
         for line in vitals.core.take_lines(mut rest, MAX_LINE) {
             let note = std.json.decode<Note>(line) ?? continue
+            if note.back {
+                if std.sync.Shared.with_mutex(mail, { mut b => b.call_back(note.id) }) is .Some(e) { emit(e) }
+                continue
+            }
             let is_read = std.sync.Shared.with_mutex(mail, { mut b =>
                 b.add(note)
                 b.is_read

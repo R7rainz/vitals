@@ -12,6 +12,8 @@ pub struct Note {
     pub yours: bool = false
     /// Set when the note `id`, which came before, is to be read at once. It says nothing else.
     pub now: bool = false
+    /// Set when the person puts the note `id` off. It says nothing else.
+    pub back: bool = false
     /// Set when the engine, which has answered, may do no further step: the chat may do less by now than this process. It says nothing else.
     pub hold: bool = false
 }
@@ -38,12 +40,18 @@ pub struct Notebook {
     request: Option<Note> = .None
     /// The one that the person wants read at once.
     wanted: u64 = 0
+    /// Those that an engine has got, and those of them that the person wants back.
+    sent: Vec<u64> = []
+    backs: Vec<u64> = []
     /// Whether the engine reads notes at all.
     is_read: bool = true
     holds: bool = false
     /// Commands that have outlived their engine, see `cut_from_commands`.
     left: Vec<vitals.core.Seen> = []
 }
+
+/// From the runner only, never saved: an engine has not read the message `call` and never will.
+pub const GIVEN_BACK: str = "back"
 
 /// In the `why` of its `read` event. What was done before it is no part of it.
 const REQUEST: str = "request"
@@ -63,8 +71,26 @@ fn Notebook.add(mut b: Notebook, n: Note) {
     b.unread.push(n.clone())
 }
 
-/// Those that are not among `passed`.
-fn Notebook.new_since(b: Notebook, passed: Vec<u64>) -> Vec<Note> { b.unread.filter { n => !passed.contains(n.id) } }
+/// Those that are not among `passed`. The engine has them from here on.
+fn Notebook.new_since(mut b: Notebook, passed: Vec<u64>) -> Vec<Note> {
+    let new = b.unread.filter { n => !passed.contains(n.id) }
+    for n in new { if !b.sent.contains(n.id) { b.sent.push(n.id) } }
+    new
+}
+
+/// The person wants the note `id` back. At once when no engine has it, which the event says. Else the engine is asked, see `backs`.
+fn Notebook.call_back(mut b: Notebook, id: u64) -> Option<vitals.core.Event> {
+    if !b.sent.contains(id) { return b.give_back(id) }
+    b.backs.push(id)
+    .None
+}
+
+/// It will not be read. Nothing when it was.
+fn Notebook.give_back(mut b: Notebook, id: u64) -> Option<vitals.core.Event> {
+    if !b.unread.any({ n => n.id == id }) { return .None }
+    b.unread.retain({ n => n.id != id })
+    .Some(vitals.core.Event { kind: GIVEN_BACK, call: "$id" })
+}
 
 /// Whether the person waits for one of them to be read, and whether they pressed Ctrl+C for one.
 fn Notebook.hurries(b: Notebook) -> (bool, bool) { (b.unread.any({ n => n.yours }), b.unread.any({ n => n.id == b.wanted })) }

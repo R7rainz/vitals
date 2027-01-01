@@ -29,7 +29,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `why` = `you`, empty when it came from its lead, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
 | `wake` | its next reminder changed | `text` = what it is, `detail` = Unix milliseconds, empty when none is left |
-| `later` | the person put a message off until a limit starts over, or took it back. It says nothing about the turn | `text` = all that is put off in this chat now, empty when it was taken back, `mode` = the one they saw, `call` = the number of the `later` event it replaces, 0 for none |
+| `later` | the person put a message off until a limit starts over, or took it back. It says nothing about the turn | `text` = all that is put off in this chat now, empty when it was taken back, `mode` = the one they saw, `call` = the number of the `later` event it replaces, 0 for none, `detail` = the messages that waited for the turn to end and that it puts off, as `["text"]`: they wait for that no more |
 | `closed` | the chat left every list, with all it has | `why` = `you` or the lead that did it, `text` |
 | `opened` | it is back in the lists, because somebody opened it or has something for it, which then follows. A `user` or a `message` event alone opens it too | `why` = `you`, or who has something for it |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
@@ -40,6 +40,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `stopped` | stopped on purpose, or cut off because Vitals or the computer stopped | `text`, `why` = `cut_off` when nobody asked for it, `next` when it only made room for the person's next message, because the engine could not read that in this turn. What other agents sent stays then and gets its turn after that. After any other stop it starts no turn and goes along with the next prompt, except for a reminder, which is dropped. `call` = the command in the background that ended with it. `detail` = `unchecked` when the project's check has still to run for what it changed, here and in `done` |
 | `done` | the turn ended | `text`, `why` = `answered` when commands of the agent still run in the background: its engine stays and takes the next message, and the agent stays `working` with `answered` set. `why` = `shortened` when it was `/compact` and a summary took the place of the conversation: `text` has the tokens before and after, `call` and `account` name the conversation that counts from then on, empty for a new one, and `Agent.shortened` is true. A `note` with that `why` says that Claude Code did it by itself. `why` = `over` when the last of them ended and nothing followed, or was ended |
 | `held` | from the runner only, never saved: its engine has answered and does no further step, see "After an answer" below | `detail` = the commands that outlived Claude Code, `[{"pid","start"}]` |
+| `back` | from the runner only, never saved: the engine has not read a message it had got, and never will | `call` = the number of the note |
 | `behind` | the commands that the agent runs in the background changed | `call` = how many, `text` = the newest, `detail` = when that began, in Unix milliseconds, `why` = how one ended, when the engine says that before it goes on |
 | `woke` | such a command ended after the answer, and the agent goes on by itself. No new turn, and an open question stays open | `text` = what ended, `mode` = the one it goes on with, only when that is in a new process |
 
@@ -369,6 +370,9 @@ message off until one has.
 - **When it goes is kept nowhere.** The planner asks the newest limits each time, at the end of every turn too. So it goes earlier or later when a limit does.
 - **It goes once.** `Agent.later_seq` is the number of the `later` event that has the text. Sending, changing and taking back name it, and
   `Agent.takes` drops an event that names an older one. The `user` or `message` event that sends it also takes it off: there is no moment between the two.
+- **One that waits can be put off too.** Claude Code has it by then and has to give it back: `cancel_async_message` with `cancelled` = true is the only sure
+  sign that it never reads it (tried with 2.1.358). The runner then prints `back`, and only after that the message leaves the line. One `later` event puts
+  it off and ends its waiting.
 - **It is no answer.** While a question is open it waits for that. While the agent works it becomes a `message` as any other.
 - **Stop leaves it.** It was no part of the work. A restart leaves it too.
 
@@ -698,7 +702,7 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `POST /api/automations/{id}/run` | | Automation, as it was before. Runs now, also when it is off and without `only_if`. `next` stays. The chat it started comes as `last_agent` with `event: automation`. 409 while the last run is still going or its chat is busy |
 | `DELETE /api/automations/{id}` | `?by=ID` when an agent asks | `{}`. Its chats stay. For an agent 202 with `{question}`, and nothing is deleted before the yes |
 | `POST /api/agents/{id}/prompt` | `{text,from?,question?,mode?}` | Agent. `mode` is the one the person saw, see [Modes](#modes). 409 when `question` is no longer the open one. 507 when it cannot be saved, such as on a full disk. Then nothing was started. The same for every call that starts something |
-| `POST /api/agents/{id}/later` | `{text,mode?}` | Agent. Puts `text` off behind what is put off there already, see "Putting a message off". 409 when an account has room. `later: true` in `POST /api/agents` does the same with the `prompt` of a new chat |
+| `POST /api/agents/{id}/later` | `{text,mode?}`, or `{waiting: true}` | Agent. Puts `text` off behind what is put off there already, or what the person wrote and the agent has not read, see "Putting a message off". 409 when an account has room, or when it has read all of that. Takes up to 3 seconds. `later: true` in `POST /api/agents` does the same with the `prompt` of a new chat |
 | `DELETE /api/agents/{id}/later` | | `{text}`, all that was put off. Nothing is put off any more. 409 when it has been sent |
 | `POST /api/agents/{id}/run` | `{command}` | Agent. Runs a command of the person in the folder of the chat, at once and beside its turn. 409 when 8 run there. `run` in `POST /api/agents` does the same in a new chat, which needs no `prompt` then |
 | `DELETE /api/agents/{id}/run` | | Agent. Ends all of them in this chat |

@@ -517,6 +517,7 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
         // Not into a process that still has the model of before.
         if turn.check.is_empty() && !turn.shortens && r.setup == setup { pass_notes(mut r.child, turn, mut r.passed) }
         r.hurry()
+        r.call_back()
         r.look_if_due()
         // What came with an answer before is dealt with first.
         if r.lines.is_empty() { open = r.read_more(POLL_NS) }
@@ -527,6 +528,10 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
             if e.kind == "read" {
                 if !e.ok { r.hurried_at = 0; continue }
                 if mine > 0 && e.call == "$mine" { mine = 0 } else { let _ = heard(turn.agent, e) }
+                continue
+            }
+            if e.kind == vitals.engines.GIVEN_BACK {
+                Queue.gave_back(turn.agent, std.num.parse_u64(e.call) ?? 0)
                 continue
             }
             if e.kind == "tool" {

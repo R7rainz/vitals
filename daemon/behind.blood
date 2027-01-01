@@ -18,8 +18,9 @@ struct Runner {
     lines: Vec<str> = []
     /// Whether it has stayed behind an answer.
     kept: bool = false
-    /// Messages it was handed.
+    /// Messages it was handed, and those of them that it was asked to give back.
     passed: Vec<u64> = []
+    called_back: Vec<u64> = []
     /// The one it was told to read at once, and when.
     hurried: u64 = 0
     hurried_at: u64 = 0
@@ -316,7 +317,7 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
             if e.kind is "done" | "error" | "paused" {
                 over = true
                 said = if e.kind == "done" { "The command in the background ended" } else { "${if e.text.is_empty() { "Claude Code ended unexpectedly" } else { e.text.clone() }}. With it ended the command in the background" }
-            } else if !e.kind.is_empty() {
+            } else if !e.kind.is_empty() && e.kind != vitals.engines.GIVEN_BACK {
                 let ended = if e.kind == "behind" { e.why.clone() } else { "" }
                 take_in(id, move e, r.began)
                 // Before it has asked its model with that.

@@ -6,7 +6,7 @@ const LATER_KEY: str = "Ctrl+R"
 
 /// What the key does right now.
 @derive(Copy)
-enum LaterAct { Nothing, PutOff, TakeBack }
+enum LaterAct { Nothing, PutOff, PutOffWaiting, TakeBack }
 
 /// The accounts and how full they are, as the daemon knows them.
 fn limits_of(w: vitals.daemon.Widgets) -> (Vec<vitals.accounts.Account>, Vec<vitals.accounts.Health>) {
@@ -30,13 +30,17 @@ fn App.has_later(a: App) -> bool { a.has_box() && !a.is_overview() }
 fn App.later_act(a: App) -> LaterAct {
     if !a.has_later() || !a.is_writing() { return .Nothing }
     if !a.box.input.text().trim().is_empty() { return if a.no_room_here() is .Some(_) && a.is_message(a.box.text()) { .PutOff } else { .Nothing } }
-    if !a.put_off_here().is_empty() && !a.calls_back { .TakeBack } else { .Nothing }
+    if a.calls_back { return .Nothing }
+    // First what still waits, so nobody takes back what they wanted to put off.
+    if a.no_room_here() is .Some(_) && a.has_it_read() { return .PutOffWaiting }
+    if a.put_off_here().is_empty() { .Nothing } else { .TakeBack }
 }
 
 /// For the last row. Empty when it does nothing.
 fn App.later_hint(a: App) -> str {
     match a.later_act() {
         .PutOff => "send it ${a.then_word()}"
+        .PutOffWaiting => "put off what waits"
         .TakeBack => "take it back"
         .Nothing => ""
     }
@@ -53,6 +57,10 @@ priv fn App.then_word(a: App) -> str {
 fn App.later_key(mut a: App) -> bool {
     match a.later_act() {
         .PutOff => a.put_off_box()
+        .PutOffWaiting => {
+            a.calls_back = true
+            a.calls.push(.Later { id: a.cursor.clone(), text: "", mode: "" })
+        }
         .TakeBack => {
             a.calls_back = true
             a.calls.push(.CallBack { id: a.cursor.clone() })

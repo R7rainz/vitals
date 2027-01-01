@@ -100,3 +100,54 @@ test "what was put off is no answer, and waits for a turn that runs" {
         }
     }
 }
+
+test "messages that wait are put off together once no engine has them, and one that was read is not" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        nearly_out(home, SOON)?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live } {
+                vitals.core.Hub.add(chat("a"))?
+                send("a", "Work", "you")?
+                let _ = Queue.take()
+                Queue.begins("a", "s")
+                for text in ["Paint it", "And dry it"] { send("a", text, "you", "", "auto")? }
+                send("a", "Hello", "b")?
+                assert now_a().unread == 3
+                // The engine has the first one, and no more of them from here on.
+                assert Queue.next_note("a", "auto", "s", []) is .Some(j) && j.prompt == "Paint it" && Queue.asked_back("a").is_empty()
+                let ids = Queue.calls_back("a")
+                assert ids.len() == 2 && Queue.asked_back("a") == [ids[0]] && !(Queue.next_note("a", "auto", "s", [ids[0]]) is .Some(j) && j.from == "you")
+                // None goes before that one is back, so they keep their order.
+                assert Queue.take_back("a", ids, false) is .None
+                Queue.gave_back("a", ids[0])
+                put_off_waiting("a")?
+                assert now_a().later == "Paint it" && now_a().unread == 1 && Queue.has_mail("a")
+                // After a crash only the other agent's message still waits.
+                let m = sort_mail(mail_events(home, "a", 100))
+                assert [w.0.clone() for w in m.waiting] == ["Hello"]
+                assert next_job("a") is .Some(j) && j.from == "b" && next_job("a") is .None
+                assert plans(SOON * 1000).0 == "you: Paint it\n\nAnd dry it"
+            }
+        }
+    }
+}
+
+test "a message that its agent reads just now is not put off, and waits on when the engine does not answer" {
+    let s = QueueState {}
+    for (from, prompt) in [("you", "one"), ("you", "two"), ("b", "three")] { s.wait(Job { agent: "a", prompt: prompt.clone(), from: from.clone() }) }
+    s.wait(Job { agent: "a", prompt: "", from: "you", shortens: true })
+    let ids = s.calls_back("a")
+    assert ids == [1, 2]
+    s.set_given("a", 1, true)
+    assert s.was_read("a", 1, 5) is .Some(_)
+    assert s.take_back("a", ids, false) is .Some(all) && [j.prompt.clone() for j in all] == ["two"]
+    assert s.take_back("a", ids, false) is .Some(none) && none.is_empty() && s.waiting.len() == 2
+    // It hangs, so that one stays where it is.
+    s.wait(Job { agent: "a", prompt: "four", from: "you" })
+    let id = s.calls_back("a")
+    s.set_given("a", id[0], true)
+    assert s.take_back("a", id, false) is .None && s.take_back("a", id, true) is .Some(none) && none.is_empty() && s.waiting.len() == 3
+}

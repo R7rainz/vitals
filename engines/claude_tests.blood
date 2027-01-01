@@ -373,3 +373,19 @@ test "a command that outlived Claude Code is called by its name when it is known
     b.add(Note { id: 0, text: "", hold: true })
     assert b.holds && b.unread.is_empty()
 }
+
+test "a note goes back at once while no engine has it, and else only when the engine says that it never reads it" {
+    let b = Notebook {}
+    for (id, text) in [(1u64, "one"), (2, "two")] { b.add(Note { id, text: text.clone(), yours: true }) }
+    assert b.call_back(1) is .Some(e) && e.kind == GIVEN_BACK && e.call == "1" && b.call_back(1) is .None
+    assert [n.id for n in b.new_since([])] == [2] && b.call_back(2) is .None && b.backs == [2] && b.unread.len() == 1
+    assert b.give_back(2) is .Some(_) && b.give_back(2) is .None && b.unread.is_empty() && !b.hurries().0
+    // As Claude Code 2.1.358 answers.
+    let read = ClaudeRead { account: "a" }
+    let yes = r#"{"type":"control_response","response":{"subtype":"success","request_id":"back:7","response":{"cancelled":true,"message_uuid":"00000000-0000-4000-8000-000000000007"}}}"#
+    let said = translate(mut read, yes)
+    assert said.len() == 1 && said[0].kind == GIVEN_BACK && said[0].call == "7" && read.yes_to.is_empty()
+    let error = r#"{"type":"control_response","response":{"subtype":"error","request_id":"back:7","error":"message_uuid must be a string"}}"#
+    for no in [yes.replace("true", "false"), error] { assert translate(mut read, no).is_empty() && read.no_to.is_empty() }
+    assert back_line(7).contains("\"message_uuid\":\"00000000-0000-4000-8000-000000000007\"")
+}

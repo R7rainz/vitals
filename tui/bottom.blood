@@ -36,9 +36,13 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let opened = a.has_layer() || a.picker is .Some(_) || a.typing is .Some(_) || a.form is .Some(_)
     let wanted = a.settings.hints && (!a.is_writing() || a.used.is_empty() || a.is_overview() || a.is_lit() || !a.offered().is_empty())
     // That a line runs in the shell is no help for beginners: nobody may do that without knowing it.
-    // Nor what puts a message off: the same key can take it back.
     let later = if opened || !a.offered().is_empty() { "" } else { a.later_hint() }
-    let hints: Vec<Hint> = if !later.is_empty() { [hint(LATER_KEY, 0, later)] } else if opened || wanted { a.hints() } else if a.runs_box() { [hint("Enter", terminal.KEY_ENTER, IN_SHELL)] } else { [] }
+    let hints: Vec<Hint> = if opened || wanted { a.hints() } else if a.runs_box() { [hint("Enter", terminal.KEY_ENTER, IN_SHELL)] } else { [] }
+    // What puts a message off or takes it back is always named. Of the others only the one that has it read now stands beside it.
+    if !later.is_empty() {
+        hints.retain({ h => h.key == "Ctrl+C" })
+        hints.insert(0, hint(LATER_KEY, 0, later)) ?? ()
+    }
     // What the next message goes to says nothing about what has opened, and its keys need the room.
     let facts = a.has_box() && !opened
     let left: Vec<(Vec<Piece>, Option<Target>)> = if facts { a.tags() } else { [] }

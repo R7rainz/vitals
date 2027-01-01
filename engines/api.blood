@@ -145,7 +145,8 @@ priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex
             step = 0
             rests = false
         }
-        for n in std.sync.Shared.with_mutex(mail, { b => b.unread.clone() }) {
+        for id in std.sync.Shared.with_mutex(mail, { mut b => std.mem.take(mut b.backs) }) { if std.sync.Shared.with_mutex(mail, { mut b => b.give_back(id) }) is .Some(e) { emit(e) } }
+        for n in std.sync.Shared.with_mutex(mail, { mut b => b.new_since([]) }) {
             if rests { step = 0 }
             rests = false
             t.remember([user_line(n.text)])?

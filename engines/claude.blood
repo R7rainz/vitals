@@ -235,7 +235,11 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
         "control_response" => if v.get_view("response") is .Some(r) {
-            if text_at(r, "subtype") == "error" { read.no_to = text_at(r, "request_id") } else { read.yes_to = text_at(r, "request_id") }
+            let id = text_at(r, "request_id")
+            // Only a yes is sure: the message was still waiting, and the model never sees it.
+            if id.starts_with(BACK) {
+                if r.get_view("response") is .Some(x) && x.get_view("cancelled") is .Some(c) && c.as_bool() == .Some(true) { out.push(vitals.core.Event { kind: GIVEN_BACK, call: id[BACK.len()..].clone() }) }
+            } else if text_at(r, "subtype") == "error" { read.no_to = id } else { read.yes_to = id }
         }
         _ => {}
     }

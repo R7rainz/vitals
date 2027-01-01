@@ -94,3 +94,37 @@ test "the first message of a chat can be put off too, and a command cannot" {
         assert other.later_hint().is_empty()
     }
 }
+
+test "with an empty box the key puts off what waits for the turn, and only then takes back" {
+    let app = nearly_out(100, 0.96)
+    app.agents[0].state = "working"
+    app.agents[0].later = "Paint it"
+    app.agents[0].later_seq = 3
+    app.reader.story.waiting = [Waiting { text: "And dry it", from: "you" }]
+    for width in [100u16, 60, 42] { assert screen_at(mut app, width).contains("Ctrl+R put off what waits") }
+    assert screen_at(mut app, 100).contains("Ctrl+C read it now") && screen_at(mut app, 100).contains("next: And dry it")
+    ctrl_r(mut app)
+    ctrl_r(mut app)
+    let calls = [c.clone() for c in app.calls if c is .Later { .. } | .CallBack { .. }]
+    assert calls.len() == 1 && calls[0] is .Later { text, .. } && text.is_empty()
+    // The agent had read it. The key says what it does now.
+    let _ = app.on_msg(.Refused { call: calls[0].clone(), why: "The agent has read it already" })
+    assert app.note == "The agent has read it already" && app.later_hint() == "put off what waits"
+    app.reader.story.waiting = []
+    assert app.later_hint() == "take it back"
+    // What another agent sent is not the person's to put off, and neither is what goes on with the account.
+    app.reader.story.waiting = [Waiting { text: "Hi", from: "b" }]
+    assert app.later_hint() == "take it back"
+    // A wider limit: nothing has to wait.
+    app.reader.story.waiting = [Waiting { text: "And dry it", from: "you" }]
+    app.numbers = .Some(vitals.daemon.Widgets { limits: [limit_at(0.1)], spend: vitals.insight.Spend { since: "" }, machine: .None })
+    assert app.later_hint() == "take it back"
+}
+
+test "a message that was put off waits no more in the chat" {
+    let s = Story.new("a", 0)
+    assert s.fill([ev(1, "user", "Work"), vitals.core.Event { why: "you", ..ev(2, "message", "${vitals.core.WAITS}Paint it") }, vitals.core.Event { why: "b", ..ev(3, "message", "${vitals.core.WAITS}Paint it") }])
+    let items = s.items.len()
+    assert s.fill([vitals.core.Event { why: "you", detail: "[\"Paint it\"]", ..ev(4, "later", "Paint it") }])
+    assert [w.from.clone() for w in s.waiting] == ["b"] && s.items.len() == items
+}
