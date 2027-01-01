@@ -77,7 +77,7 @@ function Mode({ name, text }: { name: string; text: string }) {
         <div className="mt-auto pt-4">
           <Row look={typed ? "strong" : "soft"}>{typed ? "yes" : `${asks ? "Answer" : "Write to"} Build folder`}</Row>
           <Beat className="mt-0.5" asks={asks} steps={scene === m.times.length ? 0 : m.before + done} />
-          <p className="mt-2 flex gap-6 text-(--soft)"><span className="text-(--you)">{m.mode(scene)}</span><span>opus 5.6</span><span>shop</span><span>main</span></p>
+          <p className="mt-2 flex gap-6 text-(--soft)"><span className="text-(--you)">{m.mode(scene)}</span><span>opus 5.6</span></p>
         </div>
       </App>
       <h3 className="mt-7 font-mono text-[26px] leading-none font-medium">{name}</h3>

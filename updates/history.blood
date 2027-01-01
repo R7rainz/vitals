@@ -60,7 +60,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - An agent no longer misses a result of its helpers when you write to a helper that has just finished, when the agent gives that helper more work or writes to it while it works for you, or when you had stopped the agent. A helper that waits for another one now also starts when you stopped a server that the other one had left running.
 - Text that stands unsent in the message box of a window stays there. Before, another window that you opened meanwhile had the same text in its box, and Enter there sent it a second time. When a window is closed or has crashed, one that you open later still offers you its text.
 - After an update, every open window becomes the new version by itself, in the same chat and with what you had typed. Before, a window from before the update could go on for hours and show messages as waiting that had long been answered.
-- In Rex, a pane with a chat at rest could stay empty until the mouse moved over it. Vitals now gives Rex a reason to draw it every second.
+- In Rex, a pane with a chat at rest could stay empty until the mouse moved over it. Vitals now gives Rex a reason to draw it every second, which should end that. If you still see an empty pane, please report it.
 - In the themes `gruvchad` and `gruvbox` a warning and the branch are orange now, so they no longer look like an agent that asks you something.
 - In a small window the message box stands free beside the list, and the menu of keys covers the list below it.
 - Code that is indented with tabs has its colours, and what a program prints in a newer way of writing colours shows the right ones.
@@ -68,6 +68,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - `/usage` counts what a chat with a Claude login cost only once. Before, each message was booked with the cost of the whole conversation so far, so a long chat showed several times too much. The tokens were right. What was booked wrongly stays, and is gone from `/usage` after 7 days.
 - When your terminal cannot open a pane for a helper just then, such as with the lid closed, that no longer looks as if the helper had failed. It works on, and Vitals tries again after a minute, then more and more rarely. Before, no helper got a pane any more until you opened Vitals again.
 - An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later. What its helpers and other agents had told it by then is no longer lost: it reads that with your next message, and until then the chat shows it.
+- In a narrow window the first choices of a new chat no longer begin with stray dots.
 - In a narrow window you can read what a helper asks you. The question takes the empty places in its row now.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.

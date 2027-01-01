@@ -52,7 +52,7 @@ function team(wide: boolean): Drawn {
 /// What the recording of the app shows at this moment. Film.tsx sets it, so that the strings tell the same as the film.
 export const film = { asks: 1, team: 1 }
 /// Where the lead and each helper stand in the recording, by string, from its top. Whoever asks goes to the top. Phones have one of their own.
-const FILM = { wide: { w: 1460, h: 970, rows: [175, 82, 144, 206, 237], asks: [144, 82, 175, 206, 237] }, narrow: { w: 724, h: 938, rows: [82, 20, 51, 113, 144], asks: [51, 20, 82, 113, 144] } }
+const FILM = { wide: { w: 1460, h: 970, rows: [144, 50, 112, 174, 206], asks: [112, 50, 144, 174, 206] }, narrow: { w: 724, h: 938, rows: [82, 20, 50, 112, 144], asks: [50, 20, 82, 112, 144] } }
 function app(wide: boolean): Drawn {
   const W = wide ? 1440 : 390, H = wide ? 900 : 500, at = (x: number, y: number, z: number): V3 => [x - W / 2, H / 2 - y, z], f = wide ? FILM.wide : FILM.narrow
   const w = wide ? 880 : 322, u = w / f.w, p: Plate = { k: -1, x: wide ? 565 : 44, y: wide ? 132 : 40, w, h: Math.round(f.h * u), z: 0 }, pitch = wide ? 18 : 8.5
