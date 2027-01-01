@@ -21,6 +21,9 @@ counts when the lines of one very long server are cut in a low window. Real serv
 When you switch a chat to `plan` or `ask`, a turn that still runs ends in the old mode, and Ctrl+C ends it at once. After that the chat keeps
 none of the wider rights, also when a command it left in the background ends later. That command itself may run on.
 
+When the connection is lost, Vitals asks the address of your model whether it answers again. Only scheme, name and port go into that command, never a
+password or token that stands in the address, because other programs of yours could read it there.
+
 ## What was checked for 0.1.1
 
 Chats from jcode and Claude Code hold text that is not yours, such as a web page an agent once read. We attacked that part three times.
